@@ -55,7 +55,7 @@ version on 5,000 inputs:
 
 | kernel | Adder | solc 0.8.34 | proof |
 |---|---:|---:|---|
-| `pick(c, x)`: `x * x` or `x + x`, by `c` | 67 B, 75 gas | 118 B, 197 gas | `pick_bytecode` |
+| `pick(c, x)`: `x * x` or `x + x`, by `c` | 62 B, 67 gas | 118 B, 197 gas | `pick_bytecode` |
 | `pow(x, n)`: a loop of `n` turns | 108 B, 69 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
 | `rounds(x, n)`: `n` turns, at most 16, each with its constant from a table | 696 B, 303 gas and 129 a turn | 945 B, 565 gas and 169 a turn | `rounds_bytecode` |
 
@@ -75,11 +75,11 @@ with both functions:
 | | size | gas, usable key | gas, random words | proof |
 |---|---:|---:|---:|---|
 | `isValidPublicKey`, solc 0.8.34 | | 2,598 | 537 | none |
-| Adder, no branch | 318 B | 769 | 769 | `key_bytecode` |
-| Adder, stops when the point is off the curve | 332 B | 771 | 216 | `key_early_bytecode` |
+| Adder, no branch | 314 B | 764 | 764 | `key_bytecode` |
+| Adder, stops when the point is off the curve | 329 B | 769 | 214 | `key_early_bytecode` |
 | `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
-| Adder, two requirements | 327 B | 775 | 178, reverting | `key_require_bytecode` |
-| Adder, both in one contract | 693 B | 807 and 833 | 252, and 236 reverting | `contract_bytecode` |
+| Adder, two requirements | 322 B | 768 | 176, reverting | `key_require_bytecode` |
+| Adder, both in one contract | 685 B | 805 and 826 | 250, and 234 reverting | `contract_bytecode` |
 
 The builds of one function do not examine the selector, which the Solidity
 does; the contract of both does, and reverts on any other selector as the
