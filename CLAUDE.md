@@ -1,0 +1,219 @@
+# CLAUDE.md
+
+Guidance for AI coding agents working in this repository.
+
+## Project Overview
+
+An optimizing compiler for what a Solidity `pure` function may compute, plus
+precompile calls. The function is written in Lean; the compiler returns EVM
+bytecode and a Lean theorem that the bytecode computes the Lean source.
+
+Decisions already made; do not reopen them without being asked:
+
+- The source language is Lean. We do not optimize existing Solidity or solc
+  bytecode.
+- The optimizer (Rust) is untrusted. A checker written in Lean is proved sound
+  once, and every artifact is checked with `decide +kernel`. We do not prove
+  the compiler.
+- The default output is a contract of its own, deployed once and called from
+  Solidity through an `interface` or an external `library` function. The
+  theorem then covers every deployed byte and solc is not involved.
+- Inlining into a Solidity contract through Yul `verbatim` is the opt-in
+  form, for functions too small to pay for a call (measured on Poseidon2
+  `hash2`: about 430 gas per warm call, about 2,900 on the first call of a
+  transaction).
+
+- The EVM model is our own, in Lean core. Proving it agrees with an existing
+  Lean model is later work, in a separate package.
+- Control flow in the checker: segments between checker states, joined by
+  proved rules. Today the only rule is "one after another", which covers
+  loops that run a fixed number of times. The loop rule (an invariant at the
+  loop head, by induction) and the join rule come with `ite` and
+  `for i < n` in the source language.
+
+The language today is one case of the target: `input`, `const`, `add`, `mul`
+over the BN254 scalar field, with no control flow that depends on a value.
+Branches, value-dependent loops, memory, hashing and precompiles are goals,
+not features.
+
+## Commands
+
+```bash
+make build                             # Optimizer, EVM runner, example crates
+make test                              # Rust unit tests
+make lean                              # Checker and its soundness proof
+make check                             # All of the above, then every example's check
+make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
+make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 3 minutes)
+make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
+make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
+./target/release/evmrun prof <code> <nwords>   # Gas by opcode
+```
+
+Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc
+0.8.34 (`SOLC=<path>`). There is no Go and no Python here: write tooling as a
+subcommand of `adder`, or of the example's crate when it serves one example.
+The exception is anything that must run the checker itself, which is Lean
+(`formal/Adder/Gen.lean`). Run `make check` before calling a change to
+`formal/`, `src/` or an artifact done. For documentation-only changes, build
+nothing.
+
+Ask before running anything much longer than `evm`.
+
+## Architecture
+
+Pipeline: Lean source -> graph text -> lower -> codegen -> bytecode -> lift
+and check -> witness -> `Gen` (runs the checker, writes the artifact file) ->
+one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
+
+- `formal/Adder/`: the Lean library. `Lang.lean` (the language and `eval`),
+  `Build.lean` (writing a kernel with `do`), `Export.lean` (graph text),
+  `Evm.lean` (opcode semantics with a program counter), `Trie.lean` (lookup
+  the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
+  (its soundness), `Gen.lean` (untrusted: writes artifact and tamper files),
+  `Toy.lean` (smoke test).
+- `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
+  (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
+  detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`
+  (stack scheduling by beam search; standalone and fragment forms), `lift.rs`
+  (bytecode back to a graph, the Rust check, the witness for Lean), `yul.rs`
+  (wrapper object, IR function replacement, driving solc on Yul).
+- `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
+  differential runs and calls across several contracts. Library and binary.
+- `examples/<name>/`: one worked example each, with its own Makefile.
+
+### Compiler and Examples
+
+The root holds only code that works for any kernel. Everything about one
+kernel lives in `examples/<name>/`: its Lean source and statements
+(`formal/`, a Lake package that requires `../../../formal`), its constants,
+its Solidity baseline (`baseline/`), its crate (`rust/`, a workspace member:
+any Rust-source variant and the example's generators), and its proved
+outputs (`artifacts/`). Never name a kernel, a constant table or a baseline
+contract in `src/`, `formal/Adder/` or `evmrun/`.
+
+`adder` reads a graph file and nothing else. A new source front end writes
+that text; it does not add a subcommand.
+
+### Trust Boundary
+
+A bytecode theorem rests on exactly three things a person must read: the
+kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way.
+
+- Treat every edit to `Lang.lean` or `Evm.lean` as a change to what is
+  trusted: say so, and keep the model on the safe side (fail on anything not
+  modelled) rather than guess at behavior.
+- Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
+  the witness.
+- No `sorry`, no `native_decide`, no new axioms. Theorems depend on `propext`
+  and `Quot.sound` only; pin each final theorem with `#guard_msgs` over
+  `#print axioms`.
+- Lean core only: no Mathlib and no other dependency in `formal/`.
+- Nothing in `src/` is trusted, so it needs no proof, but `lift.rs` shares no
+  code with `lower.rs` or `codegen.rs`. Do not factor helpers across that
+  line: the Rust check is only worth having while it is independent.
+- `Gen.lean` is untrusted too: whatever it writes, the kernel checks.
+
+### Checking in the Kernel
+
+`decide +kernel` is slow and keeps what it computes, so the shape of a check
+decides whether it runs at all. Measured on Lean 4.33:
+
+- Time and memory grow with the work one `decide` does. Never state one
+  `decide` over a whole run: cut it into segments (400 steps costs about 0.3 s
+  and 150 MB) and join them with `seg_sound`.
+- Never look something up by walking a list: that made the old checker
+  quadratic. Use a `Trie` literal, and tie it to the list it stands for with
+  one linear check (`graphOk`, `tableOk`).
+- Keep big data out of the elaborator's reach. The bytecode is one number
+  expanded by `bytesOf`, and `code` is `@[irreducible]`: anything that makes
+  the elaborator unfold it hits the recursion limit. State generated theorems
+  so that their types match syntactically.
+- Define kernel-evaluated functions by structural recursion, with `Nat.beq`
+  and `cond` rather than `if` on a `Decidable` where it is hot.
+- `tableOk` is the heaviest single evaluation (about 8 s and 2.4 GB for 6 KB
+  of code). It is the first thing to split when code gets larger.
+
+### Generated Files
+
+Never hand-edit a file that says "Generated ... Do not edit": the example's
+`Consts.lean`, `Artifact.lean`, `LoopArtifact.lean`, `consts.rs` and the
+`*Tamper.lean` files. Change the generator (`Adder.Gen`, or the example
+crate's `consts`) and rerun `make regen`, `make tamper` or `make consts`. Commit a derived file only when `make check` reads it and rebuilding it is
+slow: the bytecode and witness under `examples/*/artifacts/` (three minutes of
+search) and the generated Lean files. Everything else derived, the exported
+graph included, goes under `examples/*/out/`, which git ignores. `Cargo.lock`
+is committed: it pins revm, and the gas figures depend on it.
+
+### Yul `verbatim`
+
+These rules bind the inlined form only. A deployed contract has its own
+memory, may revert, and may use absolute jump targets.
+
+A fragment takes its inputs on the stack, first argument on top, and leaves
+its outputs in their place, last output on top. Inside a fragment:
+
+- no `REVERT` or `RETURN`: report failure as an output and let the
+  surrounding Yul revert;
+- no absolute jump targets, because solc may move or duplicate the block;
+  compute targets from `PC`;
+- touch no stack slot below the inputs.
+
+`verbatim` exists only in standalone Yul. Solidity inline assembly rejects it,
+so a Solidity contract either calls a wrapper contract or is built through
+`solc --ir`, `adder inline`, then `adder yul`.
+
+solc 0.8.34 inlines a function whose body is one `verbatim` into every call
+site, so a fragment called from four places is emitted four times. Check the
+copy count and the contract size whenever a fragment has more than one caller.
+
+## Testing
+
+- An artifact is done when three things hold: the Lean theorem builds, the
+  tampered copies are refused (`make tamper`), and the EVM run agrees with
+  the baseline on 5,000 inputs (`make diff`), called directly and from a
+  Solidity contract.
+- After a change to `src/`, rerun `regen` and compare gas and size with the
+  previous artifact. An optimizer change that is not meant to change the
+  output must reproduce it byte for byte.
+- Test the checkers by attack: `adder mutants` and `adder inject` for the
+  Rust check, `Gen.mutants` for the Lean one. A new checker rule needs a
+  mutant that it refuses. A tamper case proves two things: the mutant's
+  instruction table is honest, and the checker refuses the run.
+- Gas figures come from `evmrun` (revm, Osaka) and are execution gas, without
+  the transaction's intrinsic cost. The baseline is solc 0.8.34, via-IR, 500
+  runs. The cost model in `codegen.rs` must agree with the measured gas; when
+  it does not, the model is wrong.
+- Put EVM-level tests that need several contracts in Rust against the
+  `evmrun` library, not in shell.
+- Write tests as Arrange, Act, Assert.
+
+## Reporting
+
+- Reply in Korean, with technical terms left in English. Code, comments,
+  commit messages and PR text are in English.
+- Separate what was measured or verified from what is estimated, and say
+  which commands produced a number.
+- State what a proof does not cover whenever a result is reported as proved.
+
+## Commits and PRs
+
+- Start the subject with a capitalized imperative verb. No `feat:` or other
+  prefix.
+- No `Co-Authored-By` line, and no mention of AI tools in commits or PRs.
+- Commit, push, and open or edit a PR only when asked.
+- The repository is private, and `examples/poseidon2/baseline/` holds a copy
+  of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
+  Labs). Ask before anything that would make it public.
+
+## Code Style
+
+- Keep comments short and wrap near 80 columns. Give the reason for a design
+  once, in the place that owns it, not at every use.
+- Start each module with a doc comment saying what it does and what it does
+  not: `//!` in Rust, `/- ... -/` in Lean.
+- Follow the patterns already in a file before adding a new one.
+- Rust: `adder` depends on `ruint` and `serde_json` (for solc's standard
+  JSON), `evmrun` on `revm`. Add a dependency only when asked.
+- Lean: state each final theorem in a `Statements.lean` that says what a
+  reader has to review.

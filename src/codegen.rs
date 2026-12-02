@@ -1,0 +1,688 @@
+//! Lowered operations -> EVM bytecode.
+//!
+//! Operations run in dependency order. Before each one a short sequence of
+//! DUP/SWAP/PUSH/POP arranges its operands on top of the stack; a beam search
+//! over stack layouts picks those sequences to minimise gas. A detected loop is
+//! emitted once, with its per-iteration constants in a table after the code.
+//! Nothing here is trusted: `lift` checks the emitted bytes against the source.
+
+use crate::field::P;
+use crate::lower::{LOp, Lowered};
+use crate::period::Period;
+use ruint::aliases::U256;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+pub struct Options {
+    pub beam: usize,
+    /// Longest operand arrangement tried before one operation.
+    pub max_moves: usize,
+    pub max_swap: usize,
+    /// How many operations ahead a copy of p may be placed.
+    pub lookahead: usize,
+    /// Moves explored beyond the shortest arrangement found.
+    pub slack: usize,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1 }
+    }
+}
+
+pub struct Emitted {
+    pub code: Vec<u8>,
+    /// Modelled gas of the emitted opcodes.
+    pub gas: u64,
+}
+
+/// Slot tag for the k-th immediate of the operation being prepared.
+const IMM: u32 = 1 << 31;
+
+struct Op {
+    /// Required stack top, deepest first: value ids, or IMM|k for `imms[k]`.
+    req: Vec<u32>,
+    imms: Vec<U256>,
+    /// The two topmost operands may come in either order.
+    commutes: bool,
+    result: Option<u32>,
+    tail: Vec<u8>,
+    gas: u32,
+}
+
+impl Op {
+    fn values(&self) -> impl Iterator<Item = u32> + '_ {
+        self.req.iter().copied().filter(|r| r & IMM == 0)
+    }
+}
+
+fn push_bytes(value: U256) -> Vec<u8> {
+    let len = value.byte_len();
+    let mut out = vec![0x5f + len as u8];
+    out.extend_from_slice(&value.to_be_bytes::<32>()[32 - len..]);
+    out
+}
+
+fn push2(value: usize) -> Vec<u8> {
+    vec![0x61, (value >> 8) as u8, value as u8]
+}
+
+/// Turns lowered nodes into stack operations. Ids past the lowered nodes name
+/// p, the loop's table pointer, and that pointer after its increment.
+struct Builder<'a> {
+    low: &'a Lowered,
+    uses: Vec<u32>,
+    p: u32,
+    ptr: u32,
+    ptr_next: u32,
+    loaded: Vec<bool>,
+    /// First-iteration constants that change per iteration -> table column.
+    columns: HashMap<u32, usize>,
+    fetched: HashSet<u32>,
+}
+
+impl<'a> Builder<'a> {
+    fn new(low: &'a Lowered) -> Self {
+        let n = low.ops.len();
+        let mut uses = vec![0u32; n];
+        for op in &low.ops {
+            match *op {
+                LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => {
+                    uses[a as usize] += 1;
+                    uses[b as usize] += 1;
+                }
+                LOp::Shl(_, a) | LOp::Mod(a) => uses[a as usize] += 1,
+                LOp::Input(_) | LOp::Const(_) => {}
+            }
+        }
+        for &o in &low.outputs {
+            uses[o as usize] += 1;
+        }
+        Builder {
+            low,
+            uses,
+            p: n as u32,
+            ptr: n as u32 + 1,
+            ptr_next: n as u32 + 2,
+            loaded: vec![false; n],
+            columns: HashMap::new(),
+            fetched: HashSet::new(),
+        }
+    }
+
+    fn values(&self) -> usize {
+        self.low.ops.len() + 3
+    }
+
+    /// A wide constant read more than once lives on the stack; others are pushed where used.
+    fn pinned(&self, id: u32) -> bool {
+        match self.low.ops[id as usize] {
+            LOp::Const(c) => self.uses[id as usize] >= 2 && c.byte_len() >= 8,
+            _ => true,
+        }
+    }
+
+    fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
+        let op = |result: u32, value: U256| Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail: push_bytes(value), gas: 3 };
+        let mut ops = Vec::new();
+        if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_))) {
+            ops.push(op(self.p, P));
+        }
+        let mut ids: Vec<u32> = (0..self.low.ops.len() as u32)
+            .filter(|&id| matches!(self.low.ops[id as usize], LOp::Const(_)) && self.pinned(id) && !skip.contains(&(id as usize)))
+            .collect();
+        ids.sort_by_key(|&id| std::cmp::Reverse(self.uses[id as usize]));
+        for id in ids {
+            let LOp::Const(c) = self.low.ops[id as usize] else { unreachable!() };
+            ops.push(op(id, c));
+        }
+        ops
+    }
+
+    fn load(&mut self, id: u32, ops: &mut Vec<Op>) {
+        let LOp::Input(offset) = self.low.ops[id as usize] else { return };
+        if !self.loaded[id as usize] {
+            self.loaded[id as usize] = true;
+            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3 });
+        }
+    }
+
+    fn emit(&mut self, ops: &mut Vec<Op>, args: &[u32], with_p: bool, commutes: bool, result: Option<u32>, tail: u8, gas: u32, extra: Option<U256>) {
+        let mut req = Vec::new();
+        let mut imms = Vec::new();
+        if with_p {
+            req.push(self.p);
+        }
+        for &a in args {
+            self.load(a, ops);
+            match self.low.ops[a as usize] {
+                LOp::Const(_) if self.columns.contains_key(&a) => {
+                    if self.fetched.insert(a) {
+                        // Read this iteration's constant from the table row at the pointer.
+                        let column = self.columns[&a];
+                        ops.push(if column == 0 {
+                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3 }
+                        } else {
+                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6 }
+                        });
+                    }
+                    req.push(a);
+                }
+                LOp::Const(c) if !self.pinned(a) => {
+                    req.push(IMM | imms.len() as u32);
+                    imms.push(c);
+                }
+                _ => req.push(a),
+            }
+        }
+        if let Some(value) = extra {
+            req.push(IMM | imms.len() as u32);
+            imms.push(value);
+        }
+        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas });
+    }
+
+    fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
+        let r = Some(id as u32);
+        match self.low.ops[id] {
+            LOp::Input(_) | LOp::Const(_) => {}
+            LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
+            LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
+            LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),
+            LOp::Shl(1, a) => self.emit(ops, &[a, a], false, true, r, 0x01, 3, None),
+            LOp::Shl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
+            LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
+        }
+    }
+
+    fn outputs(&mut self, ops: &mut Vec<Op>) {
+        for (word, &o) in self.low.outputs.iter().enumerate() {
+            self.emit(ops, &[o], false, false, None, 0x52, 3, Some(U256::from(32 * word)));
+        }
+    }
+}
+
+/// Linked list of emitted chunks, shared between search states.
+struct Chunk {
+    prev: Option<Rc<Chunk>>,
+    bytes: Vec<u8>,
+}
+
+#[derive(Clone)]
+struct State {
+    stack: Vec<u32>,
+    cost: u32,
+    code: Option<Rc<Chunk>>,
+}
+
+impl State {
+    fn bytes(&self) -> Vec<u8> {
+        let mut chunks = Vec::new();
+        let mut cursor = self.code.clone();
+        while let Some(chunk) = cursor {
+            chunks.push(chunk.bytes.clone());
+            cursor = chunk.prev.clone();
+        }
+        chunks.into_iter().rev().flatten().collect()
+    }
+}
+
+fn matches(stack: &[u32], op: &Op) -> bool {
+    let k = op.req.len();
+    if stack.len() < k {
+        return false;
+    }
+    let top = &stack[stack.len() - k..];
+    if top == &op.req[..] {
+        return true;
+    }
+    op.commutes && k >= 2 && top[..k - 2] == op.req[..k - 2] && top[k - 2] == op.req[k - 1] && top[k - 1] == op.req[k - 2]
+}
+
+/// Consuming the operands must leave a copy of every value still needed later, and no immediate.
+fn legal(stack: &[u32], op: &Op, need: &[u32]) -> bool {
+    let rest = &stack[..stack.len() - op.req.len()];
+    if rest.iter().any(|s| s & IMM != 0) {
+        return false;
+    }
+    op.values().all(|v| {
+        let used = op.req.iter().filter(|&&r| r == v).count() as u32;
+        need[v as usize] == used || rest.contains(&v)
+    })
+}
+
+/// A copy may be dropped when nothing reads the value any more, or another copy exists.
+fn droppable(stack: &[u32], need: &[u32]) -> bool {
+    stack.last().is_some_and(|&top| top & IMM == 0 && (need[top as usize] == 0 || stack.iter().filter(|&&s| s == top).count() >= 2))
+}
+
+struct Search<T> {
+    stack: Vec<u32>,
+    cost: u32,
+    parent: usize,
+    step: T,
+}
+
+fn path(nodes: &[Search<Vec<u8>>], mut at: usize) -> Vec<u8> {
+    let mut chunks = Vec::new();
+    while nodes[at].parent != usize::MAX {
+        chunks.push(nodes[at].step.clone());
+        at = nodes[at].parent;
+    }
+    chunks.into_iter().rev().flatten().collect()
+}
+
+/// Every way found to arrange the operands of `op` within the move budget:
+/// (stack before the operation executes, cost of the moves, their bytes).
+fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+    let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
+    let mut seen: HashMap<Vec<u32>, u32> = HashMap::new();
+    seen.insert(start.to_vec(), 0);
+    let mut frontier = vec![0usize];
+    let mut goals = Vec::new();
+    let mut last = opt.max_moves;
+    for depth in 0..=opt.max_moves {
+        if depth > last {
+            break;
+        }
+        let mut next = Vec::new();
+        for &at in &frontier {
+            if seen[&nodes[at].stack] < nodes[at].cost {
+                continue;
+            }
+            let stack = nodes[at].stack.clone();
+            let cost = nodes[at].cost;
+            if matches(&stack, op) && legal(&stack, op, need) {
+                goals.push(at);
+                last = last.min(depth + opt.slack);
+                continue;
+            }
+            if depth >= last {
+                continue;
+            }
+            let len = stack.len();
+            let mut moves: Vec<(Vec<u32>, u32, Vec<u8>)> = Vec::new();
+            for (k, imm) in op.imms.iter().enumerate() {
+                let slot = IMM | k as u32;
+                if !stack.contains(&slot) {
+                    let mut s = stack.clone();
+                    s.push(slot);
+                    moves.push((s, if imm.is_zero() { 2 } else { 3 }, push_bytes(*imm)));
+                }
+            }
+            for j in 1..=len.min(16) {
+                let slot = stack[len - j];
+                if slot & IMM == 0 && dup_ok[slot as usize] {
+                    let mut s = stack.clone();
+                    s.push(slot);
+                    moves.push((s, 3, vec![0x7f + j as u8]));
+                }
+            }
+            for j in 1..=opt.max_swap.min(len.saturating_sub(1)) {
+                if stack[len - 1] != stack[len - 1 - j] {
+                    let mut s = stack.clone();
+                    s.swap(len - 1, len - 1 - j);
+                    moves.push((s, 3, vec![0x8f + j as u8]));
+                }
+            }
+            if droppable(&stack, need) {
+                let mut s = stack.clone();
+                s.pop();
+                moves.push((s, 2, vec![0x50]));
+            }
+            for (s, c, bytes) in moves {
+                let total = cost + c;
+                if seen.get(&s).is_some_and(|&best| best <= total) {
+                    continue;
+                }
+                seen.insert(s.clone(), total);
+                next.push(nodes.len());
+                nodes.push(Search { stack: s, cost: total, parent: at, step: bytes });
+            }
+        }
+        frontier = next;
+    }
+    goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
+}
+
+/// Cheapest swaps and pops that bring the stack to a layout accepted by `done`.
+fn settle(start: &[u32], need: &[u32], done: impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
+    let mut seen: HashSet<Vec<u32>> = HashSet::new();
+    seen.insert(start.to_vec());
+    let mut at = 0;
+    while at < nodes.len() && nodes.len() < 400_000 {
+        let stack = nodes[at].stack.clone();
+        if done(&stack) {
+            return Some((stack, nodes[at].cost, path(&nodes, at)));
+        }
+        let len = stack.len();
+        let mut moves: Vec<(Vec<u32>, u32, Vec<u8>)> = Vec::new();
+        if droppable(&stack, need) {
+            let mut s = stack.clone();
+            s.pop();
+            moves.push((s, 2, vec![0x50]));
+        }
+        for j in 1..=16.min(len.saturating_sub(1)) {
+            if stack[len - 1] != stack[len - 1 - j] {
+                let mut s = stack.clone();
+                s.swap(len - 1, len - 1 - j);
+                moves.push((s, 3, vec![0x8f + j as u8]));
+            }
+        }
+        for (s, c, bytes) in moves {
+            if seen.insert(s.clone()) {
+                let cost = nodes[at].cost + c;
+                nodes.push(Search { stack: s, cost, parent: at, step: bytes });
+            }
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Estimated future cost of what is on the stack: copies nothing will read.
+fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
+    let mut left: HashMap<u32, u32> = HashMap::new();
+    let mut debt = 0;
+    for (depth, &slot) in stack.iter().rev().enumerate() {
+        let seen = left.entry(slot).or_insert(need[slot as usize]);
+        if *seen == 0 {
+            debt += if depth == 0 { 2 } else { 5 };
+        } else {
+            *seen -= 1;
+        }
+    }
+    for &v in soon {
+        if stack.contains(&v) && !stack.iter().rev().take(16).any(|&s| s == v) {
+            debt += 100_000;
+        }
+    }
+    debt
+}
+
+/// Schedule `ops` from every state in `beam`. `need` counts the reads still ahead
+/// of each value and is advanced past `ops`.
+fn run(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options) -> Result<Vec<State>, String> {
+    for (i, op) in ops.iter().enumerate() {
+        // Operands of this operation may be copied; p may also be placed ahead of time.
+        let mut dup_ok = vec![false; need.len()];
+        for v in op.values() {
+            dup_ok[v as usize] = true;
+        }
+        if ops[i..ops.len().min(i + 1 + opt.lookahead)].iter().any(|o| o.req.contains(&p)) {
+            dup_ok[p as usize] = true;
+        }
+        let soon: Vec<u32> = ops.get(i + 1).map(|o| o.values().collect()).unwrap_or_default();
+
+        let mut best: HashMap<Vec<u32>, State> = HashMap::new();
+        for state in &beam {
+            for (mut stack, moves_cost, mut bytes) in arrangements(&state.stack, op, need, &dup_ok, opt) {
+                stack.truncate(stack.len() - op.req.len());
+                if let Some(result) = op.result {
+                    stack.push(result);
+                }
+                bytes.extend_from_slice(&op.tail);
+                let cost = state.cost + moves_cost + op.gas;
+                if best.get(&stack).is_some_and(|s| s.cost <= cost) {
+                    continue;
+                }
+                let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes }));
+                best.insert(stack.clone(), State { stack, cost, code });
+            }
+        }
+        if best.is_empty() {
+            return Err(format!("operation {i}: no stack arrangement within reach (spilling to memory is not implemented)"));
+        }
+        for v in op.values() {
+            need[v as usize] -= 1;
+        }
+        let mut ranked: Vec<(u32, State)> = best.into_values().map(|s| (s.cost + debt(&s.stack, need, &soon), s)).collect();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.stack.cmp(&b.1.stack)));
+        ranked.truncate(opt.beam);
+        beam = ranked.into_iter().map(|(_, s)| s).collect();
+    }
+    Ok(beam)
+}
+
+fn count_reads(lists: &[&[Op]], values: usize) -> Vec<u32> {
+    let mut need = vec![0u32; values];
+    for op in lists.iter().flat_map(|ops| ops.iter()) {
+        for v in op.values() {
+            need[v as usize] += 1;
+        }
+    }
+    need
+}
+
+/// Linear plus quadratic memory expansion for `words` words.
+fn memory_gas(words: u64) -> u64 {
+    3 * words + words * words / 512
+}
+
+fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, memory_words: u64) -> Emitted {
+    let mut code = state.bytes();
+    code.extend(push_bytes(U256::from(32 * outputs)));
+    code.extend([0x5f, 0xf3]);
+    if let Some(at) = patch {
+        let offset = code.len();
+        code[at] = (offset >> 8) as u8;
+        code[at + 1] = offset as u8;
+    }
+    code.extend_from_slice(table);
+    Emitted { code, gas: state.cost as u64 + 5 + memory_gas(memory_words.max(outputs as u64)) }
+}
+
+/// A straight-line kernel as a stack fragment, the body of a Yul `verbatim`:
+/// the inputs (calldata offsets, in rising order) are on the stack with the
+/// first on top, and the outputs replace them with the last output on top.
+/// Nothing below the inputs and no memory is touched.
+pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emitted, String> {
+    let mut b = Builder::new(low);
+    let mut stack = Vec::new();
+    for &offset in inputs.iter().rev() {
+        let id = low.ops.iter().position(|op| *op == LOp::Input(offset)).ok_or(format!("input at {offset} is unused"))?;
+        b.loaded[id] = true;
+        stack.push(id as u32);
+    }
+    let mut ops = b.pins(0..0);
+    for id in 0..low.ops.len() {
+        b.node(id, &mut ops);
+    }
+    // Each output is read once more than the operations do: by whoever follows the fragment.
+    let mut need = count_reads(&[&ops], b.values());
+    for &o in &low.outputs {
+        need[o as usize] += 1;
+    }
+    let beam = run(&ops, vec![State { stack, cost: 0, code: None }], &mut need, b.p, opt)?;
+    let (state, cost, bytes) = beam
+        .iter()
+        .filter_map(|s| settle(&s.stack, &need, |t| t == &low.outputs[..]).map(|(_, cost, bytes)| (s, cost, bytes)))
+        .min_by_key(|(s, cost, _)| s.cost + cost)
+        .ok_or("no way to leave exactly the outputs on the stack")?;
+    let mut code = state.bytes();
+    code.extend(bytes);
+    Ok(Emitted { code, gas: (state.cost + cost) as u64 })
+}
+
+pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emitted, String> {
+    let mut b = Builder::new(low);
+    let n = low.ops.len();
+    let Some(lp) = looped else {
+        let mut ops = b.pins(0..0);
+        for id in 0..n {
+            b.node(id, &mut ops);
+        }
+        b.outputs(&mut ops);
+        let mut need = count_reads(&[&ops], b.values());
+        let beam = run(&ops, vec![State { stack: vec![], cost: 0, code: None }], &mut need, b.p, opt)?;
+        let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        return Ok(finish(winner, low.outputs.len(), &[], None, 0));
+    };
+
+    let (start, end) = (lp.start, lp.start + lp.len * lp.reps);
+    let last = end - lp.len;
+    let carried_out = |off: usize| (start + off) as u32;
+    if low.outputs.iter().any(|&o| (start..end).contains(&(o as usize)) && !lp.carried.iter().any(|&(_, off)| o as usize == last + off)) {
+        return Err("an output reads inside the loop".into());
+    }
+
+    // Constants that differ per iteration go to a table, one row per iteration.
+    let columns: Vec<usize> = (0..lp.len).filter(|&j| matches!(low.ops[start + j], LOp::Const(_))).collect();
+    for (column, &j) in columns.iter().enumerate() {
+        b.columns.insert((start + j) as u32, column);
+    }
+    let mut table = Vec::new();
+    for k in 0..lp.reps {
+        for &j in &columns {
+            let LOp::Const(c) = low.ops[start + k * lp.len + j] else { unreachable!() };
+            table.extend_from_slice(&c.to_be_bytes::<32>());
+        }
+    }
+    // With a table the pointer walks its rows in memory; without one it counts iterations.
+    let dest = 32 * low.outputs.len();
+    let (first, step, limit) = if columns.is_empty() { (0, 1, lp.reps) } else { (dest, 32 * columns.len(), dest + table.len()) };
+
+    let mut prefix = b.pins(start..end);
+    for id in 0..start {
+        b.node(id, &mut prefix);
+    }
+    for id in start..start + lp.len {
+        if let LOp::Add(x, y) | LOp::AddMod(x, y) | LOp::MulMod(x, y) = low.ops[id] {
+            b.load(x, &mut prefix);
+            b.load(y, &mut prefix);
+        }
+    }
+    let mut body = Vec::new();
+    for id in start..start + lp.len {
+        b.node(id, &mut body);
+    }
+    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3 });
+    let mut suffix = Vec::new();
+    for id in end..n {
+        b.node(id, &mut suffix);
+    }
+    b.outputs(&mut suffix);
+
+    // Values the body reads but neither makes nor receives must outlive every iteration.
+    let made: HashSet<u32> = body.iter().filter_map(|op| op.result).collect();
+    let entering: HashSet<u32> = lp.carried.iter().map(|&(id, _)| id).collect();
+    let mut need = count_reads(&[&prefix, &body, &suffix], b.values());
+    let mut held: HashSet<u32> = body.iter().flat_map(|op| op.values()).filter(|v| !made.contains(v) && !entering.contains(v) && *v != b.ptr).collect();
+    held.extend(lp.carried.iter().map(|&(_, off)| carried_out(off)));
+    held.insert(b.ptr_next);
+    for &v in &held {
+        need[v as usize] += 1;
+    }
+
+    let beam = run(&prefix, vec![State { stack: vec![], cost: 0, code: None }], &mut need, b.p, opt)?;
+    // Enter the loop with one copy of each live value and nothing else.
+    let clean = |stack: &[u32]| stack.iter().all(|&v| need[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
+    let (entry_state, entry_stack, entry_cost, entry_bytes) = beam
+        .iter()
+        .filter_map(|s| settle(&s.stack, &need, clean).map(|(stack, cost, bytes)| (s, stack, cost, bytes)))
+        .min_by_key(|(s, _, cost, _)| s.cost + cost)
+        .ok_or("no clean stack layout before the loop")?;
+    need[b.ptr as usize] = body.iter().flat_map(|op| op.values()).filter(|&v| v == b.ptr).count() as u32;
+
+    // Find a layout the body can return to cheaply: start from the natural one,
+    // then retry from wherever the body tends to leave things.
+    let rename = |stack: &[u32], forward: bool| -> Vec<u32> {
+        stack
+            .iter()
+            .map(|&v| {
+                let hit = lp.carried.iter().find(|&&(id, off)| if forward { id == v } else { carried_out(off) == v });
+                match hit {
+                    Some(&(id, off)) => if forward { carried_out(off) } else { id },
+                    None if forward && v == b.ptr => b.ptr_next,
+                    None if !forward && v == b.ptr_next => b.ptr,
+                    None => v,
+                }
+            })
+            .collect()
+    };
+    let mut natural = entry_stack.clone();
+    natural.push(b.ptr);
+    let mut layout = natural.clone();
+    let mut tried: Vec<Vec<u32>> = Vec::new();
+    let mut best: Option<(u32, Vec<u8>, Vec<u8>, Vec<u32>)> = None;
+    for _ in 0..8 {
+        if tried.contains(&layout) {
+            break;
+        }
+        tried.push(layout.clone());
+        let Some((_, shift_cost, shift_bytes)) = settle(&natural, &need, |s| s == &layout[..]) else { break };
+        let target = rename(&layout, true);
+        let mut need_after = need.clone();
+        let ends = run(&body, vec![State { stack: layout.clone(), cost: 0, code: None }], &mut need_after, b.p, opt)?;
+        let closed = ends
+            .iter()
+            .filter_map(|s| settle(&s.stack, &need_after, |t| t == &target[..]).map(|(_, cost, bytes)| (s.cost + cost, s, bytes)))
+            .min_by_key(|(cost, _, _)| *cost);
+        if let Some((per_iteration, state, back)) = closed {
+            let total = shift_cost + per_iteration * lp.reps as u32;
+            if best.as_ref().map_or(true, |b| total < b.0) {
+                let mut bytes = state.bytes();
+                bytes.extend(back);
+                best = Some((total, shift_bytes, bytes, target));
+            }
+        }
+        // Next candidate: where the cheapest run ended, mapped back to entry names.
+        let Some(free) = ends.iter().min_by_key(|s| s.cost) else { break };
+        let mut next: Vec<u32> = Vec::new();
+        for v in rename(&free.stack, false) {
+            if natural.contains(&v) && !next.contains(&v) {
+                next.push(v);
+            }
+        }
+        if next.len() != natural.len() {
+            break;
+        }
+        layout = next;
+    }
+    let (loop_cost, shift_bytes, body_bytes, target) = best.ok_or("the loop body cannot return to its entry layout")?;
+
+    // prefix | table copy and pointer | layout | JUMPDEST body back-edge
+    let mut code = entry_state.bytes();
+    code.extend(entry_bytes);
+    let mut setup_gas = 0u32;
+    let mut patch = None;
+    if !columns.is_empty() {
+        code.extend(push2(table.len()));
+        code.push(0x61);
+        patch = Some(code.len());
+        code.extend([0, 0]);
+        code.extend(push_bytes(U256::from(dest)));
+        code.push(0x39);
+        setup_gas += 12 + 3 * (table.len() as u32 / 32);
+    }
+    code.extend(push_bytes(U256::from(first)));
+    code.extend(shift_bytes);
+    let head = code.len();
+    code.push(0x5b);
+    code.extend(body_bytes);
+    let depth = target.iter().rev().position(|&v| v == b.ptr_next).expect("pointer is in the layout") + 1;
+    if depth > 15 {
+        return Err("loop pointer out of reach".into());
+    }
+    code.extend(push2(limit));
+    code.push(0x80 + depth as u8);
+    code.push(0x10);
+    code.extend(push2(head));
+    code.push(0x57);
+
+    // After the last iteration the carried slots hold the last segment's values.
+    let stack: Vec<u32> = target
+        .iter()
+        .map(|&v| match lp.carried.iter().find(|&&(_, off)| carried_out(off) == v) {
+            Some(&(_, off)) => (last + off) as u32,
+            None => v,
+        })
+        .collect();
+    let cost = entry_state.cost + entry_cost + setup_gas + 3 + loop_cost + 23 * lp.reps as u32;
+    let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code })) };
+    let mut need = count_reads(&[&suffix], b.values());
+    let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;
+    let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+    Ok(finish(winner, low.outputs.len(), &table, patch, ((dest + table.len()) / 32) as u64))
+}

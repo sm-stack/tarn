@@ -1,0 +1,266 @@
+/-
+EVM semantics for the opcodes kernels are compiled to. Trusted: every bytecode
+theorem assumes these opcodes behave as written here.
+
+The machine has a program counter, so jumps are modelled. Simplifications, all
+on the safe side of "returns the stated words" (the model fails where it does
+not follow the EVM):
+- any opcode outside `opInstr` fails, and so does a PUSH cut off by the end of
+  the code;
+- memory is a list of words keyed by byte offset. MSTORE, MLOAD, CODECOPY and
+  RETURN fail unless offsets and lengths are multiples of 32, so no two words
+  overlap, and reading a word nothing wrote fails;
+- calldata is the word at each byte offset;
+- gas and the 1024 stack limit are absent: `Returns` says what the code
+  returns when it has gas to finish.
+-/
+import Adder.Lang
+
+namespace Adder
+
+/-- EVM word modulus. -/
+def W : Nat := 2 ^ 256
+
+/-- Big-endian bytes as a number. -/
+def beNat : List Nat → Nat → Nat
+  | [], acc => acc
+  | b :: bs, acc => beNat bs (acc * 256 + b)
+
+/-- The first `n` elements and the rest, or nothing if the list is shorter. -/
+def splitN {α : Type} : Nat → List α → Option (List α × List α)
+  | 0, l => some ([], l)
+  | _ + 1, [] => none
+  | n + 1, a :: l =>
+    match splitN n l with
+    | some (h, t) => some (a :: h, t)
+    | none => none
+
+def drop {α : Type} : Nat → List α → List α
+  | 0, l => l
+  | _ + 1, [] => []
+  | n + 1, _ :: l => drop n l
+
+def nth? {α : Type} : List α → Nat → Option α
+  | [], _ => none
+  | a :: _, 0 => some a
+  | _ :: l, i + 1 => nth? l i
+
+def setN {α : Type} : List α → Nat → α → List α
+  | [], _, _ => []
+  | _ :: l, 0, v => v :: l
+  | a :: l, i + 1, v => a :: setN l i v
+
+/-- DUPj: copy the j-th item from the top. -/
+def dupN {α : Type} (j : Nat) (l : List α) : Option (List α) :=
+  match nth? l (j - 1) with
+  | some v => some (v :: l)
+  | none => none
+
+/-- SWAPj: exchange the top with the item j below it. -/
+def swapN {α : Type} (j : Nat) (l : List α) : Option (List α) :=
+  match l with
+  | a :: tl =>
+    match nth? tl (j - 1) with
+    | some b => some (b :: setN tl (j - 1) a)
+    | none => none
+  | [] => none
+
+/-- Latest word stored at an offset. -/
+def lookup {α : Type} : List (Nat × α) → Nat → Option α
+  | [], _ => none
+  | (k, v) :: l, q => if k = q then some v else lookup l q
+
+def readWords (mem : List (Nat × Nat)) : Nat → Nat → Option (List Nat)
+  | _, 0 => some []
+  | off, n + 1 =>
+    match lookup mem off, readWords mem (off + 32) n with
+    | some v, some vs => some (v :: vs)
+    | _, _ => none
+
+/-- The next `n` bytes as one big-endian number, reading zeros past the end. -/
+def takeWord : Nat → List Nat → Nat → Nat
+  | 0, _, acc => acc
+  | n + 1, [], acc => takeWord n [] (acc * 256)
+  | n + 1, b :: bs, acc => takeWord n bs (acc * 256 + b)
+
+/-- CODECOPY of `n` words: word `i` of `src` lands at `dest + 32 * i`. -/
+def copyWords (src : List Nat) (dest : Nat) : Nat → List (Nat × Nat) → List (Nat × Nat)
+  | 0, mem => mem
+  | n + 1, mem => copyWords (drop 32 src) (dest + 32) n ((dest, takeWord 32 src 0) :: mem)
+
+/-- `len` bytes of `n`, least significant first. -/
+def bytesRev : Nat → Nat → List Nat
+  | 0, _ => []
+  | len + 1, n => n % 256 :: bytesRev len (n / 256)
+
+/-- A big-endian number of `len` bytes as a byte list. -/
+def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
+
+inductive Instr where
+  | add | addmod | mulmod | lt | cdload | pop | mload | mstore | codecopy
+  | jump | jumpi | jumpdest | ret
+  | push (v : Nat)
+  | dup (j : Nat)
+  | swap (j : Nat)
+  deriving DecidableEq
+
+/-- The instruction a one-byte opcode stands for. -/
+def opInstr (op : Nat) : Option Instr :=
+  if op = 0x01 then some .add
+  else if op = 0x08 then some .addmod
+  else if op = 0x09 then some .mulmod
+  else if op = 0x10 then some .lt
+  else if op = 0x35 then some .cdload
+  else if op = 0x39 then some .codecopy
+  else if op = 0x50 then some .pop
+  else if op = 0x51 then some .mload
+  else if op = 0x52 then some .mstore
+  else if op = 0x56 then some .jump
+  else if op = 0x57 then some .jumpi
+  else if op = 0x5b then some .jumpdest
+  else if op = 0xf3 then some .ret
+  else if 0x80 ≤ op ∧ op ≤ 0x8f then some (.dup (op - 0x7f))
+  else if 0x90 ≤ op ∧ op ≤ 0x9f then some (.swap (op - 0x8f))
+  else none
+
+/-- The instruction at the front of the bytes, and how many bytes it takes. -/
+def decode : List Nat → Option (Instr × Nat)
+  | [] => none
+  | op :: rest =>
+    if 0x5f ≤ op ∧ op ≤ 0x7f then
+      match splitN (op - 0x5f) rest with
+      | some (bytes, _) => some (.push (beNat bytes 0), op - 0x5f + 1)
+      | none => none
+    else
+      match opInstr op with
+      | some i => some (i, 1)
+      | none => none
+
+/-- Offsets of the JUMPDEST opcodes, found as the EVM finds them: reading the
+    code from its start and skipping the data of each PUSH. `skip` is how many
+    data bytes remain to skip. -/
+def jumpdests : List Nat → Nat → Nat → List Nat
+  | [], _, _ => []
+  | _ :: rest, pc, skip + 1 => jumpdests rest (pc + 1) skip
+  | op :: rest, pc, 0 =>
+    let next := jumpdests rest (pc + 1) (if 0x5f ≤ op ∧ op ≤ 0x7f then op - 0x5f else 0)
+    if op = 0x5b then pc :: next else next
+
+def elem : Nat → List Nat → Bool
+  | _, [] => false
+  | d, a :: l => if a = d then true else elem d l
+
+/-- A jump to `d` is allowed. -/
+def isDest (code : List Nat) (d : Nat) : Bool := elem d (jumpdests code 0 0)
+
+structure Machine where
+  pc : Nat
+  stack : List Nat
+  mem : List (Nat × Nat)
+
+inductive Step where
+  | next (m : Machine)
+  | done (out : List Nat)
+  | fail
+
+/-- Run instruction `i`, where `next` is the offset of the instruction after it. -/
+def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) : Step :=
+  match i with
+  | .push v => .next ⟨next, v :: m.stack, m.mem⟩
+  | .dup j =>
+    match dupN j m.stack with
+    | some s => .next ⟨next, s, m.mem⟩
+    | none => .fail
+  | .swap j =>
+    match swapN j m.stack with
+    | some s => .next ⟨next, s, m.mem⟩
+    | none => .fail
+  | .pop =>
+    match m.stack with
+    | _ :: s => .next ⟨next, s, m.mem⟩
+    | _ => .fail
+  | .cdload =>
+    match m.stack with
+    | o :: s => .next ⟨next, cd o :: s, m.mem⟩
+    | _ => .fail
+  | .add =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (a + b) % W :: s, m.mem⟩
+    | _ => .fail
+  | .addmod =>
+    match m.stack with
+    | a :: b :: n :: s => .next ⟨next, (if n = 0 then 0 else (a + b) % n) :: s, m.mem⟩
+    | _ => .fail
+  | .mulmod =>
+    match m.stack with
+    | a :: b :: n :: s => .next ⟨next, (if n = 0 then 0 else (a * b) % n) :: s, m.mem⟩
+    | _ => .fail
+  | .lt =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (if a < b then 1 else 0) :: s, m.mem⟩
+    | _ => .fail
+  | .mload =>
+    match m.stack with
+    | o :: s =>
+      if o % 32 = 0 then
+        match lookup m.mem o with
+        | some v => .next ⟨next, v :: s, m.mem⟩
+        | none => .fail
+      else .fail
+    | _ => .fail
+  | .mstore =>
+    match m.stack with
+    | o :: v :: s => if o % 32 = 0 then .next ⟨next, s, (o, v) :: m.mem⟩ else .fail
+    | _ => .fail
+  | .codecopy =>
+    match m.stack with
+    | dest :: off :: len :: s =>
+      if dest % 32 = 0 ∧ len % 32 = 0 then
+        .next ⟨next, s, copyWords (drop off code) dest (len / 32) m.mem⟩
+      else .fail
+    | _ => .fail
+  | .jump =>
+    match m.stack with
+    | d :: s => if isDest code d = true then .next ⟨d, s, m.mem⟩ else .fail
+    | _ => .fail
+  | .jumpi =>
+    match m.stack with
+    | d :: c :: s =>
+      if c = 0 then .next ⟨next, s, m.mem⟩
+      else if isDest code d = true then .next ⟨d, s, m.mem⟩
+      else .fail
+    | _ => .fail
+  | .jumpdest => .next ⟨next, m.stack, m.mem⟩
+  | .ret =>
+    match m.stack with
+    | o :: len :: _ =>
+      if o % 32 = 0 ∧ len % 32 = 0 then
+        match readWords m.mem o (len / 32) with
+        | some out => .done out
+        | none => .fail
+      else .fail
+    | _ => .fail
+
+/-- One step: decode at the program counter and run. -/
+def step (cd : Calldata) (code : List Nat) (m : Machine) : Step :=
+  match decode (drop m.pc code) with
+  | some (i, len) => execI cd code i (m.pc + len) m
+  | none => .fail
+
+def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option (List Nat)
+  | 0, _ => none
+  | fuel + 1, m =>
+    match step cd code m with
+    | .next m' => exec cd code fuel m'
+    | .done out => some out
+    | .fail => none
+
+/-- From machine state `m`, the code reaches RETURN with these words. -/
+def Reaches (cd : Calldata) (code : List Nat) (m : Machine) (out : List Nat) : Prop :=
+  ∃ fuel, exec cd code fuel m = some out
+
+/-- Called with this calldata, the code returns these words. -/
+def Returns (cd : Calldata) (code : List Nat) (out : List Nat) : Prop :=
+  Reaches cd code ⟨0, [], []⟩ out
+
+end Adder

@@ -1,0 +1,10 @@
+//! The optimizer: a kernel graph in, EVM bytecode out, and a check of the
+//! bytes against the graph. None of it is trusted; see `formal/` for what is.
+
+pub mod codegen;
+pub mod field;
+pub mod graph;
+pub mod lift;
+pub mod lower;
+pub mod period;
+pub mod yul;

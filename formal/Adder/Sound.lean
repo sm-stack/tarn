@@ -1,0 +1,701 @@
+/-
+Soundness of the checker: if every segment of a check is accepted, running the
+bytecode returns the values of the kernel's output nodes, on every calldata.
+-/
+import Adder.Check
+
+namespace Adder
+
+/-- What a tag promises about the word it labels. -/
+def TagOk (cd : Calldata) (g : List Node) : Tag → Nat → Prop
+  | .lit c, v => v = c
+  | .val i b, v => v % P = den cd g i ∧ v ≤ b
+
+/-- Two lists related item by item. -/
+def Rel {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | [], [] => True
+  | a :: as, b :: bs => R a b ∧ Rel R as bs
+  | _, _ => False
+
+theorem rel_nth? {α β : Type} {R : α → β → Prop} :
+    ∀ (ts : List α) (st : List β) (k : Nat) (t : α),
+      Rel R ts st → nth? ts k = some t → ∃ v, nth? st k = some v ∧ R t v
+  | [], _, _, _, _, h => by simp [nth?] at h
+  | _ :: _, [], _, _, hr, _ => by simp [Rel] at hr
+  | a :: _, b :: _, 0, t, hr, h => by
+      have : a = t := by simpa [nth?] using h
+      subst this
+      exact ⟨b, rfl, hr.1⟩
+  | _ :: ts, _ :: st, k + 1, t, hr, h => by
+      have h' : nth? ts k = some t := by simpa [nth?] using h
+      obtain ⟨v, hv, hR⟩ := rel_nth? ts st k t hr.2 h'
+      exact ⟨v, by simpa [nth?] using hv, hR⟩
+
+theorem rel_setN {α β : Type} {R : α → β → Prop} {t : α} {v : β} (htv : R t v) :
+    ∀ (ts : List α) (st : List β) (k : Nat), Rel R ts st → Rel R (setN ts k t) (setN st k v)
+  | [], [], _, _ => by simp [setN, Rel]
+  | [], _ :: _, _, hr => by simp [Rel] at hr
+  | _ :: _, [], _, hr => by simp [Rel] at hr
+  | _ :: _, _ :: _, 0, hr => by exact ⟨htv, hr.2⟩
+  | _ :: ts, _ :: st, k + 1, hr => by exact ⟨hr.1, rel_setN htv ts st k hr.2⟩
+
+theorem rel_dupN {α β : Type} {R : α → β → Prop} {j : Nat} {ts ts' : List α} {st : List β}
+    (hr : Rel R ts st) (h : dupN j ts = some ts') : ∃ st', dupN j st = some st' ∧ Rel R ts' st' := by
+  unfold dupN at h
+  split at h
+  · rename_i t ht
+    obtain ⟨v, hv, hR⟩ := rel_nth? ts st _ t hr ht
+    have : ts' = t :: ts := by simpa using h.symm
+    subst this
+    exact ⟨v :: st, by simp [dupN, hv], hR, hr⟩
+  · simp at h
+
+theorem rel_swapN {α β : Type} {R : α → β → Prop} {j : Nat} {ts ts' : List α} {st : List β}
+    (hr : Rel R ts st) (h : swapN j ts = some ts') : ∃ st', swapN j st = some st' ∧ Rel R ts' st' := by
+  cases ts with
+  | nil => simp [swapN] at h
+  | cons a tl =>
+    cases st with
+    | nil => simp [Rel] at hr
+    | cons b sl =>
+      simp only [swapN] at h
+      split at h
+      · rename_i t ht
+        obtain ⟨v, hv, hR⟩ := rel_nth? tl sl _ t hr.2 ht
+        have : ts' = t :: setN tl (j - 1) a := by simpa using h.symm
+        subst this
+        exact ⟨v :: setN sl (j - 1) b, by simp [swapN, hv], hR, rel_setN hr.1 tl sl _ hr.2⟩
+      · simp at h
+
+/-- Tagged memory and real memory hold the same offsets, each word as its tag says. -/
+def MemOk (cd : Calldata) (g : List Node) : List (Nat × Tag) → List (Nat × Nat) → Prop :=
+  Rel (fun p q => p.1 = q.1 ∧ TagOk cd g p.2 q.2)
+
+theorem mem_lookup {cd : Calldata} {g : List Node} :
+    ∀ (mt : List (Nat × Tag)) (mem : List (Nat × Nat)) (k : Nat) (t : Tag),
+      MemOk cd g mt mem → lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk cd g t v
+  | [], _, _, _, _, h => by simp [lookup] at h
+  | _ :: _, [], _, _, hr, _ => by simp [MemOk, Rel] at hr
+  | (o, t0) :: mt, (o', v0) :: mem, k, t, hr, h => by
+      have hr' : (o = o' ∧ TagOk cd g t0 v0) ∧ MemOk cd g mt mem := hr
+      obtain ⟨⟨ho, h0⟩, hrest⟩ := hr'
+      subst ho
+      by_cases hk : o = k
+      · have : t0 = t := by simpa [lookup, hk] using h
+        subst this
+        exact ⟨v0, by simp [lookup, hk], h0⟩
+      · have h' : lookup mt k = some t := by simpa [lookup, hk] using h
+        obtain ⟨v, hv, hR⟩ := mem_lookup mt mem k t hrest h'
+        exact ⟨v, by simpa [lookup, hk] using hv, hR⟩
+
+/-- The checker's tries stand for this kernel and for the checker's code. -/
+structure CtxOk (g : List Node) (c : Ctx) : Prop where
+  graph : graphOk g c.graph c.nodes = true
+  table : tableOk c.table c.stop c.code 0 0 = true
+
+theorem ctx_node {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat} {nd : Node}
+    (h : c.node r = some nd) : nodeAt g r = some nd := by
+  unfold Ctx.node at h
+  split at h
+  · rename_i hr
+    exact graph_node hc.graph hr h
+  · cases h
+
+theorem tagIs_sound {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {t : Tag} {v x : Nat} (ht : TagOk cd g t v) (h : tagIs c t x = true) : v % P = den cd g x ∧ v ≤ bnd t := by
+  cases t with
+  | val i b =>
+    have : i = x := by simpa [tagIs] using h
+    subst this
+    exact ht
+  | lit k =>
+    have hv : v = k := ht
+    subst hv
+    simp only [tagIs] at h
+    split at h
+    · rename_i k' hk
+      have : k' = v := by simpa using h
+      subst this
+      exact ⟨(den_const cd g (ctx_node hc hk)).symm, Nat.le_refl _⟩
+    · simp at h
+
+/-- Both operands stand for the two nodes read, in one order or the other. -/
+theorem okPair_sound {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {a b : Tag} {va vb x y : Nat}
+    (ha : TagOk cd g a va) (hb : TagOk cd g b vb) (h : okPair c a b x y = true) :
+    va ≤ bnd a ∧ vb ≤ bnd b ∧
+      ((va % P = den cd g x ∧ vb % P = den cd g y) ∨ (va % P = den cd g y ∧ vb % P = den cd g x)) := by
+  simp only [okPair, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · have ⟨e1, b1⟩ := tagIs_sound hc ha h1
+    have ⟨e2, b2⟩ := tagIs_sound hc hb h2
+    exact ⟨b1, b2, Or.inl ⟨e1, e2⟩⟩
+  · have ⟨e1, b1⟩ := tagIs_sound hc ha h1
+    have ⟨e2, b2⟩ := tagIs_sound hc hb h2
+    exact ⟨b1, b2, Or.inr ⟨e1, e2⟩⟩
+
+theorem P_pos : 0 < P := by decide
+
+theorem P_lt_W : P < W := by decide
+
+theorem checkOuts_sound {cd : Calldata} {g : List Node} {mt : List (Nat × Tag)} {mem : List (Nat × Nat)}
+    (hm : MemOk cd g mt mem) :
+    ∀ (outs : List Nat) (off : Nat), checkOuts mt off outs = true →
+      readWords mem off outs.length = some (outs.map (den cd g))
+  | [], _, _ => rfl
+  | o :: os, off, h => by
+      simp only [checkOuts] at h
+      split at h
+      · rename_i r b hl
+        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+        obtain ⟨⟨hro, hb⟩, hrest⟩ := h
+        subst hro
+        obtain ⟨v, hv, hmod, hle⟩ := mem_lookup mt mem off _ hm hl
+        have hvP : v < P := Nat.lt_of_le_of_lt hle hb
+        have hval : v = den cd g r := by rw [← hmod, Nat.mod_eq_of_lt hvP]
+        have ih := checkOuts_sound hm os (off + 32) hrest
+        simp [readWords, hv, ih, hval]
+      · simp at h
+
+theorem rel_cons {α β : Type} {R : α → β → Prop} {a : α} {t : List α} {st : List β}
+    (h : Rel R (a :: t) st) : ∃ va sl, st = va :: sl ∧ R a va ∧ Rel R t sl := by
+  cases st with
+  | nil => simp [Rel] at h
+  | cons va sl => exact ⟨va, sl, rfl, h.1, h.2⟩
+
+theorem rel_cons2 {α β : Type} {R : α → β → Prop} {a b : α} {t : List α} {st : List β}
+    (h : Rel R (a :: b :: t) st) : ∃ va vb sl, st = va :: vb :: sl ∧ R a va ∧ R b vb ∧ Rel R t sl := by
+  obtain ⟨va, sl, rfl, ha, h'⟩ := rel_cons h
+  obtain ⟨vb, sl', rfl, hb, h''⟩ := rel_cons h'
+  exact ⟨va, vb, sl', rfl, ha, hb, h''⟩
+
+theorem rel_cons3 {α β : Type} {R : α → β → Prop} {a b c : α} {t : List α} {st : List β}
+    (h : Rel R (a :: b :: c :: t) st) :
+    ∃ va vb vc sl, st = va :: vb :: vc :: sl ∧ R a va ∧ R b vb ∧ R c vc ∧ Rel R t sl := by
+  obtain ⟨va, vb, sl, rfl, ha, hb, h'⟩ := rel_cons2 h
+  obtain ⟨vc, sl', rfl, hc, h''⟩ := rel_cons h'
+  exact ⟨va, vb, vc, sl', rfl, ha, hb, hc, h''⟩
+
+/-- A literal on the tag stack is that word on the machine's. -/
+theorem rel_lit {cd : Calldata} {g : List Node} {k : Nat} {t : List Tag} {st : List Nat}
+    (h : Rel (TagOk cd g) (.lit k :: t) st) : ∃ sl, st = k :: sl ∧ Rel (TagOk cd g) t sl := by
+  obtain ⟨v, sl, rfl, hv, ht⟩ := rel_cons h
+  have : v = k := hv
+  subst this
+  exact ⟨sl, rfl, ht⟩
+
+theorem copy_ok {cd : Calldata} {g : List Node} :
+    ∀ (n : Nat) (src : List Nat) (dest : Nat) (mt : List (Nat × Tag)) (mem : List (Nat × Nat)),
+      MemOk cd g mt mem → MemOk cd g (copyTags src dest n mt) (copyWords src dest n mem)
+  | 0, _, _, _, _, h => h
+  | n + 1, src, dest, mt, mem, h => by
+      simp only [copyTags, copyWords]
+      exact copy_ok n (drop 32 src) (dest + 32) _ _ ⟨⟨rfl, rfl⟩, h⟩
+
+/-! ### The instruction table -/
+
+theorem decode_len {op : Nat} {rest : List Nat} {i : Instr} {len : Nat} (h : decode (op :: rest) = some (i, len)) :
+    len - 1 = (if 0x5f ≤ op ∧ op ≤ 0x7f then op - 0x5f else 0) := by
+  unfold decode at h
+  by_cases hp : 0x5f ≤ op ∧ op ≤ 0x7f
+  · simp only [hp, and_self, if_true] at h ⊢
+    split at h
+    · cases h
+      omega
+    · cases h
+  · simp only [hp, if_false] at h ⊢
+    split at h
+    · cases h
+      rfl
+    · cases h
+
+theorem drop_succ {α : Type} (n : Nat) (a : α) (l : List α) : drop (n + 1) (a :: l) = drop n l := rfl
+
+/-- An entry of a checked table is the instruction the model decodes there,
+    and a JUMPDEST entry is a destination the model allows. -/
+theorem table_get {t : Trie (Instr × Nat)} {stop : Nat} :
+    ∀ (l : List Nat) (base skip : Nat), tableOk t stop l base skip = true →
+      ∀ (pc : Nat) (i : Instr) (len : Nat), base ≤ pc → pc < stop → t.get pc = some (i, len) →
+        decode (drop (pc - base) l) = some (i, len) ∧ (i = .jumpdest → elem pc (jumpdests l base skip) = true)
+  | [], base, _, h, pc, _, _, hb, hp, _ => by
+      simp only [tableOk, decide_eq_true_eq] at h
+      omega
+  | op :: rest, base, s + 1, h, pc, i, len, hb, hp, hg => by
+      simp only [tableOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with hstop | ⟨hnone, hrest⟩
+      · omega
+      · have hne : pc ≠ base := by
+          intro e
+          subst e
+          rw [hnone] at hg
+          cases hg
+        have e : pc - base = (pc - (base + 1)) + 1 := by omega
+        have ih := table_get rest (base + 1) s hrest pc i len (by omega) hp hg
+        rw [e, drop_succ]
+        exact ⟨ih.1, fun hj => by simpa [jumpdests] using ih.2 hj⟩
+  | op :: rest, base, 0, h, pc, i, len, hb, hp, hg => by
+      simp only [tableOk, Bool.or_eq_true, decide_eq_true_eq] at h
+      rcases h with hstop | h
+      · omega
+      · split at h
+        · rename_i i0 len0 hd
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨⟨hhere, hjd⟩, hrest⟩ := h
+          by_cases e : pc = base
+          · subst e
+            rw [hhere] at hg
+            cases hg
+            refine ⟨by simpa [drop] using hd, fun hj => ?_⟩
+            have hop := hjd hj
+            simp [jumpdests, hop, elem]
+          · have e' : pc - base = (pc - (base + 1)) + 1 := by omega
+            have ih := table_get rest (base + 1) (len0 - 1) hrest pc i len (by omega) hp hg
+            rw [e', drop_succ]
+            refine ⟨ih.1, fun hj => ?_⟩
+            have hmem := ih.2 hj
+            rw [decode_len hd] at hmem
+            simp only [jumpdests]
+            split
+            · simp only [elem]
+              split
+              · rfl
+              · exact hmem
+            · exact hmem
+        · cases h
+
+theorem instr_decode {g : List Node} {c : Ctx} (hc : CtxOk g c) {pc : Nat} {i : Instr} {len : Nat}
+    (h : c.instr pc = some (i, len)) : decode (drop pc c.code) = some (i, len) := by
+  unfold Ctx.instr at h
+  split at h
+  · rename_i hp
+    have := (table_get c.code 0 0 hc.table pc i len (Nat.zero_le _) hp h).1
+    simpa using this
+  · cases h
+
+theorem dest_sound {g : List Node} {c : Ctx} (hc : CtxOk g c) {d : Nat}
+    (h : c.dest d = true) : isDest c.code d = true := by
+  unfold Ctx.dest at h
+  split at h
+  · rename_i len hi
+    unfold Ctx.instr at hi
+    split at hi
+    · rename_i hp
+      exact (table_get c.code 0 0 hc.table d .jumpdest len (Nat.zero_le _) hp hi).2 rfl
+    · cases hi
+  · cases h
+
+/-! ### One instruction -/
+
+/-- The machine is where the checker thinks it is, and the tags describe it. -/
+def StateOk (cd : Calldata) (g : List Node) (s : CState) (m : Machine) : Prop :=
+  m.pc = s.pc ∧ Rel (TagOk cd g) s.tags m.stack ∧ MemOk cd g s.mem m.mem
+
+/-- One accepted instruction: the machine takes the same step and the tags still describe it. -/
+theorem cexec_next {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : Rel (TagOk cd g) s.tags m.stack) (hm : MemOk cd g s.mem m.mem)
+    (h : cexec c i nxt s w = .next s' w') :
+    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk cd g s' m' := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  simp only at hs hm
+  cases i with
+  | push v =>
+    simp only [cexec] at h
+    cases h
+    exact ⟨⟨nxt, v :: st, mem⟩, rfl, rfl, ⟨rfl, hs⟩, hm⟩
+  | dup j =>
+    simp only [cexec] at h
+    split at h
+    · rename_i t ht
+      cases h
+      obtain ⟨st', hd, hr⟩ := rel_dupN hs ht
+      exact ⟨⟨nxt, st', mem⟩, by simp [execI, hd], rfl, hr, hm⟩
+    · cases h
+  | swap j =>
+    simp only [cexec] at h
+    split at h
+    · rename_i t ht
+      cases h
+      obtain ⟨st', hd, hr⟩ := rel_swapN hs ht
+      exact ⟨⟨nxt, st', mem⟩, by simp [execI, hd], rfl, hr, hm⟩
+    · cases h
+  | pop =>
+    simp only [cexec] at h
+    split at h
+    · cases h
+      obtain ⟨va, sl, rfl, _, ht⟩ := rel_cons hs
+      exact ⟨⟨nxt, sl, mem⟩, rfl, rfl, ht, hm⟩
+    · cases h
+  | cdload =>
+    simp only [cexec] at h
+    split at h
+    · rename_i o t r w0
+      split at h
+      · rename_i hn
+        cases h
+        obtain ⟨sl, rfl, ht⟩ := rel_lit hs
+        refine ⟨⟨nxt, cd o :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_input cd g (ctx_node hc hn)]
+        · have := hcd o
+          omega
+      · cases h
+    · cases h
+  | add =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a b t
+      cases h
+      obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
+      obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
+      exact ⟨⟨nxt, (a + b) % W :: sl', mem⟩, rfl, rfl, ⟨rfl, ht⟩, hm⟩
+    · rename_i a b t _
+      split at h
+      · rename_i r w0
+        split at h
+        · rename_i x y hn
+          split at h
+          · rename_i hcond
+            cases h
+            obtain ⟨hok, hx, hy, hbound⟩ := hcond
+            obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+            obtain ⟨la, lb, hor⟩ := okPair_sound hc ha hb hok
+            have hsum : va + vb < W := by omega
+            refine ⟨⟨nxt, (va + vb) % W :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+            · rw [Nat.mod_eq_of_lt hsum, den_add cd g (ctx_node hc hn) hx hy, Nat.add_mod]
+              rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
+              · rw [e1, e2]
+              · rw [e1, e2, Nat.add_comm]
+            · rw [Nat.mod_eq_of_lt hsum]
+              omega
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  | addmod =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a b n t r w0
+      split at h
+      · rename_i x y hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hnP, hok, hx, hy⟩ := hcond
+          obtain ⟨va, vb, vn, sl, rfl, ha, hb, hnv, ht⟩ := rel_cons3 hs
+          have hvn : vn = P := by rw [← hnP]; exact hnv
+          subst hvn
+          obtain ⟨_, _, hor⟩ := okPair_sound hc ha hb hok
+          have hP : P ≠ 0 := Nat.pos_iff_ne_zero.mp P_pos
+          refine ⟨⟨nxt, (va + vb) % P :: sl, mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+          · rw [Nat.mod_mod, den_add cd g (ctx_node hc hn) hx hy, Nat.add_mod]
+            rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
+            · rw [e1, e2]
+            · rw [e1, e2, Nat.add_comm]
+          · have := Nat.mod_lt (va + vb) P_pos
+            omega
+        · cases h
+      · cases h
+    · cases h
+  | mulmod =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a b n t r w0
+      split at h
+      · rename_i x y hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hnP, hok, hx, hy⟩ := hcond
+          obtain ⟨va, vb, vn, sl, rfl, ha, hb, hnv, ht⟩ := rel_cons3 hs
+          have hvn : vn = P := by rw [← hnP]; exact hnv
+          subst hvn
+          obtain ⟨_, _, hor⟩ := okPair_sound hc ha hb hok
+          have hP : P ≠ 0 := Nat.pos_iff_ne_zero.mp P_pos
+          refine ⟨⟨nxt, (va * vb) % P :: sl, mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+          · rw [Nat.mod_mod, den_mul cd g (ctx_node hc hn) hx hy, Nat.mul_mod]
+            rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
+            · rw [e1, e2]
+            · rw [e1, e2, Nat.mul_comm]
+          · have := Nat.mod_lt (va * vb) P_pos
+            omega
+        · cases h
+      · cases h
+    · cases h
+  | lt =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a b t
+      cases h
+      obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
+      obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
+      exact ⟨⟨nxt, (if a < b then 1 else 0) :: sl', mem⟩, rfl, rfl, ⟨rfl, ht⟩, hm⟩
+    · cases h
+  | mload =>
+    simp only [cexec] at h
+    split at h
+    · rename_i o t
+      split at h
+      · rename_i ho
+        split at h
+        · rename_i v hv
+          cases h
+          obtain ⟨sl, rfl, ht⟩ := rel_lit hs
+          obtain ⟨val, hval, hok⟩ := mem_lookup mt mem o v hm hv
+          exact ⟨⟨nxt, val :: sl, mem⟩, by simp [execI, ho, hval], rfl, ⟨hok, ht⟩, hm⟩
+        · cases h
+      · cases h
+    · cases h
+  | mstore =>
+    simp only [cexec] at h
+    split at h
+    · rename_i o v t
+      split at h
+      · rename_i ho
+        cases h
+        obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
+        obtain ⟨vv, sl', rfl, hv, ht⟩ := rel_cons hs'
+        exact ⟨⟨nxt, sl', (o, vv) :: mem⟩, by simp [execI, ho], rfl, ht, ⟨⟨rfl, hv⟩, hm⟩⟩
+      · cases h
+    · cases h
+  | codecopy =>
+    simp only [cexec] at h
+    split at h
+    · rename_i dest off len t
+      split at h
+      · rename_i hal
+        cases h
+        obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+        obtain ⟨sl1, rfl, hs2⟩ := rel_lit hs1
+        obtain ⟨sl2, rfl, ht⟩ := rel_lit hs2
+        exact ⟨⟨nxt, sl2, copyWords (drop off c.code) dest (len / 32) mem⟩, by simp [execI, hal], rfl, ht,
+          copy_ok _ _ _ _ _ hm⟩
+      · cases h
+    · cases h
+  | jump =>
+    simp only [cexec] at h
+    split at h
+    · rename_i d t
+      split at h
+      · rename_i hd
+        cases h
+        obtain ⟨sl, rfl, ht⟩ := rel_lit hs
+        exact ⟨⟨d, sl, mem⟩, by simp [execI, dest_sound hc hd], rfl, ht, hm⟩
+      · cases h
+    · cases h
+  | jumpi =>
+    simp only [cexec] at h
+    split at h
+    · rename_i d cond t
+      obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+      obtain ⟨sl1, rfl, ht⟩ := rel_lit hs1
+      split at h
+      · rename_i hz
+        cases h
+        exact ⟨⟨nxt, sl1, mem⟩, by simp [execI, hz], rfl, ht, hm⟩
+      · rename_i hz
+        split at h
+        · rename_i hd
+          cases h
+          exact ⟨⟨d, sl1, mem⟩, by simp [execI, hz, dest_sound hc hd], rfl, ht, hm⟩
+        · cases h
+    · cases h
+  | jumpdest =>
+    simp only [cexec] at h
+    cases h
+    exact ⟨⟨nxt, st, mem⟩, rfl, rfl, hs, hm⟩
+  | ret =>
+    simp only [cexec] at h
+    split at h
+    · split at h <;> cases h
+    · cases h
+
+/-- Only RETURN ends the check, and then the machine returns the output nodes' values. -/
+theorem cexec_done {cd : Calldata} {g : List Node} {c : Ctx}
+    {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
+    (hs : Rel (TagOk cd g) s.tags m.stack) (hm : MemOk cd g s.mem m.mem)
+    (h : cexec c i nxt s w = .done) : execI cd c.code i nxt m = .done (c.outs.map (den cd g)) := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  simp only at hs hm
+  cases i with
+  | ret =>
+    simp only [cexec] at h
+    split at h
+    · rename_i o len t
+      split at h
+      · rename_i hcond
+        obtain ⟨ho, hlen, hout⟩ := hcond
+        obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+        obtain ⟨sl1, rfl, _⟩ := rel_lit hs1
+        subst hlen
+        have hw := checkOuts_sound hm c.outs o hout
+        simp [execI, ho, Nat.mul_mod_right, hw]
+      · cases h
+    · cases h
+  | push v => simp [cexec] at h
+  | jumpdest => simp [cexec] at h
+  | dup j => simp only [cexec] at h; split at h <;> cases h
+  | swap j => simp only [cexec] at h; split at h <;> cases h
+  | pop => simp only [cexec] at h; split at h <;> cases h
+  | cdload =>
+    simp only [cexec] at h
+    split at h
+    · split at h <;> cases h
+    · cases h
+  | add =>
+    simp only [cexec] at h
+    split at h
+    · cases h
+    · split at h
+      · split at h
+        · split at h <;> cases h
+        · cases h
+      · cases h
+    · cases h
+  | addmod =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | mulmod =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | lt => simp only [cexec] at h; split at h <;> cases h
+  | mload =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | mstore =>
+    simp only [cexec] at h
+    split at h
+    · split at h <;> cases h
+    · cases h
+  | codecopy =>
+    simp only [cexec] at h
+    split at h
+    · split at h <;> cases h
+    · cases h
+  | jump =>
+    simp only [cexec] at h
+    split at h
+    · split at h <;> cases h
+    · cases h
+  | jumpi =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · cases h
+      · split at h <;> cases h
+    · cases h
+
+/-! ### Steps, segments, whole runs -/
+
+theorem cstep_next {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : StateOk cd g s m) (h : cstep c s w = .next s' w') :
+    ∃ m', step cd c.code m = .next m' ∧ StateOk cd g s' m' := by
+  unfold cstep at h
+  split at h
+  · rename_i i len hi
+    obtain ⟨hpc, hst, hmem⟩ := hs
+    obtain ⟨m', hm', hok⟩ := cexec_next hc hcd hst hmem h
+    refine ⟨m', ?_, hok⟩
+    unfold step
+    rw [hpc, instr_decode hc hi]
+    exact hm'
+  · cases h
+
+theorem cstep_done {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {s : CState} {w : List Nat} {m : Machine}
+    (hs : StateOk cd g s m) (h : cstep c s w = .done) : step cd c.code m = .done (c.outs.map (den cd g)) := by
+  unfold cstep at h
+  split at h
+  · rename_i i len hi
+    obtain ⟨hpc, hst, hmem⟩ := hs
+    unfold step
+    rw [hpc, instr_decode hc hi]
+    exact cexec_done hst hmem h
+  · cases h
+
+theorem reaches_next {cd : Calldata} {code : List Nat} {m m' : Machine} {out : List Nat}
+    (h : step cd code m = .next m') : Reaches cd code m' out → Reaches cd code m out
+  | ⟨fuel, hf⟩ => ⟨fuel + 1, by simp [exec, h, hf]⟩
+
+theorem reaches_done {cd : Calldata} {code : List Nat} {m : Machine} {out : List Nat}
+    (h : step cd code m = .done out) : Reaches cd code m out :=
+  ⟨1, by simp [exec, h]⟩
+
+/-- Checked steps that stop at a state: the machine gets to a state it describes. -/
+theorem crun_at {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {b : CState} {out : List Nat}
+    (k : ∀ m', StateOk cd g b m' → Reaches cd c.code m' out) :
+    ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
+      StateOk cd g s m → crun c n s w = .at b → Reaches cd c.code m out
+  | 0, s, _, m, hs, h => by
+      simp only [crun] at h
+      cases h
+      exact k m hs
+  | n + 1, s, w, m, hs, h => by
+      simp only [crun] at h
+      split at h
+      · rename_i s' w' hstep
+        obtain ⟨m', hm', hs'⟩ := cstep_next hc hcd hs hstep
+        exact reaches_next hm' (crun_at hc hcd k n s' w' m' hs' h)
+      · cases h
+      · cases h
+
+/-- Checked steps that end in RETURN: the machine returns the kernel's outputs. -/
+theorem crun_done {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) :
+    ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
+      StateOk cd g s m → crun c n s w = .done → Reaches cd c.code m (c.outs.map (den cd g))
+  | 0, _, _, _, _, h => by simp [crun] at h
+  | n + 1, s, w, m, hs, h => by
+      simp only [crun] at h
+      split at h
+      · rename_i s' w' hstep
+        obtain ⟨m', hm', hs'⟩ := cstep_next hc hcd hs hstep
+        exact reaches_next hm' (crun_done hc hcd n s' w' m' hs' h)
+      · rename_i hstep
+        exact reaches_done (cstep_done hc hs hstep)
+      · cases h
+
+/-- SEGMENT. An accepted segment carries any machine its first state describes
+    to one its last state describes; what holds from there holds from here. -/
+theorem seg_sound {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {n : Nat} {a b : CState} {w : List Nat} (h : segOk c n a b w = true)
+    {m : Machine} (hm : StateOk cd g a m) {out : List Nat}
+    (k : ∀ m', StateOk cd g b m' → Reaches cd c.code m' out) : Reaches cd c.code m out := by
+  unfold segOk at h
+  split at h
+  · rename_i s hrun
+    have : s = b := by simpa using h
+    subst this
+    exact crun_at hc hcd k n a w m hm hrun
+  · cases h
+
+/-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
+theorem last_sound {cd : Calldata} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk c n a w = true)
+    {m : Machine} (hm : StateOk cd g a m) : Reaches cd c.code m (c.outs.map (den cd g)) := by
+  unfold lastOk at h
+  split at h
+  · rename_i hrun
+    exact crun_done hc hcd n a w m hm hrun
+  · cases h
+
+/-- The machine starts as the first checker state says: at offset 0, empty. -/
+theorem start_ok (cd : Calldata) (g : List Node) : StateOk cd g ⟨0, [], []⟩ ⟨0, [], []⟩ :=
+  ⟨rfl, by simp [Rel], by simp [MemOk, Rel]⟩
+
+end Adder

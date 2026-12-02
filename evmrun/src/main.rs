@@ -1,0 +1,146 @@
+//! Gas profiles and differential runs of contract bytecode (revm, Osaka).
+//!
+//!   evmrun prof <code> <nwords>                               gas by opcode on one random input
+//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...]
+//!                                                             same output on <count> inputs, and mean gas
+//!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
+//!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
+//!
+//! <code> is a forge artifact JSON or a file holding runtime hex. It is placed
+//! at 0xc0de; each <address>=<code> adds another contract. Inputs are <nwords>
+//! 32-byte words, after the selector if one is given.
+
+use evmrun::{from_hex, load_code, to_hex, Outcome, World};
+use revm::primitives::{uint, Address, U256};
+use std::collections::BTreeMap;
+
+/// BN254 scalar field modulus: inputs cluster around it to hit reduction edges.
+const PRIME: U256 = uint!(0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001_U256);
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn word(&mut self) -> U256 {
+        U256::from_limbs([self.next(), self.next(), self.next(), self.next()])
+    }
+}
+
+/// Edge words first, then by turns a word below the modulus and any 256-bit word.
+fn inputs(rng: &mut Rng, words: usize, round: usize) -> Vec<u8> {
+    let edge = [U256::ZERO, U256::from(1), PRIME - U256::from(1), PRIME, PRIME + U256::from(1), U256::MAX];
+    let mut out = Vec::with_capacity(32 * words);
+    for i in 0..words {
+        let word = if round < edge.len() {
+            edge[(round + i * (round % 3)) % edge.len()]
+        } else if round % 2 == 0 {
+            rng.word() % PRIME
+        } else {
+            rng.word()
+        };
+        out.extend_from_slice(&word.to_be_bytes::<32>());
+    }
+    out
+}
+
+fn group(name: &str) -> &'static str {
+    match name {
+        "MULMOD" | "ADDMOD" | "ADD" | "MOD" | "SHL" | "MUL" => "arithmetic",
+        "POP" => "stack shuffling",
+        "MLOAD" | "MSTORE" | "CODECOPY" | "MCOPY" => "memory",
+        "JUMP" | "JUMPI" | "JUMPDEST" => "control",
+        _ if name.starts_with("DUP") || name.starts_with("SWAP") => "stack shuffling",
+        _ if name.starts_with("PUSH") => "push",
+        _ => "other",
+    }
+}
+
+fn world(code: &str, others: &[String]) -> World {
+    let mut world = World::new(&load_code(code));
+    for other in others {
+        let (address, path) = other.split_once('=').expect("expected <address>=<code>");
+        world.deploy(address.parse::<Address>().expect("address"), &load_code(path));
+    }
+    world
+}
+
+fn describe(outcome: &Outcome) -> String {
+    format!("ret={} gas={} err={}", to_hex(&outcome.output), outcome.gas, outcome.error.as_deref().unwrap_or("none"))
+}
+
+fn prof(code: &str, words: usize) {
+    let bytes = load_code(code);
+    let (outcome, profile) = World::new(&bytes).profile(&inputs(&mut Rng(0x9e3779b97f4a7c15), words, 100));
+    if let Some(why) = &outcome.error {
+        panic!("{why}");
+    }
+    println!("runtime={}B gas={} ret={}B", bytes.len(), outcome.gas, outcome.output.len());
+    let mut groups: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for (name, (gas, count)) in &profile.ops {
+        let entry = groups.entry(group(name)).or_default();
+        entry.0 += gas;
+        entry.1 += count;
+    }
+    let mut by_gas: Vec<_> = groups.into_iter().collect();
+    by_gas.sort_by_key(|&(name, (gas, _))| (std::cmp::Reverse(gas), name));
+    for (name, (gas, count)) in by_gas {
+        println!("  {name:<16} ops={count:<5} gas={gas}");
+    }
+    let mut ops: Vec<_> = profile.ops.into_iter().collect();
+    ops.sort_by_key(|&(name, (gas, _))| (std::cmp::Reverse(gas), name));
+    for (name, (gas, count)) in ops {
+        println!("    {name:<10} n={count:<5} gas={gas}");
+    }
+}
+
+fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String]) {
+    let (others, selector): (Vec<String>, Vec<String>) = rest.iter().cloned().partition(|arg| arg.contains('='));
+    let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
+    let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
+    let (a, b) = (world(code_a, &others), world(code_b, &others));
+    let mut rng = Rng(0x9e3779b97f4a7c15);
+    let (mut gas_a, mut gas_b) = (0u64, 0u64);
+    for round in 0..count {
+        let mut input = selector.clone();
+        input.extend(inputs(&mut rng, words, round));
+        let (out_a, out_b) = (a.call(&input), b.call(&input));
+        if out_a.error.is_some() || out_b.error.is_some() || out_a.output != out_b.output {
+            println!("MISMATCH at {round}\n in={}\n A: {}\n B: {}", to_hex(&input), describe(&out_a), describe(&out_b));
+            std::process::exit(1);
+        }
+        gas_a += out_a.gas;
+        gas_b += out_b.gas;
+    }
+    println!(
+        "{count} inputs agree. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3})",
+        bytes_a.len(),
+        bytes_b.len(),
+        gas_a / count as u64,
+        gas_b / count as u64,
+        gas_b as f64 / gas_a as f64
+    );
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let number = |i: usize| args[i].parse::<usize>().expect("number");
+    match args.get(1).map(String::as_str) {
+        Some("prof") => prof(&args[2], number(3)),
+        Some("diff") => diff(&args[2], &args[3], number(4), number(5), &args[6..]),
+        Some("gas") => {
+            let outcome = world(&args[2], &args[4..]).call(&from_hex(&args[3]));
+            if let Some(why) = &outcome.error {
+                panic!("{why}");
+            }
+            println!("{}", outcome.gas);
+        }
+        Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
+        _ => eprintln!("usage: evmrun prof <code> <nwords> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
+    }
+}
