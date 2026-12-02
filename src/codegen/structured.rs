@@ -278,18 +278,20 @@ impl<'a> Emitter<'a> {
         self.cut(&format!("REQUIRE {}", self.position[id]));
         self.code.push(0x57);
         let before = self.code.len();
-        if data.is_empty() {
-            self.code.extend([0x5f, 0x5f]);
-        } else {
-            // The data at the start of the word at 0: pushed as a number and
-            // shifted to the top bytes.
-            assert!(data.len() <= 32, "a revert returns at most 32 bytes");
-            self.code.extend(push_bytes(U256::from_be_slice(data)));
-            if data.len() < 32 {
-                self.code.extend([0x60, 8 * (32 - data.len()) as u8, 0x1b]);
+        // The data into memory from 0, a word at a time: each word's bytes
+        // up to its last that is not zero, pushed as a number and shifted to
+        // the top. Then the length and the offset.
+        for (i, word) in data.chunks(32).enumerate() {
+            let kept = word.iter().rposition(|&byte| byte != 0).map_or(0, |last| last + 1);
+            self.code.extend(push_bytes(U256::from_be_slice(&word[..kept])));
+            if kept > 0 && kept < 32 {
+                self.code.extend([0x60, 8 * (32 - kept) as u8, 0x1b]);
             }
-            self.code.extend([0x5f, 0x52, 0x60, data.len() as u8, 0x5f]);
+            self.code.extend(push_bytes(U256::from(32 * i)));
+            self.code.push(0x52);
         }
+        self.code.extend(push_bytes(U256::from(data.len())));
+        self.code.push(0x5f);
         self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
         self.code.push(0xfd);
         self.place(holds);

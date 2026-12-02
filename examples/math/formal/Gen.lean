@@ -3,6 +3,7 @@ import Math.MulDiv
 import Math.Words
 import Math.Log2
 import Math.Ints
+import Math.Checked
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -11,6 +12,7 @@ def main (args : List String) : IO UInt32 :=
   | "words" :: rest => Adder.Gen.main Math.words "Math.words" ["Math.Words"] rest
   | "log2" :: rest => Adder.Gen.main Math.log2 "Math.log2" ["Math.Log2"] rest
   | "ints" :: rest => Adder.Gen.main Math.ints "Math.ints" ["Math.Ints"] rest
+  | "checked" :: rest => Adder.Gen.main Math.checked "Math.checked" ["Math.Checked"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: muldiv, words, log2, ints"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: muldiv, words, log2, ints, checked"
     return 1

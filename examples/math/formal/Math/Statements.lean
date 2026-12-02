@@ -2,7 +2,7 @@
 STATEMENTS for the word arithmetic examples.
 
 What to read: the kernels (`Math/MulDiv.lean`, `Math/Words.lean`,
-`Math/Log2.lean`, `Math/Ints.lean`), and in the compiler's
+`Math/Log2.lean`, `Math/Ints.lean`, `Math/Checked.lean`), and in the compiler's
 `formal/Adder`, `Lang.lean` (what a kernel means), `Build.lean` (`outcome`,
 what a call of one does) and `Evm.lean` (what the opcodes do, and what `Runs`
 says). The checker, its soundness proof and the generated artifact file need
@@ -21,6 +21,8 @@ import Math.Log2
 import Math.Log2Artifact
 import Math.Ints
 import Math.IntsArtifact
+import Math.Checked
+import Math.CheckedArtifact
 
 open Adder
 
@@ -78,5 +80,20 @@ theorem ints_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Math.ints_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms ints_bytecode
+
+/-- The bytes compiled from `checked`. -/
+def checkedCode : List Nat := CheckedArtifact.code
+
+/-- On every calldata the code does what `checked` says: it reverts with the
+    36 bytes of `Panic(0x11)` where the product or the sum does not fit, with
+    those of `Panic(0x12)` where the divisor is zero, the first of these in
+    that order, and otherwise returns the quotient. -/
+theorem checked_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd checkedCode (outcome checked cd) :=
+  CheckedArtifact.runs cd hcd
+
+/-- info: 'Math.checked_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms checked_bytecode
 
 end Math

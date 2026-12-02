@@ -147,12 +147,47 @@ def iteWord (c x y : Word) : K Word := emitWord (.ite c.id x.id y.id)
     anything: a kernel whose body tries always reverts. -/
 def require (c : Word) : K Unit := fun s => ((), { s with requires := (c.id, []) :: s.requires })
 
-/-- Revert unless `c` is not zero, with a Solidity custom error that takes no
-    arguments: the four bytes of its selector `error`. Where several
+/-- Revert with these bytes unless `c` is not zero. Where several
     requirements fail, the call reverts with the first one made. -/
-def requireElse (c : Word) (error : Nat) : K Unit := fun s =>
-  let data := [error / 2 ^ 24 % 256, error / 2 ^ 16 % 256, error / 2 ^ 8 % 256, error % 256]
+def requireWith (c : Word) (data : List Nat) : K Unit := fun s =>
   ((), { s with requires := (c.id, data) :: s.requires })
+
+/-- The four bytes of a selector. -/
+def selectorBytes (s : Nat) : List Nat := [s / 2 ^ 24 % 256, s / 2 ^ 16 % 256, s / 2 ^ 8 % 256, s % 256]
+
+/-- The thirty-two bytes of a word, as the ABI writes it. -/
+def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31 - i) % 256
+
+/-- Revert unless `c` is not zero, with a Solidity custom error that takes no
+    arguments: the four bytes of its selector `error`. -/
+def requireElse (c : Word) (error : Nat) : K Unit := requireWith c (selectorBytes error)
+
+/-- Revert unless `c` is not zero, as Solidity does where one of its own
+    checks fails: with `Panic(uint256)` and this code. -/
+def requirePanic (c : Word) (code : Nat) : K Unit :=
+  requireWith c (selectorBytes 0x4e487b71 ++ wordBytes code)
+
+/-! Solidity's checked arithmetic: the same operations, with the requirement
+    Solidity 0.8 adds, `Panic(0x11)` where the result does not fit and
+    `Panic(0x12)` for a division by zero. -/
+
+def checkedAdd (x y : Word) : K Word := do
+  let sum ← x + y
+  requirePanic (← isZero (← below sum x)) 0x11
+  return sum
+
+def checkedSub (x y : Word) : K Word := do
+  requirePanic (← isZero (← below x y)) 0x11
+  x - y
+
+def checkedMul (x y : Word) : K Word := do
+  let product ← x * y
+  requirePanic (← either (← isZero x) (← equal (← product / x) y)) 0x11
+  return product
+
+def checkedDiv (x y : Word) : K Word := do
+  requirePanic y 0x12
+  x / y
 
 /-- A calldata word used as it is, not as a field element: a number of turns. -/
 structure Count where

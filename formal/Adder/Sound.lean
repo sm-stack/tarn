@@ -1838,6 +1838,21 @@ theorem last_held {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : C
   rw [outcomeOf_held hr]
   exact last_sound hc hcd h hm
 
+theorem readLits_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
+    {mem : List (Nat × Nat)} (hm : MemOk cd L env g mt mem) :
+    ∀ (n off : Nat) (ws : List Nat), readLits mt off n = some ws → readWords mem off n = some ws
+  | 0, _, ws, h => by simpa [readLits, readWords] using h
+  | n + 1, off, ws, h => by
+      simp only [readLits] at h
+      split at h
+      · rename_i w ws' hl hr
+        cases h
+        obtain ⟨val, hval, hok⟩ := mem_lookup mt mem off _ hm hl
+        have hv : val = w := hok
+        subst hv
+        simp [readWords, hval, readLits_sound hm n (off + 32) ws' hr]
+      · cases h
+
 theorem crevert_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s : CState} {m : Machine} {data : List Nat} (hs : StateOk cd L env g s m) (h : crevert c s = some data) :
     step cd c.code m = .done (.reverts data) := by
@@ -1860,14 +1875,11 @@ theorem crevert_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c
         simp [step, instr_decode hc hi, execI, hk]
       · rename_i hk
         split at h
-        · rename_i hcond
+        · rename_i ho
           split at h
-          · rename_i word hlook
+          · rename_i ws hread
             cases h
-            obtain ⟨val, hval, hok⟩ := mem_lookup mt mem o _ hmem hlook
-            have hv : val = word := hok
-            subst hv
-            simp [step, instr_decode hc hi, execI, hk, hcond.1, hcond.2, hval]
+            simp [step, instr_decode hc hi, execI, hk, ho, readLits_sound hmem _ _ _ hread]
           · cases h
         · cases h
     · cases h

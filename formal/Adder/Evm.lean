@@ -7,8 +7,8 @@ on the safe side of "returns the stated words" (the model fails where it does
 not follow the EVM):
 - any opcode outside `opInstr` fails, and so does a PUSH cut off by the end of
   the code;
-- REVERT returns at most 32 bytes, the start of one aligned word of memory;
-  with more it fails;
+- REVERT returns the first bytes of whole words of memory, from an aligned
+  offset, and fails if one of the words was never written;
 - memory is a list of words keyed by byte offset. MSTORE, MLOAD, CODECOPY and
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
@@ -97,6 +97,11 @@ def bytesRev : Nat → Nat → List Nat
 
 /-- A big-endian number of `len` bytes as a byte list. -/
 def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
+
+/-- The bytes of some words, 32 each. -/
+def wordsBytes : List Nat → List Nat
+  | [] => []
+  | w :: ws => bytesOf 32 w ++ wordsBytes ws
 
 inductive Instr where
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
@@ -334,9 +339,9 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     match m.stack with
     | o :: len :: _ =>
       if len = 0 then .done (.reverts [])
-      else if o % 32 = 0 ∧ len ≤ 32 then
-        match lookup m.mem o with
-        | some w => .done (.reverts ((bytesOf 32 w).take len))
+      else if o % 32 = 0 then
+        match readWords m.mem o ((len + 31) / 32) with
+        | some ws => .done (.reverts ((wordsBytes ws).take len))
         | none => .fail
       else .fail
     | _ => .fail

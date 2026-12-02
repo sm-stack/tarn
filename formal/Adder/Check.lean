@@ -462,18 +462,26 @@ def lastOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   | .done => true
   | _ => false
 
-/-- The data the REVERT here returns: none, or the first bytes of a literal
-    word in memory. Nothing if the instruction is not such a REVERT. -/
+/-- The literal words of memory from `off` on, `n` of them. -/
+def readLits (mem : List (Nat × Tag)) : Nat → Nat → Option (List Nat)
+  | _, 0 => some []
+  | off, n + 1 =>
+    match lookup mem off, readLits mem (off + 32) n with
+    | some (.lit w), some ws => some (w :: ws)
+    | _, _ => none
+
+/-- The data the REVERT here returns: none, or the first bytes of literal
+    words in memory. Nothing if the instruction is not such a REVERT. -/
 def crevert (c : Ctx) (s : CState) : Option (List Nat) :=
   match c.instr s.pc with
   | some (.revert, _) =>
     match s.tags with
     | .lit o :: .lit len :: _ =>
       if len = 0 then some []
-      else if o % 32 = 0 ∧ len ≤ 32 then
-        match lookup s.mem o with
-        | some (.lit word) => some ((bytesOf 32 word).take len)
-        | _ => none
+      else if o % 32 = 0 then
+        match readLits s.mem o ((len + 31) / 32) with
+        | some ws => some ((wordsBytes ws).take len)
+        | none => none
       else none
     | _ => none
   | _ => none

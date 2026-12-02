@@ -11,8 +11,9 @@ operations (`wadd`, `wsub`, `wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`,
 `wexp`, `sdiv`, `smod`, `slt`, `sar`, `lt`, `eq`, `isZero`, `shl`, `shr`,
 `and`, `or`, `xor`, `not`), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
-the call revert, with a custom error if wanted (`require`, `requireElse`),
-all compiled by the optimizer and proved. A
+the call revert, with a custom error or Solidity's `Panic` if wanted
+(`require`, `requireElse`, `requirePanic`), all compiled by the optimizer
+and proved. A
 loop's body may read a constant for its turn from a table. Several functions
 go into one contract behind a dispatcher on the selector.
 
@@ -108,6 +109,11 @@ Three more kernels cover the rest of the word operations:
 | `words(a, b, c)`: average, minimum, subtraction that stops at zero, remainder, sum modulo, two halves packed, bits cleared | 98 B, 239 gas | 174 B, 402 gas | | `words_bytecode` |
 | `log2(x)`: the highest set bit, by shifts whose amount is computed | 109 B, 196 gas | 230 B, 474 gas | 117 B, 211 gas | `log2_bytecode` |
 | `ints(a, b)`: signed quotient, remainder, comparison and shift, magnitude, power, left shift | 60 B, 234 gas | 129 B, 396 gas | | `ints_bytecode` |
+
+`checked(a, b, c, d)` is `(a * b + c) / d` in Solidity's default, checked
+arithmetic: the kernel makes the three requirements solc adds and reverts
+with the same 36 bytes of `Panic(0x11)` or `Panic(0x12)`. It takes 120 B and
+148 gas against 145 B and 278 (`checked_bytecode`).
 
 `log2` is compared on words of every size, and `ints` on every pair of the
 edges of the signed range before any random word: what the signed
@@ -220,15 +226,16 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
 - The language has no memory, hashing or precompiles yet. Words have no
-  BYTE and no SIGNEXTEND. Their arithmetic wraps: Solidity's checked
-  arithmetic is a `require` the kernel writes, and its `Panic` data (36
-  bytes) is more than a revert carries here.
+  BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
+  add the requirement Solidity adds.
 - The dispatcher tests the selectors in the order the contract lists them,
   22 gas each. The model has no CALLVALUE and no CALLDATASIZE: the code
   accepts a call that sends value, which a Solidity `pure` function refuses,
   and reads calldata past its end as zeros, where Solidity reverts.
-- A revert carries at most 32 bytes: a custom error without arguments, but
-  no error with arguments and no message. A requirement may not sit inside a
+- A revert carries bytes the kernel fixes: a custom error without arguments
+  or a `Panic`, but no error whose arguments are computed. Two requirements
+  with the same data each get their own copy of the revert. A requirement
+  may not sit inside a
   loop body or a branch. Requirements are tested in the order the kernel
   makes them, each as soon as its word is computed and those before it are
   tested.

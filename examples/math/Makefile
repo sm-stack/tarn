@@ -9,6 +9,7 @@ EVMRUN  := $(ROOT)/target/release/evmrun
 OUT     := baseline/out-r500/MulDiv.sol
 OUTW    := baseline/out-r500/Words.sol
 OUTB    := baseline/out-r500/Bits.sol
+OUTC    := baseline/out-r500/Checked.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
 # mulDiv(uint256,uint256,uint256)
@@ -19,6 +20,14 @@ WORDS   := 72b1d380
 LOG2    := 5456bf13
 # ints(int256,int256)
 INTS    := 678ef03f
+# checked(uint256,uint256,uint256,uint256)
+CHECKED := 1239168b
+# 2^128, 2^128 - 1, 0, 1 and 2^256 - 1: products and sums at the edge of a word.
+HALF    := 0000000000000000000000000000000100000000000000000000000000000000
+BELOW   := 00000000000000000000000000000000ffffffffffffffffffffffffffffffff
+ZERO    := 0000000000000000000000000000000000000000000000000000000000000000
+ONE     := 0000000000000000000000000000000000000000000000000000000000000001
+MAX     := ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 # Signed numbers at their edges: the least, -1, the greatest, 0, 1, 7, -7.
 EDGES   := 8000000000000000000000000000000000000000000000000000000000000000 \
            ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff \
@@ -53,7 +62,8 @@ tamper: lean
 	cd formal && $(GEN) log2 tamper Math.Log2Tamper Math.Log2Artifact ../artifacts/log2.hex ../artifacts/log2.plan Log2Tamper.lean
 	cd formal && $(GEN) ints tamper Math.IntsTamper Math.IntsArtifact ../artifacts/ints.hex ../artifacts/ints.plan IntsTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean WordsTamper.lean
-	cd formal && lake env lean Log2Tamper.lean && lake env lean IntsTamper.lean
+	cd formal && $(GEN) checked tamper Math.CheckedTamper Math.CheckedArtifact ../artifacts/checked.hex ../artifacts/checked.plan CheckedTamper.lean
+	cd formal && lake env lean Log2Tamper.lean && lake env lean IntsTamper.lean && lake env lean CheckedTamper.lean
 
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small
@@ -77,6 +87,18 @@ diff: tools harness
 	$(EVMRUN) diff $(OUTB)/Ints.json artifacts/ints.hex 2 5000 $(INTS) in:out/signed.txt
 	$(EVMRUN) diff $(OUTB)/Ints.json artifacts/ints.hex 2 5000 $(INTS) cap:1:300
 	$(EVMRUN) diff $(OUTB)/Ints.json artifacts/ints.hex 2 5000 $(INTS) bits:0 bits:1
+	# checked: a product and a sum that just fit and just do not, a zero
+	# divisor alone and after an overflow; then any words (nearly all
+	# overflow), small factors, small factors with a divisor of 0 to 2, and
+	# every size.
+	for line in $(HALF)$(HALF)$(ZERO)$(ONE) $(HALF)$(BELOW)$(HALF)$(ONE) $(HALF)$(BELOW)$(BELOW)$(ONE) \
+	  $(BELOW)$(BELOW)$(MAX)$(ONE) $(ONE)$(ONE)$(MAX)$(ONE) $(ONE)$(ONE)$(ONE)$(ZERO) $(HALF)$(HALF)$(ZERO)$(ZERO) \
+	  $(ZERO)$(MAX)$(MAX)$(ONE) $(ZERO)$(ZERO)$(ZERO)$(ZERO) $(MAX)$(ONE)$(ZERO)$(MAX) $(MAX)$(ONE)$(ONE)$(MAX); do \
+	  echo $$line; done > out/checked.txt
+	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) in:out/checked.txt
+	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) cap:0:4000000000 cap:1:4000000000
+	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) cap:0:4000000000 cap:1:4000000000 cap:3:3
+	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) bits:0 bits:1 bits:2
 
 gas: tools harness
 	mkdir -p out
@@ -89,15 +111,16 @@ gas: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints
-	cd formal && for k in muldiv words log2 ints; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in muldiv words log2 ints; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked
+	cd formal && for k in muldiv words log2 ints checked; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in muldiv words log2 ints checked; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints
+	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked
 	cd formal && $(GEN) muldiv structured Math.MulDivArtifact ../artifacts/muldiv.hex ../artifacts/muldiv.plan Math/MulDivArtifact.lean
 	cd formal && $(GEN) words structured Math.WordsArtifact ../artifacts/words.hex ../artifacts/words.plan Math/WordsArtifact.lean
 	cd formal && $(GEN) log2 structured Math.Log2Artifact ../artifacts/log2.hex ../artifacts/log2.plan Math/Log2Artifact.lean
 	cd formal && $(GEN) ints structured Math.IntsArtifact ../artifacts/ints.hex ../artifacts/ints.plan Math/IntsArtifact.lean
+	cd formal && $(GEN) checked structured Math.CheckedArtifact ../artifacts/checked.hex ../artifacts/checked.plan Math/CheckedArtifact.lean

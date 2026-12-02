@@ -80,8 +80,8 @@ The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` over the BN254 scalar field, the word operations above, `ite`, `loop`
 with `pick`, and `require`. A loop's count is a calldata word, its body sees
 only its state and the turns left, and loops do not nest. A revert carries
-at most 32 bytes. Memory a kernel writes, hashing and precompiles are goals,
-not features.
+bytes fixed in the kernel. Memory a kernel writes, hashing and precompiles
+are goals, not features.
 
 ## Commands
 
