@@ -233,6 +233,15 @@ impl<'a> Builder<'a> {
             LOp::WMod(a, b) => self.emit(ops, &[b, a], false, false, r, 0x06, 5, None),
             LOp::Not(a) => self.emit(ops, &[a], false, false, r, 0x19, 3, None),
             LOp::WShl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
+            // The amount of a shift on top of the word it shifts.
+            LOp::ShlBy(s, a) => self.emit(ops, &[a, s], false, false, r, 0x1b, 3, None),
+            LOp::ShrBy(s, a) => self.emit(ops, &[a, s], false, false, r, 0x1c, 3, None),
+            LOp::Sar(s, a) => self.emit(ops, &[a, s], false, false, r, 0x1d, 3, None),
+            LOp::SDiv(a, b) => self.emit(ops, &[b, a], false, false, r, 0x05, 5, None),
+            LOp::SMod(a, b) => self.emit(ops, &[b, a], false, false, r, 0x07, 5, None),
+            LOp::SLt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x12, 3, None),
+            // The base on top of the exponent. Its gas grows with the exponent.
+            LOp::WExp(a, b) => self.emit(ops, &[b, a], false, false, r, 0x0a, 60, None),
             // The modulus under the two operands.
             LOp::WAddMod(a, b, n) => self.emit(ops, &[n, a, b], false, true, r, 0x08, 8, None),
             LOp::WMulMod(a, b, n) => self.emit(ops, &[n, a, b], false, true, r, 0x09, 8, None),
@@ -250,6 +259,7 @@ impl<'a> Builder<'a> {
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
+            LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
             // Reducing a word the checker knows only as a word, not yet as a field element.
             LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_) | LOp::OfWord(_)),
             _ => false,

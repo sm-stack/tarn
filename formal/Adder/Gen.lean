@@ -109,12 +109,20 @@ def node : Node → String
   | .shl k x => s!".shl {k} {x}"
   | .waddmod x y n => s!".waddmod {x} {y} {n}"
   | .wmulmod x y n => s!".wmulmod {x} {y} {n}"
+  | .shlBy x y => s!".shlBy {x} {y}"
+  | .shrBy x y => s!".shrBy {x} {y}"
+  | .sar x y => s!".sar {x} {y}"
+  | .sdiv x y => s!".sdiv {x} {y}"
+  | .smod x y => s!".smod {x} {y}"
+  | .slt x y => s!".slt {x} {y}"
+  | .wexp x y => s!".wexp {x} {y}"
   | .pick table mask j => s!".pick [{", ".intercalate (table.map hex)}] {mask} {j}"
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
   | .mul => ".mul" | .div => ".div" | .or => ".or" | .xor => ".xor" | .not => ".not"
+  | .sdiv => ".sdiv" | .smod => ".smod" | .slt => ".slt" | .sar => ".sar" | .exp => ".exp"
   | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shl => ".shl" | .shr => ".shr"
   | .cdload => ".cdload" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
@@ -918,6 +926,24 @@ def mutants (c : Ctx) (code witness : List Nat) : List Mutant :=
     | none => []) ++
   (match findInstr code (· == .shl) with
     | some (pc, _, _) => [⟨"an SHL turned into SHR", flip pc (fun _ => 0x1c), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .shr) with
+    | some (pc, _, _) => [⟨"an SHR turned into SHL", flip pc (fun _ => 0x1b), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .sar) with
+    | some (pc, _, _) => [⟨"an SAR turned into SHR", flip pc (fun _ => 0x1c), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .sdiv) with
+    | some (pc, _, _) => [⟨"an SDIV turned into DIV", flip pc (fun _ => 0x04), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .smod) with
+    | some (pc, _, _) => [⟨"an SMOD turned into MOD", flip pc (fun _ => 0x06), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .slt) with
+    | some (pc, _, _) => [⟨"an SLT turned into LT", flip pc (fun _ => 0x10), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .exp) with
+    | some (pc, _, _) => [⟨"an EXP turned into MUL", flip pc (fun _ => 0x02), witness⟩]
     | none => []) ++
   (match findInstr code (· == .jumpi) with
     | some (pc, _, _) => [⟨"a loop that jumps one byte past its JUMPDEST", flip (pc - 1) (· + 1), witness⟩]

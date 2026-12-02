@@ -13,8 +13,9 @@ not follow the EVM):
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
 - calldata is the word at each byte offset;
-- SUB and NOT assume their operands are words (below 2^256), as every word
-  the model itself produces is;
+- SUB, NOT and the signed instructions assume their operands are words
+  (below 2^256), as every word the model itself produces is; the signed
+  ones are `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`;
 - gas and the 1024 stack limit are absent: `Runs` says what the code does
   when it has gas to finish.
 -/
@@ -99,6 +100,7 @@ def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 
 inductive Instr where
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
+  | sdiv | smod | slt | sar | exp
   | cdload | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
@@ -112,6 +114,11 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x02 then some .mul
   else if op = 0x03 then some .sub
   else if op = 0x04 then some .div
+  else if op = 0x05 then some .sdiv
+  else if op = 0x07 then some .smod
+  else if op = 0x0a then some .exp
+  else if op = 0x12 then some .slt
+  else if op = 0x1d then some .sar
   else if op = 0x06 then some .mod
   else if op = 0x08 then some .addmod
   else if op = 0x09 then some .mulmod
@@ -213,6 +220,26 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
   | .div =>
     match m.stack with
     | a :: b :: s => .next ⟨next, (if b = 0 then 0 else a / b) :: s, m.mem⟩
+    | _ => .fail
+  | .sdiv =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, sdivW a b :: s, m.mem⟩
+    | _ => .fail
+  | .smod =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, smodW a b :: s, m.mem⟩
+    | _ => .fail
+  | .slt =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, sltW a b :: s, m.mem⟩
+    | _ => .fail
+  | .sar =>
+    match m.stack with
+    | shift :: a :: s => .next ⟨next, sarW shift a :: s, m.mem⟩
+    | _ => .fail
+  | .exp =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (a ^ b) % W :: s, m.mem⟩
     | _ => .fail
   | .or =>
     match m.stack with

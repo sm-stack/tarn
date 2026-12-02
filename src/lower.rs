@@ -52,6 +52,13 @@ pub enum LOp {
     WShl(u32, u32),
     WAddMod(u32, u32, u32),
     WMulMod(u32, u32, u32),
+    ShlBy(u32, u32),
+    ShrBy(u32, u32),
+    Sar(u32, u32),
+    SDiv(u32, u32),
+    SMod(u32, u32),
+    SLt(u32, u32),
+    WExp(u32, u32),
     /// The entry of this table (first) of the body at the turns left, within
     /// the mask (second): read from memory, where the table is copied.
     Pick(u32, u32),
@@ -71,6 +78,8 @@ impl LOp {
             LOp::Eq(a, b) | LOp::Lt(a, b) | LOp::And(a, b) => vec![(a, true), (b, true)],
             LOp::WAdd(a, b) | LOp::WSub(a, b) | LOp::WMul(a, b) | LOp::WDiv(a, b) | LOp::WMod(a, b) => vec![(a, true), (b, true)],
             LOp::Or(a, b) | LOp::Xor(a, b) => vec![(a, true), (b, true)],
+            LOp::ShlBy(a, b) | LOp::ShrBy(a, b) | LOp::Sar(a, b) => vec![(a, true), (b, true)],
+            LOp::SDiv(a, b) | LOp::SMod(a, b) | LOp::SLt(a, b) | LOp::WExp(a, b) => vec![(a, true), (b, true)],
             LOp::WAddMod(a, b, n) | LOp::WMulMod(a, b, n) => vec![(a, true), (b, true), (n, true)],
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
         }
@@ -103,6 +112,13 @@ impl LOp {
             LOp::WShl(k, _) => LOp::WShl(k, to[0]),
             LOp::WAddMod(..) => LOp::WAddMod(to[0], to[1], to[2]),
             LOp::WMulMod(..) => LOp::WMulMod(to[0], to[1], to[2]),
+            LOp::ShlBy(..) => LOp::ShlBy(to[0], to[1]),
+            LOp::ShrBy(..) => LOp::ShrBy(to[0], to[1]),
+            LOp::Sar(..) => LOp::Sar(to[0], to[1]),
+            LOp::SDiv(..) => LOp::SDiv(to[0], to[1]),
+            LOp::SMod(..) => LOp::SMod(to[0], to[1]),
+            LOp::SLt(..) => LOp::SLt(to[0], to[1]),
+            LOp::WExp(..) => LOp::WExp(to[0], to[1]),
             leaf => leaf,
         }
     }
@@ -162,6 +178,10 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::WAdd(..) | LOp::WSub(..) | LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) => 3,
         LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => 5,
         LOp::WAddMod(..) | LOp::WMulMod(..) => 8,
+        LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SLt(..) => 3,
+        LOp::SDiv(..) | LOp::SMod(..) => 5,
+        // 10, and 50 for each byte of the exponent: here, one byte.
+        LOp::WExp(..) => 60,
         // DUP, mask, AND, shift, SHL, base, ADD, MLOAD.
         LOp::Pick(..) => 24,
     }
@@ -258,6 +278,13 @@ fn lower_graph(
             FNode::WShl(k, a) => (LOp::WShl(k, a), U256::MAX, true),
             FNode::WAddMod(a, b, n) => (LOp::WAddMod(a, b, n), U256::MAX, true),
             FNode::WMulMod(a, b, n) => (LOp::WMulMod(a, b, n), U256::MAX, true),
+            FNode::ShlBy(s, a) => (LOp::ShlBy(s, a), U256::MAX, true),
+            FNode::ShrBy(s, a) => (LOp::ShrBy(s, a), U256::MAX, true),
+            FNode::Sar(s, a) => (LOp::Sar(s, a), U256::MAX, true),
+            FNode::SDiv(a, b) => (LOp::SDiv(a, b), U256::MAX, true),
+            FNode::SMod(a, b) => (LOp::SMod(a, b), U256::MAX, true),
+            FNode::SLt(a, b) => (LOp::SLt(a, b), U256::MAX, true),
+            FNode::WExp(a, b) => (LOp::WExp(a, b), U256::MAX, true),
             FNode::Add(a, b) => {
                 let lazy = !forced.contains(&(id as u32));
                 if a == b {

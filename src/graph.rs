@@ -53,6 +53,17 @@ pub enum FNode {
     /// The sum or the product of the first two, modulo the third.
     WAddMod(u32, u32, u32),
     WMulMod(u32, u32, u32),
+    /// The second, shifted by as many bits as the first, a word, says: left,
+    /// right, and right as a signed number.
+    ShlBy(u32, u32),
+    ShrBy(u32, u32),
+    Sar(u32, u32),
+    /// Quotient, remainder and comparison of signed numbers.
+    SDiv(u32, u32),
+    SMod(u32, u32),
+    SLt(u32, u32),
+    /// The first to the power of the second, within 2^256.
+    WExp(u32, u32),
     /// The entry of table (first) of this graph at the bits of parameter
     /// (third) that the mask (second) keeps.
     Pick(u32, u32, u32),
@@ -90,6 +101,20 @@ pub struct FGraph {
     pub loops: Vec<LoopSpec>,
     /// The tables of constants `Pick` nodes name.
     pub tables: Vec<Vec<U256>>,
+}
+
+/// A shift amount as a number of bits, if it is below 256.
+fn shift(amount: U256) -> Option<usize> {
+    (amount < U256::from(256)).then(|| amount.to::<usize>())
+}
+
+/// The magnitude of a word read as a signed number.
+fn magnitude(x: U256) -> U256 {
+    if x.bit(255) {
+        x.wrapping_neg()
+    } else {
+        x
+    }
 }
 
 impl FGraph {
@@ -227,6 +252,32 @@ impl FGraph {
                 FNode::WShl(k, a) => v[a as usize] << k as usize,
                 FNode::WAddMod(a, b, n) => v[a as usize].add_mod(v[b as usize], v[n as usize]),
                 FNode::WMulMod(a, b, n) => v[a as usize].mul_mod(v[b as usize], v[n as usize]),
+                FNode::ShlBy(s, a) => shift(v[s as usize]).map_or(U256::ZERO, |s| v[a as usize] << s),
+                FNode::ShrBy(s, a) => shift(v[s as usize]).map_or(U256::ZERO, |s| v[a as usize] >> s),
+                FNode::Sar(s, a) => {
+                    let (x, negative) = (v[a as usize], v[a as usize].bit(255));
+                    match (shift(v[s as usize]), negative) {
+                        (Some(s), false) => x >> s,
+                        (Some(s), true) => !(!x >> s),
+                        (None, false) => U256::ZERO,
+                        (None, true) => U256::MAX,
+                    }
+                }
+                FNode::SDiv(a, b) => {
+                    let (x, y) = (v[a as usize], v[b as usize]);
+                    let quotient = magnitude(x).checked_div(magnitude(y)).unwrap_or_default();
+                    if x.bit(255) != y.bit(255) { quotient.wrapping_neg() } else { quotient }
+                }
+                FNode::SMod(a, b) => {
+                    let (x, y) = (v[a as usize], v[b as usize]);
+                    let remainder = magnitude(x).checked_rem(magnitude(y)).unwrap_or_default();
+                    if x.bit(255) { remainder.wrapping_neg() } else { remainder }
+                }
+                FNode::SLt(a, b) => {
+                    let (x, y) = (v[a as usize], v[b as usize]);
+                    U256::from(if x.bit(255) == y.bit(255) { x < y } else { x.bit(255) })
+                }
+                FNode::WExp(a, b) => v[a as usize].wrapping_pow(v[b as usize]),
             });
         }
         v
@@ -332,6 +383,13 @@ pub fn parse(text: &str) -> Parsed {
             "shl" => graph.node(FNode::WShl(number(0), at(1))),
             "waddmod" => graph.node(FNode::WAddMod(at(0), at(1), at(2))),
             "wmulmod" => graph.node(FNode::WMulMod(at(0), at(1), at(2))),
+            "shlby" => graph.node(FNode::ShlBy(at(0), at(1))),
+            "shrby" => graph.node(FNode::ShrBy(at(0), at(1))),
+            "sar" => graph.node(FNode::Sar(at(0), at(1))),
+            "sdiv" => graph.node(FNode::SDiv(at(0), at(1))),
+            "smod" => graph.node(FNode::SMod(at(0), at(1))),
+            "slt" => graph.node(FNode::SLt(at(0), at(1))),
+            "wexp" => graph.node(FNode::WExp(at(0), at(1))),
             "K" => {
                 graph.tables.push(args[2..].iter().map(|entry| crate::field::hex(entry)).collect());
                 graph.node(FNode::Pick(graph.tables.len() as u32 - 1, number(0), number(1)))
@@ -395,6 +453,13 @@ impl FGraph {
                 FNode::WShl(k, a) => format!("shl {k} {a}\n"),
                 FNode::WAddMod(a, b, n) => format!("waddmod {a} {b} {n}\n"),
                 FNode::WMulMod(a, b, n) => format!("wmulmod {a} {b} {n}\n"),
+                FNode::ShlBy(s, a) => format!("shlby {s} {a}\n"),
+                FNode::ShrBy(s, a) => format!("shrby {s} {a}\n"),
+                FNode::Sar(s, a) => format!("sar {s} {a}\n"),
+                FNode::SDiv(a, b) => format!("sdiv {a} {b}\n"),
+                FNode::SMod(a, b) => format!("smod {a} {b}\n"),
+                FNode::SLt(a, b) => format!("slt {a} {b}\n"),
+                FNode::WExp(a, b) => format!("wexp {a} {b}\n"),
                 FNode::Pick(t, mask, j) => {
                     let entries: Vec<String> = self.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
                     format!("K {mask} {j} {}\n", entries.join(" "))

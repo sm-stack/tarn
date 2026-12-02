@@ -478,6 +478,11 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   | or => simp [cexec] at h
   | xor => simp [cexec] at h
   | not => simp [cexec] at h
+  | sdiv => simp [cexec] at h
+  | smod => simp [cexec] at h
+  | slt => simp [cexec] at h
+  | sar => simp [cexec] at h
+  | exp => simp [cexec] at h
   | shl =>
     simp only [cexec] at h
     split at h
@@ -891,6 +896,11 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   | or => simp [cexec] at h
   | xor => simp [cexec] at h
   | not => simp [cexec] at h
+  | sdiv => simp [cexec] at h
+  | smod => simp [cexec] at h
+  | slt => simp [cexec] at h
+  | sar => simp [cexec] at h
+  | exp => simp [cexec] at h
   | shl => simp only [cexec] at h; split at h <;> cases h
   | dup j => simp only [cexec] at h; split at h <;> cases h
   | swap j => simp only [cexec] at h; split at h <;> cases h
@@ -1102,6 +1112,37 @@ theorem cslot_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
 
 theorem W_eq : W = 2 ^ 256 := rfl
 
+theorem signed_lt (negative : Bool) (m : Nat) : signed negative m < W := by
+  unfold signed
+  split <;> exact Nat.mod_lt _ (by decide)
+
+theorem sdivW_lt (x y : Nat) : sdivW x y < W := by
+  unfold sdivW
+  split
+  · decide
+  · exact signed_lt _ _
+
+theorem smodW_lt (x y : Nat) : smodW x y < W := by
+  unfold smodW
+  split
+  · decide
+  · exact signed_lt _ _
+
+theorem sltW_lt (x y : Nat) : sltW x y < W := by
+  unfold sltW
+  split <;> exact bit_lt_W _
+
+theorem sarW_lt (s : Nat) {x : Nat} (hx : x < W) : sarW s x < W := by
+  have hW : 0 < W := by decide
+  unfold sarW
+  split
+  · split
+    · exact Nat.lt_of_le_of_lt (Nat.sub_le _ _) (by omega)
+    · omega
+  · split
+    · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hx
+    · exact hW
+
 /-- The steps `cword` accepts: the machine takes the same step and the tags
     still describe it. -/
 theorem cword_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -1287,6 +1328,101 @@ theorem cword_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
           · exact hW
           · rename_i hz
             exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero hz)) ln
+      · cases h
+    -- SHL by a word
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, (if va < 256 then (vb * 2 ^ va) % W else 0) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_shlBy cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · split
+          · exact Nat.mod_lt _ hW
+          · exact hW
+      · cases h
+    -- SHR by a word
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, (if va < 256 then vb / 2 ^ va else 0) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_shrBy cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · split
+          · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) lb
+          · exact hW
+      · cases h
+    -- SAR
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, (sarW va vb) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_sar cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · exact sarW_lt _ lb
+      · cases h
+    -- SDIV
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, (sdivW va vb) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_sdiv cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · exact sdivW_lt _ _
+      · cases h
+    -- SMOD
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, (smodW va vb) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_smod cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · exact smodW_lt _ _
+      · cases h
+    -- SLT
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, (sltW va vb) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_slt cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · exact sltW_lt _ _
+      · cases h
+    -- EXP
+    · rename_i x y a b t hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hax, hby, hx, hy⟩ := hcond
+        obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+        obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hax
+        obtain ⟨eb, lb⟩ := exactIs_sound hc hcd hb hby
+        refine ⟨⟨nxt, ((va ^ vb) % W) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [den_wexp cd L env g (ctx_node hc hn) hx hy, ea, eb]
+        · exact Nat.mod_lt _ hW
       · cases h
     · cases h
 

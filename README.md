@@ -6,9 +6,10 @@ that the bytecode computes the Lean source.
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic over the BN254
 scalar field (`add`, `mul`, `neg`), 256-bit words with the EVM's own
-arithmetic, comparison, shifts and bitwise operations (`wadd`, `wsub`,
-`wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`, `lt`, `eq`, `isZero`, `shl`,
-`shr`, `and`, `or`, `xor`, `not`), a conditional (`ite`), a
+arithmetic, signed and unsigned, with comparison, shifts, powers and bitwise
+operations (`wadd`, `wsub`, `wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`,
+`wexp`, `sdiv`, `smod`, `slt`, `sar`, `lt`, `eq`, `isZero`, `shl`, `shr`,
+`and`, `or`, `xor`, `not`), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
 the call revert, with a custom error if wanted (`require`, `requireElse`),
 all compiled by the optimizer and proved. A
@@ -100,17 +101,24 @@ function written by hand in Yul, on 5,000 inputs each of three kinds:
 | hand-written Yul, as a fallback | 147 B | 414 | 165 | 130 | none |
 | Adder | 152 B | 418 | 151 | 98 | `mulDiv_bytecode` |
 
-`words(a, b, c)` returns seven one-line library functions (average, minimum,
-subtraction that stops at zero, remainder, sum modulo, two halves packed,
-bits cleared): 98 B and 239 gas against 174 B and 402 for Solidity
-(`words_bytecode`).
+Three more kernels cover the rest of the word operations:
+
+| kernel | Adder | Solidity | hand-written Yul | proof |
+|---|---:|---:|---:|---|
+| `words(a, b, c)`: average, minimum, subtraction that stops at zero, remainder, sum modulo, two halves packed, bits cleared | 98 B, 239 gas | 174 B, 402 gas | | `words_bytecode` |
+| `log2(x)`: the highest set bit, by shifts whose amount is computed | 109 B, 196 gas | 230 B, 474 gas | 117 B, 211 gas | `log2_bytecode` |
+| `ints(a, b)`: signed quotient, remainder, comparison and shift, magnitude, power, left shift | 60 B, 234 gas | 129 B, 396 gas | | `ints_bytecode` |
+
+`log2` is compared on words of every size, and `ints` on every pair of the
+edges of the signed range before any random word: what the signed
+instructions mean is written in `Lang.lean` and has no other check.
 
 ## Layout
 
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: twenty-nine instruction kinds, a program counter
+      Evm.lean         EVM semantics: thirty-four instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
@@ -135,8 +143,9 @@ bits cleared): 98 B and 239 gas against 174 B and 402 for Solidity
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
-    examples/math/     word arithmetic only: the 512-bit mulDiv, and seven
-                       one-line functions, against Solidity and hand-written Yul
+    examples/math/     word arithmetic only: the 512-bit mulDiv, log2, and
+                       one-line functions of words and of signed numbers,
+                       against Solidity and hand-written Yul
     examples/babyjubjub/
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
@@ -164,7 +173,7 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
     adder yul <in.yul> <out.hex>
 
     evmrun prof <code> <nwords>
-    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>]
+    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
 
 ## Output forms
@@ -211,10 +220,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
 - The language has no memory, hashing or precompiles yet. Words have no
-  signed operations (SDIV, SMOD, SLT, SAR), no EXP, and shift only by a
-  constant. Their arithmetic wraps: Solidity's checked arithmetic is a
-  `require` the kernel writes, and its `Panic` data (36 bytes) is more than a
-  revert carries here.
+  BYTE and no SIGNEXTEND. Their arithmetic wraps: Solidity's checked
+  arithmetic is a `require` the kernel writes, and its `Panic` data (36
+  bytes) is more than a revert carries here.
 - The dispatcher tests the selectors in the order the contract lists them,
   22 gas each. The model has no CALLVALUE and no CALLDATASIZE: the code
   accepts a call that sends value, which a Solidity `pure` function refuses,

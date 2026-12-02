@@ -67,9 +67,11 @@ Decisions already made; do not reopen them without being asked:
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
   exact word is read (a comparison, an output, a negation). A word is exact
-  (`word`, `num`, comparisons, shifts, bitwise operations, and `wadd`,
-  `wsub`, `wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`, which are the EVM's
-  opcodes with their wrapping), and `ofWord` reads one as a field element.
+  (`word`, `num`, comparisons, shifts, bitwise operations, and the EVM's
+  arithmetic opcodes with their wrapping, signed ones included), and
+  `ofWord` reads one as a field element. The signed operations are defined
+  once, in `Lang.lean`, and `Evm.lean` uses the same definitions: only a
+  run against revm on the edges of the signed range checks them.
   The same opcode may be word or field arithmetic: the node the witness
   names decides, `cword` for a word node and `cexec` for a field one. The checker keeps a bound for a residue and none for a
   computed word, so the optimizer must not assume one either.
@@ -238,7 +240,8 @@ copy count and the contract size whenever a fragment has more than one caller.
   output must reproduce it byte for byte.
 - Where random words cannot reach a path (a point on a curve, say), the
   example's crate writes inputs of each kind with the answer expected, and
-  `evmrun diff` runs them first (`in:<file>`).
+  `evmrun diff` runs them first (`in:<file>`). `cap:` keeps an input small
+  and `bits:` gives it every size in turn.
 - Test the checkers by attack: `adder mutants` and `adder inject` for the
   Rust check, `Gen.mutants` for the Lean one. A new checker rule needs a
   mutant that it refuses. A tamper case proves two things: the mutant's

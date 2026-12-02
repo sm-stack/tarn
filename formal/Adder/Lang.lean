@@ -30,6 +30,32 @@ def P : Nat := 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f000000
 /-- Words are the numbers below this. -/
 def W : Nat := 2 ^ 256
 
+/-! A word read as a signed number is in two's complement: negative from
+    2^255 up, where it stands for itself minus 2^256. -/
+
+def isNeg (x : Nat) : Bool := decide (2 ^ 255 ≤ x)
+
+/-- The magnitude of a word read as a signed number. -/
+def mag (x : Nat) : Nat := if 2 ^ 255 ≤ x then W - x else x
+
+/-- The word for a magnitude and a sign. -/
+def signed (negative : Bool) (m : Nat) : Nat := if negative then (W - m % W) % W else m % W
+
+/-- Signed quotient, rounded toward zero; 0 where `y` is zero. -/
+def sdivW (x y : Nat) : Nat := if y = 0 then 0 else signed (isNeg x != isNeg y) (mag x / mag y)
+
+/-- Signed remainder, with the sign of `x`; 0 where `y` is zero. -/
+def smodW (x y : Nat) : Nat := if y = 0 then 0 else signed (isNeg x) (mag x % mag y)
+
+/-- 1 where `x` is below `y` as signed numbers, 0 where it is not. -/
+def sltW (x y : Nat) : Nat :=
+  if isNeg x = isNeg y then (if x < y then 1 else 0) else (if isNeg x = true then 1 else 0)
+
+/-- `x` shifted right by `s` bits as a signed number: the sign fills in. -/
+def sarW (s x : Nat) : Nat :=
+  if 2 ^ 255 ≤ x then (if s < 256 then W - 1 - (W - 1 - x) / 2 ^ s else W - 1)
+  else (if s < 256 then x / 2 ^ s else 0)
+
 inductive Node where
   /-- The calldata word at byte offset `off`, read as its residue. -/
   | input (off : Nat)
@@ -73,6 +99,17 @@ inductive Node where
   /-- `x + y` and `x * y` modulo `n`, taken before any wrapping; 0 where `n` is zero. -/
   | waddmod (x y n : Nat)
   | wmulmod (x y n : Nat)
+  /-- `x` shifted left or right by as many bits as the word `s` says: 0 from 256 on. -/
+  | shlBy (s x : Nat)
+  | shrBy (s x : Nat)
+  /-- The same to the right for a signed number: `sarW`. -/
+  | sar (s x : Nat)
+  /-- Quotient, remainder and comparison of signed numbers: `sdivW`, `smodW`, `sltW`. -/
+  | sdiv (x y : Nat)
+  | smod (x y : Nat)
+  | slt (x y : Nat)
+  /-- `x` to the power `y`, within 2^256. -/
+  | wexp (x y : Nat)
   /-- Parameter `j` of the loop this list is the body of, read as its residue. -/
   | var (j : Nat)
   /-- The entry of `table` at the bits of parameter `j` that `mask` keeps, read
@@ -136,6 +173,13 @@ def evalNode (cd : Calldata) (L : Loops) (env : Env) (vals : List Nat) : Node �
   | .shl k x => (nth vals x * 2 ^ k) % W
   | .waddmod x y n => if nth vals n = 0 then 0 else (nth vals x + nth vals y) % nth vals n
   | .wmulmod x y n => if nth vals n = 0 then 0 else (nth vals x * nth vals y) % nth vals n
+  | .shlBy s x => if nth vals s < 256 then (nth vals x * 2 ^ nth vals s) % W else 0
+  | .shrBy s x => if nth vals s < 256 then nth vals x / 2 ^ nth vals s else 0
+  | .sar s x => sarW (nth vals s) (nth vals x)
+  | .sdiv x y => sdivW (nth vals x) (nth vals y)
+  | .smod x y => smodW (nth vals x) (nth vals y)
+  | .slt x y => sltW (nth vals x) (nth vals y)
+  | .wexp x y => (nth vals x ^ nth vals y) % W
   | .var j => env j % P
   | .pick table mask j => nth table (Nat.land (env j) mask) % P
   | .loop b count init j => nth (L b (cd count) (init.map (nth vals))) j % P
@@ -227,6 +271,13 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .shl _ x => x < k
   | .waddmod x y n => x < k ∧ y < k ∧ n < k
   | .wmulmod x y n => x < k ∧ y < k ∧ n < k
+  | .shlBy s x => s < k ∧ x < k
+  | .shrBy s x => s < k ∧ x < k
+  | .sar s x => s < k ∧ x < k
+  | .sdiv x y => x < k ∧ y < k
+  | .smod x y => x < k ∧ y < k
+  | .slt x y => x < k ∧ y < k
+  | .wexp x y => x < k ∧ y < k
   | .var _ => True
   | .pick _ _ _ => True
   | .loop _ _ init _ => allBelow k init
@@ -282,6 +333,13 @@ theorem evalNode_congr (cd : Calldata) (L : Loops) (env : Env) {l l' : List Nat}
   | .shl _ x, hx => by simp [evalNode, h x hx]
   | .waddmod x y n, ⟨hx, hy, hn⟩ => by simp [evalNode, h x hx, h y hy, h n hn]
   | .wmulmod x y n, ⟨hx, hy, hn⟩ => by simp [evalNode, h x hx, h y hy, h n hn]
+  | .shlBy s x, ⟨hs, hx⟩ => by simp [evalNode, h s hs, h x hx]
+  | .shrBy s x, ⟨hs, hx⟩ => by simp [evalNode, h s hs, h x hx]
+  | .sar s x, ⟨hs, hx⟩ => by simp [evalNode, h s hs, h x hx]
+  | .sdiv x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
+  | .smod x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
+  | .slt x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
+  | .wexp x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
   | .add x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
   | .mul x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
 
@@ -435,6 +493,41 @@ theorem den_wmulmod (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x
     den cd L env g r =
       if den cd L env g n = 0 then 0 else (den cd L env g x * den cd L env g y) % den cd L env g n := by
   rw [den_eq cd L env g r _ h ⟨hx, hy, hn⟩]; rfl
+
+theorem den_shlBy (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r s x : Nat}
+    (h : nodeAt g r = some (.shlBy s x)) (hs : s < r) (hx : x < r) :
+    den cd L env g r = if den cd L env g s < 256 then (den cd L env g x * 2 ^ den cd L env g s) % W else 0 := by
+  rw [den_eq cd L env g r _ h ⟨hs, hx⟩]; rfl
+
+theorem den_shrBy (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r s x : Nat}
+    (h : nodeAt g r = some (.shrBy s x)) (hs : s < r) (hx : x < r) :
+    den cd L env g r = if den cd L env g s < 256 then den cd L env g x / 2 ^ den cd L env g s else 0 := by
+  rw [den_eq cd L env g r _ h ⟨hs, hx⟩]; rfl
+
+theorem den_sar (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r s x : Nat}
+    (h : nodeAt g r = some (.sar s x)) (hs : s < r) (hx : x < r) :
+    den cd L env g r = sarW (den cd L env g s) (den cd L env g x) := by
+  rw [den_eq cd L env g r _ h ⟨hs, hx⟩]; rfl
+
+theorem den_sdiv (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.sdiv x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = sdivW (den cd L env g x) (den cd L env g y) := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+
+theorem den_smod (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.smod x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = smodW (den cd L env g x) (den cd L env g y) := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+
+theorem den_slt (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.slt x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = sltW (den cd L env g x) (den cd L env g y) := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+
+theorem den_wexp (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.wexp x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = (den cd L env g x ^ den cd L env g y) % W := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
 
 theorem den_pick (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r mask j : Nat} {table : List Nat}
     (h : nodeAt g r = some (.pick table mask j)) :

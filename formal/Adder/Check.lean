@@ -225,6 +225,28 @@ def cword (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Optio
       if exactPair c a b x y = true ∧ exactIs c m n = true ∧ x < r ∧ y < r ∧ n < r then
         some (⟨next, .is r :: t, s.mem⟩, w')
       else none
+    -- A shift by a word: the amount on top.
+    | .shl, some (.shlBy x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .shr, some (.shrBy x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .sar, some (.sar x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .sdiv, some (.sdiv x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .smod, some (.smod x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .slt, some (.slt x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .exp, some (.wexp x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
     | _, _, _ => none
 
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
@@ -392,6 +414,11 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .or => .fail
   | .xor => .fail
   | .not => .fail
+  | .sdiv => .fail
+  | .smod => .fail
+  | .slt => .fail
+  | .sar => .fail
+  | .exp => .fail
   | .ret =>
     match s.tags with
     | .lit o :: .lit len :: _ =>

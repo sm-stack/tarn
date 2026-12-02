@@ -1,7 +1,8 @@
 /-
 STATEMENTS for the word arithmetic examples.
 
-What to read: the kernels (`Math/MulDiv.lean`, `Math/Words.lean`), and in the compiler's
+What to read: the kernels (`Math/MulDiv.lean`, `Math/Words.lean`,
+`Math/Log2.lean`, `Math/Ints.lean`), and in the compiler's
 `formal/Adder`, `Lang.lean` (what a kernel means), `Build.lean` (`outcome`,
 what a call of one does) and `Evm.lean` (what the opcodes do, and what `Runs`
 says). The checker, its soundness proof and the generated artifact file need
@@ -16,6 +17,10 @@ import Math.MulDiv
 import Math.MulDivArtifact
 import Math.Words
 import Math.WordsArtifact
+import Math.Log2
+import Math.Log2Artifact
+import Math.Ints
+import Math.IntsArtifact
 
 open Adder
 
@@ -47,5 +52,31 @@ theorem words_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Math.words_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms words_bytecode
+
+/-- The bytes compiled from `log2`. -/
+def log2Code : List Nat := Log2Artifact.code
+
+/-- On every calldata the code returns the word `log2` denotes. -/
+theorem log2_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd log2Code (denote log2 cd) :=
+  Log2Artifact.returns cd hcd
+
+/-- info: 'Math.log2_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms log2_bytecode
+
+/-- The bytes compiled from `ints`. -/
+def intsCode : List Nat := IntsArtifact.code
+
+/-- On every calldata the code returns the seven words `ints` denotes. What
+    the signed operations are is `sdivW`, `smodW`, `sltW` and `sarW` in
+    `Lang.lean`, which `Evm.lean` takes as the instructions' meaning too. -/
+theorem ints_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd intsCode (denote ints cd) :=
+  IntsArtifact.returns cd hcd
+
+/-- info: 'Math.ints_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms ints_bytecode
 
 end Math

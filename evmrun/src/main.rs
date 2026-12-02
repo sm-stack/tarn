@@ -1,10 +1,12 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
-//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>]
+//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
 //!                                                             same output on <count> inputs, or both
 //!                                                             reverting with the same data, and mean gas;
 //!                                                             cap:<word>:<n> keeps input <word> below <n>;
+//!                                                             bits:<word> shifts input <word> right by
+//!                                                             0 to 256 bits in turn, for every size;
 //!                                                             in:<file> runs its inputs first, one a line
 //!                                                             as hex, each with what both must do if a
 //!                                                             second word follows: the output as hex,
@@ -114,6 +116,8 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
             (parts[1].parse().expect("word"), U256::from(parts[2].parse::<u64>().expect("cap")))
         })
         .collect();
+    let (sized, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("bits:"));
+    let sized: Vec<usize> = sized.iter().map(|arg| arg[5..].parse().expect("word")).collect();
     let (given, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("in:"));
     let (others, selector): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.contains('='));
     let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
@@ -136,6 +140,12 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
         for &(word, cap) in &caps {
             let at = 32 * word..32 * word + 32;
             let value = U256::from_be_slice(&body[at.clone()]) % cap;
+            body[at].copy_from_slice(&value.to_be_bytes::<32>());
+        }
+        for &word in &sized {
+            let at = 32 * word..32 * word + 32;
+            let by = round % 257;
+            let value = if by == 256 { U256::ZERO } else { U256::from_be_slice(&body[at.clone()]) >> by };
             body[at].copy_from_slice(&value.to_be_bytes::<32>());
         }
         cases.push((body, None));
@@ -191,6 +201,6 @@ fn main() {
             println!("{}", outcome.gas);
         }
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
+        _ => eprintln!("usage: evmrun prof <code> <nwords> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
     }
 }

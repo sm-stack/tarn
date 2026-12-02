@@ -109,6 +109,27 @@ def flip (x : Word) : K Word := emitWord (.not x.id)
 /-- `x` shifted left by `k` bits, within 2^256. -/
 def shl (k : Nat) (x : Word) : K Word := emitWord (.shl k x.id)
 
+/-- `x` shifted left by as many bits as the word `s` says: 0 from 256 on. -/
+def shlBy (s x : Word) : K Word := emitWord (.shlBy s.id x.id)
+
+/-- `x` shifted right by as many bits as the word `s` says: 0 from 256 on. -/
+def shrBy (s x : Word) : K Word := emitWord (.shrBy s.id x.id)
+
+/-- The same for a signed number: the sign fills in from the left. -/
+def sar (s x : Word) : K Word := emitWord (.sar s.id x.id)
+
+/-- Quotient of signed numbers, rounded toward zero; 0 where `y` is zero. -/
+def sdiv (x y : Word) : K Word := emitWord (.sdiv x.id y.id)
+
+/-- Remainder of signed numbers, with the sign of `x`; 0 where `y` is zero. -/
+def smod (x y : Word) : K Word := emitWord (.smod x.id y.id)
+
+/-- 1 where `x` is below `y` as signed numbers, 0 where it is not. -/
+def sbelow (x y : Word) : K Word := emitWord (.slt x.id y.id)
+
+/-- `x` to the power `y`, within 2^256. -/
+def pow (x y : Word) : K Word := emitWord (.wexp x.id y.id)
+
 /-- `(x + y) mod n` on the whole sum; 0 where `n` is zero. -/
 def addmod (x y n : Word) : K Word := emitWord (.waddmod x.id y.id n.id)
 
