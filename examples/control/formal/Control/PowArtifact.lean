@@ -36,6 +36,11 @@ theorem code_ok : ctx.code = code := rfl
 
 theorem ctx_ok : CtxOk (compile Control.pow).nodes ctx := ⟨graph_ok, table_ok⟩
 
+/-- The nodes the kernel requires to be nonzero. -/
+abbrev reqs : List Nat := []
+
+theorem reqs_ok : reqs = (compile Control.pow).requires := by decide +kernel
+
 def s : CState := ⟨0, [], []⟩
 
 def s1 : CState := ⟨41, [.word 36, .lit 0x1, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
@@ -92,14 +97,22 @@ theorem last9 : lastOk ctx 9 s7 w10 = true := by decide +kernel
 
 /-- The pieces, put together. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd ctx.code (ctx.outs.map (den cd (loopsOf cd (compile Control.pow).bodies) noEnv (compile Control.pow).nodes)) :=
+    Runs cd ctx.code (outcomeOf cd (loopsOf cd (compile Control.pow).bodies) noEnv (compile Control.pow).nodes ctx.outs reqs) :=
   have h := start_ok cd (loopsOf cd (compile Control.pow).bodies) noEnv (compile Control.pow).nodes
   (seg_sound ctx_ok hcd seg0 h fun _ a0 =>
   loop_sound inside0_ok hcd fork0 turn0 step0 (cd 36) _ _
     (entry_transfer ctx_ok inside0_ok hcd entry0 a0) fun _ d0 =>
-  (last_sound ctx_ok hcd last9 (exit_transfer ctx_ok inside0_ok (loop0 cd) exit0 d0)))
+  (last_held ctx_ok hcd last9 (exit_transfer ctx_ok inside0_ok (loop0 cd) exit0 d0) Held.nil))
 
-/-- On every calldata the code returns the kernel's outputs. -/
+/-- On every calldata the code does what the kernel says: it reverts where a
+    requirement fails, and returns the outputs where none does. -/
+theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd code (outcomeOf cd (loopsOf cd (compile Control.pow).bodies) noEnv (compile Control.pow).nodes (compile Control.pow).outs (compile Control.pow).requires) := by
+  have h := run cd hcd
+  rw [outs_ok, code_ok, reqs_ok] at h
+  exact h
+
+/-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile Control.pow).outs.map (den cd (loopsOf cd (compile Control.pow).bodies) noEnv (compile Control.pow).nodes)) := by
   have h := run cd hcd

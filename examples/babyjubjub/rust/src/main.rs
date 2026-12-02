@@ -1,13 +1,15 @@
 //! Test inputs for this example's kernels: points a random word never hits.
 //!
-//!   babyjubjub-rs points <count> [valid]   one input a line for `evmrun diff`:
-//!                                          x and y as hex, then the expected word
+//!   babyjubjub-rs points <count> [valid] [require]
+//!                                   one input a line for `evmrun diff`: x and
+//!                                   y as hex, then what the call must do
 //!
 //! The kinds, in turn: a point of the curve (a usable key), one of the curve's
 //! eight low-order points, a point just off the curve, and a key with one
-//! coordinate raised by p. With `valid`, usable keys only. The expected answer
-//! comes from affine arithmetic here, not from the projective doubling the
-//! kernel and the Solidity share. Nothing here is compiled or proved.
+//! coordinate raised by p. With `valid`, usable keys only. What the call must
+//! do is return 1 or 0, or with `require`, return nothing or revert. The
+//! answer comes from affine arithmetic here, not from the projective doubling
+//! the kernel and the Solidity share. Nothing here is compiled or proved.
 
 use adder::field::P;
 use ruint::aliases::U256;
@@ -129,7 +131,7 @@ impl Rng {
     }
 }
 
-fn points(count: usize, only_valid: bool) {
+fn points(count: usize, only_valid: bool, require: bool) {
     let mut rng = Rng(0x2545f4914f6cdd1d);
     let mut written = 0;
     let mut round = 0;
@@ -150,7 +152,12 @@ fn points(count: usize, only_valid: bool) {
         if only_valid && !valid(point) {
             continue;
         }
-        println!("{:064x}{:064x} {:064x}", point.0, point.1, valid(point) as u8);
+        let expected = match (require, valid(point)) {
+            (false, answer) => format!("{:064x}", answer as u8),
+            (true, true) => "0x".to_string(),
+            (true, false) => "revert".to_string(),
+        };
+        println!("{:064x}{:064x} {expected}", point.0, point.1);
         written += 1;
     }
 }
@@ -160,8 +167,9 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("points") => {
             let count = args[2].parse().expect("count");
-            points(count, args.get(3).map(String::as_str) == Some("valid"));
+            let flag = |name: &str| args[3..].iter().any(|arg| arg == name);
+            points(count, flag("valid"), flag("require"));
         }
-        _ => eprintln!("usage: babyjubjub-rs points <count> [valid]"),
+        _ => eprintln!("usage: babyjubjub-rs points <count> [valid] [require]"),
     }
 }

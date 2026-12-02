@@ -36,6 +36,11 @@ theorem code_ok : ctx.code = code := rfl
 
 theorem ctx_ok : CtxOk (compile BabyJubJub.isValidPublicKey).nodes ctx := ⟨graph_ok, table_ok⟩
 
+/-- The nodes the kernel requires to be nonzero. -/
+abbrev reqs : List Nat := []
+
+theorem reqs_ok : reqs = (compile BabyJubJub.isValidPublicKey).requires := by decide +kernel
+
 def s : CState := ⟨0, [], []⟩
 
 def w1 : List Nat := [
@@ -48,11 +53,19 @@ theorem last0 : lastOk ctx 217 s w1 = true := by decide +kernel
 
 /-- The pieces, put together. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd ctx.code (ctx.outs.map (den cd (loopsOf cd (compile BabyJubJub.isValidPublicKey).bodies) noEnv (compile BabyJubJub.isValidPublicKey).nodes)) :=
+    Runs cd ctx.code (outcomeOf cd (loopsOf cd (compile BabyJubJub.isValidPublicKey).bodies) noEnv (compile BabyJubJub.isValidPublicKey).nodes ctx.outs reqs) :=
   have h := start_ok cd (loopsOf cd (compile BabyJubJub.isValidPublicKey).bodies) noEnv (compile BabyJubJub.isValidPublicKey).nodes
-  (last_sound ctx_ok hcd last0 h)
+  (last_held ctx_ok hcd last0 h Held.nil)
 
-/-- On every calldata the code returns the kernel's outputs. -/
+/-- On every calldata the code does what the kernel says: it reverts where a
+    requirement fails, and returns the outputs where none does. -/
+theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd code (outcomeOf cd (loopsOf cd (compile BabyJubJub.isValidPublicKey).bodies) noEnv (compile BabyJubJub.isValidPublicKey).nodes (compile BabyJubJub.isValidPublicKey).outs (compile BabyJubJub.isValidPublicKey).requires) := by
+  have h := run cd hcd
+  rw [outs_ok, code_ok, reqs_ok] at h
+  exact h
+
+/-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile BabyJubJub.isValidPublicKey).outs.map (den cd (loopsOf cd (compile BabyJubJub.isValidPublicKey).bodies) noEnv (compile BabyJubJub.isValidPublicKey).nodes)) := by
   have h := run cd hcd

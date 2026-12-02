@@ -29,6 +29,8 @@ pub struct Outcome {
     pub gas: u64,
     /// Why the call did not return normally, if it did not.
     pub error: Option<String>,
+    /// The call ended in REVERT; `output` is then the revert data.
+    pub reverted: bool,
 }
 
 /// Gas and count per opcode, by name.
@@ -73,9 +75,11 @@ fn intrinsic_gas(calldata: &[u8]) -> u64 {
 fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
     let gas = result.gas().total_gas_spent().saturating_sub(intrinsic_gas(calldata));
     match result {
-        ExecutionResult::Success { output, .. } => Outcome { output: output.into_data().to_vec(), gas, error: None },
-        ExecutionResult::Revert { output, .. } => Outcome { output: output.to_vec(), gas, error: Some("execution reverted".into()) },
-        ExecutionResult::Halt { reason, .. } => Outcome { output: vec![], gas, error: Some(format!("{reason:?}")) },
+        ExecutionResult::Success { output, .. } => Outcome { output: output.into_data().to_vec(), gas, error: None, reverted: false },
+        ExecutionResult::Revert { output, .. } => {
+            Outcome { output: output.to_vec(), gas, error: Some("execution reverted".into()), reverted: true }
+        }
+        ExecutionResult::Halt { reason, .. } => Outcome { output: vec![], gas, error: Some(format!("{reason:?}")), reverted: false },
     }
 }
 

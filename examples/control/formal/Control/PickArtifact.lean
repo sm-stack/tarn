@@ -36,6 +36,11 @@ theorem code_ok : ctx.code = code := rfl
 
 theorem ctx_ok : CtxOk (compile Control.pick).nodes ctx := ⟨graph_ok, table_ok⟩
 
+/-- The nodes the kernel requires to be nonzero. -/
+abbrev reqs : List Nat := []
+
+theorem reqs_ok : reqs = (compile Control.pick).requires := by decide +kernel
+
 def s : CState := ⟨0, [], []⟩
 
 def s1 : CState := ⟨55, [.word 36, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
@@ -73,12 +78,12 @@ theorem choose0f : chooseOk ctx 3 false s8 s10 = true := by decide +kernel
 theorem last11 : lastOk ctx 6 s10 w12 = true := by decide +kernel
 
 theorem join0 (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
-    (h : StateOk cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes s10 m) : Reaches cd ctx.code m (ctx.outs.map (den cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes)) :=
-  (last_sound ctx_ok hcd last11 h)
+    (h : StateOk cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes s10 m) : Reaches cd ctx.code m (outcomeOf cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes ctx.outs reqs) :=
+  (last_held ctx_ok hcd last11 h Held.nil)
 
 /-- The pieces, put together. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd ctx.code (ctx.outs.map (den cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes)) :=
+    Runs cd ctx.code (outcomeOf cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes ctx.outs reqs) :=
   have h := start_ok cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes
   (forkVal_sound ctx_ok hcd fork0 h
   (fun c0 _ h0 => (seg_sound ctx_ok hcd seg4 h0 fun _ h4 =>
@@ -86,7 +91,15 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
   (fun c0 _ h0 => (seg_sound ctx_ok hcd seg7 h0 fun _ h7 =>
   (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0f h7)))))
 
-/-- On every calldata the code returns the kernel's outputs. -/
+/-- On every calldata the code does what the kernel says: it reverts where a
+    requirement fails, and returns the outputs where none does. -/
+theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd code (outcomeOf cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes (compile Control.pick).outs (compile Control.pick).requires) := by
+  have h := run cd hcd
+  rw [outs_ok, code_ok, reqs_ok] at h
+  exact h
+
+/-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile Control.pick).outs.map (den cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes)) := by
   have h := run cd hcd

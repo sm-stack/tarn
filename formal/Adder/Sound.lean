@@ -463,6 +463,7 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     simp only [cexec] at h
     cases h
     exact ⟨⟨nxt, v :: st, mem⟩, rfl, rfl, ⟨rfl, hs⟩, hm⟩
+  | revert => simp [cexec] at h
   | dup j =>
     simp only [cexec] at h
     split at h
@@ -839,7 +840,8 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
 theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
     (hs : Rel (TagOk cd L env g) s.tags m.stack) (hm : MemOk cd L env g s.mem m.mem)
-    (h : cexec c i nxt s w = .done) : execI cd c.code i nxt m = .done (c.outs.map (den cd L env g)) := by
+    (h : cexec c i nxt s w = .done) :
+    execI cd c.code i nxt m = .done (.returns (c.outs.map (den cd L env g))) := by
   obtain ⟨spc, tags, mt⟩ := s
   obtain ⟨mpc, st, mem⟩ := m
   simp only at hs hm
@@ -860,6 +862,7 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     · cases h
   | push v => simp [cexec] at h
   | jumpdest => simp [cexec] at h
+  | revert => simp [cexec] at h
   | dup j => simp only [cexec] at h; split at h <;> cases h
   | swap j => simp only [cexec] at h; split at h <;> cases h
   | pop => simp only [cexec] at h; split at h <;> cases h
@@ -992,7 +995,8 @@ theorem cstep_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
 
 theorem cstep_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {s : CState} {w : List Nat} {m : Machine}
-    (hs : StateOk cd L env g s m) (h : cstep c s w = .done) : step cd c.code m = .done (c.outs.map (den cd L env g)) := by
+    (hs : StateOk cd L env g s m) (h : cstep c s w = .done) :
+    step cd c.code m = .done (.returns (c.outs.map (den cd L env g))) := by
   unfold cstep at h
   split at h
   · rename_i i len hi
@@ -1002,17 +1006,17 @@ theorem cstep_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     exact cexec_done hc hcd hst hmem h
   · cases h
 
-theorem reaches_next {cd : Calldata} {code : List Nat} {m m' : Machine} {out : List Nat}
+theorem reaches_next {cd : Calldata} {code : List Nat} {m m' : Machine} {out : Outcome}
     (h : step cd code m = .next m') : Reaches cd code m' out → Reaches cd code m out
   | ⟨fuel, hf⟩ => ⟨fuel + 1, by simp [exec, h, hf]⟩
 
-theorem reaches_done {cd : Calldata} {code : List Nat} {m : Machine} {out : List Nat}
+theorem reaches_done {cd : Calldata} {code : List Nat} {m : Machine} {out : Outcome}
     (h : step cd code m = .done out) : Reaches cd code m out :=
   ⟨1, by simp [exec, h]⟩
 
 /-- Checked steps that stop at a state: the machine gets to a state it describes. -/
 theorem crun_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {b : CState} {out : List Nat}
+    (hcd : ∀ o, cd o < W) {b : CState} {out : Outcome}
     (k : ∀ m', StateOk cd L env g b m' → Reaches cd c.code m' out) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk cd L env g s m → crun c n s w = .at b → Reaches cd c.code m out
@@ -1033,7 +1037,8 @@ theorem crun_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx
 theorem crun_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
-      StateOk cd L env g s m → crun c n s w = .done → Reaches cd c.code m (c.outs.map (den cd L env g))
+      StateOk cd L env g s m → crun c n s w = .done →
+        Reaches cd c.code m (.returns (c.outs.map (den cd L env g)))
   | 0, _, _, _, _, h => by simp [crun] at h
   | n + 1, s, w, m, hs, h => by
       simp only [crun] at h
@@ -1129,7 +1134,7 @@ theorem cfork_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c :
     taken state when `k` is not zero and from the other when it is, holds from here. -/
 theorem fork_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n k : Nat} {a taken fall : CState} {w : List Nat}
-    (h : forkOk c n a k taken fall w = true) {m : Machine} (hm : StateOk cd L env g a m) {out : List Nat}
+    (h : forkOk c n a k taken fall w = true) {m : Machine} (hm : StateOk cd L env g a m) {out : Outcome}
     (kT : env k ≠ 0 → ∀ m', StateOk cd L env g taken m' → Reaches cd c.code m' out)
     (kF : env k = 0 → ∀ m', StateOk cd L env g fall m' → Reaches cd c.code m' out) :
     Reaches cd c.code m out := by
@@ -1205,7 +1210,7 @@ theorem cforkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {
     Two branches join by ending in the same state and sharing what follows. -/
 theorem forkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n x : Nat} {a taken fall : CState} {w : List Nat}
-    (h : forkValOk c n a x taken fall w = true) {m : Machine} (hm : StateOk cd L env g a m) {out : List Nat}
+    (h : forkValOk c n a x taken fall w = true) {m : Machine} (hm : StateOk cd L env g a m) {out : Outcome}
     (kT : Chosen (den cd L env g x) true → ∀ m', StateOk cd L env g taken m' → Reaches cd c.code m' out)
     (kF : Chosen (den cd L env g x) false → ∀ m', StateOk cd L env g fall m' → Reaches cd c.code m' out) :
     Reaches cd c.code m out := by
@@ -1291,7 +1296,7 @@ theorem choose_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c 
     to one its last state describes; what holds from there holds from here. -/
 theorem seg_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n : Nat} {a b : CState} {w : List Nat} (h : segOk c n a b w = true)
-    {m : Machine} (hm : StateOk cd L env g a m) {out : List Nat}
+    {m : Machine} (hm : StateOk cd L env g a m) {out : Outcome}
     (k : ∀ m', StateOk cd L env g b m' → Reaches cd c.code m' out) : Reaches cd c.code m out := by
   unfold segOk at h
   split at h
@@ -1304,12 +1309,96 @@ theorem seg_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : C
 /-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
 theorem last_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk c n a w = true)
-    {m : Machine} (hm : StateOk cd L env g a m) : Reaches cd c.code m (c.outs.map (den cd L env g)) := by
+    {m : Machine} (hm : StateOk cd L env g a m) :
+    Reaches cd c.code m (.returns (c.outs.map (den cd L env g))) := by
   unfold lastOk at h
   split at h
   · rename_i hrun
     exact crun_done hc hcd n a w m hm hrun
   · cases h
+
+/-! ### Requirements -/
+
+/-- Every requirement in the list is known to hold. -/
+def Held (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List Nat → Prop
+  | [] => True
+  | r :: reqs => den cd L env g r ≠ 0 ∧ Held cd L env g reqs
+
+theorem Held.nil {cd : Calldata} {L : Loops} {env : Env} {g : List Node} : Held cd L env g [] := trivial
+
+theorem Held.cons {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r : Nat} {reqs : List Nat}
+    (hr : Chosen (den cd L env g r) true) (h : Held cd L env g reqs) : Held cd L env g (r :: reqs) := ⟨hr, h⟩
+
+theorem outcomeOf_held {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs : List Nat} :
+    ∀ {reqs : List Nat}, Held cd L env g reqs →
+      outcomeOf cd L env g outs reqs = .returns (outs.map (den cd L env g))
+  | [], _ => rfl
+  | r :: reqs, ⟨hr, hrest⟩ => by
+      simp only [outcomeOf, if_neg hr]
+      exact outcomeOf_held hrest
+
+theorem outcomeOf_failed {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs : List Nat} {r : Nat}
+    (hz : den cd L env g r = 0) :
+    ∀ {reqs : List Nat}, elem r reqs = true → outcomeOf cd L env g outs reqs = .reverts
+  | [], h => by simp [elem] at h
+  | a :: reqs, h => by
+      simp only [elem] at h
+      by_cases ha : den cd L env g a = 0
+      · simp only [outcomeOf, if_pos ha]
+      · simp only [outcomeOf, if_neg ha]
+        split at h
+        · rename_i hEq
+          subst hEq
+          exact absurd hz ha
+        · exact outcomeOf_failed hz h
+
+/-- LAST SEGMENT of a kernel with requirements, each known to hold on this
+    path: returning the outputs is the kernel's outcome. -/
+theorem last_held {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk c n a w = true)
+    {m : Machine} (hm : StateOk cd L env g a m) {reqs : List Nat} (hr : Held cd L env g reqs) :
+    Reaches cd c.code m (outcomeOf cd L env g c.outs reqs) := by
+  rw [outcomeOf_held hr]
+  exact last_sound hc hcd h hm
+
+theorem crevert_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {s : CState} {m : Machine} (hs : StateOk cd L env g s m) (h : crevert c s = true) :
+    step cd c.code m = .done .reverts := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, _⟩ := hs
+  simp only at hpc hst
+  subst hpc
+  unfold crevert at h
+  split at h
+  · rename_i len hi
+    simp only at h
+    split at h
+    · rename_i k t _
+      have hk : k = 0 := by simpa using h
+      subst hk
+      obtain ⟨va, sl, rfl, _, hs1⟩ := rel_cons hst
+      obtain ⟨sl1, rfl, _⟩ := rel_lit hs1
+      simp [step, instr_decode hc hi, execI]
+    · cases h
+  · cases h
+
+/-- REVERT. Checked steps up to a REVERT with no data: the machine reverts. -/
+theorem revert_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : revertOk c n a w = true)
+    {m : Machine} (hm : StateOk cd L env g a m) : Reaches cd c.code m .reverts := by
+  unfold revertOk at h
+  split at h
+  · rename_i s hrun
+    exact crun_at hc hcd (b := s) (fun m' hs' => reaches_done (crevert_sound hc hs' h)) n a w m hm hrun
+  · cases h
+
+/-- On a path where requirement `r` fails, reverting is the kernel's outcome. -/
+theorem revert_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs reqs : List Nat} {r : Nat}
+    (hr : elem r reqs = true) (hz : Chosen (den cd L env g r) false) {code : List Nat} {m : Machine}
+    (h : Reaches cd code m .reverts) : Reaches cd code m (outcomeOf cd L env g outs reqs) := by
+  rw [outcomeOf_failed hz hr]
+  exact h
 
 /-- The machine starts as the first checker state says: at offset 0, empty. -/
 theorem start_ok (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : StateOk cd L env g ⟨0, [], []⟩ ⟨0, [], []⟩ :=

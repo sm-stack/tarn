@@ -35,6 +35,12 @@ Decisions already made; do not reopen them without being asked:
   body is checked once and the rule holds for every count by induction;
   `entry_transfer` and `exit_transfer` change between the kernel's nodes and
   the body's.
+- A kernel is total: every node has a value. `require` lists nodes that must
+  be nonzero, and `outcomeOf` says the call reverts if one is zero and
+  returns the outputs otherwise; when a requirement is tested is the
+  optimizer's choice. The checker follows the JUMPI on a requirement like any
+  branch: the failing side must reach a REVERT (`revert_sound`), and the
+  last piece needs the fact from every requirement (`last_held`).
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`
   follows the plan with the checker to write every state and the proof that
@@ -52,9 +58,9 @@ Decisions already made; do not reopen them without being asked:
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` over the BN254 scalar field, the word operations above, `ite` and
-`loop`. A loop's count is a calldata word, its body sees only its state, and
-loops do not nest. Memory, hashing, revert, a dispatcher and precompiles are
-goals, not features.
+`loop`, and `require`. A loop's count is a calldata word, its body sees only
+its state, and loops do not nest. A revert carries no data. Memory, hashing,
+a dispatcher and precompiles are goals, not features.
 
 ## Commands
 
@@ -248,4 +254,5 @@ copy count and the contract size whenever a fragment has more than one caller.
 - Rust: `adder` depends on `ruint` and `serde_json` (for solc's standard
   JSON), `evmrun` on `revm`. Add a dependency only when asked.
 - Lean: state each final theorem in a `Statements.lean` that says what a
-  reader has to review.
+  reader has to review. A kernel that requires something is stated with
+  `Runs` and `outcome`, one that does not with `Returns` and `denote`.

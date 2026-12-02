@@ -6,9 +6,9 @@ that the bytecode computes the Lean source.
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic over the BN254
 scalar field (`add`, `mul`, `neg`), 256-bit words with comparison, shift and
-bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`) and a
-loop whose number of turns is an input (`loop`), all compiled by the
-optimizer and proved.
+bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`), a
+loop whose number of turns is an input (`loop`) and requirements that make
+the call revert (`require`), all compiled by the optimizer and proved.
 
 Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
 Solidity call `permute(uint256,uint256,uint256,uint256)`:
@@ -45,25 +45,29 @@ version on 5,000 inputs:
 `examples/babyjubjub` is a function taken from a contract as it is:
 `LibBabyJubJub.isValidPublicKey(x, y)`, which tests that both coordinates are
 below p, that the point is on the curve, and that 8 times the point is not
-the identity. Both builds agree with the Solidity on 6,000 inputs, 1,000 of
+the identity. Each build agrees with the Solidity on 6,000 inputs, 1,000 of
 them points made for the test (usable keys, low-order points, points just off
-the curve, coordinates raised by p):
+the curve, coordinates raised by p). The Solidity is one contract of 901 B
+with both functions:
 
-| `isValidPublicKey(x, y)` | size | gas, usable key | gas, random words | proof |
+| | size | gas, usable key | gas, random words | proof |
 |---|---:|---:|---:|---|
-| `LibBabyJubJub.sol` behind an external function (solc 0.8.34) | 845 B | 2,549 | 471 | none |
+| `isValidPublicKey`, solc 0.8.34 | | 2,598 | 537 | none |
 | Adder, no branch | 318 B | 769 | 769 | `key_bytecode` |
 | Adder, stops when the point is off the curve | 332 B | 771 | 216 | `key_early_bytecode` |
+| `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
+| Adder, two requirements | 327 B | 775 | 178, reverting | `key_require_bytecode` |
 
-Neither build examines the selector or the calldata length, which the
-Solidity does.
+No Adder build examines the selector or the calldata length, which the
+Solidity does. `key_require_bytecode` says the code reverts exactly where the
+kernel does.
 
 ## Layout
 
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: twenty-two instruction kinds, a program counter
+      Evm.lean         EVM semantics: twenty-three instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
@@ -137,17 +141,20 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - A loop tests its counter at the head, two jumps a turn, and a branch always
   becomes a jump, never a branch-free select. Every input is loaded before
   the first branch whether or not the path taken reads it.
-- Kernels that branch or loop on an input, and kernels that use words, are
+- Kernels that branch, loop on an input, use words or require anything are
   checked by Lean only: the Rust check (`lift.rs`, `adder mutants`, `adder
-  inject`) knows field arithmetic alone. Tamper cases exist for kernels that
-  neither branch nor loop on an input.
+  inject`) knows field arithmetic alone. Tamper cases exist for a kernel
+  with none of these, and for a kernel's first requirement.
 - The checker keeps no bound for a computed word. A shifted word read as a
   field element is reduced again even where it cannot reach p.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
-- The language has no memory, hashing or precompiles yet, no way to reject
-  an input (revert), and no dispatcher to hold several functions in one
-  contract. Words have no addition, multiplication or left shift.
+- The language has no memory, hashing or precompiles yet, and no dispatcher
+  to hold several functions in one contract. Words have no addition,
+  multiplication or left shift.
+- A revert carries no data: no error message and no custom error. A
+  requirement may not sit inside a loop body or a branch; it is tested as
+  soon as its word is computed.
 - A theorem says the bytes compute the Lean kernel. Whether the kernel is
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.

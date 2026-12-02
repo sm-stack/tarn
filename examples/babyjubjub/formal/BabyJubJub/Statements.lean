@@ -7,12 +7,13 @@ opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
 Each theorem says the bytes compute the kernel. That the kernel is the curve's
-group law, or that the two kernels agree, is not proved here.
+group law, or that the kernels agree, is not proved here.
 -/
 import Adder.Sound
 import BabyJubJub.Source
 import BabyJubJub.KeyArtifact
 import BabyJubJub.KeyEarlyArtifact
+import BabyJubJub.KeyRequireArtifact
 
 open Adder
 
@@ -42,5 +43,19 @@ theorem key_early_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'BabyJubJub.key_early_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms key_early_bytecode
+
+/-- The bytes compiled from `requireValidPublicKey`. -/
+def keyRequireCode : List Nat := KeyRequireArtifact.code
+
+/-- On every calldata the code does what `requireValidPublicKey` says: it
+    reverts where one of its two requirements fails, and returns nothing
+    where both hold. -/
+theorem key_require_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd keyRequireCode (outcome requireValidPublicKey cd) :=
+  KeyRequireArtifact.runs cd hcd
+
+/-- info: 'BabyJubJub.key_require_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms key_require_bytecode
 
 end BabyJubJub

@@ -73,7 +73,7 @@ theorem returns_it : lastOk ctx 6 joined [] = true := by decide +kernel
 /-- On every calldata the code returns what `pick` denotes, whichever side it takes. -/
 theorem pick_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd code (denote pick cd) := by
   have h : Reaches cd ctx.code ⟨0, [], []⟩
-      (ctx.outs.map (den cd (loopsOf cd (compile pick).bodies) noEnv (compile pick).nodes)) :=
+      (.returns (ctx.outs.map (den cd (loopsOf cd (compile pick).bodies) noEnv (compile pick).nodes))) :=
     forkVal_sound ctx_ok hcd forks (start_ok cd _ noEnv _)
       (fun hnz _ hm => seg_sound ctx_ok hcd then_side hm fun _ hm' =>
         last_sound ctx_ok hcd returns_it (choose_sound ctx_ok hcd hnz then_joins hm'))

@@ -108,6 +108,8 @@ pub struct Lowered {
     /// Whether each operation's value is a word kept as it is, not a field element.
     pub word: Vec<bool>,
     pub loops: Vec<LoopLow>,
+    /// The operations whose exact word must be nonzero, or the kernel reverts.
+    pub requires: Vec<u32>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -130,7 +132,7 @@ fn model_cost(op: &LOp) -> u64 {
 
 /// Lower with the additions in `forced` reduced even where a plain ADD would fit.
 fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) -> Lowered {
-    lower_graph(g, outputs, forced, shifts, &[], true, &[])
+    lower_graph(g, outputs, forced, shifts, &[], true, &[], &[])
 }
 
 /// One turn of a loop whose state starts within `init`: its body lowered, and
@@ -140,7 +142,7 @@ fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
     let forced: HashSet<u32> = body.next.iter().copied().filter(|&o| is_add(&body.graph, o)).collect();
     let mut head = init.to_vec();
     loop {
-        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, &[]);
+        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, &[], &[]);
         let widened: Vec<U256> = head.iter().zip(&low.outputs).map(|(h, &o)| (*h).max(low.bound[o as usize])).collect();
         if widened == head {
             return (low, head);
@@ -155,7 +157,17 @@ fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
 /// Where an operation must read a field element as the exact word it is, and
 /// the element is not known to be below p, a MOD right after the element's own
 /// operation gives the copy that is read.
-fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool, vars: &[U256], canonical: bool, bodies: &[Body]) -> Lowered {
+#[allow(clippy::too_many_arguments)]
+fn lower_graph(
+    g: &FGraph,
+    outputs: &[u32],
+    forced: &HashSet<u32>,
+    shifts: bool,
+    vars: &[U256],
+    canonical: bool,
+    bodies: &[Body],
+    requires: &[u32],
+) -> Lowered {
     let n = g.nodes.len();
     let mut ops: Vec<LOp> = Vec::with_capacity(n);
     let mut bound: Vec<U256> = Vec::with_capacity(n);
@@ -164,8 +176,8 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
     let mut reduce = vec![false; n];
     let reduced = P - U256::from(1);
     let mut loops: Vec<Option<LoopLow>> = g.loops.iter().map(|_| None).collect();
+    let exact = |x: u32, ops: &[LOp], bound: &[U256], word: &[bool]| word[x as usize] || matches!(ops[x as usize], LOp::Const(_)) || bound[x as usize] < P;
     for (id, node) in g.nodes.iter().enumerate() {
-        let exact = |x: u32, ops: &[LOp], bound: &[U256], word: &[bool]| word[x as usize] || matches!(ops[x as usize], LOp::Const(_)) || bound[x as usize] < P;
         let (op, b, w) = match *node {
             FNode::Var(j) => (LOp::Var(j), vars[j as usize], false),
             FNode::Loop(l, j) => {
@@ -231,6 +243,12 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
         bound.push(b);
         word.push(w);
     }
+    // A requirement tests the exact word.
+    for &r in requires {
+        if !exact(r, &ops, &bound, &word) {
+            reduce[r as usize] = true;
+        }
+    }
     // An output is the exact value. Additions were forced by the caller; any
     // other field element not known to be below p gets a MOD.
     if canonical {
@@ -251,6 +269,10 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
     for &o in outputs {
         live[o as usize] = true;
         live_reduced[o as usize] = canonical && reduce[o as usize];
+    }
+    for &r in requires {
+        live[r as usize] = true;
+        live_reduced[r as usize] |= reduce[r as usize];
     }
     for id in (0..n).rev() {
         if !live[id] {
@@ -296,13 +318,15 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
             origin.push(id as u32);
         }
     }
-    let output = |o: u32| if canonical && reduce[o as usize] { renumber_reduced[o as usize] } else { renumber[o as usize] };
+    let output_of = |o: u32, reduced: bool| if reduced { renumber_reduced[o as usize] } else { renumber[o as usize] };
+    let output = |o: u32| output_of(o, canonical && reduce[o as usize]);
     // A loop nothing reads is gone, and so may be what it started from.
     let loops = loops
         .into_iter()
         .flatten()
         .map(|l| LoopLow { init: l.init.iter().map(|&i| renumber[i as usize]).collect(), ..l })
         .collect();
+    let requires = requires.iter().map(|&r| output_of(r, reduce[r as usize])).collect();
     Lowered {
         ops: dense,
         outputs: outputs.iter().map(|&o| output(o)).collect(),
@@ -312,6 +336,7 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
         origin,
         word: dense_word,
         loops,
+        requires,
     }
 }
 
@@ -378,8 +403,8 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
 }
 
 /// A kernel that branches or loops on an input: no search over reductions.
-pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body]) -> Lowered {
-    let mut forced: HashSet<u32> = outputs.iter().copied().filter(|&o| is_add(g, o)).collect();
+pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[u32]) -> Lowered {
+    let mut forced: HashSet<u32> = outputs.iter().chain(requires).copied().filter(|&o| is_add(g, o)).collect();
     // A branch tests a reduced word: reduce in the addition rather than after it.
     for node in &g.nodes {
         if let FNode::Ite(c, ..) = *node {
@@ -388,7 +413,7 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body]) -> Lowered
             }
         }
     }
-    lower_graph(g, outputs, &forced, false, &[], true, bodies)
+    lower_graph(g, outputs, &forced, false, &[], true, bodies, requires)
 }
 
 /// The straightforward placement: reduce only where an addition would overflow.

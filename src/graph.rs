@@ -205,8 +205,10 @@ impl FGraph {
 /// A kernel read from its text form: one node per line (`I offset`, `C hex`,
 /// `A x y`, `M x y`, `T c x y`, `L body count j init...`, `G x` for a negation,
 /// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
-/// for the words, naming earlier lines by position), then `O` and the outputs. Loop bodies come first, each from a
-/// `B` line to an `N next...` line, with `V j` for its parameters.
+/// for the words, naming earlier lines by position), then `O` and the outputs,
+/// then `Q` and the nodes required to be nonzero, if any. Loop bodies come
+/// first, each from a `B` line to an `N next...` line, with `V j` for its
+/// parameters.
 pub struct Parsed {
     pub graph: FGraph,
     pub outputs: Vec<u32>,
@@ -215,6 +217,8 @@ pub struct Parsed {
     /// Text position of each node here: the node's own id, as the graph is faithful.
     pub position: HashMap<u32, u32>,
     pub bodies: Vec<Body>,
+    /// Nodes the kernel requires to be nonzero: it reverts if one is zero.
+    pub requires: Vec<u32>,
 }
 
 pub fn parse(text: &str) -> Parsed {
@@ -225,6 +229,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut outputs: Vec<u32> = Vec::new();
     let mut inputs: Vec<u32> = Vec::new();
     let mut bodies: Vec<Body> = Vec::new();
+    let mut requires: Vec<u32> = Vec::new();
     // The kernel's own graph and positions, set aside while a body is read.
     let mut outer: Option<(FGraph, Vec<u32>)> = None;
     for line in text.lines() {
@@ -274,6 +279,10 @@ pub fn parse(text: &str) -> Parsed {
                 outputs = (0..args.len()).map(at).collect();
                 continue;
             }
+            "Q" => {
+                requires = (0..args.len()).map(at).collect();
+                continue;
+            }
             other => panic!("unknown node kind {other}"),
         };
         if outer.is_none() {
@@ -282,7 +291,7 @@ pub fn parse(text: &str) -> Parsed {
         here.push(id);
     }
     inputs.sort();
-    Parsed { graph, outputs, inputs, position, bodies }
+    Parsed { graph, outputs, inputs, position, bodies, requires }
 }
 
 impl FGraph {

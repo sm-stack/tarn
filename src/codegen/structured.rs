@@ -11,6 +11,9 @@
 //! the last turn left. Only literals and calldata words may sit under the
 //! state while the loop runs.
 //!
+//! A requirement becomes a JUMPI over a REVERT with no data, as soon as the
+//! word it tests is there: the code after it runs only where it holds.
+//!
 //! Besides the bytes this writes a plan: the pieces the code falls into, with
 //! their step counts and the nodes their instructions compute. The Lean
 //! generator follows it to cut the check; nothing in it is trusted.
@@ -64,6 +67,8 @@ struct Emitter<'a> {
     arms: HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
+    /// The operations whose word must be nonzero.
+    required: HashSet<usize>,
     loops: Vec<LoopIds>,
     /// The operation at which each loop is laid out: its first result.
     first: HashMap<usize, usize>,
@@ -90,7 +95,7 @@ fn instructions(bytes: &[u8]) -> usize {
 /// taken arm (`skip.1`) or to its other arm.
 fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
     let mut live = vec![false; low.ops.len()];
-    for &o in &low.outputs {
+    for &o in low.outputs.iter().chain(&low.requires) {
         live[o as usize] = true;
     }
     for id in (0..low.ops.len()).rev() {
@@ -184,6 +189,9 @@ impl<'a> Emitter<'a> {
             if let Some(&l) = self.first.get(&id) {
                 self.enter(l).values().for_each(|v| into[v as usize] += 1);
             }
+            if self.required.contains(&id) {
+                into[id] += 1;
+            }
             if let LOp::Ite(c, x, y) = self.low.ops[id] {
                 let (taken, other) = self.arms[&id];
                 self.reads(taken, into);
@@ -200,6 +208,20 @@ impl<'a> Emitter<'a> {
     /// Bring the condition of a branch to the top and take it off.
     fn branch_ops(&self, c: u32) -> Vec<Op> {
         vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None }]
+    }
+
+    /// Test the requirement on `id`: jump over a REVERT where it holds.
+    fn require(&mut self, id: usize, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        pending.extend(self.branch_ops(id as u32));
+        let at = self.run(&std::mem::take(pending), at, need)?;
+        let holds = self.label();
+        self.push_label(holds);
+        self.cut(&format!("REQUIRE {}", self.position[id]));
+        self.code.extend([0x57, 0x5f, 0x5f, 0xfd]);
+        self.plan.push("REVERT 2".into());
+        self.place(holds);
+        // PUSH2, JUMPI and the JUMPDEST.
+        Ok(At { stack: at.stack, cost: at.cost + 14 })
     }
 
     /// The arm's value becomes the value of `ite`: no instruction, a new name.
@@ -307,6 +329,9 @@ impl<'a> Emitter<'a> {
             }
             let LOp::Ite(c, x, y) = self.low.ops[id] else {
                 pending.extend(self.ops[id].iter().cloned());
+                if self.required.contains(&id) {
+                    at = self.require(id, &mut pending, at, need)?;
+                }
                 continue;
             };
             pending.extend(self.branch_ops(c));
@@ -359,6 +384,9 @@ impl<'a> Emitter<'a> {
             // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
             at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
             *need = after;
+            if self.required.contains(&id) {
+                at = self.require(id, &mut pending, at, need)?;
+            }
         }
         pending.extend(tail);
         self.run(&pending, at, need)
@@ -417,6 +445,15 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
             return Err("a branch on a constant".into());
         }
         arms.insert(id, (regions - 2, regions - 1));
+    }
+
+    for &r in &low.requires {
+        if matches!(low.ops[r as usize], LOp::Const(_) | LOp::Num(_)) {
+            return Err("a requirement on a constant".into());
+        }
+        if region[r as usize] != 0 {
+            return Err("a requirement inside a branch".into());
+        }
     }
 
     // Each loop body gets its own stretch of value numbers, and so do the
@@ -486,6 +523,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         region,
         arms,
         pins,
+        required: low.requires.iter().map(|&r| r as usize).collect(),
         loops,
         first,
         code: Vec::new(),

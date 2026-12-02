@@ -1,6 +1,7 @@
 /-
 Text form of a kernel, read by the optimizer: its loop bodies, then one node
-per line in position order, then the output positions.
+per line in position order, then the output positions, then the positions of
+the nodes it requires to be nonzero, if it requires any.
 -/
 import Adder.Build
 
@@ -38,5 +39,7 @@ def exportGraph (k : K (List V)) : IO Unit := do
   for n in c.nodes do
     IO.println (exportNode n)
   IO.println ("O " ++ " ".intercalate (c.outs.map toString))
+  if !c.requires.isEmpty then
+    IO.println ("Q " ++ " ".intercalate (c.requires.map toString))
 
 end Adder

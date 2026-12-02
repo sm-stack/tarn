@@ -6,7 +6,8 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["key"] => Adder.exportGraph BabyJubJub.isValidPublicKey
   | ["key-early"] => Adder.exportGraph BabyJubJub.isValidPublicKeyEarly
+  | ["key-require"] => Adder.exportGraph BabyJubJub.requireValidPublicKey
   | _ =>
-    IO.eprintln "usage: <kernel>, one of: key, key-early"
+    IO.eprintln "usage: <kernel>, one of: key, key-early, key-require"
     return 1
   return 0

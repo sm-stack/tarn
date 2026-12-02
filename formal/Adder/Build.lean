@@ -16,6 +16,8 @@ structure Build where
   count : Nat
   /-- Loop bodies so far, oldest first. -/
   bodies : List Body
+  /-- Nodes required to be nonzero, newest first. -/
+  requires : List Nat := []
 
 abbrev K := StateM Build
 
@@ -87,6 +89,10 @@ def ite (c : Word) (x y : V) : K V := emit (.ite c.id x.id y.id)
 /-- The same, choosing between words. -/
 def iteWord (c x y : Word) : K Word := emitWord (.ite c.id x.id y.id)
 
+/-- Revert unless `c` is not zero. A loop body cannot require anything: a
+    kernel whose body tries always reverts. -/
+def require (c : Word) : K Unit := fun s => ((), { s with requires := c.id :: s.requires })
+
 /-- A calldata word used as it is, not as a field element: a number of turns. -/
 structure Count where
   off : Nat
@@ -101,27 +107,39 @@ def argCount (k : Nat) : Count := ⟨4 + 32 * k⟩
 def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V) := fun s =>
   let size := init.length
   -- The body's first nodes are its parameters.
-  let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies⟩
+  let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies, []⟩
   let (next, inner) := body ((List.range size).map V.mk) start
   let b := inner.bodies.length
   let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.map (·.id)⟩]
   -- One node of the kernel for each component of the final state.
   let nodes := (List.range size).map fun j => Node.loop b n.off (init.map (·.id)) j
+  -- A requirement made inside the body becomes one that never holds.
+  let (nodes, requires) :=
+    if inner.requires.isEmpty then (nodes, s.requires)
+    else (nodes ++ [Node.num 0], (s.count + size) :: s.requires)
   ((List.range size).map fun j => ⟨s.count + j⟩,
-    { rev := nodes.reverse ++ s.rev, count := s.count + size, bodies := bodies })
+    { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires })
 
-/-- What a kernel builds: its nodes, the positions of its outputs, its loop bodies. -/
+/-- What a kernel builds: its nodes, the positions of its outputs, its loop
+    bodies, and the positions of the nodes it requires to be nonzero. -/
 structure Compiled where
   nodes : List Node
   outs : List Nat
   bodies : List Body
+  requires : List Nat
 
 def compile (k : K (List V)) : Compiled :=
-  let r := k ⟨[], 0, []⟩
-  ⟨r.2.rev.reverse, r.1.map (·.id), r.2.bodies⟩
+  let r := k ⟨[], 0, [], []⟩
+  ⟨r.2.rev.reverse, r.1.map (·.id), r.2.bodies, r.2.requires.reverse⟩
 
-/-- What a kernel computes: its output values on the given calldata. -/
+/-- What a kernel computes: its output values on the given calldata, which a
+    call returns unless a requirement fails. -/
 def denote (k : K (List V)) (cd : Calldata) : List Nat :=
   (compile k).outs.map (den cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes)
+
+/-- What a call of a kernel does: it reverts if a requirement fails, and
+    returns the outputs if none does. -/
+def outcome (k : K (List V)) (cd : Calldata) : Outcome :=
+  outcomeOf cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes (compile k).outs (compile k).requires
 
 end Adder

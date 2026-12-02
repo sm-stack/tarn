@@ -301,6 +301,8 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
       else .fail
     | _ => .fail
   | .jumpdest => .next ⟨next, s.tags, s.mem⟩ w
+  -- No run goes through a REVERT: `crevert` is where a path may end in one.
+  | .revert => .fail
   | .ret =>
     match s.tags with
     | .lit o :: .lit len :: _ =>
@@ -336,6 +338,21 @@ def segOk (c : Ctx) (n : Nat) (a b : CState) (w : List Nat) : Bool :=
 def lastOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   match crun c n a w with
   | .done => true
+  | _ => false
+
+/-- The instruction here is a REVERT with no data. -/
+def crevert (c : Ctx) (s : CState) : Bool :=
+  match c.instr s.pc with
+  | some (.revert, _) =>
+    match s.tags with
+    | _ :: .lit len :: _ => len == 0
+    | _ => false
+  | _ => false
+
+/-- `n` checked steps from state `a` reach a REVERT with no data. -/
+def revertOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
+  match crun c n a w with
+  | .at s => crevert c s
   | _ => false
 
 /-- After a JUMPI on parameter `k` is taken, the parameter is known nonzero. -/

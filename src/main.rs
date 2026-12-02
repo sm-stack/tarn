@@ -49,6 +49,14 @@ fn read_graph(path: &str) -> Parsed {
     parse(&std::fs::read_to_string(path).expect("read graph"))
 }
 
+/// A graph for a build that cannot revert: dropping a requirement would be
+/// compiling another function.
+fn read_total(path: &str) -> Parsed {
+    let parsed = read_graph(path);
+    assert!(parsed.requires.is_empty(), "this kernel has requirements, which only `adder lean` compiles");
+    parsed
+}
+
 fn op_counts(ops: &[LOp]) -> String {
     let count = |f: fn(&LOp) -> bool| ops.iter().filter(|op| f(op)).count();
     format!(
@@ -63,7 +71,7 @@ fn op_counts(ops: &[LOp]) -> String {
 
 /// Straight-line build, then one with the largest repetition emitted as a loop.
 fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
-    let Parsed { graph: g, outputs, .. } = read_graph(path);
+    let Parsed { graph: g, outputs, .. } = read_total(path);
     std::fs::create_dir_all(outdir).expect("create outdir");
     let greedy = lower::lower_greedy(&g, &outputs);
     println!("{name}: {} nodes", g.nodes.len());
@@ -105,15 +113,15 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
 /// witness the checker needs: per arithmetic instruction, in execution order,
 /// the position in the graph text of the node it makes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
-    let Parsed { graph: g, outputs, position, bodies, .. } = read_graph(path);
+    let Parsed { graph: g, outputs, position, bodies, requires, .. } = read_graph(path);
     println!("{name}: {} distinct nodes", g.nodes.len());
     std::fs::create_dir_all(outdir).expect("create outdir");
 
     // A kernel with more than field arithmetic in a straight line: the code
     // comes with a plan of its pieces, which carries the witness. The Rust
     // check knows field arithmetic only and follows no branch on an input.
-    if !g.plain() {
-        let low = lower::lower_structured(&g, &outputs, &bodies);
+    if !g.plain() || !requires.is_empty() {
+        let low = lower::lower_structured(&g, &outputs, &bodies, &requires);
         let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
         let built = codegen::emit_structured(&low, &at, opt).expect("codegen");
         println!("  [structured] {} (model {})", op_counts(&low.ops), low.cost);
@@ -156,7 +164,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
 
 /// The kernel as a stack fragment, with a Yul object around it.
 fn fragment(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
-    let Parsed { graph: g, outputs, inputs, .. } = read_graph(path);
+    let Parsed { graph: g, outputs, inputs, .. } = read_total(path);
     let low = lower::lower(&g, &outputs, None, true);
     let emitted = match codegen::emit_fragment(&low, &inputs, opt) {
         Ok(emitted) => emitted,
@@ -174,7 +182,7 @@ fn fragment(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
 }
 
 fn mutants(path: &str, hexfile: &str, count: usize, outdir: &str) {
-    let Parsed { graph: g, outputs, .. } = read_graph(path);
+    let Parsed { graph: g, outputs, .. } = read_total(path);
     let code = from_hex(&std::fs::read_to_string(hexfile).expect("read hex"));
     std::fs::create_dir_all(outdir).expect("create outdir");
     let mut rng = Rng(0x2545f4914f6cdd1d);
@@ -210,7 +218,7 @@ fn mutants(path: &str, hexfile: &str, count: usize, outdir: &str) {
 /// Inject compiler bugs after lowering and see what the checker says: an
 /// ADDMOD weakened to ADD (possible overflow), or a product with the wrong operand.
 fn inject(path: &str, count: usize, outdir: &str) {
-    let Parsed { graph: g, outputs, .. } = read_graph(path);
+    let Parsed { graph: g, outputs, .. } = read_total(path);
     std::fs::create_dir_all(outdir).expect("create outdir");
     let opt = codegen::Options { beam: 8, ..Default::default() };
     let mut rng = Rng(0x3c6ef372fe94f82b);

@@ -8,6 +8,11 @@ a shift. What tells them apart is only what a node's operation does; a word
 used in field arithmetic is first read as its residue with `ofWord`, and a
 field element is already a word below p.
 
+A kernel may also require some of its nodes to be nonzero. It is made of total
+operations, so everything in it has a value whether or not a requirement
+holds: `outcomeOf` says the call reverts if one fails, and returns the outputs
+if none does. When a requirement is tested is not part of the meaning.
+
 A node list may also be the body of a loop. Then `var` nodes name the body's
 parameters, whose values come from an `Env`: the state carried from turn to
 turn, and the number of turns left. A `loop` node of the kernel is one
@@ -139,6 +144,17 @@ def loopsOf (cd : Calldata) (bodies : List Body) : Loops := fun b r σ =>
   match bodyAt bodies b with
   | some B => turns cd B.nodes B.next B.next.length r σ
   | none => σ
+
+/-- What a call does: it returns words, or it reverts. -/
+inductive Outcome where
+  | returns (out : List Nat)
+  | reverts
+
+/-- A kernel with requirements: it reverts if a node among `reqs` is zero, and
+    returns the nodes `outs` if none is. -/
+def outcomeOf (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) : List Nat → Outcome
+  | [] => .returns (outs.map (den cd L env g))
+  | r :: reqs => if den cd L env g r = 0 then .reverts else outcomeOf cd L env g outs reqs
 
 /-- Every position in the list is below `k`. -/
 def allBelow (k : Nat) : List Nat → Prop

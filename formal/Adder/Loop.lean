@@ -116,7 +116,7 @@ theorem loop_sound {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk body
     {wF wB : List Nat}
     (hfork : forkOk c nF head size taken exit wF = true)
     (hbody : segOk c nB taken back wB = true)
-    (hstep : stepOk c next size head back = true) {out : List Nat} :
+    (hstep : stepOk c next size head back = true) {out : Outcome} :
     ∀ (r : Nat) (σ : List Nat) (m : Machine),
       StateOk cd noLoops (loopEnv size σ r) body head m →
       (∀ m', StateOk cd noLoops (loopEnv size (turns cd body next size r σ) 0) body exit m' →

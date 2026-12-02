@@ -2,11 +2,13 @@
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
 //!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>]
-//!                                                             same output on <count> inputs, and mean gas;
+//!                                                             same output on <count> inputs, or both
+//!                                                             reverting with the same data, and mean gas;
 //!                                                             cap:<word>:<n> keeps input <word> below <n>;
 //!                                                             in:<file> runs its inputs first, one a line
-//!                                                             as hex, each with the output both must give
-//!                                                             if a second hex word follows
+//!                                                             as hex, each with what both must do if a
+//!                                                             second word follows: the output as hex,
+//!                                                             or `revert` for a revert with no data
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!
@@ -117,13 +119,15 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
     let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
     let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
     let (a, b) = (world(code_a, &others), world(code_b, &others));
-    // Each input's body, and the output both sides must give when one is stated.
-    let mut cases: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    // Each input's body, and what both sides must do when that is stated:
+    // return these bytes, or (`None`) revert with no data.
+    let mut cases: Vec<(Vec<u8>, Option<Option<Vec<u8>>>)> = Vec::new();
     for file in &given {
         let text = std::fs::read_to_string(&file[3..]).expect("input file");
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let mut parts = line.split_whitespace();
-            cases.push((from_hex(parts.next().expect("input")), parts.next().map(from_hex)));
+            let body = from_hex(parts.next().expect("input"));
+            cases.push((body, parts.next().map(|want| (want != "revert").then(|| from_hex(want)))));
         }
     }
     let mut rng = Rng(0x9e3779b97f4a7c15);
@@ -136,25 +140,34 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
         }
         cases.push((body, None));
     }
-    let (mut gas_a, mut gas_b) = (0u64, 0u64);
+    let (mut gas_a, mut gas_b, mut reverts) = (0u64, 0u64, 0usize);
     for (round, (body, expected)) in cases.iter().enumerate() {
         let mut input = selector.clone();
         input.extend(body);
         let (out_a, out_b) = (a.call(&input), b.call(&input));
-        let unexpected = expected.as_ref().is_some_and(|want| *want != out_a.output);
-        if out_a.error.is_some() || out_b.error.is_some() || out_a.output != out_b.output || unexpected {
+        // A revert on both sides agrees; running out of gas or a bad opcode never does.
+        let halted = |out: &Outcome| out.error.is_some() && !out.reverted;
+        let unexpected = match expected {
+            Some(Some(want)) => out_a.reverted || *want != out_a.output,
+            Some(None) => !out_a.reverted || !out_a.output.is_empty(),
+            None => false,
+        };
+        if halted(&out_a) || halted(&out_b) || out_a.reverted != out_b.reverted || out_a.output != out_b.output || unexpected {
             println!("MISMATCH at {round}\n in={}\n A: {}\n B: {}", to_hex(&input), describe(&out_a), describe(&out_b));
-            if let Some(want) = expected {
-                println!(" expected: {}", to_hex(want));
+            match expected {
+                Some(Some(want)) => println!(" expected: {}", to_hex(want)),
+                Some(None) => println!(" expected: a revert with no data"),
+                None => {}
             }
             std::process::exit(1);
         }
+        reverts += out_a.reverted as usize;
         gas_a += out_a.gas;
         gas_b += out_b.gas;
     }
     let count = cases.len().max(1);
     println!(
-        "{} inputs agree. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3})",
+        "{} inputs agree, {reverts} of them reverting. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3})",
         cases.len(),
         bytes_a.len(),
         bytes_b.len(),

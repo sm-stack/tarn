@@ -7,14 +7,15 @@ on the safe side of "returns the stated words" (the model fails where it does
 not follow the EVM):
 - any opcode outside `opInstr` fails, and so does a PUSH cut off by the end of
   the code;
+- REVERT is modelled only with no return data (length 0); with any it fails;
 - memory is a list of words keyed by byte offset. MSTORE, MLOAD, CODECOPY and
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
 - calldata is the word at each byte offset;
 - SUB assumes its operands are words (below 2^256), as every word the model
   itself produces is;
-- gas and the 1024 stack limit are absent: `Returns` says what the code
-  returns when it has gas to finish.
+- gas and the 1024 stack limit are absent: `Runs` says what the code does
+  when it has gas to finish.
 -/
 import Adder.Lang
 
@@ -101,7 +102,7 @@ def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 inductive Instr where
   | add | sub | mod | addmod | mulmod | lt | eq | iszero | and | shr
   | cdload | pop | mload | mstore | codecopy
-  | jump | jumpi | jumpdest | ret
+  | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
   | dup (j : Nat)
   | swap (j : Nat)
@@ -128,6 +129,7 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x57 then some .jumpi
   else if op = 0x5b then some .jumpdest
   else if op = 0xf3 then some .ret
+  else if op = 0xfd then some .revert
   else if 0x80 ≤ op ∧ op ≤ 0x8f then some (.dup (op - 0x7f))
   else if 0x90 ≤ op ∧ op ≤ 0x9f then some (.swap (op - 0x8f))
   else none
@@ -169,7 +171,7 @@ structure Machine where
 
 inductive Step where
   | next (m : Machine)
-  | done (out : List Nat)
+  | done (out : Outcome)
   | fail
 
 /-- Run instruction `i`, where `next` is the offset of the instruction after it. -/
@@ -269,9 +271,13 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     | o :: len :: _ =>
       if o % 32 = 0 ∧ len % 32 = 0 then
         match readWords m.mem o (len / 32) with
-        | some out => .done out
+        | some out => .done (.returns out)
         | none => .fail
       else .fail
+    | _ => .fail
+  | .revert =>
+    match m.stack with
+    | _ :: len :: _ => if len = 0 then .done .reverts else .fail
     | _ => .fail
 
 /-- One step: decode at the program counter and run. -/
@@ -280,7 +286,7 @@ def step (cd : Calldata) (code : List Nat) (m : Machine) : Step :=
   | some (i, len) => execI cd code i (m.pc + len) m
   | none => .fail
 
-def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option (List Nat)
+def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option Outcome
   | 0, _ => none
   | fuel + 1, m =>
     match step cd code m with
@@ -288,12 +294,17 @@ def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option (List Na
     | .done out => some out
     | .fail => none
 
-/-- From machine state `m`, the code reaches RETURN with these words. -/
-def Reaches (cd : Calldata) (code : List Nat) (m : Machine) (out : List Nat) : Prop :=
+/-- From machine state `m`, the code ends this way: RETURN with these words,
+    or REVERT. -/
+def Reaches (cd : Calldata) (code : List Nat) (m : Machine) (out : Outcome) : Prop :=
   ∃ fuel, exec cd code fuel m = some out
+
+/-- Called with this calldata, the code ends this way. -/
+def Runs (cd : Calldata) (code : List Nat) (out : Outcome) : Prop :=
+  Reaches cd code ⟨0, [], []⟩ out
 
 /-- Called with this calldata, the code returns these words. -/
 def Returns (cd : Calldata) (code : List Nat) (out : List Nat) : Prop :=
-  Reaches cd code ⟨0, [], []⟩ out
+  Runs cd code (.returns out)
 
 end Adder

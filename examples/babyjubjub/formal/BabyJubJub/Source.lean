@@ -4,10 +4,11 @@ the point on the twisted Edwards curve -x² + y² = 1 + d·x²·y² over the BN2
 scalar field, and 8·(x, y) not the identity. It follows
 `LibBabyJubJub.isValidPublicKey`, which the bytecode is compared with.
 
-Two kernels with the same answer. `isValidPublicKey` has no branch: it
-computes every test and combines them. `isValidPublicKeyEarly` multiplies the
-point by 8 only when it is on the curve, as the Solidity does. Nothing here
-proves that the two agree, or that either is the curve's group law.
+Three kernels on the same test. `isValidPublicKey` has no branch: it computes
+every part and combines them. `isValidPublicKeyEarly` multiplies the point by
+8 only when it is on the curve, as the Solidity does. `requireValidPublicKey`
+returns nothing and reverts unless the key is usable. Nothing here proves
+that they agree, or that any is the curve's group law.
 -/
 import Adder.Build
 
@@ -72,5 +73,12 @@ def isValidPublicKeyEarly : K (List V) := do
   let (x, y, x2, y2, curve) ← onCurve
   let valid ← iteWord curve (← isZero (← clearsToIdentity x y x2 y2)) (← num 0)
   return [valid.asOutput]
+
+/-- `requireValidPublicKey(uint256 x, uint256 y)`: reverts unless the key is usable. -/
+def requireValidPublicKey : K (List V) := do
+  let (x, y, x2, y2, curve) ← onCurve
+  require curve
+  require (← isZero (← clearsToIdentity x y x2 y2))
+  return []
 
 end BabyJubJub
