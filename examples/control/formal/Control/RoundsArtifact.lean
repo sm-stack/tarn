@@ -6,6 +6,8 @@ open Adder
 
 namespace Control.RoundsArtifact
 
+noncomputable section
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 696
 
@@ -36,8 +38,8 @@ theorem code_ok : ctx.code = code := rfl
 
 theorem ctx_ok : CtxOk (compile Control.rounds).nodes ctx := ⟨graph_ok, table_ok⟩
 
-/-- The nodes the kernel requires to be nonzero. -/
-abbrev reqs : List Nat := [3]
+/-- The nodes the kernel requires to be nonzero, each with the data to revert with. -/
+abbrev reqs : List (Nat × List Nat) := [(3, [])]
 
 theorem reqs_ok : reqs = (compile Control.rounds).requires := by decide +kernel
 
@@ -82,7 +84,7 @@ def w14 : List Nat := [
 
 theorem fork0 : forkValOk ctx 9 s 3 s1 s2 w3 = true := by decide +kernel
 
-theorem revert0 : revertOk ctx 2 s2 [] = true := by decide +kernel
+theorem revert0 : revertOk ctx 2 s2 [] [] = true := by decide +kernel
 
 theorem seg4 : segOk ctx 7 s1 s5 w6 = true := by decide +kernel
 
@@ -115,7 +117,7 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
   loop_sound inside4_ok hcd fork4 turn4 step4 (cd 36) _ _
     (entry_transfer ctx_ok inside4_ok hcd entry4 a4) fun _ d4 =>
   (last_held ctx_ok hcd last13 (exit_transfer ctx_ok inside4_ok (loop4 cd) exit4 d4) (Held.cons c0 Held.nil))))
-  (fun c0 _ h0 => revert_at (r := 3) (by decide +kernel) c0 (revert_sound ctx_ok hcd revert0 h0)))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
 
 /-- On every calldata the code does what the kernel says: it reverts where a
     requirement fails, and returns the outputs where none does. -/
@@ -124,5 +126,7 @@ theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
   have h := run cd hcd
   rw [outs_ok, code_ok, reqs_ok] at h
   exact h
+
+end
 
 end Control.RoundsArtifact

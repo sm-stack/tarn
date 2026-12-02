@@ -1,15 +1,19 @@
 /-
-STATEMENTS for the Poseidon2 permutation kernel.
+STATEMENTS for the Poseidon2 kernels: the permutation, and the sponge over
+two to five inputs.
 
-What to read: `Poseidon2/Source.lean` (the kernel), and in the compiler's
-`formal/Adder`, `Lang.lean` (`eval`, what a kernel means) and `Evm.lean` (what
-the opcodes do, and what `Returns` says). The checker, its soundness proof and
+What to read: `Poseidon2/Source.lean` and `Poseidon2/Sponge.lean` (the
+kernels), and in the compiler's `formal/Adder`, `Lang.lean` (`eval`, what a
+kernel means), `Build.lean` (`outcome`, what a call of one does) and
+`Evm.lean` (what the opcodes do, and what `Returns` and `Runs` say). The checker, its soundness proof and
 the generated artifact files need no review: Lean's kernel checks them.
 -/
 import Adder.Sound
 import Poseidon2.Source
 import Poseidon2.Artifact
 import Poseidon2.LoopArtifact
+import Poseidon2.Sponge
+import Poseidon2.SpongeArtifact
 
 open Adder
 
@@ -39,5 +43,20 @@ theorem permute_loop_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Poseidon2.permute_loop_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms permute_loop_bytecode
+
+/-- The bytes compiled from `hashUpTo5`. -/
+def spongeCode : List Nat := SpongeArtifact.code
+
+/-- On every calldata the code does what `hashUpTo5` says: for a length
+    outside two to five it reverts with the four bytes of
+    `InvalidHashLength()`, and otherwise it returns the hash, after one
+    permutation or two. -/
+theorem sponge_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd spongeCode (outcome hashUpTo5 cd) :=
+  SpongeArtifact.runs cd hcd
+
+/-- info: 'Poseidon2.sponge_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sponge_bytecode
 
 end Poseidon2

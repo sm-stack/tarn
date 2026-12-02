@@ -24,7 +24,7 @@ theorem dispatch_hit {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Callda
     dispatch ((sel, k) :: rest) cd = outcome k cd := by
   simp [dispatch, h]
 
-theorem dispatch_none (cd : Calldata) : dispatch [] cd = .reverts := rfl
+theorem dispatch_none (cd : Calldata) : dispatch [] cd = .reverts [] := rfl
 
 /-- Node `r` of a dispatcher's list is 1 where the call's selector is `s`:
     node 0 is the first word, node 1 its top four bytes, node `n` is `s`. -/

@@ -111,8 +111,9 @@ pub struct Lowered {
     /// Whether each operation's value is a word kept as it is, not a field element.
     pub word: Vec<bool>,
     pub loops: Vec<LoopLow>,
-    /// The operations whose exact word must be nonzero, or the kernel reverts.
-    pub requires: Vec<u32>,
+    /// The operations whose exact word must be nonzero, each with the data the
+    /// kernel reverts with if it is the first that is not.
+    pub requires: Vec<(u32, Vec<u8>)>,
     /// The tables `Pick` operations name.
     pub tables: Vec<Vec<U256>>,
 }
@@ -335,7 +336,7 @@ fn lower_graph(
         .flatten()
         .map(|l| LoopLow { init: l.init.iter().map(|&i| renumber[i as usize]).collect(), ..l })
         .collect();
-    let requires = requires.iter().map(|&r| output_of(r, reduce[r as usize])).collect();
+    let requires = requires.iter().map(|&r| (output_of(r, reduce[r as usize]), Vec::new())).collect();
     Lowered {
         ops: dense,
         outputs: outputs.iter().map(|&o| output(o)).collect(),
@@ -412,9 +413,11 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
     }
 }
 
-/// A kernel that branches or loops on an input: no search over reductions.
-pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[u32]) -> Lowered {
-    let mut forced: HashSet<u32> = outputs.iter().chain(requires).copied().filter(|&o| is_add(g, o)).collect();
+/// A kernel that branches, loops on an input or requires something: the same
+/// hill-climb over its own additions; a loop body is lowered as it is.
+pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Lowered {
+    let nodes: Vec<u32> = requires.iter().map(|(node, _)| *node).collect();
+    let mut forced: HashSet<u32> = outputs.iter().chain(&nodes).copied().filter(|&o| is_add(g, o)).collect();
     // A branch tests a reduced word: reduce in the addition rather than after it.
     for node in &g.nodes {
         if let FNode::Ite(c, ..) = *node {
@@ -423,7 +426,31 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: 
             }
         }
     }
-    lower_graph(g, outputs, &forced, false, &[], true, bodies, requires)
+    let run = |forced: &HashSet<u32>| lower_graph(g, outputs, forced, false, &[], true, bodies, &nodes);
+    let candidates: Vec<u32> = (0..g.nodes.len() as u32).filter(|id| is_add(g, *id) && !forced.contains(id)).collect();
+    let mut best = run(&forced);
+    loop {
+        let mut improved = false;
+        for &id in &candidates {
+            if !forced.insert(id) {
+                continue;
+            }
+            let trial = run(&forced);
+            if trial.cost < best.cost {
+                best = trial;
+                improved = true;
+            } else {
+                forced.remove(&id);
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+    for (lowered, (_, data)) in best.requires.iter_mut().zip(requires) {
+        lowered.1 = data.clone();
+    }
+    best
 }
 
 /// The straightforward placement: reduce only where an addition would overflow.

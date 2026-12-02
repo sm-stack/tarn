@@ -256,8 +256,12 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
         if exactPair c a b x y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
       | _ => .fail
     | _, _ => .fail
-  -- Only `cslot` knows a SHL: one that scales a table index.
-  | .shl => .fail
+  -- Of literals, as for the word a revert returns; `cslot` knows the SHL
+  -- that scales a table index.
+  | .shl =>
+    match s.tags with
+    | .lit sh :: .lit a :: t => .next ⟨next, .lit (if sh < 256 then (a * 2 ^ sh) % W else 0) :: t, s.mem⟩ w
+    | _ => .fail
   | .shr =>
     match s.tags, w with
     | .lit k :: a :: t, r :: w' =>
@@ -382,19 +386,26 @@ def lastOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   | .done => true
   | _ => false
 
-/-- The instruction here is a REVERT with no data. -/
-def crevert (c : Ctx) (s : CState) : Bool :=
+/-- The data the REVERT here returns: none, or the first bytes of a literal
+    word in memory. Nothing if the instruction is not such a REVERT. -/
+def crevert (c : Ctx) (s : CState) : Option (List Nat) :=
   match c.instr s.pc with
   | some (.revert, _) =>
     match s.tags with
-    | _ :: .lit len :: _ => len == 0
-    | _ => false
-  | _ => false
+    | .lit o :: .lit len :: _ =>
+      if len = 0 then some []
+      else if o % 32 = 0 ∧ len ≤ 32 then
+        match lookup s.mem o with
+        | some (.lit word) => some ((bytesOf 32 word).take len)
+        | _ => none
+      else none
+    | _ => none
+  | _ => none
 
-/-- `n` checked steps from state `a` reach a REVERT with no data. -/
-def revertOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
+/-- `n` checked steps from state `a` reach a REVERT that returns `data`. -/
+def revertOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) (data : List Nat) : Bool :=
   match crun c n a w with
-  | .at s => crevert c s
+  | .at s => decide (crevert c s = some data)
   | _ => false
 
 /-- After a JUMPI on parameter `k` is taken, the parameter is known nonzero. -/

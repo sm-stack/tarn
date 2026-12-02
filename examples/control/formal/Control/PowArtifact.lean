@@ -6,6 +6,8 @@ open Adder
 
 namespace Control.PowArtifact
 
+noncomputable section
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 108
 
@@ -36,8 +38,8 @@ theorem code_ok : ctx.code = code := rfl
 
 theorem ctx_ok : CtxOk (compile Control.pow).nodes ctx := ⟨graph_ok, table_ok⟩
 
-/-- The nodes the kernel requires to be nonzero. -/
-abbrev reqs : List Nat := []
+/-- The nodes the kernel requires to be nonzero, each with the data to revert with. -/
+abbrev reqs : List (Nat × List Nat) := []
 
 theorem reqs_ok : reqs = (compile Control.pow).requires := by decide +kernel
 
@@ -118,5 +120,7 @@ theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
   have h := run cd hcd
   rw [outs_ok, code_ok] at h
   exact h
+
+end
 
 end Control.PowArtifact

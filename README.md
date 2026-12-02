@@ -8,7 +8,8 @@ calls. Today the language covers part of that: arithmetic over the BN254
 scalar field (`add`, `mul`, `neg`), 256-bit words with comparison, shift and
 bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
-the call revert (`require`), all compiled by the optimizer and proved. A
+the call revert, with a custom error if wanted (`require`, `requireElse`),
+all compiled by the optimizer and proved. A
 loop's body may read a constant for its turn from a table. Several functions
 go into one contract behind a dispatcher on the selector.
 
@@ -23,6 +24,19 @@ Solidity call `permute(uint256,uint256,uint256,uint256)`:
 
 A Solidity contract that calls the straight-line build at another address
 through an `interface` spends 17,186 gas on its first call in a transaction.
+
+The same example compiles the library's shared entry point,
+`hashUpTo5(len, a0, a1, a2, a3, a4)`: one permutation for a length of two or
+three, two for four or five, and `revert InvalidHashLength()` for any other.
+The second permutation is in a branch that only the longer lengths take.
+
+| `hashUpTo5` | size | length 3 | length 5 | invalid length | proof |
+|---|---:|---:|---:|---:|---|
+| `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 4,514 B | 26,630 | 51,094 | 2,034 | none |
+| Adder | 12,805 B | 13,276 | 26,638 | 77 | `sponge_bytecode` |
+
+Both revert with the same four bytes. The Adder build holds two copies of
+the permutation, where the Solidity calls one.
 
 ## How it is trusted
 
@@ -114,7 +128,7 @@ The root holds nothing specific to one kernel; `adder` reads a graph file.
 
     make check                             # everything below plus the library
     make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison
-    make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 3 minutes)
+    make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 4 minutes)
     make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
     make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
 
@@ -160,8 +174,11 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   the count, and the table is padded to that size in memory. Nothing else
   is stored in or read from memory inside a loop.
 - A loop tests its counter at the head, two jumps a turn, and a branch always
-  becomes a jump, never a branch-free select. Every input is loaded before
-  the first branch whether or not the path taken reads it.
+  becomes a jump, never a branch-free select. An input read on both sides of
+  a branch, or by a branch and the code around it, is loaded before
+  everything; any other where it is first read.
+- Nothing is shared between two uses of the same subcomputation: the sponge
+  holds the permutation twice. There are no internal calls.
 - Kernels that branch, loop on an input, use words or require anything are
   checked by Lean only: the Rust check (`lift.rs`, `adder mutants`, `adder
   inject`) knows field arithmetic alone. Tamper cases exist for a kernel
@@ -177,9 +194,11 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   22 gas each. The model has no CALLVALUE and no CALLDATASIZE: the code
   accepts a call that sends value, which a Solidity `pure` function refuses,
   and reads calldata past its end as zeros, where Solidity reverts.
-- A revert carries no data: no error message and no custom error. A
-  requirement may not sit inside a loop body or a branch; it is tested as
-  soon as its word is computed.
+- A revert carries at most 32 bytes: a custom error without arguments, but
+  no error with arguments and no message. A requirement may not sit inside a
+  loop body or a branch. Requirements are tested in the order the kernel
+  makes them, each as soon as its word is computed and those before it are
+  tested.
 - A theorem says the bytes compute the Lean kernel. Whether the kernel is
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
@@ -191,7 +210,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - The Lean source is not yet proved equal to a Poseidon2 specification.
 - A value deeper than 16 stack slots makes codegen fail: no memory spilling.
 - Checking the instruction table is one evaluation over the whole code, and
-  takes about 2.4 GB for 6 KB of bytecode.
+  takes about 2.4 GB for 6 KB of bytecode. The file that proves the 12.8 KB
+  sponge takes 33 s and 5 GB.
 
 `examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
 `examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from

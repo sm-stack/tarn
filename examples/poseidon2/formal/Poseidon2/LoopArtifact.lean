@@ -6,6 +6,8 @@ open Adder
 
 namespace Poseidon2.LoopArtifact
 
+noncomputable section
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 3896
 
@@ -182,5 +184,7 @@ theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
   have h := run cd hcd
   rw [outs_ok, code_ok] at h
   exact h
+
+end
 
 end Poseidon2.LoopArtifact

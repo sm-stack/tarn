@@ -473,7 +473,15 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     cases h
     exact ⟨⟨nxt, v :: st, mem⟩, rfl, rfl, ⟨rfl, hs⟩, hm⟩
   | revert => simp [cexec] at h
-  | shl => simp [cexec] at h
+  | shl =>
+    simp only [cexec] at h
+    split at h
+    · rename_i sh a t
+      cases h
+      obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
+      obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
+      exact ⟨⟨nxt, _ :: sl', mem⟩, rfl, rfl, ⟨rfl, ht⟩, hm⟩
+    · cases h
   | dup j =>
     simp only [cexec] at h
     split at h
@@ -873,7 +881,7 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   | push v => simp [cexec] at h
   | jumpdest => simp [cexec] at h
   | revert => simp [cexec] at h
-  | shl => simp [cexec] at h
+  | shl => simp only [cexec] at h; split at h <;> cases h
   | dup j => simp only [cexec] at h; split at h <;> cases h
   | swap j => simp only [cexec] at h; split at h <;> cases h
   | pop => simp only [cexec] at h; split at h <;> cases h
@@ -1434,84 +1442,111 @@ theorem last_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
 /-! ### Requirements -/
 
 /-- Every requirement in the list is known to hold. -/
-def Held (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List Nat → Prop
+def Held (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List (Nat × List Nat) → Prop
   | [] => True
-  | r :: reqs => den cd L env g r ≠ 0 ∧ Held cd L env g reqs
+  | (r, _) :: reqs => den cd L env g r ≠ 0 ∧ Held cd L env g reqs
 
 theorem Held.nil {cd : Calldata} {L : Loops} {env : Env} {g : List Node} : Held cd L env g [] := trivial
 
-theorem Held.cons {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r : Nat} {reqs : List Nat}
-    (hr : Chosen (den cd L env g r) true) (h : Held cd L env g reqs) : Held cd L env g (r :: reqs) := ⟨hr, h⟩
+theorem Held.cons {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r : Nat} {data : List Nat}
+    {reqs : List (Nat × List Nat)} (hr : Chosen (den cd L env g r) true) (h : Held cd L env g reqs) :
+    Held cd L env g ((r, data) :: reqs) := ⟨hr, h⟩
 
 theorem outcomeOf_held {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs : List Nat} :
-    ∀ {reqs : List Nat}, Held cd L env g reqs →
+    ∀ {reqs : List (Nat × List Nat)}, Held cd L env g reqs →
       outcomeOf cd L env g outs reqs = .returns (outs.map (den cd L env g))
   | [], _ => rfl
-  | r :: reqs, ⟨hr, hrest⟩ => by
+  | (r, _) :: reqs, ⟨hr, hrest⟩ => by
       simp only [outcomeOf, if_neg hr]
       exact outcomeOf_held hrest
 
-theorem outcomeOf_failed {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs : List Nat} {r : Nat}
-    (hz : den cd L env g r = 0) :
-    ∀ {reqs : List Nat}, elem r reqs = true → outcomeOf cd L env g outs reqs = .reverts
-  | [], h => by simp [elem] at h
-  | a :: reqs, h => by
-      simp only [elem] at h
-      by_cases ha : den cd L env g a = 0
-      · simp only [outcomeOf, if_pos ha]
-      · simp only [outcomeOf, if_neg ha]
-        split at h
-        · rename_i hEq
-          subst hEq
-          exact absurd hz ha
-        · exact outcomeOf_failed hz h
+/-- The first requirement that fails is one whose data is `data`: those before
+    it are known to hold. -/
+def FailsAt (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List (Nat × List Nat) → List Nat → Prop
+  | [], _ => False
+  | (r, d) :: reqs, data =>
+    (den cd L env g r = 0 ∧ d = data) ∨ (den cd L env g r ≠ 0 ∧ FailsAt cd L env g reqs data)
+
+theorem FailsAt.here {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r : Nat} {data : List Nat}
+    {reqs : List (Nat × List Nat)} (hr : Chosen (den cd L env g r) false) :
+    FailsAt cd L env g ((r, data) :: reqs) data := Or.inl ⟨hr, rfl⟩
+
+theorem FailsAt.skip {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r : Nat} {d data : List Nat}
+    {reqs : List (Nat × List Nat)} (hr : Chosen (den cd L env g r) true) (h : FailsAt cd L env g reqs data) :
+    FailsAt cd L env g ((r, d) :: reqs) data := Or.inr ⟨hr, h⟩
+
+theorem outcomeOf_failsAt {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs data : List Nat} :
+    ∀ {reqs : List (Nat × List Nat)}, FailsAt cd L env g reqs data →
+      outcomeOf cd L env g outs reqs = .reverts data
+  | [], h => nomatch h
+  | (r, d) :: reqs, h => by
+      rcases h with ⟨hz, rfl⟩ | ⟨hnz, hrest⟩
+      · simp only [outcomeOf, if_pos hz]
+      · simp only [outcomeOf, if_neg hnz]
+        exact outcomeOf_failsAt hrest
 
 /-- LAST SEGMENT of a kernel with requirements, each known to hold on this
     path: returning the outputs is the kernel's outcome. -/
 theorem last_held {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk c n a w = true)
-    {m : Machine} (hm : StateOk cd L env g a m) {reqs : List Nat} (hr : Held cd L env g reqs) :
+    {m : Machine} (hm : StateOk cd L env g a m) {reqs : List (Nat × List Nat)} (hr : Held cd L env g reqs) :
     Reaches cd c.code m (outcomeOf cd L env g c.outs reqs) := by
   rw [outcomeOf_held hr]
   exact last_sound hc hcd h hm
 
 theorem crevert_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {s : CState} {m : Machine} (hs : StateOk cd L env g s m) (h : crevert c s = true) :
-    step cd c.code m = .done .reverts := by
+    {s : CState} {m : Machine} {data : List Nat} (hs : StateOk cd L env g s m) (h : crevert c s = some data) :
+    step cd c.code m = .done (.reverts data) := by
   obtain ⟨spc, tags, mt⟩ := s
   obtain ⟨mpc, st, mem⟩ := m
-  obtain ⟨hpc, hst, _⟩ := hs
-  simp only at hpc hst
+  obtain ⟨hpc, hst, hmem⟩ := hs
+  simp only at hpc hst hmem
   subst hpc
   unfold crevert at h
   split at h
   · rename_i len hi
     simp only at h
     split at h
-    · rename_i k t _
-      have hk : k = 0 := by simpa using h
-      subst hk
-      obtain ⟨va, sl, rfl, _, hs1⟩ := rel_cons hst
+    · rename_i o k t
+      obtain ⟨sl, rfl, hs1⟩ := rel_lit hst
       obtain ⟨sl1, rfl, _⟩ := rel_lit hs1
-      simp [step, instr_decode hc hi, execI]
+      split at h
+      · rename_i hk
+        cases h
+        simp [step, instr_decode hc hi, execI, hk]
+      · rename_i hk
+        split at h
+        · rename_i hcond
+          split at h
+          · rename_i word hlook
+            cases h
+            obtain ⟨val, hval, hok⟩ := mem_lookup mt mem o _ hmem hlook
+            have hv : val = word := hok
+            subst hv
+            simp [step, instr_decode hc hi, execI, hk, hcond.1, hcond.2, hval]
+          · cases h
+        · cases h
     · cases h
   · cases h
 
-/-- REVERT. Checked steps up to a REVERT with no data: the machine reverts. -/
+/-- REVERT. Checked steps up to a REVERT: the machine reverts with the data
+    the checker read there. -/
 theorem revert_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : revertOk c n a w = true)
-    {m : Machine} (hm : StateOk cd L env g a m) : Reaches cd c.code m .reverts := by
+    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w data : List Nat} (h : revertOk c n a w data = true)
+    {m : Machine} (hm : StateOk cd L env g a m) : Reaches cd c.code m (.reverts data) := by
   unfold revertOk at h
   split at h
   · rename_i s hrun
-    exact crun_at hc hcd (b := s) (fun m' hs' => reaches_done (crevert_sound hc hs' h)) n a w m hm hrun
+    have hdata : crevert c s = some data := by simpa using h
+    exact crun_at hc hcd (b := s) (fun m' hs' => reaches_done (crevert_sound hc hs' hdata)) n a w m hm hrun
   · cases h
 
-/-- On a path where requirement `r` fails, reverting is the kernel's outcome. -/
-theorem revert_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs reqs : List Nat} {r : Nat}
-    (hr : elem r reqs = true) (hz : Chosen (den cd L env g r) false) {code : List Nat} {m : Machine}
-    (h : Reaches cd code m .reverts) : Reaches cd code m (outcomeOf cd L env g outs reqs) := by
-  rw [outcomeOf_failed hz hr]
+/-- On a path where the first requirement to fail has this data, reverting
+    with it is the kernel's outcome. -/
+theorem revert_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {outs data : List Nat}
+    {reqs : List (Nat × List Nat)} (hf : FailsAt cd L env g reqs data) {code : List Nat} {m : Machine}
+    (h : Reaches cd code m (.reverts data)) : Reaches cd code m (outcomeOf cd L env g outs reqs) := by
+  rw [outcomeOf_failsAt hf]
   exact h
 
 /-- The machine starts as the first checker state says: at offset 0, empty. -/

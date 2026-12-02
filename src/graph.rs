@@ -212,7 +212,8 @@ impl FGraph {
 /// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
 /// for the words, `K mask j entries...` for a table entry chosen by parameter
 /// `j`, naming earlier lines by position), then `O` and the outputs,
-/// then `Q` and the nodes required to be nonzero, if any. Loop bodies come
+/// then `Q` and the nodes required to be nonzero, if any, each as `node` or
+/// `node:hex` with the bytes it reverts with. Loop bodies come
 /// first, each from a `B` line to an `N next...` line, with `V j` for its
 /// parameters.
 pub struct Parsed {
@@ -223,8 +224,9 @@ pub struct Parsed {
     /// Text position of each node here: the node's own id, as the graph is faithful.
     pub position: HashMap<u32, u32>,
     pub bodies: Vec<Body>,
-    /// Nodes the kernel requires to be nonzero: it reverts if one is zero.
-    pub requires: Vec<u32>,
+    /// Nodes the kernel requires to be nonzero, each with the data it reverts
+    /// with: the call reverts with the data of the first that is zero.
+    pub requires: Vec<(u32, Vec<u8>)>,
 }
 
 /// The functions of a contract's text, each with its selector: an `X hex`
@@ -250,7 +252,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut outputs: Vec<u32> = Vec::new();
     let mut inputs: Vec<u32> = Vec::new();
     let mut bodies: Vec<Body> = Vec::new();
-    let mut requires: Vec<u32> = Vec::new();
+    let mut requires: Vec<(u32, Vec<u8>)> = Vec::new();
     // The kernel's own graph and positions, set aside while a body is read.
     let mut outer: Option<(FGraph, Vec<u32>)> = None;
     for line in text.lines() {
@@ -305,7 +307,11 @@ pub fn parse(text: &str) -> Parsed {
                 continue;
             }
             "Q" => {
-                requires = (0..args.len()).map(at).collect();
+                for arg in &args {
+                    let (node, data) = arg.split_once(':').unwrap_or((arg, ""));
+                    let bytes = (0..data.len() / 2).map(|i| u8::from_str_radix(&data[2 * i..2 * i + 2], 16).expect("hex")).collect();
+                    requires.push((here[node.parse::<usize>().expect("number")], bytes));
+                }
                 continue;
             }
             other => panic!("unknown node kind {other}"),

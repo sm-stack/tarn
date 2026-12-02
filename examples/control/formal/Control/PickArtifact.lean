@@ -6,12 +6,14 @@ open Adder
 
 namespace Control.PickArtifact
 
+noncomputable section
+
 /-- Bytecode length in bytes. -/
-def codeLen : Nat := 67
+def codeLen : Nat := 62
 
 /-- The bytecode as one big-endian number. -/
 def codeNat : Nat :=
-  0x7f30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001600435602435825f8308610037578091500861003c565b809150095b5f5260205ff3
+  0x7f30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001602435816004355f08610034578008610037565b80095b5f5260205ff3
 
 /-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/
 @[irreducible] def code : List Nat := bytesOf codeLen codeNat
@@ -22,9 +24,9 @@ def graphT : Trie Node :=
 
 /-- The instruction at each code offset, with its length. -/
 def tableT : Trie (Instr × Nat) :=
-  (.node (some (.push 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, 33)) (.node none (.node none (.node none (.node none (.node none (.node (some (.push 0x20, 2)) .nil .nil) .nil) (.node (some (.dup 1, 1)) .nil .nil)) (.node none (.node (some (.dup 3, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none (.node (some (.cdload, 1)) .nil .nil) (.node (some (.push 0x3c, 3)) .nil .nil)) (.node none (.node (some (.push 0x37, 3)) .nil .nil) (.node (some (.mulmod, 1)) .nil .nil)))) (.node none (.node none (.node none (.node (some (.push 0x4, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil) (.node (some (.pop, 1)) .nil .nil)) (.node none (.node (some (.dup 4, 1)) .nil .nil) (.node (some (.swap 2, 1)) .nil .nil))) (.node none .nil (.node none .nil (.node (some (.push 0x0, 1)) .nil .nil))))) (.node none (.node none (.node none (.node none .nil (.node (some (.swap 2, 1)) .nil .nil)) (.node none (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.dup 1, 1)) .nil .nil))) (.node none (.node none (.node (some (.push 0x24, 2)) .nil .nil) .nil) (.node none .nil (.node (some (.jumpdest, 1)) .nil .nil)))) (.node none (.node none (.node none (.node none (.node (some (.ret, 1)) .nil .nil) .nil) (.node (some (.addmod, 1)) .nil .nil)) (.node none (.node (some (.addmod, 1)) .nil .nil) (.node (some (.pop, 1)) .nil .nil))) (.node none (.node none (.node (some (.cdload, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil)) (.node none (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))))))
+  (.node (some (.push 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, 33)) (.node none (.node none (.node none (.node none .nil (.node (some (.addmod, 1)) .nil .nil)) (.node none (.node (some (.cdload, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none (.node (some (.cdload, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil)) .nil)) (.node none (.node none (.node none (.node (some (.push 0x24, 2)) .nil .nil) .nil) (.node none (.node (some (.addmod, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node none (.node (some (.push 0x4, 2)) .nil .nil) (.node (some (.dup 1, 1)) .nil .nil)) (.node none (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.ret, 1)) .nil .nil))))) (.node none (.node none (.node none (.node none .nil (.node (some (.push 0x37, 3)) .nil .nil)) (.node none (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil))) (.node none (.node none (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) (.node none .nil (.node (some (.push 0x0, 1)) .nil .nil)))) (.node none (.node none .nil (.node none (.node (some (.push 0x34, 3)) .nil .nil) (.node (some (.push 0x20, 2)) .nil .nil))) (.node none (.node none .nil (.node (some (.mulmod, 1)) .nil .nil)) (.node none (.node (some (.dup 1, 1)) .nil .nil) .nil)))))
 
-abbrev ctx : Ctx := ⟨graphT, 7, tableT, 67, code, [6]⟩
+abbrev ctx : Ctx := ⟨graphT, 7, tableT, 62, code, [6]⟩
 
 theorem graph_ok : graphOk (compile Control.pick).nodes ctx.graph ctx.nodes = true := by decide +kernel
 
@@ -36,40 +38,40 @@ theorem code_ok : ctx.code = code := rfl
 
 theorem ctx_ok : CtxOk (compile Control.pick).nodes ctx := ⟨graph_ok, table_ok⟩
 
-/-- The nodes the kernel requires to be nonzero. -/
-abbrev reqs : List Nat := []
+/-- The nodes the kernel requires to be nonzero, each with the data to revert with. -/
+abbrev reqs : List (Nat × List Nat) := []
 
 theorem reqs_ok : reqs = (compile Control.pick).requires := by decide +kernel
 
 def s : CState := ⟨0, [], []⟩
 
-def s1 : CState := ⟨55, [.word 36, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+def s1 : CState := ⟨52, [.word 36, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
 
-def s2 : CState := ⟨47, [.word 36, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+def s2 : CState := ⟨46, [.word 36, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
 
 def w3 : List Nat := [
   3]
 
-def s5 : CState := ⟨60, [.val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000], []⟩
+def s5 : CState := ⟨55, [.val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000], []⟩
 
 def w6 : List Nat := [
   4]
 
-def s8 : CState := ⟨60, [.val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000], []⟩
+def s8 : CState := ⟨55, [.val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000], []⟩
 
 def w9 : List Nat := [
   5]
 
-def s10 : CState := ⟨60, [.val 6 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000], []⟩
+def s10 : CState := ⟨55, [.val 6 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000], []⟩
 
 def w12 : List Nat := [
 ]
 
-theorem fork0 : forkValOk ctx 10 s 3 s1 s2 w3 = true := by decide +kernel
+theorem fork0 : forkValOk ctx 9 s 3 s1 s2 w3 = true := by decide +kernel
 
-theorem seg4 : segOk ctx 5 s1 s5 w6 = true := by decide +kernel
+theorem seg4 : segOk ctx 3 s1 s5 w6 = true := by decide +kernel
 
-theorem seg7 : segOk ctx 6 s2 s8 w9 = true := by decide +kernel
+theorem seg7 : segOk ctx 4 s2 s8 w9 = true := by decide +kernel
 
 theorem choose0t : chooseOk ctx 3 true s5 s10 = true := by decide +kernel
 
@@ -105,5 +107,7 @@ theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
   have h := run cd hcd
   rw [outs_ok, code_ok] at h
   exact h
+
+end
 
 end Control.PickArtifact

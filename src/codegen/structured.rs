@@ -11,8 +11,9 @@
 //! the last turn left. Only literals and calldata words may sit under the
 //! state while the loop runs.
 //!
-//! A requirement becomes a JUMPI over a REVERT with no data, as soon as the
-//! word it tests is there: the code after it runs only where it holds.
+//! A requirement becomes a JUMPI over a REVERT with its data, as soon as the
+//! word it tests is there and those before it are tested: the code after it
+//! runs only where it holds.
 //!
 //! A loop body may read a table of constants by the turns left. The tables
 //! follow the code as data, are copied into memory before the loop, and stay
@@ -22,9 +23,9 @@
 //! their step counts and the nodes their instructions compute. The Lean
 //! generator follows it to cut the check; nothing in it is trusted.
 //!
-//! Not done: every input is loaded up front whether or not the path taken
-//! reads it; a loop may not sit inside a branch; the loop tests its counter at
-//! the head, which costs two jumps a turn.
+//! Not done: an input read on both sides of a branch is loaded before it,
+//! even if one side could do without; a loop may not sit inside a branch; the
+//! loop tests its counter at the head, which costs two jumps a turn.
 
 use super::*;
 
@@ -110,8 +111,10 @@ struct Emitter<'a> {
     arms: HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
-    /// The operations whose word must be nonzero.
-    required: HashSet<usize>,
+    /// The operations whose word must be nonzero, each with the data to revert
+    /// with, in the order they are to be tested; and how many are tested.
+    required: Vec<(usize, Vec<u8>)>,
+    tested: usize,
     loops: Vec<LoopIds>,
     /// The operation at which each loop is laid out: its first result.
     first: HashMap<usize, usize>,
@@ -140,7 +143,7 @@ fn instructions(bytes: &[u8]) -> usize {
 /// taken arm (`skip.1`) or to its other arm.
 fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
     let mut live = vec![false; low.ops.len()];
-    for &o in low.outputs.iter().chain(&low.requires) {
+    for &o in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)) {
         live[o as usize] = true;
     }
     for id in (0..low.ops.len()).rev() {
@@ -234,8 +237,8 @@ impl<'a> Emitter<'a> {
             if let Some(&l) = self.first.get(&id) {
                 self.enter(l).values().for_each(|v| into[v as usize] += 1);
             }
-            if self.required.contains(&id) {
-                into[id] += 1;
+            if region == 0 {
+                into[id] += self.required.iter().filter(|(node, _)| *node == id).count() as u32;
             }
             if let LOp::Ite(c, x, y) = self.low.ops[id] {
                 let (taken, other) = self.arms[&id];
@@ -255,15 +258,40 @@ impl<'a> Emitter<'a> {
         vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None }]
     }
 
-    /// Test the requirement on `id`: jump over a REVERT where it holds.
-    fn require(&mut self, id: usize, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    /// Test the requirements that are due once operation `id` of the kernel
+    /// is computed: each in its turn, when its word is there.
+    fn due(&mut self, id: usize, pending: &mut Vec<Op>, mut at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        while self.tested < self.required.len() && self.required[self.tested].0 <= id {
+            let (node, data) = self.required[self.tested].clone();
+            self.tested += 1;
+            at = self.require(node, &data, pending, at, need)?;
+        }
+        Ok(at)
+    }
+
+    /// Test the requirement on `id`: jump over a REVERT with `data` where it holds.
+    fn require(&mut self, id: usize, data: &[u8], pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
         pending.extend(self.branch_ops(id as u32));
         let at = self.run(&std::mem::take(pending), at, need)?;
         let holds = self.label();
         self.push_label(holds);
         self.cut(&format!("REQUIRE {}", self.position[id]));
-        self.code.extend([0x57, 0x5f, 0x5f, 0xfd]);
-        self.plan.push("REVERT 2".into());
+        self.code.push(0x57);
+        let before = self.code.len();
+        if data.is_empty() {
+            self.code.extend([0x5f, 0x5f]);
+        } else {
+            // The data at the start of the word at 0: pushed as a number and
+            // shifted to the top bytes.
+            assert!(data.len() <= 32, "a revert returns at most 32 bytes");
+            self.code.extend(push_bytes(U256::from_be_slice(data)));
+            if data.len() < 32 {
+                self.code.extend([0x60, 8 * (32 - data.len()) as u8, 0x1b]);
+            }
+            self.code.extend([0x5f, 0x52, 0x60, data.len() as u8, 0x5f]);
+        }
+        self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
+        self.code.push(0xfd);
         self.place(holds);
         // PUSH2, JUMPI and the JUMPDEST.
         Ok(At { stack: at.stack, cost: at.cost + 14 })
@@ -391,8 +419,8 @@ impl<'a> Emitter<'a> {
             }
             let LOp::Ite(c, x, y) = self.low.ops[id] else {
                 pending.extend(self.ops[id].iter().cloned());
-                if self.required.contains(&id) {
-                    at = self.require(id, &mut pending, at, need)?;
+                if region == 0 {
+                    at = self.due(id, &mut pending, at, need)?;
                 }
                 continue;
             };
@@ -446,8 +474,8 @@ impl<'a> Emitter<'a> {
             // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
             at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
             *need = after;
-            if self.required.contains(&id) {
-                at = self.require(id, &mut pending, at, need)?;
+            if region == 0 {
+                at = self.due(id, &mut pending, at, need)?;
             }
         }
         pending.extend(tail);
@@ -461,25 +489,6 @@ impl<'a> Emitter<'a> {
 pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low);
-
-    // Everything every path needs first: p, the wide constants, the inputs.
-    let mut prologue = b.pins(0..0);
-    let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
-    if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
-        // Only a loop body reduces: it still finds p where the kernel keeps it.
-        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None });
-    }
-    for id in 0..n as u32 {
-        b.load(id, &mut prologue);
-    }
-    let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
-    let ops: Vec<Vec<Op>> = (0..n).map(|id| {
-        let mut ops = Vec::new();
-        b.node(id, &mut ops);
-        ops
-    }).collect();
-    let mut tail = Vec::new();
-    b.outputs(&mut tail);
 
     // An arm is what the outputs reach only through one edge of an `Ite`.
     // A node in several arms belongs to the smallest, the innermost.
@@ -511,7 +520,51 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         arms.insert(id, (regions - 2, regions - 1));
     }
 
-    for &r in &low.requires {
+    // An input is loaded where it is first read if every reader is a plain
+    // operation of one region: then the first reader comes before the others
+    // on every path. Any other input is loaded before everything.
+    let mut readers: Vec<Option<usize>> = vec![None; n];
+    let mut early = vec![false; n];
+    let mut read = |x: u32, by: Option<usize>, early: &mut Vec<bool>| match (by, readers[x as usize]) {
+        (Some(r), None) => readers[x as usize] = Some(r),
+        (Some(r), Some(seen)) if r == seen => {}
+        _ => early[x as usize] = true,
+    };
+    for id in 0..n {
+        match low.ops[id] {
+            LOp::Ite(c, x, y) => {
+                read(c, Some(region[id]), &mut early);
+                read(x, None, &mut early);
+                read(y, None, &mut early);
+            }
+            op => op.reads(low.word[id]).into_iter().for_each(|(x, _)| read(x, Some(region[id]), &mut early)),
+        }
+    }
+    let roots = low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node));
+    for &x in roots.chain(low.loops.iter().flat_map(|l| &l.init)) {
+        early[x as usize] = true;
+    }
+
+    // Everything every path needs first: p, the wide constants, those inputs.
+    let mut prologue = b.pins(0..0);
+    let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
+    if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
+        // Only a loop body reduces: it still finds p where the kernel keeps it.
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None });
+    }
+    for id in (0..n as u32).filter(|&id| early[id as usize]) {
+        b.load(id, &mut prologue);
+    }
+    let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
+    let ops: Vec<Vec<Op>> = (0..n).map(|id| {
+        let mut ops = Vec::new();
+        b.node(id, &mut ops);
+        ops
+    }).collect();
+    let mut tail = Vec::new();
+    b.outputs(&mut tail);
+
+    for &(r, _) in &low.requires {
         if matches!(low.ops[r as usize], LOp::Const(_) | LOp::Num(_)) {
             return Err("a requirement on a constant".into());
         }
@@ -616,7 +669,8 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         refs: Vec::new(),
         arms,
         pins,
-        required: low.requires.iter().map(|&r| r as usize).collect(),
+        required: low.requires.iter().map(|(node, data)| (*node as usize, data.clone())).collect(),
+        tested: 0,
         loops,
         first,
         code: Vec::new(),

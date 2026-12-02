@@ -69,3 +69,15 @@ contract PermuteCaller {
         return KERNEL.permute(a0, a1, a2, a3);
     }
 }
+
+/// The shared sponge behind a Solidity function: a selector, then the length
+/// and five words.
+contract SpongeAbi {
+    function hashUpTo5(uint256 len, uint256 a0, uint256 a1, uint256 a2, uint256 a3, uint256 a4)
+        external
+        pure
+        returns (uint256)
+    {
+        return Poseidon2T4.hashUpTo5(len, a0, a1, a2, a3, a4);
+    }
+}

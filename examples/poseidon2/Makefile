@@ -1,5 +1,5 @@
 # check     Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
-# regen     rebuild the proved artifacts from the Lean source (about 3 minutes).
+# regen     rebuild the proved artifacts from the Lean source (about 4 minutes).
 # proofs    rewrite only the Lean files that prove them, from the bytecode and
 #           witnesses already there (seconds); for a change to the checker.
 # evm       Rust-source path: straight-line and looped bytecode, no Lean proof.
@@ -21,6 +21,8 @@ export SOLC
 GEN       := lake env lean --run Gen.lean
 # permute(uint256,uint256,uint256,uint256), and where PermuteCaller expects the kernel.
 SELECTOR  := da5fb280
+# hashUpTo5(uint256,uint256,uint256,uint256,uint256,uint256)
+SPONGE    := 0bda1d56
 KERNEL_AT := 0x00000000000000000000000000000000000A11b5
 
 .PHONY: check lean tamper diff regen proofs graphs evm verbatim marginal consts tools harness
@@ -41,7 +43,8 @@ tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) tamper Poseidon2.Tamper Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Tamper.lean
 	cd formal && $(GEN) tamper Poseidon2.LoopTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit LoopTamper.lean
-	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean
+	cd formal && $(GEN) sponge tamper Poseidon2.SpongeTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan SpongeTamper.lean
+	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean && lake env lean SpongeTamper.lean
 
 # Against the baseline behind the same Solidity function: each build called
 # directly, then the straight-line build called from a Solidity contract.
@@ -49,19 +52,27 @@ diff: tools harness
 	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json artifacts/permute.hex 4 5000 $(SELECTOR)
 	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json artifacts/permute-loop.hex 4 5000 $(SELECTOR)
 	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json $(HARNESS)/PermuteCaller.json 4 5000 $(SELECTOR) $(KERNEL_AT)=artifacts/permute.hex
+	# The sponge: lengths 0 to 7, where 2 to 5 hash and the rest revert with the
+	# library's error, then any length.
+	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge.hex 6 5000 $(SPONGE) cap:0:8
+	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge.hex 6 500 $(SPONGE)
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out/lean
 	cd formal && lake build Poseidon2.Source && lake env lean --run Export.lean > ../out/lean/permute.graph
+	cd formal && lake build Poseidon2.Sponge && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
+	# The default search: the wider one takes four minutes here for under 1% of the gas.
+	$(ADDER) lean out/lean/sponge.graph artifacts sponge
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Poseidon2.Source
+	cd formal && lake build Poseidon2.Source Poseidon2.Sponge
 	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Poseidon2/Artifact.lean
 	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
+	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean
 
 graphs: tools
 	$(EXAMPLE) graphs out

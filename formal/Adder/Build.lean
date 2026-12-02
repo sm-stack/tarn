@@ -16,8 +16,8 @@ structure Build where
   count : Nat
   /-- Loop bodies so far, oldest first. -/
   bodies : List Body
-  /-- Nodes required to be nonzero, newest first. -/
-  requires : List Nat := []
+  /-- Nodes required to be nonzero, each with the data to revert with, newest first. -/
+  requires : List (Nat × List Nat) := []
 
 abbrev K := StateM Build
 
@@ -89,9 +89,16 @@ def ite (c : Word) (x y : V) : K V := emit (.ite c.id x.id y.id)
 /-- The same, choosing between words. -/
 def iteWord (c x y : Word) : K Word := emitWord (.ite c.id x.id y.id)
 
-/-- Revert unless `c` is not zero. A loop body cannot require anything: a
-    kernel whose body tries always reverts. -/
-def require (c : Word) : K Unit := fun s => ((), { s with requires := c.id :: s.requires })
+/-- Revert with no data unless `c` is not zero. A loop body cannot require
+    anything: a kernel whose body tries always reverts. -/
+def require (c : Word) : K Unit := fun s => ((), { s with requires := (c.id, []) :: s.requires })
+
+/-- Revert unless `c` is not zero, with a Solidity custom error that takes no
+    arguments: the four bytes of its selector `error`. Where several
+    requirements fail, the call reverts with the first one made. -/
+def requireElse (c : Word) (error : Nat) : K Unit := fun s =>
+  let data := [error / 2 ^ 24 % 256, error / 2 ^ 16 % 256, error / 2 ^ 8 % 256, error % 256]
+  ((), { s with requires := (c.id, data) :: s.requires })
 
 /-- A calldata word used as it is, not as a field element: a number of turns. -/
 structure Count where
@@ -137,7 +144,7 @@ def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V))
   -- A requirement made inside the body becomes one that never holds.
   let (nodes, requires) :=
     if inner.requires.isEmpty then (nodes, s.requires)
-    else (nodes ++ [Node.num 0], (s.count + size) :: s.requires)
+    else (nodes ++ [Node.num 0], (s.count + size, []) :: s.requires)
   ((List.range size).map fun j => ⟨s.count + j⟩,
     { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires })
 
@@ -146,12 +153,13 @@ def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V)
   loopWith n init fun _ => body
 
 /-- What a kernel builds: its nodes, the positions of its outputs, its loop
-    bodies, and the positions of the nodes it requires to be nonzero. -/
+    bodies, and the positions of the nodes it requires to be nonzero, each
+    with the data to revert with. -/
 structure Compiled where
   nodes : List Node
   outs : List Nat
   bodies : List Body
-  requires : List Nat
+  requires : List (Nat × List Nat)
 
 def compile (k : K (List V)) : Compiled :=
   let r := k ⟨[], 0, [], []⟩
@@ -162,8 +170,8 @@ def compile (k : K (List V)) : Compiled :=
 def denote (k : K (List V)) (cd : Calldata) : List Nat :=
   (compile k).outs.map (den cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes)
 
-/-- What a call of a kernel does: it reverts if a requirement fails, and
-    returns the outputs if none does. -/
+/-- What a call of a kernel does: it reverts if a requirement fails, with the
+    data of the first that does, and returns the outputs if none does. -/
 def outcome (k : K (List V)) (cd : Calldata) : Outcome :=
   outcomeOf cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes (compile k).outs (compile k).requires
 
@@ -174,9 +182,9 @@ abbrev Contract := List (Nat × K (List V))
 def selector (cd : Calldata) : Nat := cd 0 / 2 ^ 224
 
 /-- What a call of a contract does: what the first function with the call's
-    selector does, and a revert if no function has it. -/
+    selector does, and a revert with no data if no function has it. -/
 def dispatch : Contract → Calldata → Outcome
-  | [], _ => .reverts
+  | [], _ => .reverts []
   | (sel, k) :: rest, cd => if selector cd = sel then outcome k cd else dispatch rest cd
 
 end Adder

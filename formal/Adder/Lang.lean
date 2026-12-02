@@ -10,8 +10,9 @@ field element is already a word below p.
 
 A kernel may also require some of its nodes to be nonzero. It is made of total
 operations, so everything in it has a value whether or not a requirement
-holds: `outcomeOf` says the call reverts if one fails, and returns the outputs
-if none does. When a requirement is tested is not part of the meaning.
+holds: `outcomeOf` says the call reverts if one fails, with the data of the
+first that does, and returns the outputs if none does. When a requirement is
+tested is not part of the meaning.
 
 A node list may also be the body of a loop. Then `var` nodes name the body's
 parameters, whose values come from an `Env`: the state carried from turn to
@@ -150,16 +151,18 @@ def loopsOf (cd : Calldata) (bodies : List Body) : Loops := fun b r σ =>
   | some B => turns cd B.nodes B.next B.next.length r σ
   | none => σ
 
-/-- What a call does: it returns words, or it reverts. -/
+/-- What a call does: it returns words, or it reverts with some bytes of data. -/
 inductive Outcome where
   | returns (out : List Nat)
-  | reverts
+  | reverts (data : List Nat)
 
-/-- A kernel with requirements: it reverts if a node among `reqs` is zero, and
-    returns the nodes `outs` if none is. -/
-def outcomeOf (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) : List Nat → Outcome
+/-- A kernel with requirements, each a node and the data to revert with. It
+    reverts with the data of the first whose node is zero, and returns the
+    nodes `outs` if none is. -/
+def outcomeOf (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) :
+    List (Nat × List Nat) → Outcome
   | [] => .returns (outs.map (den cd L env g))
-  | r :: reqs => if den cd L env g r = 0 then .reverts else outcomeOf cd L env g outs reqs
+  | (r, data) :: reqs => if den cd L env g r = 0 then .reverts data else outcomeOf cd L env g outs reqs
 
 /-- Every position in the list is below `k`. -/
 def allBelow (k : Nat) : List Nat → Prop

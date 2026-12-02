@@ -36,11 +36,14 @@ Decisions already made; do not reopen them without being asked:
   `entry_transfer` and `exit_transfer` change between the kernel's nodes and
   the body's.
 - A kernel is total: every node has a value. `require` lists nodes that must
-  be nonzero, and `outcomeOf` says the call reverts if one is zero and
-  returns the outputs otherwise; when a requirement is tested is the
-  optimizer's choice. The checker follows the JUMPI on a requirement like any
-  branch: the failing side must reach a REVERT (`revert_sound`), and the
-  last piece needs the fact from every requirement (`last_held`).
+  be nonzero, each with the data to revert with, and `outcomeOf` says the
+  call reverts with the data of the first that is zero and returns the
+  outputs if none is. So requirements are tested in their order; where in
+  the code is the optimizer's choice. The checker follows the JUMPI on a
+  requirement like any branch: the failing side must reach a REVERT with
+  that data, on a path where the earlier ones hold (`revert_sound`,
+  `FailsAt`), and the last piece needs the fact from every requirement
+  (`last_held`).
 - A contract of several functions is a list of kernels with selectors.
   `dispatch` is its meaning: the function the call's selector names, or a
   revert. The dispatcher is checked like any code against a node list of
@@ -71,9 +74,9 @@ Decisions already made; do not reopen them without being asked:
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` over the BN254 scalar field, the word operations above, `ite`, `loop`
 with `pick`, and `require`. A loop's count is a calldata word, its body sees
-only its state and the turns left, and loops do not nest. A revert carries no
-data. Memory a kernel writes, hashing and precompiles are goals, not
-features.
+only its state and the turns left, and loops do not nest. A revert carries
+at most 32 bytes. Memory a kernel writes, hashing and precompiles are goals,
+not features.
 
 ## Commands
 
@@ -83,7 +86,7 @@ make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
 make check                             # All of the above, then every example's check
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
-make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 3 minutes)
+make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 4 minutes)
 make -C examples/poseidon2 proofs      # Only their Lean files, after a checker change (seconds)
 make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
@@ -125,7 +128,8 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs and calls across several contracts. Library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
-  `poseidon2` (arithmetic, straight-line and a fixed loop), `control`
+  `poseidon2` (the permutation, straight-line and as a fixed loop, and the
+  sponge that branches and reverts with a custom error), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
   a table) and `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract).
@@ -180,7 +184,10 @@ decides whether it runs at all. Measured on Lean 4.33:
 - Define kernel-evaluated functions by structural recursion, with `Nat.beq`
   and `cond` rather than `if` on a `Decidable` where it is hot.
 - `tableOk` is the heaviest single evaluation (about 8 s and 2.4 GB for 6 KB
-  of code). It is the first thing to split when code gets larger.
+  of code; the 12.8 KB sponge's file takes 33 s and 5 GB). It is the first
+  thing to split when code gets larger.
+- A generated file is a `noncomputable section`: compiling the tries of a
+  large kernel overflows Lean's compiler, and nothing in it is ever run.
 
 ### Generated Files
 

@@ -1,7 +1,7 @@
-FORK 3 10 : 3
+FORK 3 9 : 3
 ELSE
-SEG 6 : 5
+SEG 4 : 5
 THEN
-SEG 5 : 4
+SEG 3 : 4
 JOIN 6 0
 END 6 : 

@@ -7,7 +7,8 @@ on the safe side of "returns the stated words" (the model fails where it does
 not follow the EVM):
 - any opcode outside `opInstr` fails, and so does a PUSH cut off by the end of
   the code;
-- REVERT is modelled only with no return data (length 0); with any it fails;
+- REVERT returns at most 32 bytes, the start of one aligned word of memory;
+  with more it fails;
 - memory is a list of words keyed by byte offset. MSTORE, MLOAD, CODECOPY and
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
@@ -282,7 +283,13 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     | _ => .fail
   | .revert =>
     match m.stack with
-    | _ :: len :: _ => if len = 0 then .done .reverts else .fail
+    | o :: len :: _ =>
+      if len = 0 then .done (.reverts [])
+      else if o % 32 = 0 ∧ len ≤ 32 then
+        match lookup m.mem o with
+        | some w => .done (.reverts ((bytesOf 32 w).take len))
+        | none => .fail
+      else .fail
     | _ => .fail
 
 /-- One step: decode at the program counter and run. -/
@@ -300,7 +307,7 @@ def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option Outcome
     | .fail => none
 
 /-- From machine state `m`, the code ends this way: RETURN with these words,
-    or REVERT. -/
+    or REVERT with these bytes. -/
 def Reaches (cd : Calldata) (code : List Nat) (m : Machine) (out : Outcome) : Prop :=
   ∃ fuel, exec cd code fuel m = some out
 

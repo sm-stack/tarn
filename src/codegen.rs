@@ -407,8 +407,37 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
 }
 
-/// Cheapest swaps and pops that bring the stack to a layout accepted by `done`.
+/// Swaps and pops that bring the stack to a layout accepted by `done`: the
+/// cheapest, or where that search is too wide, first every copy nothing reads
+/// dropped one at a time and then the cheapest from there.
 fn settle(start: &[u32], need: &[u32], done: impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    if let Some(found) = settle_search(start, need, &done) {
+        return Some(found);
+    }
+    let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0, Vec::new());
+    loop {
+        let dead = |at: usize| {
+            let v = stack[at];
+            v & IMM == 0 && (need[v as usize] == 0 || stack[..at].contains(&v))
+        };
+        // The shallowest such copy, within reach of a SWAP.
+        let Some(depth) = (0..stack.len().min(17)).find(|&depth| dead(stack.len() - 1 - depth)) else { break };
+        if depth > 0 {
+            let top = stack.len() - 1;
+            stack.swap(top, top - depth);
+            bytes.push(0x8f + depth as u8);
+            cost += 3;
+        }
+        stack.pop();
+        bytes.push(0x50);
+        cost += 2;
+    }
+    let (stack, more, rest) = settle_search(&stack, need, &done)?;
+    bytes.extend(rest);
+    Some((stack, cost + more, bytes))
+}
+
+fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
     let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
     let mut seen: HashSet<Vec<u32>> = HashSet::new();
     seen.insert(start.to_vec());
