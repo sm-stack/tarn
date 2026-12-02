@@ -420,6 +420,40 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
         · cases h
       · cases h
     · cases h
+  | mod =>
+    have hP : P ≠ 0 := Nat.pos_iff_ne_zero.mp P_pos
+    simp only [cexec] at h
+    split at h
+    · rename_i i b n t
+      split at h
+      · rename_i hn
+        cases h
+        obtain ⟨va, sl, rfl, ha, hs'⟩ := rel_cons hs
+        obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
+        subst hn
+        refine ⟨⟨nxt, va % P :: sl', mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [Nat.mod_mod]; exact ha.1
+        · have := Nat.mod_lt va P_pos
+          omega
+      · cases h
+    · rename_i o n t
+      split at h
+      · rename_i r w0
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hn, hnode⟩ := hcond
+          obtain ⟨va, sl, rfl, ha, hs'⟩ := rel_cons hs
+          obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
+          subst hn
+          have hv : va = cd o := ha
+          refine ⟨⟨nxt, va % P :: sl', mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+          · rw [Nat.mod_mod, den_input cd L env g (ctx_node hc hnode), hv]
+          · have := Nat.mod_lt va P_pos
+            omega
+        · cases h
+      · cases h
+    · cases h
   | addmod =>
     simp only [cexec] at h
     split at h
@@ -614,6 +648,14 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
       · cases h
     · cases h
   | lt => simp only [cexec] at h; split at h <;> cases h
+  | mod =>
+    simp only [cexec] at h
+    split at h
+    · split at h <;> cases h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
   | mload =>
     simp only [cexec] at h
     split at h
@@ -895,44 +937,42 @@ theorem forkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c
   · cases h
 
 theorem slotChoose_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {x : Nat} {nz : Bool} (hfact : Chosen (den cd L env g x) nz) (b a : Tag) (v : Nat)
+    (hcd : ∀ o, cd o < W) {x : Nat} {nz : Bool} (hfact : Chosen (den cd L env g x) nz) (b a : Tag) (v : Nat)
     (h : slotChoose c x nz b a = true) (ha : TagOk cd L env g a v) : TagOk cd L env g b v := by
   simp only [slotChoose, Bool.or_eq_true, decide_eq_true_eq] at h
   rcases h with rfl | h
   · exact ha
   · split at h
-    · rename_i o bb p ba
+    · rename_i o bb
       split at h
       · rename_i x' t e hn
         simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-        obtain ⟨⟨⟨hx, hlt⟩, hp⟩, hbound⟩ := h
+        obtain ⟨⟨⟨hx, hlt⟩, harm⟩, hbound⟩ := h
         subst hx
-        obtain ⟨hval, hle⟩ := ha
+        obtain ⟨hval, hle⟩ := tagIs_sound hc hcd ha harm
         refine ⟨?_, Nat.le_trans hle hbound⟩
         rw [den_ite cd L env g (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2]
         cases nz with
         | true =>
           have hne : den cd L env g x' ≠ 0 := hfact
-          simp only [if_true] at hp
-          subst hp
+          simp only [if_true] at hval
           rw [if_neg hne, ← hval, Nat.mod_mod]
         | false =>
           have he : den cd L env g x' = 0 := hfact
-          have hp' : p = e := by simpa using hp
-          subst hp'
-          rw [if_pos he, ← hval, Nat.mod_mod]
+          have hval' : v % P = den cd L env g e := by simpa using hval
+          rw [if_pos he, ← hval', Nat.mod_mod]
       · cases h
     · cases h
 
 /-- CHOOSE. On a path that knows which way the condition went, the arm it
     computed is the `ite` node. -/
 theorem choose_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {x : Nat} {nz : Bool} (hfact : Chosen (den cd L env g x) nz) {a b : CState} {m : Machine}
-    (h : chooseOk c x nz a b = true) (hm : StateOk cd L env g a m) : StateOk cd L env g b m := by
+    (hcd : ∀ o, cd o < W) {x : Nat} {nz : Bool} (hfact : Chosen (den cd L env g x) nz) {a b : CState}
+    {m : Machine} (h : chooseOk c x nz a b = true) (hm : StateOk cd L env g a m) : StateOk cd L env g b m := by
   simp only [chooseOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, hslots⟩, hmem⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hm
-  refine ⟨by rw [mpc, hpc], all2_rel (slotChoose_sound hc hfact) _ _ _ hslots mst, ?_⟩
+  refine ⟨by rw [mpc, hpc], all2_rel (slotChoose_sound hc hcd hfact) _ _ _ hslots mst, ?_⟩
   rw [hmem]
   exact mmem
 

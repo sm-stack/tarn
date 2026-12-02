@@ -275,6 +275,7 @@ pub fn witness(lifted: &Lifted, source: &FGraph) -> Result<Vec<u32>, String> {
             FNode::Const(c) => unified.constant(c),
             FNode::Add(a, b) => unified.add(expect[a as usize], expect[b as usize]),
             FNode::Mul(a, b) => unified.mul(expect[a as usize], expect[b as usize]),
+            FNode::Ite(c, x, y) => unified.ite(expect[c as usize], expect[x as usize], expect[y as usize]),
         };
         of_term.entry(term).or_insert(id as u32);
         expect.push(term);
@@ -334,6 +335,7 @@ pub fn check(lifted: &Lifted, source: &FGraph, outputs: &[u32]) -> Result<(), St
             FNode::Const(c) => unified.constant(c),
             FNode::Add(a, b) => unified.add(expect[a as usize], expect[b as usize]),
             FNode::Mul(a, b) => unified.mul(expect[a as usize], expect[b as usize]),
+            FNode::Ite(c, x, y) => unified.ite(expect[c as usize], expect[x as usize], expect[y as usize]),
         });
     }
     let mut got: Vec<u32> = Vec::with_capacity(lifted.nodes.len());

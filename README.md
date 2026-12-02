@@ -7,8 +7,8 @@ The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers one case of that: arithmetic over the BN254
 scalar field (`input`, `const`, `add`, `mul`), a conditional (`ite`) and a
 loop whose number of turns is an input (`loop`). The optimizer compiles the
-arithmetic; for the last two the rules are proved but the bytecode is still
-written by hand.
+arithmetic and the conditional; for the loop the rules are proved but the
+bytecode is still written by hand.
 
 Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
 Solidity call `permute(uint256,uint256,uint256,uint256)`:
@@ -32,18 +32,20 @@ proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
 Control flow that depends on an input has its own rules. A branch is checked
-on both sides, which join by reaching the same checker state. A loop's body is
-checked once, and `loop_sound` covers every number of turns by induction. Two
-hand-assembled examples use them: `IteToy.lean` (one of two computations,
-chosen by an argument) and `LoopToy.lean`, which proves that a contract
-written as a loop in the language returns `x ^ n mod p` for every `n`.
+on both sides, which join by reaching the same checker state: `examples/control`
+compiles `pick` (one of two computations, chosen by an argument) to 67 bytes
+that agree with a Solidity version on 5,000 inputs at 75 gas against 197. A
+loop's body is checked once, and `loop_sound` covers every number of turns by
+induction: `formal/Adder/LoopToy.lean` proves that a contract written as a
+loop in the language returns `x ^ n mod p` for every `n`, on bytecode still
+assembled by hand.
 
 ## Layout
 
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: sixteen instruction kinds, a program counter
+      Evm.lean         EVM semantics: seventeen instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
@@ -64,6 +66,7 @@ written as a loop in the language returns `x ^ n mod p` for every `n`.
       baseline/        forge harness around the unmodified Poseidon2T4.sol
       rust/            the same kernel written in Rust (no Lean proof from here),
                        and the generator for the constants
+    examples/control/  kernels that branch, each against a Solidity version
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
 
@@ -105,13 +108,14 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 ## Limits
 
-- In everything the optimizer produces, jump targets and branch conditions
-  are literals: a loop runs a fixed number of times and nothing branches on
-  an input. The rules for input-dependent branches and loops are used by hand
-  only: the optimizer does not emit such code and `Gen` does not write its
-  checker states.
-- A loop's count is a calldata word, its body may not use memory, and loops
-  do not nest. A branch condition must be a reduced field element.
+- The optimizer does not emit a loop whose count is an input, and `Gen` does
+  not write its checker states: that rule is used by hand only. Such a loop's
+  count is a calldata word, its body may not use memory, and loops do not
+  nest.
+- A branch always becomes a jump, never a branch-free select, and every input
+  is loaded before the first branch whether or not the path taken reads it.
+- The optimizer keeps a Lean graph node for node: it neither folds constants
+  nor shares equal nodes.
 - The language has no subtraction, comparison, memory, hashing or
   precompiles yet, and so no way to reject an input or to hold several
   functions behind a dispatcher.

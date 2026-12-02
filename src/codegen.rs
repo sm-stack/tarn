@@ -13,6 +13,10 @@ use ruint::aliases::U256;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod structured;
+
+pub use structured::{emit_structured, Structured};
+
 pub struct Options {
     pub beam: usize,
     /// Longest operand arrangement tried before one operation.
@@ -39,6 +43,7 @@ pub struct Emitted {
 /// Slot tag for the k-th immediate of the operation being prepared.
 const IMM: u32 = 1 << 31;
 
+#[derive(Clone)]
 struct Op {
     /// Required stack top, deepest first: value ids, or IMM|k for `imms[k]`.
     req: Vec<u32>,
@@ -48,6 +53,9 @@ struct Op {
     result: Option<u32>,
     tail: Vec<u8>,
     gas: u32,
+    /// The lowered operation this instruction computes, where the Lean checker
+    /// asks which node it is.
+    wit: Option<u32>,
 }
 
 impl Op {
@@ -92,6 +100,11 @@ impl<'a> Builder<'a> {
                     uses[b as usize] += 1;
                 }
                 LOp::Shl(_, a) | LOp::Mod(a) => uses[a as usize] += 1,
+                LOp::Ite(c, x, y) => {
+                    uses[c as usize] += 1;
+                    uses[x as usize] += 1;
+                    uses[y as usize] += 1;
+                }
                 LOp::Input(_) | LOp::Const(_) => {}
             }
         }
@@ -123,7 +136,7 @@ impl<'a> Builder<'a> {
     }
 
     fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
-        let op = |result: u32, value: U256| Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail: push_bytes(value), gas: 3 };
+        let op = |result: u32, value: U256| Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail: push_bytes(value), gas: 3, wit: None };
         let mut ops = Vec::new();
         if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_))) {
             ops.push(op(self.p, P));
@@ -143,7 +156,7 @@ impl<'a> Builder<'a> {
         let LOp::Input(offset) = self.low.ops[id as usize] else { return };
         if !self.loaded[id as usize] {
             self.loaded[id as usize] = true;
-            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3 });
+            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3, wit: None });
         }
     }
 
@@ -161,9 +174,9 @@ impl<'a> Builder<'a> {
                         // Read this iteration's constant from the table row at the pointer.
                         let column = self.columns[&a];
                         ops.push(if column == 0 {
-                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3 }
+                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3, wit: None }
                         } else {
-                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6 }
+                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None }
                         });
                     }
                     req.push(a);
@@ -179,19 +192,31 @@ impl<'a> Builder<'a> {
             req.push(IMM | imms.len() as u32);
             imms.push(value);
         }
-        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas });
+        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas, wit: None });
     }
 
     fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
         let r = Some(id as u32);
+        let before = ops.len();
         match self.low.ops[id] {
-            LOp::Input(_) | LOp::Const(_) => {}
+            // A branch is not one instruction: `structured` lays it out.
+            LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) => {}
             LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
             LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
             LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),
             LOp::Shl(1, a) => self.emit(ops, &[a, a], false, true, r, 0x01, 3, None),
             LOp::Shl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
             LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
+        }
+        // The checker takes a node for each of these: an addition or a product,
+        // and the reduction of a raw calldata word.
+        let asks = match self.low.ops[id] {
+            LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Shl(1, _) => true,
+            LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_)),
+            _ => false,
+        };
+        if asks && ops.len() > before {
+            ops.last_mut().expect("just pushed").wit = r;
         }
     }
 
@@ -206,6 +231,7 @@ impl<'a> Builder<'a> {
 struct Chunk {
     prev: Option<Rc<Chunk>>,
     bytes: Vec<u8>,
+    wit: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -224,6 +250,18 @@ impl State {
             cursor = chunk.prev.clone();
         }
         chunks.into_iter().rev().flatten().collect()
+    }
+
+    /// The operations along this path that the checker takes a node for, in order.
+    fn witness(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        let mut cursor = self.code.clone();
+        while let Some(chunk) = cursor {
+            out.extend(chunk.wit);
+            cursor = chunk.prev.clone();
+        }
+        out.reverse();
+        out
     }
 }
 
@@ -427,7 +465,7 @@ fn run(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Opti
                 if best.get(&stack).is_some_and(|s| s.cost <= cost) {
                     continue;
                 }
-                let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes }));
+                let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit }));
                 best.insert(stack.clone(), State { stack, cost, code });
             }
         }
@@ -557,7 +595,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     for id in start..start + lp.len {
         b.node(id, &mut body);
     }
-    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3 });
+    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3, wit: None });
     let mut suffix = Vec::new();
     for id in end..n {
         b.node(id, &mut suffix);
@@ -680,7 +718,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         })
         .collect();
     let cost = entry_state.cost + entry_cost + setup_gas + 3 + loop_cost + 23 * lp.reps as u32;
-    let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code })) };
+    let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code, wit: None })) };
     let mut need = count_reads(&[&suffix], b.values());
     let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;
     let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");

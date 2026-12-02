@@ -3,7 +3,8 @@
 //! A graph is the text `formal/Adder/Export.lean` prints.
 //!
 //!   adder lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
-//!                                                     and looped, each with its witness
+//!                                                     and looped, each with its witness; for a kernel
+//!                                                     that branches, one build with a plan of its pieces
 //!   adder evm <graph> <outdir> <name> [search]        cheapest bytecode, straight-line and looped; no Lean proof
 //!   adder fragment <graph> <outdir> <name> [search]   body of a Yul `verbatim` and a wrapper object; no Lean proof
 //!   adder mutants <graph> <hexfile> <count> <outdir>  flip bytes; keep what the checker accepts
@@ -106,6 +107,19 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     let Parsed { graph: g, outputs, position, .. } = read_graph(path);
     println!("{name}: {} distinct nodes", g.nodes.len());
     std::fs::create_dir_all(outdir).expect("create outdir");
+
+    // A kernel that branches: the code comes with a plan of its pieces, which
+    // carries the witness. The Rust check does not follow branches on inputs.
+    if g.branches() {
+        let low = lower::lower(&g, &outputs, None, false);
+        let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
+        let built = codegen::emit_structured(&low, &at, opt).expect("codegen");
+        println!("  [branching] {} (model {})", op_counts(&low.ops), low.cost);
+        println!("  [branching] bytecode {} B, modelled gas {} on the costlier path", built.code.len(), built.gas);
+        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.code)).expect("write");
+        std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
+        return;
+    }
 
     let found = period::find(&lower::graph_shapes(&g));
     let mut builds = vec![("flat", None, name.to_string())];

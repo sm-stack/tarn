@@ -154,6 +154,15 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
         | _ => .fail
       | [] => .fail
     | _ => .fail
+  | .mod =>
+    match s.tags with
+    | .val i _ :: .lit n :: t => if n = P then .next ⟨next, .val i (P - 1) :: t, s.mem⟩ w else .fail
+    | .word o :: .lit n :: t =>
+      match w with
+      | r :: w' =>
+        if n = P ∧ c.node r = some (.input o) then .next ⟨next, .val r (P - 1) :: t, s.mem⟩ w' else .fail
+      | [] => .fail
+    | _ => .fail
   | .addmod =>
     match s.tags, w with
     | a :: b :: .lit n :: t, r :: w' =>
@@ -308,17 +317,18 @@ def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
   | _, _ => false
 
 /-- On a path where node `x` is known nonzero (`nz`) or zero, slot `a` may be
-    read as slot `b`: a word that is the chosen arm of an `ite` on `x` is that
-    `ite` node too. -/
+    read as slot `b`: a word that stands for the chosen arm of an `ite` on `x`
+    is that `ite` node too. -/
 def slotChoose (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
   decide (a = b) ||
-    match b, a with
-    | .val o bb, .val p ba =>
+    match b with
+    | .val o bb =>
       match c.node o with
       | some (.ite x' t e) =>
-        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && decide (p = (if nz then t else e)) && decide (ba ≤ bb)
+        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && tagIs c a (if nz then t else e) &&
+          decide (bnd a ≤ bb)
       | _ => false
-    | _, _ => false
+    | _ => false
 
 /-- State `a`, read as state `b` on such a path. -/
 def chooseOk (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=

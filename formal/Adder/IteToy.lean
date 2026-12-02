@@ -76,9 +76,9 @@ theorem pick_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd code 
       (ctx.outs.map (den cd (loopsOf cd (compile pick).bodies) noEnv (compile pick).nodes)) :=
     forkVal_sound ctx_ok hcd forks (start_ok cd _ noEnv _)
       (fun hnz _ hm => seg_sound ctx_ok hcd then_side hm fun _ hm' =>
-        last_sound ctx_ok hcd returns_it (choose_sound ctx_ok hnz then_joins hm'))
+        last_sound ctx_ok hcd returns_it (choose_sound ctx_ok hcd hnz then_joins hm'))
       (fun hz _ hm => seg_sound ctx_ok hcd else_side hm fun _ hm' =>
-        last_sound ctx_ok hcd returns_it (choose_sound ctx_ok hz else_joins hm'))
+        last_sound ctx_ok hcd returns_it (choose_sound ctx_ok hcd hz else_joins hm'))
   have e : ctx.outs = (compile pick).outs := by decide +kernel
   rw [e] at h
   exact h

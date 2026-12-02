@@ -92,7 +92,7 @@ def node : Node → String
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
 def instr : Instr → String
-  | .add => ".add" | .addmod => ".addmod" | .mulmod => ".mulmod" | .lt => ".lt"
+  | .add => ".add" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod" | .lt => ".lt"
   | .cdload => ".cdload" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret"
@@ -206,6 +206,186 @@ def artifact (k : K (List V)) (t : Target) (size : Nat) (codeHex : String) (witn
   out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end {t.namespace_}\n"
 
+/-! ### A kernel that branches
+
+The optimizer writes a plan of the pieces its code falls into:
+
+    SEG <steps> : <witness>              a straight piece
+    FORK <cond> <steps> : <witness>      steps up to a JUMPI on node <cond>
+    ELSE ... THEN ... JOIN <ite>         the side not taken, the side taken, and
+                                         the `ite` node both sides hold at the join
+    END <steps> : <witness>              the piece that returns
+
+The generator follows it with the checker to find each state. -/
+
+inductive Plan where
+  | seg (steps : Nat) (wit : List Nat) (rest : Plan)
+  | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ite : Nat) (rest : Plan)
+  /-- The end of a side of a branch. -/
+  | join
+  | last (steps : Nat) (wit : List Nat)
+  deriving Inhabited
+
+def nats (text : String) : List Nat :=
+  (text.splitOn " ").filterMap fun word => (String.ofList (word.toList.filter Char.isDigit)).toNat?
+
+/-- The plan a list of lines starts with, and the lines after it. -/
+partial def parsePlan : List String → Except String (Plan × List String)
+  | [] => .error "the plan ends without END"
+  | line :: lines =>
+    let (head, wit) := match line.splitOn ":" with
+      | [h, w] => (nats h, nats w)
+      | _ => (nats line, [])
+    if line.startsWith "SEG" then do
+      let (rest, after) ← parsePlan lines
+      return (.seg (head.getD 0 0) wit rest, after)
+    else if line.startsWith "END" then
+      return (.last (head.getD 0 0) wit, lines)
+    else if line.startsWith "FORK" then do
+      let after ← match lines with
+        | l :: after => if l.startsWith "ELSE" then pure after else throw "FORK without ELSE"
+        | [] => throw "FORK without ELSE"
+      let (other, after) ← parsePlan after
+      let after ← match after with
+        | l :: after => if l.startsWith "THEN" then pure after else throw "ELSE without THEN"
+        | [] => throw "ELSE without THEN"
+      let (taken, after) ← parsePlan after
+      match after with
+      | l :: after =>
+        if l.startsWith "JOIN" then do
+          let (rest, after) ← parsePlan after
+          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ((nats l).getD 0 0) rest, after)
+        else throw "THEN without JOIN"
+      | [] => throw "THEN without JOIN"
+    else if line.startsWith "THEN" || line.startsWith "JOIN" then
+      return (.join, line :: lines)
+    else if line.isEmpty then parsePlan lines
+    else throw s!"unknown plan line: {line}"
+
+/-- What the generator has written so far. -/
+structure Written where
+  next : Nat := 0
+  /-- States and witnesses. -/
+  defs : String := ""
+  /-- One `decide` each. -/
+  checks : String := ""
+  /-- What holds from each join, in the order Lean must read them. -/
+  joins : String := ""
+  /-- Where the sides of the branch being followed ended. -/
+  ends : List (String × CState) := []
+
+abbrev GenM := StateT Written (Except String)
+
+def fresh : GenM Nat := modifyGet fun w => (w.next, { w with next := w.next + 1 })
+
+def addState (s : CState) : GenM String := do
+  let i ← fresh
+  modify fun w => { w with defs := w.defs ++ s!"def s{i} : CState := {state s}\n\n" }
+  return s!"s{i}"
+
+def addWitness (w : List Nat) : GenM String := do
+  let i ← fresh
+  modify fun x => { x with defs := x.defs ++ s!"def w{i} : List Nat := {numbers w}\n\n" }
+  return s!"w{i}"
+
+def addCheck (name claim : String) : GenM Unit :=
+  modify fun w => { w with checks := w.checks ++ s!"theorem {name} : {claim} = true := by decide +kernel\n\n" }
+
+/-- The slot both sides of a branch hold: the same tag, or the `ite` node. -/
+def joinTag (ite : Nat) (a b : Tag) : Tag :=
+  if a = b then a else .val ite (max (bnd a) (bnd b))
+
+/-- How the states are read and what is to be reached, as Lean text. -/
+structure Reading where
+  /-- The loops, parameters and nodes the states are about. -/
+  sem : String
+  goal : String
+
+/-- A term proving the goal from `h`, a proof that state `name` (which is `s`)
+    describes the machine. `facts` are the branch outcomes known on this path,
+    as binder names and types; `atJoin` finishes a side of a branch. -/
+partial def follow (c : Ctx) (r : Reading) (facts : List (String × String))
+    (atJoin : CState → String → String → GenM String) : Plan → CState → String → String → GenM String
+  | .join, s, name, h => atJoin s name h
+  | .last steps wit, s, name, h => do
+    match advance c steps 0 s wit with
+    | .done n =>
+      let i ← fresh
+      addCheck s!"last{i}" s!"lastOk ctx {n} {name} {← addWitness wit}"
+      return s!"(last_sound ctx_ok hcd last{i} {h})"
+    | .at n bad _ => throw s!"the code does not return within {n} steps of offset {bad.pc}"
+    | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
+  | .seg steps wit rest, s, name, h => do
+    if steps = 0 then
+      follow c r facts atJoin rest s name h
+    else
+      let size := min steps 400
+      match advance c size 0 s wit with
+      | .at n s' wit' =>
+        let i ← fresh
+        let name' ← addState s'
+        addCheck s!"seg{i}" s!"segOk ctx {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
+        let rest ← follow c r facts atJoin (.seg (steps - size) wit' rest) s' name' s!"h{i}"
+        return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ h{i} =>\n  {rest})"
+      | .done n => throw s!"the code returns {n} steps into a piece that should go on"
+      | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
+  | .fork cond steps wit other taken ite rest, s, name, h => do
+    match advance c steps 0 s wit with
+    | .at n atJumpi _ =>
+      let some (sT, sE) := cforkVal c cond atJumpi
+        | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+      let i ← fresh
+      let nameT ← addState sT
+      let nameE ← addState sE
+      addCheck s!"fork{i}" s!"forkValOk ctx {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+      -- Each side ends by reading its state as the joined one and going on from the join.
+      let known := " ".intercalate (facts.map (·.1))
+      let side (nz : Bool) : CState → String → String → GenM String := fun e nameEnd hEnd => do
+        modify fun w => { w with ends := (nameEnd, e) :: w.ends }
+        return s!"(join{i} cd hcd {known} _ (choose_sound ctx_ok hcd c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
+      let fact (nz : Bool) := (s!"c{i}", s!"Chosen (den cd {r.sem} {cond}) {nz}")
+      let termT ← follow c r (facts ++ [fact true]) (side true) taken sT nameT s!"h{i}"
+      let termE ← follow c r (facts ++ [fact false]) (side false) other sE nameE s!"h{i}"
+      let (nameEendE, endE, nameEndT, endT) ← match (← get).ends with
+        | (ne, e) :: (nt, t) :: older => do
+          modify fun w => { w with ends := older }
+          pure (ne, e, nt, t)
+        | _ => throw "a side of a branch does not reach its join"
+      if endT.pc ≠ endE.pc ∨ endT.tags.length ≠ endE.tags.length ∨ endT.mem ≠ endE.mem then
+        throw s!"the sides of the branch on node {cond} do not meet"
+      let joined : CState := ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags, endT.mem⟩
+      let nameJ ← addState joined
+      addCheck s!"choose{i}t" s!"chooseOk ctx {cond} true {nameEndT} {nameJ}"
+      addCheck s!"choose{i}f" s!"chooseOk ctx {cond} false {nameEendE} {nameJ}"
+      let restTerm ← follow c r facts atJoin rest joined nameJ "h"
+      let binders := "".intercalate (facts.map fun (n, t) => s!" ({n} : {t})")
+      modify fun w => { w with joins := w.joins ++
+        s!"theorem join{i} (cd : Calldata) (hcd : ∀ o, cd o < W){binders} (m : Machine)\n" ++
+        s!"    (h : StateOk cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n" }
+      return s!"(forkVal_sound ctx_ok hcd fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
+    | .done n => throw s!"the code returns {n} steps into a piece that should branch"
+    | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
+
+/-- The artifact file of a kernel that branches, from the optimizer's plan. -/
+def branching (k : K (List V)) (t : Target) (codeHex plan : String) : Except String String := do
+  let c := context k (fromHex codeHex)
+  let (parsed, _) ← parsePlan (plan.splitOn "\n")
+  let sem := s!"(loopsOf cd (compile {t.kernel}).bodies) noEnv (compile {t.kernel}).nodes"
+  let reading : Reading := ⟨sem, s!"(ctx.outs.map (den cd {sem}))"⟩
+  let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
+  let (term, written) ← (follow c reading [] noJoin parsed ⟨0, [], []⟩ "s" "h").run {}
+  let mut out := header t [] ++ contextDefs t c codeHex
+  out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ written.joins
+  out := out ++ "/-- The pieces, put together. -/\n"
+  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Returns cd ctx.code {reading.goal} :=\n"
+  out := out ++ s!"  have h := start_ok cd {sem}\n  {term}\n\n"
+  out := out ++ "/-- On every calldata the code returns the kernel's outputs. -/\n"
+  out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Returns cd code ((compile {t.kernel}).outs.map (den cd {sem})) := by\n"
+  out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
+  return out ++ s!"end {t.namespace_}\n"
+
 /-! ### Tampering -/
 
 def toHex (bytes : List Nat) : String :=
@@ -300,6 +480,7 @@ def tamper (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) 
 
 /-- From a file that names the kernel:
     `lake env lean --run <file> artifact <namespace> <code.hex> <code.wit> <out.lean>`
+    `lake env lean --run <file> branching <namespace> <code.hex> <code.plan> <out.lean>`
     `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>` -/
 def main (k : K (List V)) (kernel : String) (imports : List String) (args : List String) : IO UInt32 := do
   let numbers (file : String) : IO (List Nat) := do
@@ -316,10 +497,12 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
   match args with
   | ["artifact", namespace_, hexFile, witFile, outFile] =>
     finish outFile (artifact k ⟨kernel, imports, namespace_⟩ 400 (← IO.FS.readFile hexFile) (← numbers witFile))
+  | ["branching", namespace_, hexFile, planFile, outFile] =>
+    finish outFile (branching k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
   | ["tamper", namespace_, module, hexFile, witFile, outFile] =>
     finish outFile (tamper k ⟨kernel, imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile) (← numbers witFile))
   | _ =>
-    IO.eprintln "usage: artifact <namespace> <code.hex> <code.wit> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
+    IO.eprintln "usage: artifact <namespace> <code.hex> <code.wit> <out.lean> | branching <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
     return 1
 
 end Adder.Gen

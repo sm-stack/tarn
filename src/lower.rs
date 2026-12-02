@@ -19,6 +19,8 @@ pub enum LOp {
     /// `a << k`, standing for k doublings.
     Shl(u32, u32),
     Mod(u32),
+    /// The second where the first is not zero, the third where it is: a branch.
+    Ite(u32, u32, u32),
 }
 
 pub struct Lowered {
@@ -29,6 +31,10 @@ pub struct Lowered {
     pub cost: u64,
     /// Lowered id of each recorded node, or u32::MAX where it is dead.
     index_of: Vec<u32>,
+    /// Upper bound of each operation's value.
+    pub bound: Vec<U256>,
+    /// The recorded node each operation computes; for a MOD, the node it reduces.
+    pub origin: Vec<u32>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -40,6 +46,8 @@ fn model_cost(op: &LOp) -> u64 {
         // ADDMOD/MULMOD 8, MOD 5, plus the DUP that fetches p.
         LOp::AddMod(..) | LOp::MulMod(..) => 11,
         LOp::Mod(_) => 8,
+        // PUSH2 and JUMPI, and on one side the jump to the join.
+        LOp::Ite(..) => 25,
     }
 }
 
@@ -54,6 +62,7 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
             FNode::Input(i) => (LOp::Input(i), U256::MAX),
             FNode::Const(c) => (LOp::Const(c), c),
             FNode::Mul(a, b) => (LOp::MulMod(a, b), reduced),
+            FNode::Ite(c, x, y) => (LOp::Ite(c, x, y), bound[x as usize].max(bound[y as usize])),
             FNode::Add(a, b) => {
                 let lazy = !forced.contains(&(id as u32));
                 if a == b {
@@ -105,11 +114,18 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
                 live[b as usize] = true;
             }
             LOp::Shl(_, a) | LOp::Mod(a) => live[a as usize] = true,
+            LOp::Ite(c, x, y) => {
+                live[c as usize] = true;
+                live[x as usize] = true;
+                live[y as usize] = true;
+            }
             LOp::Input(_) | LOp::Const(_) => {}
         }
     }
     let mut renumber = vec![u32::MAX; ops.len()];
     let mut dense = Vec::new();
+    let mut dense_bound = Vec::new();
+    let mut origin = Vec::new();
     let mut cost = 0;
     for id in 0..ops.len() {
         if !live[id] {
@@ -122,13 +138,26 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
             LOp::MulMod(a, b) => LOp::MulMod(r(a), r(b)),
             LOp::Shl(k, a) => LOp::Shl(k, r(a)),
             LOp::Mod(a) => LOp::Mod(r(a)),
+            LOp::Ite(c, x, y) => LOp::Ite(r(c), r(x), r(y)),
             leaf => leaf,
         };
         cost += model_cost(&op);
         renumber[id] = dense.len() as u32;
+        dense_bound.push(bound[id]);
+        origin.push(match ops[id] {
+            LOp::Mod(a) if id >= n => a,
+            _ => id as u32,
+        });
         dense.push(op);
     }
-    Lowered { ops: dense, outputs: outs.iter().map(|&o| renumber[o as usize]).collect(), cost, index_of: renumber }
+    Lowered {
+        ops: dense,
+        outputs: outs.iter().map(|&o| renumber[o as usize]).collect(),
+        cost,
+        index_of: renumber,
+        bound: dense_bound,
+        origin,
+    }
 }
 
 fn is_add(g: &FGraph, id: u32) -> bool {
@@ -144,6 +173,14 @@ fn is_add(g: &FGraph, id: u32) -> bool {
 /// together.
 pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool) -> Lowered {
     let mut forced: HashSet<u32> = outputs.iter().copied().filter(|&o| is_add(g, o)).collect();
+    // A branch tests a reduced word: reduce in the addition rather than after it.
+    for node in &g.nodes {
+        if let FNode::Ite(c, ..) = *node {
+            if is_add(g, c) {
+                forced.insert(c);
+            }
+        }
+    }
     let mut groups: Vec<Vec<u32>> = Vec::new();
     let mut grouped: HashSet<u32> = HashSet::new();
     if let Some(p) = looped {
@@ -199,6 +236,7 @@ pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
             FNode::Const(_) => Shape { kind: 2, args: vec![] },
             FNode::Add(a, b) => Shape { kind: 3, args: vec![a, b] },
             FNode::Mul(a, b) => Shape { kind: 4, args: vec![a, b] },
+            FNode::Ite(c, x, y) => Shape { kind: 5, args: vec![c, x, y] },
         })
         .collect()
 }
@@ -220,6 +258,7 @@ impl Lowered {
                 LOp::MulMod(a, b) => Shape { kind: 5, args: vec![a, b] },
                 LOp::Shl(k, a) => Shape { kind: 6 << 32 | k as u64, args: vec![a] },
                 LOp::Mod(a) => Shape { kind: 7, args: vec![a] },
+                LOp::Ite(c, x, y) => Shape { kind: 8, args: vec![c, x, y] },
             })
             .collect();
         let carried = period::check(&shapes, start, len, p.reps)?;

@@ -1,0 +1,7 @@
+FORK 3 10 : 3
+ELSE
+SEG 6 : 5
+THEN
+SEG 5 : 4
+JOIN 6
+END 6 : 

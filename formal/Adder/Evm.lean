@@ -97,7 +97,7 @@ def bytesRev : Nat → Nat → List Nat
 def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 
 inductive Instr where
-  | add | addmod | mulmod | lt | cdload | pop | mload | mstore | codecopy
+  | add | mod | addmod | mulmod | lt | cdload | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret
   | push (v : Nat)
   | dup (j : Nat)
@@ -107,6 +107,7 @@ inductive Instr where
 /-- The instruction a one-byte opcode stands for. -/
 def opInstr (op : Nat) : Option Instr :=
   if op = 0x01 then some .add
+  else if op = 0x06 then some .mod
   else if op = 0x08 then some .addmod
   else if op = 0x09 then some .mulmod
   else if op = 0x10 then some .lt
@@ -186,6 +187,10 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
   | .add =>
     match m.stack with
     | a :: b :: s => .next ⟨next, (a + b) % W :: s, m.mem⟩
+    | _ => .fail
+  | .mod =>
+    match m.stack with
+    | a :: n :: s => .next ⟨next, (if n = 0 then 0 else a % n) :: s, m.mem⟩
     | _ => .fail
   | .addmod =>
     match m.stack with

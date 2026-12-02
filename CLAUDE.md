@@ -35,9 +35,13 @@ Decisions already made; do not reopen them without being asked:
   body is checked once and the rule holds for every count by induction;
   `entry_transfer` and `exit_transfer` change between the kernel's nodes and
   the body's.
-- These rules are proved and the language can say `ite` and `loop`, but only
-  the hand-assembled examples (`IteToy.lean`, `LoopToy.lean`) use them. The
-  optimizer and `Gen` handle neither yet.
+- `ite` is compiled and proved automatically: the optimizer lays out a
+  branch and writes a plan of its pieces, and `Gen` follows the plan to write
+  the checker states (`examples/control`). `loop` is not: only the
+  hand-assembled `LoopToy.lean` uses the loop rules.
+- A graph read from Lean is kept node for node, unfolded and unshared, because
+  the checker tags a word with the source node it is. Folding and sharing are
+  the source's job until there is a certificate for rewriting the graph.
 
 The language today is one case of the target: `input`, `const`, `add`, `mul`,
 `ite` and `loop` over the BN254 scalar field. A loop's count is a calldata
@@ -85,12 +89,15 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`
-  (stack scheduling by beam search; standalone and fragment forms), `lift.rs`
+  (stack scheduling by beam search; standalone and fragment forms; its
+  `structured` child lays out branches and writes the plan), `lift.rs`
   (bytecode back to a graph, the Rust check, the witness for Lean), `yul.rs`
   (wrapper object, IR function replacement, driving solc on Yul).
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs and calls across several contracts. Library and binary.
-- `examples/<name>/`: one worked example each, with its own Makefile.
+- `examples/<name>/`: one worked example each, with its own Makefile:
+  `poseidon2` (arithmetic, straight-line and a fixed loop) and `control`
+  (kernels that branch).
 
 ### Compiler and Examples
 
