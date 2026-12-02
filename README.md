@@ -4,8 +4,9 @@ Write a pure function in Lean, get optimized EVM bytecode, and a Lean theorem
 that the bytecode computes the Lean source.
 
 The target is whatever a Solidity `pure` function may do, plus precompile
-calls. Today the language covers one case of that: arithmetic over the BN254
-scalar field (`input`, `const`, `add`, `mul`), a conditional (`ite`) and a
+calls. Today the language covers part of that: arithmetic over the BN254
+scalar field (`add`, `mul`, `neg`), 256-bit words with comparison, shift and
+bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`) and a
 loop whose number of turns is an input (`loop`), all compiled by the
 optimizer and proved.
 
@@ -41,12 +42,28 @@ version on 5,000 inputs:
 | `pick(c, x)`: `x * x` or `x + x`, by `c` | 67 B, 75 gas | 118 B, 197 gas | `pick_bytecode` |
 | `pow(x, n)`: a loop of `n` turns | 108 B, 69 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
 
+`examples/babyjubjub` is a function taken from a contract as it is:
+`LibBabyJubJub.isValidPublicKey(x, y)`, which tests that both coordinates are
+below p, that the point is on the curve, and that 8 times the point is not
+the identity. Both builds agree with the Solidity on 6,000 inputs, 1,000 of
+them points made for the test (usable keys, low-order points, points just off
+the curve, coordinates raised by p):
+
+| `isValidPublicKey(x, y)` | size | gas, usable key | gas, random words | proof |
+|---|---:|---:|---:|---|
+| `LibBabyJubJub.sol` behind an external function (solc 0.8.34) | 845 B | 2,549 | 471 | none |
+| Adder, no branch | 318 B | 769 | 769 | `key_bytecode` |
+| Adder, stops when the point is off the curve | 332 B | 771 | 216 | `key_early_bytecode` |
+
+Neither build examines the selector or the calldata length, which the
+Solidity does.
+
 ## Layout
 
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: seventeen instruction kinds, a program counter
+      Evm.lean         EVM semantics: twenty-two instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
@@ -69,6 +86,9 @@ version on 5,000 inputs:
                        and the generator for the constants
     examples/control/  a kernel that branches and one that loops on an input,
                        each against a Solidity version
+    examples/babyjubjub/
+                       a public-key check with comparisons and subtraction,
+                       against the Solidity library it follows
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
 
@@ -92,7 +112,7 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
     adder yul <in.yul> <out.hex>
 
     evmrun prof <code> <nwords>
-    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...]
+    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
 
 ## Output forms
@@ -117,13 +137,20 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - A loop tests its counter at the head, two jumps a turn, and a branch always
   becomes a jump, never a branch-free select. Every input is loaded before
   the first branch whether or not the path taken reads it.
-- Kernels that branch or loop on an input are checked by Lean only: the Rust
-  check follows neither, and there are no tamper cases for them yet.
+- Kernels that branch or loop on an input, and kernels that use words, are
+  checked by Lean only: the Rust check (`lift.rs`, `adder mutants`, `adder
+  inject`) knows field arithmetic alone. Tamper cases exist for kernels that
+  neither branch nor loop on an input.
+- The checker keeps no bound for a computed word. A shifted word read as a
+  field element is reduced again even where it cannot reach p.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
-- The language has no subtraction, comparison, memory, hashing or
-  precompiles yet, and so no way to reject an input or to hold several
-  functions behind a dispatcher.
+- The language has no memory, hashing or precompiles yet, no way to reject
+  an input (revert), and no dispatcher to hold several functions in one
+  contract. Words have no addition, multiplication or left shift.
+- A theorem says the bytes compute the Lean kernel. Whether the kernel is
+  what was meant (the curve's group law, the Solidity it follows) is checked
+  only by running both.
 - No SHL in the Lean semantics, so proved builds double with ADD.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. Its agreement with a real EVM rests on the revm
@@ -133,5 +160,6 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - Checking the instruction table is one evaluation over the whole code, and
   takes about 2.4 GB for 6 KB of bytecode.
 
-`examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` is a copy from
+`examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
+`examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from
 privacy-boost-backend (Apache-2.0, Sunnyside Labs).

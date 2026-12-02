@@ -62,8 +62,6 @@ struct Emitter<'a> {
     region: Vec<usize>,
     /// Regions of the two arms of each `Ite`: (taken where nonzero, the other).
     arms: HashMap<usize, (usize, usize)>,
-    /// The value an `Ite` branches on, if its condition must be reduced first.
-    reduced: HashMap<usize, u32>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
     loops: Vec<LoopIds>,
@@ -100,11 +98,6 @@ fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
             continue;
         }
         match low.ops[id] {
-            LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => {
-                live[a as usize] = true;
-                live[b as usize] = true;
-            }
-            LOp::Shl(_, a) | LOp::Mod(a) => live[a as usize] = true,
             LOp::Ite(c, x, y) => {
                 live[c as usize] = true;
                 if skip != Some((id, true)) {
@@ -119,7 +112,11 @@ fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
                     live[i as usize] = true;
                 }
             }
-            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) => {}
+            op => {
+                for (x, _) in op.reads(false) {
+                    live[x as usize] = true;
+                }
+            }
         }
     }
     live
@@ -191,7 +188,7 @@ impl<'a> Emitter<'a> {
                 let (taken, other) = self.arms[&id];
                 self.reads(taken, into);
                 self.reads(other, into);
-                for op in self.branch_ops(id, c).iter().chain(&self.arm_end(id, x)).chain(&self.arm_end(id, y)) {
+                for op in self.branch_ops(c).iter().chain(&self.arm_end(id, x)).chain(&self.arm_end(id, y)) {
                     for v in op.values() {
                         into[v as usize] += 1;
                     }
@@ -200,23 +197,15 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Bring the condition of `ite` to the top, reduced if it has to be, and take it off.
-    fn branch_ops(&self, ite: usize, c: u32) -> Vec<Op> {
-        let mut ops = Vec::new();
-        let mut on = c;
-        if let Some(&reduced) = self.reduced.get(&ite) {
-            let wit = matches!(self.low.ops[c as usize], LOp::Input(_)).then_some(c);
-            ops.push(Op { req: vec![self.p, c], imms: vec![], commutes: false, result: Some(reduced), tail: vec![0x06], gas: 5, wit });
-            on = reduced;
-        }
-        ops.push(Op { req: vec![on], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None });
-        ops
+    /// Bring the condition of a branch to the top and take it off.
+    fn branch_ops(&self, c: u32) -> Vec<Op> {
+        vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None }]
     }
 
     /// The arm's value becomes the value of `ite`: no instruction, a new name.
     fn arm_end(&self, ite: usize, value: u32) -> Vec<Op> {
         let (req, imms) = match self.low.ops[value as usize] {
-            LOp::Const(c) if !self.pinned(value) => (vec![IMM], vec![c]),
+            LOp::Const(c) | LOp::Num(c) if !self.pinned(value) => (vec![IMM], vec![c]),
             _ => (vec![value], vec![]),
         };
         vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None }]
@@ -231,7 +220,7 @@ impl<'a> Emitter<'a> {
         let (mut req, mut imms) = (Vec::new(), Vec::new());
         for &v in self.low.loops[l].init.iter().rev() {
             match self.low.ops[v as usize] {
-                LOp::Const(c) if !self.pinned(v) => {
+                LOp::Const(c) | LOp::Num(c) if !self.pinned(v) => {
                     req.push(IMM | imms.len() as u32);
                     imms.push(c);
                 }
@@ -252,7 +241,7 @@ impl<'a> Emitter<'a> {
         let clean = |stack: &[u32]| stack.iter().all(|&v| alive[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
         let at = self.settle(at, &alive, clean)?;
         let at = self.run(&[self.enter(l)], at, need)?;
-        let kept = |v: u32| v == self.p || matches!(self.low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Input(_)));
+        let kept = |v: u32| v == self.p || matches!(self.low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_)));
         if !at.stack.iter().all(|&v| kept(v)) {
             return Err("a value computed before a loop is read after it: carry it in the loop's state".into());
         }
@@ -320,7 +309,7 @@ impl<'a> Emitter<'a> {
                 pending.extend(self.ops[id].iter().cloned());
                 continue;
             };
-            pending.extend(self.branch_ops(id, c));
+            pending.extend(self.branch_ops(c));
             at = self.run(&std::mem::take(&mut pending), at, need)?;
 
             let (taken, other) = self.arms[&id];
@@ -364,7 +353,8 @@ impl<'a> Emitter<'a> {
             let took = self.settle(took, &after, |stack| stack == &meet[..])?;
             self.cut("SEG");
 
-            self.plan.push(format!("JOIN {}", self.position[id]));
+            // Whether both sides hold a word as it is, or a field element.
+            self.plan.push(format!("JOIN {} {}", self.position[id], self.low.word[id] as u8));
             self.place(join);
             // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
             at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
@@ -382,7 +372,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
 
     // Everything every path needs first: p, the wide constants, the inputs.
     let mut prologue = b.pins(0..0);
-    let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_)));
+    let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
     if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
         // Only a loop body reduces: it still finds p where the kernel keeps it.
         prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None });
@@ -390,7 +380,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
     for id in 0..n as u32 {
         b.load(id, &mut prologue);
     }
-    let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_)) && b.pinned(id)).collect();
+    let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     let ops: Vec<Vec<Op>> = (0..n).map(|id| {
         let mut ops = Vec::new();
         b.node(id, &mut ops);
@@ -405,7 +395,6 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
     let mut region = vec![0usize; n];
     let mut size = vec![usize::MAX; n];
     let mut arms = HashMap::new();
-    let mut reduced = HashMap::new();
     let mut regions = 1;
     let mut values = b.values() as u32;
     for id in 0..n {
@@ -428,10 +417,6 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
             return Err("a branch on a constant".into());
         }
         arms.insert(id, (regions - 2, regions - 1));
-        if low.bound[c as usize] >= P {
-            reduced.insert(id, values);
-            values += 1;
-        }
     }
 
     // Each loop body gets its own stretch of value numbers, and so do the
@@ -479,7 +464,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None });
         for (j, &next) in lp.body.outputs.iter().enumerate() {
             let (req, imms) = match lp.body.ops[next as usize] {
-                LOp::Const(c) => (vec![IMM], vec![c]),
+                LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
                 _ => (vec![base + next], vec![]),
             };
             ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None });
@@ -500,7 +485,6 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         ops,
         region,
         arms,
-        reduced,
         pins,
         loops,
         first,

@@ -1,9 +1,12 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
-//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...]
+//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>]
 //!                                                             same output on <count> inputs, and mean gas;
-//!                                                             cap:<word>:<n> keeps input <word> below <n>
+//!                                                             cap:<word>:<n> keeps input <word> below <n>;
+//!                                                             in:<file> runs its inputs first, one a line
+//!                                                             as hex, each with the output both must give
+//!                                                             if a second hex word follows
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!
@@ -109,12 +112,21 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
             (parts[1].parse().expect("word"), U256::from(parts[2].parse::<u64>().expect("cap")))
         })
         .collect();
+    let (given, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("in:"));
     let (others, selector): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.contains('='));
     let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
     let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
     let (a, b) = (world(code_a, &others), world(code_b, &others));
+    // Each input's body, and the output both sides must give when one is stated.
+    let mut cases: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    for file in &given {
+        let text = std::fs::read_to_string(&file[3..]).expect("input file");
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let mut parts = line.split_whitespace();
+            cases.push((from_hex(parts.next().expect("input")), parts.next().map(from_hex)));
+        }
+    }
     let mut rng = Rng(0x9e3779b97f4a7c15);
-    let (mut gas_a, mut gas_b) = (0u64, 0u64);
     for round in 0..count {
         let mut body = inputs(&mut rng, words, round);
         for &(word, cap) in &caps {
@@ -122,18 +134,28 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
             let value = U256::from_be_slice(&body[at.clone()]) % cap;
             body[at].copy_from_slice(&value.to_be_bytes::<32>());
         }
+        cases.push((body, None));
+    }
+    let (mut gas_a, mut gas_b) = (0u64, 0u64);
+    for (round, (body, expected)) in cases.iter().enumerate() {
         let mut input = selector.clone();
         input.extend(body);
         let (out_a, out_b) = (a.call(&input), b.call(&input));
-        if out_a.error.is_some() || out_b.error.is_some() || out_a.output != out_b.output {
+        let unexpected = expected.as_ref().is_some_and(|want| *want != out_a.output);
+        if out_a.error.is_some() || out_b.error.is_some() || out_a.output != out_b.output || unexpected {
             println!("MISMATCH at {round}\n in={}\n A: {}\n B: {}", to_hex(&input), describe(&out_a), describe(&out_b));
+            if let Some(want) = expected {
+                println!(" expected: {}", to_hex(want));
+            }
             std::process::exit(1);
         }
         gas_a += out_a.gas;
         gas_b += out_b.gas;
     }
+    let count = cases.len().max(1);
     println!(
-        "{count} inputs agree. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3})",
+        "{} inputs agree. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3})",
+        cases.len(),
         bytes_a.len(),
         bytes_b.len(),
         gas_a / count as u64,
@@ -156,6 +178,6 @@ fn main() {
             println!("{}", outcome.gas);
         }
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
+        _ => eprintln!("usage: evmrun prof <code> <nwords> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
     }
 }

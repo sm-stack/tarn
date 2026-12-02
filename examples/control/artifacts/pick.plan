@@ -3,5 +3,5 @@ ELSE
 SEG 6 : 5
 THEN
 SEG 5 : 4
-JOIN 6
+JOIN 6 0
 END 6 : 

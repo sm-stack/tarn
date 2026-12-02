@@ -55,6 +55,9 @@ def Word.toField (x : Word) : K V := emit (.ofWord x.id)
 /-- A field element is a word below p. -/
 def V.asWord (x : V) : Word := ⟨x.id⟩
 
+/-- A word among a kernel's outputs, which are listed as `V`. -/
+def Word.asOutput (x : Word) : V := ⟨x.id⟩
+
 /-- The field element `-x`. -/
 def neg (x : V) : K V := emit (.neg x.id)
 

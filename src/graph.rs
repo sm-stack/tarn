@@ -20,6 +20,24 @@ pub enum FNode {
     Var(u32),
     /// Component (second) of the state the graph's loop (first) ends in.
     Loop(u32, u32),
+    /// The field element `-x`.
+    Neg(u32),
+    /// The calldata word at this byte offset, as it is.
+    Word(u32),
+    /// This number, as it is.
+    Num(U256),
+    /// A word read as a field element.
+    OfWord(u32),
+    /// The second, shifted right by as many bits as the first says.
+    Shr(u32, u32),
+    /// 1 where the two are equal, else 0.
+    Eq(u32, u32),
+    /// 1 where the first is below the second, else 0.
+    Lt(u32, u32),
+    /// 1 where it is zero, else 0.
+    IsZero(u32),
+    /// Bitwise and.
+    And(u32, u32),
 }
 
 /// A loop of a graph: start from the nodes `init` and run body number `body`
@@ -122,6 +140,16 @@ impl FGraph {
         self.intern(FNode::Var(j))
     }
 
+    /// A node as it is given: for the kinds that are never folded.
+    pub fn node(&mut self, node: FNode) -> u32 {
+        self.intern(node)
+    }
+
+    /// Only field arithmetic on inputs and constants: what `lift` can check.
+    pub fn plain(&self) -> bool {
+        self.nodes.iter().all(|node| matches!(node, FNode::Input(_) | FNode::Const(_) | FNode::Add(..) | FNode::Mul(..)))
+    }
+
     pub fn loop_out(&mut self, spec: LoopSpec, j: u32) -> u32 {
         let at = self.loops.iter().position(|known| *known == spec).unwrap_or_else(|| {
             self.loops.push(spec);
@@ -159,6 +187,15 @@ impl FGraph {
                     }
                 }
                 FNode::Var(_) | FNode::Loop(..) => panic!("loops are not evaluated here"),
+                FNode::Neg(a) => (P - v[a as usize] % P) % P,
+                FNode::Word(offset) => word(offset),
+                FNode::Num(c) => c,
+                FNode::OfWord(a) => v[a as usize] % P,
+                FNode::Shr(k, a) => v[a as usize] >> k as usize,
+                FNode::Eq(a, b) => U256::from(v[a as usize] == v[b as usize]),
+                FNode::Lt(a, b) => U256::from(v[a as usize] < v[b as usize]),
+                FNode::IsZero(a) => U256::from(v[a as usize].is_zero()),
+                FNode::And(a, b) => v[a as usize] & v[b as usize],
             });
         }
         v
@@ -166,8 +203,9 @@ impl FGraph {
 }
 
 /// A kernel read from its text form: one node per line (`I offset`, `C hex`,
-/// `A x y`, `M x y`, `T c x y`, `L body count j init...`, naming earlier lines by
-/// position), then `O` and the outputs. Loop bodies come first, each from a
+/// `A x y`, `M x y`, `T c x y`, `L body count j init...`, `G x` for a negation,
+/// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
+/// for the words, naming earlier lines by position), then `O` and the outputs. Loop bodies come first, each from a
 /// `B` line to an `N next...` line, with `V j` for its parameters.
 pub struct Parsed {
     pub graph: FGraph,
@@ -219,6 +257,15 @@ pub fn parse(text: &str) -> Parsed {
             "M" => graph.mul(at(0), at(1)),
             "T" => graph.ite(at(0), at(1), at(2)),
             "V" => graph.var(number(0)),
+            "G" => graph.node(FNode::Neg(at(0))),
+            "W" => graph.node(FNode::Word(number(0))),
+            "U" => graph.node(FNode::Num(crate::field::hex(args[0]))),
+            "F" => graph.node(FNode::OfWord(at(0))),
+            "R" => graph.node(FNode::Shr(number(0), at(1))),
+            "E" => graph.node(FNode::Eq(at(0), at(1))),
+            "S" => graph.node(FNode::Lt(at(0), at(1))),
+            "Z" => graph.node(FNode::IsZero(at(0))),
+            "D" => graph.node(FNode::And(at(0), at(1))),
             "L" => {
                 let init = (3..args.len()).map(at).collect();
                 graph.loop_out(LoopSpec { body: number(0), count: number(1), init }, number(2))
@@ -250,6 +297,15 @@ impl FGraph {
                 FNode::Mul(a, b) => format!("M {a} {b}\n"),
                 FNode::Ite(c, x, y) => format!("T {c} {x} {y}\n"),
                 FNode::Var(j) => format!("V {j}\n"),
+                FNode::Neg(a) => format!("G {a}\n"),
+                FNode::Word(offset) => format!("W {offset}\n"),
+                FNode::Num(c) => format!("U {c:x}\n"),
+                FNode::OfWord(a) => format!("F {a}\n"),
+                FNode::Shr(k, a) => format!("R {k} {a}\n"),
+                FNode::Eq(a, b) => format!("E {a} {b}\n"),
+                FNode::Lt(a, b) => format!("S {a} {b}\n"),
+                FNode::IsZero(a) => format!("Z {a}\n"),
+                FNode::And(a, b) => format!("D {a} {b}\n"),
                 FNode::Loop(l, j) => {
                     let spec = &self.loops[l as usize];
                     let init: Vec<String> = spec.init.iter().map(|i| i.to_string()).collect();

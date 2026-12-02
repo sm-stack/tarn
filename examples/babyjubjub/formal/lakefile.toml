@@ -1,0 +1,9 @@
+name = "babyjubjub"
+defaultTargets = ["BabyJubJub"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "BabyJubJub"

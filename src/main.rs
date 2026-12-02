@@ -109,9 +109,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     println!("{name}: {} distinct nodes", g.nodes.len());
     std::fs::create_dir_all(outdir).expect("create outdir");
 
-    // A kernel that branches or loops on an input: the code comes with a plan
-    // of its pieces, which carries the witness. The Rust check follows neither.
-    if g.structured() {
+    // A kernel with more than field arithmetic in a straight line: the code
+    // comes with a plan of its pieces, which carries the witness. The Rust
+    // check knows field arithmetic only and follows no branch on an input.
+    if !g.plain() {
         let low = lower::lower_structured(&g, &outputs, &bodies);
         let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
         let built = codegen::emit_structured(&low, &at, opt).expect("codegen");

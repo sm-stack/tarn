@@ -43,10 +43,18 @@ Decisions already made; do not reopen them without being asked:
   the checker tags a word with the source node it is. Folding and sharing are
   the source's job until there is a certificate for rewriting the graph.
 
-The language today is one case of the target: `input`, `const`, `add`, `mul`,
-`ite` and `loop` over the BN254 scalar field. A loop's count is a calldata
-word, its body sees only its state, and loops do not nest. Subtraction,
-comparison, memory, hashing and precompiles are goals, not features.
+- A value is a field element or a word. A field element is a residue: the
+  bytecode may hold any word congruent to it, and reduces only where the
+  exact word is read (a comparison, an output, a negation). A word is exact
+  (`word`, `num`, `shr`, `eq`, `lt`, `isZero`, `and`), and `ofWord` reads one
+  as a field element. The checker keeps a bound for a residue and none for a
+  computed word, so the optimizer must not assume one either.
+
+The language today is part of the target: `input`, `const`, `add`, `mul` and
+`neg` over the BN254 scalar field, the word operations above, `ite` and
+`loop`. A loop's count is a calldata word, its body sees only its state, and
+loops do not nest. Memory, hashing, revert, a dispatcher and precompiles are
+goals, not features.
 
 ## Commands
 
@@ -97,8 +105,9 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs and calls across several contracts. Library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
-  `poseidon2` (arithmetic, straight-line and a fixed loop) and `control`
-  (a kernel that branches and one that loops on an input).
+  `poseidon2` (arithmetic, straight-line and a fixed loop), `control`
+  (a kernel that branches and one that loops on an input) and `babyjubjub`
+  (a public-key check with comparisons, taken from a Solidity library).
 
 ### Compiler and Examples
 
@@ -194,6 +203,9 @@ copy count and the contract size whenever a fragment has more than one caller.
 - After a change to `src/`, rerun `regen` and compare gas and size with the
   previous artifact. An optimizer change that is not meant to change the
   output must reproduce it byte for byte.
+- Where random words cannot reach a path (a point on a curve, say), the
+  example's crate writes inputs of each kind with the answer expected, and
+  `evmrun diff` runs them first (`in:<file>`).
 - Test the checkers by attack: `adder mutants` and `adder inject` for the
   Rust check, `Gen.mutants` for the Lean one. A new checker rule needs a
   mutant that it refuses. A tamper case proves two things: the mutant's
@@ -223,7 +235,8 @@ copy count and the contract size whenever a fragment has more than one caller.
   passes. Push, and open or edit a PR, only when asked.
 - The repository is private, and `examples/poseidon2/baseline/` holds a copy
   of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
-  Labs). Ask before anything that would make it public.
+  Labs), as `examples/babyjubjub/baseline/` does of `LibBabyJubJub.sol`. Ask
+  before anything that would make them public.
 
 ## Code Style
 

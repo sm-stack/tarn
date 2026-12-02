@@ -95,19 +95,9 @@ impl<'a> Builder<'a> {
     fn new(low: &'a Lowered) -> Self {
         let n = low.ops.len();
         let mut uses = vec![0u32; n];
-        for op in &low.ops {
-            match *op {
-                LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => {
-                    uses[a as usize] += 1;
-                    uses[b as usize] += 1;
-                }
-                LOp::Shl(_, a) | LOp::Mod(a) => uses[a as usize] += 1,
-                LOp::Ite(c, x, y) => {
-                    uses[c as usize] += 1;
-                    uses[x as usize] += 1;
-                    uses[y as usize] += 1;
-                }
-                LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) => {}
+        for (id, op) in low.ops.iter().enumerate() {
+            for (a, _) in op.reads(low.word[id]) {
+                uses[a as usize] += 1;
             }
         }
         for &o in &low.outputs {
@@ -133,7 +123,7 @@ impl<'a> Builder<'a> {
     /// A wide constant read more than once lives on the stack; others are pushed where used.
     fn pinned(&self, id: u32) -> bool {
         match self.low.ops[id as usize] {
-            LOp::Const(c) => self.pin && self.uses[id as usize] >= 2 && c.byte_len() >= 8,
+            LOp::Const(c) | LOp::Num(c) => self.pin && self.uses[id as usize] >= 2 && c.byte_len() >= 8,
             _ => true,
         }
     }
@@ -141,22 +131,22 @@ impl<'a> Builder<'a> {
     fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
         let op = |result: u32, value: U256| Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail: push_bytes(value), gas: 3, wit: None };
         let mut ops = Vec::new();
-        if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_))) {
+        if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_))) {
             ops.push(op(self.p, P));
         }
         let mut ids: Vec<u32> = (0..self.low.ops.len() as u32)
-            .filter(|&id| matches!(self.low.ops[id as usize], LOp::Const(_)) && self.pinned(id) && !skip.contains(&(id as usize)))
+            .filter(|&id| matches!(self.low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && self.pinned(id) && !skip.contains(&(id as usize)))
             .collect();
         ids.sort_by_key(|&id| std::cmp::Reverse(self.uses[id as usize]));
         for id in ids {
-            let LOp::Const(c) = self.low.ops[id as usize] else { unreachable!() };
+            let (LOp::Const(c) | LOp::Num(c)) = self.low.ops[id as usize] else { unreachable!() };
             ops.push(op(id, c));
         }
         ops
     }
 
     fn load(&mut self, id: u32, ops: &mut Vec<Op>) {
-        let LOp::Input(offset) = self.low.ops[id as usize] else { return };
+        let (LOp::Input(offset) | LOp::Word(offset)) = self.low.ops[id as usize] else { return };
         if !self.loaded[id as usize] {
             self.loaded[id as usize] = true;
             ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3, wit: None });
@@ -184,7 +174,7 @@ impl<'a> Builder<'a> {
                     }
                     req.push(a);
                 }
-                LOp::Const(c) if !self.pinned(a) => {
+                LOp::Const(c) | LOp::Num(c) if !self.pinned(a) => {
                     req.push(IMM | imms.len() as u32);
                     imms.push(c);
                 }
@@ -203,7 +193,23 @@ impl<'a> Builder<'a> {
         let before = ops.len();
         match self.low.ops[id] {
             // A branch or a loop is not one instruction: `structured` lays it out.
-            LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) => {}
+            LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
+            // p on top of the word: SUB leaves p minus it.
+            LOp::Neg(a) => {
+                self.emit(ops, &[a], false, false, r, 0x03, 3, None);
+                ops.last_mut().expect("just pushed").req.push(self.p);
+            }
+            // The same word under another name: no instruction.
+            LOp::OfWord(a) => {
+                self.emit(ops, &[a], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+            LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
+            LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
+            // LT asks whether the top is below the one under it.
+            LOp::Lt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x10, 3, None),
+            LOp::IsZero(a) => self.emit(ops, &[a], false, false, r, 0x15, 3, None),
+            LOp::And(a, b) => self.emit(ops, &[a, b], false, true, r, 0x16, 3, None),
             LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
             LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
             LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),
@@ -215,7 +221,9 @@ impl<'a> Builder<'a> {
         // and the reduction of a raw calldata word.
         let asks = match self.low.ops[id] {
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Shl(1, _) => true,
-            LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_)),
+            LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) => true,
+            // Reducing a word the checker knows only as a word, not yet as a field element.
+            LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_) | LOp::OfWord(_)),
             _ => false,
         };
         if asks && ops.len() > before {

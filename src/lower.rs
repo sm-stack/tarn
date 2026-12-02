@@ -25,6 +25,58 @@ pub enum LOp {
     Var(u32),
     /// Component (second) of the state loop (first) of `Lowered::loops` ends in.
     LoopOut(u32, u32),
+    /// p minus a word that is at most p: the field element `-x`.
+    Neg(u32),
+    /// The calldata word at this byte offset, as it is.
+    Word(u32),
+    /// This number, as it is.
+    Num(U256),
+    /// A word read as a field element: no instruction, another name.
+    OfWord(u32),
+    /// The second, shifted right by as many bits as the first says.
+    Shr(u32, u32),
+    Eq(u32, u32),
+    /// 1 where the first is below the second.
+    Lt(u32, u32),
+    IsZero(u32),
+    And(u32, u32),
+}
+
+impl LOp {
+    /// The operations this one reads, each with whether it must be read as
+    /// the exact word it is (a comparison, a shift, a branch condition) and
+    /// not merely as a field element.
+    pub fn reads(&self, word: bool) -> Vec<(u32, bool)> {
+        match *self {
+            LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => vec![(a, false), (b, false)],
+            LOp::Shl(_, a) | LOp::Mod(a) | LOp::Neg(a) | LOp::OfWord(a) => vec![(a, false)],
+            // The arms of an `Ite` that is a word are words too.
+            LOp::Ite(c, x, y) => vec![(c, true), (x, word), (y, word)],
+            LOp::Shr(_, a) | LOp::IsZero(a) => vec![(a, true)],
+            LOp::Eq(a, b) | LOp::Lt(a, b) | LOp::And(a, b) => vec![(a, true), (b, true)],
+            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => vec![],
+        }
+    }
+
+    /// The same operation reading other values, in the order `reads` gives.
+    pub fn reading(&self, to: &[u32]) -> LOp {
+        match *self {
+            LOp::Add(..) => LOp::Add(to[0], to[1]),
+            LOp::AddMod(..) => LOp::AddMod(to[0], to[1]),
+            LOp::MulMod(..) => LOp::MulMod(to[0], to[1]),
+            LOp::Shl(k, _) => LOp::Shl(k, to[0]),
+            LOp::Mod(_) => LOp::Mod(to[0]),
+            LOp::Neg(_) => LOp::Neg(to[0]),
+            LOp::OfWord(_) => LOp::OfWord(to[0]),
+            LOp::Ite(..) => LOp::Ite(to[0], to[1], to[2]),
+            LOp::Shr(k, _) => LOp::Shr(k, to[0]),
+            LOp::IsZero(_) => LOp::IsZero(to[0]),
+            LOp::Eq(..) => LOp::Eq(to[0], to[1]),
+            LOp::Lt(..) => LOp::Lt(to[0], to[1]),
+            LOp::And(..) => LOp::And(to[0], to[1]),
+            leaf => leaf,
+        }
+    }
 }
 
 /// A loop whose number of turns is an input, lowered.
@@ -53,6 +105,8 @@ pub struct Lowered {
     pub bound: Vec<U256>,
     /// The recorded node each operation computes; for a MOD, the node it reduces.
     pub origin: Vec<u32>,
+    /// Whether each operation's value is a word kept as it is, not a field element.
+    pub word: Vec<bool>,
     pub loops: Vec<LoopLow>,
 }
 
@@ -67,7 +121,10 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Mod(_) => 8,
         // PUSH2 and JUMPI, and on one side the jump to the join.
         LOp::Ite(..) => 25,
-        LOp::Var(_) | LOp::LoopOut(..) => 0,
+        LOp::Var(_) | LOp::LoopOut(..) | LOp::OfWord(_) | LOp::Num(_) => 0,
+        LOp::Word(_) => 6,
+        LOp::Neg(_) => 6,
+        LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) => 3,
     }
 }
 
@@ -94,15 +151,23 @@ fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
 
 /// `vars` bounds the graph's parameters, if it is a loop body. Outputs are made
 /// canonical only where `canonical`: a body's are not, they are the next state.
+///
+/// Where an operation must read a field element as the exact word it is, and
+/// the element is not known to be below p, a MOD right after the element's own
+/// operation gives the copy that is read.
 fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool, vars: &[U256], canonical: bool, bodies: &[Body]) -> Lowered {
     let n = g.nodes.len();
-    let mut ops: Vec<LOp> = Vec::with_capacity(n + outputs.len());
-    let mut bound: Vec<U256> = Vec::with_capacity(n + outputs.len());
+    let mut ops: Vec<LOp> = Vec::with_capacity(n);
+    let mut bound: Vec<U256> = Vec::with_capacity(n);
+    let mut word: Vec<bool> = Vec::with_capacity(n);
+    // The nodes some reader needs reduced.
+    let mut reduce = vec![false; n];
     let reduced = P - U256::from(1);
     let mut loops: Vec<Option<LoopLow>> = g.loops.iter().map(|_| None).collect();
     for (id, node) in g.nodes.iter().enumerate() {
-        let (op, b) = match *node {
-            FNode::Var(j) => (LOp::Var(j), vars[j as usize]),
+        let exact = |x: u32, ops: &[LOp], bound: &[U256], word: &[bool]| word[x as usize] || matches!(ops[x as usize], LOp::Const(_)) || bound[x as usize] < P;
+        let (op, b, w) = match *node {
+            FNode::Var(j) => (LOp::Var(j), vars[j as usize], false),
             FNode::Loop(l, j) => {
                 let spec = &g.loops[l as usize];
                 let lowered = loops[l as usize].get_or_insert_with(|| {
@@ -110,12 +175,27 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
                     let (body, head) = lower_body(&bodies[spec.body as usize], &init);
                     LoopLow { body, head, init: spec.init.clone(), count: spec.count, number: spec.body }
                 });
-                (LOp::LoopOut(l, j), lowered.head[j as usize])
+                (LOp::LoopOut(l, j), lowered.head[j as usize], false)
             }
-            FNode::Input(i) => (LOp::Input(i), U256::MAX),
-            FNode::Const(c) => (LOp::Const(c), c),
-            FNode::Mul(a, b) => (LOp::MulMod(a, b), reduced),
-            FNode::Ite(c, x, y) => (LOp::Ite(c, x, y), bound[x as usize].max(bound[y as usize])),
+            FNode::Input(i) => (LOp::Input(i), U256::MAX, false),
+            FNode::Const(c) => (LOp::Const(c), c, false),
+            FNode::Mul(a, b) => (LOp::MulMod(a, b), reduced, false),
+            FNode::Ite(c, x, y) => {
+                let is_word = word[x as usize] || word[y as usize];
+                let b = if is_word { U256::MAX } else { bound[x as usize].max(bound[y as usize]) };
+                (LOp::Ite(c, x, y), b, is_word)
+            }
+            FNode::Neg(a) => (LOp::Neg(a), P, false),
+            FNode::Word(offset) => (LOp::Word(offset), U256::MAX, true),
+            FNode::Num(c) => (LOp::Num(c), c, true),
+            FNode::OfWord(a) => (LOp::OfWord(a), bound[a as usize], false),
+            // The checker keeps no bound for a computed word, so neither may
+            // this: a shifted word read as a field element is reduced again.
+            FNode::Shr(k, a) => (LOp::Shr(k, a), U256::MAX, true),
+            FNode::Eq(a, b) => (LOp::Eq(a, b), U256::MAX, true),
+            FNode::Lt(a, b) => (LOp::Lt(a, b), U256::MAX, true),
+            FNode::IsZero(a) => (LOp::IsZero(a), U256::MAX, true),
+            FNode::And(a, b) => (LOp::And(a, b), U256::MAX, true),
             FNode::Add(a, b) => {
                 let lazy = !forced.contains(&(id as u32));
                 if a == b {
@@ -125,90 +205,98 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
                         _ => (a, 1),
                     };
                     match bound[base as usize].checked_shl(k as usize) {
-                        Some(shifted) if lazy => (LOp::Shl(k, base), shifted),
-                        _ => (LOp::AddMod(a, a), reduced),
+                        Some(shifted) if lazy => (LOp::Shl(k, base), shifted, false),
+                        _ => (LOp::AddMod(a, a), reduced, false),
                     }
                 } else {
                     match bound[a as usize].checked_add(bound[b as usize]) {
-                        Some(sum) if lazy => (LOp::Add(a, b), sum),
-                        _ => (LOp::AddMod(a, b), reduced),
+                        Some(sum) if lazy => (LOp::Add(a, b), sum, false),
+                        _ => (LOp::AddMod(a, b), reduced, false),
                     }
                 }
             }
         };
+        for (x, as_word) in op.reads(w) {
+            if as_word && !exact(x, &ops, &bound, &word) {
+                reduce[x as usize] = true;
+            }
+        }
+        // p - x must not wrap: x at most p.
+        if let LOp::Neg(a) = op {
+            if bound[a as usize] > P {
+                reduce[a as usize] = true;
+            }
+        }
         ops.push(op);
         bound.push(b);
+        word.push(w);
     }
+    // An output is the exact value. Additions were forced by the caller; any
+    // other field element not known to be below p gets a MOD.
+    if canonical {
+        for &o in outputs {
+            if !word[o as usize] && bound[o as usize] >= P {
+                reduce[o as usize] = true;
+            }
+        }
+    }
+    // Which copy a reader takes: the reduced one where it reads the exact word
+    // (or negates) and there is one.
+    let takes_reduced = |op: &LOp, w: bool| -> Vec<(u32, bool)> {
+        op.reads(w).into_iter().map(|(x, as_word)| (x, reduce[x as usize] && (as_word || matches!(op, LOp::Neg(_))))).collect()
+    };
 
-    // Outputs are canonical. Additions were forced by the caller; anything else gets a MOD.
-    let mut outs = Vec::with_capacity(outputs.len());
+    // Keep what the outputs reach: each node, and separately its reduced copy.
+    let (mut live, mut live_reduced) = (vec![false; n], vec![false; n]);
     for &o in outputs {
-        if !canonical || bound[o as usize] < P {
-            outs.push(o);
-        } else {
-            outs.push(ops.len() as u32);
-            ops.push(LOp::Mod(o));
-            bound.push(reduced);
-        }
-    }
-
-    // Keep what the outputs reach, renumbered densely.
-    let mut live = vec![false; ops.len()];
-    for &o in &outs {
         live[o as usize] = true;
+        live_reduced[o as usize] = canonical && reduce[o as usize];
     }
-    for id in (0..ops.len()).rev() {
+    for id in (0..n).rev() {
         if !live[id] {
             continue;
         }
-        match ops[id] {
-            LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => {
-                live[a as usize] = true;
-                live[b as usize] = true;
+        for (x, from_reduced) in takes_reduced(&ops[id], word[id]) {
+            live[x as usize] = true;
+            live_reduced[x as usize] |= from_reduced;
+        }
+        // A loop needs all it starts from, whichever of its results is read.
+        if let LOp::LoopOut(l, _) = ops[id] {
+            for &i in &g.loops[l as usize].init {
+                live[i as usize] = true;
             }
-            LOp::Shl(_, a) | LOp::Mod(a) => live[a as usize] = true,
-            LOp::Ite(c, x, y) => {
-                live[c as usize] = true;
-                live[x as usize] = true;
-                live[y as usize] = true;
-            }
-            // A loop needs all it starts from, whichever of its results is read.
-            LOp::LoopOut(l, _) => {
-                for &i in &g.loops[l as usize].init {
-                    live[i as usize] = true;
-                }
-            }
-            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) => {}
         }
     }
-    let mut renumber = vec![u32::MAX; ops.len()];
-    let mut dense = Vec::new();
-    let mut dense_bound = Vec::new();
-    let mut origin = Vec::new();
+    let mut renumber = vec![u32::MAX; n];
+    let mut renumber_reduced = vec![u32::MAX; n];
+    let (mut dense, mut dense_bound, mut dense_word, mut origin) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut cost = 0;
-    for id in 0..ops.len() {
+    for id in 0..n {
         if !live[id] {
             continue;
         }
-        let r = |x: u32| renumber[x as usize];
-        let op = match ops[id] {
-            LOp::Add(a, b) => LOp::Add(r(a), r(b)),
-            LOp::AddMod(a, b) => LOp::AddMod(r(a), r(b)),
-            LOp::MulMod(a, b) => LOp::MulMod(r(a), r(b)),
-            LOp::Shl(k, a) => LOp::Shl(k, r(a)),
-            LOp::Mod(a) => LOp::Mod(r(a)),
-            LOp::Ite(c, x, y) => LOp::Ite(r(c), r(x), r(y)),
-            leaf => leaf,
-        };
+        let to: Vec<u32> = takes_reduced(&ops[id], word[id])
+            .into_iter()
+            .map(|(x, from_reduced)| if from_reduced { renumber_reduced[x as usize] } else { renumber[x as usize] })
+            .collect();
+        let op = ops[id].reading(&to);
         cost += model_cost(&op);
         renumber[id] = dense.len() as u32;
-        dense_bound.push(bound[id]);
-        origin.push(match ops[id] {
-            LOp::Mod(a) if id >= n => a,
-            _ => id as u32,
-        });
         dense.push(op);
+        dense_bound.push(bound[id]);
+        dense_word.push(word[id]);
+        origin.push(id as u32);
+        if live_reduced[id] {
+            let copy = LOp::Mod(renumber[id]);
+            cost += model_cost(&copy);
+            renumber_reduced[id] = dense.len() as u32;
+            dense.push(copy);
+            dense_bound.push(reduced);
+            dense_word.push(false);
+            origin.push(id as u32);
+        }
     }
+    let output = |o: u32| if canonical && reduce[o as usize] { renumber_reduced[o as usize] } else { renumber[o as usize] };
     // A loop nothing reads is gone, and so may be what it started from.
     let loops = loops
         .into_iter()
@@ -217,11 +305,12 @@ fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool,
         .collect();
     Lowered {
         ops: dense,
-        outputs: outs.iter().map(|&o| renumber[o as usize]).collect(),
+        outputs: outputs.iter().map(|&o| output(o)).collect(),
         cost,
         index_of: renumber,
         bound: dense_bound,
         origin,
+        word: dense_word,
         loops,
     }
 }
@@ -311,7 +400,8 @@ pub fn lower_greedy(g: &FGraph, outputs: &[u32]) -> Lowered {
 pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
     g.nodes
         .iter()
-        .map(|node| match *node {
+        .enumerate()
+        .map(|(id, node)| match *node {
             FNode::Input(i) => Shape { kind: 1 << 32 | i as u64, args: vec![] },
             FNode::Const(_) => Shape { kind: 2, args: vec![] },
             FNode::Add(a, b) => Shape { kind: 3, args: vec![a, b] },
@@ -319,6 +409,8 @@ pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
             FNode::Ite(c, x, y) => Shape { kind: 5, args: vec![c, x, y] },
             FNode::Var(j) => Shape { kind: 6 << 32 | j as u64, args: vec![] },
             FNode::Loop(l, j) => Shape { kind: 7 << 32 | (l as u64) << 16 | j as u64, args: vec![] },
+            // No two of the rest are alike, so no repetition is found among them.
+            _ => Shape { kind: 8 << 32 | id as u64, args: vec![] },
         })
         .collect()
 }
@@ -343,6 +435,7 @@ impl Lowered {
                 LOp::Ite(c, x, y) => Shape { kind: 8, args: vec![c, x, y] },
                 LOp::Var(j) => Shape { kind: 9 << 32 | j as u64, args: vec![] },
                 LOp::LoopOut(l, j) => Shape { kind: 10 << 32 | (l as u64) << 16 | j as u64, args: vec![] },
+                other => Shape { kind: 11, args: other.reads(false).into_iter().map(|(x, _)| x).collect() },
             })
             .collect();
         let carried = period::check(&shapes, start, len, p.reps)?;

@@ -223,8 +223,9 @@ The optimizer writes a plan of the pieces its code falls into:
 
     SEG <steps> : <witness>              a straight piece
     FORK <cond> <steps> : <witness>      steps up to a JUMPI on node <cond>
-    ELSE ... THEN ... JOIN <ite>         the side not taken, the side taken, and
-                                         the `ite` node both sides hold at the join
+    ELSE ... THEN ... JOIN <ite> <word>  the side not taken, the side taken, and
+                                         the `ite` node both sides hold at the join,
+                                         as a word (1) or as a field element (0)
     LOOP <body> <count> <size> <steps> : <witness>
                                          steps up to the head of a loop
     HEAD <steps>                         from the head to the JUMPI on its counter
@@ -235,7 +236,7 @@ The generator follows it with the checker to find each state. -/
 
 inductive Plan where
   | seg (steps : Nat) (wit : List Nat) (rest : Plan)
-  | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ite : Nat) (rest : Plan)
+  | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ite : Nat) (word : Bool) (rest : Plan)
   | loop (body count size steps : Nat) (wit : List Nat) (head turn : Nat) (turnWit : List Nat) (rest : Plan)
   /-- The end of a side of a branch. -/
   | join
@@ -282,7 +283,8 @@ partial def parsePlan : List String → Except String (Plan × List String)
       | l :: after =>
         if l.startsWith "JOIN" then do
           let (rest, after) ← parsePlan after
-          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ((nats l).getD 0 0) rest, after)
+          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ((nats l).getD 0 0)
+            ((nats l).getD 1 0 == 1) rest, after)
         else throw "THEN without JOIN"
       | [] => throw "THEN without JOIN"
     else if line.startsWith "THEN" || line.startsWith "JOIN" then
@@ -320,8 +322,8 @@ def addCheck (name claim : String) : GenM Unit :=
   modify fun w => { w with checks := w.checks ++ s!"theorem {name} : {claim} = true := by decide +kernel\n\n" }
 
 /-- The slot both sides of a branch hold: the same tag, or the `ite` node. -/
-def joinTag (ite : Nat) (a b : Tag) : Tag :=
-  if a = b then a else .val ite (max (bnd a) (bnd b))
+def joinTag (ite : Nat) (word : Bool) (a b : Tag) : Tag :=
+  if a = b then a else if word then .is ite else .val ite (max (bnd a) (bnd b))
 
 /-- How the states are read and what is to be reached, as Lean text. -/
 structure Reading where
@@ -384,6 +386,18 @@ partial def follow (c : Ctx) (r : Reading) (facts : List (String × String))
     (atJoin : CState → String → String → GenM String) : Plan → CState → String → String → GenM String
   | .join, s, name, h => atJoin s name h
   | .last steps wit, s, name, h => do
+    -- A long last piece is cut like any other.
+    if steps > 400 then
+      match advance c 400 0 s wit with
+      | .at n s' wit' =>
+        let i ← fresh
+        let name' ← addState s'
+        addCheck s!"seg{i}" s!"segOk ctx {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
+        let rest ← follow c r facts atJoin (.last (steps - 400) wit') s' name' s!"h{i}"
+        return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ h{i} =>\n  {rest})"
+      | .done n => throw s!"the code returns after {n} steps, sooner than its plan says"
+      | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
+    else
     match advance c steps 0 s wit with
     | .done n =>
       let i ← fresh
@@ -451,7 +465,7 @@ partial def follow (c : Ctx) (r : Reading) (facts : List (String × String))
         s!"    (entry_transfer ctx_ok inside{i}_ok hcd entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
-  | .fork cond steps wit other taken ite rest, s, name, h => do
+  | .fork cond steps wit other taken ite word rest, s, name, h => do
     match advance c steps 0 s wit with
     | .at n atJumpi _ =>
       let some (sT, sE) := cforkVal c cond atJumpi
@@ -475,7 +489,7 @@ partial def follow (c : Ctx) (r : Reading) (facts : List (String × String))
         | _ => throw "a side of a branch does not reach its join"
       if endT.pc ≠ endE.pc ∨ endT.tags.length ≠ endE.tags.length ∨ endT.mem ≠ endE.mem then
         throw s!"the sides of the branch on node {cond} do not meet"
-      let joined : CState := ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags, endT.mem⟩
+      let joined : CState := ⟨endT.pc, List.zipWith (joinTag ite word) endT.tags endE.tags, endT.mem⟩
       let nameJ ← addState joined
       addCheck s!"choose{i}t" s!"chooseOk ctx {cond} true {nameEndT} {nameJ}"
       addCheck s!"choose{i}f" s!"chooseOk ctx {cond} false {nameEendE} {nameJ}"
@@ -536,25 +550,54 @@ where
         else go fuel (pc + len) (drop len rest) skip
       | none => none
 
-/-- One-step corruptions, each of a different kind. -/
-def mutants (code witness : List Nat) : List Mutant :=
+/-- Offset of the first DUP whose next slot down holds something else: reaching
+    one slot further for a copy of the same word changes nothing. -/
+def tellingDup (c : Ctx) (code witness : List Nat) : Option Nat :=
+  go code.length ⟨0, [], []⟩ witness
+where
+  go : Nat → CState → List Nat → Option Nat
+    | 0, _, _ => none
+    | fuel + 1, s, w =>
+      let here := match decode (drop s.pc code) with
+        | some (.dup j, _) => j < 16 && s.tags[j]?.isSome && s.tags[j - 1]? != s.tags[j]?
+        | _ => false
+      if here then some s.pc
+      else match cstep c s w with
+        | .next s' w' => go fuel s' w'
+        | _ => none
+
+/-- One-step corruptions, each of a different kind. `c` is the context of the
+    honest code. -/
+def mutants (c : Ctx) (code witness : List Nat) : List Mutant :=
   let flip (at_ : Nat) (f : Nat → Nat) : List Nat := code.set at_ (f (code.getD at_ 0))
   let wide (i : Instr) : Bool := match i with
     | .push v => 2 ^ 248 ≤ v
-    | _ => false
-  let isDup (i : Instr) : Bool := match i with
-    | .dup _ => true
     | _ => false
   let swap := (List.range witness.length).find? fun i => witness.getD i 0 != witness.getD 0 0
   -- The first wide PUSH is the modulus; the second is a constant of the kernel.
   (match findInstr code wide 1 with
     | some (pc, _, len) => [⟨"one bit of a constant", flip (pc + len - 1) (· ^^^ 1), witness⟩]
     | none => []) ++
-  (match findInstr code isDup with
-    | some (pc, _, _) => [⟨"a DUP reaching one slot further", flip pc (fun op => if op < 0x8f then op + 1 else op - 1), witness⟩]
+  (match tellingDup c code witness with
+    | some pc => [⟨"a DUP reaching one slot further", flip pc (· + 1), witness⟩]
     | none => []) ++
   (match findInstr code (· == .addmod) with
     | some (pc, _, _) => [⟨"an ADDMOD turned into MULMOD", flip pc (fun _ => 0x09), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .sub) with
+    | some (pc, _, _) => [⟨"a SUB turned into ADD", flip pc (fun _ => 0x01), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .lt) with
+    | some (pc, _, _) => [⟨"an LT turned into EQ", flip pc (fun _ => 0x14), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .eq) with
+    | some (pc, _, _) => [⟨"an EQ turned into LT", flip pc (fun _ => 0x10), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .iszero) with
+    | some (pc, _, _) => [⟨"an ISZERO turned into DUP1", flip pc (fun _ => 0x80), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .and) with
+    | some (pc, _, _) => [⟨"an AND turned into EQ", flip pc (fun _ => 0x14), witness⟩]
     | none => []) ++
   (match findInstr code (· == .jumpi) with
     | some (pc, _, _) => [⟨"a loop that jumps one byte past its JUMPDEST", flip (pc - 1) (· + 1), witness⟩]
@@ -585,7 +628,7 @@ def tamper (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) 
   let code := fromHex codeHex
   let mut out := header t []
   let mut j := 0
-  for m in mutants code witness do
+  for m in mutants (context k code) code witness do
     let full := context k m.code
     let some (steps, top) := refusal full m.witness
       | throw s!"the checker accepts a corrupted artifact: {m.what}"
@@ -600,10 +643,22 @@ def tamper (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) 
     j := j + 1
   return out ++ s!"end {t.namespace_}\n"
 
+/-- The witness in a file: its numbers, or those of a plan of one piece. -/
+def witnessOf (text : String) : Except String (List Nat) :=
+  if text.startsWith "END" then
+    match parsePlan (text.splitOn "\n") with
+    | .ok (.last _ wit, _) => .ok wit
+    | .ok _ => .error "a plan that starts with END has more than one piece"
+    | .error why => .error why
+  else if (text.splitOn ":").length > 1 then
+    .error "tamper cases need a kernel that neither branches nor loops on an input"
+  else .ok (nats text)
+
 /-- From a file that names the kernel:
     `lake env lean --run <file> artifact <namespace> <code.hex> <code.wit> <out.lean>`
     `lake env lean --run <file> structured <namespace> <code.hex> <code.plan> <out.lean>`
-    `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>` -/
+    `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>`
+    where the last takes, for `<code.wit>`, a plan of one piece as well. -/
 def main (k : K (List V)) (kernel : String) (imports : List String) (args : List String) : IO UInt32 := do
   let numbers (file : String) : IO (List Nat) := do
     return ((← IO.FS.readFile file).splitOn " ").filterMap
@@ -622,7 +677,9 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
   | ["structured", namespace_, hexFile, planFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
   | ["tamper", namespace_, module, hexFile, witFile, outFile] =>
-    finish outFile (tamper k ⟨kernel, imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile) (← numbers witFile))
+    let code ← IO.FS.readFile hexFile
+    let witness := witnessOf (← IO.FS.readFile witFile)
+    finish outFile (witness.bind (tamper k ⟨kernel, imports ++ [module], namespace_⟩ module code))
   | _ =>
     IO.eprintln "usage: artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
     return 1

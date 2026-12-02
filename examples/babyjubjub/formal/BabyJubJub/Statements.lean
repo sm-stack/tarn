@@ -1,0 +1,46 @@
+/-
+STATEMENTS for the BabyJubJub public-key check.
+
+What to read: the kernels (`BabyJubJub/Source.lean`), and in the compiler's
+`formal/Adder`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
+opcodes do, and what `Returns` says). The checker, its soundness proof and the
+generated artifact files need no review: Lean's kernel checks them.
+
+Each theorem says the bytes compute the kernel. That the kernel is the curve's
+group law, or that the two kernels agree, is not proved here.
+-/
+import Adder.Sound
+import BabyJubJub.Source
+import BabyJubJub.KeyArtifact
+import BabyJubJub.KeyEarlyArtifact
+
+open Adder
+
+namespace BabyJubJub
+
+/-- The bytes compiled from `isValidPublicKey`. -/
+def keyCode : List Nat := KeyArtifact.code
+
+/-- On every calldata the code returns what `isValidPublicKey` denotes. -/
+theorem key_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd keyCode (denote isValidPublicKey cd) :=
+  KeyArtifact.returns cd hcd
+
+/-- info: 'BabyJubJub.key_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms key_bytecode
+
+/-- The bytes compiled from `isValidPublicKeyEarly`. -/
+def keyEarlyCode : List Nat := KeyEarlyArtifact.code
+
+/-- On every calldata the code returns what `isValidPublicKeyEarly` denotes,
+    whether or not it goes on to multiply by 8. -/
+theorem key_early_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd keyEarlyCode (denote isValidPublicKeyEarly cd) :=
+  KeyEarlyArtifact.returns cd hcd
+
+/-- info: 'BabyJubJub.key_early_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms key_early_bytecode
+
+end BabyJubJub
