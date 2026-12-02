@@ -11,6 +11,8 @@ not follow the EVM):
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
 - calldata is the word at each byte offset;
+- SUB assumes its operands are words (below 2^256), as every word the model
+  itself produces is;
 - gas and the 1024 stack limit are absent: `Returns` says what the code
   returns when it has gas to finish.
 -/
@@ -97,7 +99,8 @@ def bytesRev : Nat → Nat → List Nat
 def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 
 inductive Instr where
-  | add | mod | addmod | mulmod | lt | cdload | pop | mload | mstore | codecopy
+  | add | sub | mod | addmod | mulmod | lt | eq | iszero | and | shr
+  | cdload | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret
   | push (v : Nat)
   | dup (j : Nat)
@@ -107,10 +110,15 @@ inductive Instr where
 /-- The instruction a one-byte opcode stands for. -/
 def opInstr (op : Nat) : Option Instr :=
   if op = 0x01 then some .add
+  else if op = 0x03 then some .sub
   else if op = 0x06 then some .mod
   else if op = 0x08 then some .addmod
   else if op = 0x09 then some .mulmod
   else if op = 0x10 then some .lt
+  else if op = 0x14 then some .eq
+  else if op = 0x15 then some .iszero
+  else if op = 0x16 then some .and
+  else if op = 0x1c then some .shr
   else if op = 0x35 then some .cdload
   else if op = 0x39 then some .codecopy
   else if op = 0x50 then some .pop
@@ -188,9 +196,29 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     match m.stack with
     | a :: b :: s => .next ⟨next, (a + b) % W :: s, m.mem⟩
     | _ => .fail
+  | .sub =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (a + W - b) % W :: s, m.mem⟩
+    | _ => .fail
   | .mod =>
     match m.stack with
     | a :: n :: s => .next ⟨next, (if n = 0 then 0 else a % n) :: s, m.mem⟩
+    | _ => .fail
+  | .eq =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (if a = b then 1 else 0) :: s, m.mem⟩
+    | _ => .fail
+  | .iszero =>
+    match m.stack with
+    | a :: s => .next ⟨next, (if a = 0 then 1 else 0) :: s, m.mem⟩
+    | _ => .fail
+  | .and =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, Nat.land a b :: s, m.mem⟩
+    | _ => .fail
+  | .shr =>
+    match m.stack with
+    | shift :: a :: s => .next ⟨next, (if shift < 256 then a / 2 ^ shift else 0) :: s, m.mem⟩
     | _ => .fail
   | .addmod =>
     match m.stack with

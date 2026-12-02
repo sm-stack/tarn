@@ -15,6 +15,15 @@ def exportNode : Node → String
   | .mul x y => s!"M {x} {y}"
   | .var j => s!"V {j}"
   | .ite c x y => s!"T {c} {x} {y}"
+  | .neg x => s!"G {x}"
+  | .word off => s!"W {off}"
+  | .num c => s!"U {hexDigits c}"
+  | .ofWord x => s!"F {x}"
+  | .shr k x => s!"R {k} {x}"
+  | .eq x y => s!"E {x} {y}"
+  | .lt x y => s!"S {x} {y}"
+  | .isZero x => s!"Z {x}"
+  | .and x y => s!"D {x} {y}"
   | .loop b count init j => s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
 
 /-- Print a kernel for the optimizer. -/

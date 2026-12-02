@@ -10,6 +10,7 @@ namespace Adder
 def TagOk (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : Tag → Nat → Prop
   | .lit c, v => v = c
   | .val i b, v => v % P = den cd L env g i ∧ v ≤ b
+  | .is i, v => v = den cd L env g i ∧ v < W
   | .word o, v => v = cd o
   | .exact k, v => v = env k ∧ v < W
   | .pos k, v => v = env k ∧ v < W ∧ 0 < v
@@ -105,40 +106,144 @@ theorem ctx_node {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat} {nd : Node
     exact graph_node hc.graph hr h
   · cases h
 
+/-- No tagged word is above the bound its tag gives. -/
+theorem tag_bound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} (hcd : ∀ o, cd o < W)
+    {t : Tag} {v : Nat} (ht : TagOk cd L env g t v) : v ≤ bnd t := by
+  cases t with
+  | lit k => exact Nat.le_of_eq ht
+  | val i b => exact ht.2
+  | is i =>
+    have : v < W := ht.2
+    simp only [bnd]
+    omega
+  | word o =>
+    have hv : v = cd o := ht
+    have := hcd o
+    simp only [bnd]
+    omega
+  | exact k =>
+    have : v < W := ht.2
+    simp only [bnd]
+    omega
+  | pos k =>
+    have : v < W := ht.2.1
+    simp only [bnd]
+    omega
+  | pred k =>
+    have h1 : v + 1 = env k := ht.1
+    have h2 : env k < W := ht.2
+    simp only [bnd]
+    omega
+
+theorem P_lt_W' : P < W := by decide
+
+/-- A word tagged as exactly a node is that node's value, and below 2^256. -/
+theorem exactIs_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : exactIs c t x = true) :
+    v = den cd L env g x ∧ v < W := by
+  cases t with
+  | is i =>
+    have : i = x := by simpa [exactIs] using h
+    subst this
+    exact ht
+  | val i b =>
+    simp only [exactIs, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    obtain ⟨rfl, hb⟩ := h
+    obtain ⟨hval, hle⟩ := ht
+    have hv : v < P := by omega
+    have := P_lt_W'
+    exact ⟨by rw [← hval, Nat.mod_eq_of_lt hv], by omega⟩
+  | word o =>
+    have hv : v = cd o := ht
+    simp only [exactIs] at h
+    split at h
+    · rename_i o' hn
+      have : o' = o := by simpa using h
+      subst this
+      exact ⟨by rw [den_word cd L env g (ctx_node hc hn), hv], by rw [hv]; exact hcd o'⟩
+    · cases h
+  | lit k =>
+    have hv : v = k := ht
+    simp only [exactIs] at h
+    split at h
+    · rename_i k' hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨rfl, hk⟩ := h
+      exact ⟨by rw [den_num cd L env g (ctx_node hc hn), hv], by rw [hv]; exact hk⟩
+    · rename_i k' hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨rfl, hk⟩ := h
+      have := P_lt_W'
+      exact ⟨by rw [den_const cd L env g (ctx_node hc hn), hv, Nat.mod_eq_of_lt hk], by rw [hv]; omega⟩
+    · cases h
+  | exact k => simp [exactIs] at h
+  | pos k => simp [exactIs] at h
+  | pred k => simp [exactIs] at h
+
+theorem viaWord_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : viaWord c t x = true) :
+    v % P = den cd L env g x := by
+  unfold viaWord at h
+  split at h
+  · rename_i y hn
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hy, hex⟩ := h
+    rw [den_ofWord cd L env g (ctx_node hc hn) hy, (exactIs_sound hc hcd ht hex).1]
+  · cases h
+
 theorem tagIs_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
     {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : tagIs c t x = true) :
     v % P = den cd L env g x ∧ v ≤ bnd t := by
+  refine ⟨?_, tag_bound hcd ht⟩
   cases t with
   | val i b =>
-    have : i = x := by simpa [tagIs] using h
-    subst this
-    exact ht
+    simp only [tagIs, Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with rfl | h
+    · exact ht.1
+    · exact viaWord_sound hc hcd ht h
   | lit k =>
     have hv : v = k := ht
-    subst hv
     simp only [tagIs] at h
     split at h
     · rename_i k' hk
-      have : k' = v := by simpa using h
+      have : k' = k := by simpa using h
       subst this
-      exact ⟨(den_const cd L env g (ctx_node hc hk)).symm, Nat.le_refl _⟩
-    · simp at h
+      rw [den_const cd L env g (ctx_node hc hk), hv]
+    · rename_i y hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [den_ofWord cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc hcd ht h.2).1]
+    · cases h
   | word o =>
     have hv : v = cd o := ht
-    subst hv
     simp only [tagIs] at h
     split at h
     · rename_i o' ho
       have : o' = o := by simpa using h
       subst this
-      refine ⟨(den_input cd L env g (ctx_node hc ho)).symm, ?_⟩
-      have := hcd o'
-      simp only [bnd]
-      omega
-    · simp at h
+      rw [den_input cd L env g (ctx_node hc ho), hv]
+    · rename_i y hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [den_ofWord cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc hcd ht h.2).1]
+    · cases h
+  | is i => exact viaWord_sound hc hcd ht (by simpa [tagIs] using h)
   | exact k => simp [tagIs] at h
   | pos k => simp [tagIs] at h
   | pred k => simp [tagIs] at h
+
+/-- Both words are exactly the two nodes read, in one order or the other. -/
+theorem exactPair_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {a b : Tag} {va vb x y : Nat}
+    (ha : TagOk cd L env g a va) (hb : TagOk cd L env g b vb) (h : exactPair c a b x y = true) :
+    va < W ∧ vb < W ∧
+      ((va = den cd L env g x ∧ vb = den cd L env g y) ∨ (va = den cd L env g y ∧ vb = den cd L env g x)) := by
+  simp only [exactPair, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · have ⟨e1, b1⟩ := exactIs_sound hc hcd ha h1
+    have ⟨e2, b2⟩ := exactIs_sound hc hcd hb h2
+    exact ⟨b1, b2, Or.inl ⟨e1, e2⟩⟩
+  · have ⟨e1, b1⟩ := exactIs_sound hc hcd ha h1
+    have ⟨e2, b2⟩ := exactIs_sound hc hcd hb h2
+    exact ⟨b1, b2, Or.inr ⟨e1, e2⟩⟩
 
 /-- Both operands stand for the two nodes read, in one order or the other. -/
 theorem okPair_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -160,24 +265,44 @@ theorem P_pos : 0 < P := by decide
 
 theorem P_lt_W : P < W := by decide
 
-theorem checkOuts_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)} {mem : List (Nat × Nat)}
-    (hm : MemOk cd L env g mt mem) :
-    ∀ (outs : List Nat) (off : Nat), checkOuts mt off outs = true →
+theorem checkOuts_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {mt : List (Nat × Tag)} {mem : List (Nat × Nat)} (hm : MemOk cd L env g mt mem) :
+    ∀ (outs : List Nat) (off : Nat), checkOuts c mt off outs = true →
       readWords mem off outs.length = some (outs.map (den cd L env g))
   | [], _, _ => rfl
   | o :: os, off, h => by
       simp only [checkOuts] at h
       split at h
-      · rename_i r b hl
-        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-        obtain ⟨⟨hro, hb⟩, hrest⟩ := h
-        subst hro
-        obtain ⟨v, hv, hmod, hle⟩ := mem_lookup mt mem off _ hm hl
-        have hvP : v < P := Nat.lt_of_le_of_lt hle hb
-        have hval : v = den cd L env g r := by rw [← hmod, Nat.mod_eq_of_lt hvP]
-        have ih := checkOuts_sound hm os (off + 32) hrest
+      · rename_i t hl
+        simp only [Bool.and_eq_true] at h
+        obtain ⟨hex, hrest⟩ := h
+        obtain ⟨v, hv, htag⟩ := mem_lookup mt mem off _ hm hl
+        have hval := (exactIs_sound hc hcd htag hex).1
+        have ih := checkOuts_sound hc hcd hm os (off + 32) hrest
         simp [readWords, hv, ih, hval]
-      · simp at h
+      · cases h
+
+/-- A comparison's result is a word. -/
+theorem bit_lt_W (p : Prop) [Decidable p] : (if p then 1 else 0) < W := by
+  have h1 := P_lt_W
+  have h2 := P_pos
+  split <;> omega
+
+/-- p - y is the field element -y, while y is at most p. -/
+theorem neg_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r y vb : Nat}
+    (hden : den cd L env g r = (P - den cd L env g y % P) % P)
+    (hval : vb % P = den cd L env g y) (hvb : vb ≤ P) :
+    TagOk cd L env g (.val r P) ((P + W - vb) % W) := by
+  have hW := P_lt_W
+  have e : P + W - vb = (P - vb) + W := by omega
+  have hsub : (P + W - vb) % W = P - vb := by
+    rw [e, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+  refine ⟨?_, by rw [hsub]; omega⟩
+  rw [hsub, hden, ← hval, Nat.mod_mod]
+  rcases Nat.lt_or_eq_of_le hvb with hlt | heq
+  · rw [Nat.mod_eq_of_lt hlt]
+  · subst heq
+    simp
 
 theorem rel_cons {α β : Type} {R : α → β → Prop} {a : α} {t : List α} {st : List β}
     (h : Rel R (a :: t) st) : ∃ va sl, st = va :: sl ∧ R a va ∧ Rel R t sl := by
@@ -436,19 +561,19 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
         · have := Nat.mod_lt va P_pos
           omega
       · cases h
-    · rename_i o n t
+    · rename_i a n t _
       split at h
       · rename_i r w0
         split at h
         · rename_i hcond
           cases h
-          obtain ⟨hn, hnode⟩ := hcond
+          obtain ⟨hn, hstands⟩ := hcond
           obtain ⟨va, sl, rfl, ha, hs'⟩ := rel_cons hs
           obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
           subst hn
-          have hv : va = cd o := ha
+          obtain ⟨hval, _⟩ := tagIs_sound hc hcd ha hstands
           refine ⟨⟨nxt, va % P :: sl', mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
-          · rw [Nat.mod_mod, den_input cd L env g (ctx_node hc hnode), hv]
+          · rw [Nat.mod_mod]; exact hval
           · have := Nat.mod_lt va P_pos
             omega
         · cases h
@@ -512,6 +637,124 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
       obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
       obtain ⟨sl', rfl, ht⟩ := rel_lit hs'
       exact ⟨⟨nxt, (if a < b then 1 else 0) :: sl', mem⟩, rfl, rfl, ⟨rfl, ht⟩, hm⟩
+    · rename_i a b t _
+      split at h
+      · rename_i r w0
+        split at h
+        · rename_i x y hn
+          split at h
+          · rename_i hcond
+            cases h
+            obtain ⟨hxa, hyb, hx, hy⟩ := hcond
+            obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+            obtain ⟨ea, _⟩ := exactIs_sound hc hcd ha hxa
+            obtain ⟨eb, _⟩ := exactIs_sound hc hcd hb hyb
+            refine ⟨⟨nxt, (if va < vb then 1 else 0) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, bit_lt_W _⟩, ht⟩, hm⟩
+            rw [den_lt cd L env g (ctx_node hc hn) hx hy, ea, eb]
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  | sub =>
+    simp only [cexec] at h
+    split at h
+    · rename_i n b t r w0
+      split at h
+      · rename_i y hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hnP, hty, hy, hb⟩ := hcond
+          obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
+          obtain ⟨vb, sl', rfl, htb, ht⟩ := rel_cons hs'
+          subst hnP
+          obtain ⟨hval, hle⟩ := tagIs_sound hc hcd htb hty
+          exact ⟨⟨nxt, (P + W - vb) % W :: sl', mem⟩, rfl, rfl,
+            ⟨neg_ok (den_neg cd L env g (ctx_node hc hn) hy) hval (Nat.le_trans hle hb), ht⟩, hm⟩
+        · cases h
+      · cases h
+    · cases h
+  | eq =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a b t r w0
+      split at h
+      · rename_i x y hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hpair, hx, hy⟩ := hcond
+          obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+          obtain ⟨_, _, hor⟩ := exactPair_sound hc hcd ha hb hpair
+          refine ⟨⟨nxt, (if va = vb then 1 else 0) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, bit_lt_W _⟩, ht⟩, hm⟩
+          rw [den_eqNode cd L env g (ctx_node hc hn) hx hy]
+          rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
+          · rw [e1, e2]
+          · rw [e1, e2]
+            by_cases hxy : den cd L env g x = den cd L env g y
+            · rw [if_pos hxy, if_pos hxy.symm]
+            · rw [if_neg hxy, if_neg (fun e => hxy e.symm)]
+        · cases h
+      · cases h
+    · cases h
+  | iszero =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a t r w0
+      split at h
+      · rename_i x hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hex, hx⟩ := hcond
+          obtain ⟨va, sl, rfl, ha, ht⟩ := rel_cons hs
+          obtain ⟨ea, _⟩ := exactIs_sound hc hcd ha hex
+          refine ⟨⟨nxt, (if va = 0 then 1 else 0) :: sl, mem⟩, rfl, rfl, ⟨⟨?_, bit_lt_W _⟩, ht⟩, hm⟩
+          rw [den_isZero cd L env g (ctx_node hc hn) hx, ea]
+        · cases h
+      · cases h
+    · cases h
+  | and =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a b t r w0
+      split at h
+      · rename_i x y hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hpair, hx, hy⟩ := hcond
+          obtain ⟨va, vb, sl, rfl, ha, hb, ht⟩ := rel_cons2 hs
+          obtain ⟨la, _, hor⟩ := exactPair_sound hc hcd ha hb hpair
+          refine ⟨⟨nxt, Nat.land va vb :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+          · rw [den_and cd L env g (ctx_node hc hn) hx hy]
+            rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
+            · rw [e1, e2]
+            · rw [e1, e2]
+              exact Nat.and_comm _ _
+          · exact Nat.lt_of_le_of_lt Nat.and_le_left la
+        · cases h
+      · cases h
+    · cases h
+  | shr =>
+    simp only [cexec] at h
+    split at h
+    · rename_i k a t r w0
+      split at h
+      · rename_i k' x hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hk, hk256, hex, hx⟩ := hcond
+          subst hk
+          obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
+          obtain ⟨va, sl', rfl, ha, ht⟩ := rel_cons hs'
+          obtain ⟨ea, la⟩ := exactIs_sound hc hcd ha hex
+          refine ⟨⟨nxt, va / 2 ^ k' :: sl', mem⟩, by simp [execI, hk256], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+          · rw [den_shr cd L env g (ctx_node hc hn) hx, ea]
+          · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) la
+        · cases h
+      · cases h
     · cases h
   | mload =>
     simp only [cexec] at h
@@ -593,8 +836,8 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     · cases h
 
 /-- Only RETURN ends the check, and then the machine returns the output nodes' values. -/
-theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
-    {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
+theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
     (hs : Rel (TagOk cd L env g) s.tags m.stack) (hm : MemOk cd L env g s.mem m.mem)
     (h : cexec c i nxt s w = .done) : execI cd c.code i nxt m = .done (c.outs.map (den cd L env g)) := by
   obtain ⟨spc, tags, mt⟩ := s
@@ -611,7 +854,7 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, _⟩ := rel_lit hs1
         subst hlen
-        have hw := checkOuts_sound hm c.outs o hout
+        have hw := checkOuts_sound hc hcd hm c.outs o hout
         simp [execI, ho, Nat.mul_mod_right, hw]
       · cases h
     · cases h
@@ -647,7 +890,51 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
       · split at h <;> cases h
       · cases h
     · cases h
-  | lt => simp only [cexec] at h; split at h <;> cases h
+  | lt =>
+    simp only [cexec] at h
+    split at h
+    · cases h
+    · split at h
+      · split at h
+        · split at h <;> cases h
+        · cases h
+      · cases h
+    · cases h
+  | sub =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | eq =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | iszero =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | and =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
+  | shr =>
+    simp only [cexec] at h
+    split at h
+    · split at h
+      · split at h <;> cases h
+      · cases h
+    · cases h
   | mod =>
     simp only [cexec] at h
     split at h
@@ -704,7 +991,7 @@ theorem cstep_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   · cases h
 
 theorem cstep_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {s : CState} {w : List Nat} {m : Machine}
+    (hcd : ∀ o, cd o < W) {s : CState} {w : List Nat} {m : Machine}
     (hs : StateOk cd L env g s m) (h : cstep c s w = .done) : step cd c.code m = .done (c.outs.map (den cd L env g)) := by
   unfold cstep at h
   split at h
@@ -712,7 +999,7 @@ theorem cstep_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     obtain ⟨hpc, hst, hmem⟩ := hs
     unfold step
     rw [hpc, instr_decode hc hi]
-    exact cexec_done hst hmem h
+    exact cexec_done hc hcd hst hmem h
   · cases h
 
 theorem reaches_next {cd : Calldata} {code : List Nat} {m m' : Machine} {out : List Nat}
@@ -755,7 +1042,7 @@ theorem crun_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : C
         obtain ⟨m', hm', hs'⟩ := cstep_next hc hcd hs hstep
         exact reaches_next hm' (crun_done hc hcd n s' w' m' hs' h)
       · rename_i hstep
-        exact reaches_done (cstep_done hc hs hstep)
+        exact reaches_done (cstep_done hc hcd hs hstep)
       · cases h
 
 /-! ### A branch on a region parameter -/
@@ -780,6 +1067,7 @@ theorem toPos_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : Na
       · exact h
   | .lit _, _, h => h
   | .val _ _, _, h => h
+  | .is _, _, h => h
   | .word _, _, h => h
   | .pos _, _, h => h
   | .pred _, _, h => h
@@ -797,6 +1085,7 @@ theorem toZero_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : N
       · exact h
   | .lit _, _, h => h
   | .val _ _, _, h => h
+  | .is _, _, h => h
   | .word _, _, h => h
   | .pos _, _, h => h
   | .pred _, _, h => h
@@ -879,7 +1168,8 @@ def Chosen (v : Nat) : Bool → Prop
   | false => v = 0
 
 theorem cforkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {x : Nat} {s t f : CState} {m : Machine} (hs : StateOk cd L env g s m) (h : cforkVal c x s = some (t, f)) :
+    (hcd : ∀ o, cd o < W) {x : Nat} {s t f : CState} {m : Machine} (hs : StateOk cd L env g s m)
+    (h : cforkVal c x s = some (t, f)) :
     ∃ m', step cd c.code m = .next m' ∧
       ((Chosen (den cd L env g x) true ∧ StateOk cd L env g t m') ∨
         (Chosen (den cd L env g x) false ∧ StateOk cd L env g f m')) := by
@@ -893,16 +1183,14 @@ theorem cforkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {
   · rename_i len hi
     simp only at h
     split at h
-    · rename_i d i b tl
+    · rename_i d a tl
       split at h
       · rename_i hcond
-        obtain ⟨hi', hb, hd⟩ := hcond
-        subst hi'
+        obtain ⟨hex, hd⟩ := hcond
         cases h
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hst
         obtain ⟨vc, sl1, rfl, hvc, ht⟩ := rel_cons hs1
-        obtain ⟨hval, hle⟩ := hvc
-        have hv : vc = den cd L env g i := by rw [← hval, Nat.mod_eq_of_lt (by omega)]
+        have hv : vc = den cd L env g x := (exactIs_sound hc hcd hvc hex).1
         have hdec := instr_decode hc hi
         by_cases hz : vc = 0
         · exact ⟨⟨mpc + len, sl1, mem⟩, by simp [step, hdec, execI, hz], Or.inr ⟨by rw [← hv]; exact hz, rfl, ht, hmem⟩⟩
@@ -929,7 +1217,7 @@ theorem forkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨rfl, rfl⟩ := h
       refine crun_at hc hcd (b := s) (fun m' hs' => ?_) n a w m hm hrun
-      obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hs' hf
+      obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hcd hs' hf
       rcases hcase with ⟨hk, ht⟩ | ⟨hk, hf'⟩
       · exact reaches_next hstep (kT hk m'' ht)
       · exact reaches_next hstep (kF hk m'' hf')
@@ -956,11 +1244,34 @@ theorem slotChoose_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node}
         | true =>
           have hne : den cd L env g x' ≠ 0 := hfact
           simp only [if_true] at hval
-          rw [if_neg hne, ← hval, Nat.mod_mod]
+          rw [if_neg hne]
+          exact hval
         | false =>
           have he : den cd L env g x' = 0 := hfact
           have hval' : v % P = den cd L env g e := by simpa using hval
-          rw [if_pos he, ← hval', Nat.mod_mod]
+          rw [if_pos he]
+          exact hval'
+      · cases h
+    · rename_i o
+      split at h
+      · rename_i x' t e hn
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨hx, hlt⟩, harm⟩ := h
+        subst hx
+        obtain ⟨hval, hw⟩ := exactIs_sound hc hcd ha harm
+        refine ⟨?_, hw⟩
+        rw [den_ite cd L env g (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2]
+        cases nz with
+        | true =>
+          have hne : den cd L env g x' ≠ 0 := hfact
+          simp only [if_true] at hval
+          rw [if_neg hne]
+          exact hval
+        | false =>
+          have he : den cd L env g x' = 0 := hfact
+          have hval' : v = den cd L env g e := by simpa using hval
+          rw [if_pos he]
+          exact hval'
       · cases h
     · cases h
 

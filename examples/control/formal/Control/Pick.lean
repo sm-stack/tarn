@@ -17,7 +17,7 @@ def pick : K (List V) := do
   let cond ← c + zero
   let square ← x * x
   let twice ← x + x
-  let r ← ite cond square twice
+  let r ← ite cond.asWord square twice
   return [r]
 
 end Control

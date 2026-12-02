@@ -21,6 +21,8 @@ inductive Tag where
   | lit (c : Nat)
   /-- Congruent to node `id` mod p, and at most `bound`. -/
   | val (id bound : Nat)
+  /-- Exactly node `id`, a word below 2^256. -/
+  | is (id : Nat)
   /-- Exactly the calldata word at this offset. -/
   | word (off : Nat)
   /-- Exactly parameter `k` of the region, as an integer below 2^256. -/
@@ -70,19 +72,49 @@ def tableOk (t : Trie (Instr × Nat)) (stop : Nat) : List Nat → Nat → Nat �
           tableOk t stop rest (pc + 1) (len - 1)
       | none => false
 
-/-- The tagged word stands for node `x`. -/
+/-- The tagged word is exactly node `x`. A word congruent to a node and known
+    to be below p is that node, if the node is a field element. -/
+def exactIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
+  match t with
+  | .is i => i == x
+  | .val i b => i == x && decide (b < P)
+  | .word o =>
+    match c.node x with
+    | some (.word o') => o' == o
+    | _ => false
+  | .lit k =>
+    match c.node x with
+    | some (.num k') => k' == k && decide (k < W)
+    -- A field constant below p is its own residue.
+    | some (.const k') => k' == k && decide (k < P)
+    | _ => false
+  | _ => false
+
+/-- Node `x` is some word read as a field element, and the tagged word is exactly that word. -/
+def viaWord (c : Ctx) (t : Tag) (x : Nat) : Bool :=
+  match c.node x with
+  | some (.ofWord y) => decide (y < x) && exactIs c t y
+  | _ => false
+
+/-- The tagged word stands for node `x` as a field element: it is congruent to it. -/
 def tagIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
   match t with
-  | .val i _ => i == x
+  | .val i _ => i == x || viaWord c t x
   | .lit k =>
     match c.node x with
     | some (.const k') => k' == k
+    | some (.ofWord y) => decide (y < x) && exactIs c t y
     | _ => false
   | .word o =>
     match c.node x with
     | some (.input o') => o' == o
+    | some (.ofWord y) => decide (y < x) && exactIs c t y
     | _ => false
+  | .is _ => viaWord c t x
   | _ => false
+
+def exactPair (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
+  (exactIs c a x && exactIs c b y) || (exactIs c a y && exactIs c b x)
 
 def okPair (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
   (tagIs c a x && tagIs c b y) || (tagIs c a y && tagIs c b x)
@@ -99,13 +131,13 @@ inductive CStep where
   | done
   | fail
 
-/-- The words from `off` on are the output nodes, each known to be below p. -/
-def checkOuts (mem : List (Nat × Tag)) : Nat → List Nat → Bool
+/-- The words from `off` on are exactly the output nodes. -/
+def checkOuts (c : Ctx) (mem : List (Nat × Tag)) : Nat → List Nat → Bool
   | _, [] => true
   | off, o :: os =>
     match lookup mem off with
-    | some (.val r b) => r == o && decide (b < P) && checkOuts mem (off + 32) os
-    | _ => false
+    | some t => exactIs c t o && checkOuts c mem (off + 32) os
+    | none => false
 
 /-- `copyWords` on tags: code bytes are literals. -/
 def copyTags (src : List Nat) (dest : Nat) : Nat → List (Nat × Tag) → List (Nat × Tag)
@@ -154,13 +186,54 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
         | _ => .fail
       | [] => .fail
     | _ => .fail
+  | .sub =>
+    -- p - y, the field element -y: no wrap-around while y is at most p.
+    match s.tags, w with
+    | .lit n :: b :: t, r :: w' =>
+      match c.node r with
+      | some (.neg y) =>
+        if n = P ∧ tagIs c b y = true ∧ y < r ∧ bnd b ≤ P then .next ⟨next, .val r P :: t, s.mem⟩ w'
+        else .fail
+      | _ => .fail
+    | _, _ => .fail
+  | .eq =>
+    match s.tags, w with
+    | a :: b :: t, r :: w' =>
+      match c.node r with
+      | some (.eq x y) =>
+        if exactPair c a b x y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
+      | _ => .fail
+    | _, _ => .fail
+  | .iszero =>
+    match s.tags, w with
+    | a :: t, r :: w' =>
+      match c.node r with
+      | some (.isZero x) => if exactIs c a x = true ∧ x < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
+      | _ => .fail
+    | _, _ => .fail
+  | .and =>
+    match s.tags, w with
+    | a :: b :: t, r :: w' =>
+      match c.node r with
+      | some (.and x y) =>
+        if exactPair c a b x y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
+      | _ => .fail
+    | _, _ => .fail
+  | .shr =>
+    match s.tags, w with
+    | .lit k :: a :: t, r :: w' =>
+      match c.node r with
+      | some (.shr k' x) =>
+        if k' = k ∧ k < 256 ∧ exactIs c a x = true ∧ x < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
+      | _ => .fail
+    | _, _ => .fail
   | .mod =>
+    -- Reducing a word that stands for a field element leaves that element, below p.
     match s.tags with
     | .val i _ :: .lit n :: t => if n = P then .next ⟨next, .val i (P - 1) :: t, s.mem⟩ w else .fail
-    | .word o :: .lit n :: t =>
+    | a :: .lit n :: t =>
       match w with
-      | r :: w' =>
-        if n = P ∧ c.node r = some (.input o) then .next ⟨next, .val r (P - 1) :: t, s.mem⟩ w' else .fail
+      | r :: w' => if n = P ∧ tagIs c a r = true then .next ⟨next, .val r (P - 1) :: t, s.mem⟩ w' else .fail
       | [] => .fail
     | _ => .fail
   | .addmod =>
@@ -186,6 +259,15 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .lt =>
     match s.tags with
     | .lit a :: .lit b :: t => .next ⟨next, .lit (if a < b then 1 else 0) :: t, s.mem⟩ w
+    | a :: b :: t =>
+      match w with
+      | r :: w' =>
+        match c.node r with
+        | some (.lt x y) =>
+          if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w'
+          else .fail
+        | _ => .fail
+      | [] => .fail
     | _ => .fail
   | .mload =>
     match s.tags with
@@ -222,7 +304,7 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .ret =>
     match s.tags with
     | .lit o :: .lit len :: _ =>
-      if o % 32 = 0 ∧ len = 32 * c.outs.length ∧ checkOuts s.mem o c.outs = true then .done else .fail
+      if o % 32 = 0 ∧ len = 32 * c.outs.length ∧ checkOuts c s.mem o c.outs = true then .done else .fail
     | _ => .fail
 
 def cstep (c : Ctx) (s : CState) (w : List Nat) : CStep :=
@@ -290,14 +372,14 @@ def forkOk (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w :
     | none => false
   | _ => false
 
-/-- A JUMPI whose condition is node `x`, held as a word below p so that the
-    word is zero exactly when the node is. -/
+/-- A JUMPI whose condition is exactly node `x`, so that the word is zero
+    exactly when the node is. -/
 def cforkVal (c : Ctx) (x : Nat) (s : CState) : Option (CState × CState) :=
   match c.instr s.pc with
   | some (.jumpi, len) =>
     match s.tags with
-    | .lit d :: .val i b :: t =>
-      if i = x ∧ b < P ∧ c.dest d = true then some (⟨d, t, s.mem⟩, ⟨s.pc + len, t, s.mem⟩) else none
+    | .lit d :: a :: t =>
+      if exactIs c a x = true ∧ c.dest d = true then some (⟨d, t, s.mem⟩, ⟨s.pc + len, t, s.mem⟩) else none
     | _ => none
   | _ => none
 
@@ -318,7 +400,7 @@ def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
 
 /-- On a path where node `x` is known nonzero (`nz`) or zero, slot `a` may be
     read as slot `b`: a word that stands for the chosen arm of an `ite` on `x`
-    is that `ite` node too. -/
+    is that `ite` node too, as a field element or exactly. -/
 def slotChoose (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
   decide (a = b) ||
     match b with
@@ -327,6 +409,11 @@ def slotChoose (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
       | some (.ite x' t e) =>
         decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && tagIs c a (if nz then t else e) &&
           decide (bnd a ≤ bb)
+      | _ => false
+    | .is o =>
+      match c.node o with
+      | some (.ite x' t e) =>
+        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && exactIs c a (if nz then t else e)
       | _ => false
     | _ => false
 

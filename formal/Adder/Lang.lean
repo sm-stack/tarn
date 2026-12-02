@@ -2,6 +2,12 @@
 The kernel language: a list of nodes, each naming earlier nodes by position.
 `eval` is its meaning and the reference every bytecode theorem is stated against.
 
+A node is a number. Most are field elements: `add`, `mul` and the like give a
+residue mod p. Some are words, kept as they are: a calldata word, a comparison,
+a shift. What tells them apart is only what a node's operation does; a word
+used in field arithmetic is first read as its residue with `ofWord`, and a
+field element is already a word below p.
+
 A node list may also be the body of a loop. Then `var` nodes name the body's
 parameters, whose values come from an `Env`: the state carried from turn to
 turn, and the number of turns left. A `loop` node of the kernel is one
@@ -22,6 +28,24 @@ inductive Node where
   | mul (x y : Nat)
   /-- `x` where `c` is not zero, `y` where it is. -/
   | ite (c x y : Nat)
+  /-- The field element `-x`. -/
+  | neg (x : Nat)
+  /-- The calldata word at byte offset `off`, as it is. -/
+  | word (off : Nat)
+  /-- This number, as it is. -/
+  | num (c : Nat)
+  /-- A word read as a field element: its residue. -/
+  | ofWord (x : Nat)
+  /-- `x` shifted right by `k` bits. -/
+  | shr (k x : Nat)
+  /-- 1 where the two are equal, 0 where they are not. -/
+  | eq (x y : Nat)
+  /-- 1 where `x` is below `y`, 0 where it is not. -/
+  | lt (x y : Nat)
+  /-- 1 where `x` is zero, 0 where it is not. -/
+  | isZero (x : Nat)
+  /-- Bitwise and. -/
+  | and (x y : Nat)
   /-- Parameter `j` of the loop this list is the body of, read as its residue. -/
   | var (j : Nat)
   /-- Component `j` of the state a loop ends in. The loop starts from the
@@ -61,7 +85,16 @@ def evalNode (cd : Calldata) (L : Loops) (env : Env) (vals : List Nat) : Node �
   | .const c => c % P
   | .add x y => (nth vals x + nth vals y) % P
   | .mul x y => (nth vals x * nth vals y) % P
-  | .ite c x y => (if nth vals c = 0 then nth vals y else nth vals x) % P
+  | .ite c x y => if nth vals c = 0 then nth vals y else nth vals x
+  | .neg x => (P - nth vals x % P) % P
+  | .word off => cd off
+  | .num c => c
+  | .ofWord x => nth vals x % P
+  | .shr k x => nth vals x / 2 ^ k
+  | .eq x y => if nth vals x = nth vals y then 1 else 0
+  | .lt x y => if nth vals x < nth vals y then 1 else 0
+  | .isZero x => if nth vals x = 0 then 1 else 0
+  | .and x y => Nat.land (nth vals x) (nth vals y)
   | .var j => env j % P
   | .loop b count init j => nth (L b (cd count) (init.map (nth vals))) j % P
 
@@ -119,6 +152,15 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .add x y => x < k ∧ y < k
   | .mul x y => x < k ∧ y < k
   | .ite c x y => c < k ∧ x < k ∧ y < k
+  | .neg x => x < k
+  | .word _ => True
+  | .num _ => True
+  | .ofWord x => x < k
+  | .shr _ x => x < k
+  | .eq x y => x < k ∧ y < k
+  | .lt x y => x < k ∧ y < k
+  | .isZero x => x < k
+  | .and x y => x < k ∧ y < k
   | .var _ => True
   | .loop _ _ init _ => allBelow k init
 
@@ -152,6 +194,15 @@ theorem evalNode_congr (cd : Calldata) (L : Loops) (env : Env) {l l' : List Nat}
   | .var _, _ => rfl
   | .loop _ _ init _, hr => by simp [evalNode, map_nth_congr h init hr]
   | .ite c x y, ⟨hc, hx, hy⟩ => by simp [evalNode, h c hc, h x hx, h y hy]
+  | .neg x, hx => by simp [evalNode, h x hx]
+  | .word _, _ => rfl
+  | .num _, _ => rfl
+  | .ofWord x, hx => by simp [evalNode, h x hx]
+  | .shr _ x, hx => by simp [evalNode, h x hx]
+  | .eq x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
+  | .lt x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
+  | .isZero x, hx => by simp [evalNode, h x hx]
+  | .and x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
   | .add x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
   | .mul x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
 
@@ -204,8 +255,48 @@ theorem den_input (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r off
 
 theorem den_ite (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c x y : Nat}
     (h : nodeAt g r = some (.ite c x y)) (hc : c < r) (hx : x < r) (hy : y < r) :
-    den cd L env g r = (if den cd L env g c = 0 then den cd L env g y else den cd L env g x) % P := by
+    den cd L env g r = if den cd L env g c = 0 then den cd L env g y else den cd L env g x := by
   rw [den_eq cd L env g r _ h ⟨hc, hx, hy⟩]; rfl
+
+theorem den_neg (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
+    (h : nodeAt g r = some (.neg x)) (hx : x < r) : den cd L env g r = (P - den cd L env g x % P) % P := by
+  rw [den_eq cd L env g r _ h hx]; rfl
+
+theorem den_word (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r off : Nat}
+    (h : nodeAt g r = some (.word off)) : den cd L env g r = cd off := by
+  rw [den_eq cd L env g r _ h trivial]; rfl
+
+theorem den_num (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
+    (h : nodeAt g r = some (.num c)) : den cd L env g r = c := by
+  rw [den_eq cd L env g r _ h trivial]; rfl
+
+theorem den_ofWord (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
+    (h : nodeAt g r = some (.ofWord x)) (hx : x < r) : den cd L env g r = den cd L env g x % P := by
+  rw [den_eq cd L env g r _ h hx]; rfl
+
+theorem den_shr (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r k x : Nat}
+    (h : nodeAt g r = some (.shr k x)) (hx : x < r) : den cd L env g r = den cd L env g x / 2 ^ k := by
+  rw [den_eq cd L env g r _ h hx]; rfl
+
+theorem den_eqNode (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.eq x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = if den cd L env g x = den cd L env g y then 1 else 0 := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+
+theorem den_lt (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.lt x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = if den cd L env g x < den cd L env g y then 1 else 0 := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+
+theorem den_isZero (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
+    (h : nodeAt g r = some (.isZero x)) (hx : x < r) :
+    den cd L env g r = if den cd L env g x = 0 then 1 else 0 := by
+  rw [den_eq cd L env g r _ h hx]; rfl
+
+theorem den_and (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+    (h : nodeAt g r = some (.and x y)) (hx : x < r) (hy : y < r) :
+    den cd L env g r = Nat.land (den cd L env g x) (den cd L env g y) := by
+  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
 
 theorem den_var (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
     (h : nodeAt g r = some (.var j)) : den cd L env g r = env j % P := by

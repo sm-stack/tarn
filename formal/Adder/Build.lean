@@ -33,9 +33,56 @@ instance : HAdd V V (K V) := ⟨fun x y => emit (.add x.id y.id)⟩
 
 instance : HMul V V (K V) := ⟨fun x y => emit (.mul x.id y.id)⟩
 
+/-- A word in a kernel under construction: a node kept as it is, not reduced.
+    Comparisons and shifts work on words. -/
+structure Word where
+  id : Nat
+
+def emitWord (n : Node) : K Word := fun s => (⟨s.count⟩, { s with rev := n :: s.rev, count := s.count + 1 })
+
+/-- Argument `k` of a Solidity call, as the word it is. -/
+def argWord (k : Nat) : K Word := emitWord (.word (4 + 32 * k))
+
+/-- The calldata word at byte offset `off`, as it is. -/
+def wordAt (off : Nat) : K Word := emitWord (.word off)
+
+/-- This number as a word. -/
+def num (c : Nat) : K Word := emitWord (.num c)
+
+/-- A word read as a field element: its residue. -/
+def Word.toField (x : Word) : K V := emit (.ofWord x.id)
+
+/-- A field element is a word below p. -/
+def V.asWord (x : V) : Word := ⟨x.id⟩
+
+/-- The field element `-x`. -/
+def neg (x : V) : K V := emit (.neg x.id)
+
+instance : HSub V V (K V) := ⟨fun x y => do
+  let minus ← neg y
+  emit (.add x.id minus.id)⟩
+
+/-- `x` shifted right by `k` bits. -/
+def shr (k : Nat) (x : Word) : K Word := emitWord (.shr k x.id)
+
+/-- 1 where the two are equal, 0 where they are not. -/
+def equal (x y : Word) : K Word := emitWord (.eq x.id y.id)
+
+/-- 1 where `x` is below `y`, 0 where it is not. -/
+def below (x y : Word) : K Word := emitWord (.lt x.id y.id)
+
+/-- 1 where `x` is zero, 0 where it is not: also the negation of a 0-or-1 word. -/
+def isZero (x : Word) : K Word := emitWord (.isZero x.id)
+
+/-- Bitwise and: on 0-or-1 words, both. -/
+def both (x y : Word) : K Word := emitWord (.and x.id y.id)
+
 /-- `x` where `c` is not zero, `y` where it is. Both are part of the kernel;
     the bytecode may compute only the one it needs. -/
-def ite (c x y : V) : K V := emit (.ite c.id x.id y.id)
+def ite (c : Word) (x y : V) : K V := emit (.ite c.id x.id y.id)
+
+/-- The same, choosing between words. -/
+def iteWord (c x y : Word) : K Word := emitWord (.ite c.id x.id y.id)
 
 /-- A calldata word used as it is, not as a field element: a number of turns. -/
 structure Count where
