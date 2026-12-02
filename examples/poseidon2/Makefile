@@ -1,5 +1,7 @@
 # check     Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
 # regen     rebuild the proved artifacts from the Lean source (about 3 minutes).
+# proofs    rewrite only the Lean files that prove them, from the bytecode and
+#           witnesses already there (seconds); for a change to the checker.
 # evm       Rust-source path: straight-line and looped bytecode, no Lean proof.
 # verbatim  kernels as Yul `verbatim`: a wrapper object, and inlined into solc's IR.
 # marginal  baseline gas of a second permutation over loaded constants.
@@ -21,7 +23,7 @@ GEN       := lake env lean --run Gen.lean
 SELECTOR  := da5fb280
 KERNEL_AT := 0x00000000000000000000000000000000000A11b5
 
-.PHONY: check lean tamper diff regen graphs evm verbatim marginal consts tools harness
+.PHONY: check lean tamper diff regen proofs graphs evm verbatim marginal consts tools harness
 
 check: lean tamper diff
 
@@ -53,6 +55,11 @@ regen: tools
 	mkdir -p out/lean
 	cd formal && lake build Poseidon2.Source && lake env lean --run Export.lean > ../out/lean/permute.graph
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
+	$(MAKE) proofs
+
+proofs:
+	$(MAKE) -C $(ROOT) lean
+	cd formal && lake build Poseidon2.Source
 	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Poseidon2/Artifact.lean
 	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
 

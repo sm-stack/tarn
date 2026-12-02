@@ -7,9 +7,9 @@ import Adder.Check
 namespace Adder
 
 /-- What a tag promises about the word it labels. -/
-def TagOk (cd : Calldata) (env : Env) (g : List Node) : Tag → Nat → Prop
+def TagOk (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : Tag → Nat → Prop
   | .lit c, v => v = c
-  | .val i b, v => v % P = den cd env g i ∧ v ≤ b
+  | .val i b, v => v % P = den cd L env g i ∧ v ≤ b
   | .word o, v => v = cd o
   | .exact k, v => v = env k ∧ v < W
   | .pos k, v => v = env k ∧ v < W ∧ 0 < v
@@ -72,16 +72,16 @@ theorem rel_swapN {α β : Type} {R : α → β → Prop} {j : Nat} {ts ts' : Li
       · simp at h
 
 /-- Tagged memory and real memory hold the same offsets, each word as its tag says. -/
-def MemOk (cd : Calldata) (env : Env) (g : List Node) : List (Nat × Tag) → List (Nat × Nat) → Prop :=
-  Rel (fun p q => p.1 = q.1 ∧ TagOk cd env g p.2 q.2)
+def MemOk (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List (Nat × Tag) → List (Nat × Nat) → Prop :=
+  Rel (fun p q => p.1 = q.1 ∧ TagOk cd L env g p.2 q.2)
 
-theorem mem_lookup {cd : Calldata} {env : Env} {g : List Node} :
+theorem mem_lookup {cd : Calldata} {L : Loops} {env : Env} {g : List Node} :
     ∀ (mt : List (Nat × Tag)) (mem : List (Nat × Nat)) (k : Nat) (t : Tag),
-      MemOk cd env g mt mem → lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk cd env g t v
+      MemOk cd L env g mt mem → lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk cd L env g t v
   | [], _, _, _, _, h => by simp [lookup] at h
   | _ :: _, [], _, _, hr, _ => by simp [MemOk, Rel] at hr
   | (o, t0) :: mt, (o', v0) :: mem, k, t, hr, h => by
-      have hr' : (o = o' ∧ TagOk cd env g t0 v0) ∧ MemOk cd env g mt mem := hr
+      have hr' : (o = o' ∧ TagOk cd L env g t0 v0) ∧ MemOk cd L env g mt mem := hr
       obtain ⟨⟨ho, h0⟩, hrest⟩ := hr'
       subst ho
       by_cases hk : o = k
@@ -105,9 +105,9 @@ theorem ctx_node {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat} {nd : Node
     exact graph_node hc.graph hr h
   · cases h
 
-theorem tagIs_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
-    {t : Tag} {v x : Nat} (ht : TagOk cd env g t v) (h : tagIs c t x = true) :
-    v % P = den cd env g x ∧ v ≤ bnd t := by
+theorem tagIs_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
+    {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : tagIs c t x = true) :
+    v % P = den cd L env g x ∧ v ≤ bnd t := by
   cases t with
   | val i b =>
     have : i = x := by simpa [tagIs] using h
@@ -121,7 +121,7 @@ theorem tagIs_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : 
     · rename_i k' hk
       have : k' = v := by simpa using h
       subst this
-      exact ⟨(den_const cd env g (ctx_node hc hk)).symm, Nat.le_refl _⟩
+      exact ⟨(den_const cd L env g (ctx_node hc hk)).symm, Nat.le_refl _⟩
     · simp at h
   | word o =>
     have hv : v = cd o := ht
@@ -131,7 +131,7 @@ theorem tagIs_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : 
     · rename_i o' ho
       have : o' = o := by simpa using h
       subst this
-      refine ⟨(den_input cd env g (ctx_node hc ho)).symm, ?_⟩
+      refine ⟨(den_input cd L env g (ctx_node hc ho)).symm, ?_⟩
       have := hcd o'
       simp only [bnd]
       omega
@@ -141,12 +141,12 @@ theorem tagIs_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : 
   | pred k => simp [tagIs] at h
 
 /-- Both operands stand for the two nodes read, in one order or the other. -/
-theorem okPair_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem okPair_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {a b : Tag} {va vb x y : Nat}
     (hcd : ∀ o, cd o < W)
-    (ha : TagOk cd env g a va) (hb : TagOk cd env g b vb) (h : okPair c a b x y = true) :
+    (ha : TagOk cd L env g a va) (hb : TagOk cd L env g b vb) (h : okPair c a b x y = true) :
     va ≤ bnd a ∧ vb ≤ bnd b ∧
-      ((va % P = den cd env g x ∧ vb % P = den cd env g y) ∨ (va % P = den cd env g y ∧ vb % P = den cd env g x)) := by
+      ((va % P = den cd L env g x ∧ vb % P = den cd L env g y) ∨ (va % P = den cd L env g y ∧ vb % P = den cd L env g x)) := by
   simp only [okPair, Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
   · have ⟨e1, b1⟩ := tagIs_sound hc hcd ha h1
@@ -160,10 +160,10 @@ theorem P_pos : 0 < P := by decide
 
 theorem P_lt_W : P < W := by decide
 
-theorem checkOuts_sound {cd : Calldata} {env : Env} {g : List Node} {mt : List (Nat × Tag)} {mem : List (Nat × Nat)}
-    (hm : MemOk cd env g mt mem) :
+theorem checkOuts_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)} {mem : List (Nat × Nat)}
+    (hm : MemOk cd L env g mt mem) :
     ∀ (outs : List Nat) (off : Nat), checkOuts mt off outs = true →
-      readWords mem off outs.length = some (outs.map (den cd env g))
+      readWords mem off outs.length = some (outs.map (den cd L env g))
   | [], _, _ => rfl
   | o :: os, off, h => by
       simp only [checkOuts] at h
@@ -174,7 +174,7 @@ theorem checkOuts_sound {cd : Calldata} {env : Env} {g : List Node} {mt : List (
         subst hro
         obtain ⟨v, hv, hmod, hle⟩ := mem_lookup mt mem off _ hm hl
         have hvP : v < P := Nat.lt_of_le_of_lt hle hb
-        have hval : v = den cd env g r := by rw [← hmod, Nat.mod_eq_of_lt hvP]
+        have hval : v = den cd L env g r := by rw [← hmod, Nat.mod_eq_of_lt hvP]
         have ih := checkOuts_sound hm os (off + 32) hrest
         simp [readWords, hv, ih, hval]
       · simp at h
@@ -199,17 +199,17 @@ theorem rel_cons3 {α β : Type} {R : α → β → Prop} {a b c : α} {t : List
   exact ⟨va, vb, vc, sl', rfl, ha, hb, hc, h''⟩
 
 /-- A literal on the tag stack is that word on the machine's. -/
-theorem rel_lit {cd : Calldata} {env : Env} {g : List Node} {k : Nat} {t : List Tag} {st : List Nat}
-    (h : Rel (TagOk cd env g) (.lit k :: t) st) : ∃ sl, st = k :: sl ∧ Rel (TagOk cd env g) t sl := by
+theorem rel_lit {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : Nat} {t : List Tag} {st : List Nat}
+    (h : Rel (TagOk cd L env g) (.lit k :: t) st) : ∃ sl, st = k :: sl ∧ Rel (TagOk cd L env g) t sl := by
   obtain ⟨v, sl, rfl, hv, ht⟩ := rel_cons h
   have : v = k := hv
   subst this
   exact ⟨sl, rfl, ht⟩
 
 /-- Subtracting one from a nonzero word by adding 2^256 - 1. -/
-theorem pred_ok {cd : Calldata} {env : Env} {g : List Node} {k v a : Nat}
+theorem pred_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k v a : Nat}
     (hv : v = env k) (hlt : v < W) (hgt : 0 < v) (ha : a = W - 1) :
-    TagOk cd env g (.pred k) ((v + a) % W) := by
+    TagOk cd L env g (.pred k) ((v + a) % W) := by
   subst ha
   have e : v + (W - 1) = (v - 1) + W := by omega
   have hmod : (v + (W - 1)) % W = v - 1 := by
@@ -218,9 +218,9 @@ theorem pred_ok {cd : Calldata} {env : Env} {g : List Node} {k v a : Nat}
   rw [hmod, ← hv]
   exact ⟨by omega, hlt⟩
 
-theorem copy_ok {cd : Calldata} {env : Env} {g : List Node} :
+theorem copy_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} :
     ∀ (n : Nat) (src : List Nat) (dest : Nat) (mt : List (Nat × Tag)) (mem : List (Nat × Nat)),
-      MemOk cd env g mt mem → MemOk cd env g (copyTags src dest n mt) (copyWords src dest n mem)
+      MemOk cd L env g mt mem → MemOk cd L env g (copyTags src dest n mt) (copyWords src dest n mem)
   | 0, _, _, _, _, h => h
   | n + 1, src, dest, mt, mem, h => by
       simp only [copyTags, copyWords]
@@ -321,15 +321,15 @@ theorem dest_sound {g : List Node} {c : Ctx} (hc : CtxOk g c) {d : Nat}
 /-! ### One instruction -/
 
 /-- The machine is where the checker thinks it is, and the tags describe it. -/
-def StateOk (cd : Calldata) (env : Env) (g : List Node) (s : CState) (m : Machine) : Prop :=
-  m.pc = s.pc ∧ Rel (TagOk cd env g) s.tags m.stack ∧ MemOk cd env g s.mem m.mem
+def StateOk (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (s : CState) (m : Machine) : Prop :=
+  m.pc = s.pc ∧ Rel (TagOk cd L env g) s.tags m.stack ∧ MemOk cd L env g s.mem m.mem
 
 /-- One accepted instruction: the machine takes the same step and the tags still describe it. -/
-theorem cexec_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
-    (hs : Rel (TagOk cd env g) s.tags m.stack) (hm : MemOk cd env g s.mem m.mem)
+    (hs : Rel (TagOk cd L env g) s.tags m.stack) (hm : MemOk cd L env g s.mem m.mem)
     (h : cexec c i nxt s w = .next s' w') :
-    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk cd env g s' m' := by
+    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk cd L env g s' m' := by
   obtain ⟨spc, tags, mt⟩ := s
   obtain ⟨mpc, st, mem⟩ := m
   simp only at hs hm
@@ -410,7 +410,7 @@ theorem cexec_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
             obtain ⟨la, lb, hor⟩ := okPair_sound hc hcd ha hb hok
             have hsum : va + vb < W := by omega
             refine ⟨⟨nxt, (va + vb) % W :: sl, mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
-            · rw [Nat.mod_eq_of_lt hsum, den_add cd env g (ctx_node hc hn) hx hy, Nat.add_mod]
+            · rw [Nat.mod_eq_of_lt hsum, den_add cd L env g (ctx_node hc hn) hx hy, Nat.add_mod]
               rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
               · rw [e1, e2]
               · rw [e1, e2, Nat.add_comm]
@@ -436,7 +436,7 @@ theorem cexec_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
           obtain ⟨_, _, hor⟩ := okPair_sound hc hcd ha hb hok
           have hP : P ≠ 0 := Nat.pos_iff_ne_zero.mp P_pos
           refine ⟨⟨nxt, (va + vb) % P :: sl, mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
-          · rw [Nat.mod_mod, den_add cd env g (ctx_node hc hn) hx hy, Nat.add_mod]
+          · rw [Nat.mod_mod, den_add cd L env g (ctx_node hc hn) hx hy, Nat.add_mod]
             rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
             · rw [e1, e2]
             · rw [e1, e2, Nat.add_comm]
@@ -461,7 +461,7 @@ theorem cexec_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
           obtain ⟨_, _, hor⟩ := okPair_sound hc hcd ha hb hok
           have hP : P ≠ 0 := Nat.pos_iff_ne_zero.mp P_pos
           refine ⟨⟨nxt, (va * vb) % P :: sl, mem⟩, by simp [execI, hP], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
-          · rw [Nat.mod_mod, den_mul cd env g (ctx_node hc hn) hx hy, Nat.mul_mod]
+          · rw [Nat.mod_mod, den_mul cd L env g (ctx_node hc hn) hx hy, Nat.mul_mod]
             rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
             · rw [e1, e2]
             · rw [e1, e2, Nat.mul_comm]
@@ -559,10 +559,10 @@ theorem cexec_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
     · cases h
 
 /-- Only RETURN ends the check, and then the machine returns the output nodes' values. -/
-theorem cexec_done {cd : Calldata} {env : Env} {g : List Node} {c : Ctx}
+theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
-    (hs : Rel (TagOk cd env g) s.tags m.stack) (hm : MemOk cd env g s.mem m.mem)
-    (h : cexec c i nxt s w = .done) : execI cd c.code i nxt m = .done (c.outs.map (den cd env g)) := by
+    (hs : Rel (TagOk cd L env g) s.tags m.stack) (hm : MemOk cd L env g s.mem m.mem)
+    (h : cexec c i nxt s w = .done) : execI cd c.code i nxt m = .done (c.outs.map (den cd L env g)) := by
   obtain ⟨spc, tags, mt⟩ := s
   obtain ⟨mpc, st, mem⟩ := m
   simp only at hs hm
@@ -646,10 +646,10 @@ theorem cexec_done {cd : Calldata} {env : Env} {g : List Node} {c : Ctx}
 
 /-! ### Steps, segments, whole runs -/
 
-theorem cstep_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem cstep_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {s s' : CState} {w w' : List Nat} {m : Machine}
-    (hs : StateOk cd env g s m) (h : cstep c s w = .next s' w') :
-    ∃ m', step cd c.code m = .next m' ∧ StateOk cd env g s' m' := by
+    (hs : StateOk cd L env g s m) (h : cstep c s w = .next s' w') :
+    ∃ m', step cd c.code m = .next m' ∧ StateOk cd L env g s' m' := by
   unfold cstep at h
   split at h
   · rename_i i len hi
@@ -661,9 +661,9 @@ theorem cstep_next {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
     exact hm'
   · cases h
 
-theorem cstep_done {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem cstep_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s : CState} {w : List Nat} {m : Machine}
-    (hs : StateOk cd env g s m) (h : cstep c s w = .done) : step cd c.code m = .done (c.outs.map (den cd env g)) := by
+    (hs : StateOk cd L env g s m) (h : cstep c s w = .done) : step cd c.code m = .done (c.outs.map (den cd L env g)) := by
   unfold cstep at h
   split at h
   · rename_i i len hi
@@ -682,11 +682,11 @@ theorem reaches_done {cd : Calldata} {code : List Nat} {m : Machine} {out : List
   ⟨1, by simp [exec, h]⟩
 
 /-- Checked steps that stop at a state: the machine gets to a state it describes. -/
-theorem crun_at {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem crun_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {b : CState} {out : List Nat}
-    (k : ∀ m', StateOk cd env g b m' → Reaches cd c.code m' out) :
+    (k : ∀ m', StateOk cd L env g b m' → Reaches cd c.code m' out) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
-      StateOk cd env g s m → crun c n s w = .at b → Reaches cd c.code m out
+      StateOk cd L env g s m → crun c n s w = .at b → Reaches cd c.code m out
   | 0, s, _, m, hs, h => by
       simp only [crun] at h
       cases h
@@ -701,10 +701,10 @@ theorem crun_at {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxO
       · cases h
 
 /-- Checked steps that end in RETURN: the machine returns the kernel's outputs. -/
-theorem crun_done {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem crun_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
-      StateOk cd env g s m → crun c n s w = .done → Reaches cd c.code m (c.outs.map (den cd env g))
+      StateOk cd L env g s m → crun c n s w = .done → Reaches cd c.code m (c.outs.map (den cd L env g))
   | 0, _, _, _, _, h => by simp [crun] at h
   | n + 1, s, w, m, hs, h => by
       simp only [crun] at h
@@ -718,16 +718,16 @@ theorem crun_done {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : Ct
 
 /-! ### A branch on a region parameter -/
 
-theorem rel_map {cd : Calldata} {env : Env} {g : List Node} {f : Tag → Tag}
-    (hf : ∀ t v, TagOk cd env g t v → TagOk cd env g (f t) v) :
-    ∀ (ts : List Tag) (st : List Nat), Rel (TagOk cd env g) ts st → Rel (TagOk cd env g) (ts.map f) st
+theorem rel_map {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {f : Tag → Tag}
+    (hf : ∀ t v, TagOk cd L env g t v → TagOk cd L env g (f t) v) :
+    ∀ (ts : List Tag) (st : List Nat), Rel (TagOk cd L env g) ts st → Rel (TagOk cd L env g) (ts.map f) st
   | [], [], _ => by simp [Rel]
   | [], _ :: _, h => by simp [Rel] at h
   | _ :: _, [], h => by simp [Rel] at h
   | t :: ts, v :: st, h => ⟨hf t v h.1, rel_map hf ts st h.2⟩
 
-theorem toPos_ok {cd : Calldata} {env : Env} {g : List Node} {k : Nat} (hk : env k ≠ 0) :
-    ∀ (t : Tag) (v : Nat), TagOk cd env g t v → TagOk cd env g (toPos k t) v
+theorem toPos_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : Nat} (hk : env k ≠ 0) :
+    ∀ (t : Tag) (v : Nat), TagOk cd L env g t v → TagOk cd L env g (toPos k t) v
   | .exact j, v, h => by
       simp only [toPos]
       split
@@ -742,8 +742,8 @@ theorem toPos_ok {cd : Calldata} {env : Env} {g : List Node} {k : Nat} (hk : env
   | .pos _, _, h => h
   | .pred _, _, h => h
 
-theorem toZero_ok {cd : Calldata} {env : Env} {g : List Node} {k : Nat} (hk : env k = 0) :
-    ∀ (t : Tag) (v : Nat), TagOk cd env g t v → TagOk cd env g (toZero k t) v
+theorem toZero_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : Nat} (hk : env k = 0) :
+    ∀ (t : Tag) (v : Nat), TagOk cd L env g t v → TagOk cd L env g (toZero k t) v
   | .exact j, v, h => by
       simp only [toZero]
       split
@@ -761,10 +761,10 @@ theorem toZero_ok {cd : Calldata} {env : Env} {g : List Node} {k : Nat} (hk : en
 
 /-- The machine takes the JUMPI when the parameter is not zero and passes it
     when it is; either way the matching state describes it. -/
-theorem cfork_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {k : Nat} {s t f : CState} {m : Machine} (hs : StateOk cd env g s m) (h : cfork c k s = some (t, f)) :
+theorem cfork_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {k : Nat} {s t f : CState} {m : Machine} (hs : StateOk cd L env g s m) (h : cfork c k s = some (t, f)) :
     ∃ m', step cd c.code m = .next m' ∧
-      ((env k ≠ 0 ∧ StateOk cd env g t m') ∨ (env k = 0 ∧ StateOk cd env g f m')) := by
+      ((env k ≠ 0 ∧ StateOk cd L env g t m') ∨ (env k = 0 ∧ StateOk cd L env g f m')) := by
   obtain ⟨spc, tags, mt⟩ := s
   obtain ⟨mpc, st, mem⟩ := m
   obtain ⟨hpc, hst, hmem⟩ := hs
@@ -796,11 +796,11 @@ theorem cfork_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : 
 
 /-- FORK. Checked steps up to a JUMPI on parameter `k`: what holds from the
     taken state when `k` is not zero and from the other when it is, holds from here. -/
-theorem fork_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem fork_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n k : Nat} {a taken fall : CState} {w : List Nat}
-    (h : forkOk c n a k taken fall w = true) {m : Machine} (hm : StateOk cd env g a m) {out : List Nat}
-    (kT : env k ≠ 0 → ∀ m', StateOk cd env g taken m' → Reaches cd c.code m' out)
-    (kF : env k = 0 → ∀ m', StateOk cd env g fall m' → Reaches cd c.code m' out) :
+    (h : forkOk c n a k taken fall w = true) {m : Machine} (hm : StateOk cd L env g a m) {out : List Nat}
+    (kT : env k ≠ 0 → ∀ m', StateOk cd L env g taken m' → Reaches cd c.code m' out)
+    (kF : env k = 0 → ∀ m', StateOk cd L env g fall m' → Reaches cd c.code m' out) :
     Reaches cd c.code m out := by
   unfold forkOk at h
   split at h
@@ -817,12 +817,131 @@ theorem fork_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
     · cases h
   · cases h
 
+theorem all2_rel {α β γ : Type} {p : α → β → Bool} {R : β → γ → Prop} {R' : α → γ → Prop}
+    (hp : ∀ a b v, p a b = true → R b v → R' a v) :
+    ∀ (as : List α) (bs : List β) (vs : List γ), all2 p as bs = true → Rel R bs vs → Rel R' as vs
+  | [], [], [], _, _ => by simp [Rel]
+  | [], [], _ :: _, _, h => by simp [Rel] at h
+  | [], _ :: _, _, h, _ => by simp [all2] at h
+  | _ :: _, [], _, h, _ => by simp [all2] at h
+  | _ :: _, _ :: _, [], _, h => by simp [Rel] at h
+  | a :: as, b :: bs, v :: vs, h, hr => by
+      simp only [all2, Bool.and_eq_true] at h
+      exact ⟨hp a b v h.1 hr.1, all2_rel hp as bs vs h.2 hr.2⟩
+
+/-! ### A branch on a node's value -/
+
+/-- What a path knows about a condition: it took the branch for nonzero, or the other. -/
+def Chosen (v : Nat) : Bool → Prop
+  | true => v ≠ 0
+  | false => v = 0
+
+theorem cforkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {x : Nat} {s t f : CState} {m : Machine} (hs : StateOk cd L env g s m) (h : cforkVal c x s = some (t, f)) :
+    ∃ m', step cd c.code m = .next m' ∧
+      ((Chosen (den cd L env g x) true ∧ StateOk cd L env g t m') ∨
+        (Chosen (den cd L env g x) false ∧ StateOk cd L env g f m')) := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, hmem⟩ := hs
+  simp only at hpc hst hmem
+  subst hpc
+  unfold cforkVal at h
+  split at h
+  · rename_i len hi
+    simp only at h
+    split at h
+    · rename_i d i b tl
+      split at h
+      · rename_i hcond
+        obtain ⟨hi', hb, hd⟩ := hcond
+        subst hi'
+        cases h
+        obtain ⟨sl, rfl, hs1⟩ := rel_lit hst
+        obtain ⟨vc, sl1, rfl, hvc, ht⟩ := rel_cons hs1
+        obtain ⟨hval, hle⟩ := hvc
+        have hv : vc = den cd L env g i := by rw [← hval, Nat.mod_eq_of_lt (by omega)]
+        have hdec := instr_decode hc hi
+        by_cases hz : vc = 0
+        · exact ⟨⟨mpc + len, sl1, mem⟩, by simp [step, hdec, execI, hz], Or.inr ⟨by rw [← hv]; exact hz, rfl, ht, hmem⟩⟩
+        · exact ⟨⟨d, sl1, mem⟩, by simp [step, hdec, execI, hz, dest_sound hc hd],
+            Or.inl ⟨by rw [← hv]; exact hz, rfl, ht, hmem⟩⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- BRANCH. Checked steps up to a JUMPI on node `x`: what holds from the taken
+    state when `x` is not zero and from the other when it is, holds from here.
+    Two branches join by ending in the same state and sharing what follows. -/
+theorem forkVal_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {n x : Nat} {a taken fall : CState} {w : List Nat}
+    (h : forkValOk c n a x taken fall w = true) {m : Machine} (hm : StateOk cd L env g a m) {out : List Nat}
+    (kT : Chosen (den cd L env g x) true → ∀ m', StateOk cd L env g taken m' → Reaches cd c.code m' out)
+    (kF : Chosen (den cd L env g x) false → ∀ m', StateOk cd L env g fall m' → Reaches cd c.code m' out) :
+    Reaches cd c.code m out := by
+  unfold forkValOk at h
+  split at h
+  · rename_i s hrun
+    split at h
+    · rename_i t f hf
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine crun_at hc hcd (b := s) (fun m' hs' => ?_) n a w m hm hrun
+      obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hs' hf
+      rcases hcase with ⟨hk, ht⟩ | ⟨hk, hf'⟩
+      · exact reaches_next hstep (kT hk m'' ht)
+      · exact reaches_next hstep (kF hk m'' hf')
+    · cases h
+  · cases h
+
+theorem slotChoose_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {x : Nat} {nz : Bool} (hfact : Chosen (den cd L env g x) nz) (b a : Tag) (v : Nat)
+    (h : slotChoose c x nz b a = true) (ha : TagOk cd L env g a v) : TagOk cd L env g b v := by
+  simp only [slotChoose, Bool.or_eq_true, decide_eq_true_eq] at h
+  rcases h with rfl | h
+  · exact ha
+  · split at h
+    · rename_i o bb p ba
+      split at h
+      · rename_i x' t e hn
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨⟨hx, hlt⟩, hp⟩, hbound⟩ := h
+        subst hx
+        obtain ⟨hval, hle⟩ := ha
+        refine ⟨?_, Nat.le_trans hle hbound⟩
+        rw [den_ite cd L env g (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2]
+        cases nz with
+        | true =>
+          have hne : den cd L env g x' ≠ 0 := hfact
+          simp only [if_true] at hp
+          subst hp
+          rw [if_neg hne, ← hval, Nat.mod_mod]
+        | false =>
+          have he : den cd L env g x' = 0 := hfact
+          have hp' : p = e := by simpa using hp
+          subst hp'
+          rw [if_pos he, ← hval, Nat.mod_mod]
+      · cases h
+    · cases h
+
+/-- CHOOSE. On a path that knows which way the condition went, the arm it
+    computed is the `ite` node. -/
+theorem choose_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {x : Nat} {nz : Bool} (hfact : Chosen (den cd L env g x) nz) {a b : CState} {m : Machine}
+    (h : chooseOk c x nz a b = true) (hm : StateOk cd L env g a m) : StateOk cd L env g b m := by
+  simp only [chooseOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hpc, hslots⟩, hmem⟩ := h
+  obtain ⟨mpc, mst, mmem⟩ := hm
+  refine ⟨by rw [mpc, hpc], all2_rel (slotChoose_sound hc hfact) _ _ _ hslots mst, ?_⟩
+  rw [hmem]
+  exact mmem
+
 /-- SEGMENT. An accepted segment carries any machine its first state describes
     to one its last state describes; what holds from there holds from here. -/
-theorem seg_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem seg_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n : Nat} {a b : CState} {w : List Nat} (h : segOk c n a b w = true)
-    {m : Machine} (hm : StateOk cd env g a m) {out : List Nat}
-    (k : ∀ m', StateOk cd env g b m' → Reaches cd c.code m' out) : Reaches cd c.code m out := by
+    {m : Machine} (hm : StateOk cd L env g a m) {out : List Nat}
+    (k : ∀ m', StateOk cd L env g b m' → Reaches cd c.code m' out) : Reaches cd c.code m out := by
   unfold segOk at h
   split at h
   · rename_i s hrun
@@ -832,9 +951,9 @@ theorem seg_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : Ct
   · cases h
 
 /-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
-theorem last_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem last_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk c n a w = true)
-    {m : Machine} (hm : StateOk cd env g a m) : Reaches cd c.code m (c.outs.map (den cd env g)) := by
+    {m : Machine} (hm : StateOk cd L env g a m) : Reaches cd c.code m (c.outs.map (den cd L env g)) := by
   unfold lastOk at h
   split at h
   · rename_i hrun
@@ -842,7 +961,7 @@ theorem last_sound {cd : Calldata} {env : Env} {g : List Node} {c : Ctx} (hc : C
   · cases h
 
 /-- The machine starts as the first checker state says: at offset 0, empty. -/
-theorem start_ok (cd : Calldata) (env : Env) (g : List Node) : StateOk cd env g ⟨0, [], []⟩ ⟨0, [], []⟩ :=
+theorem start_ok (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : StateOk cd L env g ⟨0, [], []⟩ ⟨0, [], []⟩ :=
   ⟨rfl, by simp [Rel], by simp [MemOk, Rel]⟩
 
 end Adder

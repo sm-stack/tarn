@@ -5,8 +5,10 @@ that the bytecode computes the Lean source.
 
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers one case of that: arithmetic over the BN254
-scalar field (`input`, `const`, `add`, `mul`) with no value-dependent control
-flow.
+scalar field (`input`, `const`, `add`, `mul`), a conditional (`ite`) and a
+loop whose number of turns is an input (`loop`). The optimizer compiles the
+arithmetic; for the last two the rules are proved but the bytecode is still
+written by hand.
 
 Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
 Solidity call `permute(uint256,uint256,uint256,uint256)`:
@@ -29,20 +31,12 @@ tags instead of words, following jumps as they are taken. Its soundness is
 proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
-A loop whose number of turns is an input has its own rule, `loop_sound`: the
-body is checked once and the rule covers every count by induction.
-`formal/Adder/LoopToy.lean` uses it on a hand-assembled `pow(x, n)` and proves
-that the code returns `x ^ n mod p` for every `n`. Nothing generates such
-loops yet.
-
-    theorem permute_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
-        Returns cd permuteCode (denote permute cd)
-
-`Returns` says the code reaches RETURN with those words; gas is not modelled.
-Axioms: `propext`, `Quot.sound`. What a reader has to review: the kernel's
-source, `formal/Adder/Lang.lean` (what a source means) and
-`formal/Adder/Evm.lean` (what the opcodes do). The checker, its soundness
-proof and the generated artifact files need no review: Lean checks them.
+Control flow that depends on an input has its own rules. A branch is checked
+on both sides, which join by reaching the same checker state. A loop's body is
+checked once, and `loop_sound` covers every number of turns by induction. Two
+hand-assembled examples use them: `IteToy.lean` (one of two computations,
+chosen by an argument) and `LoopToy.lean`, which proves that a contract
+written as a loop in the language returns `x ^ n mod p` for every `n`.
 
 ## Layout
 
@@ -113,12 +107,14 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 - In everything the optimizer produces, jump targets and branch conditions
   are literals: a loop runs a fixed number of times and nothing branches on
-  an input. The rule for an input-dependent loop is proved but only used by
-  hand; its body may not use memory, and its result cannot yet flow back into
-  code outside the loop.
-- The language has no branches, loops, subtraction, comparison, memory,
-  hashing or precompiles yet, and so no way to reject an input or to hold
-  several functions behind a dispatcher.
+  an input. The rules for input-dependent branches and loops are used by hand
+  only: the optimizer does not emit such code and `Gen` does not write its
+  checker states.
+- A loop's count is a calldata word, its body may not use memory, and loops
+  do not nest. A branch condition must be a reduced field element.
+- The language has no subtraction, comparison, memory, hashing or
+  precompiles yet, and so no way to reject an input or to hold several
+  functions behind a dispatcher.
 - No SHL in the Lean semantics, so proved builds double with ADD.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. Its agreement with a real EVM rests on the revm

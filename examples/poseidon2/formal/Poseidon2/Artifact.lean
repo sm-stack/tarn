@@ -26,15 +26,15 @@ def tableT : Trie (Instr × Nat) :=
 
 abbrev ctx : Ctx := ⟨graphT, 1190, tableT, 6383, code, [1188, 1187, 1189, 1184]⟩
 
-theorem graph_ok : graphOk (compile Poseidon2.permute).1 ctx.graph ctx.nodes = true := by decide +kernel
+theorem graph_ok : graphOk (compile Poseidon2.permute).nodes ctx.graph ctx.nodes = true := by decide +kernel
 
 theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
 
-theorem outs_ok : ctx.outs = (compile Poseidon2.permute).2 := by decide +kernel
+theorem outs_ok : ctx.outs = (compile Poseidon2.permute).outs := by decide +kernel
 
 theorem code_ok : ctx.code = code := rfl
 
-theorem ctx_ok : CtxOk (compile Poseidon2.permute).1 ctx := ⟨graph_ok, table_ok⟩
+theorem ctx_ok : CtxOk (compile Poseidon2.permute).nodes ctx := ⟨graph_ok, table_ok⟩
 
 def s0 : CState := ⟨0, [], []⟩
 
@@ -151,8 +151,8 @@ theorem seg8 : lastOk ctx 202 s8 w8 = true := by decide +kernel
 
 /-- The chain of segments: 9 of them, 3402 steps. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd ctx.code (ctx.outs.map (den cd noEnv (compile Poseidon2.permute).1)) :=
-  have h0 := start_ok cd noEnv (compile Poseidon2.permute).1
+    Returns cd ctx.code (ctx.outs.map (den cd (loopsOf cd (compile Poseidon2.permute).bodies) noEnv (compile Poseidon2.permute).nodes)) :=
+  have h0 := start_ok cd (loopsOf cd (compile Poseidon2.permute).bodies) noEnv (compile Poseidon2.permute).nodes
   seg_sound ctx_ok hcd seg0 h0 fun _ h1 =>
   seg_sound ctx_ok hcd seg1 h1 fun _ h2 =>
   seg_sound ctx_ok hcd seg2 h2 fun _ h3 =>
@@ -165,7 +165,7 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-- On every calldata the code returns the kernel's outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd code ((compile Poseidon2.permute).2.map (den cd noEnv (compile Poseidon2.permute).1)) := by
+    Returns cd code ((compile Poseidon2.permute).outs.map (den cd (loopsOf cd (compile Poseidon2.permute).bodies) noEnv (compile Poseidon2.permute).nodes)) := by
   have h := run cd hcd
   rw [outs_ok, code_ok] at h
   exact h

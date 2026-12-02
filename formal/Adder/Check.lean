@@ -281,6 +281,49 @@ def forkOk (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w :
     | none => false
   | _ => false
 
+/-- A JUMPI whose condition is node `x`, held as a word below p so that the
+    word is zero exactly when the node is. -/
+def cforkVal (c : Ctx) (x : Nat) (s : CState) : Option (CState × CState) :=
+  match c.instr s.pc with
+  | some (.jumpi, len) =>
+    match s.tags with
+    | .lit d :: .val i b :: t =>
+      if i = x ∧ b < P ∧ c.dest d = true then some (⟨d, t, s.mem⟩, ⟨s.pc + len, t, s.mem⟩) else none
+    | _ => none
+  | _ => none
+
+/-- `n` checked steps from `a` reach a JUMPI on node `x`, which leads to
+    `taken` or to `fall`. -/
+def forkValOk (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  match crun c n a w with
+  | .at s =>
+    match cforkVal c x s with
+    | some (t, f) => decide (t = taken) && decide (f = fall)
+    | none => false
+  | _ => false
+
+def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
+  | [], [] => true
+  | a :: as, b :: bs => p a b && all2 p as bs
+  | _, _ => false
+
+/-- On a path where node `x` is known nonzero (`nz`) or zero, slot `a` may be
+    read as slot `b`: a word that is the chosen arm of an `ite` on `x` is that
+    `ite` node too. -/
+def slotChoose (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
+  decide (a = b) ||
+    match b, a with
+    | .val o bb, .val p ba =>
+      match c.node o with
+      | some (.ite x' t e) =>
+        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && decide (p = (if nz then t else e)) && decide (ba ≤ bb)
+      | _ => false
+    | _, _ => false
+
+/-- State `a`, read as state `b` on such a path. -/
+def chooseOk (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=
+  decide (b.pc = a.pc) && all2 (slotChoose c x nz) b.tags a.tags && decide (b.mem = a.mem)
+
 /-- Within `n` steps from state `a` the checker meets an instruction it refuses. -/
 def refused (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   match crun c n a w with

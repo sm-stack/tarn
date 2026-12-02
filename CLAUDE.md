@@ -26,19 +26,23 @@ Decisions already made; do not reopen them without being asked:
 - The EVM model is our own, in Lean core. Proving it agrees with an existing
   Lean model is later work, in a separate package.
 - Control flow in the checker: segments between checker states, joined by
-  proved rules. `seg_sound` is "one after another", which covers loops that
-  run a fixed number of times. `fork_sound` is a JUMPI on a region parameter,
-  and `loop_sound` a loop whose number of turns is an input: the body is
-  checked once and the rule holds for every count by induction. The last two
-  are proved and used by one hand-written example (`LoopToy.lean`); the
-  language, the optimizer and `Gen` do not produce them yet.
+  proved rules, each stated as "what holds from the later state holds from
+  the earlier one". `seg_sound` is one segment after another, which covers
+  loops that run a fixed number of times. `forkVal_sound` is a JUMPI on a
+  node's value; two branches join by ending in the same state and sharing
+  what follows, and `choose_sound` reads the arm a branch computed as the
+  `ite` node. `loop_sound` is a loop whose number of turns is an input: the
+  body is checked once and the rule holds for every count by induction;
+  `entry_transfer` and `exit_transfer` change between the kernel's nodes and
+  the body's.
+- These rules are proved and the language can say `ite` and `loop`, but only
+  the hand-assembled examples (`IteToy.lean`, `LoopToy.lean`) use them. The
+  optimizer and `Gen` handle neither yet.
 
-The language today is one case of the target: `input`, `const`, `add`, `mul`
-over the BN254 scalar field, with no control flow that depends on a value.
-`var` nodes (a region's parameters) exist for loop bodies, but nothing in
-`Build.lean` makes a region.
-Branches, value-dependent loops, memory, hashing and precompiles are goals,
-not features.
+The language today is one case of the target: `input`, `const`, `add`, `mul`,
+`ite` and `loop` over the BN254 scalar field. A loop's count is a calldata
+word, its body sees only its state, and loops do not nest. Subtraction,
+comparison, memory, hashing and precompiles are goals, not features.
 
 ## Commands
 
@@ -49,6 +53,7 @@ make lean                              # Checker and its soundness proof
 make check                             # All of the above, then every example's check
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
 make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 3 minutes)
+make -C examples/poseidon2 proofs      # Only their Lean files, after a checker change (seconds)
 make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
@@ -76,7 +81,7 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
   (its soundness), `Loop.lean` (the rule for a loop with an input number of
   turns), `Gen.lean` (untrusted: writes artifact and tamper files),
-  `Toy.lean` and `LoopToy.lean` (hand-assembled examples).
+  `Toy.lean`, `IteToy.lean` and `LoopToy.lean` (hand-assembled examples).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`
@@ -206,7 +211,8 @@ copy count and the contract size whenever a fragment has more than one caller.
 - Start the subject with a capitalized imperative verb. No `feat:` or other
   prefix.
 - No `Co-Authored-By` line, and no mention of AI tools in commits or PRs.
-- Commit, push, and open or edit a PR only when asked.
+- Commit at the end of each stage of work without asking, once `make check`
+  passes. Push, and open or edit a PR, only when asked.
 - The repository is private, and `examples/poseidon2/baseline/` holds a copy
   of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
   Labs). Ask before anything that would make it public.

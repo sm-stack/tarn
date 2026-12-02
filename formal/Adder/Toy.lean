@@ -23,15 +23,15 @@ def ctx : Ctx := Gen.context kernel code
 /-- ADDMOD makes node 2 and MULMOD node 3. -/
 def wit : List Nat := [2, 3]
 
-theorem ctx_ok : CtxOk (compile kernel).1 ctx := ⟨by decide +kernel, by decide +kernel⟩
+theorem ctx_ok : CtxOk (compile kernel).nodes ctx := ⟨by decide +kernel, by decide +kernel⟩
 
 theorem checked : lastOk ctx 14 ⟨0, [], []⟩ wit = true := by decide +kernel
 
-theorem correct (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd ctx.code (ctx.outs.map (den cd noEnv (compile kernel).1)) :=
-  last_sound ctx_ok hcd checked (start_ok cd noEnv _)
+theorem correct (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd ctx.code (ctx.outs.map (den cd noLoops noEnv (compile kernel).nodes)) :=
+  last_sound ctx_ok hcd checked (start_ok cd noLoops noEnv _)
 
 /-- The context is about this code and this kernel's outputs. -/
-example : ctx.code = code ∧ ctx.outs = (compile kernel).2 := by decide +kernel
+example : ctx.code = code ∧ ctx.outs = (compile kernel).outs := by decide +kernel
 
 /-- A wrong witness is refused. -/
 example : lastOk ctx 14 ⟨0, [], []⟩ [3, 2] = false := by decide +kernel

@@ -41,9 +41,9 @@ where
 
 /-- The context a check of `code` against kernel `k` runs in. -/
 def context (k : K (List V)) (code : List Nat) : Ctx :=
-  let (nodes, outs) := compile k
+  let c := compile k
   let (table, stop) := tableOf code
-  ⟨ofList nodes, nodes.length, table, stop, code, outs⟩
+  ⟨ofList c.nodes, c.nodes.length, table, stop, code, c.outs⟩
 
 /-- A run of the checker, cut every `size` steps. -/
 structure Segment where
@@ -88,6 +88,8 @@ def node : Node → String
   | .add x y => s!".add {x} {y}"
   | .mul x y => s!".mul {x} {y}"
   | .var j => s!".var {j}"
+  | .ite c x y => s!".ite {c} {x} {y}"
+  | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
 def instr : Instr → String
   | .add => ".add" | .addmod => ".addmod" | .mulmod => ".mulmod" | .lt => ".lt"
@@ -161,11 +163,11 @@ def contextDefs (t : Target) (c : Ctx) (code : String) : String :=
   "/-- The instruction at each code offset, with its length. -/\n" ++
   s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
   s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
-  s!"theorem graph_ok : graphOk (compile {t.kernel}).1 ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
+  s!"theorem graph_ok : graphOk (compile {t.kernel}).nodes ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
   s!"theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel\n\n" ++
-  s!"theorem outs_ok : ctx.outs = (compile {t.kernel}).2 := by decide +kernel\n\n" ++
+  s!"theorem outs_ok : ctx.outs = (compile {t.kernel}).outs := by decide +kernel\n\n" ++
   "theorem code_ok : ctx.code = code := rfl\n\n" ++
-  s!"theorem ctx_ok : CtxOk (compile {t.kernel}).1 ctx := ⟨graph_ok, table_ok⟩\n\n"
+  s!"theorem ctx_ok : CtxOk (compile {t.kernel}).nodes ctx := ⟨graph_ok, table_ok⟩\n\n"
 
 /-- The whole artifact file: context, one theorem per segment, and `returns`. -/
 def artifact (k : K (List V)) (t : Target) (size : Nat) (codeHex : String) (witness : List Nat) :
@@ -191,15 +193,16 @@ def artifact (k : K (List V)) (t : Target) (size : Nat) (codeHex : String) (witn
     i := i + 1
   out := out ++ defs ++ proofs
   let total := segs.foldl (· + ·.steps) 0
-  let graph := s!"(compile {t.kernel}).1"
+  let graph := s!"(compile {t.kernel}).nodes"
+  let loops := s!"(loopsOf cd (compile {t.kernel}).bodies)"
   out := out ++ s!"/-- The chain of segments: {segs.length} of them, {total} steps. -/\n"
   out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
-  out := out ++ s!"    Returns cd ctx.code (ctx.outs.map (den cd noEnv {graph})) :=\n"
-  out := out ++ s!"  have h0 := start_ok cd noEnv {graph}\n"
+  out := out ++ s!"    Returns cd ctx.code (ctx.outs.map (den cd {loops} noEnv {graph})) :=\n"
+  out := out ++ s!"  have h0 := start_ok cd {loops} noEnv {graph}\n"
   out := out ++ chain ++ close ++ "\n"
   out := out ++ "/-- On every calldata the code returns the kernel's outputs. -/\n"
   out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
-  out := out ++ s!"    Returns cd code ((compile {t.kernel}).2.map (den cd noEnv {graph})) := by\n"
+  out := out ++ s!"    Returns cd code ((compile {t.kernel}).outs.map (den cd {loops} noEnv {graph})) := by\n"
   out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end {t.namespace_}\n"
 
