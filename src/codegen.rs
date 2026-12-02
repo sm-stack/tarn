@@ -84,6 +84,8 @@ struct Builder<'a> {
     ptr: u32,
     ptr_next: u32,
     loaded: Vec<bool>,
+    /// Whether a wide constant read more than once may live on the stack.
+    pin: bool,
     /// First-iteration constants that change per iteration -> table column.
     columns: HashMap<u32, usize>,
     fetched: HashSet<u32>,
@@ -105,7 +107,7 @@ impl<'a> Builder<'a> {
                     uses[x as usize] += 1;
                     uses[y as usize] += 1;
                 }
-                LOp::Input(_) | LOp::Const(_) => {}
+                LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) => {}
             }
         }
         for &o in &low.outputs {
@@ -118,6 +120,7 @@ impl<'a> Builder<'a> {
             ptr: n as u32 + 1,
             ptr_next: n as u32 + 2,
             loaded: vec![false; n],
+            pin: true,
             columns: HashMap::new(),
             fetched: HashSet::new(),
         }
@@ -130,7 +133,7 @@ impl<'a> Builder<'a> {
     /// A wide constant read more than once lives on the stack; others are pushed where used.
     fn pinned(&self, id: u32) -> bool {
         match self.low.ops[id as usize] {
-            LOp::Const(c) => self.uses[id as usize] >= 2 && c.byte_len() >= 8,
+            LOp::Const(c) => self.pin && self.uses[id as usize] >= 2 && c.byte_len() >= 8,
             _ => true,
         }
     }
@@ -199,8 +202,8 @@ impl<'a> Builder<'a> {
         let r = Some(id as u32);
         let before = ops.len();
         match self.low.ops[id] {
-            // A branch is not one instruction: `structured` lays it out.
-            LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) => {}
+            // A branch or a loop is not one instruction: `structured` lays it out.
+            LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) => {}
             LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
             LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
             LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),

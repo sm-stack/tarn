@@ -4,7 +4,7 @@
 //! 2^256 is a plain ADD and stays unreduced; MULMOD and ADDMOD accept any word.
 
 use crate::field::P;
-use crate::graph::{FGraph, FNode};
+use crate::graph::{Body, FGraph, FNode};
 use crate::period::{self, Period, Shape};
 use ruint::aliases::U256;
 use std::collections::HashSet;
@@ -21,6 +21,24 @@ pub enum LOp {
     Mod(u32),
     /// The second where the first is not zero, the third where it is: a branch.
     Ite(u32, u32, u32),
+    /// Parameter `j` of the loop this is the body of.
+    Var(u32),
+    /// Component (second) of the state loop (first) of `Lowered::loops` ends in.
+    LoopOut(u32, u32),
+}
+
+/// A loop whose number of turns is an input, lowered.
+pub struct LoopLow {
+    /// The body; its outputs are the next state.
+    pub body: Lowered,
+    /// Upper bound of each state component at the head of every turn.
+    pub head: Vec<U256>,
+    /// The kernel's operations the state starts from.
+    pub init: Vec<u32>,
+    /// Calldata offset of the number of turns.
+    pub count: u32,
+    /// The body's number in the source.
+    pub number: u32,
 }
 
 pub struct Lowered {
@@ -35,6 +53,7 @@ pub struct Lowered {
     pub bound: Vec<U256>,
     /// The recorded node each operation computes; for a MOD, the node it reduces.
     pub origin: Vec<u32>,
+    pub loops: Vec<LoopLow>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -48,17 +67,51 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Mod(_) => 8,
         // PUSH2 and JUMPI, and on one side the jump to the join.
         LOp::Ite(..) => 25,
+        LOp::Var(_) | LOp::LoopOut(..) => 0,
     }
 }
 
 /// Lower with the additions in `forced` reduced even where a plain ADD would fit.
 fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) -> Lowered {
+    lower_graph(g, outputs, forced, shifts, &[], true, &[])
+}
+
+/// One turn of a loop whose state starts within `init`: its body lowered, and
+/// the bound each state component keeps at the head of every turn.
+fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
+    // What is carried to the next turn is reduced, so the bounds settle.
+    let forced: HashSet<u32> = body.next.iter().copied().filter(|&o| is_add(&body.graph, o)).collect();
+    let mut head = init.to_vec();
+    loop {
+        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, &[]);
+        let widened: Vec<U256> = head.iter().zip(&low.outputs).map(|(h, &o)| (*h).max(low.bound[o as usize])).collect();
+        if widened == head {
+            return (low, head);
+        }
+        head = widened;
+    }
+}
+
+/// `vars` bounds the graph's parameters, if it is a loop body. Outputs are made
+/// canonical only where `canonical`: a body's are not, they are the next state.
+fn lower_graph(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool, vars: &[U256], canonical: bool, bodies: &[Body]) -> Lowered {
     let n = g.nodes.len();
     let mut ops: Vec<LOp> = Vec::with_capacity(n + outputs.len());
     let mut bound: Vec<U256> = Vec::with_capacity(n + outputs.len());
     let reduced = P - U256::from(1);
+    let mut loops: Vec<Option<LoopLow>> = g.loops.iter().map(|_| None).collect();
     for (id, node) in g.nodes.iter().enumerate() {
         let (op, b) = match *node {
+            FNode::Var(j) => (LOp::Var(j), vars[j as usize]),
+            FNode::Loop(l, j) => {
+                let spec = &g.loops[l as usize];
+                let lowered = loops[l as usize].get_or_insert_with(|| {
+                    let init: Vec<U256> = spec.init.iter().map(|&i| bound[i as usize]).collect();
+                    let (body, head) = lower_body(&bodies[spec.body as usize], &init);
+                    LoopLow { body, head, init: spec.init.clone(), count: spec.count, number: spec.body }
+                });
+                (LOp::LoopOut(l, j), lowered.head[j as usize])
+            }
             FNode::Input(i) => (LOp::Input(i), U256::MAX),
             FNode::Const(c) => (LOp::Const(c), c),
             FNode::Mul(a, b) => (LOp::MulMod(a, b), reduced),
@@ -90,7 +143,7 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
     // Outputs are canonical. Additions were forced by the caller; anything else gets a MOD.
     let mut outs = Vec::with_capacity(outputs.len());
     for &o in outputs {
-        if bound[o as usize] < P {
+        if !canonical || bound[o as usize] < P {
             outs.push(o);
         } else {
             outs.push(ops.len() as u32);
@@ -119,7 +172,13 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
                 live[x as usize] = true;
                 live[y as usize] = true;
             }
-            LOp::Input(_) | LOp::Const(_) => {}
+            // A loop needs all it starts from, whichever of its results is read.
+            LOp::LoopOut(l, _) => {
+                for &i in &g.loops[l as usize].init {
+                    live[i as usize] = true;
+                }
+            }
+            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) => {}
         }
     }
     let mut renumber = vec![u32::MAX; ops.len()];
@@ -150,6 +209,12 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
         });
         dense.push(op);
     }
+    // A loop nothing reads is gone, and so may be what it started from.
+    let loops = loops
+        .into_iter()
+        .flatten()
+        .map(|l| LoopLow { init: l.init.iter().map(|&i| renumber[i as usize]).collect(), ..l })
+        .collect();
     Lowered {
         ops: dense,
         outputs: outs.iter().map(|&o| renumber[o as usize]).collect(),
@@ -157,6 +222,7 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
         index_of: renumber,
         bound: dense_bound,
         origin,
+        loops,
     }
 }
 
@@ -222,6 +288,20 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
     }
 }
 
+/// A kernel that branches or loops on an input: no search over reductions.
+pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body]) -> Lowered {
+    let mut forced: HashSet<u32> = outputs.iter().copied().filter(|&o| is_add(g, o)).collect();
+    // A branch tests a reduced word: reduce in the addition rather than after it.
+    for node in &g.nodes {
+        if let FNode::Ite(c, ..) = *node {
+            if is_add(g, c) {
+                forced.insert(c);
+            }
+        }
+    }
+    lower_graph(g, outputs, &forced, false, &[], true, bodies)
+}
+
 /// The straightforward placement: reduce only where an addition would overflow.
 pub fn lower_greedy(g: &FGraph, outputs: &[u32]) -> Lowered {
     let forced = outputs.iter().copied().filter(|&o| is_add(g, o)).collect();
@@ -237,6 +317,8 @@ pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
             FNode::Add(a, b) => Shape { kind: 3, args: vec![a, b] },
             FNode::Mul(a, b) => Shape { kind: 4, args: vec![a, b] },
             FNode::Ite(c, x, y) => Shape { kind: 5, args: vec![c, x, y] },
+            FNode::Var(j) => Shape { kind: 6 << 32 | j as u64, args: vec![] },
+            FNode::Loop(l, j) => Shape { kind: 7 << 32 | (l as u64) << 16 | j as u64, args: vec![] },
         })
         .collect()
 }
@@ -259,6 +341,8 @@ impl Lowered {
                 LOp::Shl(k, a) => Shape { kind: 6 << 32 | k as u64, args: vec![a] },
                 LOp::Mod(a) => Shape { kind: 7, args: vec![a] },
                 LOp::Ite(c, x, y) => Shape { kind: 8, args: vec![c, x, y] },
+                LOp::Var(j) => Shape { kind: 9 << 32 | j as u64, args: vec![] },
+                LOp::LoopOut(l, j) => Shape { kind: 10 << 32 | (l as u64) << 16 | j as u64, args: vec![] },
             })
             .collect();
         let carried = period::check(&shapes, start, len, p.reps)?;

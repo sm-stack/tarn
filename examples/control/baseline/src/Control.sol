@@ -10,3 +10,13 @@ contract Pick {
         return c % PRIME != 0 ? mulmod(x, x, PRIME) : addmod(x, x, PRIME);
     }
 }
+
+/// What the `pow` kernel computes, written in Solidity.
+contract Pow {
+    function pow(uint256 x, uint256 n) external pure returns (uint256 r) {
+        r = 1;
+        for (uint256 i = 0; i < n; ++i) {
+            r = mulmod(r, x, PRIME);
+        }
+    }
+}

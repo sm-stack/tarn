@@ -35,10 +35,10 @@ Decisions already made; do not reopen them without being asked:
   body is checked once and the rule holds for every count by induction;
   `entry_transfer` and `exit_transfer` change between the kernel's nodes and
   the body's.
-- `ite` is compiled and proved automatically: the optimizer lays out a
-  branch and writes a plan of its pieces, and `Gen` follows the plan to write
-  the checker states (`examples/control`). `loop` is not: only the
-  hand-assembled `LoopToy.lean` uses the loop rules.
+- `ite` and `loop` are compiled and proved automatically: the optimizer lays
+  out the branch or the loop and writes a plan of its pieces, and `Gen`
+  follows the plan with the checker to write every state and the proof that
+  joins them (`examples/control`).
 - A graph read from Lean is kept node for node, unfolded and unshared, because
   the checker tags a word with the source node it is. Folding and sharing are
   the source's job until there is a certificate for rewriting the graph.
@@ -85,19 +85,20 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
   (its soundness), `Loop.lean` (the rule for a loop with an input number of
   turns), `Gen.lean` (untrusted: writes artifact and tamper files),
-  `Toy.lean`, `IteToy.lean` and `LoopToy.lean` (hand-assembled examples).
+  `Toy.lean` and `IteToy.lean` (hand-assembled examples).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`
   (stack scheduling by beam search; standalone and fragment forms; its
-  `structured` child lays out branches and writes the plan), `lift.rs`
+  `structured` child lays out branches and input-counted loops and writes
+  the plan), `lift.rs`
   (bytecode back to a graph, the Rust check, the witness for Lean), `yul.rs`
   (wrapper object, IR function replacement, driving solc on Yul).
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs and calls across several contracts. Library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
   `poseidon2` (arithmetic, straight-line and a fixed loop) and `control`
-  (kernels that branch).
+  (a kernel that branches and one that loops on an input).
 
 ### Compiler and Examples
 

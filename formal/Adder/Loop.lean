@@ -11,7 +11,9 @@ Around it are two changes of view. Before the loop the tags name the kernel's
 nodes; inside they name the body's. `entry_transfer` goes in, `exit_transfer`
 comes back out, where the state is the kernel's `loop` nodes.
 
-The body may not use memory: every state here has an empty tagged memory.
+Besides the loop's state, the stack may hold literals and calldata words
+across the loop; they mean the same in every view. The body may not use
+memory: every state here has an empty tagged memory.
 -/
 import Adder.Sound
 
@@ -42,6 +44,7 @@ theorem memOk_nil {cd : Calldata} {L L' : Loops} {env env' : Env} {g g' : List N
 def slotStep (c : Ctx) (next : List Nat) (size : Nat) (f b : Tag) : Bool :=
   match f, b with
   | .lit x, .lit y => x == y
+  | .word x, .word y => x == y
   | .val vj bf, .val o bb =>
     match c.node vj with
     | some (.var j) => decide (j < size) && decide (nth? next j = some o) && decide (bb ≤ bf)
@@ -62,6 +65,11 @@ theorem slotStep_sound {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk 
   split at h
   · rename_i x y
     have hv : v = y := hb
+    have : x = y := by simpa using h
+    subst this
+    exact hv
+  · rename_i x y
+    have hv : v = cd y := hb
     have : x = y := by simpa using h
     subst this
     exact hv
@@ -134,6 +142,10 @@ def slotEntry (cg c : Ctx) (init : List Nat) (size count : Nat) (f a : Tag) : Bo
     match a with
     | .lit y => x == y
     | _ => false
+  | .word x =>
+    match a with
+    | .word y => x == y
+    | _ => false
   | .val vj bf =>
     match c.node vj with
     | some (.var j) =>
@@ -162,6 +174,14 @@ theorem slotEntry_sound {cd : Calldata} {L : Loops} {env : Env} {g body : List N
     split at h
     · rename_i y
       have hv : v = y := ha
+      have : x = y := by simpa using h
+      subst this
+      exact hv
+    · cases h
+  · rename_i x
+    split at h
+    · rename_i y
+      have hv : v = cd y := ha
       have : x = y := by simpa using h
       subst this
       exact hv
@@ -226,6 +246,7 @@ theorem allBelowB_sound {k : Nat} : ∀ (l : List Nat), allBelowB k l = true →
 def slotExit (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (a e : Tag) : Bool :=
   match a, e with
   | .lit x, .lit y => x == y
+  | .word x, .word y => x == y
   | .val o ba, .val vj be =>
     match cg.node o, c.node vj with
     | some (.loop b' count' init' j'), some (.var j) =>
@@ -249,6 +270,11 @@ theorem slotExit_sound {cd : Calldata} {L : Loops} {env : Env} {g body : List No
   split at h
   · rename_i x y
     have hv : v = y := he
+    have : x = y := by simpa using h
+    subst this
+    exact hv
+  · rename_i x y
+    have hv : v = cd y := he
     have : x = y := by simpa using h
     subst this
     exact hv

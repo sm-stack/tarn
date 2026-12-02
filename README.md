@@ -6,9 +6,8 @@ that the bytecode computes the Lean source.
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers one case of that: arithmetic over the BN254
 scalar field (`input`, `const`, `add`, `mul`), a conditional (`ite`) and a
-loop whose number of turns is an input (`loop`). The optimizer compiles the
-arithmetic and the conditional; for the loop the rules are proved but the
-bytecode is still written by hand.
+loop whose number of turns is an input (`loop`), all compiled by the
+optimizer and proved.
 
 Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
 Solidity call `permute(uint256,uint256,uint256,uint256)`:
@@ -32,13 +31,15 @@ proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
 Control flow that depends on an input has its own rules. A branch is checked
-on both sides, which join by reaching the same checker state: `examples/control`
-compiles `pick` (one of two computations, chosen by an argument) to 67 bytes
-that agree with a Solidity version on 5,000 inputs at 75 gas against 197. A
-loop's body is checked once, and `loop_sound` covers every number of turns by
-induction: `formal/Adder/LoopToy.lean` proves that a contract written as a
-loop in the language returns `x ^ n mod p` for every `n`, on bytecode still
-assembled by hand.
+on both sides, which join by reaching the same checker state. A loop's body is
+checked once, and `loop_sound` covers every number of turns by induction.
+`examples/control` compiles two kernels with them, each against a Solidity
+version on 5,000 inputs:
+
+| kernel | Adder | solc 0.8.34 | proof |
+|---|---:|---:|---|
+| `pick(c, x)`: `x * x` or `x + x`, by `c` | 67 B, 75 gas | 118 B, 197 gas | `pick_bytecode` |
+| `pow(x, n)`: a loop of `n` turns | 108 B, 69 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
 
 ## Layout
 
@@ -66,7 +67,8 @@ assembled by hand.
       baseline/        forge harness around the unmodified Poseidon2T4.sol
       rust/            the same kernel written in Rust (no Lean proof from here),
                        and the generator for the constants
-    examples/control/  kernels that branch, each against a Solidity version
+    examples/control/  a kernel that branches and one that loops on an input,
+                       each against a Solidity version
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
 
@@ -108,12 +110,15 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 ## Limits
 
-- The optimizer does not emit a loop whose count is an input, and `Gen` does
-  not write its checker states: that rule is used by hand only. Such a loop's
-  count is a calldata word, its body may not use memory, and loops do not
-  nest.
-- A branch always becomes a jump, never a branch-free select, and every input
-  is loaded before the first branch whether or not the path taken reads it.
+- A loop's count is a calldata word. Its body sees only its state and may not
+  use memory; loops do not nest, and none may sit inside a branch. Only
+  constants and calldata words may be kept across a loop: a value computed
+  before it and read after it must be carried in its state.
+- A loop tests its counter at the head, two jumps a turn, and a branch always
+  becomes a jump, never a branch-free select. Every input is loaded before
+  the first branch whether or not the path taken reads it.
+- Kernels that branch or loop on an input are checked by Lean only: the Rust
+  check follows neither, and there are no tamper cases for them yet.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
 - The language has no subtraction, comparison, memory, hashing or

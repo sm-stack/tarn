@@ -16,6 +16,27 @@ pub enum FNode {
     Mul(u32, u32),
     /// The second where the first is not zero, the third where it is.
     Ite(u32, u32, u32),
+    /// Parameter `j` of the loop this graph is the body of.
+    Var(u32),
+    /// Component (second) of the state the graph's loop (first) ends in.
+    Loop(u32, u32),
+}
+
+/// A loop of a graph: start from the nodes `init` and run body number `body`
+/// as many times as the calldata word at byte offset `count` says.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct LoopSpec {
+    pub body: u32,
+    pub count: u32,
+    pub init: Vec<u32>,
+}
+
+/// A loop body: its nodes, and for each component of the state the node that
+/// is its next value.
+#[derive(Clone)]
+pub struct Body {
+    pub graph: FGraph,
+    pub next: Vec<u32>,
 }
 
 /// Hash-consed graph. Operands are sorted, so equal terms up to commutativity share an id.
@@ -29,6 +50,8 @@ pub struct FGraph {
     pub nodes: Vec<FNode>,
     index: HashMap<FNode, u32>,
     faithful: bool,
+    /// The loops `Loop` nodes name.
+    pub loops: Vec<LoopSpec>,
 }
 
 impl FGraph {
@@ -95,9 +118,21 @@ impl FGraph {
         self.intern(FNode::Ite(c, x, y))
     }
 
-    /// Some node picks between values, so the bytecode will branch.
-    pub fn branches(&self) -> bool {
-        self.nodes.iter().any(|node| matches!(node, FNode::Ite(..)))
+    pub fn var(&mut self, j: u32) -> u32 {
+        self.intern(FNode::Var(j))
+    }
+
+    pub fn loop_out(&mut self, spec: LoopSpec, j: u32) -> u32 {
+        let at = self.loops.iter().position(|known| *known == spec).unwrap_or_else(|| {
+            self.loops.push(spec);
+            self.loops.len() - 1
+        });
+        self.intern(FNode::Loop(at as u32, j))
+    }
+
+    /// Some node branches or loops on an input, so the code is not one straight run.
+    pub fn structured(&self) -> bool {
+        self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..)))
     }
 
     /// Value of every node for the given calldata, which reads as zeros past its end.
@@ -123,6 +158,7 @@ impl FGraph {
                         v[x as usize]
                     }
                 }
+                FNode::Var(_) | FNode::Loop(..) => panic!("loops are not evaluated here"),
             });
         }
         v
@@ -130,8 +166,9 @@ impl FGraph {
 }
 
 /// A kernel read from its text form: one node per line (`I offset`, `C hex`,
-/// `A x y`, `M x y`, `T c x y`, naming earlier lines by position), then `O` and
-/// the outputs.
+/// `A x y`, `M x y`, `T c x y`, `L body count j init...`, naming earlier lines by
+/// position), then `O` and the outputs. Loop bodies come first, each from a
+/// `B` line to an `N next...` line, with `V j` for its parameters.
 pub struct Parsed {
     pub graph: FGraph,
     pub outputs: Vec<u32>,
@@ -139,23 +176,40 @@ pub struct Parsed {
     pub inputs: Vec<u32>,
     /// Text position of each node here: the node's own id, as the graph is faithful.
     pub position: HashMap<u32, u32>,
+    pub bodies: Vec<Body>,
 }
 
 pub fn parse(text: &str) -> Parsed {
-    let mut graph = FGraph { faithful: true, ..FGraph::default() };
+    let faithful = || FGraph { faithful: true, ..FGraph::default() };
+    let mut graph = faithful();
     let mut here: Vec<u32> = Vec::new();
     let mut position: HashMap<u32, u32> = HashMap::new();
     let mut outputs: Vec<u32> = Vec::new();
     let mut inputs: Vec<u32> = Vec::new();
+    let mut bodies: Vec<Body> = Vec::new();
+    // The kernel's own graph and positions, set aside while a body is read.
+    let mut outer: Option<(FGraph, Vec<u32>)> = None;
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         let Some(kind) = parts.next() else { continue };
         let args: Vec<&str> = parts.collect();
-        let at = |i: usize| here[args[i].parse::<usize>().expect("node position")];
+        let number = |i: usize| args[i].parse::<u32>().expect("number");
+        let at = |i: usize| here[number(i) as usize];
         let id = match kind {
+            "B" => {
+                outer = Some((std::mem::replace(&mut graph, faithful()), std::mem::take(&mut here)));
+                continue;
+            }
+            "N" => {
+                let next = (0..args.len()).map(at).collect();
+                let (kernel, positions) = outer.take().expect("N without B");
+                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next });
+                here = positions;
+                continue;
+            }
             "I" => {
-                let offset: u32 = args[0].parse().expect("input offset");
-                if !inputs.contains(&offset) {
+                let offset = number(0);
+                if outer.is_none() && !inputs.contains(&offset) {
                     inputs.push(offset);
                 }
                 graph.input(offset)
@@ -164,17 +218,24 @@ pub fn parse(text: &str) -> Parsed {
             "A" => graph.add(at(0), at(1)),
             "M" => graph.mul(at(0), at(1)),
             "T" => graph.ite(at(0), at(1), at(2)),
+            "V" => graph.var(number(0)),
+            "L" => {
+                let init = (3..args.len()).map(at).collect();
+                graph.loop_out(LoopSpec { body: number(0), count: number(1), init }, number(2))
+            }
             "O" => {
                 outputs = (0..args.len()).map(at).collect();
                 continue;
             }
             other => panic!("unknown node kind {other}"),
         };
-        position.entry(id).or_insert(here.len() as u32);
+        if outer.is_none() {
+            position.entry(id).or_insert(here.len() as u32);
+        }
         here.push(id);
     }
     inputs.sort();
-    Parsed { graph, outputs, inputs, position }
+    Parsed { graph, outputs, inputs, position, bodies }
 }
 
 impl FGraph {
@@ -188,6 +249,12 @@ impl FGraph {
                 FNode::Add(a, b) => format!("A {a} {b}\n"),
                 FNode::Mul(a, b) => format!("M {a} {b}\n"),
                 FNode::Ite(c, x, y) => format!("T {c} {x} {y}\n"),
+                FNode::Var(j) => format!("V {j}\n"),
+                FNode::Loop(l, j) => {
+                    let spec = &self.loops[l as usize];
+                    let init: Vec<String> = spec.init.iter().map(|i| i.to_string()).collect();
+                    format!("L {} {} {j} {}\n", spec.body, spec.count, init.join(" "))
+                }
             };
         }
         let outs: Vec<String> = outputs.iter().map(|o| o.to_string()).collect();

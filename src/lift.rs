@@ -276,6 +276,7 @@ pub fn witness(lifted: &Lifted, source: &FGraph) -> Result<Vec<u32>, String> {
             FNode::Add(a, b) => unified.add(expect[a as usize], expect[b as usize]),
             FNode::Mul(a, b) => unified.mul(expect[a as usize], expect[b as usize]),
             FNode::Ite(c, x, y) => unified.ite(expect[c as usize], expect[x as usize], expect[y as usize]),
+            FNode::Var(_) | FNode::Loop(..) => panic!("the Rust check does not follow loops on inputs"),
         };
         of_term.entry(term).or_insert(id as u32);
         expect.push(term);
@@ -336,6 +337,7 @@ pub fn check(lifted: &Lifted, source: &FGraph, outputs: &[u32]) -> Result<(), St
             FNode::Add(a, b) => unified.add(expect[a as usize], expect[b as usize]),
             FNode::Mul(a, b) => unified.mul(expect[a as usize], expect[b as usize]),
             FNode::Ite(c, x, y) => unified.ite(expect[c as usize], expect[x as usize], expect[y as usize]),
+            FNode::Var(_) | FNode::Loop(..) => panic!("the Rust check does not follow loops on inputs"),
         });
     }
     let mut got: Vec<u32> = Vec::with_capacity(lifted.nodes.len());

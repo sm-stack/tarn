@@ -1,6 +1,6 @@
 /-
-Text form of a kernel, read by the optimizer: one node per line in position
-order, then the output positions.
+Text form of a kernel, read by the optimizer: its loop bodies, then one node
+per line in position order, then the output positions.
 -/
 import Adder.Build
 
@@ -15,11 +15,17 @@ def exportNode : Node → String
   | .mul x y => s!"M {x} {y}"
   | .var j => s!"V {j}"
   | .ite c x y => s!"T {c} {x} {y}"
-  | .loop b count init j => s!"L {b} {count} {" ".intercalate (init.map toString)} ; {j}"
+  | .loop b count init j => s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
 
 /-- Print a kernel for the optimizer. -/
 def exportGraph (k : K (List V)) : IO Unit := do
   let c := compile k
+  -- Each loop body first: `B`, its nodes, then `N` and its next-state nodes.
+  for body in c.bodies do
+    IO.println "B"
+    for n in body.nodes do
+      IO.println (exportNode n)
+    IO.println ("N " ++ " ".intercalate (body.next.map toString))
   for n in c.nodes do
     IO.println (exportNode n)
   IO.println ("O " ++ " ".intercalate (c.outs.map toString))

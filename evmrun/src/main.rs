@@ -1,8 +1,9 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
-//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...]
-//!                                                             same output on <count> inputs, and mean gas
+//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...]
+//!                                                             same output on <count> inputs, and mean gas;
+//!                                                             cap:<word>:<n> keeps input <word> below <n>
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!
@@ -100,15 +101,29 @@ fn prof(code: &str, words: usize) {
 }
 
 fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String]) {
-    let (others, selector): (Vec<String>, Vec<String>) = rest.iter().cloned().partition(|arg| arg.contains('='));
+    let (caps, rest): (Vec<String>, Vec<String>) = rest.iter().cloned().partition(|arg| arg.starts_with("cap:"));
+    let caps: Vec<(usize, U256)> = caps
+        .iter()
+        .map(|cap| {
+            let parts: Vec<&str> = cap.split(':').collect();
+            (parts[1].parse().expect("word"), U256::from(parts[2].parse::<u64>().expect("cap")))
+        })
+        .collect();
+    let (others, selector): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.contains('='));
     let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
     let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
     let (a, b) = (world(code_a, &others), world(code_b, &others));
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let (mut gas_a, mut gas_b) = (0u64, 0u64);
     for round in 0..count {
+        let mut body = inputs(&mut rng, words, round);
+        for &(word, cap) in &caps {
+            let at = 32 * word..32 * word + 32;
+            let value = U256::from_be_slice(&body[at.clone()]) % cap;
+            body[at].copy_from_slice(&value.to_be_bytes::<32>());
+        }
         let mut input = selector.clone();
-        input.extend(inputs(&mut rng, words, round));
+        input.extend(body);
         let (out_a, out_b) = (a.call(&input), b.call(&input));
         if out_a.error.is_some() || out_b.error.is_some() || out_a.output != out_b.output {
             println!("MISMATCH at {round}\n in={}\n A: {}\n B: {}", to_hex(&input), describe(&out_a), describe(&out_b));

@@ -1,17 +1,23 @@
-//! Bytecode for a kernel that branches.
+//! Bytecode for a kernel that branches or loops on an input.
 //!
 //! An `Ite` becomes a JUMPI: the nodes only one arm needs are computed inside
 //! that arm, and the two arms end in the same stack layout, where the code
 //! after them continues. Straight pieces between branches are scheduled by the
 //! same beam search as a branch-free kernel.
 //!
+//! A loop keeps its state on the stack under a counter: the head tests the
+//! counter, the body is scheduled from that layout back to it with the next
+//! state and one turn fewer, and the code after the loop starts from the state
+//! the last turn left. Only literals and calldata words may sit under the
+//! state while the loop runs.
+//!
 //! Besides the bytes this writes a plan: the pieces the code falls into, with
 //! their step counts and the nodes their instructions compute. The Lean
 //! generator follows it to cut the check; nothing in it is trusted.
 //!
-//! Not done: a branch condition is reduced with MOD even where an ADDMOD the
-//! kernel already has would do, and every input is loaded up front whether or
-//! not the path taken reads it.
+//! Not done: every input is loaded up front whether or not the path taken
+//! reads it; a loop may not sit inside a branch; the loop tests its counter at
+//! the head, which costs two jumps a turn.
 
 use super::*;
 
@@ -20,6 +26,22 @@ pub struct Structured {
     /// Modelled gas of the costlier path.
     pub gas: u64,
     pub plan: Vec<String>,
+}
+
+/// A loop's values in the one numbering the scheduler uses.
+#[derive(Clone)]
+struct LoopIds {
+    /// The body's operations, then the decrement, then each next value taking
+    /// the name it has at the head.
+    ops: Vec<Op>,
+    /// The state at the head, the state the body leaves, and after the loop.
+    state: Vec<u32>,
+    out: Vec<u32>,
+    after: Vec<u32>,
+    /// The counter at the head, after the decrement, and after the loop.
+    ctr: u32,
+    ctr2: u32,
+    spent: u32,
 }
 
 /// Where the code stands between two pieces: the stack, and gas so far.
@@ -31,8 +53,8 @@ struct At {
 struct Emitter<'a> {
     low: &'a Lowered,
     opt: &'a Options,
-    /// Position in the graph text of the node each lowered operation computes.
-    position: &'a [u32],
+    /// Position, in the kernel's node list or its body's, of the node each value is.
+    position: Vec<u32>,
     p: u32,
     /// The stack operations of each lowered operation; empty for an `Ite`.
     ops: Vec<Vec<Op>>,
@@ -44,6 +66,9 @@ struct Emitter<'a> {
     reduced: HashMap<usize, u32>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
+    loops: Vec<LoopIds>,
+    /// The operation at which each loop is laid out: its first result.
+    first: HashMap<usize, usize>,
     code: Vec<u8>,
     /// Places holding a two-byte jump target, and the label each names.
     fixups: Vec<(usize, usize)>,
@@ -89,7 +114,12 @@ fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
                     live[y as usize] = true;
                 }
             }
-            LOp::Input(_) | LOp::Const(_) => {}
+            LOp::LoopOut(l, _) => {
+                for &i in &low.loops[l as usize].init {
+                    live[i as usize] = true;
+                }
+            }
+            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) => {}
         }
     }
     live
@@ -137,7 +167,7 @@ impl<'a> Emitter<'a> {
 
     /// Swaps and pops from `at` to a layout `done` accepts.
     fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
-        let (stack, cost, bytes) = settle(&at.stack, need, done).ok_or("the two sides of a branch cannot meet in one stack layout")?;
+        let (stack, cost, bytes) = settle(&at.stack, need, done).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
         Ok(At { stack, cost: at.cost + cost })
@@ -153,6 +183,9 @@ impl<'a> Emitter<'a> {
                 for v in op.values() {
                     into[v as usize] += 1;
                 }
+            }
+            if let Some(&l) = self.first.get(&id) {
+                self.enter(l).values().for_each(|v| into[v as usize] += 1);
             }
             if let LOp::Ite(c, x, y) = self.low.ops[id] {
                 let (taken, other) = self.arms[&id];
@@ -193,12 +226,95 @@ impl<'a> Emitter<'a> {
         self.pins.contains(&id)
     }
 
+    /// The loop's initial values on top, component 0 topmost: they become its state.
+    fn enter(&self, l: usize) -> Op {
+        let (mut req, mut imms) = (Vec::new(), Vec::new());
+        for &v in self.low.loops[l].init.iter().rev() {
+            match self.low.ops[v as usize] {
+                LOp::Const(c) if !self.pinned(v) => {
+                    req.push(IMM | imms.len() as u32);
+                    imms.push(c);
+                }
+                _ => req.push(v),
+            }
+        }
+        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None }
+    }
+
+    /// Lay out loop `l`: its head, its body, and the way out.
+    fn lay_loop(&mut self, l: usize, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        let (count, number, size) = (self.low.loops[l].count, self.low.loops[l].number, self.low.loops[l].init.len());
+        let ids = self.loops[l].clone();
+
+        // Nothing dead rides through the loop, and nothing computed before it:
+        // only p, constants and calldata words may stay under the state.
+        let alive = need.clone();
+        let clean = |stack: &[u32]| stack.iter().all(|&v| alive[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
+        let at = self.settle(at, &alive, clean)?;
+        let at = self.run(&[self.enter(l)], at, need)?;
+        let kept = |v: u32| v == self.p || matches!(self.low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Input(_)));
+        if !at.stack.iter().all(|&v| kept(v)) {
+            return Err("a value computed before a loop is read after it: carry it in the loop's state".into());
+        }
+        self.code.extend(push_bytes(U256::from(count)));
+        self.code.push(0x35);
+        self.steps += 2;
+        self.cut(&format!("LOOP {number} {count} {size}"));
+
+        let rest = at.stack.clone();
+        let layout = |state: &[u32], counter: u32| -> Vec<u32> {
+            rest.iter().copied().chain(state.iter().rev().copied()).chain([counter]).collect()
+        };
+        let (head, body, exit) = (self.label(), self.label(), self.label());
+        self.place(head);
+        self.code.push(0x80);
+        self.steps += 1;
+        self.push_label(body);
+        self.plan.push(format!("HEAD {}", self.steps));
+        self.steps = 0;
+        self.code.push(0x57);
+        // Not taken: no turns are left. These two steps belong to what follows the loop.
+        self.push_label(exit);
+        self.code.push(0x56);
+        self.steps += 1;
+        let leaving = std::mem::take(&mut self.steps);
+
+        self.place(body);
+        let mut reads = vec![0u32; need.len()];
+        for op in &ids.ops {
+            op.values().for_each(|v| reads[v as usize] += 1);
+        }
+        // What the next turn starts from must survive this one.
+        for &v in rest.iter().chain(&ids.out).chain([&ids.ctr2]) {
+            reads[v as usize] += 1;
+        }
+        let turned = self.run(&ids.ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads)?;
+        let back = layout(&ids.out, ids.ctr2);
+        let turned = self.settle(turned, &reads, |stack| stack == &back[..])?;
+        self.push_label(head);
+        self.code.push(0x56);
+        self.steps += 1;
+        self.cut("BODY");
+
+        self.steps = leaving;
+        self.place(exit);
+        // Head and exit once, and the turns: the modelled gas counts one turn.
+        Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + 6 + 2 * 29 + turned.cost })
+    }
+
     /// Lay out `region`, then `tail`.
     fn region(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, tail: Vec<Op>) -> Result<At, String> {
         let mut pending: Vec<Op> = Vec::new();
         for id in 0..self.low.ops.len() {
             if self.region[id] != region {
                 continue;
+            }
+            if let Some(&l) = self.first.get(&id) {
+                if region != 0 {
+                    return Err("a loop inside a branch".into());
+                }
+                at = self.run(&std::mem::take(&mut pending), at, need)?;
+                at = self.lay_loop(l, at, need)?;
             }
             let LOp::Ite(c, x, y) = self.low.ops[id] else {
                 pending.extend(self.ops[id].iter().cloned());
@@ -266,6 +382,11 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
 
     // Everything every path needs first: p, the wide constants, the inputs.
     let mut prologue = b.pins(0..0);
+    let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_)));
+    if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
+        // Only a loop body reduces: it still finds p where the kernel keeps it.
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None });
+    }
     for id in 0..n as u32 {
         b.load(id, &mut prologue);
     }
@@ -313,6 +434,64 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         }
     }
 
+    // Each loop body gets its own stretch of value numbers, and so do the
+    // names its state takes around a turn.
+    let mut position: Vec<u32> = position.to_vec();
+    let mut loops = Vec::new();
+    let mut first: HashMap<usize, usize> = HashMap::new();
+    for (l, lp) in low.loops.iter().enumerate() {
+        let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0 });
+            continue;
+        };
+        first.insert(at, l);
+        let (size, nb) = (lp.init.len(), lp.body.ops.len() as u32);
+        let base = values;
+        values += nb;
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let state: Vec<u32> = (0..size as u32)
+            .map(|j| lp.body.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| base + i as u32))
+            .collect();
+        let out: Vec<u32> = (0..size).map(|_| fresh()).collect();
+        let after: Vec<u32> = (0..size as u32)
+            .map(|j| (0..n).find(|&id| low.ops[id] == LOp::LoopOut(l as u32, j)).map_or_else(&mut fresh, |id| id as u32))
+            .collect();
+        let (ctr, ctr2, spent) = (fresh(), fresh(), fresh());
+
+        // The body sees p where the kernel keeps it, and pushes its own constants.
+        let mut inner = Builder::new(&lp.body);
+        inner.pin = false;
+        let mut ops = Vec::new();
+        for id in 0..nb as usize {
+            inner.node(id, &mut ops);
+        }
+        let (inner_p, outer_p) = (inner.p, b.p);
+        let global = |v: u32| if v & IMM != 0 { v } else if v == inner_p { outer_p } else { base + v };
+        for op in &mut ops {
+            op.req = op.req.iter().map(|&v| global(v)).collect();
+            op.result = op.result.map(global);
+            op.wit = op.wit.map(global);
+        }
+        // One turn fewer: adding 2^256 - 1 is subtracting one.
+        ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None });
+        for (j, &next) in lp.body.outputs.iter().enumerate() {
+            let (req, imms) = match lp.body.ops[next as usize] {
+                LOp::Const(c) => (vec![IMM], vec![c]),
+                _ => (vec![base + next], vec![]),
+            };
+            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None });
+        }
+        position.resize(values as usize, 0);
+        for (i, &origin) in lp.body.origin.iter().enumerate() {
+            position[base as usize + i] = origin;
+        }
+        loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent });
+    }
+    position.resize(values as usize, 0);
+
     let mut e = Emitter {
         low,
         opt,
@@ -323,6 +502,8 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         arms,
         reduced,
         pins,
+        loops,
+        first,
         code: Vec::new(),
         fixups: Vec::new(),
         labels: Vec::new(),
@@ -335,6 +516,10 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         op.values().for_each(|v| need[v as usize] += 1);
     }
     e.reads(0, &mut need);
+    // A loop body reads p from under its state on every turn: p is never spent.
+    if e.loops.iter().any(|l| l.ops.iter().any(|op| op.values().any(|v| v == e.p))) {
+        need[e.p as usize] += 1;
+    }
 
     let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
     let at = e.region(0, at, &mut need, tail)?;

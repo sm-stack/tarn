@@ -4,7 +4,8 @@
 //!
 //!   adder lean <graph> <outdir> <name> [search]       bytecode inside the subset Lean models, straight-line
 //!                                                     and looped, each with its witness; for a kernel
-//!                                                     that branches, one build with a plan of its pieces
+//!                                                     that branches or loops on an input, one build with
+//!                                                     a plan of its pieces
 //!   adder evm <graph> <outdir> <name> [search]        cheapest bytecode, straight-line and looped; no Lean proof
 //!   adder fragment <graph> <outdir> <name> [search]   body of a Yul `verbatim` and a wrapper object; no Lean proof
 //!   adder mutants <graph> <hexfile> <count> <outdir>  flip bytes; keep what the checker accepts
@@ -104,18 +105,18 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
 /// witness the checker needs: per arithmetic instruction, in execution order,
 /// the position in the graph text of the node it makes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
-    let Parsed { graph: g, outputs, position, .. } = read_graph(path);
+    let Parsed { graph: g, outputs, position, bodies, .. } = read_graph(path);
     println!("{name}: {} distinct nodes", g.nodes.len());
     std::fs::create_dir_all(outdir).expect("create outdir");
 
-    // A kernel that branches: the code comes with a plan of its pieces, which
-    // carries the witness. The Rust check does not follow branches on inputs.
-    if g.branches() {
-        let low = lower::lower(&g, &outputs, None, false);
+    // A kernel that branches or loops on an input: the code comes with a plan
+    // of its pieces, which carries the witness. The Rust check follows neither.
+    if g.structured() {
+        let low = lower::lower_structured(&g, &outputs, &bodies);
         let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
         let built = codegen::emit_structured(&low, &at, opt).expect("codegen");
-        println!("  [branching] {} (model {})", op_counts(&low.ops), low.cost);
-        println!("  [branching] bytecode {} B, modelled gas {} on the costlier path", built.code.len(), built.gas);
+        println!("  [structured] {} (model {})", op_counts(&low.ops), low.cost);
+        println!("  [structured] bytecode {} B, modelled gas {} on the costlier path, one turn of each loop", built.code.len(), built.gas);
         std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.code)).expect("write");
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
         return;
