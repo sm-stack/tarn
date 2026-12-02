@@ -21,11 +21,20 @@ inductive Tag where
   | lit (c : Nat)
   /-- Congruent to node `id` mod p, and at most `bound`. -/
   | val (id bound : Nat)
+  /-- Exactly the calldata word at this offset. -/
+  | word (off : Nat)
+  /-- Exactly parameter `k` of the region, as an integer below 2^256. -/
+  | exact (k : Nat)
+  /-- The same, on a path where it is known not to be zero. -/
+  | pos (k : Nat)
+  /-- One less than parameter `k`. -/
+  | pred (k : Nat)
   deriving DecidableEq
 
 def bnd : Tag → Nat
   | .lit c => c
   | .val _ b => b
+  | _ => W - 1
 
 /-- What a check is run against. -/
 structure Ctx where
@@ -69,6 +78,11 @@ def tagIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
     match c.node x with
     | some (.const k') => k' == k
     | _ => false
+  | .word o =>
+    match c.node x with
+    | some (.input o') => o' == o
+    | _ => false
+  | _ => false
 
 def okPair (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
   (tagIs c a x && tagIs c b y) || (tagIs c a y && tagIs c b x)
@@ -121,13 +135,14 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
     | _ :: t => .next ⟨next, t, s.mem⟩ w
     | _ => .fail
   | .cdload =>
-    match s.tags, w with
-    | .lit o :: t, r :: w' =>
-      if c.node r = some (.input o) then .next ⟨next, .val r (W - 1) :: t, s.mem⟩ w' else .fail
-    | _, _ => .fail
+    match s.tags with
+    | .lit o :: t => .next ⟨next, .word o :: t, s.mem⟩ w
+    | _ => .fail
   | .add =>
     match s.tags with
     | .lit a :: .lit b :: t => .next ⟨next, .lit ((a + b) % W) :: t, s.mem⟩ w
+    | .pos k :: .lit a :: t => if a = W - 1 then .next ⟨next, .pred k :: t, s.mem⟩ w else .fail
+    | .lit a :: .pos k :: t => if a = W - 1 then .next ⟨next, .pred k :: t, s.mem⟩ w else .fail
     | a :: b :: t =>
       match w with
       | r :: w' =>
@@ -230,6 +245,40 @@ def segOk (c : Ctx) (n : Nat) (a b : CState) (w : List Nat) : Bool :=
 def lastOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   match crun c n a w with
   | .done => true
+  | _ => false
+
+/-- After a JUMPI on parameter `k` is taken, the parameter is known nonzero. -/
+def toPos (k : Nat) : Tag → Tag
+  | .exact j => if j = k then .pos k else .exact j
+  | t => t
+
+/-- After it is not taken, the parameter is zero. -/
+def toZero (k : Nat) : Tag → Tag
+  | .exact j => if j = k then .lit 0 else .exact j
+  | t => t
+
+/-- A JUMPI whose condition is parameter `k`: the state if it is taken and the
+    state if it is not. This is the one place the checker does not know which
+    way control goes. -/
+def cfork (c : Ctx) (k : Nat) (s : CState) : Option (CState × CState) :=
+  match c.instr s.pc with
+  | some (.jumpi, len) =>
+    match s.tags with
+    | .lit d :: .exact j :: t =>
+      if j = k ∧ c.dest d = true then
+        some (⟨d, t.map (toPos k), s.mem⟩, ⟨s.pc + len, t.map (toZero k), s.mem⟩)
+      else none
+    | _ => none
+  | _ => none
+
+/-- `n` checked steps from `a` reach a JUMPI on parameter `k`, which leads to
+    `taken` or to `fall`. -/
+def forkOk (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  match crun c n a w with
+  | .at s =>
+    match cfork c k s with
+    | some (t, f) => decide (t = taken) && decide (f = fall)
+    | none => false
   | _ => false
 
 /-- Within `n` steps from state `a` the checker meets an instruction it refuses. -/

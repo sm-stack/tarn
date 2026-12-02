@@ -87,6 +87,7 @@ def node : Node → String
   | .const c => s!".const {hex c}"
   | .add x y => s!".add {x} {y}"
   | .mul x y => s!".mul {x} {y}"
+  | .var j => s!".var {j}"
 
 def instr : Instr → String
   | .add => ".add" | .addmod => ".addmod" | .mulmod => ".mulmod" | .lt => ".lt"
@@ -108,6 +109,10 @@ def trie {α : Type} (item : α → String) : Trie α → String
 def tag : Tag → String
   | .lit c => s!".lit {hex c}"
   | .val id bound => s!".val {id} {hex bound}"
+  | .word off => s!".word {off}"
+  | .exact k => s!".exact {k}"
+  | .pos k => s!".pos {k}"
+  | .pred k => s!".pred {k}"
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
@@ -189,12 +194,12 @@ def artifact (k : K (List V)) (t : Target) (size : Nat) (codeHex : String) (witn
   let graph := s!"(compile {t.kernel}).1"
   out := out ++ s!"/-- The chain of segments: {segs.length} of them, {total} steps. -/\n"
   out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
-  out := out ++ s!"    Returns cd ctx.code (ctx.outs.map (den cd {graph})) :=\n"
-  out := out ++ s!"  have h0 := start_ok cd {graph}\n"
+  out := out ++ s!"    Returns cd ctx.code (ctx.outs.map (den cd noEnv {graph})) :=\n"
+  out := out ++ s!"  have h0 := start_ok cd noEnv {graph}\n"
   out := out ++ chain ++ close ++ "\n"
   out := out ++ "/-- On every calldata the code returns the kernel's outputs. -/\n"
   out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
-  out := out ++ s!"    Returns cd code ((compile {t.kernel}).2.map (den cd {graph})) := by\n"
+  out := out ++ s!"    Returns cd code ((compile {t.kernel}).2.map (den cd noEnv {graph})) := by\n"
   out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end {t.namespace_}\n"
 

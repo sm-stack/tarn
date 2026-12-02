@@ -13,6 +13,7 @@ def exportNode : Node → String
   | .const c => s!"C {hexDigits c}"
   | .add x y => s!"A {x} {y}"
   | .mul x y => s!"M {x} {y}"
+  | .var j => s!"V {j}"
 
 /-- Print a kernel for the optimizer. -/
 def exportGraph (k : K (List V)) : IO Unit := do

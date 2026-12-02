@@ -26,13 +26,17 @@ Decisions already made; do not reopen them without being asked:
 - The EVM model is our own, in Lean core. Proving it agrees with an existing
   Lean model is later work, in a separate package.
 - Control flow in the checker: segments between checker states, joined by
-  proved rules. Today the only rule is "one after another", which covers
-  loops that run a fixed number of times. The loop rule (an invariant at the
-  loop head, by induction) and the join rule come with `ite` and
-  `for i < n` in the source language.
+  proved rules. `seg_sound` is "one after another", which covers loops that
+  run a fixed number of times. `fork_sound` is a JUMPI on a region parameter,
+  and `loop_sound` a loop whose number of turns is an input: the body is
+  checked once and the rule holds for every count by induction. The last two
+  are proved and used by one hand-written example (`LoopToy.lean`); the
+  language, the optimizer and `Gen` do not produce them yet.
 
 The language today is one case of the target: `input`, `const`, `add`, `mul`
 over the BN254 scalar field, with no control flow that depends on a value.
+`var` nodes (a region's parameters) exist for loop bodies, but nothing in
+`Build.lean` makes a region.
 Branches, value-dependent loops, memory, hashing and precompiles are goals,
 not features.
 
@@ -70,8 +74,9 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   `Build.lean` (writing a kernel with `do`), `Export.lean` (graph text),
   `Evm.lean` (opcode semantics with a program counter), `Trie.lean` (lookup
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
-  (its soundness), `Gen.lean` (untrusted: writes artifact and tamper files),
-  `Toy.lean` (smoke test).
+  (its soundness), `Loop.lean` (the rule for a loop with an input number of
+  turns), `Gen.lean` (untrusted: writes artifact and tamper files),
+  `Toy.lean` and `LoopToy.lean` (hand-assembled examples).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`

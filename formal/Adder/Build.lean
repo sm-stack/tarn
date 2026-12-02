@@ -38,6 +38,6 @@ def compile (k : K (List V)) : List Node × List Nat :=
 
 /-- What a kernel computes: its output values on the given calldata. -/
 def denote (k : K (List V)) (cd : Calldata) : List Nat :=
-  (compile k).2.map (den cd (compile k).1)
+  (compile k).2.map (den cd noEnv (compile k).1)
 
 end Adder

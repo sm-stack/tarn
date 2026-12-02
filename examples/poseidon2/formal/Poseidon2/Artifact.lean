@@ -39,13 +39,13 @@ theorem ctx_ok : CtxOk (compile Poseidon2.permute).1 ctx := ⟨graph_ok, table_o
 def s0 : CState := ⟨0, [], []⟩
 
 def w0 : List Nat := [
-  0, 1, 4, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20,
-  21, 22, 24, 25, 26, 27, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
-  44, 45, 46, 47, 48, 49, 50, 51, 53, 54, 55, 56, 58, 59, 60, 61, 63, 64, 65, 66,
-  68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 87, 88,
-  89, 90, 92, 93, 94, 95, 97, 98, 99, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
-  112, 113, 114, 115, 116, 117, 118, 119, 121, 122, 123, 124, 126, 127, 128, 129, 131, 132, 133, 134,
-  136, 137, 138, 139, 140, 141]
+  4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 24, 25,
+  26, 27, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+  48, 49, 50, 51, 53, 54, 55, 56, 58, 59, 60, 61, 63, 64, 65, 66, 68, 69, 70, 71,
+  72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 87, 88, 89, 90, 92, 93,
+  94, 95, 97, 98, 99, 100, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+  116, 117, 118, 119, 121, 122, 123, 124, 126, 127, 128, 129, 131, 132, 133, 134, 136, 137, 138, 139,
+  140, 141]
 
 def s1 : CState := ⟨1075, [.val 129 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, .val 139 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .val 140 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, .val 141 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, .lit 0x222c01175718386f2e2e82eb122789e352e105a3b8fa852613bc534433ee428b, .lit 0x544b8338791518b2c7645a50392798b21f75bb60e3596170067d00141cac15, .lit 0xc28145b6a44df3e0149b3d0a30b3bb599df9756d4dd9b84a86b38cfb45a740b, .lit 0x10dc6e9c006ea38b04b1e03b4bd9490c0d03f98929ca1d7fb56821fd19d3b6e7, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
 
@@ -151,8 +151,8 @@ theorem seg8 : lastOk ctx 202 s8 w8 = true := by decide +kernel
 
 /-- The chain of segments: 9 of them, 3402 steps. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd ctx.code (ctx.outs.map (den cd (compile Poseidon2.permute).1)) :=
-  have h0 := start_ok cd (compile Poseidon2.permute).1
+    Returns cd ctx.code (ctx.outs.map (den cd noEnv (compile Poseidon2.permute).1)) :=
+  have h0 := start_ok cd noEnv (compile Poseidon2.permute).1
   seg_sound ctx_ok hcd seg0 h0 fun _ h1 =>
   seg_sound ctx_ok hcd seg1 h1 fun _ h2 =>
   seg_sound ctx_ok hcd seg2 h2 fun _ h3 =>
@@ -165,7 +165,7 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-- On every calldata the code returns the kernel's outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd code ((compile Poseidon2.permute).2.map (den cd (compile Poseidon2.permute).1)) := by
+    Returns cd code ((compile Poseidon2.permute).2.map (den cd noEnv (compile Poseidon2.permute).1)) := by
   have h := run cd hcd
   rw [outs_ok, code_ok] at h
   exact h

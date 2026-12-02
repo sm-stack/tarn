@@ -29,6 +29,12 @@ tags instead of words, following jumps as they are taken. Its soundness is
 proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
+A loop whose number of turns is an input has its own rule, `loop_sound`: the
+body is checked once and the rule covers every count by induction.
+`formal/Adder/LoopToy.lean` uses it on a hand-assembled `pow(x, n)` and proves
+that the code returns `x ^ n mod p` for every `n`. Nothing generates such
+loops yet.
+
     theorem permute_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
         Returns cd permuteCode (denote permute cd)
 
@@ -46,6 +52,7 @@ proof and the generated artifact files need no review: Lean checks them.
       Evm.lean         EVM semantics: sixteen instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
+      Loop.lean        the rule for a loop with an input number of turns
       Trie.lean        a lookup structure the kernel reads quickly
       Gen.lean         writes the Lean file that proves an artifact (untrusted)
       Export.lean      graph text for the optimizer
@@ -104,12 +111,14 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 ## Limits
 
-- The checker follows control flow as it happens: jump targets and branch
-  conditions must be literals. So a loop must run a fixed number of times, and
-  nothing may branch on an input.
-- The language has no branches, value-dependent loops, subtraction,
-  comparison, memory, hashing or precompiles yet, and so no way to reject an
-  input or to hold several functions behind a dispatcher.
+- In everything the optimizer produces, jump targets and branch conditions
+  are literals: a loop runs a fixed number of times and nothing branches on
+  an input. The rule for an input-dependent loop is proved but only used by
+  hand; its body may not use memory, and its result cannot yet flow back into
+  code outside the loop.
+- The language has no branches, loops, subtraction, comparison, memory,
+  hashing or precompiles yet, and so no way to reject an input or to hold
+  several functions behind a dispatcher.
 - No SHL in the Lean semantics, so proved builds double with ADD.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. Its agreement with a real EVM rests on the revm

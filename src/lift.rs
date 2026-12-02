@@ -28,8 +28,7 @@ pub struct Lifted {
     index: HashMap<WNode, u32>,
     pub outputs: Vec<u32>,
     pub steps: usize,
-    /// Node made by each CALLDATALOAD, and by each ADD, ADDMOD and MULMOD on
-    /// calldata-derived words, in execution order.
+    /// Result node of each ADD, ADDMOD and MULMOD on calldata-derived words, in execution order.
     pub trace: Vec<u32>,
 }
 
@@ -191,9 +190,7 @@ fn lift_from(code: &[u8], fragment: Option<&[u32]>) -> Result<Lifted, String> {
             }
             0x35 => {
                 let offset = small(pop(&mut stack)?, "calldata offset")?;
-                let id = out.intern(WNode::Input(offset as u32));
-                out.trace.push(id);
-                stack.push(Word::Sym(id));
+                stack.push(Word::Sym(out.intern(WNode::Input(offset as u32))));
             }
             0x39 => {
                 let dest = small(pop(&mut stack)?, "CODECOPY destination")?;

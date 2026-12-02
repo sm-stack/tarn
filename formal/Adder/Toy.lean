@@ -20,21 +20,21 @@ def code : List Nat :=
 /-- Here the tries are computed, not given: the code is small enough. -/
 def ctx : Ctx := Gen.context kernel code
 
-/-- The two CALLDATALOADs make nodes 0 and 1, ADDMOD node 2, MULMOD node 3. -/
-def wit : List Nat := [0, 1, 2, 3]
+/-- ADDMOD makes node 2 and MULMOD node 3. -/
+def wit : List Nat := [2, 3]
 
 theorem ctx_ok : CtxOk (compile kernel).1 ctx := ⟨by decide +kernel, by decide +kernel⟩
 
 theorem checked : lastOk ctx 14 ⟨0, [], []⟩ wit = true := by decide +kernel
 
-theorem correct (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd ctx.code (ctx.outs.map (den cd (compile kernel).1)) :=
-  last_sound ctx_ok hcd checked (start_ok cd _)
+theorem correct (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd ctx.code (ctx.outs.map (den cd noEnv (compile kernel).1)) :=
+  last_sound ctx_ok hcd checked (start_ok cd noEnv _)
 
 /-- The context is about this code and this kernel's outputs. -/
 example : ctx.code = code ∧ ctx.outs = (compile kernel).2 := by decide +kernel
 
 /-- A wrong witness is refused. -/
-example : lastOk ctx 14 ⟨0, [], []⟩ [0, 1, 3, 2] = false := by decide +kernel
+example : lastOk ctx 14 ⟨0, [], []⟩ [3, 2] = false := by decide +kernel
 
 /-- So is a plain ADD of two raw calldata words, which can overflow. -/
 example : lastOk (Gen.context kernel (code.set 40 0x01)) 14 ⟨0, [], []⟩ wit = false := by decide +kernel
@@ -48,6 +48,10 @@ end Adder.Toy
 /-- info: 'Adder.last_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.last_sound
+
+/-- info: 'Adder.fork_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.fork_sound
 
 /-- info: 'Adder.Toy.correct' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

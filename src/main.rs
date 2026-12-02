@@ -100,8 +100,8 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
 }
 
 /// Bytecode for the Lean checker, straight-line and looped, each with the
-/// witness the checker needs: per CALLDATALOAD and per arithmetic instruction,
-/// in execution order, the position in the graph text of the node it makes.
+/// witness the checker needs: per arithmetic instruction, in execution order,
+/// the position in the graph text of the node it makes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     let Parsed { graph: g, outputs, position, .. } = read_graph(path);
     println!("{name}: {} distinct nodes", g.nodes.len());
