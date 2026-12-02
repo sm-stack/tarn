@@ -16,6 +16,7 @@ def exportNode : Node → String
   | .add x y => s!"A {x} {y}"
   | .mul x y => s!"M {x} {y}"
   | .var j => s!"V {j}"
+  | .pick table mask j => s!"K {mask} {j} {" ".intercalate (table.map hexDigits)}"
   | .ite c x y => s!"T {c} {x} {y}"
   | .neg x => s!"G {x}"
   | .word off => s!"W {off}"

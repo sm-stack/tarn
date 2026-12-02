@@ -98,11 +98,12 @@ def node : Node → String
   | .lt x y => s!".lt {x} {y}"
   | .isZero x => s!".isZero {x}"
   | .and x y => s!".and {x} {y}"
+  | .pick table mask j => s!".pick [{", ".intercalate (table.map hex)}] {mask} {j}"
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
-  | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shr => ".shr"
+  | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shl => ".shl" | .shr => ".shr"
   | .cdload => ".cdload" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret" | .revert => ".revert"
@@ -126,6 +127,7 @@ def tag : Tag → String
   | .exact k => s!".exact {k}"
   | .pos k => s!".pos {k}"
   | .pred k => s!".pred {k}"
+  | .slot k mask scale base => s!".slot {k} {mask} {scale} {base}"
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
@@ -381,7 +383,8 @@ def loopNode (nodes : List Node) (b count : Nat) (init : List Nat) (j : Nat) : O
 /-- The loop-head state for the state bounds `bounds`: turns left, the state,
     and whatever sits under it. -/
 def headState (arrive : CState) (size : Nat) (bounds : List Nat) : CState :=
-  ⟨arrive.pc, .exact size :: (List.range size).map (fun j => Tag.val j (bounds.getD j 0)) ++ arrive.tags.drop (size + 1), []⟩
+  ⟨arrive.pc, .exact size :: (List.range size).map (fun j => Tag.val j (bounds.getD j 0)) ++ arrive.tags.drop (size + 1),
+    arrive.mem⟩
 
 /-- One turn from the head: the states where the turn starts, where the loop
     is left, and where the turn ends. -/
@@ -481,7 +484,7 @@ partial def follow (c : Ctx) (r : Reading) (facts : List Fact)
           let some at_ := loopNode r.kernel.nodes b count init j | throw s!"the kernel has no node for component {j} of a loop"
           afterTags := afterTags ++ [.val at_ bound]
         | other => afterTags := afterTags ++ [other]
-      let after : CState := ⟨exit.pc, afterTags, []⟩
+      let after : CState := ⟨exit.pc, afterTags, exit.mem⟩
       let nameA ← addState arrive
       addCheck s!"seg{i}" s!"segOk ctx {n} {name} {nameA} {← addWitness wit}"
       addDef s!"def nodes{i} : List Node := {list (body.nodes.map node)}"
@@ -929,6 +932,100 @@ def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : S
     j := j + 1
   return out ++ s!"end {t.namespace_}\n"
 
+/-- The first loop of a plan that reaches it in straight pieces and
+    requirements that hold: the state its piece starts from, and the loop's
+    body, size, steps and witness up to the head, steps from the head to its
+    JUMPI, and one turn's steps and witness. -/
+def firstLoop (c : Ctx) : Plan → CState →
+    Except String (CState × Nat × Nat × Nat × List Nat × Nat × Nat × List Nat)
+  | .seg steps wit rest, s =>
+    match advance c steps 0 s wit with
+    | .at _ s' _ => firstLoop c rest s'
+    | _ => .error "the checker does not follow the plan to its first loop"
+  | .require cond steps wit _ rest, s =>
+    match advance c steps 0 s wit with
+    | .at _ atJumpi _ =>
+      match cforkVal c cond atJumpi with
+      | some (holds, _) => firstLoop c rest holds
+      | none => .error s!"no branch on node {cond} at code offset {atJumpi.pc}"
+    | _ => .error "the checker does not follow the plan to its first loop"
+  | .loop b _ size steps wit head turn turnWit _, s => .ok (s, b, size, steps, wit, head, turn, turnWit)
+  | _, _ => .error "tamper cases need a kernel with no branch on an input before its first loop"
+
+/-- Offset of the first instruction `p` picks at or after `pc`. -/
+def findFrom (code : List Nat) (p : Instr → Bool) (pc : Nat) : Option Nat :=
+  go code.length pc
+where
+  go : Nat → Nat → Option Nat
+    | 0, _ => none
+    | fuel + 1, pc =>
+      match decode (drop pc code) with
+      | some (i, len) => if p i then some pc else go fuel (pc + len)
+      | none => none
+
+/-- A file stating that the checker refuses corruptions of a loop that reads
+    a table: a table entry, the mask that keeps the index within the table,
+    the shift that makes it an address, and the table's place in memory. Each
+    is refused in the loop's body, from the state the corrupted code itself
+    brings to the start of a turn. -/
+def tamperLoop (k : K (List V)) (t : Target) (codeHex : String) (plan : Plan) : Except String String := do
+  let code := fromHex codeHex
+  let kernel := compile k
+  let honest := context k code
+  let (start, b, size, steps, wit, head, turn, turnWit) ← firstLoop honest plan ⟨0, [], []⟩
+  let some body := bodyAt kernel.bodies b | throw s!"the kernel has no loop body {b}"
+  let inside (code : List Nat) : Ctx :=
+    let (table, stop) := tableOf code
+    ⟨ofList body.nodes, body.nodes.length, table, stop, code, []⟩
+  -- The state a turn starts from, as this code's own prefix leaves memory.
+  let arrive (code : List Nat) : Except String CState :=
+    match advance (context k code) steps 0 start wit with
+    | .at _ s _ => .ok s
+    | _ => .error "the checker does not reach the loop"
+  let reached ← arrive code
+  let bounds ← settleBounds (inside code) reached size head turn turnWit 16 (((reached.tags.drop 1).take size).map bnd)
+  let turnStart (code : List Nat) : Except String CState := do
+    let atHead := headState (← arrive code) size bounds
+    match advance (inside code) head 0 atHead [] with
+    | .at _ atJumpi _ =>
+      match cfork (inside code) size atJumpi with
+      | some (taken, _) => pure taken
+      | none => throw "no branch on the loop's counter"
+    | _ => throw "the checker does not reach the loop's JUMPI"
+  let taken ← turnStart code
+  -- Where the body masks, shifts and places the index, and where the table's data starts.
+  let some andAt := findFrom code (· == .and) taken.pc | throw "the loop's body reads no table"
+  let some shlAt := findFrom code (· == .shl) andAt | throw "the loop's body reads no table"
+  if reached.mem.isEmpty then throw "the loop has no table in memory"
+  let copyAt ← match findFrom code (· == .codecopy) 0 with
+    | some pc => pure pc
+    | none => throw "the code copies no table"
+  -- The PUSH2 before the PUSH2 of the place and the CODECOPY holds the data's offset.
+  let dataAt := code.getD (copyAt - 5) 0 * 256 + code.getD (copyAt - 4) 0
+  let flip (at_ : Nat) (f : Nat → Nat) : List Nat := code.set at_ (f (code.getD at_ 0))
+  let cases : List (String × List Nat) := [
+    ("one bit of a table entry", flip (dataAt + 63) (· ^^^ 1)),
+    ("a mask that lets the index pass the table's end", flip (andAt - 1) (fun m => 2 * m + 1)),
+    ("a shift that is not a multiplication by 32", flip (shlAt - 1) (· - 1)),
+    ("the table read 32 bytes from where it is", flip (shlAt + 3) (· + 32))]
+  let mut out := header t []
+  out := out ++ s!"def bodyT : Trie Node :=\n  {trie node (inside code).graph}\n\n"
+  out := out ++ s!"def wit : List Nat := {numbers turnWit}\n\n"
+  let mut j := 0
+  for (what, mutant) in cases do
+    let c := inside mutant
+    let from_ ← turnStart mutant
+    if !refused c turn from_ turnWit then throw s!"the checker accepts a corrupted loop: {what}"
+    out := out ++ s!"/-! Refused: {what}. -/\n\n"
+    out := out ++ s!"@[irreducible] def code{j} : List Nat := bytesOf {mutant.length} 0x{toHex mutant}\n\n"
+    out := out ++ s!"def table{j} : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n"
+    out := out ++ s!"abbrev ctx{j} : Ctx := ⟨bodyT, {c.nodes}, table{j}, {c.stop}, code{j}, []⟩\n\n"
+    out := out ++ s!"def turn{j} : CState := {state from_}\n\n"
+    out := out ++ s!"example : tableOk ctx{j}.table ctx{j}.stop ctx{j}.code 0 0 = true := by decide +kernel\n\n"
+    out := out ++ s!"example : refused ctx{j} {turn} turn{j} wit = true := by decide +kernel\n\n"
+    j := j + 1
+  return out ++ s!"end {t.namespace_}\n"
+
 /-- The witness in a file: its numbers, or those of a plan of one piece. -/
 def witnessOf (text : String) : Except String (List Nat) :=
   if text.startsWith "END" then
@@ -943,7 +1040,8 @@ def witnessOf (text : String) : Except String (List Nat) :=
     `lake env lean --run <file> structured <namespace> <code.hex> <code.plan> <out.lean>`
     `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>`
     where the last takes, for `<code.wit>`, a plan as well: of one piece, or
-    one that reaches a requirement in straight pieces. -/
+    one that reaches a requirement or a loop that reads a table in straight
+    pieces. -/
 def main (k : K (List V)) (kernel : String) (imports : List String) (args : List String) : IO UInt32 := do
   let numbers (file : String) : IO (List Nat) := do
     return ((← IO.FS.readFile file).splitOn " ").filterMap
@@ -965,8 +1063,11 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
     let code ← IO.FS.readFile hexFile
     let text ← IO.FS.readFile witFile
     let target : Target := ⟨kernel, imports ++ [module], namespace_⟩
-    -- A plan of several pieces: the cases are about its first requirement.
-    if (text.splitOn ":").length > 1 && !text.startsWith "END" then
+    -- A plan of several pieces: the cases are about its first loop, if it
+    -- has one, and else about its first requirement.
+    if (text.splitOn "LOOP").length > 1 then
+      finish outFile ((parsePlan (text.splitOn "\n")).bind fun (plan, _) => tamperLoop k target code plan)
+    else if (text.splitOn ":").length > 1 && !text.startsWith "END" then
       finish outFile ((parsePlan (text.splitOn "\n")).bind fun (plan, _) => tamperRequire k target module code plan)
     else
       finish outFile ((witnessOf text).bind (tamper k target module code))

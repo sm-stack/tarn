@@ -31,6 +31,9 @@ inductive Tag where
   | pos (k : Nat)
   /-- One less than parameter `k`. -/
   | pred (k : Nat)
+  /-- `base + scale * (parameter k AND mask)`, which does not reach 2^256: on
+      its way to being the address of a table entry. -/
+  | slot (k mask scale base : Nat)
   deriving DecidableEq
 
 def bnd : Tag → Nat
@@ -150,6 +153,40 @@ def Ctx.dest (c : Ctx) (d : Nat) : Bool :=
   | some (.jumpdest, _) => true
   | _ => false
 
+/-- Memory holds entry `i` of `table` as a literal at `base + 32 * i`, and the
+    entry is below p. -/
+def holdsEntry (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) (i : Nat) : Bool :=
+  decide (lookup mem (base + 32 * i) = some (.lit (nth table i))) && decide (nth table i < P)
+
+/-- The same for every entry from 0 to `n`. -/
+def holdsTable (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) : Nat → Bool
+  | 0 => holdsEntry mem base table 0
+  | n + 1 => holdsEntry mem base table (n + 1) && holdsTable mem base table n
+
+/-- The instructions that read a table by a region parameter: AND with a
+    literal mask keeps the index within the table, SHL and ADD with literals
+    make it an address, and MLOAD there gives the `pick` node the witness
+    names, if memory holds the whole table as literals. Nothing where the
+    instruction is not one of these. -/
+def cslot (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match i, s.tags, w with
+  | .and, .lit m :: .pos k :: t, _ =>
+    if m < W then some (⟨next, .slot k m 1 0 :: t, s.mem⟩, w) else none
+  | .shl, .lit sh :: .slot k m sc base :: t, _ =>
+    if sh < 256 ∧ (base + sc * m) * 2 ^ sh < W then
+      some (⟨next, .slot k m (sc * 2 ^ sh) (base * 2 ^ sh) :: t, s.mem⟩, w)
+    else none
+  | .add, .lit b :: .slot k m sc base :: t, _ =>
+    if b + base + sc * m < W then some (⟨next, .slot k m sc (b + base) :: t, s.mem⟩, w) else none
+  | .mload, .slot k m sc base :: t, r :: w' =>
+    match c.node r with
+    | some (.pick table mask j) =>
+      if j = k ∧ mask = m ∧ sc = 32 ∧ base % 32 = 0 ∧ holdsTable s.mem base table m = true then
+        some (⟨next, .val r (P - 1) :: t, s.mem⟩, w')
+      else none
+    | _ => none
+  | _, _, _ => none
+
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
   match i with
@@ -219,6 +256,8 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
         if exactPair c a b x y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
       | _ => .fail
     | _, _ => .fail
+  -- Only `cslot` knows a SHL: one that scales a table index.
+  | .shl => .fail
   | .shr =>
     match s.tags, w with
     | .lit k :: a :: t, r :: w' =>
@@ -311,7 +350,10 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
 
 def cstep (c : Ctx) (s : CState) (w : List Nat) : CStep :=
   match c.instr s.pc with
-  | some (i, len) => cexec c i (s.pc + len) s w
+  | some (i, len) =>
+    match cslot c i (s.pc + len) s w with
+    | some (s', w') => .next s' w'
+    | none => cexec c i (s.pc + len) s w
   | none => .fail
 
 inductive CRun where

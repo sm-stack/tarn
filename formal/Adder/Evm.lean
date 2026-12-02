@@ -100,7 +100,7 @@ def bytesRev : Nat → Nat → List Nat
 def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 
 inductive Instr where
-  | add | sub | mod | addmod | mulmod | lt | eq | iszero | and | shr
+  | add | sub | mod | addmod | mulmod | lt | eq | iszero | and | shl | shr
   | cdload | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
@@ -119,6 +119,7 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x14 then some .eq
   else if op = 0x15 then some .iszero
   else if op = 0x16 then some .and
+  else if op = 0x1b then some .shl
   else if op = 0x1c then some .shr
   else if op = 0x35 then some .cdload
   else if op = 0x39 then some .codecopy
@@ -217,6 +218,10 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
   | .and =>
     match m.stack with
     | a :: b :: s => .next ⟨next, Nat.land a b :: s, m.mem⟩
+    | _ => .fail
+  | .shl =>
+    match m.stack with
+    | shift :: a :: s => .next ⟨next, (if shift < 256 then (a * 2 ^ shift) % W else 0) :: s, m.mem⟩
     | _ => .fail
   | .shr =>
     match m.stack with

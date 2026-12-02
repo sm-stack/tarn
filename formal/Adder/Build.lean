@@ -100,15 +100,36 @@ structure Count where
 /-- Argument `k` of a Solidity call, as a count. -/
 def argCount (k : Nat) : Count := ⟨4 + 32 * k⟩
 
+/-- The turn a loop body is in, known by the number of turns left. -/
+structure Turn where
+  /-- The body's parameter that holds the turns left. -/
+  param : Nat
+
+/-- The least 2^k - 1 that is at least `n`. -/
+def maskFor (n : Nat) : Nat := go n 0
+where
+  go : Nat → Nat → Nat
+    | 0, m => m
+    | fuel + 1, m => if n ≤ m then m else go fuel (2 * m + 1)
+
+/-- This turn's constant from a table: `xs[r - 1]` when `r` turns are left, so
+    the last turn reads `xs[0]`. That holds while the loop has at most
+    `xs.length` turns. With more, the entry is 0 up to the next power of two,
+    and from there the index wraps around (`Node.pick`): require a bound on
+    the count if that must not happen. -/
+def Turn.entry (t : Turn) (xs : List Nat) : K V :=
+  emit (.pick (0 :: xs.map (· % P)) (maskFor xs.length) t.param)
+
 /-- A loop: start from `init` and apply `body` to the state `n` times; the
     result is the final state. The body is built on its own, and sees nothing
-    but the state it is given: whatever it needs must be a component of the
-    state. It must return as many values as it receives. -/
-def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V) := fun s =>
+    but the state it is given and which turn it is in: whatever else it needs
+    must be a component of the state. It must return as many values as it
+    receives. -/
+def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := fun s =>
   let size := init.length
   -- The body's first nodes are its parameters.
   let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies, []⟩
-  let (next, inner) := body ((List.range size).map V.mk) start
+  let (next, inner) := body ⟨size⟩ ((List.range size).map V.mk) start
   let b := inner.bodies.length
   let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.map (·.id)⟩]
   -- One node of the kernel for each component of the final state.
@@ -119,6 +140,10 @@ def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V)
     else (nodes ++ [Node.num 0], (s.count + size) :: s.requires)
   ((List.range size).map fun j => ⟨s.count + j⟩,
     { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires })
+
+/-- A loop whose body does not ask which turn it is in. -/
+def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V) :=
+  loopWith n init fun _ => body
 
 /-- What a kernel builds: its nodes, the positions of its outputs, its loop
     bodies, and the positions of the nodes it requires to be nonzero. -/

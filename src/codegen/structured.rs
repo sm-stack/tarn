@@ -14,6 +14,10 @@
 //! A requirement becomes a JUMPI over a REVERT with no data, as soon as the
 //! word it tests is there: the code after it runs only where it holds.
 //!
+//! A loop body may read a table of constants by the turns left. The tables
+//! follow the code as data, are copied into memory before the loop, and stay
+//! there untouched.
+//!
 //! Besides the bytes this writes a plan: the pieces the code falls into, with
 //! their step counts and the nodes their instructions compute. The Lean
 //! generator follows it to cut the check; nothing in it is trusted.
@@ -29,6 +33,41 @@ pub struct Structured {
     /// Modelled gas of the costlier path.
     pub gas: u64,
     pub plan: Vec<String>,
+    /// The tables, to place after all the code of the contract.
+    pub data: Vec<u8>,
+    /// Places in `code` holding a two-byte code offset of a table, and the
+    /// table's offset in `data`.
+    pub refs: Vec<(usize, usize)>,
+}
+
+impl Structured {
+    /// The code with its tables right after it, when it starts at offset 0
+    /// and nothing follows.
+    pub fn linked(&self) -> Vec<u8> {
+        link(self.code.clone(), &[(0, self)])
+    }
+}
+
+/// `code` with the tables of each part after it; a part is the offset its
+/// code starts at, and what was emitted there. The zeros the code ends in are
+/// left out: a CODECOPY past the end reads zeros.
+pub fn link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Vec<u8> {
+    let mut data_at = code.len();
+    let mut data: Vec<u8> = Vec::new();
+    for &(start, part) in parts {
+        for &(at, offset) in &part.refs {
+            let target = data_at + offset;
+            code[start + at] = (target >> 8) as u8;
+            code[start + at + 1] = target as u8;
+        }
+        data_at += part.data.len();
+        data.extend(&part.data);
+    }
+    while data.last() == Some(&0) {
+        data.pop();
+    }
+    code.extend(data);
+    code
 }
 
 /// A loop's values in the one numbering the scheduler uses.
@@ -61,6 +100,10 @@ struct Emitter<'a> {
     p: u32,
     /// The stack operations of each lowered operation; empty for an `Ite`.
     ops: Vec<Vec<Op>>,
+    /// Memory offset and words of each table of each loop.
+    tables: Vec<Vec<(usize, usize)>>,
+    data: Vec<u8>,
+    refs: Vec<(usize, usize)>,
     /// Region of each operation: 0 is the kernel itself, the others are arms.
     region: Vec<usize>,
     /// Regions of the two arms of each `Ite`: (taken where nonzero, the other).
@@ -264,6 +307,23 @@ impl<'a> Emitter<'a> {
         let alive = need.clone();
         let clean = |stack: &[u32]| stack.iter().all(|&v| alive[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
         let at = self.settle(at, &alive, clean)?;
+        // Each table of the body into memory: its words up to the mask, entry 0 first.
+        let mut copied = 0;
+        for (t, &(place, words)) in self.tables[l].clone().iter().enumerate() {
+            let table = &self.low.loops[l].body.tables[t];
+            self.code.extend(push2(32 * words));
+            self.code.push(0x61);
+            self.refs.push((self.code.len(), self.data.len()));
+            self.code.extend([0, 0]);
+            self.code.extend(push2(place));
+            self.code.push(0x39);
+            self.steps += 4;
+            for i in 0..words {
+                self.data.extend(table.get(i).copied().unwrap_or_default().to_be_bytes::<32>());
+            }
+            copied += 12 + 3 * words as u32 + memory_gas((place / 32 + words) as u64) as u32;
+        }
+        let at = At { stack: at.stack, cost: at.cost + copied };
         let at = self.run(&[self.enter(l)], at, need)?;
         let kept = |v: u32| v == self.p || matches!(self.low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_)));
         if !at.stack.iter().all(|&v| kept(v)) {
@@ -464,10 +524,13 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
     // names its state takes around a turn.
     let mut position: Vec<u32> = position.to_vec();
     let mut loops = Vec::new();
+    let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut memory_top = 32 * low.outputs.len();
     let mut first: HashMap<usize, usize> = HashMap::new();
     for (l, lp) in low.loops.iter().enumerate() {
         let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
             loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0 });
+            tables.push(Vec::new());
             continue;
         };
         first.insert(at, l);
@@ -490,12 +553,35 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         // The body sees p where the kernel keeps it, and pushes its own constants.
         let mut inner = Builder::new(&lp.body);
         inner.pin = false;
+        // Tables go in memory after the words the outputs are returned in.
+        let mut placed = Vec::new();
+        for t in 0..lp.body.tables.len() as u32 {
+            let mask = lp.body.ops.iter().find_map(|op| match *op {
+                LOp::Pick(of, mask) if of == t => Some(mask as usize),
+                _ => None,
+            });
+            let words = mask.map_or(0, |mask| mask + 1);
+            placed.push((memory_top, words));
+            memory_top += 32 * words;
+        }
+        inner.table_base = placed.iter().map(|&(place, _)| place).collect();
+        tables.push(placed);
         let mut ops = Vec::new();
         for id in 0..nb as usize {
             inner.node(id, &mut ops);
         }
-        let (inner_p, outer_p) = (inner.p, b.p);
-        let global = |v: u32| if v & IMM != 0 { v } else if v == inner_p { outer_p } else { base + v };
+        let (inner_p, outer_p, inner_counter) = (inner.p, b.p, inner.ptr);
+        let global = |v: u32| {
+            if v & IMM != 0 {
+                v
+            } else if v == inner_p {
+                outer_p
+            } else if v == inner_counter {
+                ctr
+            } else {
+                base + v
+            }
+        };
         for op in &mut ops {
             op.req = op.req.iter().map(|&v| global(v)).collect();
             op.result = op.result.map(global);
@@ -525,6 +611,9 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         p: b.p,
         ops,
         region,
+        tables,
+        data: Vec::new(),
+        refs: Vec::new(),
         arms,
         pins,
         required: low.requires.iter().map(|&r| r as usize).collect(),
@@ -560,5 +649,5 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         e.code[at] = (target >> 8) as u8;
         e.code[at + 1] = target as u8;
     }
-    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas(low.outputs.len() as u64), plan: e.plan })
+    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas(low.outputs.len() as u64), plan: e.plan, data: e.data, refs: e.refs })
 }

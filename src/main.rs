@@ -119,6 +119,7 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
     let mut code = vec![0x5f, 0x35, 0x60, 0xe0, 0x1c];
     let mut at = code.len() + 11 * functions.len() + 3;
     let mut bodies: Vec<u8> = Vec::new();
+    let mut parts: Vec<(usize, codegen::Structured)> = Vec::new();
     let mut plan = vec!["DISPATCH 4".to_string()];
     println!("{name}: {} functions", functions.len());
     for (selector, Parsed { graph: g, outputs, position, bodies: loops, requires, .. }) in functions {
@@ -134,14 +135,18 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
         code.extend(selector.to_be_bytes());
         code.extend([0x14, 0x61, (at >> 8) as u8, at as u8, 0x57]);
         plan.push(format!("FUNCTION {selector} 4 2"));
-        plan.extend(built.plan);
+        plan.extend(built.plan.iter().cloned());
         bodies.extend([0x5b, 0x50]);
         bodies.extend(&built.code);
+        let start = at + 2;
         at += 2 + built.code.len();
+        parts.push((start, built));
     }
     code.extend([0x5f, 0x5f, 0xfd]);
     plan.push("NONE 2".into());
     code.extend(bodies);
+    let parts: Vec<(usize, &codegen::Structured)> = parts.iter().map(|(start, built)| (*start, built)).collect();
+    let code = codegen::link(code, &parts);
     println!("  bytecode {} B", code.len());
     std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code)).expect("write");
     std::fs::write(format!("{outdir}/{name}.plan"), plan.join("\n") + "\n").expect("write");
@@ -168,8 +173,9 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
         let built = codegen::emit_structured(&low, &at, opt, 0).expect("codegen");
         println!("  [structured] {} (model {})", op_counts(&low.ops), low.cost);
-        println!("  [structured] bytecode {} B, modelled gas {} on the costlier path, one turn of each loop", built.code.len(), built.gas);
-        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.code)).expect("write");
+        let code = built.linked();
+        println!("  [structured] bytecode {} B, modelled gas {} on the costlier path, one turn of each loop", code.len(), built.gas);
+        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code)).expect("write");
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
         return;
     }

@@ -40,6 +40,9 @@ pub enum LOp {
     Lt(u32, u32),
     IsZero(u32),
     And(u32, u32),
+    /// The entry of this table (first) of the body at the turns left, within
+    /// the mask (second): read from memory, where the table is copied.
+    Pick(u32, u32),
 }
 
 impl LOp {
@@ -54,7 +57,7 @@ impl LOp {
             LOp::Ite(c, x, y) => vec![(c, true), (x, word), (y, word)],
             LOp::Shr(_, a) | LOp::IsZero(a) => vec![(a, true)],
             LOp::Eq(a, b) | LOp::Lt(a, b) | LOp::And(a, b) => vec![(a, true), (b, true)],
-            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => vec![],
+            LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
         }
     }
 
@@ -110,6 +113,8 @@ pub struct Lowered {
     pub loops: Vec<LoopLow>,
     /// The operations whose exact word must be nonzero, or the kernel reverts.
     pub requires: Vec<u32>,
+    /// The tables `Pick` operations name.
+    pub tables: Vec<Vec<U256>>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -127,6 +132,8 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Word(_) => 6,
         LOp::Neg(_) => 6,
         LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) => 3,
+        // DUP, mask, AND, shift, SHL, base, ADD, MLOAD.
+        LOp::Pick(..) => 24,
     }
 }
 
@@ -180,6 +187,8 @@ fn lower_graph(
     for (id, node) in g.nodes.iter().enumerate() {
         let (op, b, w) = match *node {
             FNode::Var(j) => (LOp::Var(j), vars[j as usize], false),
+            // The checker wants every entry below p.
+            FNode::Pick(t, mask, _) => (LOp::Pick(t, mask), reduced, false),
             FNode::Loop(l, j) => {
                 let spec = &g.loops[l as usize];
                 let lowered = loops[l as usize].get_or_insert_with(|| {
@@ -337,6 +346,7 @@ fn lower_graph(
         word: dense_word,
         loops,
         requires,
+        tables: g.tables.clone(),
     }
 }
 

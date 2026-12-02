@@ -38,6 +38,9 @@ pub enum FNode {
     IsZero(u32),
     /// Bitwise and.
     And(u32, u32),
+    /// The entry of table (first) of this graph at the bits of parameter
+    /// (third) that the mask (second) keeps.
+    Pick(u32, u32, u32),
 }
 
 /// A loop of a graph: start from the nodes `init` and run body number `body`
@@ -70,6 +73,8 @@ pub struct FGraph {
     faithful: bool,
     /// The loops `Loop` nodes name.
     pub loops: Vec<LoopSpec>,
+    /// The tables of constants `Pick` nodes name.
+    pub tables: Vec<Vec<U256>>,
 }
 
 impl FGraph {
@@ -186,7 +191,7 @@ impl FGraph {
                         v[x as usize]
                     }
                 }
-                FNode::Var(_) | FNode::Loop(..) => panic!("loops are not evaluated here"),
+                FNode::Var(_) | FNode::Loop(..) | FNode::Pick(..) => panic!("loops are not evaluated here"),
                 FNode::Neg(a) => (P - v[a as usize] % P) % P,
                 FNode::Word(offset) => word(offset),
                 FNode::Num(c) => c,
@@ -205,7 +210,8 @@ impl FGraph {
 /// A kernel read from its text form: one node per line (`I offset`, `C hex`,
 /// `A x y`, `M x y`, `T c x y`, `L body count j init...`, `G x` for a negation,
 /// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
-/// for the words, naming earlier lines by position), then `O` and the outputs,
+/// for the words, `K mask j entries...` for a table entry chosen by parameter
+/// `j`, naming earlier lines by position), then `O` and the outputs,
 /// then `Q` and the nodes required to be nonzero, if any. Loop bodies come
 /// first, each from a `B` line to an `N next...` line, with `V j` for its
 /// parameters.
@@ -286,6 +292,10 @@ pub fn parse(text: &str) -> Parsed {
             "S" => graph.node(FNode::Lt(at(0), at(1))),
             "Z" => graph.node(FNode::IsZero(at(0))),
             "D" => graph.node(FNode::And(at(0), at(1))),
+            "K" => {
+                graph.tables.push(args[2..].iter().map(|entry| crate::field::hex(entry)).collect());
+                graph.node(FNode::Pick(graph.tables.len() as u32 - 1, number(0), number(1)))
+            }
             "L" => {
                 let init = (3..args.len()).map(at).collect();
                 graph.loop_out(LoopSpec { body: number(0), count: number(1), init }, number(2))
@@ -330,6 +340,10 @@ impl FGraph {
                 FNode::Lt(a, b) => format!("S {a} {b}\n"),
                 FNode::IsZero(a) => format!("Z {a}\n"),
                 FNode::And(a, b) => format!("D {a} {b}\n"),
+                FNode::Pick(t, mask, j) => {
+                    let entries: Vec<String> = self.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
+                    format!("K {mask} {j} {}\n", entries.join(" "))
+                }
                 FNode::Loop(l, j) => {
                     let spec = &self.loops[l as usize];
                     let init: Vec<String> = spec.init.iter().map(|i| i.to_string()).collect();

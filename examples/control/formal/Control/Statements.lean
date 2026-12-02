@@ -1,7 +1,8 @@
 /-
 STATEMENTS for the kernels with control flow.
 
-What to read: the kernels (`Control/Pick.lean`, `Control/Pow.lean`), and in the compiler's
+What to read: the kernels (`Control/Pick.lean`, `Control/Pow.lean`,
+`Control/Rounds.lean`), and in the compiler's
 `formal/Adder`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
@@ -11,6 +12,8 @@ import Control.Pick
 import Control.PickArtifact
 import Control.Pow
 import Control.PowArtifact
+import Control.Rounds
+import Control.RoundsArtifact
 
 open Adder
 
@@ -44,5 +47,19 @@ theorem pow_spec (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd powCode [c
 /-- info: 'Control.pow_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pow_spec
+
+/-- The bytes compiled from `rounds`: its code, then its table of constants. -/
+def roundsCode : List Nat := RoundsArtifact.code
+
+/-- On every calldata the code does what `rounds` says: it reverts where the
+    number of turns is 17 or more, and otherwise returns the state after that
+    many turns, each reading its constant from the table. -/
+theorem rounds_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd roundsCode (outcome rounds cd) :=
+  RoundsArtifact.runs cd hcd
+
+/-- info: 'Control.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms rounds_bytecode
 
 end Control

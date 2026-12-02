@@ -15,6 +15,7 @@ def TagOk (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : Tag → Nat 
   | .exact k, v => v = env k ∧ v < W
   | .pos k, v => v = env k ∧ v < W ∧ 0 < v
   | .pred k, v => v + 1 = env k ∧ env k < W
+  | .slot k mask scale base, v => v = base + scale * Nat.land (env k) mask ∧ base + scale * mask < W
 
 /-- Two lists related item by item. -/
 def Rel {α β : Type} (R : α → β → Prop) : List α → List β → Prop
@@ -134,6 +135,12 @@ theorem tag_bound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} (hcd :
     have h2 : env k < W := ht.2
     simp only [bnd]
     omega
+  | slot k mask scale base =>
+    have h1 : v = base + scale * Nat.land (env k) mask := ht.1
+    have h2 : base + scale * mask < W := ht.2
+    have h3 : scale * Nat.land (env k) mask ≤ scale * mask := Nat.mul_le_mul_left scale Nat.and_le_right
+    simp only [bnd]
+    omega
 
 theorem P_lt_W' : P < W := by decide
 
@@ -179,6 +186,7 @@ theorem exactIs_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c
   | exact k => simp [exactIs] at h
   | pos k => simp [exactIs] at h
   | pred k => simp [exactIs] at h
+  | slot k mask scale base => simp [exactIs] at h
 
 theorem viaWord_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : viaWord c t x = true) :
@@ -229,6 +237,7 @@ theorem tagIs_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c :
   | exact k => simp [tagIs] at h
   | pos k => simp [tagIs] at h
   | pred k => simp [tagIs] at h
+  | slot k mask scale base => simp [tagIs] at h
 
 /-- Both words are exactly the two nodes read, in one order or the other. -/
 theorem exactPair_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -464,6 +473,7 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     cases h
     exact ⟨⟨nxt, v :: st, mem⟩, rfl, rfl, ⟨rfl, hs⟩, hm⟩
   | revert => simp [cexec] at h
+  | shl => simp [cexec] at h
   | dup j =>
     simp only [cexec] at h
     split at h
@@ -863,6 +873,7 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   | push v => simp [cexec] at h
   | jumpdest => simp [cexec] at h
   | revert => simp [cexec] at h
+  | shl => simp [cexec] at h
   | dup j => simp only [cexec] at h; split at h <;> cases h
   | swap j => simp only [cexec] at h; split at h <;> cases h
   | pop => simp only [cexec] at h; split at h <;> cases h
@@ -976,6 +987,99 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
       · split at h <;> cases h
     · cases h
 
+/-! ### Reading a table by a region parameter -/
+
+theorem holdsTable_get {mem : List (Nat × Tag)} {base : Nat} {table : List Nat} :
+    ∀ (n i : Nat), holdsTable mem base table n = true → i ≤ n → holdsEntry mem base table i = true
+  | 0, i, h, hi => by
+      have : i = 0 := by omega
+      subst this
+      exact h
+  | n + 1, i, h, hi => by
+      simp only [holdsTable, Bool.and_eq_true] at h
+      by_cases he : i = n + 1
+      · subst he
+        exact h.1
+      · exact holdsTable_get n i h.2 (by omega)
+
+/-- The steps `cslot` accepts: the machine takes the same step and the tags
+    still describe it. -/
+theorem cslot_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : Rel (TagOk cd L env g) s.tags m.stack) (hm : MemOk cd L env g s.mem m.mem)
+    (h : cslot c i nxt s w = some (s', w')) :
+    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk cd L env g s' m' := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  simp only at hs hm
+  simp only [cslot] at h
+  split at h
+  · rename_i _ mk k t
+    split at h
+    · rename_i hlt
+      cases h
+      obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+      obtain ⟨vk, sl', rfl, hk, ht⟩ := rel_cons hs1
+      have hv : vk = env k := hk.1
+      refine ⟨⟨nxt, Nat.land mk vk :: sl', mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+      · rw [hv, Nat.zero_add, Nat.one_mul]
+        exact Nat.and_comm _ _
+      · omega
+    · cases h
+  · rename_i _ sh k mk sc base t
+    split at h
+    · rename_i hcond
+      cases h
+      obtain ⟨hsh, hfit⟩ := hcond
+      obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+      obtain ⟨va, sl', rfl, ha, ht⟩ := rel_cons hs1
+      obtain ⟨hv, _⟩ := ha
+      have hle : sc * Nat.land (env k) mk ≤ sc * mk := Nat.mul_le_mul_left sc Nat.and_le_right
+      have hva : va * 2 ^ sh ≤ (base + sc * mk) * 2 ^ sh := Nat.mul_le_mul_right _ (by omega)
+      refine ⟨⟨nxt, (va * 2 ^ sh) % W :: sl', mem⟩, by simp [execI, hsh], rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+      · rw [Nat.mod_eq_of_lt (by omega), hv, Nat.add_mul, Nat.mul_right_comm]
+      · rw [← Nat.mul_right_comm, ← Nat.add_mul]
+        exact hfit
+    · cases h
+  · rename_i _ b k mk sc base t
+    split at h
+    · rename_i hfit
+      cases h
+      obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+      obtain ⟨va, sl', rfl, ha, ht⟩ := rel_cons hs1
+      obtain ⟨hv, _⟩ := ha
+      have hle : sc * Nat.land (env k) mk ≤ sc * mk := Nat.mul_le_mul_left sc Nat.and_le_right
+      refine ⟨⟨nxt, (b + va) % W :: sl', mem⟩, rfl, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+      · rw [Nat.mod_eq_of_lt (by omega), hv]
+        omega
+      · omega
+    · cases h
+  · rename_i k mk sc base t r w0
+    split at h
+    · rename_i table mask j hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hj, hmask, hsc, hbase, hholds⟩ := hcond
+        subst hj hmask hsc
+        obtain ⟨va, sl, rfl, ha, ht⟩ := rel_cons hs
+        obtain ⟨hv, _⟩ := ha
+        have hentry := holdsTable_get mask (Nat.land (env j) mask) hholds Nat.and_le_right
+        simp only [holdsEntry, Bool.and_eq_true, decide_eq_true_eq] at hentry
+        obtain ⟨hlook, hlt⟩ := hentry
+        obtain ⟨val, hval, hok⟩ := mem_lookup mt mem _ _ hm hlook
+        have hval' : val = nth table (Nat.land (env j) mask) := hok
+        have hval2 : lookup mem (base + 32 * (env j &&& mask)) = some val := hval
+        refine ⟨⟨nxt, val :: sl, mem⟩, ?_, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        · rw [hv]
+          simp [execI, hbase, hval2]
+        · rw [den_pick cd L env g (ctx_node hc hn), hval']
+        · rw [hval']
+          omega
+      · cases h
+    · cases h
+  · cases h
+
 /-! ### Steps, segments, whole runs -/
 
 theorem cstep_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -986,7 +1090,13 @@ theorem cstep_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   split at h
   · rename_i i len hi
     obtain ⟨hpc, hst, hmem⟩ := hs
-    obtain ⟨m', hm', hok⟩ := cexec_next hc hcd hst hmem h
+    have hgoal : ∃ m', execI cd c.code i (s.pc + len) m = .next m' ∧ StateOk cd L env g s' m' := by
+      split at h
+      · rename_i s1 w1 hslot
+        cases h
+        exact cslot_next hc hst hmem hslot
+      · exact cexec_next hc hcd hst hmem h
+    obtain ⟨m', hm', hok⟩ := hgoal
     refine ⟨m', ?_, hok⟩
     unfold step
     rw [hpc, instr_decode hc hi]
@@ -1003,7 +1113,9 @@ theorem cstep_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
     obtain ⟨hpc, hst, hmem⟩ := hs
     unfold step
     rw [hpc, instr_decode hc hi]
-    exact cexec_done hc hcd hst hmem h
+    split at h
+    · cases h
+    · exact cexec_done hc hcd hst hmem h
   · cases h
 
 theorem reaches_next {cd : Calldata} {code : List Nat} {m m' : Machine} {out : Outcome}
@@ -1076,6 +1188,7 @@ theorem toPos_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : Na
   | .word _, _, h => h
   | .pos _, _, h => h
   | .pred _, _, h => h
+  | .slot _ _ _ _, _, h => h
 
 theorem toZero_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : Nat} (hk : env k = 0) :
     ∀ (t : Tag) (v : Nat), TagOk cd L env g t v → TagOk cd L env g (toZero k t) v
@@ -1094,6 +1207,7 @@ theorem toZero_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {k : N
   | .word _, _, h => h
   | .pos _, _, h => h
   | .pred _, _, h => h
+  | .slot _ _ _ _, _, h => h
 
 /-- The machine takes the JUMPI when the parameter is not zero and passes it
     when it is; either way the matching state describes it. -/

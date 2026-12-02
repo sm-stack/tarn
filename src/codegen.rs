@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 mod structured;
 
-pub use structured::{emit_structured, Structured};
+pub use structured::{emit_structured, link, Structured};
 
 pub struct Options {
     pub beam: usize,
@@ -89,6 +89,9 @@ struct Builder<'a> {
     /// First-iteration constants that change per iteration -> table column.
     columns: HashMap<u32, usize>,
     fetched: HashSet<u32>,
+    /// Memory offset of each table of a loop body. There `ptr` names the
+    /// loop's counter.
+    table_base: Vec<usize>,
 }
 
 impl<'a> Builder<'a> {
@@ -113,6 +116,7 @@ impl<'a> Builder<'a> {
             pin: true,
             columns: HashMap::new(),
             fetched: HashSet::new(),
+            table_base: Vec::new(),
         }
     }
 
@@ -204,6 +208,15 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &[a], false, false, r, 0, 0, None);
                 ops.last_mut().expect("just pushed").tail.clear();
             }
+            // The counter, masked into the table, times 32, plus the table's
+            // place in memory: the address of this turn's entry.
+            LOp::Pick(t, mask) => {
+                let mut tail = push_bytes(U256::from(mask));
+                tail.extend([0x16, 0x60, 0x05, 0x1b]);
+                tail.extend(push2(self.table_base[t as usize]));
+                tail.extend([0x01, 0x51]);
+                ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail, gas: 21, wit: None });
+            }
             LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
             LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
             // LT asks whether the top is below the one under it.
@@ -221,7 +234,7 @@ impl<'a> Builder<'a> {
         // and the reduction of a raw calldata word.
         let asks = match self.low.ops[id] {
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Shl(1, _) => true,
-            LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) => true,
+            LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
             // Reducing a word the checker knows only as a word, not yet as a field element.
             LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_) | LOp::OfWord(_)),
             _ => false,

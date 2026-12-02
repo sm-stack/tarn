@@ -8,8 +8,9 @@ calls. Today the language covers part of that: arithmetic over the BN254
 scalar field (`add`, `mul`, `neg`), 256-bit words with comparison, shift and
 bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
-the call revert (`require`), all compiled by the optimizer and proved.
-Several functions go into one contract behind a dispatcher on the selector.
+the call revert (`require`), all compiled by the optimizer and proved. A
+loop's body may read a constant for its turn from a table. Several functions
+go into one contract behind a dispatcher on the selector.
 
 Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
 Solidity call `permute(uint256,uint256,uint256,uint256)`:
@@ -35,13 +36,19 @@ proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is
 checked once, and `loop_sound` covers every number of turns by induction.
-`examples/control` compiles two kernels with them, each against a Solidity
+`examples/control` compiles three kernels with them, each against a Solidity
 version on 5,000 inputs:
 
 | kernel | Adder | solc 0.8.34 | proof |
 |---|---:|---:|---|
 | `pick(c, x)`: `x * x` or `x + x`, by `c` | 67 B, 75 gas | 118 B, 197 gas | `pick_bytecode` |
 | `pow(x, n)`: a loop of `n` turns | 108 B, 69 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
+| `rounds(x, n)`: `n` turns, at most 16, each with its constant from a table | 696 B, 303 gas and 129 a turn | 945 B, 565 gas and 169 a turn | `rounds_bytecode` |
+
+The table is data after the code (544 of the 696 bytes). The code copies it
+into memory once, and the body reads the entry for the turns left; the
+checker confirms that the address stays inside the table whatever the
+count.
 
 `examples/babyjubjub` is a function taken from a contract as it is:
 `LibBabyJubJub.isValidPublicKey(x, y)`, which tests that both coordinates are
@@ -71,7 +78,7 @@ and `contract_bytecode` that each selector gets its function.
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: twenty-three instruction kinds, a program counter
+      Evm.lean         EVM semantics: twenty-four instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
@@ -93,8 +100,9 @@ and `contract_bytecode` that each selector gets its function.
       baseline/        forge harness around the unmodified Poseidon2T4.sol
       rust/            the same kernel written in Rust (no Lean proof from here),
                        and the generator for the constants
-    examples/control/  a kernel that branches and one that loops on an input,
-                       each against a Solidity version
+    examples/control/  a kernel that branches, one that loops on an input and
+                       one whose loop reads a table, each against a Solidity
+                       version
     examples/babyjubjub/
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
@@ -142,17 +150,23 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 ## Limits
 
-- A loop's count is a calldata word. Its body sees only its state and may not
-  use memory; loops do not nest, and none may sit inside a branch. Only
+- A loop's count is a calldata word. Its body sees only its state and the
+  turns left; loops do not nest, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.
+- A loop body's only use of memory is reading a table of constants by the
+  turns left, so the last turn reads the first entry. The index is masked to
+  a power of two (6 gas a read) rather than proved in range from a bound on
+  the count, and the table is padded to that size in memory. Nothing else
+  is stored in or read from memory inside a loop.
 - A loop tests its counter at the head, two jumps a turn, and a branch always
   becomes a jump, never a branch-free select. Every input is loaded before
   the first branch whether or not the path taken reads it.
 - Kernels that branch, loop on an input, use words or require anything are
   checked by Lean only: the Rust check (`lift.rs`, `adder mutants`, `adder
   inject`) knows field arithmetic alone. Tamper cases exist for a kernel
-  with none of these, and for a kernel's first requirement.
+  with none of these, for a kernel's first requirement, for a dispatcher's
+  first selector and for a loop that reads a table.
 - The checker keeps no bound for a computed word. A shifted word read as a
   field element is reduced again even where it cannot reach p.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
@@ -169,7 +183,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - A theorem says the bytes compute the Lean kernel. Whether the kernel is
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
-- No SHL in the Lean semantics, so proved builds double with ADD.
+- SHL is in the Lean semantics only to scale a table index: proved builds
+  still double with ADD.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. Its agreement with a real EVM rests on the revm
   run.

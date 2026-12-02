@@ -20,3 +20,42 @@ contract Pow {
         }
     }
 }
+
+/// What the `rounds` kernel computes, written in Solidity.
+contract Rounds {
+    // Sixteen constants: the byte i + 1, thirty-two times.
+    bytes constant TABLE =
+        hex"0101010101010101010101010101010101010101010101010101010101010101"
+        hex"0202020202020202020202020202020202020202020202020202020202020202"
+        hex"0303030303030303030303030303030303030303030303030303030303030303"
+        hex"0404040404040404040404040404040404040404040404040404040404040404"
+        hex"0505050505050505050505050505050505050505050505050505050505050505"
+        hex"0606060606060606060606060606060606060606060606060606060606060606"
+        hex"0707070707070707070707070707070707070707070707070707070707070707"
+        hex"0808080808080808080808080808080808080808080808080808080808080808"
+        hex"0909090909090909090909090909090909090909090909090909090909090909"
+        hex"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+        hex"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+        hex"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+        hex"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+        hex"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"
+        hex"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        hex"1010101010101010101010101010101010101010101010101010101010101010";
+
+    function rounds(uint256 x, uint256 n) external pure returns (uint256) {
+        require(n < 17);
+        bytes memory table = TABLE;
+        x %= PRIME;
+        for (uint256 r = n; r > 0; --r) {
+            // Entry r - 1: the word r words past the length.
+            uint256 c;
+            assembly ("memory-safe") {
+                c := mload(add(table, shl(5, r)))
+            }
+            uint256 y = addmod(x, c, PRIME);
+            uint256 y2 = mulmod(y, y, PRIME);
+            x = mulmod(mulmod(y2, y2, PRIME), y, PRIME);
+        }
+        return x;
+    }
+}

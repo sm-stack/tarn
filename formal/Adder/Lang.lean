@@ -15,7 +15,8 @@ if none does. When a requirement is tested is not part of the meaning.
 
 A node list may also be the body of a loop. Then `var` nodes name the body's
 parameters, whose values come from an `Env`: the state carried from turn to
-turn, and the number of turns left. A `loop` node of the kernel is one
+turn, and the number of turns left. A `pick` node is an entry of a table of
+constants, chosen by a parameter. A `loop` node of the kernel is one
 component of the state its loop ends in; `turns` says what that state is.
 Loops do not nest: a body is evaluated with `noLoops`.
 -/
@@ -53,6 +54,9 @@ inductive Node where
   | and (x y : Nat)
   /-- Parameter `j` of the loop this list is the body of, read as its residue. -/
   | var (j : Nat)
+  /-- The entry of `table` at the bits of parameter `j` that `mask` keeps, read
+      as its residue; 0 past the table's end. -/
+  | pick (table : List Nat) (mask j : Nat)
   /-- Component `j` of the state a loop ends in. The loop starts from the
       values of nodes `init` and runs body number `body` as many times as the
       calldata word at byte offset `count` says. -/
@@ -101,6 +105,7 @@ def evalNode (cd : Calldata) (L : Loops) (env : Env) (vals : List Nat) : Node �
   | .isZero x => if nth vals x = 0 then 1 else 0
   | .and x y => Nat.land (nth vals x) (nth vals y)
   | .var j => env j % P
+  | .pick table mask j => nth table (Nat.land (env j) mask) % P
   | .loop b count init j => nth (L b (cd count) (init.map (nth vals))) j % P
 
 def evalFrom (cd : Calldata) (L : Loops) (env : Env) : List Node → List Nat → List Nat
@@ -178,6 +183,7 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .isZero x => x < k
   | .and x y => x < k ∧ y < k
   | .var _ => True
+  | .pick _ _ _ => True
   | .loop _ _ init _ => allBelow k init
 
 theorem nth_append_left : ∀ (l r : List Nat) (i : Nat), i < l.length → nth (l ++ r) i = nth l i
@@ -208,6 +214,7 @@ theorem evalNode_congr (cd : Calldata) (L : Loops) (env : Env) {l l' : List Nat}
   | .input _, _ => rfl
   | .const _, _ => rfl
   | .var _, _ => rfl
+  | .pick _ _ _, _ => rfl
   | .loop _ _ init _, hr => by simp [evalNode, map_nth_congr h init hr]
   | .ite c x y, ⟨hc, hx, hy⟩ => by simp [evalNode, h c hc, h x hx, h y hy]
   | .neg x, hx => by simp [evalNode, h x hx]
@@ -316,6 +323,11 @@ theorem den_and (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y :
 
 theorem den_var (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
     (h : nodeAt g r = some (.var j)) : den cd L env g r = env j % P := by
+  rw [den_eq cd L env g r _ h trivial]; rfl
+
+theorem den_pick (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r mask j : Nat} {table : List Nat}
+    (h : nodeAt g r = some (.pick table mask j)) :
+    den cd L env g r = nth table (Nat.land (env j) mask) % P := by
   rw [den_eq cd L env g r _ h trivial]; rfl
 
 theorem den_loop (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}

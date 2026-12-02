@@ -47,6 +47,12 @@ Decisions already made; do not reopen them without being asked:
   its own (`Gen.dispatchNodes`), and each function as a kernel from its
   entry, where the stack is empty (`empty_transfer`). In the graph text an
   `X <selector>` line starts each function.
+- A loop body reads a table of constants with `pick`: the entry at the turns
+  left, within a mask. The mask makes the node total and the read safe with
+  no bound on the count. The table is data after the code, copied into
+  memory before the loop; the checker follows AND, SHL, ADD and MLOAD on
+  the counter (`cslot`) and compares memory with the whole table. Memory
+  that holds only literals passes through the loop rules (`memOk_lits`).
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`
   follows the plan with the checker to write every state and the proof that
@@ -63,10 +69,11 @@ Decisions already made; do not reopen them without being asked:
   computed word, so the optimizer must not assume one either.
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
-`neg` over the BN254 scalar field, the word operations above, `ite` and
-`loop`, and `require`. A loop's count is a calldata word, its body sees only
-its state, and loops do not nest. A revert carries no data. Memory, hashing
-and precompiles are goals, not features.
+`neg` over the BN254 scalar field, the word operations above, `ite`, `loop`
+with `pick`, and `require`. A loop's count is a calldata word, its body sees
+only its state and the turns left, and loops do not nest. A revert carries no
+data. Memory a kernel writes, hashing and precompiles are goals, not
+features.
 
 ## Commands
 
@@ -119,8 +126,9 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   differential runs and calls across several contracts. Library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
   `poseidon2` (arithmetic, straight-line and a fixed loop), `control`
-  (a kernel that branches and one that loops on an input) and `babyjubjub`
-  (a public-key check with comparisons, taken from a Solidity library).
+  (a kernel that branches, one that loops on an input, one whose loop reads
+  a table) and `babyjubjub` (a public-key check with comparisons and
+  requirements, taken from a Solidity library, alone and as a contract).
 
 ### Compiler and Examples
 
