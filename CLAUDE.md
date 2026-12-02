@@ -67,8 +67,11 @@ Decisions already made; do not reopen them without being asked:
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
   exact word is read (a comparison, an output, a negation). A word is exact
-  (`word`, `num`, `shr`, `eq`, `lt`, `isZero`, `and`), and `ofWord` reads one
-  as a field element. The checker keeps a bound for a residue and none for a
+  (`word`, `num`, comparisons, shifts, bitwise operations, and `wadd`,
+  `wsub`, `wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`, which are the EVM's
+  opcodes with their wrapping), and `ofWord` reads one as a field element.
+  The same opcode may be word or field arithmetic: the node the witness
+  names decides, `cword` for a word node and `cexec` for a field one. The checker keeps a bound for a residue and none for a
   computed word, so the optimizer must not assume one either.
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
@@ -131,8 +134,10 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   `poseidon2` (the permutation, straight-line and as a fixed loop, and the
   sponge that branches and reverts with a custom error), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
-  a table) and `babyjubjub` (a public-key check with comparisons and
-  requirements, taken from a Solidity library, alone and as a contract).
+  a table), `babyjubjub` (a public-key check with comparisons and
+  requirements, taken from a Solidity library, alone and as a contract) and
+  `math` (word arithmetic only: the 512-bit `mulDiv` and one-line library
+  functions).
 
 ### Compiler and Examples
 

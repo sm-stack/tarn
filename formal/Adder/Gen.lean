@@ -98,11 +98,23 @@ def node : Node → String
   | .lt x y => s!".lt {x} {y}"
   | .isZero x => s!".isZero {x}"
   | .and x y => s!".and {x} {y}"
+  | .wadd x y => s!".wadd {x} {y}"
+  | .wsub x y => s!".wsub {x} {y}"
+  | .wmul x y => s!".wmul {x} {y}"
+  | .wdiv x y => s!".wdiv {x} {y}"
+  | .wmod x y => s!".wmod {x} {y}"
+  | .or x y => s!".or {x} {y}"
+  | .xor x y => s!".xor {x} {y}"
+  | .not x => s!".not {x}"
+  | .shl k x => s!".shl {k} {x}"
+  | .waddmod x y n => s!".waddmod {x} {y} {n}"
+  | .wmulmod x y n => s!".wmulmod {x} {y} {n}"
   | .pick table mask j => s!".pick [{", ".intercalate (table.map hex)}] {mask} {j}"
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
+  | .mul => ".mul" | .div => ".div" | .or => ".or" | .xor => ".xor" | .not => ".not"
   | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shl => ".shl" | .shr => ".shr"
   | .cdload => ".cdload" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
@@ -886,6 +898,27 @@ def mutants (c : Ctx) (code witness : List Nat) : List Mutant :=
   (match findInstr code (· == .and) with
     | some (pc, _, _) => [⟨"an AND turned into EQ", flip pc (fun _ => 0x14), witness⟩]
     | none => []) ++
+  (match findInstr code (· == .mul) with
+    | some (pc, _, _) => [⟨"a MUL turned into ADD", flip pc (fun _ => 0x01), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .div) with
+    | some (pc, _, _) => [⟨"a DIV turned into MOD", flip pc (fun _ => 0x06), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .mod) with
+    | some (pc, _, _) => [⟨"a MOD turned into DIV", flip pc (fun _ => 0x04), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .or) with
+    | some (pc, _, _) => [⟨"an OR turned into XOR", flip pc (fun _ => 0x18), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .xor) with
+    | some (pc, _, _) => [⟨"an XOR turned into OR", flip pc (fun _ => 0x17), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .not) with
+    | some (pc, _, _) => [⟨"a NOT turned into ISZERO", flip pc (fun _ => 0x15), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .shl) with
+    | some (pc, _, _) => [⟨"an SHL turned into SHR", flip pc (fun _ => 0x1c), witness⟩]
+    | none => []) ++
   (match findInstr code (· == .jumpi) with
     | some (pc, _, _) => [⟨"a loop that jumps one byte past its JUMPDEST", flip (pc - 1) (· + 1), witness⟩]
     | none => []) ++
@@ -930,6 +963,17 @@ def tamper (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) 
     j := j + 1
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
+/-- Offset of the first instruction `p` picks at or after `pc`. -/
+def findFrom (code : List Nat) (p : Instr → Bool) (pc : Nat) : Option Nat :=
+  go code.length pc
+where
+  go : Nat → Nat → Option Nat
+    | 0, _ => none
+    | fuel + 1, pc =>
+      match decode (drop pc code) with
+      | some (i, len) => if p i then some pc else go fuel (pc + len)
+      | none => none
+
 /-- The first requirement of a plan that reaches it in straight pieces: the
     state its piece starts from, its node, the piece's steps and witness, and
     the steps from the JUMPI not taken to the REVERT. -/
@@ -943,7 +987,9 @@ def firstRequire (c : Ctx) : Plan → CState → Except String (CState × Nat ×
 
 /-- A file stating that the checker refuses corruptions of a kernel's first
     requirement: one that never tests it, one that tests it and goes on where
-    it fails, and one that reverts with other data, if it has any. Each is refused at the check that covers it in
+    it fails, and one that reverts with other data, if it has any. Before
+    them, corruptions of the arithmetic that leads to the requirement, each
+    refused within the steps of that piece. Each is refused at the check that covers it in
     the honest proof, from the honest states. -/
 def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) (plan : Plan) :
     Except String String := do
@@ -977,14 +1023,28 @@ def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : S
   out := out ++ s!"def holds : CState := {state holds}\n\n"
   out := out ++ s!"def fails : CState := {state fails}\n\n"
   out := out ++ s!"def wit : List Nat := {numbers wit}\n\n"
-  let cases := [
+  -- Each case: what was done, the code, and the check that fails, given the
+  -- number of its context.
+  let mut cases : List (String × List Nat × (Nat → String)) := [
     ("the requirement's JUMPI turned into JUMP, so that it is never tested", untested,
-      s!"forkValOk ctx0 {n} start {cond} holds fails wit"),
+      fun j => s!"forkValOk ctx{j} {n} start {cond} holds fails wit = false"),
     ("the requirement's REVERT turned into JUMPDEST, so that the code goes on where it fails", unreverted,
-      s!"revertOk ctx1 {revert} fails [] {bytes data}")] ++
-    (if data.isEmpty then [] else [
-      ("one bit of the data the requirement reverts with", misnamed,
-        s!"revertOk ctx2 {revert} fails [] {bytes data}")])
+      fun j => s!"revertOk ctx{j} {revert} fails [] {bytes data} = false")]
+  if !data.isEmpty then
+    cases := cases ++ [("one bit of the data the requirement reverts with", misnamed,
+      fun j => s!"revertOk ctx{j} {revert} fails [] {bytes data} = false")]
+  -- One instruction of each kind in the piece before the JUMPI, turned into another.
+  let swaps : List (String × Instr × Nat) := [
+    ("a MUL turned into ADD", .mul, 0x01), ("a MULMOD turned into ADDMOD", .mulmod, 0x08),
+    ("a SUB turned into XOR", .sub, 0x18), ("an LT turned into EQ", .lt, 0x14)]
+  for (what, from_, to) in swaps do
+    match findFrom code (· == from_) start.pc with
+    | some pc =>
+      if pc < atJumpi.pc then
+        let mutant := code.set pc to
+        if !refused (context k mutant) n start wit then throw s!"the checker accepts a corrupted artifact: {what}"
+        cases := cases ++ [(what, mutant, fun j => s!"refused ctx{j} {n} start wit = true")]
+    | none => pure ()
   let mut j := 0
   for (what, mutant, check) in cases do
     -- An honest table as far as the checks go: the requirement and its REVERT.
@@ -994,7 +1054,7 @@ def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : S
     out := out ++ s!"def table{j} : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table}\n\n"
     out := out ++ s!"abbrev ctx{j} : Ctx := ⟨{artifact}.ctx.graph, {artifact}.ctx.nodes, table{j}, {stop}, code{j}, {artifact}.ctx.outs⟩\n\n"
     out := out ++ s!"example : tableOk ctx{j}.table ctx{j}.stop ctx{j}.code 0 0 = true := by decide +kernel\n\n"
-    out := out ++ s!"example : {check} = false := by decide +kernel\n\n"
+    out := out ++ s!"example : {check j} := by decide +kernel\n\n"
     j := j + 1
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
@@ -1017,17 +1077,6 @@ def firstLoop (c : Ctx) : Plan → CState →
     | _ => .error "the checker does not follow the plan to its first loop"
   | .loop b _ size steps wit head turn turnWit _, s => .ok (s, b, size, steps, wit, head, turn, turnWit)
   | _, _ => .error "tamper cases need a kernel with no branch on an input before its first loop"
-
-/-- Offset of the first instruction `p` picks at or after `pc`. -/
-def findFrom (code : List Nat) (p : Instr → Bool) (pc : Nat) : Option Nat :=
-  go code.length pc
-where
-  go : Nat → Nat → Option Nat
-    | 0, _ => none
-    | fuel + 1, pc =>
-      match decode (drop pc code) with
-      | some (i, len) => if p i then some pc else go fuel (pc + len)
-      | none => none
 
 /-- A file stating that the checker refuses corruptions of a loop that reads
     a table: a table entry, the mask that keeps the index within the table,

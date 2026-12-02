@@ -5,8 +5,10 @@ that the bytecode computes the Lean source.
 
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic over the BN254
-scalar field (`add`, `mul`, `neg`), 256-bit words with comparison, shift and
-bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`), a
+scalar field (`add`, `mul`, `neg`), 256-bit words with the EVM's own
+arithmetic, comparison, shifts and bitwise operations (`wadd`, `wsub`,
+`wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`, `lt`, `eq`, `isZero`, `shl`,
+`shr`, `and`, `or`, `xor`, `not`), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
 the call revert, with a custom error if wanted (`require`, `requireElse`),
 all compiled by the optimizer and proved. A
@@ -87,12 +89,28 @@ Solidity does. None examines the calldata length or the call's value.
 `key_require_bytecode` says the code reverts exactly where the kernel does,
 and `contract_bytecode` that each selector gets its function.
 
+`examples/math` has no field arithmetic at all: every node is a word.
+`mulDiv(a, b, d)` is `a * b / d` with the product in 512 bits, the algorithm
+of Uniswap's `FullMath`. It is compared with that Solidity and with the same
+function written by hand in Yul, on 5,000 inputs each of three kinds:
+
+| `mulDiv` | size | long division | one division | revert | proof |
+|---|---:|---:|---:|---:|---|
+| `FullMath.mulDiv` in Solidity (solc 0.8.34, via-IR, 500 runs) | 206 B | 553 | 307 | 284 | none |
+| hand-written Yul, as a fallback | 147 B | 414 | 165 | 130 | none |
+| Adder | 152 B | 418 | 151 | 98 | `mulDiv_bytecode` |
+
+`words(a, b, c)` returns seven one-line library functions (average, minimum,
+subtraction that stops at zero, remainder, sum modulo, two halves packed,
+bits cleared): 98 B and 239 gas against 174 B and 402 for Solidity
+(`words_bytecode`).
+
 ## Layout
 
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: twenty-four instruction kinds, a program counter
+      Evm.lean         EVM semantics: twenty-nine instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
@@ -117,6 +135,8 @@ and `contract_bytecode` that each selector gets its function.
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
+    examples/math/     word arithmetic only: the 512-bit mulDiv, and seven
+                       one-line functions, against Solidity and hand-written Yul
     examples/babyjubjub/
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
@@ -186,10 +206,15 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   first selector and for a loop that reads a table.
 - The checker keeps no bound for a computed word. A shifted word read as a
   field element is reduced again even where it cannot reach p.
+- A constant is pushed as it is: all ones costs 33 bytes unless the kernel
+  writes it as the NOT of zero.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
 - The language has no memory, hashing or precompiles yet. Words have no
-  addition, multiplication or left shift.
+  signed operations (SDIV, SMOD, SLT, SAR), no EXP, and shift only by a
+  constant. Their arithmetic wraps: Solidity's checked arithmetic is a
+  `require` the kernel writes, and its `Panic` data (36 bytes) is more than a
+  revert carries here.
 - The dispatcher tests the selectors in the order the contract lists them,
   22 gas each. The model has no CALLVALUE and no CALLDATASIZE: the code
   accepts a call that sends value, which a Solidity `pure` function refuses,
@@ -202,8 +227,7 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - A theorem says the bytes compute the Lean kernel. Whether the kernel is
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
-- SHL is in the Lean semantics only to scale a table index: proved builds
-  still double with ADD.
+- A field element is still doubled with ADD, not SHL.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. Its agreement with a real EVM rests on the revm
   run.

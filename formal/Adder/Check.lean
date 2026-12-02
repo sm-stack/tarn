@@ -187,6 +187,46 @@ def cslot (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Optio
     | _ => none
   | _, _, _ => none
 
+/-- Arithmetic on words. The witness names the node the instruction makes;
+    the operands must be exactly the nodes it reads, and the result is exactly
+    the node. Nothing where the witness names no such node: the same opcode
+    may be field arithmetic, which `cexec` knows. -/
+def cword (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match w with
+  | [] => none
+  | r :: w' =>
+    match i, c.node r, s.tags with
+    | .add, some (.wadd x y), a :: b :: t =>
+      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
+    | .mul, some (.wmul x y), a :: b :: t =>
+      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
+    | .or, some (.or x y), a :: b :: t =>
+      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
+    | .xor, some (.xor x y), a :: b :: t =>
+      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
+    | .sub, some (.wsub x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .div, some (.wdiv x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .mod, some (.wmod x y), a :: b :: t =>
+      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .not, some (.not x), a :: t =>
+      if exactIs c a x = true ∧ x < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
+    | .shl, some (.shl k x), .lit k' :: a :: t =>
+      if k' = k ∧ k < 256 ∧ exactIs c a x = true ∧ x < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
+    | .addmod, some (.waddmod x y n), a :: b :: m :: t =>
+      if exactPair c a b x y = true ∧ exactIs c m n = true ∧ x < r ∧ y < r ∧ n < r then
+        some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | .mulmod, some (.wmulmod x y n), a :: b :: m :: t =>
+      if exactPair c a b x y = true ∧ exactIs c m n = true ∧ x < r ∧ y < r ∧ n < r then
+        some (⟨next, .is r :: t, s.mem⟩, w')
+      else none
+    | _, _, _ => none
+
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
   match i with
@@ -346,6 +386,12 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .jumpdest => .next ⟨next, s.tags, s.mem⟩ w
   -- No run goes through a REVERT: `crevert` is where a path may end in one.
   | .revert => .fail
+  -- Word arithmetic only: `cword` knows these.
+  | .mul => .fail
+  | .div => .fail
+  | .or => .fail
+  | .xor => .fail
+  | .not => .fail
   | .ret =>
     match s.tags with
     | .lit o :: .lit len :: _ =>
@@ -357,7 +403,10 @@ def cstep (c : Ctx) (s : CState) (w : List Nat) : CStep :=
   | some (i, len) =>
     match cslot c i (s.pc + len) s w with
     | some (s', w') => .next s' w'
-    | none => cexec c i (s.pc + len) s w
+    | none =>
+      match cword c i (s.pc + len) s w with
+      | some (s', w') => .next s' w'
+      | none => cexec c i (s.pc + len) s w
   | none => .fail
 
 inductive CRun where

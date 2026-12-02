@@ -1,0 +1,51 @@
+/-
+STATEMENTS for the word arithmetic examples.
+
+What to read: the kernels (`Math/MulDiv.lean`, `Math/Words.lean`), and in the compiler's
+`formal/Adder`, `Lang.lean` (what a kernel means), `Build.lean` (`outcome`,
+what a call of one does) and `Evm.lean` (what the opcodes do, and what `Runs`
+says). The checker, its soundness proof and the generated artifact file need
+no review: Lean's kernel checks them.
+
+Each theorem says the bytes compute the kernel. That `mulDiv` is `a * b / d`
+rounded down, or that a kernel of `words` is the function its comment names,
+is not proved here.
+-/
+import Adder.Sound
+import Math.MulDiv
+import Math.MulDivArtifact
+import Math.Words
+import Math.WordsArtifact
+
+open Adder
+
+namespace Math
+
+/-- The bytes compiled from `mulDiv`. -/
+def mulDivCode : List Nat := MulDivArtifact.code
+
+/-- On every calldata the code does what `mulDiv` says: it reverts with no
+    data where the high word of the product is not below the divisor, and
+    otherwise returns the word the kernel computes, by one division or by the
+    long way. -/
+theorem mulDiv_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd mulDivCode (outcome mulDiv cd) :=
+  MulDivArtifact.runs cd hcd
+
+/-- info: 'Math.mulDiv_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms mulDiv_bytecode
+
+/-- The bytes compiled from `words`. -/
+def wordsCode : List Nat := WordsArtifact.code
+
+/-- On every calldata the code returns the seven words `words` denotes. -/
+theorem words_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd wordsCode (denote words cd) :=
+  WordsArtifact.returns cd hcd
+
+/-- info: 'Math.words_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms words_bytecode
+
+end Math

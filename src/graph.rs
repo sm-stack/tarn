@@ -38,6 +38,21 @@ pub enum FNode {
     IsZero(u32),
     /// Bitwise and.
     And(u32, u32),
+    /// Arithmetic on words as the EVM does it: wrapping at 2^256, and 0 for a
+    /// division or a remainder by zero.
+    WAdd(u32, u32),
+    WSub(u32, u32),
+    WMul(u32, u32),
+    WDiv(u32, u32),
+    WMod(u32, u32),
+    Or(u32, u32),
+    Xor(u32, u32),
+    Not(u32),
+    /// The second, shifted left by as many bits as the first says.
+    WShl(u32, u32),
+    /// The sum or the product of the first two, modulo the third.
+    WAddMod(u32, u32, u32),
+    WMulMod(u32, u32, u32),
     /// The entry of table (first) of this graph at the bits of parameter
     /// (third) that the mask (second) keeps.
     Pick(u32, u32, u32),
@@ -201,6 +216,17 @@ impl FGraph {
                 FNode::Lt(a, b) => U256::from(v[a as usize] < v[b as usize]),
                 FNode::IsZero(a) => U256::from(v[a as usize].is_zero()),
                 FNode::And(a, b) => v[a as usize] & v[b as usize],
+                FNode::WAdd(a, b) => v[a as usize].wrapping_add(v[b as usize]),
+                FNode::WSub(a, b) => v[a as usize].wrapping_sub(v[b as usize]),
+                FNode::WMul(a, b) => v[a as usize].wrapping_mul(v[b as usize]),
+                FNode::WDiv(a, b) => v[a as usize].checked_div(v[b as usize]).unwrap_or_default(),
+                FNode::WMod(a, b) => v[a as usize].checked_rem(v[b as usize]).unwrap_or_default(),
+                FNode::Or(a, b) => v[a as usize] | v[b as usize],
+                FNode::Xor(a, b) => v[a as usize] ^ v[b as usize],
+                FNode::Not(a) => !v[a as usize],
+                FNode::WShl(k, a) => v[a as usize] << k as usize,
+                FNode::WAddMod(a, b, n) => v[a as usize].add_mod(v[b as usize], v[n as usize]),
+                FNode::WMulMod(a, b, n) => v[a as usize].mul_mod(v[b as usize], v[n as usize]),
             });
         }
         v
@@ -210,8 +236,9 @@ impl FGraph {
 /// A kernel read from its text form: one node per line (`I offset`, `C hex`,
 /// `A x y`, `M x y`, `T c x y`, `L body count j init...`, `G x` for a negation,
 /// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
-/// for the words, `K mask j entries...` for a table entry chosen by parameter
-/// `j`, naming earlier lines by position), then `O` and the outputs,
+/// for the words, `wadd x y` and the like for their arithmetic, `K mask j
+/// entries...` for a table entry chosen by parameter `j`, naming earlier
+/// lines by position), then `O` and the outputs,
 /// then `Q` and the nodes required to be nonzero, if any, each as `node` or
 /// `node:hex` with the bytes it reverts with. Loop bodies come
 /// first, each from a `B` line to an `N next...` line, with `V j` for its
@@ -294,6 +321,17 @@ pub fn parse(text: &str) -> Parsed {
             "S" => graph.node(FNode::Lt(at(0), at(1))),
             "Z" => graph.node(FNode::IsZero(at(0))),
             "D" => graph.node(FNode::And(at(0), at(1))),
+            "wadd" => graph.node(FNode::WAdd(at(0), at(1))),
+            "wsub" => graph.node(FNode::WSub(at(0), at(1))),
+            "wmul" => graph.node(FNode::WMul(at(0), at(1))),
+            "wdiv" => graph.node(FNode::WDiv(at(0), at(1))),
+            "wmod" => graph.node(FNode::WMod(at(0), at(1))),
+            "or" => graph.node(FNode::Or(at(0), at(1))),
+            "xor" => graph.node(FNode::Xor(at(0), at(1))),
+            "not" => graph.node(FNode::Not(at(0))),
+            "shl" => graph.node(FNode::WShl(number(0), at(1))),
+            "waddmod" => graph.node(FNode::WAddMod(at(0), at(1), at(2))),
+            "wmulmod" => graph.node(FNode::WMulMod(at(0), at(1), at(2))),
             "K" => {
                 graph.tables.push(args[2..].iter().map(|entry| crate::field::hex(entry)).collect());
                 graph.node(FNode::Pick(graph.tables.len() as u32 - 1, number(0), number(1)))
@@ -346,6 +384,17 @@ impl FGraph {
                 FNode::Lt(a, b) => format!("S {a} {b}\n"),
                 FNode::IsZero(a) => format!("Z {a}\n"),
                 FNode::And(a, b) => format!("D {a} {b}\n"),
+                FNode::WAdd(a, b) => format!("wadd {a} {b}\n"),
+                FNode::WSub(a, b) => format!("wsub {a} {b}\n"),
+                FNode::WMul(a, b) => format!("wmul {a} {b}\n"),
+                FNode::WDiv(a, b) => format!("wdiv {a} {b}\n"),
+                FNode::WMod(a, b) => format!("wmod {a} {b}\n"),
+                FNode::Or(a, b) => format!("or {a} {b}\n"),
+                FNode::Xor(a, b) => format!("xor {a} {b}\n"),
+                FNode::Not(a) => format!("not {a}\n"),
+                FNode::WShl(k, a) => format!("shl {k} {a}\n"),
+                FNode::WAddMod(a, b, n) => format!("waddmod {a} {b} {n}\n"),
+                FNode::WMulMod(a, b, n) => format!("wmulmod {a} {b} {n}\n"),
                 FNode::Pick(t, mask, j) => {
                     let entries: Vec<String> = self.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
                     format!("K {mask} {j} {}\n", entries.join(" "))

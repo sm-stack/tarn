@@ -223,6 +223,19 @@ impl<'a> Builder<'a> {
             LOp::Lt(a, b) => self.emit(ops, &[b, a], false, false, r, 0x10, 3, None),
             LOp::IsZero(a) => self.emit(ops, &[a], false, false, r, 0x15, 3, None),
             LOp::And(a, b) => self.emit(ops, &[a, b], false, true, r, 0x16, 3, None),
+            LOp::WAdd(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
+            LOp::WMul(a, b) => self.emit(ops, &[a, b], false, true, r, 0x02, 5, None),
+            LOp::Or(a, b) => self.emit(ops, &[a, b], false, true, r, 0x17, 3, None),
+            LOp::Xor(a, b) => self.emit(ops, &[a, b], false, true, r, 0x18, 3, None),
+            // The first operand on top: SUB, DIV and MOD take theirs from there.
+            LOp::WSub(a, b) => self.emit(ops, &[b, a], false, false, r, 0x03, 3, None),
+            LOp::WDiv(a, b) => self.emit(ops, &[b, a], false, false, r, 0x04, 5, None),
+            LOp::WMod(a, b) => self.emit(ops, &[b, a], false, false, r, 0x06, 5, None),
+            LOp::Not(a) => self.emit(ops, &[a], false, false, r, 0x19, 3, None),
+            LOp::WShl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
+            // The modulus under the two operands.
+            LOp::WAddMod(a, b, n) => self.emit(ops, &[n, a, b], false, true, r, 0x08, 8, None),
+            LOp::WMulMod(a, b, n) => self.emit(ops, &[n, a, b], false, true, r, 0x09, 8, None),
             LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
             LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
             LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),
@@ -235,6 +248,8 @@ impl<'a> Builder<'a> {
         let asks = match self.low.ops[id] {
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Shl(1, _) => true,
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
+            LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
+            LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             // Reducing a word the checker knows only as a word, not yet as a field element.
             LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_) | LOp::OfWord(_)),
             _ => false,

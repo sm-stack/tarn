@@ -82,6 +82,39 @@ def isZero (x : Word) : K Word := emitWord (.isZero x.id)
 /-- Bitwise and: on 0-or-1 words, both. -/
 def both (x y : Word) : K Word := emitWord (.and x.id y.id)
 
+/-! Arithmetic on words is the EVM's: it wraps at 2^256 and asks nothing. A
+    kernel that must not wrap says so with `require`. -/
+
+instance : HAdd Word Word (K Word) := ⟨fun x y => emitWord (.wadd x.id y.id)⟩
+
+instance : HSub Word Word (K Word) := ⟨fun x y => emitWord (.wsub x.id y.id)⟩
+
+instance : HMul Word Word (K Word) := ⟨fun x y => emitWord (.wmul x.id y.id)⟩
+
+/-- The quotient, 0 where `y` is zero. -/
+instance : HDiv Word Word (K Word) := ⟨fun x y => emitWord (.wdiv x.id y.id)⟩
+
+/-- The remainder, 0 where `y` is zero. -/
+instance : HMod Word Word (K Word) := ⟨fun x y => emitWord (.wmod x.id y.id)⟩
+
+/-- Bitwise or: on 0-or-1 words, either. -/
+def either (x y : Word) : K Word := emitWord (.or x.id y.id)
+
+/-- Bitwise exclusive or. -/
+def xor (x y : Word) : K Word := emitWord (.xor x.id y.id)
+
+/-- Every bit flipped. -/
+def flip (x : Word) : K Word := emitWord (.not x.id)
+
+/-- `x` shifted left by `k` bits, within 2^256. -/
+def shl (k : Nat) (x : Word) : K Word := emitWord (.shl k x.id)
+
+/-- `(x + y) mod n` on the whole sum; 0 where `n` is zero. -/
+def addmod (x y n : Word) : K Word := emitWord (.waddmod x.id y.id n.id)
+
+/-- `(x * y) mod n` on the whole product; 0 where `n` is zero. -/
+def mulmod (x y n : Word) : K Word := emitWord (.wmulmod x.id y.id n.id)
+
 /-- `x` where `c` is not zero, `y` where it is. Both are part of the kernel;
     the bytecode may compute only the one it needs. -/
 def ite (c : Word) (x y : V) : K V := emit (.ite c.id x.id y.id)

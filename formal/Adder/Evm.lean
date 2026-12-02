@@ -13,17 +13,14 @@ not follow the EVM):
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
 - calldata is the word at each byte offset;
-- SUB assumes its operands are words (below 2^256), as every word the model
-  itself produces is;
+- SUB and NOT assume their operands are words (below 2^256), as every word
+  the model itself produces is;
 - gas and the 1024 stack limit are absent: `Runs` says what the code does
   when it has gas to finish.
 -/
 import Adder.Lang
 
 namespace Adder
-
-/-- EVM word modulus. -/
-def W : Nat := 2 ^ 256
 
 /-- Big-endian bytes as a number. -/
 def beNat : List Nat → Nat → Nat
@@ -101,7 +98,7 @@ def bytesRev : Nat → Nat → List Nat
 def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 
 inductive Instr where
-  | add | sub | mod | addmod | mulmod | lt | eq | iszero | and | shl | shr
+  | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
   | cdload | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
@@ -112,7 +109,9 @@ inductive Instr where
 /-- The instruction a one-byte opcode stands for. -/
 def opInstr (op : Nat) : Option Instr :=
   if op = 0x01 then some .add
+  else if op = 0x02 then some .mul
   else if op = 0x03 then some .sub
+  else if op = 0x04 then some .div
   else if op = 0x06 then some .mod
   else if op = 0x08 then some .addmod
   else if op = 0x09 then some .mulmod
@@ -120,6 +119,9 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x14 then some .eq
   else if op = 0x15 then some .iszero
   else if op = 0x16 then some .and
+  else if op = 0x17 then some .or
+  else if op = 0x18 then some .xor
+  else if op = 0x19 then some .not
   else if op = 0x1b then some .shl
   else if op = 0x1c then some .shr
   else if op = 0x35 then some .cdload
@@ -200,9 +202,29 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     match m.stack with
     | a :: b :: s => .next ⟨next, (a + b) % W :: s, m.mem⟩
     | _ => .fail
+  | .mul =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (a * b) % W :: s, m.mem⟩
+    | _ => .fail
   | .sub =>
     match m.stack with
     | a :: b :: s => .next ⟨next, (a + W - b) % W :: s, m.mem⟩
+    | _ => .fail
+  | .div =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, (if b = 0 then 0 else a / b) :: s, m.mem⟩
+    | _ => .fail
+  | .or =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, Nat.lor a b :: s, m.mem⟩
+    | _ => .fail
+  | .xor =>
+    match m.stack with
+    | a :: b :: s => .next ⟨next, Nat.xor a b :: s, m.mem⟩
+    | _ => .fail
+  | .not =>
+    match m.stack with
+    | a :: s => .next ⟨next, (W - 1 - a) :: s, m.mem⟩
     | _ => .fail
   | .mod =>
     match m.stack with
