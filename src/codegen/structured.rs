@@ -96,6 +96,10 @@ struct At {
 struct Emitter<'a> {
     low: &'a Lowered,
     opt: &'a Options,
+    /// The options for a loop's body: a call runs it many times, so there a
+    /// byte of code is never worth a unit of gas.
+    body_opt: Options,
+    in_body: bool,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
     p: u32,
@@ -206,7 +210,8 @@ impl<'a> Emitter<'a> {
         if ops.is_empty() {
             return Ok(at);
         }
-        let beam = run(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, self.opt)?;
+        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let beam = run(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt)?;
         let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let bytes = best.bytes();
         self.steps += instructions(&bytes);
@@ -391,7 +396,10 @@ impl<'a> Emitter<'a> {
         for &v in rest.iter().chain(&ids.out).chain([&ids.ctr2]) {
             reads[v as usize] += 1;
         }
-        let turned = self.run(&ids.ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads)?;
+        self.in_body = true;
+        let turned = self.run(&ids.ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads);
+        self.in_body = false;
+        let turned = turned?;
         let back = layout(&ids.out, ids.ctr2);
         let turned = self.settle(turned, &reads, |stack| stack == &back[..])?;
         self.push_label(head);
@@ -490,7 +498,7 @@ impl<'a> Emitter<'a> {
 /// of one function.
 pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize) -> Result<Structured, String> {
     let n = low.ops.len();
-    let mut b = Builder::new(low);
+    let mut b = Builder::new(low, opt);
 
     // An arm is what the outputs reach only through one edge of an `Ite`.
     // A node in several arms belongs to the smallest, the innermost.
@@ -577,6 +585,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
 
     // Each loop body gets its own stretch of value numbers, and so do the
     // names its state takes around a turn.
+    let body_opt = Options { runs: u64::MAX, ..*opt };
     let mut position: Vec<u32> = position.to_vec();
     let mut loops = Vec::new();
     let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
@@ -606,7 +615,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         let (ctr, ctr2, spent) = (fresh(), fresh(), fresh());
 
         // The body sees p where the kernel keeps it, and pushes its own constants.
-        let mut inner = Builder::new(&lp.body);
+        let mut inner = Builder::new(&lp.body, &body_opt);
         inner.pin = false;
         // Tables go in memory after the words the outputs are returned in.
         let mut placed = Vec::new();
@@ -662,6 +671,8 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
     let mut e = Emitter {
         low,
         opt,
+        body_opt,
+        in_body: false,
         position,
         p: b.p,
         ops,

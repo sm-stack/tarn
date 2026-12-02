@@ -1062,7 +1062,8 @@ def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : S
   -- One instruction of each kind in the piece before the JUMPI, turned into another.
   let swaps : List (String × Instr × Nat) := [
     ("a MUL turned into ADD", .mul, 0x01), ("a MULMOD turned into ADDMOD", .mulmod, 0x08),
-    ("a SUB turned into XOR", .sub, 0x18), ("an LT turned into EQ", .lt, 0x14)]
+    ("a SUB turned into XOR", .sub, 0x18), ("an LT turned into EQ", .lt, 0x14),
+    ("a NOT turned into ISZERO", .not, 0x15)]
   for (what, from_, to) in swaps do
     match findFrom code (· == from_) start.pc with
     | some pc =>

@@ -477,7 +477,14 @@ theorem cexec_next {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   | div => simp [cexec] at h
   | or => simp [cexec] at h
   | xor => simp [cexec] at h
-  | not => simp [cexec] at h
+  | not =>
+    simp only [cexec] at h
+    split at h
+    · rename_i a t
+      cases h
+      obtain ⟨sl, rfl, ht⟩ := rel_lit hs
+      exact ⟨⟨nxt, _ :: sl, mem⟩, rfl, rfl, ⟨rfl, ht⟩, hm⟩
+    · cases h
   | sdiv => simp [cexec] at h
   | smod => simp [cexec] at h
   | slt => simp [cexec] at h
@@ -895,7 +902,7 @@ theorem cexec_done {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : 
   | div => simp [cexec] at h
   | or => simp [cexec] at h
   | xor => simp [cexec] at h
-  | not => simp [cexec] at h
+  | not => simp only [cexec] at h; split at h <;> cases h
   | sdiv => simp [cexec] at h
   | smod => simp [cexec] at h
   | slt => simp [cexec] at h

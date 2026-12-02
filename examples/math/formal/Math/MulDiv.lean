@@ -25,7 +25,7 @@ def mulDiv : K (List V) := do
   let d ← argWord 2
   -- The product as two words: the low one, and the high one from the
   -- product modulo 2^256 - 1.
-  let mm ← mulmod a b (← flip (← num 0))
+  let mm ← mulmod a b (← num (W - 1))
   let prod0 ← a * b
   let prod1 ← (← mm - prod0) - (← below mm prod0)
   -- The quotient fits when the high word is below `d`; then `d` is not zero.

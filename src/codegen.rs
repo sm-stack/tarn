@@ -17,6 +17,7 @@ mod structured;
 
 pub use structured::{emit_structured, link, Structured};
 
+#[derive(Clone, Copy)]
 pub struct Options {
     pub beam: usize,
     /// Longest operand arrangement tried before one operation.
@@ -26,12 +27,40 @@ pub struct Options {
     pub lookahead: usize,
     /// Moves explored beyond the shortest arrangement found.
     pub slack: usize,
+    /// How many calls the contract is expected to get, as solc's
+    /// `optimizer_runs`: what a byte of code is worth against a unit of gas.
+    pub runs: u64,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500 }
     }
+}
+
+/// Gas to deploy one byte of code.
+const DEPOSIT: u64 = 200;
+
+/// The instructions that leave `value` on the stack, and their gas: a PUSH of
+/// it, the NOT of a PUSH, or a PUSH shifted left, whichever costs least once
+/// each byte is charged its deposit over `runs` calls. A value of many ones
+/// or many trailing zeros takes few bytes the second or the third way.
+fn push_const(value: U256, runs: u64) -> (Vec<u8>, u32) {
+    let plain = |v: U256| (push_bytes(v), if v.is_zero() { 2 } else { 3 });
+    let mut forms = vec![plain(value)];
+    let (mut inverted, gas) = plain(!value);
+    inverted.push(0x19);
+    forms.push((inverted, gas + 3));
+    let zeros = value.trailing_zeros();
+    if !value.is_zero() && zeros >= 8 {
+        let (mut shifted, gas) = plain(value >> zeros);
+        shifted.extend([0x60, zeros as u8, 0x1b]);
+        forms.push((shifted, gas + 6));
+    }
+    // The first of the cheapest: the plain PUSH where nothing beats it.
+    let cost = |form: &(Vec<u8>, u32)| form.1 as u128 * runs.max(1) as u128 + (DEPOSIT * form.0.len() as u64) as u128;
+    let best = forms.iter().map(cost).min().expect("a form");
+    forms.into_iter().find(|form| cost(form) == best).expect("a form")
 }
 
 pub struct Emitted {
@@ -92,10 +121,11 @@ struct Builder<'a> {
     /// Memory offset of each table of a loop body. There `ptr` names the
     /// loop's counter.
     table_base: Vec<usize>,
+    runs: u64,
 }
 
 impl<'a> Builder<'a> {
-    fn new(low: &'a Lowered) -> Self {
+    fn new(low: &'a Lowered, opt: &Options) -> Self {
         let n = low.ops.len();
         let mut uses = vec![0u32; n];
         for (id, op) in low.ops.iter().enumerate() {
@@ -117,6 +147,7 @@ impl<'a> Builder<'a> {
             columns: HashMap::new(),
             fetched: HashSet::new(),
             table_base: Vec::new(),
+            runs: opt.runs,
         }
     }
 
@@ -133,7 +164,10 @@ impl<'a> Builder<'a> {
     }
 
     fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
-        let op = |result: u32, value: U256| Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail: push_bytes(value), gas: 3, wit: None };
+        let op = |result: u32, value: U256| {
+            let (tail, gas) = push_const(value, self.runs);
+            Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail, gas, wit: None }
+        };
         let mut ops = Vec::new();
         if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_))) {
             ops.push(op(self.p, P));
@@ -394,7 +428,8 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
                 if !stack.contains(&slot) {
                     let mut s = stack.clone();
                     s.push(slot);
-                    moves.push((s, if imm.is_zero() { 2 } else { 3 }, push_bytes(*imm)));
+                    let (bytes, gas) = push_const(*imm, opt.runs);
+                    moves.push((s, gas, bytes));
                 }
             }
             for j in 1..=len.min(16) {
@@ -594,7 +629,7 @@ fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, mem
 /// first on top, and the outputs replace them with the last output on top.
 /// Nothing below the inputs and no memory is touched.
 pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emitted, String> {
-    let mut b = Builder::new(low);
+    let mut b = Builder::new(low, opt);
     let mut stack = Vec::new();
     for &offset in inputs.iter().rev() {
         let id = low.ops.iter().position(|op| *op == LOp::Input(offset)).ok_or(format!("input at {offset} is unused"))?;
@@ -622,7 +657,7 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
 }
 
 pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emitted, String> {
-    let mut b = Builder::new(low);
+    let mut b = Builder::new(low, opt);
     let n = low.ops.len();
     let Some(lp) = looped else {
         let mut ops = b.pins(0..0);

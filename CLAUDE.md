@@ -248,7 +248,8 @@ copy count and the contract size whenever a fragment has more than one caller.
   instruction table is honest, and the checker refuses the run.
 - Gas figures come from `evmrun` (revm, Osaka) and are execution gas, without
   the transaction's intrinsic cost. The baseline is solc 0.8.34, via-IR, 500
-  runs. The cost model in `codegen.rs` must agree with the measured gas; when
+  runs, and `adder` takes the same number as `--runs` (500 unless given): a
+  byte of code costs 200 gas once, spread over that many calls. The cost model in `codegen.rs` must agree with the measured gas; when
   it does not, the model is wrong.
 - Put EVM-level tests that need several contracts in Rust against the
   `evmrun` library, not in shell.

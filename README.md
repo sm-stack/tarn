@@ -170,7 +170,8 @@ The root holds nothing specific to one kernel; `adder` reads a graph file.
 Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 (`SOLC=<path>`).
 
-    adder lean <graph> <outdir> <name>       bytecode Lean can check, straight-line and looped, with witnesses
+    adder lean <graph> <outdir> <name>       bytecode Lean can check, straight-line and looped, with witnesses;
+                                             --runs N for the calls expected, as solc's optimizer_runs (500)
     adder evm <graph> <outdir> <name>        cheapest bytecode, straight-line and looped
     adder fragment <graph> <outdir> <name>   body of a Yul `verbatim`, and a wrapper object
     adder mutants <graph> <hexfile> <count> <outdir>
@@ -221,8 +222,10 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   first selector and for a loop that reads a table.
 - The checker keeps no bound for a computed word. A shifted word read as a
   field element is reduced again even where it cannot reach p.
-- A constant is pushed as it is: all ones costs 33 bytes unless the kernel
-  writes it as the NOT of zero.
+- `--runs` weighs a byte of code against gas only in how a constant is
+  pushed (all ones as the NOT of zero, a power of two as a shift), and not
+  inside a loop body, which a call runs many times. Everywhere else the
+  optimizer minimizes gas alone.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
 - The language has no memory, hashing or precompiles yet. Words have no

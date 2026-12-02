@@ -413,7 +413,11 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .div => .fail
   | .or => .fail
   | .xor => .fail
-  | .not => .fail
+  -- Of a literal, as for a constant of many ones pushed in two bytes.
+  | .not =>
+    match s.tags with
+    | .lit a :: t => .next ⟨next, .lit (W - 1 - a) :: t, s.mem⟩ w
+    | _ => .fail
   | .sdiv => .fail
   | .smod => .fail
   | .slt => .fail

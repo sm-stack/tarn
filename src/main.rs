@@ -16,6 +16,8 @@
 //!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
 //!
 //! search: --beam N --moves N --swap N --lookahead N --slack N
+//! and --runs N, the calls the contract is expected to get (500 unless
+//! given): the more, the less a byte of code counts against a unit of gas.
 
 use adder::codegen;
 use adder::graph::{parse, parse_contract, Parsed};
@@ -328,6 +330,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--swap" => opt.max_swap = value,
             "--lookahead" => opt.lookahead = value,
             "--slack" => opt.slack = value,
+            "--runs" => opt.runs = value as u64,
             other => panic!("unknown option {other}"),
         }
     }
