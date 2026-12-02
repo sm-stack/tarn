@@ -18,7 +18,7 @@
 //! search: --beam N --moves N --swap N --lookahead N --slack N
 
 use adder::codegen;
-use adder::graph::{parse, Parsed};
+use adder::graph::{parse, parse_contract, Parsed};
 use adder::lift;
 use adder::lower::{self, LOp};
 use adder::period;
@@ -46,7 +46,9 @@ fn from_hex(text: &str) -> Vec<u8> {
 }
 
 fn read_graph(path: &str) -> Parsed {
-    parse(&std::fs::read_to_string(path).expect("read graph"))
+    let text = std::fs::read_to_string(path).expect("read graph");
+    assert!(!text.starts_with("X "), "this is a contract of several functions, which only `adder lean` compiles");
+    parse(&text)
 }
 
 /// A graph for a build that cannot revert: dropping a requirement would be
@@ -109,10 +111,51 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     }
 }
 
+/// A contract of several functions: a dispatcher on the selector, then each
+/// function's code, entered with an empty stack. The plan gives the
+/// dispatcher's steps and each function's own plan.
+fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &codegen::Options) {
+    // PUSH0 CALLDATALOAD PUSH1 224 SHR; a test of 11 bytes for each function; PUSH0 PUSH0 REVERT.
+    let mut code = vec![0x5f, 0x35, 0x60, 0xe0, 0x1c];
+    let mut at = code.len() + 11 * functions.len() + 3;
+    let mut bodies: Vec<u8> = Vec::new();
+    let mut plan = vec!["DISPATCH 4".to_string()];
+    println!("{name}: {} functions", functions.len());
+    for (selector, Parsed { graph: g, outputs, position, bodies: loops, requires, .. }) in functions {
+        let low = lower::lower_structured(&g, &outputs, &loops, &requires);
+        let positions: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
+        // The function starts after a JUMPDEST and the POP of the selector.
+        let built = codegen::emit_structured(&low, &positions, opt, at + 2).expect("codegen");
+        println!("  [{selector:08x}] {} (model {})", op_counts(&low.ops), low.cost);
+        println!("  [{selector:08x}] {} B at offset {at}, modelled gas {} on the costlier path", built.code.len() + 2, built.gas);
+        // DUP1 PUSH4 selector EQ PUSH2 target JUMPI
+        code.push(0x80);
+        code.push(0x63);
+        code.extend(selector.to_be_bytes());
+        code.extend([0x14, 0x61, (at >> 8) as u8, at as u8, 0x57]);
+        plan.push(format!("FUNCTION {selector} 4 2"));
+        plan.extend(built.plan);
+        bodies.extend([0x5b, 0x50]);
+        bodies.extend(&built.code);
+        at += 2 + built.code.len();
+    }
+    code.extend([0x5f, 0x5f, 0xfd]);
+    plan.push("NONE 2".into());
+    code.extend(bodies);
+    println!("  bytecode {} B", code.len());
+    std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code)).expect("write");
+    std::fs::write(format!("{outdir}/{name}.plan"), plan.join("\n") + "\n").expect("write");
+}
+
 /// Bytecode for the Lean checker, straight-line and looped, each with the
 /// witness the checker needs: per arithmetic instruction, in execution order,
 /// the position in the graph text of the node it makes.
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
+    let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
+    if !functions.is_empty() {
+        std::fs::create_dir_all(outdir).expect("create outdir");
+        return lean_contract(functions, outdir, name, opt);
+    }
     let Parsed { graph: g, outputs, position, bodies, requires, .. } = read_graph(path);
     println!("{name}: {} distinct nodes", g.nodes.len());
     std::fs::create_dir_all(outdir).expect("create outdir");
@@ -123,7 +166,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     if !g.plain() || !requires.is_empty() {
         let low = lower::lower_structured(&g, &outputs, &bodies, &requires);
         let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
-        let built = codegen::emit_structured(&low, &at, opt).expect("codegen");
+        let built = codegen::emit_structured(&low, &at, opt, 0).expect("codegen");
         println!("  [structured] {} (model {})", op_counts(&low.ops), low.cost);
         println!("  [structured] bytecode {} B, modelled gas {} on the costlier path, one turn of each loop", built.code.len(), built.gas);
         std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.code)).expect("write");

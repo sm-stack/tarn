@@ -76,6 +76,8 @@ struct Emitter<'a> {
     /// Places holding a two-byte jump target, and the label each names.
     fixups: Vec<(usize, usize)>,
     labels: Vec<usize>,
+    /// Where this code starts in the contract: jump targets count from there.
+    base: usize,
     plan: Vec<String>,
     /// The straight piece being laid out: its steps and witness so far.
     steps: usize,
@@ -134,7 +136,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn place(&mut self, label: usize) {
-        self.labels[label] = self.code.len();
+        self.labels[label] = self.base + self.code.len();
         self.code.push(0x5b);
         self.steps += 1;
     }
@@ -393,8 +395,10 @@ impl<'a> Emitter<'a> {
     }
 }
 
-/// `position[i]` is where the node lowered operation `i` computes sits in the graph text.
-pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result<Structured, String> {
+/// `position[i]` is where the node lowered operation `i` computes sits in the
+/// graph text. `base` is the offset the code is placed at: 0 for a contract
+/// of one function.
+pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low);
 
@@ -529,6 +533,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options) -> Result
         code: Vec::new(),
         fixups: Vec::new(),
         labels: Vec::new(),
+        base,
         plan: Vec::new(),
         steps: 0,
         wit: Vec::new(),

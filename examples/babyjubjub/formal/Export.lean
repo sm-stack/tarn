@@ -7,7 +7,8 @@ def main (args : List String) : IO UInt32 := do
   | ["key"] => Adder.exportGraph BabyJubJub.isValidPublicKey
   | ["key-early"] => Adder.exportGraph BabyJubJub.isValidPublicKeyEarly
   | ["key-require"] => Adder.exportGraph BabyJubJub.requireValidPublicKey
+  | ["contract"] => Adder.exportContract BabyJubJub.contract
   | _ =>
-    IO.eprintln "usage: <kernel>, one of: key, key-early, key-require"
+    IO.eprintln "usage: <kernel>, one of: key, key-early, key-require, contract"
     return 1
   return 0

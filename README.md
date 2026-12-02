@@ -9,6 +9,7 @@ scalar field (`add`, `mul`, `neg`), 256-bit words with comparison, shift and
 bitwise and (`lt`, `eq`, `isZero`, `shr`, `and`), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
 the call revert (`require`), all compiled by the optimizer and proved.
+Several functions go into one contract behind a dispatcher on the selector.
 
 Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
 Solidity call `permute(uint256,uint256,uint256,uint256)`:
@@ -57,10 +58,13 @@ with both functions:
 | Adder, stops when the point is off the curve | 332 B | 771 | 216 | `key_early_bytecode` |
 | `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
 | Adder, two requirements | 327 B | 775 | 178, reverting | `key_require_bytecode` |
+| Adder, both in one contract | 693 B | 807 and 833 | 252, and 236 reverting | `contract_bytecode` |
 
-No Adder build examines the selector or the calldata length, which the
-Solidity does. `key_require_bytecode` says the code reverts exactly where the
-kernel does.
+The builds of one function do not examine the selector, which the Solidity
+does; the contract of both does, and reverts on any other selector as the
+Solidity does. None examines the calldata length or the call's value.
+`key_require_bytecode` says the code reverts exactly where the kernel does,
+and `contract_bytecode` that each selector gets its function.
 
 ## Layout
 
@@ -71,6 +75,7 @@ kernel does.
       Check.lean       the checker
       Sound.lean       its soundness proof
       Loop.lean        the rule for a loop with an input number of turns
+      Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly
       Gen.lean         writes the Lean file that proves an artifact (untrusted)
       Export.lean      graph text for the optimizer
@@ -91,8 +96,9 @@ kernel does.
     examples/control/  a kernel that branches and one that loops on an input,
                        each against a Solidity version
     examples/babyjubjub/
-                       a public-key check with comparisons and subtraction,
-                       against the Solidity library it follows
+                       a public-key check with comparisons, subtraction and
+                       requirements, alone and as a contract of two
+                       functions, against the Solidity library it follows
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
 
@@ -123,9 +129,11 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 - A contract of its own (the default), deployed once and called from
   Solidity. A kernel written with `arg` reads its inputs after the four
-  selector bytes, so a Solidity `interface` call reaches it; the selector is
-  not examined, so one contract holds one function. The theorem covers all of
-  its bytes.
+  selector bytes, so a Solidity `interface` call reaches it. One kernel
+  alone does not examine the selector. A `Contract`, a list of kernels with
+  their selectors, gets a dispatcher: `dispatch` says a call runs the
+  function its selector names and reverts if there is none. The theorem
+  covers every byte, the dispatcher's included.
 - A stack fragment for Yul `verbatim` (opt-in, for functions too small to pay
   for a call): inputs on the stack, outputs left in their place, no memory
   touched. `adder inline` replaces one function body in the Yul IR solc emits
@@ -149,9 +157,12 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   field element is reduced again even where it cannot reach p.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
   nor shares equal nodes.
-- The language has no memory, hashing or precompiles yet, and no dispatcher
-  to hold several functions in one contract. Words have no addition,
-  multiplication or left shift.
+- The language has no memory, hashing or precompiles yet. Words have no
+  addition, multiplication or left shift.
+- The dispatcher tests the selectors in the order the contract lists them,
+  22 gas each. The model has no CALLVALUE and no CALLDATASIZE: the code
+  accepts a call that sends value, which a Solidity `pure` function refuses,
+  and reads calldata past its end as zeros, where Solidity reverts.
 - A revert carries no data: no error message and no custom error. A
   requirement may not sit inside a loop body or a branch; it is tested as
   soon as its word is computed.

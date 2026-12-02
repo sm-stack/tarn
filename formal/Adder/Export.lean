@@ -1,7 +1,8 @@
 /-
 Text form of a kernel, read by the optimizer: its loop bodies, then one node
 per line in position order, then the output positions, then the positions of
-the nodes it requires to be nonzero, if it requires any.
+the nodes it requires to be nonzero, if it requires any. A contract is its
+functions one after another, each under a line with its selector.
 -/
 import Adder.Build
 
@@ -41,5 +42,12 @@ def exportGraph (k : K (List V)) : IO Unit := do
   IO.println ("O " ++ " ".intercalate (c.outs.map toString))
   if !c.requires.isEmpty then
     IO.println ("Q " ++ " ".intercalate (c.requires.map toString))
+
+/-- Print a contract for the optimizer: each function's selector on an `X`
+    line, then the function as `exportGraph` prints it. -/
+def exportContract (fs : Contract) : IO Unit := do
+  for (sel, k) in fs do
+    IO.println s!"X {hexDigits sel}"
+    exportGraph k
 
 end Adder

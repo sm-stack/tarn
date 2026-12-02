@@ -28,13 +28,14 @@ harness:
 lean:
 	cd formal && lake build
 
-# Each corrupted copy must be refused: of the kernel without a branch, and of
-# the first requirement of the one that reverts.
+# Each corrupted copy must be refused: of the kernel without a branch, of the
+# first requirement of the one that reverts, and of the contract's dispatcher.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) key tamper BabyJubJub.Tamper BabyJubJub.KeyArtifact ../artifacts/key.hex ../artifacts/key.plan Tamper.lean
 	cd formal && $(GEN) key-require tamper BabyJubJub.RequireTamper BabyJubJub.KeyRequireArtifact ../artifacts/key-require.hex ../artifacts/key-require.plan RequireTamper.lean
-	cd formal && lake env lean Tamper.lean && lake env lean RequireTamper.lean
+	cd formal && $(GEN) contract tamper BabyJubJub.ContractTamper BabyJubJub.ContractArtifact ../artifacts/contract.hex ../artifacts/contract.plan ContractTamper.lean
+	cd formal && lake env lean Tamper.lean && lake env lean RequireTamper.lean && lake env lean ContractTamper.lean
 
 # A random word is never on the curve, so points of each kind go first.
 diff: tools harness
@@ -44,6 +45,10 @@ diff: tools harness
 	$(EVMRUN) diff $(KEY) artifacts/key-early.hex 2 5000 $(SELECT) in:out/points.txt
 	$(POINTS) 1000 require > out/points-require.txt
 	$(EVMRUN) diff $(KEY) artifacts/key-require.hex 2 5000 $(REQUIRE) in:out/points-require.txt
+	# The contract of both, under each selector and under one neither has.
+	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 5000 $(SELECT) in:out/points.txt
+	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 5000 $(REQUIRE) in:out/points-require.txt
+	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 1000 deadbeef
 
 gas: tools harness
 	mkdir -p out
@@ -52,6 +57,8 @@ gas: tools harness
 	$(EVMRUN) diff $(KEY) artifacts/key-early.hex 2 0 $(SELECT) in:out/valid.txt
 	$(POINTS) 200 valid require > out/valid-require.txt
 	$(EVMRUN) diff $(KEY) artifacts/key-require.hex 2 0 $(REQUIRE) in:out/valid-require.txt
+	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 0 $(SELECT) in:out/valid.txt
+	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 0 $(REQUIRE) in:out/valid-require.txt
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
@@ -59,9 +66,11 @@ regen: tools
 	cd formal && lake build BabyJubJub.Source
 	cd formal && $(EXPORT) key > ../out/key.graph && $(EXPORT) key-early > ../out/key-early.graph
 	cd formal && $(EXPORT) key-require > ../out/key-require.graph
+	cd formal && $(EXPORT) contract > ../out/contract.graph
 	$(ADDER) lean out/key.graph artifacts key
 	$(ADDER) lean out/key-early.graph artifacts key-early
 	$(ADDER) lean out/key-require.graph artifacts key-require
+	$(ADDER) lean out/contract.graph artifacts contract
 	$(MAKE) proofs
 
 proofs:
@@ -70,3 +79,4 @@ proofs:
 	cd formal && $(GEN) key structured BabyJubJub.KeyArtifact ../artifacts/key.hex ../artifacts/key.plan BabyJubJub/KeyArtifact.lean
 	cd formal && $(GEN) key-early structured BabyJubJub.KeyEarlyArtifact ../artifacts/key-early.hex ../artifacts/key-early.plan BabyJubJub/KeyEarlyArtifact.lean
 	cd formal && $(GEN) key-require structured BabyJubJub.KeyRequireArtifact ../artifacts/key-require.hex ../artifacts/key-require.plan BabyJubJub/KeyRequireArtifact.lean
+	cd formal && $(GEN) contract contract BabyJubJub.ContractArtifact ../artifacts/contract.hex ../artifacts/contract.plan BabyJubJub/ContractArtifact.lean

@@ -142,4 +142,16 @@ def denote (k : K (List V)) (cd : Calldata) : List Nat :=
 def outcome (k : K (List V)) (cd : Calldata) : Outcome :=
   outcomeOf cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes (compile k).outs (compile k).requires
 
+/-- A contract: its functions, each with the selector a call names it by. -/
+abbrev Contract := List (Nat × K (List V))
+
+/-- The selector of a call: the first four bytes of its calldata. -/
+def selector (cd : Calldata) : Nat := cd 0 / 2 ^ 224
+
+/-- What a call of a contract does: what the first function with the call's
+    selector does, and a revert if no function has it. -/
+def dispatch : Contract → Calldata → Outcome
+  | [], _ => .reverts
+  | (sel, k) :: rest, cd => if selector cd = sel then outcome k cd else dispatch rest cd
+
 end Adder

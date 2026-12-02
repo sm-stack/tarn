@@ -8,4 +8,5 @@ import Adder.Build
 import Adder.Export
 import Adder.Gen
 import Adder.Loop
+import Adder.Dispatch
 import Adder.IteToy

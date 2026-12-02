@@ -576,6 +576,182 @@ def structured (k : K (List V)) (t : Target) (codeHex plan : String) : Except St
     out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end {t.namespace_}\n"
 
+/-! ### A contract of several functions
+
+The optimizer's plan of a contract:
+
+    DISPATCH <steps>                     the selector is on the stack
+    FUNCTION <selector> <steps> <entry>  steps up to the JUMPI on this selector,
+                                         then from its target to the function's
+                                         own code, where the stack is empty
+    ...                                  the function's plan
+    NONE <steps>                         from the last JUMPI not taken to the REVERT
+
+Each function is followed as a kernel of its own, from its entry. -/
+
+/-- A function of a contract: its selector, its kernel, and the Lean term for the kernel. -/
+structure Fn where
+  selector : Nat
+  k : K (List V)
+  kernel : String
+
+/-- The nodes a dispatcher computes: the first word, its top four bytes, and
+    for each function its selector and the comparison with it. -/
+def dispatchNodes (sels : List Nat) : List Node :=
+  [.word 0, .shr 224 0] ++ go 2 sels
+where
+  go : Nat → List Nat → List Node
+    | _, [] => []
+    | at_, s :: rest => .num s :: .eq 1 at_ :: go (at_ + 2) rest
+
+/-- The lines of a contract's plan: the dispatcher's steps, each function's
+    numbers and plan, and the steps to the final REVERT. -/
+def planSections (lines : List String) : Except String (Nat × List (List Nat × List String) × Nat) := do
+  let lines := lines.filter (!·.isEmpty)
+  let (first, rest) ← match lines with
+    | l :: rest => if l.startsWith "DISPATCH" then pure ((nats l).getD 0 0, rest) else throw "a contract's plan starts with DISPATCH"
+    | [] => throw "an empty plan"
+  let mut sections : List (List Nat × List String) := []
+  let mut last : Option Nat := none
+  for l in rest do
+    if l.startsWith "FUNCTION" then
+      sections := sections ++ [(nats l, [])]
+    else if l.startsWith "NONE" then
+      last := some ((nats l).getD 0 0)
+    else
+      match sections.reverse with
+      | (head, body) :: before => sections := before.reverse ++ [(head, body ++ [l])]
+      | [] => throw "a plan line before the first FUNCTION"
+  match last with
+  | some n => return (first, sections, n)
+  | none => throw "a contract's plan ends with NONE"
+
+/-- The artifact file of a contract: the dispatcher's check, each function's,
+    and `runs`. -/
+def contract (fs : List Fn) (t : Target) (codeHex plan : String) : Except String String := do
+  let code := fromHex codeHex
+  let (table, stop) := tableOf code
+  let (first, sections, last) ← planSections (plan.splitOn "\n")
+  if sections.length ≠ fs.length then
+    throw s!"the plan has {sections.length} functions and the contract {fs.length}"
+  let dn := dispatchNodes (fs.map (·.selector))
+  let cD : Ctx := ⟨ofList dn, dn.length, table, stop, code, []⟩
+  let fnsText := list (fs.map fun f => s!"({hex f.selector}, {f.kernel})")
+  let goal := s!"(dispatch {fnsText} cd)"
+  let semD := "noLoops noEnv dnodes"
+  let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
+  let mut out := header t ["Adder.Dispatch"]
+  out := out ++ s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {code.length}\n\n"
+  out := out ++ s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n"
+  out := out ++ "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n"
+  out := out ++ "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n"
+  out := out ++ "/-- The instruction at each code offset, with its length. -/\n"
+  out := out ++ s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table}\n\n"
+  out := out ++ s!"theorem table_ok : tableOk tableT {stop} code 0 0 = true := by decide +kernel\n\n"
+  out := out ++ "/-- What the dispatcher computes: the selector and a comparison for each function. -/\n"
+  out := out ++ s!"def dnodes : List Node := {list (dn.map node)}\n\n"
+  out := out ++ s!"def graphD : Trie Node :=\n  {trie node cD.graph}\n\n"
+  out := out ++ s!"abbrev ctxD : Ctx := ⟨graphD, {dn.length}, tableT, {stop}, code, []⟩\n\n"
+  out := out ++ "theorem ctxD_ok : CtxOk dnodes ctxD := ⟨by decide +kernel, table_ok⟩\n\n"
+
+  -- The dispatcher: its prologue, then one test for each function.
+  let mut at_ ← match advance cD first 0 ⟨0, [], []⟩ [1] with
+    | .at _ s _ => pure s
+    | _ => throw "the checker refuses the dispatcher's first steps"
+  out := out ++ s!"def d0 : CState := {state at_}\n\n"
+  out := out ++ s!"theorem pro : segOk ctxD {first} ⟨0, [], []⟩ d0 [1] = true := by decide +kernel\n\n"
+  let mut entries : List CState := []
+  let mut i := 0
+  for (head, _) in sections do
+    let (steps, entry) := (head.getD 1 0, head.getD 2 0)
+    let r := 3 + 2 * i
+    let s := (fs.map (·.selector)).getD i 0
+    if head.getD 0 0 ≠ s then throw s!"function {i} of the plan has another selector than the contract's"
+    let atJumpi ← match advance cD steps 0 at_ [r] with
+      | .at _ s _ => pure s
+      | _ => throw s!"the checker refuses the dispatcher's test of function {i}"
+    let some (taken, fall) := cforkVal cD r atJumpi | throw s!"no branch on the selector of function {i}"
+    let start ← match advance cD entry 0 taken [] with
+      | .at _ s _ => pure s
+      | _ => throw s!"the checker refuses the way into function {i}"
+    if !start.tags.isEmpty ∨ !start.mem.isEmpty then throw s!"function {i} does not start from an empty stack"
+    out := out ++ s!"def t{i} : CState := {state taken}\n\n"
+    out := out ++ s!"def d{i + 1} : CState := {state fall}\n\n"
+    out := out ++ s!"def e{i} : CState := {state start}\n\n"
+    out := out ++ s!"theorem test{i} : forkValOk ctxD {steps} d{i} {r} t{i} d{i + 1} [{r}] = true := by decide +kernel\n\n"
+    out := out ++ s!"theorem enter{i} : segOk ctxD {entry} t{i} e{i} [] = true := by decide +kernel\n\n"
+    let facts := s!"(g := dnodes) (r := {r}) (n := {r - 1}) (s := {hex s})\n" ++
+      "    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide) (by decide) c"
+    out := out ++ s!"theorem hit{i} (cd : Calldata) (c : Chosen (den cd {semD} {r}) true) : selector cd = {hex s} :=\n"
+    out := out ++ s!"  selector_hit {facts}\n\n"
+    out := out ++ s!"theorem miss{i} (cd : Calldata) (c : Chosen (den cd {semD} {r}) false) : selector cd ≠ {hex s} :=\n"
+    out := out ++ s!"  selector_miss {facts}\n\n"
+    entries := entries ++ [start]
+    at_ := fall
+    i := i + 1
+  if !revertOk cD last at_ [] then throw "the dispatcher does not revert on a selector no function has"
+  out := out ++ s!"theorem none_reverts : revertOk ctxD {last} d{fs.length} [] = true := by decide +kernel\n\n"
+
+  -- The selectors a path has passed, as binders and as rewrites.
+  let passed (n : Nat) : String := "".intercalate ((List.range n).map fun j =>
+    s!" (e{j} : selector cd ≠ {hex ((fs.map (·.selector)).getD j 0)})")
+  let skips (n : Nat) : List String := (List.range n).map fun j => s!"dispatch_skip e{j}"
+
+  -- Each function, as a kernel checked from its entry.
+  i := 0
+  for (f, (_, body)) in fs.zip sections do
+    let some start := entries[i]? | throw "unreachable"
+    let c := context f.k code
+    let kernel := compile f.k
+    let (parsed, _) ← parsePlan body
+    let sem := s!"(loopsOf cd (compile {f.kernel}).bodies) noEnv (compile {f.kernel}).nodes"
+    let reading : Reading := ⟨sem, s!"(outcomeOf cd {sem} ctx.outs reqs)", kernel, s!"(compile {f.kernel}).bodies"⟩
+    let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
+    let (term, written) ← (follow c reading [] noJoin parsed start "s" "h").run {}
+    out := out ++ s!"/-! Function {i}: `{f.kernel}`, selector {hex f.selector}. -/\n\nnamespace F{i}\n\n"
+    out := out ++ s!"/-- The kernel's nodes by position. -/\ndef graphT : Trie Node :=\n  {trie node c.graph}\n\n"
+    out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {stop}, code, {list (c.outs.map toString)}⟩\n\n"
+    out := out ++ s!"theorem graph_ok : graphOk (compile {f.kernel}).nodes ctx.graph ctx.nodes = true := by decide +kernel\n\n"
+    out := out ++ s!"theorem outs_ok : ctx.outs = (compile {f.kernel}).outs := by decide +kernel\n\n"
+    out := out ++ s!"theorem ctx_ok : CtxOk (compile {f.kernel}).nodes ctx := ⟨graph_ok, table_ok⟩\n\n"
+    out := out ++ s!"abbrev reqs : List Nat := {list (kernel.requires.map toString)}\n\n"
+    out := out ++ s!"theorem reqs_ok : reqs = (compile {f.kernel}).requires := by decide +kernel\n\n"
+    out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
+    out := out ++ "/-- From the function's entry the code does what the kernel says. -/\n"
+    out := out ++ "theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)\n"
+    out := out ++ s!"    (h : StateOk cd {sem} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
+    out := out ++ "/-- The same, as what a call with this selector does to the contract. -/\n"
+    out := out ++ s!"theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
+    out := out ++ s!"    (m : Machine) (h : StateOk cd {sem} s m) :\n    Reaches cd code m {goal} := by\n"
+    out := out ++ "  have h' := fn cd hcd m h\n  rw [outs_ok, reqs_ok] at h'\n"
+    out := out ++ s!"  rw [{", ".intercalate (skips i ++ ["dispatch_hit e"])}]\n  exact h'\n\n"
+    out := out ++ s!"end F{i}\n\n"
+    i := i + 1
+
+  -- No function has the selector.
+  let n := fs.length
+  out := out ++ s!"theorem none (cd : Calldata){passed n} (m : Machine)\n"
+  out := out ++ s!"    (h : Reaches cd code m .reverts) : Reaches cd code m {goal} := by\n"
+  out := out ++ s!"  rw [{", ".intercalate (skips n ++ ["dispatch_none"])}]\n  exact h\n\n"
+  let misses (k : Nat) : String := "".intercalate ((List.range k).map fun j => s!" (miss{j} cd c{j})")
+  let mut chain := s!"(none cd{misses n} _ (revert_sound ctxD_ok hcd none_reverts g{n}))"
+  for back in List.range n do
+    let j := n - 1 - back
+    chain := s!"(forkVal_sound ctxD_ok hcd test{j} g{j}\n" ++
+      s!"  (fun c{j} _ a => seg_sound ctxD_ok hcd enter{j} a fun m b =>\n" ++
+      s!"    F{j}.entry cd hcd{misses j} (hit{j} cd c{j}) m (empty_transfer b))\n" ++
+      s!"  (fun c{j} _ g{j + 1} =>\n  {chain}))"
+  out := out ++ "/-- The dispatcher and the functions, put together. -/\n"
+  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Runs cd ctxD.code {goal} :=\n"
+  out := out ++ s!"  have h := start_ok cd {semD}\n"
+  out := out ++ s!"  (seg_sound ctxD_ok hcd pro h fun _ g0 =>\n  {chain})\n\n"
+  out := out ++ "/-- On every calldata the code does what the contract says: what the function\n"
+  out := out ++ "    with the call's selector does, and a revert if there is none. -/\n"
+  out := out ++ "theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Runs cd code {goal} :=\n  run cd hcd\n\n"
+  return out ++ s!"end {t.namespace_}\n"
+
 /-! ### Tampering -/
 
 def toHex (bytes : List Nat) : String :=
@@ -796,6 +972,60 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
       finish outFile ((witnessOf text).bind (tamper k target module code))
   | _ =>
     IO.eprintln "usage: artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
+    return 1
+
+/-- A file stating that the checker refuses a contract whose dispatcher
+    compares with another selector than the first function's: one bit of the
+    constant is flipped. It is refused at the test of that function, from the
+    honest states of the artifact file. -/
+def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan : String) :
+    Except String String := do
+  let code := fromHex codeHex
+  let (table, stop) := tableOf code
+  let (first, sections, _) ← planSections (plan.splitOn "\n")
+  let dn := dispatchNodes (fs.map (·.selector))
+  let steps := (sections.head?.map (·.1)).getD [] |>.getD 1 0
+  let d0 ← match advance ⟨ofList dn, dn.length, table, stop, code, []⟩ first 0 ⟨0, [], []⟩ [1] with
+    | .at _ s _ => pure s
+    | _ => throw "the checker refuses the dispatcher's first steps"
+  -- DUP1, PUSH4 and its four bytes: the last of them.
+  let at_ := d0.pc + 5
+  let mutant := code.set at_ (code.getD at_ 0 ^^^ 1)
+  let (table', stop') := tableOf mutant
+  let mutated : Ctx := ⟨ofList dn, dn.length, table', stop', mutant, []⟩
+  let honest (c : Ctx) : Bool := match advance c steps 0 d0 [3] with
+    | .at _ s _ => (cforkVal c 3 s).isSome
+    | _ => false
+  if honest mutated then throw "the checker accepts a dispatcher that compares with another selector"
+  let mut out := header t []
+  out := out ++ "/-! Refused: one bit of the first function's selector in the dispatcher. -/\n\n"
+  out := out ++ s!"@[irreducible] def code0 : List Nat := bytesOf {mutant.length} 0x{toHex mutant}\n\n"
+  out := out ++ s!"def table0 : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table'}\n\n"
+  out := out ++ s!"abbrev ctx0 : Ctx := ⟨{artifact}.ctxD.graph, {artifact}.ctxD.nodes, table0, {stop'}, code0, []⟩\n\n"
+  out := out ++ "example : tableOk ctx0.table ctx0.stop ctx0.code 0 0 = true := by decide +kernel\n\n"
+  out := out ++ s!"example : forkValOk ctx0 {steps} {artifact}.d0 3 {artifact}.t0 {artifact}.d1 [3] = false := by decide +kernel\n\n"
+  return out ++ s!"end {t.namespace_}\n"
+
+/-- From a file that names a contract's functions:
+    `lake env lean --run <file> contract <namespace> <code.hex> <code.plan> <out.lean>`
+    `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>` -/
+def contractMain (fs : List Fn) (imports : List String) (args : List String) : IO UInt32 := do
+  let finish (outFile : String) (result : Except String String) : IO UInt32 :=
+    match result with
+    | .ok text => do
+      IO.FS.writeFile outFile text
+      return 0
+    | .error why => do
+      IO.eprintln why
+      return 1
+  match args with
+  | ["contract", namespace_, hexFile, planFile, outFile] =>
+    finish outFile (contract fs ⟨"", imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
+  | ["tamper", namespace_, module, hexFile, planFile, outFile] =>
+    finish outFile (tamperContract fs ⟨"", imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile)
+      (← IO.FS.readFile planFile))
+  | _ =>
+    IO.eprintln "usage: contract <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>"
     return 1
 
 end Adder.Gen

@@ -221,6 +221,21 @@ pub struct Parsed {
     pub requires: Vec<u32>,
 }
 
+/// The functions of a contract's text, each with its selector: an `X hex`
+/// line starts one. Nothing if the text is one kernel.
+pub fn parse_contract(text: &str) -> Vec<(u32, Parsed)> {
+    let mut functions: Vec<(u32, String)> = Vec::new();
+    for line in text.lines() {
+        if let Some(selector) = line.strip_prefix("X ") {
+            functions.push((u32::from_str_radix(selector.trim(), 16).expect("selector"), String::new()));
+        } else if let Some((_, body)) = functions.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    functions.into_iter().map(|(selector, body)| (selector, parse(&body))).collect()
+}
+
 pub fn parse(text: &str) -> Parsed {
     let faithful = || FGraph { faithful: true, ..FGraph::default() };
     let mut graph = faithful();

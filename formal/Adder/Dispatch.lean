@@ -1,0 +1,77 @@
+/-
+Rules for a contract of several functions. Its code starts with a dispatcher:
+it takes the selector from the first calldata word, compares it with each
+function's in turn, jumps to the one that matches and reverts if none does.
+
+The dispatcher is checked like any code, against a node list of its own: the
+first word, that word shifted down to its four top bytes, and for each
+function a number and a comparison. `selector_hit` and `selector_miss` read
+the branch on a comparison as a fact about the call's selector, the
+`dispatch_` rules read `dispatch` under those facts, and `empty_transfer`
+hands the machine over to the function's own check, which starts from an
+empty stack.
+-/
+import Adder.Build
+import Adder.Loop
+
+namespace Adder
+
+theorem dispatch_skip {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Calldata} (h : selector cd ≠ sel) :
+    dispatch ((sel, k) :: rest) cd = dispatch rest cd := by
+  simp [dispatch, h]
+
+theorem dispatch_hit {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Calldata} (h : selector cd = sel) :
+    dispatch ((sel, k) :: rest) cd = outcome k cd := by
+  simp [dispatch, h]
+
+theorem dispatch_none (cd : Calldata) : dispatch [] cd = .reverts := rfl
+
+/-- Node `r` of a dispatcher's list is 1 where the call's selector is `s`:
+    node 0 is the first word, node 1 its top four bytes, node `n` is `s`. -/
+theorem selector_test (cd : Calldata) (L : Loops) (env : Env) {g : List Node} {r n s : Nat}
+    (h0 : nodeAt g 0 = some (.word 0)) (h1 : nodeAt g 1 = some (.shr 224 0))
+    (hn : nodeAt g n = some (.num s)) (hr : nodeAt g r = some (.eq 1 n)) (h1r : 1 < r) (hnr : n < r) :
+    den cd L env g r = if selector cd = s then 1 else 0 := by
+  rw [den_eqNode cd L env g hr h1r hnr, den_shr cd L env g h1 (by decide), den_word cd L env g h0,
+    den_num cd L env g hn]
+  rfl
+
+/-- The branch taken on a dispatcher's comparison: the call has that selector. -/
+theorem selector_hit {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}
+    (h0 : nodeAt g 0 = some (.word 0)) (h1 : nodeAt g 1 = some (.shr 224 0))
+    (hn : nodeAt g n = some (.num s)) (hr : nodeAt g r = some (.eq 1 n)) (h1r : 1 < r) (hnr : n < r)
+    (c : Chosen (den cd L env g r) true) : selector cd = s := by
+  rw [selector_test cd L env h0 h1 hn hr h1r hnr] at c
+  by_cases h : selector cd = s
+  · exact h
+  · simp [Chosen, h] at c
+
+/-- The branch not taken: the call has another selector. -/
+theorem selector_miss {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}
+    (h0 : nodeAt g 0 = some (.word 0)) (h1 : nodeAt g 1 = some (.shr 224 0))
+    (hn : nodeAt g n = some (.num s)) (hr : nodeAt g r = some (.eq 1 n)) (h1r : 1 < r) (hnr : n < r)
+    (c : Chosen (den cd L env g r) false) : selector cd ≠ s := by
+  rw [selector_test cd L env h0 h1 hn hr h1r hnr] at c
+  intro h
+  simp [Chosen, h] at c
+
+/-- A state with nothing on the stack and nothing in memory says the same
+    about any kernel: where the dispatcher's check ends, a function's starts. -/
+theorem empty_transfer {cd : Calldata} {L L' : Loops} {env env' : Env} {g g' : List Node} {pc : Nat}
+    {m : Machine} (h : StateOk cd L env g ⟨pc, [], []⟩ m) : StateOk cd L' env' g' ⟨pc, [], []⟩ m := by
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, hmem⟩ := h
+  refine ⟨hpc, ?_, memOk_nil hmem⟩
+  cases st with
+  | nil => simp [Rel]
+  | cons _ _ => simp [Rel] at hst
+
+end Adder
+
+/-- info: 'Adder.selector_hit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.selector_hit
+
+/-- info: 'Adder.empty_transfer' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Adder.empty_transfer

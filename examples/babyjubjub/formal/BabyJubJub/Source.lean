@@ -7,8 +7,9 @@ scalar field, and 8·(x, y) not the identity. It follows
 Three kernels on the same test. `isValidPublicKey` has no branch: it computes
 every part and combines them. `isValidPublicKeyEarly` multiplies the point by
 8 only when it is on the curve, as the Solidity does. `requireValidPublicKey`
-returns nothing and reverts unless the key is usable. Nothing here proves
-that they agree, or that any is the curve's group law.
+returns nothing and reverts unless the key is usable. `contract` holds two of
+them behind their Solidity selectors. Nothing here proves that the kernels
+agree, or that any is the curve's group law.
 -/
 import Adder.Build
 
@@ -80,5 +81,10 @@ def requireValidPublicKey : K (List V) := do
   require curve
   require (← isZero (← clearsToIdentity x y x2 y2))
   return []
+
+/-- One contract with both of the library's uses: the answer as a word, and
+    the requirement. -/
+def contract : Contract :=
+  [(0x3e99c395, isValidPublicKeyEarly), (0xa91e37a2, requireValidPublicKey)]
 
 end BabyJubJub

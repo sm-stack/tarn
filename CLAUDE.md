@@ -41,6 +41,12 @@ Decisions already made; do not reopen them without being asked:
   optimizer's choice. The checker follows the JUMPI on a requirement like any
   branch: the failing side must reach a REVERT (`revert_sound`), and the
   last piece needs the fact from every requirement (`last_held`).
+- A contract of several functions is a list of kernels with selectors.
+  `dispatch` is its meaning: the function the call's selector names, or a
+  revert. The dispatcher is checked like any code against a node list of
+  its own (`Gen.dispatchNodes`), and each function as a kernel from its
+  entry, where the stack is empty (`empty_transfer`). In the graph text an
+  `X <selector>` line starts each function.
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`
   follows the plan with the checker to write every state and the proof that
@@ -59,8 +65,8 @@ Decisions already made; do not reopen them without being asked:
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` over the BN254 scalar field, the word operations above, `ite` and
 `loop`, and `require`. A loop's count is a calldata word, its body sees only
-its state, and loops do not nest. A revert carries no data. Memory, hashing,
-a dispatcher and precompiles are goals, not features.
+its state, and loops do not nest. A revert carries no data. Memory, hashing
+and precompiles are goals, not features.
 
 ## Commands
 
@@ -98,8 +104,9 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   `Evm.lean` (opcode semantics with a program counter), `Trie.lean` (lookup
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
   (its soundness), `Loop.lean` (the rule for a loop with an input number of
-  turns), `Gen.lean` (untrusted: writes artifact and tamper files),
-  `Toy.lean` and `IteToy.lean` (hand-assembled examples).
+  turns), `Dispatch.lean` (the rules for a contract of several functions),
+  `Gen.lean` (untrusted: writes artifact and tamper files), `Toy.lean` and
+  `IteToy.lean` (hand-assembled examples).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`

@@ -14,6 +14,7 @@ import BabyJubJub.Source
 import BabyJubJub.KeyArtifact
 import BabyJubJub.KeyEarlyArtifact
 import BabyJubJub.KeyRequireArtifact
+import BabyJubJub.ContractArtifact
 
 open Adder
 
@@ -57,5 +58,21 @@ theorem key_require_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'BabyJubJub.key_require_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms key_require_bytecode
+
+/-- The bytes compiled from `contract`. -/
+def contractCode : List Nat := ContractArtifact.code
+
+/-- On every calldata the code does what `contract` says. A call whose first
+    four bytes are the selector of `isValidPublicKey(uint256,uint256)` gets
+    what `isValidPublicKeyEarly` returns; one with the selector of
+    `requireValidPublicKey(uint256,uint256)` returns nothing, or reverts as
+    that kernel does; any other call reverts. -/
+theorem contract_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd contractCode (dispatch contract cd) :=
+  ContractArtifact.runs cd hcd
+
+/-- info: 'BabyJubJub.contract_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms contract_bytecode
 
 end BabyJubJub
