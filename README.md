@@ -5,11 +5,9 @@ that the bytecode computes the Lean source.
 
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic over the BN254
-scalar field (`add`, `mul`, `neg`), 256-bit words with the EVM's own
-arithmetic, signed and unsigned, with comparison, shifts, powers and bitwise
-operations (`wadd`, `wsub`, `wmul`, `wdiv`, `wmod`, `waddmod`, `wmulmod`,
-`wexp`, `sdiv`, `smod`, `slt`, `sar`, `lt`, `eq`, `isZero`, `shl`, `shr`,
-`and`, `or`, `xor`, `not`), a conditional (`ite`), a
+scalar field (`add`, `mul`, `neg`), 256-bit words with any of the EVM's pure
+instructions (`op`: arithmetic signed and unsigned, comparison, shifts,
+powers, bitwise operations), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
 the call revert, with a custom error or Solidity's `Panic` if wanted
 (`require`, `requireElse`, `requirePanic`), all compiled by the optimizer

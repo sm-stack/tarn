@@ -66,14 +66,18 @@ Decisions already made; do not reopen them without being asked:
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
-  exact word is read (a comparison, an output, a negation). A word is exact
-  (`word`, `num`, comparisons, shifts, bitwise operations, and the EVM's
-  arithmetic opcodes with their wrapping, signed ones included), and
-  `ofWord` reads one as a field element. The signed operations are defined
-  once, in `Lang.lean`, and `Evm.lean` uses the same definitions: only a
-  run against revm on the edges of the signed range checks them.
-  The same opcode may be word or field arithmetic: the node the witness
-  names decides, `cword` for a word node and `cexec` for a field one. The checker keeps a bound for a residue and none for a
+  exact word is read (a comparison, an output, a negation). A word is exact:
+  `word`, `num`, or `op o args`, what one of the EVM's pure instructions
+  leaves from other words, the first on top of the stack. `Op.eval` in
+  `Lang.lean` says what each leaves, and `execI_op` proves `Evm.lean` does
+  the same; the signed ones share their definitions, so only a run against
+  revm on the edges of the signed range checks those. `ofWord` reads a word
+  as a field element. One rule and one proof cover every `op` (`cword`): a
+  new instruction is a line in `Op`, `Op.arity`, `Op.eval`, `instrOf` and
+  `Evm.lean`, and a case in `execI_op`, `Op.eval_lt` and, if it commutes,
+  `Op.eval_comm`. The same opcode may be word or field arithmetic: the node
+  the witness names decides, `cword` for an `op` and `cexec` for a field
+  node. The checker keeps a bound for a residue and none for a
   computed word, so the optimizer must not assume one either.
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and

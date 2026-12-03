@@ -252,16 +252,6 @@ theorem entry_transfer {cd : Calldata} {L : Loops} {env : Env} {g body : List No
 
 /-! ### Out of the loop -/
 
-def allBelowB (k : Nat) : List Nat → Bool
-  | [] => true
-  | x :: l => decide (x < k) && allBelowB k l
-
-theorem allBelowB_sound {k : Nat} : ∀ (l : List Nat), allBelowB k l = true → allBelow k l
-  | [], _ => trivial
-  | x :: l, h => by
-      simp only [allBelowB, Bool.and_eq_true, decide_eq_true_eq] at h
-      exact ⟨h.1, allBelowB_sound l h.2⟩
-
 /-- A slot of the state after the loop, `a`, against the body's state at the
     exit, `e`: state slot `j` is now the kernel's `loop` node for component
     `j` of this loop, and a literal is unchanged. -/

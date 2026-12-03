@@ -20,7 +20,7 @@ def codeNat : Nat :=
 
 /-- The kernel's nodes by position. -/
 def graphT : Trie Node :=
-  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.smod 0 1)) (.node (some (.sar 6 0)) .nil .nil) (.node (some (.shlBy 1 0)) .nil .nil)) (.node (some (.sar 1 0)) (.node (some (.wsub 8 7)) .nil .nil) .nil)) (.node (some (.sdiv 0 1)) (.node (some (.slt 0 1)) (.node (some (.xor 0 7)) .nil .nil) .nil) (.node (some (.num 0xff)) (.node (some (.wexp 0 1)) .nil .nil) .nil)))
+  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.op .smod [0, 1])) (.node (some (.op .sar [6, 0])) .nil .nil) (.node (some (.op .shl [1, 0])) .nil .nil)) (.node (some (.op .sar [1, 0])) (.node (some (.op .sub [8, 7])) .nil .nil) .nil)) (.node (some (.op .sdiv [0, 1])) (.node (some (.op .slt [0, 1])) (.node (some (.op .xor [0, 7])) .nil .nil) .nil) (.node (some (.num 0xff)) (.node (some (.op .exp [0, 1])) .nil .nil) .nil)))
 
 /-- The instruction at each code offset, with its length. -/
 def tableT : Trie (Instr × Nat) :=

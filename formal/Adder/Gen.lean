@@ -82,40 +82,24 @@ where
 
 def hex (n : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 n)
 
+def op : Op → String
+  | .add => ".add" | .mul => ".mul" | .sub => ".sub" | .div => ".div" | .sdiv => ".sdiv"
+  | .mod => ".mod" | .smod => ".smod" | .addmod => ".addmod" | .mulmod => ".mulmod" | .exp => ".exp"
+  | .lt => ".lt" | .slt => ".slt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .or => ".or"
+  | .xor => ".xor" | .not => ".not" | .shl => ".shl" | .shr => ".shr" | .sar => ".sar"
+
 def node : Node → String
   | .input off => s!".input {off}"
   | .const c => s!".const {hex c}"
   | .add x y => s!".add {x} {y}"
   | .mul x y => s!".mul {x} {y}"
-  | .var j => s!".var {j}"
   | .ite c x y => s!".ite {c} {x} {y}"
+  | .var j => s!".var {j}"
   | .neg x => s!".neg {x}"
   | .word off => s!".word {off}"
   | .num c => s!".num {hex c}"
   | .ofWord x => s!".ofWord {x}"
-  | .shr k x => s!".shr {k} {x}"
-  | .eq x y => s!".eq {x} {y}"
-  | .lt x y => s!".lt {x} {y}"
-  | .isZero x => s!".isZero {x}"
-  | .and x y => s!".and {x} {y}"
-  | .wadd x y => s!".wadd {x} {y}"
-  | .wsub x y => s!".wsub {x} {y}"
-  | .wmul x y => s!".wmul {x} {y}"
-  | .wdiv x y => s!".wdiv {x} {y}"
-  | .wmod x y => s!".wmod {x} {y}"
-  | .or x y => s!".or {x} {y}"
-  | .xor x y => s!".xor {x} {y}"
-  | .not x => s!".not {x}"
-  | .shl k x => s!".shl {k} {x}"
-  | .waddmod x y n => s!".waddmod {x} {y} {n}"
-  | .wmulmod x y n => s!".wmulmod {x} {y} {n}"
-  | .shlBy x y => s!".shlBy {x} {y}"
-  | .shrBy x y => s!".shrBy {x} {y}"
-  | .sar x y => s!".sar {x} {y}"
-  | .sdiv x y => s!".sdiv {x} {y}"
-  | .smod x y => s!".smod {x} {y}"
-  | .slt x y => s!".slt {x} {y}"
-  | .wexp x y => s!".wexp {x} {y}"
+  | .op o args => s!".op {op o} [{", ".intercalate (args.map toString)}]"
   | .pick table mask j => s!".pick [{", ".intercalate (table.map hex)}] {mask} {j}"
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
@@ -672,14 +656,15 @@ structure Fn where
   k : K (List V)
   kernel : String
 
-/-- The nodes a dispatcher computes: the first word, its top four bytes, and
-    for each function its selector and the comparison with it. -/
+/-- The nodes a dispatcher computes: the first word, the number 224, the
+    word's top four bytes, and for each function its selector and the
+    comparison with it. -/
 def dispatchNodes (sels : List Nat) : List Node :=
-  [.word 0, .shr 224 0] ++ go 2 sels
+  [.word 0, .num 224, .op .shr [1, 0]] ++ go 3 sels
 where
   go : Nat → List Nat → List Node
     | _, [] => []
-    | at_, s :: rest => .num s :: .eq 1 at_ :: go (at_ + 2) rest
+    | at_, s :: rest => .num s :: .op .eq [at_, 2] :: go (at_ + 2) rest
 
 /-- The lines of a contract's plan: the dispatcher's steps, each function's
     numbers and plan, and the steps to the final REVERT. -/
@@ -732,16 +717,16 @@ def contract (fs : List Fn) (t : Target) (codeHex plan : String) : Except String
   out := out ++ "theorem ctxD_ok : CtxOk dnodes ctxD := ⟨by decide +kernel, table_ok⟩\n\n"
 
   -- The dispatcher: its prologue, then one test for each function.
-  let mut at_ ← match advance cD first 0 ⟨0, [], []⟩ [1] with
+  let mut at_ ← match advance cD first 0 ⟨0, [], []⟩ [2] with
     | .at _ s _ => pure s
     | _ => throw "the checker refuses the dispatcher's first steps"
   out := out ++ s!"def d0 : CState := {state at_}\n\n"
-  out := out ++ s!"theorem pro : segOk ctxD {first} ⟨0, [], []⟩ d0 [1] = true := by decide +kernel\n\n"
+  out := out ++ s!"theorem pro : segOk ctxD {first} ⟨0, [], []⟩ d0 [2] = true := by decide +kernel\n\n"
   let mut entries : List CState := []
   let mut i := 0
   for (head, _) in sections do
     let (steps, entry) := (head.getD 1 0, head.getD 2 0)
-    let r := 3 + 2 * i
+    let r := 4 + 2 * i
     let s := (fs.map (·.selector)).getD i 0
     if head.getD 0 0 ≠ s then throw s!"function {i} of the plan has another selector than the contract's"
     let atJumpi ← match advance cD steps 0 at_ [r] with
@@ -758,7 +743,8 @@ def contract (fs : List Fn) (t : Target) (codeHex plan : String) : Except String
     out := out ++ s!"theorem test{i} : forkValOk ctxD {steps} d{i} {r} t{i} d{i + 1} [{r}] = true := by decide +kernel\n\n"
     out := out ++ s!"theorem enter{i} : segOk ctxD {entry} t{i} e{i} [] = true := by decide +kernel\n\n"
     let facts := s!"(g := dnodes) (r := {r}) (n := {r - 1}) (s := {hex s})\n" ++
-      "    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide) (by decide) c"
+      "    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)\n" ++
+      "    (by decide) (by decide) c"
     out := out ++ s!"theorem hit{i} (cd : Calldata) (c : Chosen (den cd {semD} {r}) true) : selector cd = {hex s} :=\n"
     out := out ++ s!"  selector_hit {facts}\n\n"
     out := out ++ s!"theorem miss{i} (cd : Calldata) (c : Chosen (den cd {semD} {r}) false) : selector cd ≠ {hex s} :=\n"
@@ -1228,7 +1214,7 @@ def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan
   let (first, sections, _) ← planSections (plan.splitOn "\n")
   let dn := dispatchNodes (fs.map (·.selector))
   let steps := (sections.head?.map (·.1)).getD [] |>.getD 1 0
-  let d0 ← match advance ⟨ofList dn, dn.length, table, stop, code, []⟩ first 0 ⟨0, [], []⟩ [1] with
+  let d0 ← match advance ⟨ofList dn, dn.length, table, stop, code, []⟩ first 0 ⟨0, [], []⟩ [2] with
     | .at _ s _ => pure s
     | _ => throw "the checker refuses the dispatcher's first steps"
   -- DUP1, PUSH4 and its four bytes: the last of them.
@@ -1236,8 +1222,8 @@ def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan
   let mutant := code.set at_ (code.getD at_ 0 ^^^ 1)
   let (table', stop') := tableOf mutant
   let mutated : Ctx := ⟨ofList dn, dn.length, table', stop', mutant, []⟩
-  let honest (c : Ctx) : Bool := match advance c steps 0 d0 [3] with
-    | .at _ s _ => (cforkVal c 3 s).isSome
+  let honest (c : Ctx) : Bool := match advance c steps 0 d0 [4] with
+    | .at _ s _ => (cforkVal c 4 s).isSome
     | _ => false
   if honest mutated then throw "the checker accepts a dispatcher that compares with another selector"
   let mut out := header t []
@@ -1246,7 +1232,7 @@ def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan
   out := out ++ s!"def table0 : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table'}\n\n"
   out := out ++ s!"abbrev ctx0 : Ctx := ⟨{artifact}.ctxD.graph, {artifact}.ctxD.nodes, table0, {stop'}, code0, []⟩\n\n"
   out := out ++ "example : tableOk ctx0.table ctx0.stop ctx0.code 0 0 = true := by decide +kernel\n\n"
-  out := out ++ s!"example : forkValOk ctx0 {steps} {artifact}.d0 3 {artifact}.t0 {artifact}.d1 [3] = false := by decide +kernel\n\n"
+  out := out ++ s!"example : forkValOk ctx0 {steps} {artifact}.d0 4 {artifact}.t0 {artifact}.d1 [4] = false := by decide +kernel\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- From a file that names a contract's functions:

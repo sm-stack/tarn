@@ -11,41 +11,26 @@ namespace Adder
 
 def hexDigits (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
+/-- The name of an instruction in the graph text. -/
+def opName : Op → String
+  | .add => "wadd" | .mul => "wmul" | .sub => "wsub" | .div => "wdiv" | .sdiv => "sdiv"
+  | .mod => "wmod" | .smod => "smod" | .addmod => "waddmod" | .mulmod => "wmulmod" | .exp => "wexp"
+  | .lt => "S" | .slt => "slt" | .eq => "E" | .iszero => "Z" | .and => "D" | .or => "or"
+  | .xor => "xor" | .not => "not" | .shl => "shlby" | .shr => "shrby" | .sar => "sar"
+
 def exportNode : Node → String
   | .input off => s!"I {off}"
   | .const c => s!"C {hexDigits c}"
   | .add x y => s!"A {x} {y}"
   | .mul x y => s!"M {x} {y}"
   | .var j => s!"V {j}"
-  | .wadd x y => s!"wadd {x} {y}"
-  | .wsub x y => s!"wsub {x} {y}"
-  | .wmul x y => s!"wmul {x} {y}"
-  | .wdiv x y => s!"wdiv {x} {y}"
-  | .wmod x y => s!"wmod {x} {y}"
-  | .or x y => s!"or {x} {y}"
-  | .xor x y => s!"xor {x} {y}"
-  | .not x => s!"not {x}"
-  | .shl k x => s!"shl {k} {x}"
-  | .waddmod x y n => s!"waddmod {x} {y} {n}"
-  | .wmulmod x y n => s!"wmulmod {x} {y} {n}"
-  | .shlBy x y => s!"shlby {x} {y}"
-  | .shrBy x y => s!"shrby {x} {y}"
-  | .sar x y => s!"sar {x} {y}"
-  | .sdiv x y => s!"sdiv {x} {y}"
-  | .smod x y => s!"smod {x} {y}"
-  | .slt x y => s!"slt {x} {y}"
-  | .wexp x y => s!"wexp {x} {y}"
-  | .pick table mask j => s!"K {mask} {j} {" ".intercalate (table.map hexDigits)}"
   | .ite c x y => s!"T {c} {x} {y}"
   | .neg x => s!"G {x}"
   | .word off => s!"W {off}"
   | .num c => s!"U {hexDigits c}"
   | .ofWord x => s!"F {x}"
-  | .shr k x => s!"R {k} {x}"
-  | .eq x y => s!"E {x} {y}"
-  | .lt x y => s!"S {x} {y}"
-  | .isZero x => s!"Z {x}"
-  | .and x y => s!"D {x} {y}"
+  | .op o args => s!"{opName o} {" ".intercalate (args.map toString)}"
+  | .pick table mask j => s!"K {mask} {j} {" ".intercalate (table.map hexDigits)}"
   | .loop b count init j => s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
 
 /-- Print a kernel for the optimizer. -/

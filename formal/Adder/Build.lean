@@ -68,73 +68,77 @@ instance : HSub V V (K V) := ⟨fun x y => do
   emit (.add x.id minus.id)⟩
 
 /-- `x` shifted right by `k` bits. -/
-def shr (k : Nat) (x : Word) : K Word := emitWord (.shr k x.id)
+def shr (k : Nat) (x : Word) : K Word := do
+  emitWord (.op .shr [(← emitWord (.num k)).id, x.id])
 
 /-- 1 where the two are equal, 0 where they are not. -/
-def equal (x y : Word) : K Word := emitWord (.eq x.id y.id)
+def equal (x y : Word) : K Word := emitWord (.op .eq [x.id, y.id])
 
 /-- 1 where `x` is below `y`, 0 where it is not. -/
-def below (x y : Word) : K Word := emitWord (.lt x.id y.id)
+def below (x y : Word) : K Word := emitWord (.op .lt [x.id, y.id])
 
 /-- 1 where `x` is zero, 0 where it is not: also the negation of a 0-or-1 word. -/
-def isZero (x : Word) : K Word := emitWord (.isZero x.id)
+def isZero (x : Word) : K Word := emitWord (.op .iszero [x.id])
 
 /-- Bitwise and: on 0-or-1 words, both. -/
-def both (x y : Word) : K Word := emitWord (.and x.id y.id)
+def both (x y : Word) : K Word := emitWord (.op .and [x.id, y.id])
 
-/-! Arithmetic on words is the EVM's: it wraps at 2^256 and asks nothing. A
-    kernel that must not wrap says so with `require`. -/
+/-! Arithmetic on words is the EVM's (`Op.eval`): it wraps at 2^256 and asks
+    nothing. A kernel that must not wrap says so with `require`. Each
+    function here is one instruction, with its first argument on top of the
+    stack; a shift by a constant first makes the constant a word. -/
 
-instance : HAdd Word Word (K Word) := ⟨fun x y => emitWord (.wadd x.id y.id)⟩
+instance : HAdd Word Word (K Word) := ⟨fun x y => emitWord (.op .add [x.id, y.id])⟩
 
-instance : HSub Word Word (K Word) := ⟨fun x y => emitWord (.wsub x.id y.id)⟩
+instance : HSub Word Word (K Word) := ⟨fun x y => emitWord (.op .sub [x.id, y.id])⟩
 
-instance : HMul Word Word (K Word) := ⟨fun x y => emitWord (.wmul x.id y.id)⟩
+instance : HMul Word Word (K Word) := ⟨fun x y => emitWord (.op .mul [x.id, y.id])⟩
 
 /-- The quotient, 0 where `y` is zero. -/
-instance : HDiv Word Word (K Word) := ⟨fun x y => emitWord (.wdiv x.id y.id)⟩
+instance : HDiv Word Word (K Word) := ⟨fun x y => emitWord (.op .div [x.id, y.id])⟩
 
 /-- The remainder, 0 where `y` is zero. -/
-instance : HMod Word Word (K Word) := ⟨fun x y => emitWord (.wmod x.id y.id)⟩
+instance : HMod Word Word (K Word) := ⟨fun x y => emitWord (.op .mod [x.id, y.id])⟩
 
 /-- Bitwise or: on 0-or-1 words, either. -/
-def either (x y : Word) : K Word := emitWord (.or x.id y.id)
+def either (x y : Word) : K Word := emitWord (.op .or [x.id, y.id])
 
 /-- Bitwise exclusive or. -/
-def xor (x y : Word) : K Word := emitWord (.xor x.id y.id)
+def xor (x y : Word) : K Word := emitWord (.op .xor [x.id, y.id])
 
 /-- Every bit flipped. -/
-def flip (x : Word) : K Word := emitWord (.not x.id)
+def flip (x : Word) : K Word := emitWord (.op .not [x.id])
 
 /-- `x` shifted left by `k` bits, within 2^256. -/
-def shl (k : Nat) (x : Word) : K Word := emitWord (.shl k x.id)
+def shl (k : Nat) (x : Word) : K Word := do
+  emitWord (.op .shl [(← emitWord (.num k)).id, x.id])
 
 /-- `x` shifted left by as many bits as the word `s` says: 0 from 256 on. -/
-def shlBy (s x : Word) : K Word := emitWord (.shlBy s.id x.id)
+def shlBy (s x : Word) : K Word := emitWord (.op .shl [s.id, x.id])
 
 /-- `x` shifted right by as many bits as the word `s` says: 0 from 256 on. -/
-def shrBy (s x : Word) : K Word := emitWord (.shrBy s.id x.id)
+def shrBy (s x : Word) : K Word := emitWord (.op .shr [s.id, x.id])
 
 /-- The same for a signed number: the sign fills in from the left. -/
-def sar (s x : Word) : K Word := emitWord (.sar s.id x.id)
+def sar (s x : Word) : K Word := emitWord (.op .sar [s.id, x.id])
 
 /-- Quotient of signed numbers, rounded toward zero; 0 where `y` is zero. -/
-def sdiv (x y : Word) : K Word := emitWord (.sdiv x.id y.id)
+def sdiv (x y : Word) : K Word := emitWord (.op .sdiv [x.id, y.id])
 
 /-- Remainder of signed numbers, with the sign of `x`; 0 where `y` is zero. -/
-def smod (x y : Word) : K Word := emitWord (.smod x.id y.id)
+def smod (x y : Word) : K Word := emitWord (.op .smod [x.id, y.id])
 
 /-- 1 where `x` is below `y` as signed numbers, 0 where it is not. -/
-def sbelow (x y : Word) : K Word := emitWord (.slt x.id y.id)
+def sbelow (x y : Word) : K Word := emitWord (.op .slt [x.id, y.id])
 
 /-- `x` to the power `y`, within 2^256. -/
-def pow (x y : Word) : K Word := emitWord (.wexp x.id y.id)
+def pow (x y : Word) : K Word := emitWord (.op .exp [x.id, y.id])
 
 /-- `(x + y) mod n` on the whole sum; 0 where `n` is zero. -/
-def addmod (x y n : Word) : K Word := emitWord (.waddmod x.id y.id n.id)
+def addmod (x y n : Word) : K Word := emitWord (.op .addmod [x.id, y.id, n.id])
 
 /-- `(x * y) mod n` on the whole product; 0 where `n` is zero. -/
-def mulmod (x y n : Word) : K Word := emitWord (.wmulmod x.id y.id n.id)
+def mulmod (x y n : Word) : K Word := emitWord (.op .mulmod [x.id, y.id, n.id])
 
 /-- `x` where `c` is not zero, `y` where it is. Both are part of the kernel;
     the bytecode may compute only the one it needs. -/

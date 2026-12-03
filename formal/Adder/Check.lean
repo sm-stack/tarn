@@ -187,67 +187,50 @@ def cslot (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Optio
     | _ => none
   | _, _, _ => none
 
-/-- Arithmetic on words. The witness names the node the instruction makes;
-    the operands must be exactly the nodes it reads, and the result is exactly
-    the node. Nothing where the witness names no such node: the same opcode
-    may be field arithmetic, which `cexec` knows. -/
+/-- The instruction of an `Op`. -/
+def instrOf : Op → Instr
+  | .add => .add | .mul => .mul | .sub => .sub | .div => .div | .sdiv => .sdiv
+  | .mod => .mod | .smod => .smod | .addmod => .addmod | .mulmod => .mulmod | .exp => .exp
+  | .lt => .lt | .slt => .slt | .eq => .eq | .iszero => .iszero | .and => .and | .or => .or
+  | .xor => .xor | .not => .not | .shl => .shl | .shr => .shr | .sar => .sar
+
+/-- Whether the instruction gives the same word with its first two taken in
+    the other order. -/
+def Op.comm : Op → Bool
+  | .add | .mul | .addmod | .mulmod | .eq | .and | .or | .xor => true
+  | _ => false
+
+def swap2 {α : Type} : List α → List α
+  | a :: b :: l => b :: a :: l
+  | l => l
+
+/-- The tags from the top are exactly the nodes `xs`, in order. -/
+def exactAll (c : Ctx) : List Tag → List Nat → Bool
+  | _, [] => true
+  | t :: ts, x :: xs => exactIs c t x && exactAll c ts xs
+  | [], _ :: _ => false
+
+def allBelowB (k : Nat) : List Nat → Bool
+  | [] => true
+  | x :: l => decide (x < k) && allBelowB k l
+
+/-- An instruction on words. The witness names the node it makes, an `op` of
+    that instruction; the words it takes must be exactly the nodes the `op`
+    reads, in its order or, where the instruction allows, with the first two
+    exchanged; and the result is exactly the node. One rule for every `Op`.
+    Nothing where the witness names no such node: the same opcode may be
+    field arithmetic, which `cexec` knows. -/
 def cword (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
   match w with
   | [] => none
   | r :: w' =>
-    match i, c.node r, s.tags with
-    | .add, some (.wadd x y), a :: b :: t =>
-      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
-    | .mul, some (.wmul x y), a :: b :: t =>
-      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
-    | .or, some (.or x y), a :: b :: t =>
-      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
-    | .xor, some (.xor x y), a :: b :: t =>
-      if exactPair c a b x y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
-    | .sub, some (.wsub x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
+    match c.node r with
+    | some (.op o args) =>
+      if i = instrOf o ∧ args.length = o.arity ∧ allBelowB r args = true ∧
+          (exactAll c s.tags args = true ∨ (o.comm = true ∧ exactAll c s.tags (swap2 args) = true)) then
+        some (⟨next, .is r :: drop o.arity s.tags, s.mem⟩, w')
       else none
-    | .div, some (.wdiv x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .mod, some (.wmod x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .not, some (.not x), a :: t =>
-      if exactIs c a x = true ∧ x < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
-    | .shl, some (.shl k x), .lit k' :: a :: t =>
-      if k' = k ∧ k < 256 ∧ exactIs c a x = true ∧ x < r then some (⟨next, .is r :: t, s.mem⟩, w') else none
-    | .addmod, some (.waddmod x y n), a :: b :: m :: t =>
-      if exactPair c a b x y = true ∧ exactIs c m n = true ∧ x < r ∧ y < r ∧ n < r then
-        some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .mulmod, some (.wmulmod x y n), a :: b :: m :: t =>
-      if exactPair c a b x y = true ∧ exactIs c m n = true ∧ x < r ∧ y < r ∧ n < r then
-        some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    -- A shift by a word: the amount on top.
-    | .shl, some (.shlBy x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .shr, some (.shrBy x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .sar, some (.sar x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .sdiv, some (.sdiv x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .smod, some (.smod x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .slt, some (.slt x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | .exp, some (.wexp x y), a :: b :: t =>
-      if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then some (⟨next, .is r :: t, s.mem⟩, w')
-      else none
-    | _, _, _ => none
+    | _ => none
 
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
@@ -295,43 +278,16 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
         else .fail
       | _ => .fail
     | _, _ => .fail
-  | .eq =>
-    match s.tags, w with
-    | a :: b :: t, r :: w' =>
-      match c.node r with
-      | some (.eq x y) =>
-        if exactPair c a b x y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
-      | _ => .fail
-    | _, _ => .fail
-  | .iszero =>
-    match s.tags, w with
-    | a :: t, r :: w' =>
-      match c.node r with
-      | some (.isZero x) => if exactIs c a x = true ∧ x < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
-      | _ => .fail
-    | _, _ => .fail
-  | .and =>
-    match s.tags, w with
-    | a :: b :: t, r :: w' =>
-      match c.node r with
-      | some (.and x y) =>
-        if exactPair c a b x y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
-      | _ => .fail
-    | _, _ => .fail
+  | .eq => .fail
+  | .iszero => .fail
+  | .and => .fail
   -- Of literals, as for the word a revert returns; `cslot` knows the SHL
   -- that scales a table index.
   | .shl =>
     match s.tags with
     | .lit sh :: .lit a :: t => .next ⟨next, .lit (if sh < 256 then (a * 2 ^ sh) % W else 0) :: t, s.mem⟩ w
     | _ => .fail
-  | .shr =>
-    match s.tags, w with
-    | .lit k :: a :: t, r :: w' =>
-      match c.node r with
-      | some (.shr k' x) =>
-        if k' = k ∧ k < 256 ∧ exactIs c a x = true ∧ x < r then .next ⟨next, .is r :: t, s.mem⟩ w' else .fail
-      | _ => .fail
-    | _, _ => .fail
+  | .shr => .fail
   | .mod =>
     -- Reducing a word that stands for a field element leaves that element, below p.
     match s.tags with
@@ -364,15 +320,6 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .lt =>
     match s.tags with
     | .lit a :: .lit b :: t => .next ⟨next, .lit (if a < b then 1 else 0) :: t, s.mem⟩ w
-    | a :: b :: t =>
-      match w with
-      | r :: w' =>
-        match c.node r with
-        | some (.lt x y) =>
-          if exactIs c a x = true ∧ exactIs c b y = true ∧ x < r ∧ y < r then .next ⟨next, .is r :: t, s.mem⟩ w'
-          else .fail
-        | _ => .fail
-      | [] => .fail
     | _ => .fail
   | .mload =>
     match s.tags with
@@ -408,7 +355,7 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .jumpdest => .next ⟨next, s.tags, s.mem⟩ w
   -- No run goes through a REVERT: `crevert` is where a path may end in one.
   | .revert => .fail
-  -- Word arithmetic only: `cword` knows these.
+  -- On words only, like EQ, ISZERO, AND and SHR above: `cword` knows these.
   | .mul => .fail
   | .div => .fail
   | .or => .fail
