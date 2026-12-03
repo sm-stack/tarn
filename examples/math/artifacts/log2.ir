@@ -1,0 +1,47 @@
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 4
+U ffffffffffffffffffffffffffffffff
+S 2 1
+U 7
+shlby 4 3
+U ffffffffffffffff
+shrby 5 1
+S 6 7
+U 6
+shlby 9 8
+or 5 10
+U ffffffff
+shrby 11 1
+S 12 13
+U 5
+shlby 15 14
+or 11 16
+U ffff
+shrby 17 1
+S 18 19
+U 4
+shlby 21 20
+or 17 22
+U ff
+shrby 23 1
+S 24 25
+U 3
+shlby 27 26
+or 23 28
+U f
+shrby 29 1
+S 30 31
+U 2
+shlby 33 32
+or 29 34
+U 3
+shrby 35 1
+S 36 37
+U 1
+shlby 39 38
+or 35 40
+U 1
+shrby 41 1
+S 42 43
+or 41 44
+O 45

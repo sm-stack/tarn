@@ -226,6 +226,13 @@ def artifact (k : K (List V)) (t : Target) (size : Nat) (codeHex : String) (witn
   out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
+/-- A list of bytes as Lean text. -/
+def bytes (data : List Nat) : String := list (data.map hex)
+
+/-- The requirements as Lean text. -/
+def requirements (reqs : List (Nat × List Nat)) : String :=
+  list (reqs.map fun (r, data) => s!"({r}, {bytes data})")
+
 /-! ### Through a kernel of words
 
 The optimizer also writes the kernel of words its code was laid out from, in
@@ -256,21 +263,33 @@ def parseNode (line : String) : Option Node :=
   match words line with
   | ["W", o] => o.toNat?.map .word
   | ["U", h] => some (.num (hexNat h))
+  | ["T", c, x, y] => do return .ite (← c.toNat?) (← x.toNat?) (← y.toNat?)
   | name :: args => (opNamed name).bind fun o => (args.mapM String.toNat?).map (.op o)
   | [] => none
 
-/-- A kernel of words from its graph text: its nodes and its outputs. -/
-def parseWords (text : String) : Except String (List Node × List Nat) := do
+/-- A requirement from the graph text: `node` or `node:hex`. -/
+def parseRequire (word : String) : Option (Nat × List Nat) :=
+  match word.splitOn ":" with
+  | [r] => r.toNat?.map (·, [])
+  | [r, data] => r.toNat?.map (·, fromHex data)
+  | _ => none
+
+/-- A kernel of words from its graph text: its nodes, its outputs and its
+    requirements. -/
+def parseWords (text : String) : Except String (List Node × List Nat × List (Nat × List Nat)) := do
   let mut nodes : List Node := []
   let mut outs : List Nat := []
+  let mut reqs : List (Nat × List Nat) := []
   for line in (text.splitOn "\n").filter (· ≠ "") do
     if line.startsWith "O" then
       outs := (words line).filterMap String.toNat?
+    else if line.startsWith "Q" then
+      reqs := ((words line).drop 1).filterMap parseRequire
     else
       match parseNode line with
       | some nd => nodes := nodes ++ [nd]
       | none => throw s!"not a node of a kernel of words: {line}"
-  return (nodes, outs)
+  return (nodes, outs, reqs)
 
 def parseFact (line : String) : Option Fact :=
   match line.splitOn "|" with
@@ -297,6 +316,7 @@ def fact (f : Fact) : String := s!"⟨{f.w}, {tag f.tag}, {list (f.pre.map toStr
 structure Lowered where
   nodes : List Node
   outs : List Nat
+  reqs : List (Nat × List Nat)
   facts : List Fact
   /-- The context of the code against the kernel of words. -/
   low : Ctx
@@ -304,12 +324,59 @@ structure Lowered where
   src : Ctx
 
 def lowered (k : K (List V)) (code : List Nat) (irText factsText : String) : Except String Lowered := do
-  let (nodes, outs) ← parseWords irText
+  let (nodes, outs, reqs) ← parseWords irText
   let facts ← parseFacts factsText
   let (table, stop) := tableOf code
   let source := compile k
-  return ⟨nodes, outs, facts, ⟨ofList nodes, nodes.length, table, stop, code, outs⟩,
+  return ⟨nodes, outs, reqs, facts, ⟨ofList nodes, nodes.length, table, stop, code, outs⟩,
     ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩⟩
+
+/-- The text of the upper check: the source's context, the facts in pieces,
+    and the pairing of outputs and of requirements. The generator first
+    checks what the file will ask Lean to check. -/
+def upper (k : K (List V)) (l : Lowered) (source : String) : Except String String := do
+  let c := l.low
+  let n := l.facts.length
+  let factT := ofList l.facts
+  if !factsOk l.src c factT 0 n then throw "the upper check refuses a fact"
+  if !outsOk l.src factT n (compile k).outs l.outs l.outs then throw "an output is not exactly its source node"
+  if !reqsOk l.src factT n (compile k).requires l.reqs (l.reqs.map (·.1)) then
+    throw "a requirement is not exactly its source node, or reverts with other data"
+  let mut out := "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
+  out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
+  out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
+  out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
+  out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
+  out := out ++ s!"def factT : Trie Fact :=\n  {trie fact factT}\n\n"
+  let pieces := (n + 399) / 400
+  for j in List.range pieces do
+    let (lo, len) := (400 * j, min 400 (n - 400 * j))
+    out := out ++ s!"theorem facts{j} : Covered src ctx factT {lo} {lo + len} :=\n"
+    out := out ++ s!"  covered_of (lo := {lo}) (n := {len}) (by decide +kernel)\n\n"
+  let all := (List.range pieces).foldr (fun j rest => if rest.isEmpty then s!"facts{j}" else s!"(facts{j}.append {rest})") ""
+  out := out ++ s!"theorem facts_ok : Covered src ctx factT 0 {n} :=\n  {all}\n\n"
+  out := out ++ s!"theorem outs_ok : outsOk src factT {n} {source}.outs ctx.outs ctx.outs = true := by decide +kernel\n\n"
+  return out
+
+/-- The definitions of the lower check through a kernel of words: the bytes,
+    that kernel, the tries and the context. -/
+def lowerDefs (l : Lowered) (codeHex : String) : String :=
+  let c := l.low
+  let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
+  s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {c.code.length}\n\n" ++
+  s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n" ++
+  "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n" ++
+  "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n" ++
+  "/-! The lower check: the code computes the kernel of words. -/\n\n" ++
+  "/-- The kernel of words the code was laid out from. -/\n" ++
+  s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
+  s!"def graphT : Trie Node :=\n  {trie node c.graph}\n\n" ++
+  s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
+  s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
+  "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
+  "theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel\n\n" ++
+  "theorem code_ok : ctx.code = code := rfl\n\n" ++
+  "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
 
 /-- The artifact file of a kernel in a straight line, through its kernel of
     words: the code returns that kernel's outputs, and those are the source's. -/
@@ -319,28 +386,9 @@ def refined (k : K (List V)) (t : Target) (codeHex irText factsText : String) (w
   let l ← lowered k code irText factsText
   let c := l.low
   let segs ← segments c 400 witness
-  let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
-  let n := l.facts.length
-  let factT := ofList l.facts
-  -- The generator checks what the file will ask Lean to check.
-  if !factsOk l.src c factT 0 n then throw "the upper check refuses a fact"
-  if !outsOk l.src factT n (compile k).outs l.outs l.outs then throw "an output is not exactly its source node"
   let source := s!"(compile {t.kernel})"
-  let mut out := header t ["Adder.Refine"]
-  out := out ++ s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {code.length}\n\n"
-  out := out ++ s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n"
-  out := out ++ "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n"
-  out := out ++ "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n"
-  out := out ++ "/-! The lower check: the code computes the kernel of words. -/\n\n"
-  out := out ++ "/-- The kernel of words the code was laid out from. -/\n"
-  out := out ++ s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n"
-  out := out ++ s!"def graphT : Trie Node :=\n  {trie node c.graph}\n\n"
-  out := out ++ s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n"
-  out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n"
-  out := out ++ "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n"
-  out := out ++ "theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel\n\n"
-  out := out ++ "theorem code_ok : ctx.code = code := rfl\n\n"
-  out := out ++ "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
+  let above ← upper k l source
+  let mut out := header t ["Adder.Refine"] ++ lowerDefs l codeHex
   let mut defs := ""
   let mut proofs := ""
   let mut chain := ""
@@ -363,20 +411,7 @@ def refined (k : K (List V)) (t : Target) (codeHex irText factsText : String) (w
   out := out ++ "    Returns cd ctx.code (ctx.outs.map (den cd noLoops noEnv lowNodes)) :=\n"
   out := out ++ "  have h0 := start_ok cd noLoops noEnv lowNodes\n"
   out := out ++ chain ++ close ++ "\n"
-  out := out ++ "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
-  out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
-  out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
-  out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
-  out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
-  out := out ++ s!"def factT : Trie Fact :=\n  {trie fact factT}\n\n"
-  let pieces := (n + 399) / 400
-  for j in List.range pieces do
-    let (lo, len) := (400 * j, min 400 (n - 400 * j))
-    out := out ++ s!"theorem facts{j} : Covered src ctx factT {lo} {lo + len} :=\n"
-    out := out ++ s!"  covered_of (lo := {lo}) (n := {len}) (by decide +kernel)\n\n"
-  let all := (List.range pieces).foldr (fun j rest => if rest.isEmpty then s!"facts{j}" else s!"(facts{j}.append {rest})") ""
-  out := out ++ s!"theorem facts_ok : Covered src ctx factT 0 {n} :=\n  {all}\n\n"
-  out := out ++ s!"theorem outs_ok : outsOk src factT {n} {source}.outs ctx.outs ctx.outs = true := by decide +kernel\n\n"
+  out := out ++ above
   let sem := s!"(loopsOf cd {source}.bodies) noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code returns the source kernel's outputs. -/\n"
   out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
@@ -386,35 +421,73 @@ def refined (k : K (List V)) (t : Target) (codeHex irText factsText : String) (w
   out := out ++ "    code_ok] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
-/-- A file stating that the upper check refuses corrupted facts: a sum with a
-    bound below what its operands allow, a sum said to stand for another
-    source node, a sum resting on a fact about another node, and a product
-    whose modulus is not p. Each is put in the place of an honest fact and
-    checked against the honest table of the artifact file. -/
+/-- A file stating that the upper check refuses corrupted facts, of each kind
+    the kernel has: a sum with a bound below what its operands allow, said to
+    stand for another source node, or resting on a fact about another node; a
+    product whose modulus is not p; an instruction on words said to be
+    another source node; a branch with its arms exchanged; a requirement that
+    reverts with other data. Each fact is put in the place of an honest one
+    and checked against the honest table of the artifact file. -/
 def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irText factsText : String) :
     Except String String := do
   let l ← lowered k (fromHex codeHex) irText factsText
   let T := ofList l.facts
   let numbered := l.facts.zip (List.range l.facts.length)
-  let isOp (o : Op) (f : Fact) : Bool := match l.nodes[f.w]? with
-    | some (.op o' _) => o == o'
+  let nodeOf (f : Fact) : Option Node := l.nodes[f.w]?
+  let residue (f : Fact) : Bool := match f.tag with
+    | .val _ _ => true
     | _ => false
-  let some (sum, at_) := numbered.find? fun (f, _) => isOp .add f | throw "the kernel of words has no ADD"
-  let some (product, at') := numbered.find? fun (f, _) => isOp .mulmod f | throw "the kernel of words has no MULMOD"
-  let (r, b) ← match sum.tag with
-    | .val r b => pure (r, b)
-    | _ => throw "an ADD whose fact is not a residue"
-  let cases : List (String × Nat × Fact) := [
-    ("a sum with a bound below what its operands allow", at_, { sum with tag := .val r (b - 1) }),
-    ("a sum said to stand for another source node", at_, { sum with tag := .val (r + 1) b }),
-    ("a sum resting on the fact about another node", at_, { sum with pre := 0 :: sum.pre.drop 1 }),
-    ("a product whose modulus is not p", at', { product with pre := product.pre.take 2 ++ product.pre.take 1 })]
+  -- The first fact of a kind whose corruption the check refuses.
+  let refusedOf (pick : Fact → Bool) (corrupt : Fact → Fact) : Option (Nat × Fact) :=
+    (numbered.find? fun (f, at_) => pick f && !factAt l.src l.low T at_ (corrupt f)).map fun (f, at_) => (at_, corrupt f)
+  let isSum (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .add _) => true | _ => false)
+  let isProduct (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .mulmod _) => true | _ => false)
+  let isNeg (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .sub _) => true | _ => false)
+  let isMod (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .mod _) => true | _ => false)
+  let isExact (f : Fact) : Bool := !residue f && (match nodeOf f with | some (.op _ _) => true | _ => false)
+  let isBranch (f : Fact) : Bool := match nodeOf f with | some (.ite _ _ _) => true | _ => false
+  let lower (f : Fact) : Fact := match f.tag with
+    | .val r b => { f with tag := .val r (b - 1) }
+    | _ => f
+  let other (f : Fact) : Fact := match f.tag with
+    | .val r b => { f with tag := .val (r + 1) b }
+    | .is r => { f with tag := .is (r + 1) }
+    | _ => f
+  let kinds : List (String × (Fact → Bool) × (Fact → Fact)) := [
+    ("a sum with a bound below what its operands allow", isSum, lower),
+    ("a sum said to stand for another source node", isSum, other),
+    ("a sum resting on the fact about another node", isSum, fun f => { f with pre := 0 :: f.pre.drop 1 }),
+    ("a product whose modulus is not p", isProduct, fun f => { f with pre := f.pre.take 2 ++ f.pre.take 1 }),
+    ("a negation taken from something other than p", isNeg, fun f => { f with pre := f.pre.drop 1 ++ f.pre.drop 1 }),
+    ("a negation with a bound below p", isNeg, lower),
+    ("a reduction said to stand for another source node", isMod, other),
+    ("an instruction on words said to be another source node", isExact, other),
+    ("a branch with its arms exchanged", isBranch, fun f => { f with pre := match f.pre with
+      | [c, x, y] => [c, y, x]
+      | pre => pre })]
   let mut out := header t ["Adder.Refine"]
-  for (what, number, f) in cases do
-    if factAt l.src l.low T number f then throw s!"the upper check accepts a corrupted fact: {what}"
-    out := out ++ s!"/-! Refused: {what}. -/\n\n"
-    out := out ++ s!"example : factAt {artifact}.src {artifact}.ctx {artifact}.factT {number} {fact f} = false := by\n"
-    out := out ++ "  decide +kernel\n\n"
+  let mut count := 0
+  for (what, pick, corrupt) in kinds do
+    if numbered.any fun (f, _) => pick f then
+      let some (number, f) := refusedOf pick corrupt
+        | throw s!"the upper check accepts every corrupted fact of a kind: {what}"
+      out := out ++ s!"/-! Refused: {what}. -/\n\n"
+      out := out ++ s!"example : factAt {artifact}.src {artifact}.ctx {artifact}.factT {number} {fact f} = false := by\n"
+      out := out ++ "  decide +kernel\n\n"
+      count := count + 1
+  match l.reqs with
+  | (r, data) :: rest =>
+    let corrupted := (r, data ++ [1]) :: rest
+    let n := l.facts.length
+    let ks := l.reqs.map (·.1)
+    if reqsOk l.src T n (compile k).requires corrupted ks then
+      throw "the upper check accepts a requirement that reverts with other data"
+    out := out ++ "/-! Refused: a requirement that reverts with other data. -/\n\n"
+    out := out ++ s!"example : reqsOk {artifact}.src {artifact}.factT {n} (compile {t.kernel}).requires\n"
+    out := out ++ s!"    {requirements corrupted} {list (ks.map toString)} = false := by\n  decide +kernel\n\n"
+    count := count + 1
+  | [] => pure ()
+  if count = 0 then throw "the kernel of words has nothing this file knows how to corrupt"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### A kernel that branches or loops on an input
@@ -576,13 +649,6 @@ where
       | none =>
         if req = cond then .ok s!"(FailsAt.here {fails})"
         else .error s!"the requirement on node {cond} is tested before the one on node {req}, which comes first"
-
-/-- A list of bytes as Lean text. -/
-def bytes (data : List Nat) : String := list (data.map hex)
-
-/-- The requirements as Lean text. -/
-def requirements (reqs : List (Nat × List Nat)) : String :=
-  list (reqs.map fun (r, data) => s!"({r}, {bytes data})")
 
 def addDef (text : String) : GenM Unit :=
   modify fun w => { w with defs := w.defs ++ text ++ "\n\n" }
@@ -827,6 +893,40 @@ def structured (k : K (List V)) (t : Target) (codeHex plan : String) : Except St
     out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
     out := out ++ s!"    Returns cd code ((compile {t.kernel}).outs.map (den cd {sem})) := by\n"
     out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
+  return out ++ s!"end\n\nend {t.namespace_}\n"
+
+/-- The artifact file of a kernel that branches or requires, through its
+    kernel of words: the lower check follows the plan against that kernel, and
+    the upper check carries the outcome to the source. -/
+def refinedStructured (k : K (List V)) (t : Target) (codeHex irText factsText plan : String) :
+    Except String String := do
+  let l ← lowered k (fromHex codeHex) irText factsText
+  let (parsed, _) ← parsePlan (plan.splitOn "\n")
+  let source := s!"(compile {t.kernel})"
+  let low := "noLoops noEnv lowNodes"
+  let reading : Reading := ⟨low, s!"(outcomeOf cd {low} ctx.outs reqs)", ⟨l.nodes, l.outs, [], l.reqs⟩, "[]"⟩
+  let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
+  let (term, written) ← (follow l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h").run {}
+  let above ← upper k l source
+  let mut out := header t ["Adder.Refine"] ++ lowerDefs l codeHex
+  out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
+  out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
+  out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ written.joins
+  out := out ++ "/-- The code does what the kernel of words says. -/\n"
+  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Runs cd ctx.code {reading.goal} :=\n"
+  out := out ++ s!"  have h := start_ok cd {low}\n  {term}\n\n"
+  out := out ++ above
+  out := out ++ s!"theorem reqs_ok : reqsOk src factT {l.facts.length} {source}.requires reqs {list (l.reqs.map (toString ·.1))} = true := by\n"
+  out := out ++ "  decide +kernel\n\n"
+  let sem := s!"(loopsOf cd {source}.bodies) noEnv {source}.nodes"
+  out := out ++ "/-- On every calldata the code does what the source kernel says: it reverts\n"
+  out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
+  out := out ++ "theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Runs cd code (outcomeOf cd {sem} {source}.outs {source}.requires) := by\n"
+  out := out ++ "  have h := run cd hcd\n"
+  out := out ++ s!"  rw [refine_outcome (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok outs_ok\n"
+  out := out ++ "    _ _ _ reqs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### A contract of several functions
@@ -1380,6 +1480,9 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
   | ["refined", namespace_, hexFile, irFile, factsFile, witFile, outFile] =>
     finish outFile (refined k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile irFile)
       (← IO.FS.readFile factsFile) (← numbers witFile))
+  | ["refined-structured", namespace_, hexFile, irFile, factsFile, planFile, outFile] =>
+    finish outFile (refinedStructured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile)
+      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile) (← IO.FS.readFile planFile))
   | ["refined-tamper", namespace_, module, hexFile, irFile, factsFile, outFile] =>
     finish outFile (tamperRefined k ⟨kernel, imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile)
       (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile))

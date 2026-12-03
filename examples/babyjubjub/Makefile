@@ -35,7 +35,10 @@ tamper: lean
 	cd formal && $(GEN) key tamper BabyJubJub.Tamper BabyJubJub.KeyArtifact ../artifacts/key.hex ../artifacts/key.plan Tamper.lean
 	cd formal && $(GEN) key-require tamper BabyJubJub.RequireTamper BabyJubJub.KeyRequireArtifact ../artifacts/key-require.hex ../artifacts/key-require.plan RequireTamper.lean
 	cd formal && $(GEN) contract tamper BabyJubJub.ContractTamper BabyJubJub.ContractArtifact ../artifacts/contract.hex ../artifacts/contract.plan ContractTamper.lean
+	cd formal && $(GEN) key-early refined-tamper BabyJubJub.EarlyRefinedTamper BabyJubJub.KeyEarlyRefined ../artifacts/key-early.hex ../artifacts/key-early.ir ../artifacts/key-early.facts EarlyRefinedTamper.lean
+	cd formal && $(GEN) key-require refined-tamper BabyJubJub.RequireRefinedTamper BabyJubJub.KeyRequireRefined ../artifacts/key-require.hex ../artifacts/key-require.ir ../artifacts/key-require.facts RequireRefinedTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean RequireTamper.lean && lake env lean ContractTamper.lean
+	cd formal && lake env lean EarlyRefinedTamper.lean && lake env lean RequireRefinedTamper.lean
 
 # A random word is never on the curve, so points of each kind go first.
 diff: tools harness
@@ -80,3 +83,7 @@ proofs:
 	cd formal && $(GEN) key-early structured BabyJubJub.KeyEarlyArtifact ../artifacts/key-early.hex ../artifacts/key-early.plan BabyJubJub/KeyEarlyArtifact.lean
 	cd formal && $(GEN) key-require structured BabyJubJub.KeyRequireArtifact ../artifacts/key-require.hex ../artifacts/key-require.plan BabyJubJub/KeyRequireArtifact.lean
 	cd formal && $(GEN) contract contract BabyJubJub.ContractArtifact ../artifacts/contract.hex ../artifacts/contract.plan BabyJubJub/ContractArtifact.lean
+	# The single kernels through their kernels of words.
+	cd formal && for pair in key:Key key-early:KeyEarly key-require:KeyRequire; do \
+	  k=$${pair%%:*}; m=$${pair##*:}; \
+	  $(GEN) $$k refined-structured BabyJubJub.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.irplan BabyJubJub/$${m}Refined.lean || exit 1; done

@@ -1,0 +1,75 @@
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 4
+W 36
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+S 1 3
+S 2 3
+D 4 5
+wmulmod 1 1 0
+wmulmod 2 2 0
+wsub 0 7
+wadd 8 9
+wmod 10 0
+U 1
+U 1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e
+wmulmod 7 8 0
+wmulmod 13 14 0
+wadd 12 15
+wmod 16 0
+E 11 17
+D 6 18
+U 2
+wsub 0 7
+wsub 0 8
+waddmod 1 2 0
+wmulmod 23 23 0
+wadd 21 24
+wadd 22 25
+wadd 8 21
+wsub 0 20
+wadd 27 28
+wadd 21 22
+wmulmod 26 29 0
+wmulmod 27 30 0
+wmulmod 27 29 0
+wmulmod 33 33 0
+wmulmod 31 31 0
+wmulmod 32 32 0
+waddmod 34 34 0
+wsub 0 35
+wsub 0 36
+wadd 31 32
+wmulmod 40 40 0
+wadd 38 41
+wadd 39 42
+wadd 36 38
+wsub 0 37
+wadd 44 45
+wadd 38 39
+wmulmod 43 46 0
+wmulmod 44 47 0
+wmulmod 44 46 0
+wmulmod 50 50 0
+wmulmod 48 48 0
+wmulmod 49 49 0
+waddmod 51 51 0
+wsub 0 52
+wsub 0 53
+wadd 48 49
+wmulmod 57 57 0
+wadd 55 58
+wadd 56 59
+wadd 53 55
+wsub 0 54
+wadd 61 62
+wadd 55 56
+wmulmod 60 63 0
+wmulmod 61 64 0
+wmulmod 61 63 0
+Z 65
+E 66 67
+D 68 69
+Z 70
+U 0
+T 19 71 72
+O 73

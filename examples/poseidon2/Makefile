@@ -67,6 +67,9 @@ regen: tools
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
 	# The default search: the wider one takes four minutes here for under 1% of the gas.
 	$(ADDER) lean out/lean/sponge.graph artifacts sponge
+	# The sponge is checked in one layer here: through two it passes too, in
+	# 46 s for 33 and a file twice the size, which is not worth carrying twice.
+	rm -f artifacts/sponge.ir artifacts/sponge.facts artifacts/sponge.irplan
 	$(MAKE) proofs
 
 proofs:

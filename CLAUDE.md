@@ -57,16 +57,19 @@ Decisions already made; do not reopen them without being asked:
   the counter (`cslot`) and compares memory with the whole table. Memory
   that holds only literals passes through the loop rules (`memOk_lits`).
 - The check is being split in two layers. The optimizer hands over the
-  kernel of words its code was laid out from (`<name>.ir`: `word`, `num` and
-  `op` nodes only), the lower check proves the code computes it exactly, and
+  kernel of words its code was laid out from (`<name>.ir`: `word`, `num`,
+  `op` and `ite` nodes only), the lower check proves the code computes it exactly, and
   the upper check (`Refine.lean`) proves it computes the source: a numbered
   list of facts (`<name>.facts`), each a node of the kernel of words, a tag
   over the source's nodes and the earlier facts it rests on, each passing
   one local rule (`ruleOk`). The facts are checked in pieces of 400
-  (`Covered`, `covered_of`) and `refine_outs` joins the two layers. Only
-  field arithmetic in a straight line goes this way so far (the Poseidon2
-  permutation, `Gen`'s `refined` mode); the rest still uses the field rules
-  of `cexec`, which leave once everything is moved. Keep the source side of
+  (`Covered`, `covered_of`); `refine_outs` joins the two layers, and
+  `refine_outcome` does for a kernel that requires. A kernel without a loop
+  goes this way (`Gen`'s `refined` and `refined-structured` modes, with the
+  plan in the lowered numbering as `<name>.irplan`), next to its proof in
+  one layer; loops, contracts and the sponge (46 s for 33, and a file twice
+  the size) still use only the field rules of `cexec`, which leave once
+  everything is moved. Keep the source side of
   a fact open: it is one node today and will be a sum of nodes.
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`

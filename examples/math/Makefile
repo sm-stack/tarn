@@ -63,7 +63,9 @@ tamper: lean
 	cd formal && $(GEN) ints tamper Math.IntsTamper Math.IntsArtifact ../artifacts/ints.hex ../artifacts/ints.plan IntsTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean WordsTamper.lean
 	cd formal && $(GEN) checked tamper Math.CheckedTamper Math.CheckedArtifact ../artifacts/checked.hex ../artifacts/checked.plan CheckedTamper.lean
+	cd formal && $(GEN) muldiv refined-tamper Math.MulDivRefinedTamper Math.MulDivRefined ../artifacts/muldiv.hex ../artifacts/muldiv.ir ../artifacts/muldiv.facts MulDivRefinedTamper.lean
 	cd formal && lake env lean Log2Tamper.lean && lake env lean IntsTamper.lean && lake env lean CheckedTamper.lean
+	cd formal && lake env lean MulDivRefinedTamper.lean
 
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small
@@ -124,3 +126,7 @@ proofs:
 	cd formal && $(GEN) log2 structured Math.Log2Artifact ../artifacts/log2.hex ../artifacts/log2.plan Math/Log2Artifact.lean
 	cd formal && $(GEN) ints structured Math.IntsArtifact ../artifacts/ints.hex ../artifacts/ints.plan Math/IntsArtifact.lean
 	cd formal && $(GEN) checked structured Math.CheckedArtifact ../artifacts/checked.hex ../artifacts/checked.plan Math/CheckedArtifact.lean
+	# The same code through its kernel of words.
+	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked; do \
+	  k=$${pair%%:*}; m=$${pair##*:}; \
+	  $(GEN) $$k refined-structured Math.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.irplan Math/$${m}Refined.lean || exit 1; done

@@ -100,6 +100,7 @@ struct Emitter<'a> {
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
     in_body: bool,
+    exact: bool,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
     p: u32,
@@ -479,7 +480,7 @@ impl<'a> Emitter<'a> {
             self.cut("SEG");
 
             // Whether both sides hold a word as it is, or a field element.
-            self.plan.push(format!("JOIN {} {}", self.position[id], self.low.word[id] as u8));
+            self.plan.push(format!("JOIN {} {}", self.position[id], (self.exact || self.low.word[id]) as u8));
             self.place(join);
             // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
             at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
@@ -495,10 +496,13 @@ impl<'a> Emitter<'a> {
 
 /// `position[i]` is where the node lowered operation `i` computes sits in the
 /// graph text. `base` is the offset the code is placed at: 0 for a contract
-/// of one function.
-pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize) -> Result<Structured, String> {
+/// of one function. With `exact` the plan is for the check against a kernel
+/// of words: every arithmetic instruction names its node, and both sides of a
+/// branch hold its `ite` as the exact word it is.
+pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize, exact: bool) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
+    b.exact = exact;
 
     // An arm is what the outputs reach only through one edge of an `Ite`.
     // A node in several arms belongs to the smallest, the innermost.
@@ -616,6 +620,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
 
         // The body sees p where the kernel keeps it, and pushes its own constants.
         let mut inner = Builder::new(&lp.body, &body_opt);
+        inner.exact = exact;
         inner.pin = false;
         // Tables go in memory after the words the outputs are returned in.
         let mut placed = Vec::new();
@@ -673,6 +678,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         opt,
         body_opt,
         in_body: false,
+        exact,
         position,
         p: b.p,
         ops,

@@ -1,0 +1,46 @@
+0 lit 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001 |
+1 word 4 |
+2 lit ffffffffffffffffffffffffffffffff |
+3 is 2 | 2 1
+4 lit 7 |
+5 is 4 | 4 3
+6 lit ffffffffffffffff |
+7 is 6 | 5 1
+8 is 7 | 6 7
+9 lit 6 |
+10 is 9 | 9 8
+11 is 10 | 5 10
+12 lit ffffffff |
+13 is 12 | 11 1
+14 is 13 | 12 13
+15 lit 5 |
+16 is 15 | 15 14
+17 is 16 | 11 16
+18 lit ffff |
+19 is 18 | 17 1
+20 is 19 | 18 19
+21 lit 4 |
+22 is 21 | 21 20
+23 is 22 | 17 22
+24 lit ff |
+25 is 24 | 23 1
+26 is 25 | 24 25
+27 lit 3 |
+28 is 27 | 27 26
+29 is 28 | 23 28
+30 lit f |
+31 is 30 | 29 1
+32 is 31 | 30 31
+33 lit 2 |
+34 is 33 | 33 32
+35 is 34 | 29 34
+36 lit 3 |
+37 is 36 | 35 1
+38 is 37 | 36 37
+39 lit 1 |
+40 is 39 | 39 38
+41 is 40 | 35 40
+42 lit 1 |
+43 is 42 | 41 1
+44 is 43 | 42 43
+45 is 44 | 41 44

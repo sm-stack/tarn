@@ -14,8 +14,12 @@ nodes, describes that node's value, as a tag describes a word on the stack.
 Each fact names the earlier facts it rests on and must follow from them by
 one local rule, so the facts are checked one by one, in any number of pieces.
 
-Not here yet: branches, requirements and loops; rules that fold constants or
-share work; a source side that is more than one node.
+A branch and a requirement keep their place: an `ite` of the lowered kernel
+stands for an `ite` of the source, and the requirements are paired like the
+outputs.
+
+Not here yet: loops; rules that fold constants or share work; a source side
+that is more than one node.
 -/
 import Adder.Sound
 
@@ -33,12 +37,26 @@ structure Fact where
 def prem (T : Trie Fact) (k i : Nat) : Option Fact :=
   if i < k then T.get i else none
 
+/-- The facts `pre` say the lowered nodes `xs` are exactly the source nodes
+    `ss`, one for one. -/
+def exactArgs (src : Ctx) (T : Trie Fact) (k : Nat) : List Nat → List Nat → List Nat → Bool
+  | [], [], [] => true
+  | x :: xs, s :: ss, i :: pre =>
+    (match prem T k i with
+      | some f => f.w == x && exactIs src f.tag s
+      | none => false) && exactArgs src T k xs ss pre
+  | _, _, _ => false
+
 /-- The fact about lowered node `nd` follows from the facts it names. `src` is
     the context of the source kernel. A calldata word and a number are what
     they are. An ADD stands for a field sum if its operands stand for the
     summands and their bounds leave room below 2^256; an ADDMOD or a MULMOD
     by p stands for the sum or the product, reduced; a MOD by p stands for
-    what its operand stands for, reduced. -/
+    what its operand stands for, reduced; p minus a word that is at most p
+    stands for a negation. An instruction on exact words stands for the same
+    instruction of the source. An `ite` stands for an `ite` whose condition
+    it has exactly: as a residue if its arms are residues, exactly if they
+    are exact. -/
 def ruleOk (src : Ctx) (T : Trie Fact) (k : Nat) (f : Fact) (nd : Node) : Bool :=
   match nd, f.tag, f.pre with
   | .word o, .word o', [] => o == o'
@@ -66,11 +84,35 @@ def ruleOk (src : Ctx) (T : Trie Fact) (k : Nat) (f : Fact) (nd : Node) : Bool :
     | some fx, some fp =>
       fx.w == x && fp.w == p && decide (fp.tag = .lit P) && tagIs src fx.tag r && b == P - 1
     | _, _ => false
+  | .op .sub [p, x], .val r b, [q, i] =>
+    match prem T k q, prem T k i, src.node r with
+    | some fp, some fx, some (.neg sy) =>
+      fp.w == p && fx.w == x && decide (fp.tag = .lit P) && tagIs src fx.tag sy && decide (sy < r) &&
+        decide (bnd fx.tag ≤ P) && b == P
+    | _, _, _ => false
+  | .op o args, .is r, pre =>
+    match src.node r with
+    | some (.op o' sargs) =>
+      decide (o = o') && exactArgs src T k args sargs pre && allBelowB r sargs && decide (sargs.length = o.arity)
+    | _ => false
+  | .ite c x y, .val r b, [ic, ix, iy] =>
+    match prem T k ic, prem T k ix, prem T k iy, src.node r with
+    | some fc, some fx, some fy, some (.ite sc sx sy) =>
+      fc.w == c && fx.w == x && fy.w == y && exactIs src fc.tag sc && tagIs src fx.tag sx &&
+        tagIs src fy.tag sy && decide (sc < r ∧ sx < r ∧ sy < r) && decide (bnd fx.tag ≤ b ∧ bnd fy.tag ≤ b)
+    | _, _, _, _ => false
+  | .ite c x y, .is r, [ic, ix, iy] =>
+    match prem T k ic, prem T k ix, prem T k iy, src.node r with
+    | some fc, some fx, some fy, some (.ite sc sx sy) =>
+      fc.w == c && fx.w == x && fy.w == y && exactIs src fc.tag sc && exactIs src fx.tag sx &&
+        exactIs src fy.tag sy && decide (sc < r ∧ sx < r ∧ sy < r)
+    | _, _, _, _ => false
   | _, _, _ => false
 
-/-- The nodes an `op` reads come before it. -/
+/-- The nodes an `op` or an `ite` reads come before it. -/
 def readsOk (w : Nat) : Node → Bool
   | .op _ args => allBelowB w args
+  | .ite c x y => decide (c < w ∧ x < w ∧ y < w)
   | _ => true
 
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
@@ -116,6 +158,36 @@ theorem Covered.append {src ir : Ctx} {T : Trie Fact} {a b c : Nat}
     of its node in the lowered kernel `ir`, which has no loop and no parameter. -/
 def Fact.Holds (cd : Calldata) (L : Loops) (env : Env) (g ir : List Node) (f : Fact) : Prop :=
   TagOk cd L env g f.tag (den cd noLoops noEnv ir f.w)
+
+theorem exactArgs_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {src : Ctx}
+    (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Fact} {k : Nat}
+    (hpre : ∀ i f', prem T k i = some f' → f'.Holds cd L env g ir) :
+    ∀ (xs ss pre : List Nat), exactArgs src T k xs ss pre = true →
+      xs.map (den cd noLoops noEnv ir) = ss.map (den cd L env g) ∧
+        ∀ v, v ∈ ss.map (den cd L env g) → v < W
+  | [], [], [], _ => ⟨rfl, fun v hv => by simp at hv⟩
+  | x :: xs, s :: ss, i :: pre, h => by
+      simp only [exactArgs, Bool.and_eq_true] at h
+      obtain ⟨hone, hrest⟩ := h
+      obtain ⟨ih, hlt⟩ := exactArgs_sound hg hcd hpre xs ss pre hrest
+      split at hone
+      · rename_i f hf
+        simp only [Bool.and_eq_true, beq_iff_eq] at hone
+        have hh := hpre i f hf
+        simp only [Fact.Holds] at hh
+        rw [hone.1] at hh
+        obtain ⟨e, l⟩ := exactIs_sound hg hcd hh hone.2
+        refine ⟨by simp only [List.map, e, ih], ?_⟩
+        intro v hv
+        simp only [List.map, List.mem_cons] at hv
+        rcases hv with rfl | hv
+        · rw [← e]; exact l
+        · exact hlt v hv
+      · cases hone
+  | [], _ :: _, _, h => by simp [exactArgs] at h
+  | [], [], _ :: _, h => by simp [exactArgs] at h
+  | _ :: _, [], _, h => by simp [exactArgs] at h
+  | _ :: _, _ :: _, [], h => by simp [exactArgs] at h
 
 /-- One rule: a fact that follows from facts that hold, holds. -/
 theorem rule_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {src : Ctx}
@@ -240,6 +312,94 @@ theorem rule_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {s
       have := Nat.mod_lt (den cd noLoops noEnv ir x) P_pos
       omega
     · cases h
+  -- p minus a word: a negation.
+  · rename_i p x r b q i
+    split at h
+    · rename_i fp fx sy hfp hfx hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨⟨hp, hx⟩, hlit⟩, hstands⟩, hlt⟩, hle⟩, hb⟩ := h
+      have hap := hpre q fp hfp
+      have hax := hpre i fx hfx
+      simp only [Fact.Holds] at hap hax
+      rw [hx] at hax
+      rw [hp, hlit] at hap
+      have hpv : den cd noLoops noEnv ir p = P := hap
+      obtain ⟨hval, hbound⟩ := tagIs_sound hg hcd hax hstands
+      have hv : den cd noLoops noEnv ir w = (P + W - den cd noLoops noEnv ir x) % W := by
+        rw [den_op cd noLoops noEnv ir hnd (allBelowB_sound _ hreads)]
+        simp [Op.eval, hpv]
+      rw [hv, hb]
+      exact neg_ok (den_neg cd L env g (ctx_node hg hn) hlt) hval (Nat.le_trans hbound hle)
+    · cases h
+  -- An instruction on exact words.
+  · rename_i _ o args r
+    split at h
+    · rename_i o' sargs hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨ho, hargs⟩, hbelow⟩, hlen⟩ := h
+      subst ho
+      obtain ⟨hmap, hlt⟩ := exactArgs_sound hg hcd hpre args sargs pre hargs
+      have hv : den cd noLoops noEnv ir w = den cd L env g r := by
+        rw [den_op cd noLoops noEnv ir hnd (allBelowB_sound _ hreads),
+          den_op cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow), hmap]
+      refine ⟨hv, ?_⟩
+      rw [hv, den_op cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]
+      exact Op.eval_lt o (by simpa using hlen) hlt
+    · cases h
+  -- An `ite` of residues.
+  · rename_i c x y r b ic ix iy
+    split at h
+    · rename_i fc fx fy sc sx sy hfc hfx hfy hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨⟨⟨hc, hx⟩, hy⟩, hcond⟩, hsx⟩, hsy⟩, hlt⟩, hb⟩ := h
+      have hac := hpre ic fc hfc
+      have hax := hpre ix fx hfx
+      have hay := hpre iy fy hfy
+      simp only [Fact.Holds] at hac hax hay
+      rw [hc] at hac
+      rw [hx] at hax
+      rw [hy] at hay
+      obtain ⟨ec, _⟩ := exactIs_sound hg hcd hac hcond
+      obtain ⟨vx, lx⟩ := tagIs_sound hg hcd hax hsx
+      obtain ⟨vy, ly⟩ := tagIs_sound hg hcd hay hsy
+      simp only [readsOk, decide_eq_true_eq] at hreads
+      have hs := den_ite cd L env g (ctx_node hg hn) hlt.1 hlt.2.1 hlt.2.2
+      rw [den_ite cd noLoops noEnv ir hnd hreads.1 hreads.2.1 hreads.2.2, ec]
+      by_cases hz : den cd L env g sc = 0
+      · rw [if_pos hz]
+        rw [if_pos hz] at hs
+        exact ⟨by rw [hs]; exact vy, Nat.le_trans ly hb.2⟩
+      · rw [if_neg hz]
+        rw [if_neg hz] at hs
+        exact ⟨by rw [hs]; exact vx, Nat.le_trans lx hb.1⟩
+    · cases h
+  -- An `ite` of exact words.
+  · rename_i c x y r ic ix iy
+    split at h
+    · rename_i fc fx fy sc sx sy hfc hfx hfy hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨⟨hc, hx⟩, hy⟩, hcond⟩, hsx⟩, hsy⟩, hlt⟩ := h
+      have hac := hpre ic fc hfc
+      have hax := hpre ix fx hfx
+      have hay := hpre iy fy hfy
+      simp only [Fact.Holds] at hac hax hay
+      rw [hc] at hac
+      rw [hx] at hax
+      rw [hy] at hay
+      obtain ⟨ec, _⟩ := exactIs_sound hg hcd hac hcond
+      obtain ⟨ex, lx⟩ := exactIs_sound hg hcd hax hsx
+      obtain ⟨ey, ly⟩ := exactIs_sound hg hcd hay hsy
+      simp only [readsOk, decide_eq_true_eq] at hreads
+      have hs := den_ite cd L env g (ctx_node hg hn) hlt.1 hlt.2.1 hlt.2.2
+      rw [den_ite cd noLoops noEnv ir hnd hreads.1 hreads.2.1 hreads.2.2, ec]
+      by_cases hz : den cd L env g sc = 0
+      · rw [if_pos hz]
+        rw [if_pos hz] at hs
+        exact ⟨by rw [hs]; exact ey, ly⟩
+      · rw [if_neg hz]
+        rw [if_neg hz] at hs
+        exact ⟨by rw [hs]; exact ex, lx⟩
+    · cases h
   · cases h
 
 /-- Checked facts hold: each by the rule it passed, from the facts before it. -/
@@ -306,8 +466,52 @@ theorem refine_outs {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {
   | _ :: _, [], _, ho => by simp [outsOk] at ho
   | _ :: _, _ :: _, [], ho => by simp [outsOk] at ho
 
+/-- Each requirement of the lowered kernel is exactly the source requirement
+    it is paired with, and reverts with the same data. -/
+def reqsOk (src : Ctx) (T : Trie Fact) (n : Nat) :
+    List (Nat × List Nat) → List (Nat × List Nat) → List Nat → Bool
+  | [], [], [] => true
+  | (r, d) :: rs, (w, d') :: ws, k :: ks =>
+    decide (d = d') &&
+      (match (if k < n then T.get k else none) with
+        | some f => f.w == w && exactIs src f.tag r
+        | none => false) && reqsOk src T n rs ws ks
+  | _, _, _ => false
+
+/-- REFINEMENT, with requirements: the lowered kernel reverts where the source
+    does, with the same data, and returns what it returns where it does not. -/
+theorem refine_outcome {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx}
+    (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {T : Trie Fact} {n : Nat}
+    (h : Covered src ic T 0 n) {outs irOuts ks : List Nat} (ho : outsOk src T n outs irOuts ks = true) :
+    ∀ (reqs irReqs : List (Nat × List Nat)) (js : List Nat), reqsOk src T n reqs irReqs js = true →
+      outcomeOf cd noLoops noEnv ir irOuts irReqs = outcomeOf cd L env g outs reqs
+  | [], [], [], _ => by
+      simp only [outcomeOf]
+      rw [refine_outs (L := L) (env := env) hg hi hcd h outs irOuts ks ho]
+  | (r, d) :: rs, (w, d') :: ws, k :: js, hr => by
+      simp only [reqsOk, Bool.and_eq_true, decide_eq_true_eq] at hr
+      obtain ⟨⟨hd, hone⟩, hrest⟩ := hr
+      have ih := refine_outcome (L := L) (env := env) hg hi hcd h ho rs ws js hrest
+      subst hd
+      split at hone
+      · rename_i f hf
+        simp only [Bool.and_eq_true, beq_iff_eq] at hone
+        split at hf
+        · rename_i hk
+          have hholds := facts_sound (L := L) (env := env) hg hi hcd h k hk f hf
+          simp only [Fact.Holds] at hholds
+          rw [hone.1] at hholds
+          obtain ⟨e, _⟩ := exactIs_sound hg hcd hholds hone.2
+          simp only [outcomeOf, e, ih]
+        · cases hf
+      · cases hone
+  | [], _ :: _, _, hr => by simp [reqsOk] at hr
+  | [], [], _ :: _, hr => by simp [reqsOk] at hr
+  | _ :: _, [], _, hr => by simp [reqsOk] at hr
+  | (_, _) :: _, (_, _) :: _, [], hr => by simp [reqsOk] at hr
+
 end Adder
 
-/-- info: 'Adder.refine_outs' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Adder.refine_outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.refine_outs
+#print axioms Adder.refine_outcome

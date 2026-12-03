@@ -59,3 +59,5 @@ proofs:
 	cd formal && $(GEN) pick structured Control.PickArtifact ../artifacts/pick.hex ../artifacts/pick.plan Control/PickArtifact.lean
 	cd formal && $(GEN) pow structured Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.plan Control/PowArtifact.lean
 	cd formal && $(GEN) rounds structured Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.plan Control/RoundsArtifact.lean
+	# The kernel without a loop, through its kernel of words.
+	cd formal && $(GEN) pick refined-structured Control.PickRefined ../artifacts/pick.hex ../artifacts/pick.ir ../artifacts/pick.facts ../artifacts/pick.irplan Control/PickRefined.lean

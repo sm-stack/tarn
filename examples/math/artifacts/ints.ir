@@ -1,0 +1,14 @@
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 4
+W 36
+sdiv 1 2
+smod 1 2
+slt 1 2
+sar 2 1
+U ff
+sar 7 1
+xor 1 8
+wsub 9 8
+wexp 1 2
+shlby 2 1
+O 3 4 5 6 10 11 12
