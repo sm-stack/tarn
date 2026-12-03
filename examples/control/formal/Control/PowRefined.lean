@@ -120,11 +120,13 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
-/-! Loop body 0, in the source and in the kernel of words. -/
+/-! Loop body 0 of the kernel of words, and body 0 of the source. -/
 
 def srcBody0 : List Node := [.var 0, .var 1, .mul 0 1]
 
 def srcNext0 : List Nat := [2, 1]
+
+theorem srcAt0 : bodyAt (compile Control.pow).bodies 0 = some ⟨srcBody0, srcNext0⟩ := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.var 1)) .nil .nil) (.node (some (.mul 0 1)) .nil .nil))
@@ -158,17 +160,13 @@ theorem bfacts0__ok : Covered frame0 srcB0 lowB0 bfactT0 0 4 :=
 theorem bnext0 : bodyOk srcB0 bfactT0 4 inv0 srcNext0 lowNext0 [3, 1] = true := by
   decide +kernel
 
-/-- The bounds of each loop's state. -/
-abbrev frame : Frame := ⟨[], [inv0]⟩
-
-theorem src_bodies : (compile Control.pow).bodies = [⟨srcBody0, srcNext0⟩] := by
-  decide +kernel
+/-- The bounds of each loop body's state, and the source's body it stands for. -/
+abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
 theorem loops (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd (compile Control.pow).bodies) := by
-  rw [src_bodies]
-  exact loops_rel _ _ _ (BodiesRel.cons (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
+    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd (compile Control.pow).bodies) :=
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
     (BodiesRel.nil cd _ _))
 
 def srcT : Trie Node :=

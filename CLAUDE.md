@@ -76,9 +76,10 @@ Decisions already made; do not reopen them without being asked:
   `refined-contract` modes, with the witness or plan in the lowered
   numbering as `<name>.irwit` or `<name>.irplan`), next to its proof in one
   layer, and the tamper generators run against both. The field rules of
-  `cexec` and the proofs in one layer are what is left to take out. A
-  source body must be the body of exactly one loop for now: the upper check
-  pairs body with body. Keep the source side of
+  `cexec` and the proofs in one layer are what is left to take out. Each
+  loop has a body of its own in the kernel of words, lowered for the bounds
+  it starts from, and its certificate names the source's body it stands
+  for (`Frame.invs`, `BodiesRel`). Keep the source side of
   a fact open: it is one node today and will be a sum of nodes.
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`

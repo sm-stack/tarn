@@ -135,11 +135,13 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
-/-! Loop body 0, in the source and in the kernel of words. -/
+/-! Loop body 0 of the kernel of words, and body 0 of the source. -/
 
 def srcBody0 : List Node := [.var 0, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .add 0 1, .mul 2 2, .mul 3 3, .mul 4 2]
 
 def srcNext0 : List Nat := [5]
+
+theorem srcAt0 : bodyAt (compile Control.rounds).bodies 0 = some ⟨srcBody0, srcNext0⟩ := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) (.node (some (.mul 2 2)) .nil .nil) (.node (some (.mul 4 2)) .nil .nil)) (.node (some (.add 0 1)) (.node (some (.mul 3 3)) .nil .nil) .nil))
@@ -173,17 +175,13 @@ theorem bfacts0__ok : Covered frame0 srcB0 lowB0 bfactT0 0 7 :=
 theorem bnext0 : bodyOk srcB0 bfactT0 7 inv0 srcNext0 lowNext0 [6] = true := by
   decide +kernel
 
-/-- The bounds of each loop's state. -/
-abbrev frame : Frame := ⟨[], [inv0]⟩
-
-theorem src_bodies : (compile Control.rounds).bodies = [⟨srcBody0, srcNext0⟩] := by
-  decide +kernel
+/-- The bounds of each loop body's state, and the source's body it stands for. -/
+abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
 theorem loops (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd (compile Control.rounds).bodies) := by
-  rw [src_bodies]
-  exact loops_rel _ _ _ (BodiesRel.cons (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
+    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd (compile Control.rounds).bodies) :=
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
     (BodiesRel.nil cd _ _))
 
 def srcT : Trie Node :=

@@ -56,10 +56,13 @@ def exactArgs (src : Ctx) (T : Trie Fact) (k : Nat) : List Nat → List Nat → 
 
 /-- What the rules about a loop are checked against: where the facts are
     about a loop's body, the bound of each component of its state, and where
-    they are about a kernel, those bounds for each of its loops. -/
+    they are about a kernel, for each of its loop bodies those bounds and the
+    number of the source's body it stands for. Two bodies of the kernel of
+    words may stand for one of the source: a loop is lowered for the bounds
+    it starts from. -/
 structure Frame where
   inv : List Nat
-  invs : List (List Nat)
+  invs : List (List Nat × Nat)
 
 /-- The facts `pre` say the lowered nodes `xs` stand for the source nodes `ss`,
     one for one, each within its bound of `inv`. -/
@@ -146,8 +149,8 @@ def ruleOk (F : Frame) (src : Ctx) (T : Trie Fact) (k : Nat) (f : Fact) (nd : No
     | _ => false
   | .wloop lb count init j, .val r b, pre =>
     match src.node r, nth? F.invs lb with
-    | some (.loop lb' count' sinit j'), some inv =>
-      lb == lb' && count == count' && j == j' && initsOk src T k inv init sinit pre &&
+    | some (.loop lb' count' sinit j'), some (inv, sb) =>
+      sb == lb' && count == count' && j == j' && initsOk src T k inv init sinit pre &&
         allBelowB r sinit && decide (nth? inv j = some b)
     | _, _ => false
   | _, _, _ => false
@@ -216,9 +219,10 @@ def EnvRel (inv : List Nat) (envi envs : Env) : Prop :=
   (∀ j b, nth? inv j = some b → envi j % P = envs j % P ∧ envi j ≤ b) ∧ envi inv.length = envs inv.length
 
 /-- The loops of the two kernels: from related states, any number of turns
-    of loop `b` ends in related states. -/
-def LoopsRel (invs : List (List Nat)) (Li Ls : Loops) : Prop :=
-  ∀ b inv, nth? invs b = some inv → ∀ r σi σs, StateRel inv σi σs → StateRel inv (Li b r σi) (Ls b r σs)
+    of body `b` and of the source's body it stands for end in related states. -/
+def LoopsRel (invs : List (List Nat × Nat)) (Li Ls : Loops) : Prop :=
+  ∀ b inv sb, nth? invs b = some (inv, sb) →
+    ∀ r σi σs, StateRel inv σi σs → StateRel inv (Li b r σi) (Ls sb r σs)
 
 /-- A kernel has no parameters. -/
 theorem EnvRel.none : EnvRel [] noEnv noEnv :=
@@ -226,11 +230,11 @@ theorem EnvRel.none : EnvRel [] noEnv noEnv :=
 
 /-- A kernel with no loop. -/
 theorem LoopsRel.nil (Li Ls : Loops) : LoopsRel [] Li Ls :=
-  fun b inv h => by simp [nth?] at h
+  fun b inv sb h => by simp [nth?] at h
 
 /-- A body has no loop inside. -/
-theorem LoopsRel.same (invs : List (List Nat)) : LoopsRel invs noLoops noLoops :=
-  fun _ _ _ _ _ _ h => h
+theorem LoopsRel.same (invs : List (List Nat × Nat)) : LoopsRel invs noLoops noLoops :=
+  fun _ _ _ _ _ _ _ h => h
 
 theorem exactArgs_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Fact} {k : Nat}
@@ -537,12 +541,12 @@ theorem rule_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {L
   -- A component of the state a loop ends in.
   · rename_i lb count init j r b
     split at h
-    · rename_i lb' count' sinit j' inv hn hinv
+    · rename_i lb' count' sinit j' inv sb hn hinv
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       obtain ⟨⟨⟨⟨⟨hb', hc⟩, hj⟩, hinit⟩, hbelow⟩, hbound⟩ := h
       subst hb' hc hj
       have hrel := initsOk_sound hg hcd hpre inv init sinit pre hinit
-      obtain ⟨e, l⟩ := hL lb inv hinv (cd count) _ _ hrel j b hbound
+      obtain ⟨e, l⟩ := hL lb inv sb hinv (cd count) _ _ hrel j b hbound
       rw [den_wloop cd Li envi ir hnd (allBelowB_sound _ hreads)]
       exact ⟨by rw [den_loop cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]; exact e, l⟩
     · cases h
@@ -641,35 +645,36 @@ theorem body_rel {cd : Calldata} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk 
     BodyRel cd F.inv ⟨ib, inext⟩ ⟨sb, snext⟩ :=
   fun r σi σs hσ => turns_rel hg hi hcd h hb r σi σs hσ
 
-/-- Every loop the bounds speak of is checked, body by body. -/
-def BodiesRel (cd : Calldata) : List (List Nat) → List Body → List Body → Prop
-  | [], _, _ => True
-  | inv :: invs, BI :: Bi, BS :: Bs => BodyRel cd inv BI BS ∧ BodiesRel cd invs Bi Bs
-  | _ :: _, _, _ => False
+/-- Every body of the kernel of words is checked against the body of the
+    source, among `Bs`, that the bounds name for it. -/
+def BodiesRel (cd : Calldata) (Bs : List Body) : List (List Nat × Nat) → List Body → Prop
+  | [], _ => True
+  | (inv, sb) :: invs, BI :: Bi => (∃ BS, bodyAt Bs sb = some BS ∧ BodyRel cd inv BI BS) ∧ BodiesRel cd Bs invs Bi
+  | _ :: _, [] => False
 
-theorem loops_rel {cd : Calldata} :
-    ∀ (invs : List (List Nat)) (Bi Bs : List Body), BodiesRel cd invs Bi Bs →
+theorem loops_rel {cd : Calldata} {Bs : List Body} :
+    ∀ (invs : List (List Nat × Nat)) (Bi : List Body), BodiesRel cd Bs invs Bi →
       LoopsRel invs (loopsOf cd Bi) (loopsOf cd Bs)
-  | [], _, _, _ => LoopsRel.nil _ _
-  | inv :: invs, BI :: Bi, BS :: Bs, h => by
-      obtain ⟨h1, h2⟩ := h
-      intro b inv' hb r σi σs hσ
+  | [], _, _ => LoopsRel.nil _ _
+  | (inv, sb) :: invs, BI :: Bi, h => by
+      obtain ⟨⟨BS, hBS, h1⟩, h2⟩ := h
+      intro b inv' sb' hb r σi σs hσ
       cases b with
       | zero =>
-        have hinv : inv = inv' := by simpa [nth?] using hb
-        subst hinv
+        have hpair : inv = inv' ∧ sb = sb' := by simpa [nth?] using hb
+        obtain ⟨rfl, rfl⟩ := hpair
+        rw [loopsOf_at cd hBS]
         simpa [loopsOf, bodyAt] using h1 r σi σs hσ
       | succ b =>
-        have hb' : nth? invs b = some inv' := by simpa [nth?] using hb
-        simpa [loopsOf, bodyAt] using loops_rel invs Bi Bs h2 b inv' hb' r σi σs hσ
-  | _ :: _, [], _, h => by cases h
-  | _ :: _, _ :: _, [], h => by cases h
+        have hb' : nth? invs b = some (inv', sb') := by simpa [nth?] using hb
+        simpa [loopsOf, bodyAt] using loops_rel invs Bi h2 b inv' sb' hb' r σi σs hσ
+  | _ :: _, [], h => by cases h
 
-theorem BodiesRel.nil (cd : Calldata) (Bi Bs : List Body) : BodiesRel cd [] Bi Bs := trivial
+theorem BodiesRel.nil (cd : Calldata) (Bs Bi : List Body) : BodiesRel cd Bs [] Bi := trivial
 
-theorem BodiesRel.cons {cd : Calldata} {inv : List Nat} {invs : List (List Nat)} {BI BS : Body}
-    {Bi Bs : List Body} (h1 : BodyRel cd inv BI BS) (h2 : BodiesRel cd invs Bi Bs) :
-    BodiesRel cd (inv :: invs) (BI :: Bi) (BS :: Bs) := ⟨h1, h2⟩
+theorem BodiesRel.cons {cd : Calldata} {inv : List Nat} {sb : Nat} {invs : List (List Nat × Nat)} {BI BS : Body}
+    {Bi Bs : List Body} (hs : bodyAt Bs sb = some BS) (h1 : BodyRel cd inv BI BS) (h2 : BodiesRel cd Bs invs Bi) :
+    BodiesRel cd Bs ((inv, sb) :: invs) (BI :: Bi) := ⟨⟨BS, hs, h1⟩, h2⟩
 
 /-- Each output of the lowered kernel is exactly the source output it is
     paired with: fact `k` of the pair says so. -/

@@ -103,7 +103,7 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
-/-- The bounds of each loop's state. -/
+/-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], []⟩
 
 def srcT : Trie Node :=

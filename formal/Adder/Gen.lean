@@ -318,26 +318,32 @@ def parseFact (line : String) : Option Fact :=
     | _ => none
   | _ => none
 
-/-- The certificate of a loop body: the bound of each component of the state,
-    the facts about the body's nodes, and the facts about its next state. -/
+/-- The certificate of a loop body: the number of the source's body it stands
+    for, the bound of each component of the state, the facts about the
+    body's nodes, and the facts about its next state. -/
 structure BodyFacts where
+  src : Nat
   inv : List Nat
   facts : List Fact
   next : List Nat
 
-/-- The facts of each loop body, as `B`, `I <hex bounds>`, its facts and
-    `N <facts of the next state>`, then the kernel's. -/
+/-- The facts of each loop body, as `B <source body>`, `I <hex bounds>`, its
+    facts and `N <facts of the next state>`, then the kernel's. -/
 def parseFacts (text : String) : Except String (List BodyFacts × List Fact) := do
   let mut facts : List Fact := []
   let mut inv : List Nat := []
+  let mut src := 0
   let mut bodies : List BodyFacts := []
   for line in (text.splitOn "\n").filter (· ≠ "") do
-    if line = "B" then
+    if line.startsWith "B" then
       if !facts.isEmpty then throw "a loop body after the kernel's facts"
+      match (words line).drop 1 with
+      | [n] => src := n.toNat?.getD 0
+      | _ => throw "a loop body that names no body of the source"
     else if line.startsWith "I" then
       inv := ((words line).drop 1).map hexNat
     else if line.startsWith "N" then
-      bodies := bodies ++ [⟨inv, facts, (words line).filterMap String.toNat?⟩]
+      bodies := bodies ++ [⟨src, inv, facts, (words line).filterMap String.toNat?⟩]
       facts := []
       inv := []
     else
@@ -370,10 +376,11 @@ def lowered (k : K (List V)) (code : List Nat) (irText factsText : String) : Exc
   let (bodyFacts, facts) ← parseFacts factsText
   let (table, stop) := tableOf code
   let source := compile k
-  if bodies.length ≠ source.bodies.length ∨ bodyFacts.length ≠ source.bodies.length then
-    throw "the kernel of words has other loop bodies than the source"
+  if bodies.length ≠ bodyFacts.length ∨ bodyFacts.any (fun cert => source.bodies.length ≤ cert.src) then
+    throw "the loop bodies of the kernel of words do not each stand for a body of the source"
   return ⟨nodes, outs, reqs, facts, ⟨ofList nodes, nodes.length, table, stop, code, outs⟩,
-    ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩, bodies, bodyFacts, ⟨[], bodyFacts.map (·.inv)⟩⟩
+    ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩, bodies, bodyFacts,
+    ⟨[], bodyFacts.map fun cert => (cert.inv, cert.src)⟩⟩
 
 /-- A context for nodes alone: of a source kernel, or of a loop body. -/
 def bare (nodes : List Node) : Ctx := ⟨ofList nodes, nodes.length, .nil, 0, [], []⟩
@@ -402,14 +409,16 @@ def upper (k : K (List V)) (l : Lowered) (source : String) : Except String Strin
   let sourceBodies := (compile k).bodies
   let mut out := "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
   let mut b := 0
-  for (low, cert, srcBody) in l.bodies.zip (l.bodyFacts.zip sourceBodies) do
+  for (low, cert) in l.bodies.zip l.bodyFacts do
+    let some srcBody := bodyAt sourceBodies cert.src | throw s!"the source has no loop body {cert.src}"
     let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
     if !factsOk ⟨cert.inv, []⟩ sc lc T 0 m then throw s!"the upper check refuses a fact of loop body {b}"
     if !bodyOk sc T m cert.inv srcBody.next low.next cert.next then
       throw s!"the next state of loop body {b} does not stand for the source's within its bounds"
-    out := out ++ s!"/-! Loop body {b}, in the source and in the kernel of words. -/\n\n"
+    out := out ++ s!"/-! Loop body {b} of the kernel of words, and body {cert.src} of the source. -/\n\n"
     out := out ++ s!"def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
     out := out ++ s!"def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
+    out := out ++ s!"theorem srcAt{b} : bodyAt {source}.bodies {cert.src} = some ⟨srcBody{b}, srcNext{b}⟩ := by decide +kernel\n\n"
     out := out ++ s!"def srcBodyT{b} : Trie Node :=\n  {trie node sc.graph}\n\n"
     out := out ++ s!"abbrev srcB{b} : Ctx := ⟨srcBodyT{b}, {sc.nodes}, .nil, 0, [], []⟩\n\n"
     out := out ++ s!"theorem srcB{b}_ok : CtxOk srcBody{b} srcB{b} := ⟨by decide +kernel, by decide⟩\n\n"
@@ -430,17 +439,16 @@ def upper (k : K (List V)) (l : Lowered) (source : String) : Except String Strin
   if !reqsOk l.src factT n (compile k).requires l.reqs (l.reqs.map (·.1)) then
     throw "a requirement is not exactly its source node, or reverts with other data"
   let numbers := List.range l.bodies.length
-  out := out ++ "/-- The bounds of each loop's state. -/\n"
-  out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map (s!"inv{·}"))}⟩\n\n"
+  let sources := l.bodyFacts.map (·.src)
+  out := out ++ "/-- The bounds of each loop body's state, and the source's body it stands for. -/\n"
+  out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map fun b => s!"(inv{b}, {sources.getD b 0})")}⟩\n\n"
   if !l.bodies.isEmpty then
-    out := out ++ s!"theorem src_bodies : {source}.bodies = {list (numbers.map fun b => s!"⟨srcBody{b}, srcNext{b}⟩")} := by\n"
-    out := out ++ "  decide +kernel\n\n"
     let rel := numbers.foldr (init := "(BodiesRel.nil cd _ _)") fun b rest =>
-      s!"(BodiesRel.cons (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok hcd bfacts{b}__ok bnext{b})\n    {rest})"
+      s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok hcd bfacts{b}__ok bnext{b})\n    {rest})"
     out := out ++ "/-- Each loop of the kernel of words against the source's, for any number of turns. -/\n"
     out := out ++ "theorem loops (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
-    out := out ++ s!"    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd {source}.bodies) := by\n"
-    out := out ++ s!"  rw [src_bodies]\n  exact loops_rel _ _ _ {rel}\n\n"
+    out := out ++ s!"    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd {source}.bodies) :=\n"
+    out := out ++ s!"  loops_rel _ _ {rel}\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
   out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
@@ -608,7 +616,8 @@ def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irT
   let mut out := header t ["Adder.Refine"]
   let mut count := 0
   let mut b := 0
-  for (low, cert, srcBody) in l.bodies.zip (l.bodyFacts.zip (compile k).bodies) do
+  for (low, cert) in l.bodies.zip l.bodyFacts do
+    let some srcBody := bodyAt (compile k).bodies cert.src | throw s!"the source has no loop body {cert.src}"
     let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
     let names := s!"{artifact}.frame{b} {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b}"
     let (text, cases) ← refusedFacts ⟨cert.inv, []⟩ sc lc low.nodes cert.facts names
@@ -629,6 +638,22 @@ def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irT
   let (text, cases) ← refusedFacts l.frame l.src l.low l.nodes l.facts names
   out := out ++ text
   count := count + cases
+  -- The fact about a loop's result, with its body said to stand for the
+  -- source's next body.
+  let numbered := l.facts.zip (List.range l.facts.length)
+  match numbered.find? fun (f, _) => match l.nodes[f.w]? with
+      | some (.wloop _ _ _ _) => true
+      | _ => false with
+  | some (f, at_) =>
+    let other : Frame := ⟨[], l.frame.invs.map fun (inv, sb) => (inv, sb + 1)⟩
+    if factAt other l.src l.low (ofList l.facts) at_ f then
+      throw "the upper check accepts a loop whose body stands for another body of the source"
+    let pairs := (List.range l.bodies.length).map fun b => s!"({artifact}.inv{b}, {(l.bodyFacts.map (·.src)).getD b 0 + 1})"
+    out := out ++ "/-! Refused: a loop whose body is said to stand for another body of the source. -/\n\n"
+    out := out ++ s!"example : factAt ⟨[], {list pairs}⟩ {artifact}.src {artifact}.ctx {artifact}.factT {at_} {fact f} = false := by\n"
+    out := out ++ "  decide +kernel\n\n"
+    count := count + 1
+  | none => pure ()
   match l.reqs with
   | (r, data) :: rest =>
     let corrupted := (r, data ++ [1]) :: rest

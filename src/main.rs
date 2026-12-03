@@ -178,7 +178,7 @@ fn listing(
                     results.insert(l, next);
                     for (component, bound) in lp.head.iter().enumerate() {
                         let source = loop_at(l, component as u32)?;
-                        graph += &format!("WL {} {} {component} {}\n", lp.number, lp.count, init.join(" "));
+                        graph += &format!("WL {l} {} {component} {}\n", lp.count, init.join(" "));
                         facts += &format!("{next} val {source} {bound:x} | {}\n", init.join(" "));
                         next += 1;
                     }
@@ -240,19 +240,16 @@ fn listing(
 }
 
 /// `position` gives a source node's place in the graph text, and `g` is the
-/// source. Nothing where the loops are not the source's bodies, each once and
-/// in their order: the upper check pairs body with body.
-fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>, g: &FGraph, bodies: usize) -> Option<Words> {
-    if low.loops.len() != bodies || low.loops.iter().enumerate().any(|(l, lp)| lp.number as usize != l) {
-        return None;
-    }
+/// source. Each loop has a body of its own, lowered for the bounds it starts
+/// from; its facts name the source's body it stands for.
+fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>, g: &FGraph) -> Option<Words> {
     let join = |nodes: &mut dyn Iterator<Item = String>| nodes.collect::<Vec<_>>().join(" ");
     let (mut graph, mut facts, mut inside) = (String::new(), String::new(), Vec::new());
     for lp in &low.loops {
         let (nodes, known, node) = listing(&lp.body, &|i| lp.body.origin[i], &lp.head, &|_, _| None)?;
         let next = join(&mut lp.body.outputs.iter().map(|&o| node[o as usize].to_string()));
         graph += &format!("B\n{nodes}N {next}\n");
-        facts += &format!("B\nI {}\n{known}N {next}\n", join(&mut lp.head.iter().map(|bound| format!("{bound:x}"))));
+        facts += &format!("B {}\nI {}\n{known}N {next}\n", lp.number, join(&mut lp.head.iter().map(|bound| format!("{bound:x}"))));
         inside.push(node);
     }
     let result = |l: u32, j: u32| g.nodes.iter().position(|node| *node == FNode::Loop(l, j)).map(|id| position[&(id as u32)]);
@@ -300,7 +297,7 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
         code.extend([0x14, 0x61, (at >> 8) as u8, at as u8, 0x57]);
         plan.push(format!("FUNCTION {selector} 4 2"));
         plan.extend(built.plan.iter().cloned());
-        match (words(&low, &position, &g, loops.len()), words_plan.as_mut()) {
+        match (words(&low, &position, &g), words_plan.as_mut()) {
             (Some(lowered), Some(lines)) => {
                 let exact = codegen::emit_structured(&low, &lowered.node, opt, at + 2, Some(&lowered.bodies)).expect("codegen");
                 assert!(exact.code == built.code && exact.data == built.data, "the plan for the kernel of words is of other code");
@@ -362,14 +359,12 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
         // The same code against the kernel of words it was laid out from:
         // its plan names that kernel's nodes.
-        if let Some(lowered) = words(&low, &position, &g, bodies.len()) {
+        if let Some(lowered) = words(&low, &position, &g) {
             let exact = codegen::emit_structured(&low, &lowered.node, opt, 0, Some(&lowered.bodies)).expect("codegen");
             assert_eq!(exact.linked(), code, "the plan for the kernel of words is of other code");
             std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
             std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
             std::fs::write(format!("{outdir}/{name}.irplan"), exact.plan.join("\n") + "\n").expect("write");
-        } else {
-            println!("  [structured] no kernel of words: a loop body is not the body of exactly one loop");
         }
         return;
     }
@@ -406,7 +401,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         // The same code against the kernel of words it was laid out from. An
         // instruction that ran makes the operation of its source node: the
         // reduced copy if it is a MOD, the operation itself if not.
-        if let Some(lowered) = words(&low, &position, &g, 0) {
+        if let Some(lowered) = words(&low, &position, &g) {
             let mut of: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
             for (i, op) in low.ops.iter().enumerate() {
                 of.entry((low.origin[i], matches!(op, LOp::Mod(_)))).or_insert(lowered.node[i]);

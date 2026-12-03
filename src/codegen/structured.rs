@@ -368,7 +368,9 @@ impl<'a> Emitter<'a> {
         self.code.extend(push_bytes(U256::from(count)));
         self.code.push(0x35);
         self.steps += 2;
-        self.cut(&format!("LOOP {number} {count} {size}"));
+        // Against a kernel of words the body is this loop's own.
+        let named = if self.exact { l as u32 } else { number };
+        self.cut(&format!("LOOP {named} {count} {size}"));
 
         let rest = at.stack.clone();
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
