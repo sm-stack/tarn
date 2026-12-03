@@ -113,6 +113,40 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     }
 }
 
+/// A lowered kernel as a kernel of words, for the upper check: its graph, the
+/// fact each node stands for, and the node each arithmetic instruction of the
+/// code computes. Node 0 is p; lowered operation `i` is node `i + 1`, and
+/// fact `k` is about node `k`. `position` gives a source node's place in the
+/// graph text.
+fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>, wit: &[u32]) -> (String, String, String) {
+    let p = adder::field::P;
+    let at = |i: usize| position[&low.origin[i]];
+    let (mut graph, mut facts) = (format!("U {p:x}\n"), format!("0 lit {p:x} |\n"));
+    for (i, op) in low.ops.iter().enumerate() {
+        let (w, bound) = (i + 1, low.bound[i]);
+        let (node, fact) = match *op {
+            LOp::Input(o) => (format!("W {o}"), format!("word {o} |")),
+            LOp::Const(c) => (format!("U {c:x}"), format!("lit {c:x} |")),
+            LOp::Add(a, b) => (format!("wadd {} {}", a + 1, b + 1), format!("val {} {bound:x} | {} {}", at(i), a + 1, b + 1)),
+            LOp::Shl(1, a) => (format!("wadd {} {}", a + 1, a + 1), format!("val {} {bound:x} | {} {}", at(i), a + 1, a + 1)),
+            LOp::AddMod(a, b) => {
+                (format!("waddmod {} {} 0", a + 1, b + 1), format!("val {} {bound:x} | {} {} 0", at(i), a + 1, b + 1))
+            }
+            LOp::MulMod(a, b) => {
+                (format!("wmulmod {} {} 0", a + 1, b + 1), format!("val {} {bound:x} | {} {} 0", at(i), a + 1, b + 1))
+            }
+            LOp::Mod(a) => (format!("wmod {} 0", a + 1), format!("val {} {bound:x} | {} 0", at(i), a + 1)),
+            ref other => panic!("no word form yet for {other:?}"),
+        };
+        graph += &format!("{node}\n");
+        facts += &format!("{w} {fact}\n");
+    }
+    let outs: Vec<String> = low.outputs.iter().map(|o| (o + 1).to_string()).collect();
+    graph += &format!("O {}\n", outs.join(" "));
+    let wit: Vec<String> = wit.iter().map(|id| (id + 1).to_string()).collect();
+    (graph, facts, wit.join(" ") + "\n")
+}
+
 /// A contract of several functions: a dispatcher on the selector, then each
 /// function's code, entered with an empty stack. The plan gives the
 /// dispatcher's steps and each function's own plan.
@@ -210,6 +244,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         println!("  [{tag}] check PASS, {} steps, witness of {} nodes", lifted.steps, witness.len());
         std::fs::write(format!("{outdir}/{file}.hex"), to_hex(&emitted.code)).expect("write");
         std::fs::write(format!("{outdir}/{file}.wit"), witness.join(" ")).expect("write");
+        // The same code against the kernel of words it was laid out from.
+        if looped.is_none() {
+            let (graph, facts, wit) = words(&low, &position, &emitted.wit);
+            std::fs::write(format!("{outdir}/{file}.ir"), graph).expect("write");
+            std::fs::write(format!("{outdir}/{file}.facts"), facts).expect("write");
+            std::fs::write(format!("{outdir}/{file}.irwit"), wit).expect("write");
+        }
     }
 }
 

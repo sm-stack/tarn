@@ -12,6 +12,7 @@ import Adder.Sound
 import Poseidon2.Source
 import Poseidon2.Artifact
 import Poseidon2.LoopArtifact
+import Poseidon2.Refined
 import Poseidon2.Sponge
 import Poseidon2.SpongeArtifact
 
@@ -35,6 +36,21 @@ theorem permute_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 theorem permute_loop_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Returns cd permuteLoopCode (denote permute cd) :=
   LoopArtifact.returns cd hcd
+
+/-- The same statement about the same straight-line build, proved in two
+    layers: the code computes the kernel of words it was laid out from, and
+    that kernel computes `permute`. -/
+theorem permute_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd Refined.code (denote permute cd) :=
+  Refined.returns cd hcd
+
+/-- The two proofs are about the same bytes. -/
+theorem refined_code : Refined.codeNat = Artifact.codeNat ∧ Refined.codeLen = Artifact.codeLen := by
+  decide +kernel
+
+/-- info: 'Poseidon2.permute_refined' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms permute_refined
 
 /-- info: 'Poseidon2.permute_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

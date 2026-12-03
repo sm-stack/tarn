@@ -67,6 +67,9 @@ pub struct Emitted {
     pub code: Vec<u8>,
     /// Modelled gas of the emitted opcodes.
     pub gas: u64,
+    /// The lowered operation each arithmetic instruction computes, in the
+    /// order they run. Empty for a build with a loop.
+    pub wit: Vec<u32>,
 }
 
 /// Slot tag for the k-th immediate of the operation being prepared.
@@ -122,6 +125,9 @@ struct Builder<'a> {
     /// loop's counter.
     table_base: Vec<usize>,
     runs: u64,
+    /// Every arithmetic instruction names its operation, as the check
+    /// against a kernel of words wants; else only those the field check asks.
+    exact: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -148,6 +154,7 @@ impl<'a> Builder<'a> {
             fetched: HashSet::new(),
             table_base: Vec::new(),
             runs: opt.runs,
+            exact: false,
         }
     }
 
@@ -295,7 +302,7 @@ impl<'a> Builder<'a> {
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
             // Reducing a word the checker knows only as a word, not yet as a field element.
-            LOp::Mod(a) => matches!(self.low.ops[a as usize], LOp::Input(_) | LOp::OfWord(_)),
+            LOp::Mod(a) => self.exact || matches!(self.low.ops[a as usize], LOp::Input(_) | LOp::OfWord(_)),
             _ => false,
         };
         if asks && ops.len() > before {
@@ -621,7 +628,7 @@ fn finish(state: &State, outputs: usize, table: &[u8], patch: Option<usize>, mem
         code[at + 1] = offset as u8;
     }
     code.extend_from_slice(table);
-    Emitted { code, gas: state.cost as u64 + 5 + memory_gas(memory_words.max(outputs as u64)) }
+    Emitted { code, gas: state.cost as u64 + 5 + memory_gas(memory_words.max(outputs as u64)), wit: Vec::new() }
 }
 
 /// A straight-line kernel as a stack fragment, the body of a Yul `verbatim`:
@@ -653,11 +660,12 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
         .ok_or("no way to leave exactly the outputs on the stack")?;
     let mut code = state.bytes();
     code.extend(bytes);
-    Ok(Emitted { code, gas: (state.cost + cost) as u64 })
+    Ok(Emitted { code, gas: (state.cost + cost) as u64, wit: Vec::new() })
 }
 
 pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emitted, String> {
     let mut b = Builder::new(low, opt);
+    b.exact = true;
     let n = low.ops.len();
     let Some(lp) = looped else {
         let mut ops = b.pins(0..0);
@@ -668,7 +676,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         let mut need = count_reads(&[&ops], b.values());
         let beam = run(&ops, vec![State { stack: vec![], cost: 0, code: None }], &mut need, b.p, opt)?;
         let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
-        return Ok(finish(winner, low.outputs.len(), &[], None, 0));
+        return Ok(Emitted { wit: winner.witness(), ..finish(winner, low.outputs.len(), &[], None, 0) });
     };
 
     let (start, end) = (lp.start, lp.start + lp.len * lp.reps);

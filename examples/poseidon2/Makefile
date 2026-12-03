@@ -44,7 +44,9 @@ tamper: lean
 	cd formal && $(GEN) tamper Poseidon2.Tamper Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Tamper.lean
 	cd formal && $(GEN) tamper Poseidon2.LoopTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit LoopTamper.lean
 	cd formal && $(GEN) sponge tamper Poseidon2.SpongeTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan SpongeTamper.lean
+	cd formal && $(GEN) refined-tamper Poseidon2.RefinedTamper Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts RefinedTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean && lake env lean SpongeTamper.lean
+	cd formal && lake env lean RefinedTamper.lean
 
 # Against the baseline behind the same Solidity function: each build called
 # directly, then the straight-line build called from a Solidity contract.
@@ -73,6 +75,7 @@ proofs:
 	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Poseidon2/Artifact.lean
 	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
 	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean
+	cd formal && $(GEN) refined Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts ../artifacts/permute.irwit Poseidon2/Refined.lean
 
 graphs: tools
 	$(EXAMPLE) graphs out

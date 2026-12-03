@@ -49,6 +49,17 @@ tags instead of words, following jumps as they are taken. Its soundness is
 proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
+The check is being split in two layers, and the straight-line Poseidon2
+build is proved both ways (`permute_bytecode`, `permute_refined`). In the new
+way the optimizer also hands over the kernel of words its code was laid out
+from: every node an EVM instruction, a calldata word or a number. The lower
+check says the code computes that kernel exactly and knows no field
+arithmetic. The upper check (`Refine.lean`) says that kernel computes the
+source, from a list of facts, each telling how one of its nodes stands for a
+source node and checked against the facts before it; no bytecode appears in
+it. For the permutation that is 1,191 facts, one second more to check and a
+proof file twice the size.
+
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is
 checked once, and `loop_sound` covers every number of turns by induction.
@@ -125,6 +136,7 @@ instructions mean is written in `Lang.lean` and has no other check.
       Evm.lean         EVM semantics: thirty-four instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
+      Refine.lean      the upper check: a kernel of words stands for the source
       Loop.lean        the rule for a loop with an input number of turns
       Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly
@@ -225,7 +237,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   inside a loop body, which a call runs many times. Everywhere else the
   optimizer minimizes gas alone.
 - The optimizer keeps a Lean graph node for node: it neither folds constants
-  nor shares equal nodes.
+  nor shares equal nodes. The upper check has no rule for either yet, and
+  covers only field arithmetic in a straight line: branches, requirements
+  and loops still go through the one-layer check.
 - The language has no memory, hashing or precompiles yet. Words have no
   BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
   add the requirement Solidity adds.

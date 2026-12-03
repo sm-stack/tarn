@@ -8,6 +8,7 @@ to find the states, so they cannot drift from what the checker computes.
 -/
 import Adder.Build
 import Adder.Check
+import Adder.Refine
 
 namespace Adder.Gen
 
@@ -223,6 +224,197 @@ def artifact (k : K (List V)) (t : Target) (size : Nat) (codeHex : String) (witn
   out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Returns cd code ((compile {t.kernel}).outs.map (den cd {loops} noEnv {graph})) := by\n"
   out := out ++ "  have h := run cd hcd\n  rw [outs_ok, code_ok] at h\n  exact h\n\n"
+  return out ++ s!"end\n\nend {t.namespace_}\n"
+
+/-! ### Through a kernel of words
+
+The optimizer also writes the kernel of words its code was laid out from, in
+the graph text; the fact each of its nodes stands for, one a line as
+`<node> lit <hex> |`, `<node> word <offset> |`, `<node> val <source node> <hex bound> | <facts>`
+or `<node> is <source node> | <facts>`; and the node each arithmetic
+instruction computes. The file then holds two checks: the code against the
+kernel of words (the lower check), and that kernel against the source (the
+upper check, `Refine.lean`). -/
+
+def hexNat (text : String) : Nat :=
+  text.toList.foldl (fun acc c =>
+    acc * 16 + (if c.isDigit then c.toNat - '0'.toNat else if 'a' ≤ c ∧ c ≤ 'f' then c.toNat - 'a'.toNat + 10 else 0)) 0
+
+def words (line : String) : List String := (line.splitOn " ").filter (· ≠ "")
+
+/-- An `Op` by its name in the graph text. -/
+def opNamed : String → Option Op
+  | "wadd" => some .add | "wmul" => some .mul | "wsub" => some .sub | "wdiv" => some .div
+  | "sdiv" => some .sdiv | "wmod" => some .mod | "smod" => some .smod | "waddmod" => some .addmod
+  | "wmulmod" => some .mulmod | "wexp" => some .exp | "S" => some .lt | "slt" => some .slt
+  | "E" => some .eq | "Z" => some .iszero | "D" => some .and | "or" => some .or | "xor" => some .xor
+  | "not" => some .not | "shlby" => some .shl | "shrby" => some .shr | "sar" => some .sar
+  | _ => none
+
+/-- A node of a kernel of words from its line of graph text. -/
+def parseNode (line : String) : Option Node :=
+  match words line with
+  | ["W", o] => o.toNat?.map .word
+  | ["U", h] => some (.num (hexNat h))
+  | name :: args => (opNamed name).bind fun o => (args.mapM String.toNat?).map (.op o)
+  | [] => none
+
+/-- A kernel of words from its graph text: its nodes and its outputs. -/
+def parseWords (text : String) : Except String (List Node × List Nat) := do
+  let mut nodes : List Node := []
+  let mut outs : List Nat := []
+  for line in (text.splitOn "\n").filter (· ≠ "") do
+    if line.startsWith "O" then
+      outs := (words line).filterMap String.toNat?
+    else
+      match parseNode line with
+      | some nd => nodes := nodes ++ [nd]
+      | none => throw s!"not a node of a kernel of words: {line}"
+  return (nodes, outs)
+
+def parseFact (line : String) : Option Fact :=
+  match line.splitOn "|" with
+  | [claim, pre] =>
+    let pre := (words pre).filterMap String.toNat?
+    match words claim with
+    | [w, "lit", h] => w.toNat?.map fun w => ⟨w, .lit (hexNat h), pre⟩
+    | [w, "word", o] => do return ⟨← w.toNat?, .word (← o.toNat?), pre⟩
+    | [w, "val", r, h] => do return ⟨← w.toNat?, .val (← r.toNat?) (hexNat h), pre⟩
+    | [w, "is", r] => do return ⟨← w.toNat?, .is (← r.toNat?), pre⟩
+    | _ => none
+  | _ => none
+
+def parseFacts (text : String) : Except String (List Fact) :=
+  ((text.splitOn "\n").filter (· ≠ "")).mapM fun line =>
+    match parseFact line with
+    | some f => .ok f
+    | none => .error s!"not a fact: {line}"
+
+def fact (f : Fact) : String := s!"⟨{f.w}, {tag f.tag}, {list (f.pre.map toString)}⟩"
+
+/-- What the two checks share: the kernel of words and the source, each with
+    its context, and the facts. -/
+structure Lowered where
+  nodes : List Node
+  outs : List Nat
+  facts : List Fact
+  /-- The context of the code against the kernel of words. -/
+  low : Ctx
+  /-- The context of the source kernel, for the facts' tags. -/
+  src : Ctx
+
+def lowered (k : K (List V)) (code : List Nat) (irText factsText : String) : Except String Lowered := do
+  let (nodes, outs) ← parseWords irText
+  let facts ← parseFacts factsText
+  let (table, stop) := tableOf code
+  let source := compile k
+  return ⟨nodes, outs, facts, ⟨ofList nodes, nodes.length, table, stop, code, outs⟩,
+    ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩⟩
+
+/-- The artifact file of a kernel in a straight line, through its kernel of
+    words: the code returns that kernel's outputs, and those are the source's. -/
+def refined (k : K (List V)) (t : Target) (codeHex irText factsText : String) (witness : List Nat) :
+    Except String String := do
+  let code := fromHex codeHex
+  let l ← lowered k code irText factsText
+  let c := l.low
+  let segs ← segments c 400 witness
+  let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
+  let n := l.facts.length
+  let factT := ofList l.facts
+  -- The generator checks what the file will ask Lean to check.
+  if !factsOk l.src c factT 0 n then throw "the upper check refuses a fact"
+  if !outsOk l.src factT n (compile k).outs l.outs l.outs then throw "an output is not exactly its source node"
+  let source := s!"(compile {t.kernel})"
+  let mut out := header t ["Adder.Refine"]
+  out := out ++ s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {code.length}\n\n"
+  out := out ++ s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n"
+  out := out ++ "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n"
+  out := out ++ "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n"
+  out := out ++ "/-! The lower check: the code computes the kernel of words. -/\n\n"
+  out := out ++ "/-- The kernel of words the code was laid out from. -/\n"
+  out := out ++ s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n"
+  out := out ++ s!"def graphT : Trie Node :=\n  {trie node c.graph}\n\n"
+  out := out ++ s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n"
+  out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n"
+  out := out ++ "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n"
+  out := out ++ "theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel\n\n"
+  out := out ++ "theorem code_ok : ctx.code = code := rfl\n\n"
+  out := out ++ "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
+  let mut defs := ""
+  let mut proofs := ""
+  let mut chain := ""
+  let mut close := ""
+  let mut i := 0
+  for seg in segs do
+    defs := defs ++ s!"def s{i} : CState := {state seg.start}\n\n"
+    defs := defs ++ s!"def w{i} : List Nat := {numbers seg.witness}\n\n"
+    match seg.stop with
+    | some _ =>
+      proofs := proofs ++ s!"theorem seg{i} : segOk ctx {seg.steps} s{i} s{i + 1} w{i} = true := by decide +kernel\n\n"
+      chain := chain ++ s!"  seg_sound ctx_ok hcd seg{i} h{i} fun _ h{i + 1} =>\n"
+    | none =>
+      proofs := proofs ++ s!"theorem seg{i} : lastOk ctx {seg.steps} s{i} w{i} = true := by decide +kernel\n\n"
+      close := s!"  last_sound ctx_ok hcd seg{i} h{i}\n"
+    i := i + 1
+  out := out ++ defs ++ proofs
+  out := out ++ "/-- The code returns the outputs of the kernel of words. -/\n"
+  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "    Returns cd ctx.code (ctx.outs.map (den cd noLoops noEnv lowNodes)) :=\n"
+  out := out ++ "  have h0 := start_ok cd noLoops noEnv lowNodes\n"
+  out := out ++ chain ++ close ++ "\n"
+  out := out ++ "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
+  out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
+  out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
+  out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
+  out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
+  out := out ++ s!"def factT : Trie Fact :=\n  {trie fact factT}\n\n"
+  let pieces := (n + 399) / 400
+  for j in List.range pieces do
+    let (lo, len) := (400 * j, min 400 (n - 400 * j))
+    out := out ++ s!"theorem facts{j} : Covered src ctx factT {lo} {lo + len} :=\n"
+    out := out ++ s!"  covered_of (lo := {lo}) (n := {len}) (by decide +kernel)\n\n"
+  let all := (List.range pieces).foldr (fun j rest => if rest.isEmpty then s!"facts{j}" else s!"(facts{j}.append {rest})") ""
+  out := out ++ s!"theorem facts_ok : Covered src ctx factT 0 {n} :=\n  {all}\n\n"
+  out := out ++ s!"theorem outs_ok : outsOk src factT {n} {source}.outs ctx.outs ctx.outs = true := by decide +kernel\n\n"
+  let sem := s!"(loopsOf cd {source}.bodies) noEnv {source}.nodes"
+  out := out ++ "/-- On every calldata the code returns the source kernel's outputs. -/\n"
+  out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ s!"    Returns cd code ({source}.outs.map (den cd {sem})) := by\n"
+  out := out ++ "  have h := run cd hcd\n"
+  out := out ++ s!"  rw [refine_outs (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok _ _ _ outs_ok,\n"
+  out := out ++ "    code_ok] at h\n  exact h\n\n"
+  return out ++ s!"end\n\nend {t.namespace_}\n"
+
+/-- A file stating that the upper check refuses corrupted facts: a sum with a
+    bound below what its operands allow, a sum said to stand for another
+    source node, a sum resting on a fact about another node, and a product
+    whose modulus is not p. Each is put in the place of an honest fact and
+    checked against the honest table of the artifact file. -/
+def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irText factsText : String) :
+    Except String String := do
+  let l ← lowered k (fromHex codeHex) irText factsText
+  let T := ofList l.facts
+  let numbered := l.facts.zip (List.range l.facts.length)
+  let isOp (o : Op) (f : Fact) : Bool := match l.nodes[f.w]? with
+    | some (.op o' _) => o == o'
+    | _ => false
+  let some (sum, at_) := numbered.find? fun (f, _) => isOp .add f | throw "the kernel of words has no ADD"
+  let some (product, at') := numbered.find? fun (f, _) => isOp .mulmod f | throw "the kernel of words has no MULMOD"
+  let (r, b) ← match sum.tag with
+    | .val r b => pure (r, b)
+    | _ => throw "an ADD whose fact is not a residue"
+  let cases : List (String × Nat × Fact) := [
+    ("a sum with a bound below what its operands allow", at_, { sum with tag := .val r (b - 1) }),
+    ("a sum said to stand for another source node", at_, { sum with tag := .val (r + 1) b }),
+    ("a sum resting on the fact about another node", at_, { sum with pre := 0 :: sum.pre.drop 1 }),
+    ("a product whose modulus is not p", at', { product with pre := product.pre.take 2 ++ product.pre.take 1 })]
+  let mut out := header t ["Adder.Refine"]
+  for (what, number, f) in cases do
+    if factAt l.src l.low T number f then throw s!"the upper check accepts a corrupted fact: {what}"
+    out := out ++ s!"/-! Refused: {what}. -/\n\n"
+    out := out ++ s!"example : factAt {artifact}.src {artifact}.ctx {artifact}.factT {number} {fact f} = false := by\n"
+    out := out ++ "  decide +kernel\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### A kernel that branches or loops on an input
@@ -1185,6 +1377,12 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
   match args with
   | ["artifact", namespace_, hexFile, witFile, outFile] =>
     finish outFile (artifact k ⟨kernel, imports, namespace_⟩ 400 (← IO.FS.readFile hexFile) (← numbers witFile))
+  | ["refined", namespace_, hexFile, irFile, factsFile, witFile, outFile] =>
+    finish outFile (refined k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile irFile)
+      (← IO.FS.readFile factsFile) (← numbers witFile))
+  | ["refined-tamper", namespace_, module, hexFile, irFile, factsFile, outFile] =>
+    finish outFile (tamperRefined k ⟨kernel, imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile)
+      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile))
   | ["structured", namespace_, hexFile, planFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
   | ["tamper", namespace_, module, hexFile, witFile, outFile] =>
@@ -1200,7 +1398,7 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
     else
       finish outFile ((witnessOf text).bind (tamper k target module code))
   | _ =>
-    IO.eprintln "usage: artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
+    IO.eprintln "usage: refined <namespace> <code.hex> <code.ir> <code.facts> <code.irwit> <out.lean> | refined-tamper <namespace> <artifact module> <code.hex> <code.ir> <code.facts> <out.lean> | artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
     return 1
 
 /-- A file stating that the checker refuses a contract whose dispatcher

@@ -9,4 +9,5 @@ import Adder.Export
 import Adder.Gen
 import Adder.Loop
 import Adder.Dispatch
+import Adder.Refine
 import Adder.IteToy
