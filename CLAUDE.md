@@ -116,6 +116,14 @@ Decisions already made; do not reopen them without being asked:
   out 3 B smaller than `permute`. The fix is to order the shared copy by
   a rule that does not look at the source's order, as work of its own,
   with the gas and size of every artifact compared before and after.
+- A call of the model ends one way (`Runs.unique`, with `exec_more`, in
+  `Sound.lean`), so two bytecode theorems about the same bytes are about
+  one outcome. `Poseidon2/Agree.lean` uses that for `permute_is_plain`:
+  the two sources of the permutation are one function. It builds only
+  while the two bytecodes are the same bytes, and its ceasing to build
+  after the fix above is not an error. Kernels read as the very nodes of
+  a `Build` kernel (`mulDivPlain`, `powPlain`, `roundsPlain`) are compared
+  by `cmp` alone.
 - A kernel may also be an ordinary Lean function of numbers, next to
   `Build`, which stays. The function is written with the arithmetic of
   `Plain.lean` (`wadd a b := (a + b) % 2 ^ 256`, `fmul a b := (a * b) % P`:
@@ -165,7 +173,11 @@ Decisions already made; do not reopen them without being asked:
   written out like any recursion. A table can be read from the front only
   as `entryAt table.reverse r`, which is the table's last `n` entries in
   order: the first `n` need `n - r` in the body, and `pick` is read by the
-  turns left alone.
+  turns left alone. `entryAt_of_le` (`PlainProps.lean`) says it is
+  `table[r - 1]` while `r` is at most the table's length. What a body
+  reads from outside is read through `ofWord` where it starts the loop:
+  no instruction, though measured once at two `SWAP1`s before the loop
+  (6 gas, 2 B) with two such values, and at nothing with one.
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
@@ -234,6 +246,8 @@ the Rust check (`lift.rs`) runs first.
   `Expr.lean` (such a function as a body and as nodes, and that they
   agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
   `ReadTest.lean` (what the reader reads and what it refuses),
+  `PlainProps.lean` (what `Plain.lean`'s definitions come to, for proofs
+  about functions written with them),
   `Gen.lean` (untrusted: writes artifact and tamper files).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop

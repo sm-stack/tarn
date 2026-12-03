@@ -1024,6 +1024,30 @@ theorem reaches_done {cd : Calldata} {code : List Nat} {m : Machine} {out : Outc
     (h : step cd code m = .done out) : Reaches cd code m out :=
   ⟨1, by simp [exec, h]⟩
 
+/-- A run that has ended ends the same way with more fuel. -/
+theorem exec_more (cd : Calldata) (code : List Nat) : ∀ (fuel k : Nat) (m : Machine) (out : Outcome),
+    exec cd code fuel m = some out → exec cd code (fuel + k) m = some out
+  | 0, _, _, _, h => by simp [exec] at h
+  | fuel + 1, k, m, out, h => by
+      rw [show fuel + 1 + k = fuel + k + 1 by omega]
+      simp only [exec] at h ⊢
+      cases hs : step cd code m with
+      | next m' => rw [hs] at h; simpa [hs] using exec_more cd code fuel k m' out h
+      | done o => rw [hs] at h; simpa [hs] using h
+      | fail => rw [hs] at h; simp at h
+
+/-- A call ends one way: the model is a function of the code and the
+    calldata. So two theorems about the same bytes are about the same
+    outcome. -/
+theorem Runs.unique {cd : Calldata} {code : List Nat} {a b : Outcome} (ha : Runs cd code a) (hb : Runs cd code b) :
+    a = b := by
+  obtain ⟨fa, ha⟩ := ha
+  obtain ⟨fb, hb⟩ := hb
+  have h1 := exec_more cd code fa fb _ _ ha
+  have h2 := exec_more cd code fb fa _ _ hb
+  rw [Nat.add_comm] at h2
+  exact Option.some.inj (h1.symm.trans h2)
+
 /-- Checked steps that stop at a state: the machine gets to a state it describes. -/
 theorem crun_at {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {b : CState} {out : Outcome}

@@ -223,6 +223,7 @@ negate as a field element. The reader refuses anything else and says why.
       Plain.lean       the arithmetic of a kernel written as a function
       Expr.lean        such a function as an expression and as nodes
       Read.lean        reads the function (untrusted)
+      PlainProps.lean  lemmas about that arithmetic, for proofs of a function
       Loop.lean        the rule for a loop with an input number of turns
       Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly
