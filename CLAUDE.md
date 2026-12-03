@@ -106,6 +106,16 @@ Decisions already made; do not reopen them without being asked:
   (`fillSums`), so the optimizer names only premises and equations.
   Regrouping sums and multiplying by constants are in the rules but not yet
   in the optimizer.
+- Known and not yet fixed: what the optimizer produces depends on the order
+  the source wrote its nodes in. The shared copy keeps a shared node where
+  the source first wrote it, so the permutation written as ordinary
+  functions, whose diagonal constants are first read inside the first
+  partial round, has that round unlike the rest: loop detection finds 55
+  turns where it finds 56 for `Source.lean` (3,955 B against 3,896), and
+  with those constants moved to the front the straight-line build comes
+  out 3 B smaller than `permute`. The fix is to order the shared copy by
+  a rule that does not look at the source's order, as work of its own,
+  with the gas and size of every artifact compared before and after.
 - A kernel may also be an ordinary Lean function of numbers, next to
   `Build`, which stays. The function is written with the arithmetic of
   `Plain.lean` (`wadd a b := (a + b) % 2 ^ 256`, `fmul a b := (a * b) % P`:
@@ -131,8 +141,31 @@ Decisions already made; do not reopen them without being asked:
   one bound long ago. The reader refuses what depends on a number not
   known as it reads (a `match` or a recursion on one), and a number of
   2^256 or more, which `wsub` and `wnot` would not treat as the EVM does;
-  `ReadTest.lean` holds a case of each. No loop on an input can be written
-  this way yet.
+  `ReadTest.lean` holds a case of each.
+- A loop of such a function is `iterate n init step` (`Plain.lean`) on an
+  argument `n`: `step` applied `n` times, each told how many are left, the
+  first `n` and the last 1, as `turns` counts. The state is a number or an
+  ordinary tuple of numbers, and `entryAt table r` is a table's entry for
+  the turns left: `table[r - 1]`, the `pick` node `Build` writes. In
+  `Expr.lean` a loop of a body means the same `iterate`, on the tuple type
+  `Tup k` that unfolds to the function's, so `f.link` stays `rfl`; no user
+  writes `Tup`. `turns_ok` joins `iterate` to the kernel's `turns`: where
+  one turn of the body's nodes is one step, every count is, by induction.
+  The kernel keeps the state as residues and its body sees nothing else, so
+  three things are asked, by the reader with a reason and again by a check
+  Lean's kernel computes (`Prog.checked`, which `denote_plain` takes): the
+  loop starts from nodes of field arithmetic and each turn leaves such
+  nodes (`residues`; with no turn `iterate` returns the start as it is,
+  and the kernel its residue); what the step reads from outside the loop,
+  which the reader lists and the kernel carries in its state as a residue,
+  is only an operand of `fadd`, `fmul`, `fneg` or `felt` (`strict`); and
+  the body has no loop and no requirement (`simple`). `felt x` is a word
+  read as a field element, the way to start from an argument. The count is
+  an argument and nothing else. On a count that is known `iterate` is
+  written out like any recursion. A table can be read from the front only
+  as `entryAt table.reverse r`, which is the table's last `n` entries in
+  order: the first `n` need `n - r` in the body, and `pick` is read by the
+  turns left alone.
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
@@ -218,7 +251,7 @@ the Rust check (`lift.rs`) runs first.
   written once more as ordinary functions; the sponge that branches and
   reverts with a custom error), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
-  a table), `babyjubjub` (a public-key check with comparisons and
+  a table, and the two loops once more as ordinary functions), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, and one-line library functions) and `algebra`
@@ -243,8 +276,9 @@ that text; it does not add a subcommand.
 A bytecode theorem rests on exactly three things a person must read: the
 kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way. For a
 kernel read from an ordinary function the three are the function,
-`Plain.lean` and `Evm.lean` (with `Calldata`, `W`, `P`, `Outcome` and the
-bytes of an error from `Lang.lean`): the kernel language is not among them. Say in each
+`Plain.lean` and `Evm.lean` (with `Calldata`, `W`, `P`, `Outcome`, the
+bytes of an error and `maskFor` from `Lang.lean`): the kernel language is
+not among them. Say in each
 `Statements.lean` which it is.
 
 - Treat every edit to `Lang.lean`, `Plain.lean` or `Evm.lean` as a change

@@ -10,8 +10,9 @@ name in `Lang.lean` (`un_eval`, `bin_eval`, `ter_eval`).
 
 Words are meant below 2^256, as calldata words are and as every operation
 here leaves them: `Read.lean` refuses a number that is not. A function that
-may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`.
-Not here: signed arithmetic, loops.
+may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`. A
+loop is `iterate`, on a number of turns that is an argument.
+Not here: signed arithmetic.
 -/
 import Adder.Lang
 
@@ -75,6 +76,9 @@ def fmul (a b : Nat) : Nat := (a * b) % P
 /-- The residue `-a`. -/
 def fneg (a : Nat) : Nat := (P - a % P) % P
 
+/-- A word read as a field element: its residue. -/
+def felt (a : Nat) : Nat := a % P
+
 /-! ### A choice -/
 
 /-- `x` where `c` is not zero, `y` where it is. -/
@@ -101,5 +105,28 @@ def Outcome.requireElse (c error : Nat) (rest : Outcome) : Outcome :=
     with `Panic(uint256)` and this code. -/
 def Outcome.requirePanic (c code : Nat) (rest : Outcome) : Outcome :=
   .require c (selectorBytes 0x4e487b71 ++ wordBytes code) rest
+
+/-! ### A loop
+
+    def pow (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
+
+The state is a field element or a tuple of them, and so is each step's.
+-/
+
+/-- `step` applied `n` times, from `init`. Each application is told how many
+    are left, itself included: the first is told `n`, the last 1. -/
+def iterate {σ : Type} : Nat → σ → (Nat → σ → σ) → σ
+  | 0, s, _ => s
+  | n + 1, s, step => iterate n (step (n + 1) s) step
+
+/-- The entry of a table of constants for the turn with `r` turns left, as a
+    field element: `table[r - 1]`, so that the last turn reads the first
+    entry. That holds while `r` is at most the table's length. Past it the
+    entry is 0 up to the next power of two, and from there `r` wraps around:
+    only the bits of `r` that `maskFor` keeps are read. -/
+def entryAt (table : List Nat) (r : Nat) : Nat :=
+  match Nat.land r (maskFor table.length) with
+  | 0 => 0
+  | i + 1 => table.getD i 0 % P
 
 end Adder

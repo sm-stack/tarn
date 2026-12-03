@@ -26,6 +26,14 @@ of a pair) becomes one binding of the body, in the order it is met. A
 `match` or a recursion on a number that is not known then is refused, as is
 a number of 2^256 or more: a word cannot hold it.
 
+`iterate n init step` on an argument `n` is a loop of the kernel. Its step
+is read once, as a body of its own, and what the step takes from outside
+the loop is listed for the kernel to carry in its state. The kernel keeps
+a loop's state as residues, so the reader refuses a loop whose state is
+not field arithmetic from the start and after each turn, and a step that
+gives what it takes from outside to anything but field arithmetic. On a
+number of turns that is known, `iterate` is written out like any recursion.
+
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
 `let`, a function and the arm of a `match` without substituting into them,
 and keeps an argument that is a function, or the rest of a body that may
@@ -48,7 +56,8 @@ def words : List (Name × Name) := [
 
 /-- An operation of `Plain.lean` that becomes a node. -/
 def isOperation (name : Name) : Bool :=
-  name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || words.any (·.1 == name)
+  name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
+    || words.any (·.1 == name)
 
 /-- One step of a body. -/
 inductive Item where
@@ -56,16 +65,45 @@ inductive Item where
   | bind (value : Expr)
   /-- A requirement of this `E`, with the bytes to revert with. -/
   | req (cond : Expr) (data : List Nat)
+  /-- A loop: the offset of its count, where it starts, what its body takes
+      from outside, and the body, a `Prog`. It binds its state. -/
+  | loop (count : Expr) (init carried : Array Expr) (body : Expr)
+
+/-- What stands for the turns left where a loop's body is read. It is no
+    `E`: only `entryAt` may take it. -/
+def turnsLeft : Expr := mkConst `Adder.Read.turnsLeft
+
+/-- In a loop's body, what is taken from outside is first numbered from
+    here: the body's own variables are numbered once it is read. -/
+def carriedFrom : Nat := 2 ^ 40
+
+/-- The number of the variable an `E` is, if it is one. -/
+def var? : Expr → Option Nat
+  | .app (.const ``E.var _) (.lit (.natVal n)) => some n
+  | _ => none
+
+/-- The number an `E` is, if it is one. -/
+def num? : Expr → Option Nat
+  | .app (.const ``E.num _) (.lit (.natVal n)) => some n
+  | _ => none
+
+def isCarried (e : Expr) : Bool := (var? e).any (· ≥ carriedFrom)
 
 structure Reading where
   /-- The body so far. -/
   items : Array Item := #[]
   /-- How many of the items are bindings: the number of the next one. -/
   depth : Nat := 0
+  /-- 1 where a loop's body is being read, 0 outside. -/
+  level : Nat := 0
+  /-- What the body being read takes from outside, each as it is there. -/
+  carried : Array Expr := #[]
+  /-- The variables bound to a choice: no node of field arithmetic. -/
+  chosen : Array Expr := #[]
   /-- The numbers not known as the function is read. Each is a metavariable
-      in the terms the reader handles; here is the `E` it stands for, and
-      whether that is a field element. -/
-  atoms : Std.HashMap MVarId (Expr × Bool) := {}
+      in the terms the reader handles; here is the `E` it stands for,
+      whether that is a field element, and the level it was made at. -/
+  atoms : Std.HashMap MVarId (Expr × Bool × Nat) := {}
   /-- What is read only when it is used: a function, or the rest of a body
       that may revert. Each is a metavariable too; here is the term and
       what the variables around it are. -/
@@ -84,7 +122,7 @@ def refuse {α : Type} (e : Expr) (why : String := "") : ReadM α :=
 /-- A number standing for the expression `e`. -/
 def newAtom (e : Expr) (field : Bool) : ReadM Expr := do
   let m ← mkFreshExprMVar (mkConst ``Nat) .syntheticOpaque
-  modify fun s => { s with atoms := s.atoms.insert m.mvarId! (e, field) }
+  modify fun s => { s with atoms := s.atoms.insert m.mvarId! (e, field, s.level) }
   return m
 
 /-- The term `e`, with `env` for its variables, to be read where it is used. -/
@@ -114,11 +152,13 @@ def number (e : Expr) : ReadM Nat := do
     argument or a number, and else a new binding of it. -/
 def named (v : Expr × Bool) : ReadM Expr := do
   let (e, field) := v
-  if e.isAppOf ``E.num then return e.appArg!
-  if e.isAppOf ``E.var || e.isAppOf ``E.arg then return ← newAtom e field
+  if let some n := num? e then return mkRawNatLit n
+  if e.isAppOf ``E.var || e.isAppOf ``E.arg || e == turnsLeft then return ← newAtom e field
   let d := (← get).depth
-  modify fun s => { s with items := s.items.push (.bind e), depth := d + 1 }
-  newAtom (mkApp (mkConst ``E.var) (mkRawNatLit d)) field
+  let x := mkApp (mkConst ``E.var) (mkRawNatLit d)
+  modify fun s => { s with items := s.items.push (.bind e), depth := d + 1,
+                           chosen := if e.isAppOf ``E.ite then s.chosen.push x else s.chosen }
+  newAtom x field
 
 /-- The constructor a value is built with, and the value. A known value is
     worked out by Lean first. -/
@@ -157,6 +197,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if isOperation name then return e.instantiateRev env
+      -- A loop, unless the number of turns is known: then it is written out.
+      if name == ``iterate && args.size == 4 && !known (args[1]!.instantiateRev env) then return ← loop env args
       if name == ``Outcome.require && args.size == 3 then
         let (cond, _) ← nat env args[0]!
         let bytes := args[1]!.instantiateRev env
@@ -277,15 +319,36 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     -- A number known as the function is read: Lean computes it. Where it
     -- is an operation, what the operation takes must be words too.
     if let .const name _ := v.getAppFn then
-      if isOperation name then for arg in v.getAppArgs do discard <| number arg
+      if isOperation name && name != ``entryAt then for arg in v.getAppArgs do discard <| number arg
     return (mkApp (mkConst ``E.num) (mkRawNatLit (← number v)), false)
   if let .mvar m := v then
-    let some x := (← get).atoms[m]? | refuse v
-    return x
+    let some (x, field, level) := (← get).atoms[m]? | refuse v
+    if level == (← get).level then return (x, field)
+    -- From outside the loop whose body this is: the body takes it along,
+    -- and knows its residue.
+    let at_ ← match (← get).carried.idxOf? x with
+      | some i => pure i
+      | none => modifyGet fun s => (s.carried.size, { s with carried := s.carried.push x })
+    return (mkApp (mkConst ``E.var) (mkRawNatLit (carriedFrom + at_)), true)
   let .const name _ := v.getAppFn | refuse v "it is not a number written with the operations of Plain.lean"
+  if name == ``entryAt then
+    let #[table, turn] := v.getAppArgs | refuse v
+    unless known table do refuse table "a table is constants"
+    let entries ←
+      try unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) table
+      catch _ => refuse table
+    for entry in entries do
+      unless entry < 2 ^ 256 do throwError "the reader cannot read the number {entry}: a word is below 2^256"
+    unless (← nat #[] turn).1 == turnsLeft do refuse v "a table is read by the turns a loop has left"
+    return (mkApp (mkConst ``E.pick) (← mkListLit (mkConst ``Nat) (entries.map mkRawNatLit)), true)
   let args ← v.getAppArgs.mapM (nat #[])
+  if args.any (·.1 == turnsLeft) then refuse v "the turns a loop has left are read only by `entryAt`"
+  let field := name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt
+  if !field && args.any (isCarried ·.1) then
+    refuse v "the loop's body knows what is from outside by its residue alone, an operand of `fadd`, `fmul`, `fneg` or `felt`"
   -- A field operation takes a word as an operand to read as a field element.
   match name, args with
+  | ``felt, #[(a, _)] => return (mkApp (mkConst ``E.felt) a, true)
   | ``choose, #[(c, _), (x, kx), (y, ky)] => return (mkApp3 (mkConst ``E.ite) c x y, kx && ky)
   | ``fadd, #[(a, ka), (b, kb)] => return (mkApp4 (mkConst ``E.fadd) (bool !ka) (bool !kb) a b, true)
   | ``fmul, #[(a, ka), (b, kb)] => return (mkApp4 (mkConst ``E.fmul) (bool !ka) (bool !kb) a b, true)
@@ -298,6 +361,71 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     | #[(a, _), (b, _)] => return (mkApp3 (mkConst ``E.op2) (mkConst op) a b, false)
     | #[(a, _), (b, _), (c, _)] => return (mkApp4 (mkConst ``E.op3) (mkConst op) a b c, false)
     | _ => refuse v
+
+/-- The `k` numbers of a loop's state: a number, or a tuple of them. -/
+partial def parts (k : Nat) (env : Array Expr) (e : Expr) : ReadM (Array (Expr × Bool)) := do
+  if k == 1 then return #[← nat env e]
+  let (info, v) ← constructed (← head env e)
+  unless info.name == ``Prod.mk do refuse v "it is not a tuple of numbers"
+  return #[← nat #[] v.appFn!.appArg!] ++ (← parts (k - 1) #[] v.appArg!)
+
+/-- `iterate n init step`: a loop of the body. `step` is read once, on a
+    state and a number of turns left that stand for themselves, as a body
+    of its own; what it takes from outside the loop is listed. -/
+partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
+  let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
+  if (← get).level > 0 then fail "it is inside a loop's body"
+  let .app (.const ``E.arg _) count := (← nat env args[1]!).1
+    | fail "its number of turns is not an argument of the function"
+  -- The state: a number or a tuple of them, each a field element all along.
+  let k ← size (← whnf (args[0]!.instantiateRev env)) fail
+  let residue (what : String) (v : Expr × Bool) : ReadM Expr := do
+    if let some c := num? v.1 then
+      unless c < P do fail s!"{what} the number {c}, which is not below p"
+      return mkApp (mkConst ``E.felt) v.1
+    unless v.2 && !isCarried v.1 && !v.1.isAppOf ``E.ite && !(← get).chosen.contains v.1 && v.1 != turnsLeft do
+      fail s!"{what} a number that is not field arithmetic; `felt x` is the word `x` read as a field element"
+    return v.1
+  let init ← (← parts k env args[2]!).mapM (residue "it starts from")
+  -- The body, read on its own: the state is its first variables.
+  let outer ← get
+  set { outer with items := #[], depth := k, level := 1, carried := #[], chosen := #[] }
+  let mut state := #[]
+  for i in [:k] do state := state.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) true)
+  let step := mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft true) (tuple state)
+  let next ← (← parts k #[] step).mapM (residue "a turn leaves")
+  let inner ← get
+  set { outer with atoms := inner.atoms, later := inner.later }
+  -- The body's own variables come after what it takes from outside.
+  let renumber (e : Expr) : Expr := e.replace fun x =>
+    match var? x with
+    | some n =>
+      let n := if n ≥ carriedFrom then k + (n - carriedFrom) else if n ≥ k then n + inner.carried.size else n
+      some (mkApp (mkConst ``E.var) (mkRawNatLit n))
+    | none => none
+  let mut body := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (next.toList.map renumber))
+  for item in inner.items.reverse do
+    let .bind value := item | fail "its body requires"
+    body := mkApp2 (mkConst ``Prog.let_) (renumber value) body
+  modify fun s => { s with items := s.items.push (.loop count init inner.carried body), depth := s.depth + k }
+  let mut ended := #[]
+  for i in [:k] do ended := ended.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (outer.depth + i))) true)
+  return tuple ended
+where
+  /-- How many numbers a state of this type is. -/
+  size (type : Expr) (fail : String → ReadM Nat) : ReadM Nat := do
+    if type.isConstOf ``Nat then return 1
+    if let .app (.app (.const ``Prod _) first) rest := type then
+      if (← whnf first).isConstOf ``Nat then return 1 + (← size (← whnf rest) fail)
+    fail "its state is neither a number nor a tuple of numbers"
+  /-- Numbers as the tuple of them. -/
+  tuple (xs : Array Expr) : Expr := Id.run do
+    let nat := Lean.mkConst ``Nat
+    let mut (value, type) := (xs.back!, nat)
+    for x in xs.pop.reverse do
+      value := mkApp4 (Lean.mkConst ``Prod.mk [.zero, .zero]) nat type x value
+      type := mkApp2 (Lean.mkConst ``Prod [.zero, .zero]) nat type
+    return value
 
 end
 
@@ -349,6 +477,9 @@ def readFunction (name : Name) : MetaM Expr := do
         | .bind value => pure (mkApp2 (mkConst ``Prog.let_) value prog)
         | .req cond data =>
           pure (mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) prog)
+        | .loop count init carried body =>
+          pure (mkApp5 (mkConst ``Prog.loop) count (← mkListLit (mkConst ``E) init.toList)
+            (← mkListLit (mkConst ``E) carried.toList) body prog)
     return prog
   read.run' {}
 
@@ -375,22 +506,26 @@ elab "plain_kernel " f:ident : command => do
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
   let call ← `($fn $args*)
   let value ← if kind == .number then `([$call]) else pure call
-  let (expr, link, kernel, ordered) := (part `expr, part `link, part `kernel, part `ordered)
+  let (expr, link, kernel, checked) := (part `expr, part `link, part `kernel, part `checked)
   elabCommand (← `(set_option maxRecDepth 1000000 in def $expr : Adder.Prog := reify% $fn))
   -- What the reader refuses is said once.
   if (← get).messages.hasErrors then return
+  -- The reader refuses what the check would; this says so if it did not.
+  let passes ← liftTermElabM do
+    unsafe evalExpr Bool (mkConst ``Bool) (mkApp (mkConst ``Adder.Prog.checked) (mkConst (name ++ `expr)))
+  unless passes do
+    throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    kernel_rfl $link : ∀ $cd : Adder.Calldata, $meaning $cd $expr Adder.Trie.nil 0 = $value))
+    kernel_rfl $link : ∀ $cd : Adder.Calldata, $meaning $cd $expr Adder.Trie.nil 0 0 = $value))
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    theorem $ordered : Adder.inOrder 0 (Adder.Prog.comp $expr Adder.Trie.nil 0 0).nodes = true := by
-      decide +kernel))
+    theorem $checked : Adder.Prog.checked $expr = true := by decide +kernel))
   if kind == .outcome then
     elabCommand (← `(theorem $(part `outcome) ($cd : Adder.Calldata) : Adder.outcome $kernel $cd = $value :=
-      (Adder.outcome_plain $cd $expr $ordered).trans ($link $cd)))
+      (Adder.outcome_plain $cd $expr $checked).trans ($link $cd)))
   else
     elabCommand (← `(theorem $(part `denote) ($cd : Adder.Calldata) : Adder.denote $kernel $cd = $value :=
-      (Adder.denote_plain $cd $expr $ordered).trans ($link $cd)))
+      (Adder.denote_plain $cd $expr $checked).trans ($link $cd)))
 
 end Adder.Read

@@ -2,19 +2,25 @@
 A kernel written as an ordinary Lean function, on its way to a node list.
 
 `Read.lean` reads the function as a body (`Prog`): bindings of expressions
-(`E`) and requirements, then what it returns. A variable is the number of
-the binding that bound it, counted from the first. The body's meaning
-(`den`, `out`) keeps what the variables are in a trie, so that reading one
-costs the same however long ago it was bound, and is the function again by
-unfolding alone. `comp` writes the body as nodes, and `denote_plain` and
-`outcome_plain` say the kernel of those nodes computes the body. That is
-proved once, here, for every body whose nodes read only earlier nodes
-(`inOrder`), which Lean's kernel computes for each function.
+(`E`), requirements and loops, then what it returns. A variable is the
+number of the binding that bound it, counted from the first. The body's
+meaning (`den`, `out`) keeps what the variables are in a trie, so that
+reading one costs the same however long ago it was bound, and is the
+function again by unfolding alone: a loop is `iterate` there as it is in the
+function, on a state that is the function's tuple (`Tup`). `comp` writes the
+body as nodes, and `denote_plain` and `outcome_plain` say the kernel of
+those nodes computes the body. That is proved once, here, for every body
+that passes a check Lean's kernel computes for each function (`checked`).
+
+A loop of the kernel language keeps its state as residues and its body sees
+nothing else, where `iterate` runs any step on any state. `turns_ok` joins
+them, and the check says when: the state starts as field elements and each
+step leaves field elements, and what the step reads from outside the loop,
+which is carried in the kernel's state as a residue, it reads only as an
+operand of field arithmetic.
 
 Nothing here is read to understand a final theorem: it states the function,
 and `Plain.lean` is what the function is written with.
-
-Not here: loops.
 -/
 import Adder.Build
 import Adder.Plain
@@ -59,6 +65,86 @@ theorem un_eval (o : Op) (a : Nat) : un o a = o.eval [a] := by cases o <;> rfl
 theorem bin_eval (o : Op) (a b : Nat) : bin o a b = o.eval [a, b] := by cases o <;> rfl
 
 theorem ter_eval (o : Op) (a b n : Nat) : ter o a b n = o.eval [a, b, n] := by cases o <;> rfl
+
+theorem nth_mod_getD : ∀ (l : List Nat) (i : Nat), nth (l.map (· % P)) i % P = l.getD i 0 % P
+  | [], _ => rfl
+  | _ :: _, 0 => by simp [nth]
+  | _ :: l, i + 1 => by simpa [nth] using nth_mod_getD l i
+
+/-- `entryAt` is what the `pick` node `Build` writes for a table leaves. -/
+theorem entry_eval (table : List Nat) (r : Nat) :
+    nth (0 :: table.map (· % P)) (Nat.land r (maskFor table.length)) % P = entryAt table r := by
+  unfold entryAt
+  generalize Nat.land r (maskFor table.length) = x
+  cases x with
+  | zero => rfl
+  | succ i => exact nth_mod_getD table i
+
+/-! ### Lists by position -/
+
+theorem nth_ge : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
+  | [], _, _ => rfl
+  | _ :: _, 0, h => by simp at h
+  | _ :: l, i + 1, h => nth_ge l i (by simpa using h)
+
+theorem nth_append_right : ∀ (l r : List Nat) (i : Nat), nth (l ++ r) (l.length + i) = nth r i
+  | [], _, _ => by simp
+  | _ :: l, r, i => by
+      rw [List.cons_append, List.length_cons, show l.length + 1 + i = l.length + i + 1 by omega]
+      exact nth_append_right l r i
+
+theorem nth_mod (l : List Nat) : ∀ (i : Nat), nth (l.map (· % P)) i = nth l i % P := by
+  induction l with
+  | nil => intro _; rfl
+  | cons a l ih => intro i; cases i with
+    | zero => rfl
+    | succ i => exact ih i
+
+theorem nth_range' : ∀ (n lo j : Nat), j < n → nth (List.range' lo n) j = lo + j
+  | 0, _, _, h => absurd h (Nat.not_lt_zero _)
+  | _ + 1, _, 0, _ => rfl
+  | n + 1, lo, j + 1, h => by
+      rw [List.range'_succ, nth, nth_range' n (lo + 1) j (by omega)]
+      omega
+
+/-- A list is what a function is on a run of positions, where its entries are. -/
+theorem map_range' (g : Nat → Nat) : ∀ (l : List Nat) (lo : Nat),
+    (∀ j, j < l.length → g (lo + j) = nth l j) → (List.range' lo l.length).map g = l
+  | [], _, _ => rfl
+  | a :: l, lo, h => by
+      have h0 : g lo = a := h 0 (by simp)
+      have ih := map_range' g l (lo + 1) fun j hj => by
+        have := h (j + 1) (by simpa using hj)
+        rwa [show lo + (j + 1) = lo + 1 + j by omega] at this
+      rw [List.length_cons, List.range'_succ, List.map_cons, ih, h0]
+
+theorem nodeAt_append : ∀ (xs : List Node) (n : Node) (ys : List Node), nodeAt (xs ++ n :: ys) xs.length = some n
+  | [], _, _ => rfl
+  | _ :: xs, n, ys => by simpa [nodeAt] using nodeAt_append xs n ys
+
+theorem nodeAt_within : ∀ (g : List Node) (i : Nat) (n : Node), nodeAt g i = some n → i < g.length
+  | [], _, _, h => by simp [nodeAt] at h
+  | _ :: _, 0, _, _ => by simp
+  | _ :: g, i + 1, n, h => by
+      have := nodeAt_within g i n (by simpa [nodeAt] using h)
+      simpa using this
+
+/-- The nodes of a run written by position, after `A`. -/
+theorem block_at (f : Nat → Node) : ∀ (K lo : Nat) (A C : List Node) (j : Nat), j < K →
+    nodeAt (A ++ ((List.range' lo K).map f ++ C)) (A.length + j) = some (f (lo + j))
+  | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
+  | K + 1, lo, A, C, 0, _ => by
+      rw [List.range'_succ, List.map_cons, List.cons_append]
+      exact nodeAt_append A (f lo) _
+  | K + 1, lo, A, C, j + 1, h => by
+      have := block_at f K (lo + 1) (A ++ [f lo]) C j (by omega)
+      rw [List.range'_succ, List.map_cons, List.cons_append]
+      rw [List.append_assoc, List.length_append, List.length_singleton] at this
+      rwa [show A.length + (j + 1) = A.length + 1 + j by omega, show lo + (j + 1) = lo + 1 + j by omega]
+
+theorem bodyAt_append : ∀ (xs : List Body) (b : Body) (ys : List Body), bodyAt (xs ++ b :: ys) xs.length = some b
+  | [], _, _ => rfl
+  | _ :: xs, b, ys => by simpa [bodyAt] using bodyAt_append xs b ys
 
 /-! ### What the variables are
 
@@ -121,7 +207,31 @@ theorem get_put_other {α : Type} (a : α) :
 
 end Trie
 
-/-! ### Expressions -/
+/-- A run of values stored from position `d` on. -/
+def puts (t : Trie Nat) : Nat → List Nat → Trie Nat
+  | _, [] => t
+  | d, v :: vs => puts (t.put (d + 1) d v) (d + 1) vs
+
+theorem get_puts : ∀ (vs : List Nat) (t : Trie Nat) (d j : Nat),
+    (puts t d vs).get j = if d ≤ j ∧ j < d + vs.length then some (nth vs (j - d)) else t.get j
+  | [], t, d, j => by rw [if_neg fun h => by simp only [List.length_nil] at h; omega]; rfl
+  | v :: vs, t, d, j => by
+      rw [puts, get_puts vs _ (d + 1) j, List.length_cons]
+      by_cases hj : j = d
+      · subst hj
+        rw [if_neg fun h => by omega, Trie.get_put_same v _ _ _ (Nat.lt_succ_self _),
+          if_pos ⟨Nat.le_refl _, by omega⟩, Nat.sub_self]
+        rfl
+      · rw [Trie.get_put_other v _ _ _ _ hj]
+        -- `omega` is kept away from a conjunction denied: that takes choice.
+        by_cases h1 : d + 1 ≤ j
+        · by_cases h2 : j < d + 1 + vs.length
+          · rw [if_pos ⟨h1, h2⟩, if_pos ⟨by omega, by omega⟩, show j - d = j - (d + 1) + 1 by omega]
+            rfl
+          · rw [if_neg fun h => h2 h.2, if_neg fun h => by omega]
+        · rw [if_neg fun h => h1 h.1, if_neg fun h => by omega]
+
+/-! ### Expressions and bodies -/
 
 /-- An expression. A variable is the number of its binding: the first of
     the body binds 0. A field operation says of each operand whether it is
@@ -138,17 +248,27 @@ inductive E where
   | fadd (wa wb : Bool) (a b : E)
   | fmul (wa wb : Bool) (a b : E)
   | fneg (wa : Bool) (a : E)
+  /-- A word read as a field element. -/
+  | felt (a : E)
+  /-- The entry of a table for the turn a loop's body is in. -/
+  | pick (table : List Nat)
   | ite (c x y : E)
 
-/-- A function's body: bindings and requirements, then the values it
-    returns. A requirement reverts with `data` where `c` is zero. -/
+/-- A function's body: bindings, requirements and loops, then the values it
+    returns. A requirement reverts with `data` where `c` is zero. A loop
+    runs as many turns as the calldata word at byte offset `count` says,
+    from the state `init`. Its `body` is a body of its own, which returns
+    the next state: there the state is variables 0 up to `init.length` and
+    the values of `carried`, taken from outside, the variables after them.
+    The state the loop ends in is bound for `rest`. -/
 inductive Prog where
   | ret (outs : List E)
   | let_ (a : E) (b : Prog)
   | req (c : E) (data : List Nat) (b : Prog)
+  | loop (count : Nat) (init carried : List E) (body rest : Prog)
 
-/-- What an expression is, under `d` bindings whose values are `ctx`. A
-    variable no binding names is 0. -/
+/-- What an expression is, where the variables' values are `ctx` and, in a
+    loop's body, `r` turns are left. A variable no binding names is 0. -/
 def E.den (cd : Calldata) : E → Trie Nat → Nat → Nat
   | .var n, ctx, _ =>
     match ctx.get n with
@@ -156,29 +276,59 @@ def E.den (cd : Calldata) : E → Trie Nat → Nat → Nat
     | none => 0
   | .arg o, _, _ => cd o
   | .num c, _, _ => c
-  | .op1 o a, ctx, d => un o (a.den cd ctx d)
-  | .op2 o a b, ctx, d => bin o (a.den cd ctx d) (b.den cd ctx d)
-  | .op3 o a b c, ctx, d => ter o (a.den cd ctx d) (b.den cd ctx d) (c.den cd ctx d)
-  | .fadd _ _ a b, ctx, d => Adder.fadd (a.den cd ctx d) (b.den cd ctx d)
-  | .fmul _ _ a b, ctx, d => Adder.fmul (a.den cd ctx d) (b.den cd ctx d)
-  | .fneg _ a, ctx, d => Adder.fneg (a.den cd ctx d)
-  | .ite c x y, ctx, d => choose (c.den cd ctx d) (x.den cd ctx d) (y.den cd ctx d)
+  | .op1 o a, ctx, r => un o (a.den cd ctx r)
+  | .op2 o a b, ctx, r => bin o (a.den cd ctx r) (b.den cd ctx r)
+  | .op3 o a b c, ctx, r => ter o (a.den cd ctx r) (b.den cd ctx r) (c.den cd ctx r)
+  | .fadd _ _ a b, ctx, r => Adder.fadd (a.den cd ctx r) (b.den cd ctx r)
+  | .fmul _ _ a b, ctx, r => Adder.fmul (a.den cd ctx r) (b.den cd ctx r)
+  | .fneg _ a, ctx, r => Adder.fneg (a.den cd ctx r)
+  | .felt a, ctx, r => Adder.felt (a.den cd ctx r)
+  | .pick table, _, r => entryAt table r
+  | .ite c x y, ctx, r => choose (c.den cd ctx r) (x.den cd ctx r) (y.den cd ctx r)
 
 def denOuts (cd : Calldata) : List E → Trie Nat → Nat → List Nat
   | [], _, _ => []
-  | e :: es, ctx, d => e.den cd ctx d :: denOuts cd es ctx d
+  | e :: es, ctx, r => e.den cd ctx r :: denOuts cd es ctx r
 
-/-- What a body returns where no requirement fails. -/
-def Prog.den (cd : Calldata) : Prog → Trie Nat → Nat → List Nat
-  | .ret outs, ctx, d => denOuts cd outs ctx d
-  | .let_ a b, ctx, d => b.den cd (ctx.put (d + 1) d (a.den cd ctx d)) (d + 1)
-  | .req _ _ b, ctx, d => b.den cd ctx d
+/-- A loop's state as the function has it: a number, or a tuple of them. -/
+def Tup : Nat → Type
+  | 0 => Unit
+  | 1 => Nat
+  | k + 2 => Nat × Tup (k + 1)
+
+def tup : (k : Nat) → List Nat → Tup k
+  | 0, _ => ()
+  | 1, l => nth l 0
+  | k + 2, l => (nth l 0, tup (k + 1) (l.drop 1))
+
+def untup : (k : Nat) → Tup k → List Nat
+  | 0, _ => []
+  | 1, a => [a]
+  | k + 2, s => s.1 :: untup (k + 1) s.2
+
+/-- The state a loop ends in after `n` turns from `start`. `step` is what a
+    turn returns from the variables of the body and the turns left; `κ` is
+    what the body carries. -/
+def loopEnd (k n : Nat) (start κ : List Nat) (step : Trie Nat → Nat → List Nat) : List Nat :=
+  untup k (iterate n (tup k start) fun t s => tup k (step (puts .nil 0 (untup k s ++ κ)) t))
+
+/-- What a body returns where no requirement fails; `d` bindings are around it. -/
+def Prog.den (cd : Calldata) : Prog → Trie Nat → Nat → Nat → List Nat
+  | .ret outs, ctx, _, r => denOuts cd outs ctx r
+  | .let_ a b, ctx, d, r => b.den cd (ctx.put (d + 1) d (a.den cd ctx r)) (d + 1) r
+  | .req _ _ b, ctx, d, r => b.den cd ctx d r
+  | .loop count init carried body rest, ctx, d, r =>
+    rest.den cd (puts ctx d (loopEnd init.length (cd count) (denOuts cd init ctx r) (denOuts cd carried ctx r)
+      fun c t => body.den cd c (init.length + carried.length) t)) (d + init.length) r
 
 /-- What a call of a body does. -/
-def Prog.out (cd : Calldata) : Prog → Trie Nat → Nat → Outcome
-  | .ret outs, ctx, d => .returns (denOuts cd outs ctx d)
-  | .let_ a b, ctx, d => b.out cd (ctx.put (d + 1) d (a.den cd ctx d)) (d + 1)
-  | .req c data b, ctx, d => .require (c.den cd ctx d) data (b.out cd ctx d)
+def Prog.out (cd : Calldata) : Prog → Trie Nat → Nat → Nat → Outcome
+  | .ret outs, ctx, _, r => .returns (denOuts cd outs ctx r)
+  | .let_ a b, ctx, d, r => b.out cd (ctx.put (d + 1) d (a.den cd ctx r)) (d + 1) r
+  | .req c data b, ctx, d, r => .require (c.den cd ctx r) data (b.out cd ctx d r)
+  | .loop count init carried body rest, ctx, d, r =>
+    rest.out cd (puts ctx d (loopEnd init.length (cd count) (denOuts cd init ctx r) (denOuts cd carried ctx r)
+      fun c t => body.den cd c (init.length + carried.length) t)) (d + init.length) r
 
 /-! ### As nodes -/
 
@@ -193,8 +343,9 @@ def lift (w : Bool) (a : E) (n : Nat) (r : Nat × List Node) : Nat × List Node 
   | true, _ => (n + r.2.length, r.2 ++ [.ofWord r.1])
   | false, _ => r
 
-/-- An expression as nodes, the first of them node `n`, under `d` bindings
-    whose nodes are `ctx`: the node that is its value, and the nodes. -/
+/-- An expression as nodes, the first of them node `n`, where the
+    variables' nodes are `ctx`: the node that is its value, and the nodes.
+    `sz` is the parameter of a loop's body that holds the turns left. -/
 def comp : E → Trie Nat → Nat → Nat → Nat × List Node
   | .var k, ctx, _, n =>
     match ctx.get k with
@@ -202,63 +353,84 @@ def comp : E → Trie Nat → Nat → Nat → Nat × List Node
     | none => (n, [.num 0])
   | .arg o, _, _, n => (n, [.word o])
   | .num c, _, _, n => (n, [.num c])
-  | .op1 o a, ctx, d, n =>
-    let ra := comp a ctx d n
+  | .op1 o a, ctx, sz, n =>
+    let ra := comp a ctx sz n
     (n + ra.2.length, ra.2 ++ [.op o [ra.1]])
-  | .op2 o a b, ctx, d, n =>
-    let ra := comp a ctx d n
-    let rb := comp b ctx d (n + ra.2.length)
+  | .op2 o a b, ctx, sz, n =>
+    let ra := comp a ctx sz n
+    let rb := comp b ctx sz (n + ra.2.length)
     (n + ra.2.length + rb.2.length, ra.2 ++ (rb.2 ++ [.op o [ra.1, rb.1]]))
-  | .op3 o a b c, ctx, d, n =>
-    let ra := comp a ctx d n
-    let rb := comp b ctx d (n + ra.2.length)
-    let rc := comp c ctx d (n + ra.2.length + rb.2.length)
+  | .op3 o a b c, ctx, sz, n =>
+    let ra := comp a ctx sz n
+    let rb := comp b ctx sz (n + ra.2.length)
+    let rc := comp c ctx sz (n + ra.2.length + rb.2.length)
     (n + ra.2.length + rb.2.length + rc.2.length, ra.2 ++ (rb.2 ++ (rc.2 ++ [.op o [ra.1, rb.1, rc.1]])))
-  | .fadd wa wb a b, ctx, d, n =>
-    let ra := lift wa a n (comp a ctx d n)
-    let rb := lift wb b (n + ra.2.length) (comp b ctx d (n + ra.2.length))
+  | .fadd wa wb a b, ctx, sz, n =>
+    let ra := lift wa a n (comp a ctx sz n)
+    let rb := lift wb b (n + ra.2.length) (comp b ctx sz (n + ra.2.length))
     (n + ra.2.length + rb.2.length, ra.2 ++ (rb.2 ++ [.add ra.1 rb.1]))
-  | .fmul wa wb a b, ctx, d, n =>
-    let ra := lift wa a n (comp a ctx d n)
-    let rb := lift wb b (n + ra.2.length) (comp b ctx d (n + ra.2.length))
+  | .fmul wa wb a b, ctx, sz, n =>
+    let ra := lift wa a n (comp a ctx sz n)
+    let rb := lift wb b (n + ra.2.length) (comp b ctx sz (n + ra.2.length))
     (n + ra.2.length + rb.2.length, ra.2 ++ (rb.2 ++ [.mul ra.1 rb.1]))
-  | .fneg wa a, ctx, d, n =>
-    let ra := lift wa a n (comp a ctx d n)
+  | .fneg wa a, ctx, sz, n =>
+    let ra := lift wa a n (comp a ctx sz n)
     (n + ra.2.length, ra.2 ++ [.neg ra.1])
-  | .ite c x y, ctx, d, n =>
-    let rc := comp c ctx d n
-    let rx := comp x ctx d (n + rc.2.length)
-    let ry := comp y ctx d (n + rc.2.length + rx.2.length)
+  | .felt a, ctx, sz, n => lift true a n (comp a ctx sz n)
+  | .pick table, _, sz, n => (n, [.pick (0 :: table.map (· % P)) (maskFor table.length) sz])
+  | .ite c x y, ctx, sz, n =>
+    let rc := comp c ctx sz n
+    let rx := comp x ctx sz (n + rc.2.length)
+    let ry := comp y ctx sz (n + rc.2.length + rx.2.length)
     (n + rc.2.length + rx.2.length + ry.2.length, rc.2 ++ (rx.2 ++ (ry.2 ++ [.ite rc.1 rx.1 ry.1])))
 
-def compOuts : List E → Trie Nat → Nat → Nat → List Nat × List Node
+/-- Expressions as nodes, one after another: each as it is, or with `w`
+    each read as a field element. -/
+def compOuts (w : Bool) : List E → Trie Nat → Nat → Nat → List Nat × List Node
   | [], _, _, _ => ([], [])
-  | e :: es, ctx, d, n =>
-    let r := comp e ctx d n
-    let rs := compOuts es ctx d (n + r.2.length)
+  | e :: es, ctx, sz, n =>
+    let r := lift w e n (comp e ctx sz n)
+    let rs := compOuts w es ctx sz (n + r.2.length)
     (r.1 :: rs.1, r.2 ++ rs.2)
 
-/-- A body as nodes: the nodes, those it returns, and those it requires to
-    be nonzero, each with the data to revert with, the first asked first. -/
+/-- A body as nodes: the nodes, those it returns, those it requires to be
+    nonzero, each with the data to revert with, the first asked first, and
+    the bodies of its loops. -/
 structure Flat where
   nodes : List Node
   outs : List Nat
   requires : List (Nat × List Nat)
+  bodies : List Body
 
-def Prog.comp : Prog → Trie Nat → Nat → Nat → Flat
-  | .ret outs, ctx, d, n =>
-    let r := compOuts outs ctx d n
-    ⟨r.2, r.1, []⟩
-  | .let_ a b, ctx, d, n =>
-    let ra := Adder.comp a ctx d n
-    let rb := b.comp (ctx.put (d + 1) d ra.1) (d + 1) (n + ra.2.length)
-    ⟨ra.2 ++ rb.nodes, rb.outs, rb.requires⟩
-  | .req c data b, ctx, d, n =>
-    let rc := Adder.comp c ctx d n
-    let rb := b.comp ctx d (n + rc.2.length)
-    ⟨rc.2 ++ rb.nodes, rb.outs, (rc.1, data) :: rb.requires⟩
+/-- `d` bindings are around the body, its first node is node `n`, and `nb`
+    loops come before it. A loop's nodes are what it carries, the state it
+    starts from, then a node for each component of the state it ends in. -/
+def Prog.comp : Prog → Trie Nat → Nat → Nat → Nat → Nat → Flat
+  | .ret outs, ctx, _, sz, n, _ =>
+    let r := compOuts false outs ctx sz n
+    ⟨r.2, r.1, [], []⟩
+  | .let_ a b, ctx, d, sz, n, nb =>
+    let ra := Adder.comp a ctx sz n
+    let rb := b.comp (ctx.put (d + 1) d ra.1) (d + 1) sz (n + ra.2.length) nb
+    ⟨ra.2 ++ rb.nodes, rb.outs, rb.requires, rb.bodies⟩
+  | .req c data b, ctx, d, sz, n, nb =>
+    let rc := Adder.comp c ctx sz n
+    let rb := b.comp ctx d sz (n + rc.2.length) nb
+    ⟨rc.2 ++ rb.nodes, rb.outs, (rc.1, data) :: rb.requires, rb.bodies⟩
+  | .loop count init carried body rest, ctx, d, sz, n, nb =>
+    let k := init.length
+    let size := k + carried.length
+    let rc := compOuts true carried ctx sz n
+    let ri := compOuts false init ctx sz (n + rc.2.length)
+    let first := n + rc.2.length + ri.2.length
+    let fb := body.comp (puts .nil 0 (List.range' 0 size)) size size size 0
+    let rb := rest.comp (puts ctx d (List.range' first k)) (d + k) sz (first + size) (nb + 1)
+    ⟨rc.2 ++ (ri.2 ++ ((List.range' 0 size).map (Node.loop nb count (ri.1 ++ rc.1)) ++ rb.nodes)), rb.outs,
+      rb.requires,
+      -- The body's parameters are its first nodes; what it carries stays.
+      ⟨(List.range' 0 size).map Node.var ++ fb.nodes, fb.outs ++ List.range' k carried.length⟩ :: rb.bodies⟩
 
-/-! ### Nodes that read only earlier nodes -/
+/-! ### The check -/
 
 def belowB (k : Nat) : List Nat → Bool
   | [] => true
@@ -270,28 +442,88 @@ theorem belowB_sound {k : Nat} : ∀ (l : List Nat), belowB k l = true → allBe
       simp only [belowB, Bool.and_eq_true, decide_eq_true_eq] at h
       exact ⟨h.1, belowB_sound l h.2⟩
 
-/-- Node `n`, at position `k`, reads only nodes before it. Only the nodes
-    `comp` writes pass. -/
-def readsB (k : Nat) : Node → Bool
+/-- A node whose value is a residue, whatever it reads. -/
+def residueNode : Node → Bool
+  | .input _ | .const _ | .add .. | .mul .. | .neg _ | .ofWord _ | .var _ | .pick .. | .loop .. => true
+  | _ => false
+
+/-- Each of these nodes of `g` is a residue. -/
+def residues (g : List Node) : List Nat → Bool
+  | [] => true
+  | i :: l =>
+    (match nodeAt g i with
+      | some n => residueNode n
+      | none => false) && residues g l
+
+/-- Node `n` of `g`, at position `k`, reads only nodes before it, and a loop
+    starts from residues. Only the nodes `comp` writes pass. -/
+def readsB (g : List Node) (k : Nat) : Node → Bool
   | .input _ => true
   | .const _ => true
   | .word _ => true
   | .num _ => true
+  | .var _ => true
+  | .pick .. => true
   | .add x y => decide (x < k) && decide (y < k)
   | .mul x y => decide (x < k) && decide (y < k)
   | .neg x => decide (x < k)
   | .ofWord x => decide (x < k)
   | .ite c x y => decide (c < k) && decide (x < k) && decide (y < k)
   | .op _ args => belowB k args
+  -- One look at where the loop starts from is enough: at its first node.
+  | .loop _ _ init j => belowB k init && (j != 0 || residues g init)
   | _ => false
 
-/-- Every node of the list, the first being node `k`, reads only earlier ones. -/
-def inOrder : Nat → List Node → Bool
+/-- Every node of the list, the first being node `k` of `g`, passes. -/
+def inOrder (g : List Node) : Nat → List Node → Bool
   | _, [] => true
-  | k, n :: ns => readsB k n && inOrder (k + 1) ns
+  | k, n :: ns => readsB g k n && inOrder g (k + 1) ns
 
-theorem inOrder_at : ∀ (ns : List Node) (k i : Nat) (n : Node),
-    inOrder k ns = true → nodeAt ns i = some n → readsB (k + i) n = true
+/-- An operand of field arithmetic: any variable, or what passes as `s` says. -/
+def loose (a : E) (s : Bool) : Bool :=
+  match a with
+  | .var _ => true
+  | _ => s
+
+/-- The expression reads a variable from `lo` up to `hi`, which a loop's
+    body knows by its residue alone, only as an operand of field arithmetic. -/
+def strict (lo hi : Nat) : E → Bool
+  | .var k => !(decide (lo ≤ k) && decide (k < hi))
+  | .arg _ | .num _ | .pick _ => true
+  | .op1 _ a => strict lo hi a
+  | .op2 _ a b => strict lo hi a && strict lo hi b
+  | .op3 _ a b c => strict lo hi a && strict lo hi b && strict lo hi c
+  | .fadd _ _ a b | .fmul _ _ a b => loose a (strict lo hi a) && loose b (strict lo hi b)
+  | .fneg _ a | .felt a => loose a (strict lo hi a)
+  | .ite c x y => strict lo hi c && strict lo hi x && strict lo hi y
+
+/-- Bindings, then what is returned: what a loop's body may be. -/
+def Prog.simple : Prog → Bool
+  | .ret _ => true
+  | .let_ _ b => b.simple
+  | _ => false
+
+/-- The body passes: `strict` everywhere, and for each loop, a state that
+    starts and stays as residues and a body that is `simple` and in order. -/
+def Prog.ok (lo hi : Nat) : Prog → Bool
+  | .ret outs => outs.all (strict lo hi)
+  | .let_ a b => strict lo hi a && b.ok lo hi
+  | .req c _ b => strict lo hi c && b.ok lo hi
+  | .loop _ init carried body rest =>
+    let k := init.length
+    let size := k + carried.length
+    let fb := body.comp (puts .nil 0 (List.range' 0 size)) size size size 0
+    let nodes := (List.range' 0 size).map Node.var ++ fb.nodes
+    !init.isEmpty && init.all (strict lo hi) && carried.all (fun e => loose e (strict lo hi e)) && body.simple
+      && body.ok k size && inOrder nodes 0 nodes && decide (fb.outs.length = k) && residues nodes fb.outs
+      && rest.ok lo hi
+
+/-- What `denote_plain` asks of a function's body. -/
+def Prog.checked (p : Prog) : Bool :=
+  inOrder (p.comp .nil 0 0 0 0).nodes 0 (p.comp .nil 0 0 0 0).nodes && p.ok 0 0
+
+theorem inOrder_at {g : List Node} : ∀ (ns : List Node) (k i : Nat) (n : Node),
+    inOrder g k ns = true → nodeAt ns i = some n → readsB g (k + i) n = true
   | [], _, _, _, _, h => by simp [nodeAt] at h
   | m :: _, k, 0, n, hs, h => by
       simp only [inOrder, Bool.and_eq_true] at hs
@@ -305,39 +537,32 @@ theorem inOrder_at : ∀ (ns : List Node) (k i : Nat) (n : Node),
       rw [show k + (i + 1) = k + 1 + i by omega]
       exact this
 
-theorem nodeAt_append : ∀ (xs : List Node) (n : Node) (ys : List Node), nodeAt (xs ++ n :: ys) xs.length = some n
-  | [], _, _ => rfl
-  | _ :: xs, n, ys => by simpa [nodeAt] using nodeAt_append xs n ys
-
 /-- A node of `G` after `pre` and `mid`: it is there, it reads only earlier
     nodes, and it is a node of `G`. -/
-theorem node_at {G pre mid rest : List Node} {n : Node} (hs : inOrder 0 G = true)
+theorem node_at {G pre mid rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
     (hG : G = pre ++ (mid ++ n :: rest)) :
-    nodeAt G (pre.length + mid.length) = some n ∧ readsB (pre.length + mid.length) n = true ∧
+    nodeAt G (pre.length + mid.length) = some n ∧ readsB G (pre.length + mid.length) n = true ∧
       pre.length + mid.length < G.length := by
   have hat : nodeAt G (pre.length + mid.length) = some n := by
     rw [hG, ← List.append_assoc, ← List.length_append]
     exact nodeAt_append _ _ _
-  refine ⟨hat, ?_, ?_⟩
-  · have := inOrder_at G 0 _ n hs hat
-    rwa [Nat.zero_add] at this
-  · rw [hG]
-    simp only [List.length_append, List.length_cons]
-    omega
+  refine ⟨hat, ?_, nodeAt_within _ _ _ hat⟩
+  have := inOrder_at G 0 _ n hs hat
+  rwa [Nat.zero_add] at this
 
 /-- The same after two runs of nodes. -/
-theorem node_at2 {G pre m1 m2 rest : List Node} {n : Node} (hs : inOrder 0 G = true)
+theorem node_at2 {G pre m1 m2 rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
     (hG : G = pre ++ (m1 ++ (m2 ++ n :: rest))) :
     nodeAt G (pre.length + m1.length + m2.length) = some n ∧
-      readsB (pre.length + m1.length + m2.length) n = true ∧ pre.length + m1.length + m2.length < G.length := by
+      readsB G (pre.length + m1.length + m2.length) n = true ∧ pre.length + m1.length + m2.length < G.length := by
   have := node_at (pre := pre) (mid := m1 ++ m2) hs (by rw [List.append_assoc]; exact hG)
   rwa [List.length_append, ← Nat.add_assoc] at this
 
 /-- The same after three. -/
-theorem node_at3 {G pre m1 m2 m3 rest : List Node} {n : Node} (hs : inOrder 0 G = true)
+theorem node_at3 {G pre m1 m2 m3 rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
     (hG : G = pre ++ (m1 ++ (m2 ++ (m3 ++ n :: rest)))) :
     nodeAt G (pre.length + m1.length + m2.length + m3.length) = some n ∧
-      readsB (pre.length + m1.length + m2.length + m3.length) n = true ∧
+      readsB G (pre.length + m1.length + m2.length + m3.length) n = true ∧
       pre.length + m1.length + m2.length + m3.length < G.length := by
   have := node_at2 (pre := pre) (m1 := m1 ++ m2) (m2 := m3) hs (by rw [List.append_assoc]; exact hG)
   rwa [List.length_append, ← Nat.add_assoc] at this
@@ -345,11 +570,12 @@ theorem node_at3 {G pre m1 m2 m3 rest : List Node} {n : Node} (hs : inOrder 0 G 
 /-! ### The nodes compute the expression -/
 
 section
-variable {cd : Calldata} {L : Loops} {env : Env} {G : List Node}
+variable {cd : Calldata} {L : Loops} {env : Env} {G : List Node} {lo hi sz r : Nat}
 
-/-- What a binding's node is to its value: one of `G`, with that value. -/
-abbrev Bound (cd : Calldata) (L : Loops) (env : Env) (G : List Node) (v i : Nat) : Prop :=
-  i < G.length ∧ den cd L env G i = v
+/-- What a binding's node is to its value. A variable from `lo` up to `hi`
+    is known by its residue alone; any other is the node's value. -/
+def Bound (cd : Calldata) (L : Loops) (env : Env) (G : List Node) (lo hi k v i : Nat) : Prop :=
+  i < G.length ∧ den cd L env G i % P = v % P ∧ (¬(lo ≤ k ∧ k < hi) → den cd L env G i = v)
 
 def tied (R : Nat → Nat → Prop) : Option Nat → Option Nat → Prop
   | some v, some i => R v i
@@ -358,13 +584,13 @@ def tied (R : Nat → Nat → Prop) : Option Nat → Option Nat → Prop
 
 /-- The values of the bindings and their nodes: bound at the same numbers,
     each node to its value. -/
-def Tied (R : Nat → Nat → Prop) (cv ci : Trie Nat) : Prop :=
-  ∀ k, tied R (cv.get k) (ci.get k)
+def Tied (R : Nat → Nat → Nat → Prop) (cv ci : Trie Nat) : Prop :=
+  ∀ k, tied (R k) (cv.get k) (ci.get k)
 
-theorem Tied.nil (R : Nat → Nat → Prop) : Tied R .nil .nil := fun _ => trivial
+theorem Tied.nil (R : Nat → Nat → Nat → Prop) : Tied R .nil .nil := fun _ => trivial
 
-theorem Tied.put {R : Nat → Nat → Prop} {cv ci : Trie Nat} (h : Tied R cv ci) (d : Nat) {v i : Nat}
-    (hr : R v i) : Tied R (cv.put (d + 1) d v) (ci.put (d + 1) d i) := by
+theorem Tied.put {R : Nat → Nat → Nat → Prop} {cv ci : Trie Nat} (h : Tied R cv ci) (d : Nat) {v i : Nat}
+    (hr : R d v i) : Tied R (cv.put (d + 1) d v) (ci.put (d + 1) d i) := by
   intro k
   by_cases hk : k = d
   · subst hk
@@ -373,240 +599,530 @@ theorem Tied.put {R : Nat → Nat → Prop} {cv ci : Trie Nat} (h : Tied R cv ci
   · rw [Trie.get_put_other v _ _ _ _ hk, Trie.get_put_other i _ _ _ _ hk]
     exact h k
 
+theorem Tied.puts {R : Nat → Nat → Nat → Prop} {cv ci : Trie Nat} (h : Tied R cv ci) (d : Nat) {vs is : List Nat}
+    (hl : is.length = vs.length) (hr : ∀ j, j < vs.length → R (d + j) (nth vs j) (nth is j)) :
+    Tied R (puts cv d vs) (puts ci d is) := by
+  intro k
+  rw [get_puts, get_puts, hl]
+  by_cases hk : d ≤ k ∧ k < d + vs.length
+  · rw [if_pos hk, if_pos hk]
+    have := hr (k - d) (by omega)
+    rwa [show d + (k - d) = k by omega] at this
+  · rw [if_neg hk, if_neg hk]
+    exact h k
+
+/-- A variable's node: there, and its value's residue; its value where the
+    variable is not one known by its residue alone. -/
+theorem var_ok (hs : inOrder G 0 G = true) {cv ci : Trie Nat} (ht : Tied (Bound cd L env G lo hi) cv ci) (k : Nat)
+    (pre rest : List Node) (hG : G = pre ++ ((comp (.var k) ci sz pre.length).2 ++ rest)) :
+    Bound cd L env G lo hi k ((E.var k).den cd cv r) (comp (.var k) ci sz pre.length).1 := by
+  have hk := ht k
+  simp only [comp, E.den] at hG ⊢
+  cases hv : cv.get k <;> cases hi : ci.get k <;> simp only [hv, hi, tied] at hk hG ⊢
+  · obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
+    simp only [List.length_nil, Nat.add_zero] at hat hlt
+    exact ⟨hlt, by rw [den_num cd L env G hat], fun _ => den_num cd L env G hat⟩
+  · exact hk
+
 /-- The operand of a field operation: its node, read as a field element, is
-    the operand's residue. `ih` is what `comp_ok` says of the operand. -/
-theorem lift_ok (hs : inOrder 0 G = true) (a : E) (cv ci : Trie Nat) (d : Nat)
-    (ih : ∀ (pre rest : List Node), G = pre ++ ((comp a ci d pre.length).2 ++ rest) →
-      (comp a ci d pre.length).1 < G.length ∧ den cd L env G (comp a ci d pre.length).1 = a.den cd cv d)
+    the operand's residue, and with `w` it is a residue. `ih` is what is
+    known of the operand as it is. -/
+theorem lift_ok (hs : inOrder G 0 G = true) (a : E) (cv ci : Trie Nat)
+    (ih : ∀ (pre rest : List Node), G = pre ++ ((comp a ci sz pre.length).2 ++ rest) →
+      (comp a ci sz pre.length).1 < G.length ∧ den cd L env G (comp a ci sz pre.length).1 % P = a.den cd cv r % P)
     (w : Bool) (pre rest : List Node)
-    (hG : G = pre ++ ((lift w a pre.length (comp a ci d pre.length)).2 ++ rest)) :
-    (lift w a pre.length (comp a ci d pre.length)).1 < G.length ∧
-      den cd L env G (lift w a pre.length (comp a ci d pre.length)).1 % P = a.den cd cv d % P := by
+    (hG : G = pre ++ ((lift w a pre.length (comp a ci sz pre.length)).2 ++ rest)) :
+    (lift w a pre.length (comp a ci sz pre.length)).1 < G.length ∧
+      den cd L env G (lift w a pre.length (comp a ci sz pre.length)).1 % P = a.den cd cv r % P ∧
+      (w = true → den cd L env G (lift w a pre.length (comp a ci sz pre.length)).1 < P) := by
+  have hP : 0 < P := by decide
   cases w with
   | false =>
-    have e : lift false a pre.length (comp a ci d pre.length) = comp a ci d pre.length := by cases a <;> rfl
+    have e : lift false a pre.length (comp a ci sz pre.length) = comp a ci sz pre.length := by cases a <;> rfl
     rw [e] at hG ⊢
     obtain ⟨l, v⟩ := ih pre rest hG
-    exact ⟨l, by rw [v]⟩
+    exact ⟨l, v, fun h => by cases h⟩
   | true =>
     -- Any word but an argument or a number: read through `ofWord`.
-    have wrap : lift true a pre.length (comp a ci d pre.length) =
-        (pre.length + (comp a ci d pre.length).2.length,
-          (comp a ci d pre.length).2 ++ [.ofWord (comp a ci d pre.length).1]) →
-        (lift true a pre.length (comp a ci d pre.length)).1 < G.length ∧
-          den cd L env G (lift true a pre.length (comp a ci d pre.length)).1 % P = a.den cd cv d % P := by
+    have wrap : lift true a pre.length (comp a ci sz pre.length) =
+        (pre.length + (comp a ci sz pre.length).2.length,
+          (comp a ci sz pre.length).2 ++ [.ofWord (comp a ci sz pre.length).1]) →
+        (lift true a pre.length (comp a ci sz pre.length)).1 < G.length ∧
+          den cd L env G (lift true a pre.length (comp a ci sz pre.length)).1 % P = a.den cd cv r % P ∧
+          (true = true → den cd L env G (lift true a pre.length (comp a ci sz pre.length)).1 < P) := by
       intro e
       rw [e] at hG ⊢
       simp only [List.append_assoc, List.cons_append, List.nil_append] at hG
       obtain ⟨_, v⟩ := ih pre _ hG
       obtain ⟨hat, hr, hlt⟩ := node_at hs hG
       simp only [readsB, decide_eq_true_eq] at hr
-      refine ⟨hlt, ?_⟩
-      rw [den_ofWord cd L env G hat hr, v, Nat.mod_mod]
+      rw [den_ofWord cd L env G hat hr, Nat.mod_mod, v]
+      exact ⟨hlt, rfl, fun _ => Nat.mod_lt _ hP⟩
     cases a <;> first | exact wrap rfl | skip
     · simp only [lift, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, by rw [den_input cd L env G hat]; simp [E.den]⟩
+      rw [den_input cd L env G hat]
+      exact ⟨hlt, by simp [E.den], fun _ => Nat.mod_lt _ hP⟩
     · simp only [lift, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, by rw [den_const cd L env G hat]; simp [E.den]⟩
+      rw [den_const cd L env G hat]
+      exact ⟨hlt, by simp [E.den], fun _ => Nat.mod_lt _ hP⟩
+
+/-- What is known of an operand of field arithmetic as it is: its residue.
+    `exact` is what is known where it reads no variable by its residue. -/
+theorem operand_ok (hs : inOrder G 0 G = true) {cv ci : Trie Nat} (ht : Tied (Bound cd L env G lo hi) cv ci) (a : E)
+    (hl : loose a (strict lo hi a) = true)
+    (exact : strict lo hi a = true → ∀ (pre rest : List Node), G = pre ++ ((comp a ci sz pre.length).2 ++ rest) →
+      (comp a ci sz pre.length).1 < G.length ∧ den cd L env G (comp a ci sz pre.length).1 = a.den cd cv r)
+    (pre rest : List Node) (hG : G = pre ++ ((comp a ci sz pre.length).2 ++ rest)) :
+    (comp a ci sz pre.length).1 < G.length ∧ den cd L env G (comp a ci sz pre.length).1 % P = a.den cd cv r % P := by
+  have strictly : strict lo hi a = true → (comp a ci sz pre.length).1 < G.length ∧
+      den cd L env G (comp a ci sz pre.length).1 % P = a.den cd cv r % P := fun h => by
+    obtain ⟨l, v⟩ := exact h pre rest hG
+    exact ⟨l, by rw [v]⟩
+  cases a <;> first | exact strictly hl | skip
+  obtain ⟨l, v, _⟩ := var_ok (r := r) hs ht _ pre rest hG
+  exact ⟨l, v⟩
 
 /-- COMPILE. Where the nodes of an expression are part of `G`, and each
     binding's node has its value, the node the expression ends in has the
     expression's. -/
-theorem comp_ok (hs : inOrder 0 G = true) :
-    ∀ (e : E) (cv ci : Trie Nat) (d : Nat), Tied (Bound cd L env G) cv ci →
-      ∀ (pre rest : List Node), G = pre ++ ((comp e ci d pre.length).2 ++ rest) →
-        (comp e ci d pre.length).1 < G.length ∧ den cd L env G (comp e ci d pre.length).1 = e.den cd cv d
-  | .var k, cv, ci, d, ht, pre, rest, hG => by
-      have hk := ht k
-      simp only [comp, E.den] at hG ⊢
-      cases hv : cv.get k <;> cases hi : ci.get k <;> simp only [hv, hi, tied] at hk hG ⊢
-      · obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
-        simp only [List.length_nil, Nat.add_zero] at hat hlt
-        exact ⟨hlt, den_num cd L env G hat⟩
-      · exact hk
-  | .arg o, cv, ci, d, _, pre, rest, hG => by
+theorem comp_ok (hs : inOrder G 0 G = true) (hr : env sz = r) :
+    ∀ (e : E) (cv ci : Trie Nat), Tied (Bound cd L env G lo hi) cv ci → strict lo hi e = true →
+      ∀ (pre rest : List Node), G = pre ++ ((comp e ci sz pre.length).2 ++ rest) →
+        (comp e ci sz pre.length).1 < G.length ∧ den cd L env G (comp e ci sz pre.length).1 = e.den cd cv r
+  | .var k, cv, ci, ht, hst, pre, rest, hG => by
+      obtain ⟨l, _, v⟩ := var_ok (r := r) hs ht k pre rest hG
+      simp only [strict, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not] at hst
+      exact ⟨l, v (by omega)⟩
+  | .arg o, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
       exact ⟨hlt, den_word cd L env G hat⟩
-  | .num c, cv, ci, d, _, pre, rest, hG => by
+  | .num c, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
       exact ⟨hlt, den_num cd L env G hat⟩
-  | .op1 o a, cv, ci, d, ht, pre, rest, hG => by
+  | .pick table, cv, ci, _, _, pre, rest, hG => by
+      simp only [comp, List.cons_append, List.nil_append] at hG ⊢
+      obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
+      simp only [List.length_nil, Nat.add_zero] at hat hlt
+      exact ⟨hlt, by rw [den_pick cd L env G hat, hr, entry_eval]; rfl⟩
+  | .op1 o a, cv, ci, ht, hst, pre, rest, hG => by
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := comp_ok hs a cv ci d ht pre _ hG
-      obtain ⟨hat, hr, hlt⟩ := node_at hs hG
+      obtain ⟨_, va⟩ := comp_ok hs hr a cv ci ht hst pre _ hG
+      obtain ⟨hat, hr', hlt⟩ := node_at hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_op cd L env G hat (belowB_sound _ hr)]
+      rw [den_op cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, un_eval]
-  | .op2 o a b, cv, ci, d, ht, pre, rest, hG => by
+  | .op2 o a b, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict, Bool.and_eq_true] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := comp_ok hs a cv ci d ht pre _ hG
-      obtain ⟨_, vb⟩ := comp_ok hs b cv ci d ht (pre ++ (comp a ci d pre.length).2) _
+      obtain ⟨_, va⟩ := comp_ok hs hr a cv ci ht hst.1 pre _ hG
+      obtain ⟨_, vb⟩ := comp_ok hs hr b cv ci ht hst.2 (pre ++ (comp a ci sz pre.length).2) _
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at vb
-      obtain ⟨hat, hr, hlt⟩ := node_at2 hs hG
+      obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_op cd L env G hat (belowB_sound _ hr)]
+      rw [den_op cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, vb, bin_eval]
-  | .op3 o a b c, cv, ci, d, ht, pre, rest, hG => by
+  | .op3 o a b c, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict, Bool.and_eq_true] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := comp_ok hs a cv ci d ht pre _ hG
-      obtain ⟨_, vb⟩ := comp_ok hs b cv ci d ht (pre ++ (comp a ci d pre.length).2) _
+      obtain ⟨_, va⟩ := comp_ok hs hr a cv ci ht hst.1.1 pre _ hG
+      obtain ⟨_, vb⟩ := comp_ok hs hr b cv ci ht hst.1.2 (pre ++ (comp a ci sz pre.length).2) _
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at vb
-      obtain ⟨_, vc⟩ := comp_ok hs c cv ci d ht
-        (pre ++ ((comp a ci d pre.length).2 ++ (comp b ci d (pre.length + (comp a ci d pre.length).2.length)).2)) _
+      obtain ⟨_, vc⟩ := comp_ok hs hr c cv ci ht hst.2
+        (pre ++ ((comp a ci sz pre.length).2 ++ (comp b ci sz (pre.length + (comp a ci sz pre.length).2.length)).2)) _
         (by rw [List.length_append, List.length_append, ← Nat.add_assoc]; simp only [List.append_assoc]; exact hG)
       rw [List.length_append, List.length_append, ← Nat.add_assoc] at vc
-      obtain ⟨hat, hr, hlt⟩ := node_at3 hs hG
+      obtain ⟨hat, hr', hlt⟩ := node_at3 hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_op cd L env G hat (belowB_sound _ hr)]
+      rw [den_op cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, vb, vc, ter_eval]
-  | .fadd wa wb a b, cv, ci, d, ht, pre, rest, hG => by
+  | .fadd wa wb a b, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict, Bool.and_eq_true] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := lift_ok hs a cv ci d (comp_ok hs a cv ci d ht) wa pre _ hG
-      obtain ⟨_, vb⟩ := lift_ok hs b cv ci d (comp_ok hs b cv ci d ht) wb
-        (pre ++ (lift wa a pre.length (comp a ci d pre.length)).2) _
+      obtain ⟨_, va, _⟩ := lift_ok hs a cv ci (operand_ok hs ht a hst.1 (comp_ok hs hr a cv ci ht)) wa pre _ hG
+      obtain ⟨_, vb, _⟩ := lift_ok hs b cv ci (operand_ok hs ht b hst.2 (comp_ok hs hr b cv ci ht)) wb
+        (pre ++ (lift wa a pre.length (comp a ci sz pre.length)).2) _
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at vb
-      obtain ⟨hat, hr, hlt⟩ := node_at2 hs hG
-      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr
+      obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
+      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_add cd L env G hat hr.1 hr.2]
+      rw [den_add cd L env G hat hr'.1 hr'.2]
       simp only [E.den, Adder.fadd]
       rw [Nat.add_mod, va, vb, ← Nat.add_mod]
-  | .fmul wa wb a b, cv, ci, d, ht, pre, rest, hG => by
+  | .fmul wa wb a b, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict, Bool.and_eq_true] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := lift_ok hs a cv ci d (comp_ok hs a cv ci d ht) wa pre _ hG
-      obtain ⟨_, vb⟩ := lift_ok hs b cv ci d (comp_ok hs b cv ci d ht) wb
-        (pre ++ (lift wa a pre.length (comp a ci d pre.length)).2) _
+      obtain ⟨_, va, _⟩ := lift_ok hs a cv ci (operand_ok hs ht a hst.1 (comp_ok hs hr a cv ci ht)) wa pre _ hG
+      obtain ⟨_, vb, _⟩ := lift_ok hs b cv ci (operand_ok hs ht b hst.2 (comp_ok hs hr b cv ci ht)) wb
+        (pre ++ (lift wa a pre.length (comp a ci sz pre.length)).2) _
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at vb
-      obtain ⟨hat, hr, hlt⟩ := node_at2 hs hG
-      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr
+      obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
+      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_mul cd L env G hat hr.1 hr.2]
+      rw [den_mul cd L env G hat hr'.1 hr'.2]
       simp only [E.den, Adder.fmul]
       rw [Nat.mul_mod, va, vb, ← Nat.mul_mod]
-  | .fneg wa a, cv, ci, d, ht, pre, rest, hG => by
+  | .fneg wa a, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := lift_ok hs a cv ci d (comp_ok hs a cv ci d ht) wa pre _ hG
-      obtain ⟨hat, hr, hlt⟩ := node_at hs hG
-      simp only [readsB, decide_eq_true_eq] at hr
+      obtain ⟨_, va, _⟩ := lift_ok hs a cv ci (operand_ok hs ht a hst (comp_ok hs hr a cv ci ht)) wa pre _ hG
+      obtain ⟨hat, hr', hlt⟩ := node_at hs hG
+      simp only [readsB, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_neg cd L env G hat hr, va]
+      rw [den_neg cd L env G hat hr', va]
       simp only [E.den, Adder.fneg]
-  | .ite c x y, cv, ci, d, ht, pre, rest, hG => by
+  | .felt a, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict] at hst
+      simp only [comp] at hG ⊢
+      obtain ⟨l, va, lt⟩ := lift_ok hs a cv ci (operand_ok hs ht a hst (comp_ok hs hr a cv ci ht)) true pre _ hG
+      exact ⟨l, by rw [← Nat.mod_eq_of_lt (lt rfl), va]; rfl⟩
+  | .ite c x y, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict, Bool.and_eq_true] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
-      obtain ⟨_, va⟩ := comp_ok hs c cv ci d ht pre _ hG
-      obtain ⟨_, vb⟩ := comp_ok hs x cv ci d ht (pre ++ (comp c ci d pre.length).2) _
+      obtain ⟨_, va⟩ := comp_ok hs hr c cv ci ht hst.1.1 pre _ hG
+      obtain ⟨_, vb⟩ := comp_ok hs hr x cv ci ht hst.1.2 (pre ++ (comp c ci sz pre.length).2) _
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at vb
-      obtain ⟨_, vc⟩ := comp_ok hs y cv ci d ht
-        (pre ++ ((comp c ci d pre.length).2 ++ (comp x ci d (pre.length + (comp c ci d pre.length).2.length)).2)) _
+      obtain ⟨_, vc⟩ := comp_ok hs hr y cv ci ht hst.2
+        (pre ++ ((comp c ci sz pre.length).2 ++ (comp x ci sz (pre.length + (comp c ci sz pre.length).2.length)).2)) _
         (by rw [List.length_append, List.length_append, ← Nat.add_assoc]; simp only [List.append_assoc]; exact hG)
       rw [List.length_append, List.length_append, ← Nat.add_assoc] at vc
-      obtain ⟨hat, hr, hlt⟩ := node_at3 hs hG
+      obtain ⟨hat, hr', hlt⟩ := node_at3 hs hG
       refine ⟨hlt, ?_⟩
-      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr
-      rw [den_ite cd L env G hat hr.1.1 hr.1.2 hr.2]
+      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr'
+      rw [den_ite cd L env G hat hr'.1.1 hr'.1.2 hr'.2]
       simp only [E.den, va, vb, vc, choose]
 
-theorem compOuts_ok (hs : inOrder 0 G = true) {cv ci : Trie Nat} (d : Nat) (ht : Tied (Bound cd L env G) cv ci) :
-    ∀ (es : List E) (pre rest : List Node), G = pre ++ ((compOuts es ci d pre.length).2 ++ rest) →
-      (compOuts es ci d pre.length).1.map (den cd L env G) = denOuts cd es cv d
-  | [], _, _, _ => rfl
-  | e :: es, pre, rest, hG => by
-      simp only [compOuts, List.append_assoc] at hG ⊢
-      obtain ⟨_, v⟩ := comp_ok hs e cv ci d ht pre _ hG
-      have hrest := compOuts_ok hs d ht es (pre ++ (comp e ci d pre.length).2) rest
+/-- Expressions one after another, each as it is: their nodes have their values. -/
+theorem compOuts_ok (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}
+    (ht : Tied (Bound cd L env G lo hi) cv ci) :
+    ∀ (es : List E), es.all (strict lo hi) = true →
+      ∀ (pre rest : List Node), G = pre ++ ((compOuts false es ci sz pre.length).2 ++ rest) →
+        (compOuts false es ci sz pre.length).1.map (den cd L env G) = denOuts cd es cv r
+  | [], _, _, _, _ => rfl
+  | e :: es, hst, pre, rest, hG => by
+      simp only [List.all_cons, Bool.and_eq_true] at hst
+      have el : lift false e pre.length (comp e ci sz pre.length) = comp e ci sz pre.length := by cases e <;> rfl
+      simp only [compOuts, el, List.append_assoc] at hG ⊢
+      obtain ⟨_, v⟩ := comp_ok hs hr e cv ci ht hst.1 pre _ hG
+      have hrest := compOuts_ok hs hr ht es hst.2 (pre ++ (comp e ci sz pre.length).2) rest
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at hrest
       simp only [List.map, denOuts, v, hrest]
 
-theorem Prog.comp_ok (hs : inOrder 0 G = true) :
-    ∀ (p : Prog) (cv ci : Trie Nat) (d : Nat), Tied (Bound cd L env G) cv ci →
-      ∀ (pre rest : List Node), G = pre ++ ((p.comp ci d pre.length).nodes ++ rest) →
-        (p.comp ci d pre.length).outs.map (Adder.den cd L env G) = p.den cd cv d
-  | .ret outs, cv, ci, d, ht, pre, rest, hG => by
-      simp only [Prog.comp, Prog.den] at hG ⊢
-      exact compOuts_ok hs d ht outs pre rest hG
-  | .let_ a b, cv, ci, d, ht, pre, rest, hG => by
-      simp only [Prog.comp, Prog.den, List.append_assoc] at hG ⊢
-      obtain ⟨la, va⟩ := Adder.comp_ok hs a cv ci d ht pre _ hG
-      have hb := Prog.comp_ok hs b _ _ (d + 1) (ht.put d (v := a.den cd cv d) ⟨la, va⟩)
-        (pre ++ (Adder.comp a ci d pre.length).2) rest (by rw [List.length_append, List.append_assoc]; exact hG)
-      rw [List.length_append] at hb
-      exact hb
-  | .req c data b, cv, ci, d, ht, pre, rest, hG => by
-      simp only [Prog.comp, Prog.den, List.append_assoc] at hG ⊢
-      have hb := Prog.comp_ok hs b cv ci d ht (pre ++ (Adder.comp c ci d pre.length).2) rest
+/-- Each read as a field element: their nodes have their residues. -/
+theorem liftOuts_ok (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}
+    (ht : Tied (Bound cd L env G lo hi) cv ci) :
+    ∀ (es : List E), es.all (fun e => loose e (strict lo hi e)) = true →
+      ∀ (pre rest : List Node), G = pre ++ ((compOuts true es ci sz pre.length).2 ++ rest) →
+        (compOuts true es ci sz pre.length).1.map (den cd L env G) = (denOuts cd es cv r).map (· % P)
+  | [], _, _, _, _ => rfl
+  | e :: es, hst, pre, rest, hG => by
+      simp only [List.all_cons, Bool.and_eq_true] at hst
+      simp only [compOuts, List.append_assoc] at hG ⊢
+      obtain ⟨_, v, lt⟩ := lift_ok hs e cv ci (operand_ok hs ht e hst.1 (comp_ok hs hr e cv ci ht)) true pre _ hG
+      have hrest := liftOuts_ok hs hr ht es hst.2 (pre ++ (lift true e pre.length (comp e ci sz pre.length)).2) rest
         (by rw [List.length_append, List.append_assoc]; exact hG)
-      rw [List.length_append] at hb
-      exact hb
-
-/-- The same for what a call does: the requirements are asked in the order
-    the body asks them. -/
-theorem Prog.out_ok (hs : inOrder 0 G = true) :
-    ∀ (p : Prog) (cv ci : Trie Nat) (d : Nat), Tied (Bound cd L env G) cv ci →
-      ∀ (pre rest : List Node), G = pre ++ ((p.comp ci d pre.length).nodes ++ rest) →
-        outcomeOf cd L env G (p.comp ci d pre.length).outs (p.comp ci d pre.length).requires = p.out cd cv d
-  | .ret outs, cv, ci, d, ht, pre, rest, hG => by
-      simp only [Prog.comp, Prog.out] at hG ⊢
-      rw [outcomeOf, compOuts_ok hs d ht outs pre rest hG]
-  | .let_ a b, cv, ci, d, ht, pre, rest, hG => by
-      simp only [Prog.comp, Prog.out, List.append_assoc] at hG ⊢
-      obtain ⟨la, va⟩ := Adder.comp_ok hs a cv ci d ht pre _ hG
-      have hb := Prog.out_ok hs b _ _ (d + 1) (ht.put d (v := a.den cd cv d) ⟨la, va⟩)
-        (pre ++ (Adder.comp a ci d pre.length).2) rest (by rw [List.length_append, List.append_assoc]; exact hG)
-      rw [List.length_append] at hb
-      exact hb
-  | .req c data b, cv, ci, d, ht, pre, rest, hG => by
-      simp only [Prog.comp, Prog.out, List.append_assoc] at hG ⊢
-      obtain ⟨_, vc⟩ := Adder.comp_ok hs c cv ci d ht pre _ hG
-      have hb := Prog.out_ok hs b cv ci d ht (pre ++ (Adder.comp c ci d pre.length).2) rest
-        (by rw [List.length_append, List.append_assoc]; exact hG)
-      rw [List.length_append] at hb
-      simp only [outcomeOf, vc, hb, Outcome.require]
+      rw [List.length_append] at hrest
+      simp only [List.map, denOuts, hrest, ← v, Nat.mod_eq_of_lt (lt rfl)]
 
 end
 
+/-! ### A loop: the kernel's turns are the function's steps -/
+
+theorem untup_length : ∀ (k : Nat) (s : Tup k), (untup k s).length = k
+  | 0, _ => rfl
+  | 1, _ => rfl
+  | k + 2, s => by simp [untup, untup_length (k + 1) s.2]
+
+theorem untup_tup : ∀ (k : Nat) (l : List Nat), l.length = k → untup k (tup k l) = l
+  | 0, [], _ => rfl
+  | 1, [_], _ => rfl
+  | k + 2, a :: l, h => by
+      simp only [untup, tup, nth, List.drop_succ_cons, List.drop_zero]
+      rw [untup_tup (k + 1) l (by simpa using h)]
+
+/-- TURNS. Where one turn of a body's nodes is one step on the state, what
+    it carries kept, every number of turns is that many steps. `D` is the
+    step; the state is residues before each and after. -/
+theorem turns_ok {cd : Calldata} {nodes : List Node} {next : List Nat} {k size : Nat} {κ : List Nat}
+    (D : Nat → List Nat → List Nat)
+    (hturn : ∀ (t : Nat) (σ : List Nat), σ.length = k → (∀ i, nth σ i < P) →
+      turn cd nodes next size t (σ ++ κ) = D t σ ++ κ ∧ (D t σ).length = k ∧ ∀ i, nth (D t σ) i < P) :
+    ∀ (n : Nat) (s : Tup k), (∀ i, nth (untup k s) i < P) →
+      turns cd nodes next size n (untup k s ++ κ) = untup k (iterate n s fun t s => tup k (D t (untup k s))) ++ κ ∧
+        ∀ i, nth (untup k (iterate n s fun t s => tup k (D t (untup k s)))) i < P
+  | 0, _, hf => ⟨rfl, hf⟩
+  | n + 1, s, hf => by
+      obtain ⟨ht, hl, hd⟩ := hturn (n + 1) (untup k s) (untup_length k s) hf
+      have ih := turns_ok D hturn n (tup k (D (n + 1) (untup k s))) (by rw [untup_tup k _ hl]; exact hd)
+      rw [untup_tup k _ hl] at ih
+      rw [turns, ht]
+      exact ih
+
+/-- A residue: a field node's value. -/
+theorem field_lt {cd : Calldata} {L : Loops} {env : Env} {G : List Node} (hs : inOrder G 0 G = true) :
+    ∀ (l : List Nat), residues G l = true → ∀ i, nth (l.map (den cd L env G)) i < P
+  | [], _, _ => (by decide : 0 < P)
+  | x :: l, h, i => by
+      simp only [residues, Bool.and_eq_true] at h
+      cases i with
+      | succ i => exact field_lt hs l h.2 i
+      | zero =>
+        have hP : 0 < P := by decide
+        cases hn : nodeAt G x with
+        | none => simp [hn] at h
+        | some n =>
+          have hf : residueNode n = true := by simpa [hn] using h.1
+          have hb := inOrder_at G 0 x n hs hn
+          rw [Nat.zero_add] at hb
+          show den cd L env G x < P
+          cases n <;> first | (simp [residueNode] at hf; done) | skip
+          all_goals try simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
+          all_goals first
+            | rw [den_input cd L env G hn]
+            | rw [den_const cd L env G hn]
+            | rw [den_add cd L env G hn hb.1 hb.2]
+            | rw [den_mul cd L env G hn hb.1 hb.2]
+            | rw [den_neg cd L env G hn hb]
+            | rw [den_ofWord cd L env G hn hb]
+            | rw [den_var cd L env G hn]
+            | rw [den_pick cd L env G hn]
+            | rw [den_loop cd L env G hn (belowB_sound _ hb.1)]
+          all_goals exact Nat.mod_lt _ hP
+
+/-- A parameter of a loop's body is its component of the state, as a residue. -/
+theorem param_den {cd : Calldata} (nodes : List Node) (τ : List Nat) (t : Nat) {j : Nat} (hj : j < τ.length) :
+    den cd noLoops (loopEnv τ.length τ t) ((List.range' 0 τ.length).map Node.var ++ nodes) j = nth τ j % P := by
+  have hat := block_at Node.var τ.length 0 [] nodes j hj
+  simp only [List.nil_append, List.length_nil, Nat.zero_add] at hat
+  rw [den_var cd _ _ _ hat]
+  simp [loopEnv, Nat.ne_of_lt hj]
+
+/-- The parameters of a body are tied to the state `σ` as it is, while it
+    is residues, and to what is carried, `κ`, by its residue. -/
+theorem params_tied {cd : Calldata} (nodes : List Node) (σ κ : List Nat) (t : Nat) (hσ : ∀ i, nth σ i < P) :
+    Tied (Bound cd noLoops (loopEnv (σ ++ κ.map (· % P)).length (σ ++ κ.map (· % P)) t)
+        ((List.range' 0 (σ ++ κ.map (· % P)).length).map Node.var ++ nodes) σ.length (σ.length + κ.length))
+      (puts .nil 0 (σ ++ κ)) (puts .nil 0 (List.range' 0 (σ ++ κ.map (· % P)).length)) := by
+  refine (Tied.nil _).puts 0 (by simp) fun j hj => ?_
+  have hj' : j < (σ ++ κ.map (· % P)).length := by simpa using hj
+  have hd := param_den (cd := cd) nodes (σ ++ κ.map (· % P)) t hj'
+  have hl : j < ((List.range' 0 (σ ++ κ.map (· % P)).length).map Node.var ++ nodes).length := by
+    simp only [List.length_append, List.length_map, List.length_range'] at hj' ⊢
+    omega
+  rw [Nat.zero_add, nth_range' _ _ _ hj', Nat.zero_add]
+  by_cases h : j < σ.length
+  · rw [nth_append_left _ _ _ h, Nat.mod_eq_of_lt (hσ j)] at hd
+    rw [nth_append_left _ _ _ h]
+    exact ⟨hl, by rw [hd], fun _ => hd⟩
+  · obtain ⟨i, rfl⟩ : ∃ i, j = σ.length + i := ⟨j - σ.length, by omega⟩
+    rw [nth_append_right, nth_mod] at hd
+    rw [nth_append_right]
+    refine ⟨hl, by rw [hd, Nat.mod_mod, Nat.mod_mod], fun hn => absurd ⟨Nat.le_add_right _ _, ?_⟩ hn⟩
+    simp only [List.length_append, List.length_map] at hj'
+    exact hj'
+
+theorem denOuts_length (cd : Calldata) : ∀ (es : List E) (ctx : Trie Nat) (r : Nat),
+    (denOuts cd es ctx r).length = es.length
+  | [], _, _ => rfl
+  | _ :: es, ctx, r => by simp [denOuts, denOuts_length cd es ctx r]
+
+theorem simple_bodies : ∀ (p : Prog) (ci : Trie Nat) (d sz n nb : Nat), p.simple = true →
+    (p.comp ci d sz n nb).bodies = []
+  | .ret _, _, _, _, _, _, _ => rfl
+  | .let_ _ b, _, _, _, _, _, h => simple_bodies b _ _ _ _ _ h
+  | .req .., _, _, _, _, _, h => by simp [Prog.simple] at h
+  | .loop .., _, _, _, _, _, h => by simp [Prog.simple] at h
+
+/-- BODY. The nodes of a body that passes compute it, loops and all: what
+    it returns where no requirement fails, and what a call of it does. -/
+theorem Prog.comp_ok (cd : Calldata) :
+    ∀ (p : Prog) (L : Loops) (env : Env) (G : List Node) (Bs : List Body) (sz r lo hi : Nat),
+      inOrder G 0 G = true → env sz = r →
+      (∀ b B, bodyAt Bs b = some B → ∀ t τ, L b t τ = turns cd B.nodes B.next B.next.length t τ) →
+      ∀ (cv ci : Trie Nat) (d : Nat), Tied (Bound cd L env G lo hi) cv ci → p.ok lo hi = true →
+      ∀ (pre rest : List Node) (bpre brest : List Body),
+        G = pre ++ ((p.comp ci d sz pre.length bpre.length).nodes ++ rest) →
+        Bs = bpre ++ ((p.comp ci d sz pre.length bpre.length).bodies ++ brest) →
+        (p.comp ci d sz pre.length bpre.length).outs.map (Adder.den cd L env G) = p.den cd cv d r ∧
+          outcomeOf cd L env G (p.comp ci d sz pre.length bpre.length).outs
+            (p.comp ci d sz pre.length bpre.length).requires = p.out cd cv d r
+  | .ret outs, L, env, G, Bs, sz, r, lo, hi, hs, hr, _, cv, ci, d, ht, hok, pre, rest, bpre, brest, hG, _ => by
+      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok] at hG hok ⊢
+      have h := compOuts_ok hs hr ht outs hok pre rest hG
+      exact ⟨h, by rw [outcomeOf, h]⟩
+  | .let_ a b, L, env, G, Bs, sz, r, lo, hi, hs, hr, hL, cv, ci, d, ht, hok, pre, rest, bpre, brest, hG, hB => by
+      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hok ⊢
+      obtain ⟨la, va⟩ := Adder.comp_ok hs hr a cv ci ht hok.1 pre _ hG
+      have hb := Prog.comp_ok cd b L env G Bs sz r lo hi hs hr hL _ _ (d + 1)
+        (ht.put d (v := a.den cd cv r) ⟨la, by rw [va], fun _ => va⟩) hok.2
+        (pre ++ (Adder.comp a ci sz pre.length).2) rest bpre brest
+        (by rw [List.length_append, List.append_assoc]; exact hG) (by rw [List.length_append]; exact hB)
+      rw [List.length_append] at hb
+      exact hb
+  | .req c data b, L, env, G, Bs, sz, r, lo, hi, hs, hr, hL, cv, ci, d, ht, hok, pre, rest, bpre, brest, hG, hB => by
+      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hok ⊢
+      obtain ⟨_, vc⟩ := Adder.comp_ok hs hr c cv ci ht hok.1 pre _ hG
+      have hb := Prog.comp_ok cd b L env G Bs sz r lo hi hs hr hL cv ci d ht hok.2
+        (pre ++ (Adder.comp c ci sz pre.length).2) rest bpre brest
+        (by rw [List.length_append, List.append_assoc]; exact hG) (by rw [List.length_append]; exact hB)
+      rw [List.length_append] at hb
+      exact ⟨hb.1, by simp only [outcomeOf, vc, hb.2, Outcome.require]⟩
+  | .loop count init carried body rest', L, env, G, Bs, sz, r, lo, hi, hs, hr, hL, cv, ci, d, ht, hok, pre, rest,
+      bpre, brest, hG, hB => by
+      have hP : 0 < P := by decide
+      simp only [Prog.ok, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hok
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨hne, hinit⟩, hcar⟩, hsimple⟩, hbody⟩, hbs⟩, hlen⟩, hfield⟩, hrest⟩ := hok
+      have hk : 0 < init.length := by cases init <;> simp_all
+      simp only [Prog.comp, Prog.den, Prog.out, List.append_assoc, List.cons_append] at hG hB ⊢
+      -- What is carried, where the loop starts from, and the names of both.
+      have hκ := liftOuts_ok hs hr ht carried hcar pre _ hG
+      have hσ := compOuts_ok hs hr ht init hinit (pre ++ (compOuts true carried ci sz pre.length).2) _
+        (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at hσ
+      have hκl := denOuts_length cd carried cv r
+      have hσl := denOuts_length cd init cv r
+      generalize compOuts true carried ci sz pre.length = rc at hG hB hκ hσ ⊢
+      generalize compOuts false init ci sz (pre.length + rc.2.length) = ri at hG hB hσ ⊢
+      generalize denOuts cd carried cv r = κ at hκ hκl ⊢
+      generalize denOuts cd init cv r = σ₀ at hσ hσl ⊢
+      -- The loop's nodes: one for each component of the state it ends in.
+      have hnode : ∀ j, j < init.length + carried.length →
+          nodeAt G (pre.length + rc.2.length + ri.2.length + j) = some (.loop bpre.length count (ri.1 ++ rc.1) j) := by
+        intro j hj
+        rw [hG, ← List.append_assoc rc.2, ← List.append_assoc pre,
+          show pre.length + rc.2.length + ri.2.length = (pre ++ (rc.2 ++ ri.2)).length by simp [Nat.add_assoc],
+          show Node.loop bpre.length count (ri.1 ++ rc.1) j = Node.loop bpre.length count (ri.1 ++ rc.1) (0 + j) by
+            rw [Nat.zero_add]]
+        exact block_at _ _ 0 _ _ j hj
+      have hfirst := inOrder_at G 0 _ _ hs (hnode 0 (by omega))
+      simp only [Nat.zero_add, Nat.add_zero, readsB, bne_self_eq_false, Bool.false_or, Bool.and_eq_true] at hfirst
+      have hstart := field_lt (cd := cd) (L := L) (env := env) hs _ hfirst.2
+      rw [List.map_append, hσ, hκ] at hstart
+      have hσ₀ : ∀ i, nth σ₀ i < P := fun i => by
+        by_cases h : i < σ₀.length
+        · rw [← nth_append_left σ₀ (κ.map (· % P)) i h]; exact hstart i
+        · rw [nth_ge σ₀ i (by omega)]; exact hP
+      -- One turn of the body's nodes is the body, once.
+      obtain ⟨fb, hfb⟩ : ∃ fb, fb = Prog.comp body (puts .nil 0 (List.range' 0 (init.length + carried.length)))
+          (init.length + carried.length) (init.length + carried.length) (init.length + carried.length) 0 := ⟨_, rfl⟩
+      rw [← hfb] at hB hbs hlen hfield
+      have hturn : ∀ (t : Nat) (σ : List Nat), σ.length = init.length → (∀ i, nth σ i < P) →
+          turn cd ((List.range' 0 (init.length + carried.length)).map Node.var ++ fb.nodes)
+              (fb.outs ++ List.range' init.length carried.length) (init.length + carried.length) t
+              (σ ++ κ.map (· % P)) =
+            body.den cd (puts .nil 0 (σ ++ κ)) (init.length + carried.length) t ++ κ.map (· % P) ∧
+          (body.den cd (puts .nil 0 (σ ++ κ)) (init.length + carried.length) t).length = init.length ∧
+          ∀ i, nth (body.den cd (puts .nil 0 (σ ++ κ)) (init.length + carried.length) t) i < P := by
+        intro t σ hl hf
+        subst hfb
+        have hτ : (σ ++ κ.map (· % P)).length = init.length + carried.length := by simp [hl, hκl]
+        have htied := params_tied (cd := cd) (Prog.comp body (puts .nil 0 (List.range' 0 (init.length + carried.length)))
+          (init.length + carried.length) (init.length + carried.length) (init.length + carried.length) 0).nodes σ κ t hf
+        rw [hτ, hl, hκl] at htied
+        have ih := (Prog.comp_ok cd body noLoops _ _ [] (init.length + carried.length) t init.length
+          (init.length + carried.length) hbs (by simp [loopEnv]) (fun b B h => by simp [bodyAt] at h) _ _
+          (init.length + carried.length) htied hbody ((List.range' 0 (init.length + carried.length)).map Node.var) []
+          [] [] (by simp) (by simp [simple_bodies body _ _ _ _ _ hsimple])).1
+        simp only [List.length_map, List.length_range', List.length_nil] at ih
+        refine ⟨?_, by rw [← ih, List.length_map, hlen], fun i => by rw [← ih]; exact field_lt hbs _ hfield i⟩
+        rw [turn, List.map_append, ih]
+        congr 1
+        have := map_range' (Adder.den cd noLoops (loopEnv (init.length + carried.length) (σ ++ κ.map (· % P)) t) _)
+          (κ.map (· % P)) init.length fun j hj => by
+            have hj' : init.length + j < (σ ++ κ.map (· % P)).length := by
+              simp only [List.length_map] at hj; omega
+            have hd := param_den (cd := cd) (Prog.comp body (puts .nil 0 (List.range' 0 (init.length + carried.length)))
+              (init.length + carried.length) (init.length + carried.length) (init.length + carried.length) 0).nodes
+              (σ ++ κ.map (· % P)) t hj'
+            have e : nth (σ ++ κ.map (· % P)) (init.length + j) = nth (κ.map (· % P)) j := by
+              rw [← hl]; exact nth_append_right _ _ _
+            rw [hτ, e, nth_mod, Nat.mod_mod, ← nth_mod] at hd
+            exact hd
+        rwa [List.length_map, hκl] at this
+      -- So every number of turns is that many steps, from where the loop starts.
+      obtain ⟨hturns, hend⟩ := turns_ok (fun t σ => body.den cd (puts .nil 0 (σ ++ κ)) (init.length + carried.length) t)
+        hturn (cd count) (tup init.length σ₀) (by rw [untup_tup _ _ hσl]; exact hσ₀)
+      rw [untup_tup _ _ hσl] at hturns
+      have hbody_at : bodyAt Bs bpre.length = some ⟨(List.range' 0 (init.length + carried.length)).map Node.var ++
+          fb.nodes, fb.outs ++ List.range' init.length carried.length⟩ := by rw [hB]; exact bodyAt_append _ _ _
+      have hloop : ∀ j, j < init.length → Adder.den cd L env G (pre.length + rc.2.length + ri.2.length + j) =
+          nth (loopEnd init.length (cd count) σ₀ κ fun c t => body.den cd c (init.length + carried.length) t) j := by
+        intro j hj
+        have hat := hnode j (by omega)
+        have hb := inOrder_at G 0 _ _ hs hat
+        simp only [Nat.zero_add, readsB, Bool.and_eq_true] at hb
+        rw [den_loop cd L env G hat (belowB_sound _ hb.1), List.map_append, hσ, hκ, hL _ _ hbody_at]
+        simp only [List.length_append, List.length_range', hlen]
+        rw [hturns, nth_append_left _ _ _ (by rw [untup_length]; exact hj)]
+        exact Nat.mod_eq_of_lt (hend j)
+      -- The state the loop ends in is bound for what follows.
+      have htied : Tied (Bound cd L env G lo hi)
+          (puts cv d (loopEnd init.length (cd count) σ₀ κ fun c t => body.den cd c (init.length + carried.length) t))
+          (puts ci d (List.range' (pre.length + rc.2.length + ri.2.length) init.length)) :=
+        ht.puts d (by rw [List.length_range', loopEnd, untup_length]) fun j hj => by
+          have hj' : j < init.length := by rwa [loopEnd, untup_length] at hj
+          rw [nth_range' _ _ _ hj']
+          exact ⟨nodeAt_within _ _ _ (hnode j (by omega)), by rw [hloop j hj'], fun _ => hloop j hj'⟩
+      have e : (pre ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + carried.length)).map
+          (Node.loop bpre.length count (ri.1 ++ rc.1))))).length =
+          pre.length + rc.2.length + ri.2.length + (init.length + carried.length) := by
+        simp only [List.length_append, List.length_map, List.length_range']
+        omega
+      have hb := Prog.comp_ok cd rest' L env G Bs sz r lo hi hs hr hL _ _ (d + init.length) htied hrest
+        (pre ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + carried.length)).map
+          (Node.loop bpre.length count (ri.1 ++ rc.1))))) rest
+        (bpre ++ [⟨(List.range' 0 (init.length + carried.length)).map Node.var ++ fb.nodes,
+          fb.outs ++ List.range' init.length carried.length⟩]) brest
+        (by rw [e, List.length_append, List.length_singleton]; simp only [List.append_assoc]; exact hG)
+        (by rw [e, List.length_append, List.length_singleton]
+            simp only [List.append_assoc, List.cons_append, List.nil_append]; exact hB)
+      rw [e, List.length_append, List.length_singleton] at hb
+      exact hb
+
 /-! ### The kernel of a function -/
 
-/-- A kernel that is these nodes, with these outputs and requirements. -/
+/-- A kernel that is these nodes, with these outputs, requirements and loop bodies. -/
 def kernelOf (f : Flat) : K (List V) := fun s =>
   (f.outs.map V.mk,
     { s with rev := f.nodes.reverse ++ s.rev, count := s.count + f.nodes.length,
-             requires := f.requires.reverse ++ s.requires })
+             bodies := s.bodies ++ f.bodies, requires := f.requires.reverse ++ s.requires })
 
-theorem compile_kernelOf (f : Flat) : compile (kernelOf f) = ⟨f.nodes, f.outs, [], f.requires⟩ := by
+theorem compile_kernelOf (f : Flat) : compile (kernelOf f) = ⟨f.nodes, f.outs, f.bodies, f.requires⟩ := by
   simp [compile, kernelOf, List.map_map, Function.comp_def]
 
 /-- The kernel a function's body compiles to. -/
-def Prog.kernel (p : Prog) : K (List V) := kernelOf (p.comp .nil 0 0)
+def Prog.kernel (p : Prog) : K (List V) := kernelOf (p.comp .nil 0 0 0 0)
+
+theorem plain_ok (cd : Calldata) (p : Prog) (hs : p.checked = true) :
+    denote p.kernel cd = p.den cd .nil 0 0 ∧ outcome p.kernel cd = p.out cd .nil 0 0 := by
+  simp only [Prog.checked, Bool.and_eq_true] at hs
+  unfold denote outcome Prog.kernel
+  rw [compile_kernelOf]
+  exact Prog.comp_ok cd p _ noEnv _ (p.comp .nil 0 0 0 0).bodies 0 0 0 0 hs.1 rfl
+    (fun b B h t τ => loopsOf_at cd h t τ) .nil .nil 0 (Tied.nil _) hs.2 [] [] [] [] (by simp) (by simp)
 
 /-- PLAIN. The kernel of a function's body computes the body: what its
     theorem about bytecode says of the kernel, it says of the function. -/
-theorem denote_plain (cd : Calldata) (p : Prog) (hs : inOrder 0 (p.comp .nil 0 0).nodes = true) :
-    denote p.kernel cd = p.den cd .nil 0 := by
-  unfold denote Prog.kernel
-  rw [compile_kernelOf]
-  exact Prog.comp_ok (G := (p.comp .nil 0 0).nodes) hs p .nil .nil 0 (Tied.nil _) [] [] (by simp)
+theorem denote_plain (cd : Calldata) (p : Prog) (hs : p.checked = true) : denote p.kernel cd = p.den cd .nil 0 0 :=
+  (plain_ok cd p hs).1
 
 /-- The same for a body that may revert: a call of its kernel does what a
     call of the body does. -/
-theorem outcome_plain (cd : Calldata) (p : Prog) (hs : inOrder 0 (p.comp .nil 0 0).nodes = true) :
-    outcome p.kernel cd = p.out cd .nil 0 := by
-  unfold outcome Prog.kernel
-  rw [compile_kernelOf]
-  exact Prog.out_ok (G := (p.comp .nil 0 0).nodes) hs p .nil .nil 0 (Tied.nil _) [] [] (by simp)
+theorem outcome_plain (cd : Calldata) (p : Prog) (hs : p.checked = true) : outcome p.kernel cd = p.out cd .nil 0 0 :=
+  (plain_ok cd p hs).2
 
 end Adder
 

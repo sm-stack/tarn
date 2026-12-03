@@ -135,6 +135,13 @@ inductive Node where
   | wloop (body count : Nat) (init : List Nat) (j : Nat)
   deriving DecidableEq, Repr
 
+/-- The least 2^k - 1 that is at least `n`. -/
+def maskFor (n : Nat) : Nat := go n 0
+where
+  go : Nat → Nat → Nat
+    | 0, m => m
+    | fuel + 1, m => if n ≤ m then m else go fuel (2 * m + 1)
+
 /-- Calldata, as the 32-byte word found at each byte offset. -/
 abbrev Calldata := Nat → Nat
 

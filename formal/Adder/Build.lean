@@ -199,13 +199,6 @@ structure Turn where
   /-- The body's parameter that holds the turns left. -/
   param : Nat
 
-/-- The least 2^k - 1 that is at least `n`. -/
-def maskFor (n : Nat) : Nat := go n 0
-where
-  go : Nat → Nat → Nat
-    | 0, m => m
-    | fuel + 1, m => if n ≤ m then m else go fuel (2 * m + 1)
-
 /-- This turn's constant from a table: `xs[r - 1]` when `r` turns are left, so
     the last turn reads `xs[0]`. That holds while the loop has at most
     `xs.length` turns. With more, the entry is 0 up to the next power of two,

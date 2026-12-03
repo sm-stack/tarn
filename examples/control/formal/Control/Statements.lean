@@ -6,6 +6,13 @@ What to read: the kernels (`Control/Pick.lean`, `Control/Pow.lean`,
 `formal/Adder`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
+
+`powPlain_bytecode` and `roundsPlain_bytecode` state ordinary Lean
+functions. To read them takes the functions (`Control/Plain.lean`, with the
+constants of `Control/Rounds.lean`), what they are written with
+(`formal/Adder/Plain.lean`: the arithmetic, `iterate` and `entryAt`; and
+`P`, `maskFor` and `Outcome` in `Lang.lean`), and `Evm.lean` with
+`Calldata` and `W`: nothing of the kernel language, and no loop of it.
 -/
 import Adder.Sound
 import Control.Pick
@@ -14,6 +21,9 @@ import Control.Pow
 import Control.PowArtifact
 import Control.Rounds
 import Control.RoundsArtifact
+import Control.Plain
+import Control.PowPlainArtifact
+import Control.RoundsPlainArtifact
 
 open Adder
 
@@ -61,5 +71,33 @@ theorem rounds_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Control.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms rounds_bytecode
+
+/-- The bytes compiled from `powPlain`: those of `powCode`. -/
+def powPlainCode : List Nat := PowPlainArtifact.code
+
+/-- On every calldata, however many turns it asks for, the code returns
+    `powPlain` of the two argument words: the function as it is written. -/
+theorem powPlain_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd powPlainCode [powPlain (cd 4) (cd 36)] := by
+  have h : Returns cd powPlainCode (denote powPlain.kernel cd) := PowPlainArtifact.returns cd hcd
+  rwa [powPlain.denote] at h
+
+/-- info: 'Control.powPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms powPlain_bytecode
+
+/-- The bytes compiled from `roundsPlain`: those of `roundsCode`. -/
+def roundsPlainCode : List Nat := RoundsPlainArtifact.code
+
+/-- On every calldata the code does what `roundsPlain` of the two argument
+    words is: a revert from 17 turns on, and else the state after them. -/
+theorem roundsPlain_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd roundsPlainCode (roundsPlain (cd 4) (cd 36)) := by
+  have h : Runs cd roundsPlainCode (outcome roundsPlain.kernel cd) := RoundsPlainArtifact.runs cd hcd
+  rwa [roundsPlain.outcome] at h
+
+/-- info: 'Control.roundsPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms roundsPlain_bytecode
 
 end Control

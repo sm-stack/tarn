@@ -195,8 +195,21 @@ compile to the bytes of the kernels written with `Build`, 152 and 6,383 of
 them; each example's check compares the files. Reading `permutePlain` and
 proving it is the kernel takes 2 s. What depends on a number not known as
 the function is read is refused: a `match` or a recursion on an argument,
-Lean's own `+` or `if` on one. So is a number of 2^256 or more. No loop on
-an input can be written this way yet.
+Lean's own `+` or `if` on one. So is a number of 2^256 or more.
+
+A loop is `iterate` on an argument:
+
+    def powPlain (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
+
+`iterate n init step` is `step` applied `n` times, each told how many are
+left; `entryAt table r` is a table's entry for a turn, `table[r - 1]`. The
+state is a number or a tuple of numbers. The kernel's loop keeps its state
+as residues, so the state must be field arithmetic from the start and after
+each turn (`felt x` is the word `x` read as a field element), and what the
+step takes from outside the loop, here `x`, it may only add, multiply or
+negate as a field element. The reader refuses anything else and says why.
+`powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
+`pow` and `rounds`, 108 and 696 of them.
 
 ## Layout
 
@@ -334,6 +347,16 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
 - A field element is still doubled with ADD, not SHL.
+- What the optimizer produces depends on the order the source wrote its
+  nodes in. `permutePlain` first reads the diagonal's constants inside the
+  first partial round, where `permute` builds them before it: loop
+  detection then finds 55 turns, not 56 (3,955 B against 3,896), and with
+  those constants placed first the straight-line build is 3 B smaller than
+  `permute`. Not fixed: the shared copy should be ordered by a rule of its
+  own, and every artifact compared before and after.
+- A loop of a function read by `plain_kernel` counts on an argument, keeps
+  field elements, and reads a table by the turns left: its first `n`
+  entries cannot be read in order.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. Its agreement with a real EVM rests on the revm
   run.
