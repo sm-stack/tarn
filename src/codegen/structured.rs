@@ -260,7 +260,7 @@ impl<'a> Emitter<'a> {
 
     /// Bring the condition of a branch to the top and take it off.
     fn branch_ops(&self, c: u32) -> Vec<Op> {
-        vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None }]
+        vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![] }]
     }
 
     /// Test the requirements that are due once operation `id` of the kernel
@@ -310,7 +310,7 @@ impl<'a> Emitter<'a> {
             LOp::Const(c) | LOp::Num(c) if !self.pinned(value) => (vec![IMM], vec![c]),
             _ => (vec![value], vec![]),
         };
-        vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None }]
+        vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None, places: vec![] }]
     }
 
     fn pinned(&self, id: u32) -> bool {
@@ -329,7 +329,7 @@ impl<'a> Emitter<'a> {
                 _ => req.push(v),
             }
         }
-        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None }
+        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![] }
     }
 
     /// Lay out loop `l`: its head, its body, and the way out.
@@ -562,7 +562,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
     let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
     if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
         // Only a loop body reduces: it still finds p where the kernel keeps it.
-        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None });
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None, places: vec![] });
     }
     for id in (0..n as u32).filter(|&id| early[id as usize]) {
         b.load(id, &mut prologue);
@@ -654,13 +654,13 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
             op.wit = op.wit.map(global);
         }
         // One turn fewer: adding 2^256 - 1 is subtracting one.
-        ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None });
+        ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None, places: vec![] });
         for (j, &next) in lp.body.outputs.iter().enumerate() {
             let (req, imms) = match lp.body.ops[next as usize] {
                 LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
                 _ => (vec![base + next], vec![]),
             };
-            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None });
+            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None, places: vec![] });
         }
         position.resize(values as usize, 0);
         for (i, &node) in bodies[l].iter().enumerate() {

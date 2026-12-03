@@ -6,23 +6,20 @@ partial ones; a round adds its constants, raises to the fifth power (every
 lane in a full round, lane 0 in a partial one) and multiplies by the matrix.
 
 Written as ordinary Lean functions, with the arithmetic of `Plain.lean`, and
-read as a kernel by `plain_kernel`. This file and `Consts.lean` are the
-source the bytecode is proved against. That it is the hash of the Poseidon
+read as a kernel by `plain_kernel`. This file, `SBox.lean` and `Consts.lean`
+are the source the bytecode is proved against. That it is the hash of the Poseidon
 paper for these parameters is not proved: it agrees with the deployed
 library on the inputs the example's check runs.
 -/
 import Adder.Read
 import Poseidon.Consts
+import Poseidon.SBox
 
 open Adder
 
 namespace Poseidon
 
 abbrev Lanes3 := Nat × Nat × Nat
-
-def fifth (x : Nat) : Nat :=
-  let x2 := fmul x x
-  fmul (fmul x2 x2) x
 
 /-- Each lane becomes the sum, over every lane, of that lane times the entry
     the matrix has from it to this one. -/

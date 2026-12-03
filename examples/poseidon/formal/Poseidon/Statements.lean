@@ -1,14 +1,15 @@
 /-
 STATEMENTS for the Poseidon hashes.
 
-What to read: the function and its constants (`Poseidon/T3.lean`,
-`Poseidon/Consts.lean`), the arithmetic it is written with
+What to read: the functions and their constants (`Poseidon/T3.lean`,
+`Poseidon/T4.lean`, `Poseidon/SBox.lean`, `Poseidon/Consts.lean`), the
+arithmetic they are written with
 (`formal/Adder/Plain.lean`, and `P` in `Lang.lean`), `List.foldl`, and
 `Evm.lean` with `Calldata` and `W`: nothing of the kernel language. The
-checker, its soundness proof and the generated artifact file need no review:
-Lean's kernel checks them.
+checker, its soundness proof and the generated artifact files need no
+review: Lean's kernel checks them.
 
-The theorem says the bytes compute the function. That the function is the
+Each theorem says the bytes compute the function. That the function is the
 Poseidon hash of the paper for these parameters, or what the library
 deployed at the same interface computes, is not proved: the example's check
 runs both on 5,000 inputs.
@@ -16,6 +17,8 @@ runs both on 5,000 inputs.
 import Adder.Sound
 import Poseidon.T3
 import Poseidon.T3Artifact
+import Poseidon.T4
+import Poseidon.T4Artifact
 
 open Adder
 
@@ -35,5 +38,20 @@ theorem poseidonT3_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Poseidon.poseidonT3_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms poseidonT3_bytecode
+
+/-- The bytes compiled from `poseidonT4`. -/
+def t4Code : List Nat := T4Artifact.code
+
+/-- On every calldata the code returns `poseidonT4` of the three argument
+    words. The selector is not examined, and nothing but the three words is
+    read. -/
+theorem poseidonT4_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd t4Code [poseidonT4 (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd t4Code (denote poseidonT4.kernel cd) := T4Artifact.returns cd hcd
+  rwa [poseidonT4.denote] at h
+
+/-- info: 'Poseidon.poseidonT4_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms poseidonT4_bytecode
 
 end Poseidon

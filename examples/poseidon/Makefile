@@ -10,11 +10,13 @@ EXAMPLE := $(ROOT)/target/release/poseidon-rs
 OUT     := baseline/out-r500/Harness.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
-# hash(uint256[2])
+# hash(uint256[2]) and hash(uint256[3])
 T3      := 561558fe
-# Where poseidon-solidity deploys PoseidonT3 on every chain, and where the
-# contracts of `Harness.sol` are linked to it.
+T4      := 20cf0a37
+# Where poseidon-solidity deploys its libraries on every chain, and where
+# the contracts of `Harness.sol` are linked to them.
 T3_AT   := 0x3333333C0A88F9BE4fd23ed0536F9B6c427e3B93
+T4_AT   := 0x4443338EF595F44e0121df4C21102677B142ECF0
 # Words at the edges of the field and of a word: 0, 1, p - 1, p, 2^256 - 1.
 EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
            0000000000000000000000000000000000000000000000000000000000000001 \
@@ -39,9 +41,10 @@ lean:
 # the facts about its kernel of words by the upper one.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) t3 tamper Poseidon.T3Tamper Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.wit T3Tamper.lean
-	cd formal && $(GEN) t3 tamper-facts Poseidon.T3FactsTamper Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.facts T3FactsTamper.lean
-	cd formal && lake env lean T3Tamper.lean && lake env lean T3FactsTamper.lean
+	cd formal && for k in 3 4; do \
+	  $(GEN) t$$k tamper Poseidon.T$${k}Tamper Poseidon.T$${k}Artifact ../artifacts/t$$k.hex ../artifacts/t$$k.ir ../artifacts/t$$k.wit T$${k}Tamper.lean && \
+	  $(GEN) t$$k tamper-facts Poseidon.T$${k}FactsTamper Poseidon.T$${k}Artifact ../artifacts/t$$k.hex ../artifacts/t$$k.ir ../artifacts/t$$k.facts T$${k}FactsTamper.lean && \
+	  lake env lean T$${k}Tamper.lean && lake env lean T$${k}FactsTamper.lean || exit 1; done
 
 # The baseline is the library as it is deployed: `baseline/deployed` holds
 # the code at poseidon-solidity's addresses on Ethereum mainnet, fetched with
@@ -55,22 +58,27 @@ diff: tools harness
 	for a in $(EDGES); do for b in $(EDGES); do echo "$$a$$b"; done; done > out/edges2.txt
 	$(EVMRUN) diff baseline/deployed/PoseidonT3.hex artifacts/t3.hex 2 5000 $(T3) in:out/edges2.txt
 	$(EVMRUN) diff baseline/deployed/PoseidonT3.hex $(OUT)/Caller3.json 2 5000 $(T3) $(T3_AT)=artifacts/t3.hex
+	for a in $(EDGES); do for b in $(EDGES); do for c in $(EDGES); do echo "$$a$$b$$c"; done; done; done > out/edges3.txt
+	$(EVMRUN) diff baseline/deployed/PoseidonT4.hex artifacts/t4.hex 3 5000 $(T4) in:out/edges3.txt
+	$(EVMRUN) diff baseline/deployed/PoseidonT4.hex $(OUT)/Caller4.json 3 5000 $(T4) $(T4_AT)=artifacts/t4.hex
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Poseidon.T3
-	cd formal && $(EXPORT) t3 > ../out/t3.graph
+	cd formal && lake build Poseidon.T3 Poseidon.T4
+	cd formal && $(EXPORT) t3 > ../out/t3.graph && $(EXPORT) t4 > ../out/t4.graph
 	$(ADDER) lean out/t3.graph artifacts t3
-	# The partial rounds as a loop are smaller and cost more than the
-	# library: not kept.
-	rm -f artifacts/t3-loop.*
+	# T4's sixteen matrix entries do not all fit on the stack: the code
+	# generator keeps some in memory (about six minutes, for the tries).
+	$(ADDER) lean out/t4.graph artifacts t4
+	# The partial rounds as a loop cost more than the library: not kept.
+	rm -f artifacts/t3-loop.* artifacts/t4-loop.*
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Poseidon.T3
-	cd formal && $(GEN) t3 artifact Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.facts ../artifacts/t3.wit Poseidon/T3Artifact.lean
+	cd formal && lake build Poseidon.T3 Poseidon.T4
+	cd formal && for k in 3 4; do $(GEN) t$$k artifact Poseidon.T$${k}Artifact ../artifacts/t$$k.hex ../artifacts/t$$k.ir ../artifacts/t$$k.facts ../artifacts/t$$k.wit Poseidon/T$${k}Artifact.lean || exit 1; done
 
 consts: tools
 	$(EXAMPLE) consts baseline/src/PoseidonT3.sol baseline/src/PoseidonT4.sol formal/Poseidon/Consts.lean

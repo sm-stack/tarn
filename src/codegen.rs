@@ -85,6 +85,9 @@ struct Op {
     /// The lowered operation this instruction computes, where the Lean checker
     /// asks which node it is.
     wit: Option<u32>,
+    /// For an immediate that is kept in memory, where: it is then loaded
+    /// from there and not pushed. Shorter than `imms` where none is.
+    places: Vec<Option<usize>>,
 }
 
 impl Op {
@@ -121,6 +124,9 @@ struct Builder<'a> {
     /// Memory offset of each table of a loop body. There `ptr` names the
     /// loop's counter.
     table_base: Vec<usize>,
+    /// Wide constants read more than once that are kept in memory, where the
+    /// stack has no room for them all, each with its offset.
+    stored: HashMap<u32, usize>,
     runs: u64,
 }
 
@@ -147,6 +153,7 @@ impl<'a> Builder<'a> {
             columns: HashMap::new(),
             fetched: HashSet::new(),
             table_base: Vec::new(),
+            stored: HashMap::new(),
             runs: opt.runs,
         }
     }
@@ -155,18 +162,45 @@ impl<'a> Builder<'a> {
         self.low.ops.len() + 3
     }
 
-    /// A wide constant read more than once lives on the stack; others are pushed where used.
+    /// A wide constant read more than once lives on the stack, unless it is
+    /// kept in memory; others are pushed where used.
     fn pinned(&self, id: u32) -> bool {
         match self.low.ops[id as usize] {
-            LOp::Const(c) | LOp::Num(c) => self.pin && self.uses[id as usize] >= 2 && c.byte_len() >= 8,
+            LOp::Const(c) | LOp::Num(c) => self.pin && self.uses[id as usize] >= 2 && c.byte_len() >= 8 && !self.stored.contains_key(&id),
             _ => true,
         }
+    }
+
+    /// Keeps on the stack only the `keep` most read of the constants that
+    /// would live there, and the rest in memory from offset `from` on.
+    fn store_beyond(&mut self, keep: usize, from: usize) {
+        let mut ids: Vec<u32> =
+            (0..self.low.ops.len() as u32).filter(|&id| matches!(self.low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && self.pinned(id)).collect();
+        ids.sort_by_key(|&id| std::cmp::Reverse(self.uses[id as usize]));
+        for (at, &id) in ids.iter().skip(keep).enumerate() {
+            self.stored.insert(id, from + 32 * at);
+        }
+    }
+
+    /// The instructions that put each constant kept in memory there.
+    fn stores(&self) -> Vec<Op> {
+        let mut kept: Vec<(usize, u32)> = self.stored.iter().map(|(&id, &at)| (at, id)).collect();
+        kept.sort();
+        kept.into_iter()
+            .map(|(at, id)| {
+                let (LOp::Const(c) | LOp::Num(c)) = self.low.ops[id as usize] else { unreachable!() };
+                let mut tail = push_bytes(c);
+                tail.extend(push_bytes(U256::from(at)));
+                tail.push(0x52);
+                Op { req: vec![], imms: vec![], commutes: false, result: None, tail, gas: 9, wit: None, places: vec![] }
+            })
+            .collect()
     }
 
     fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
         let op = |result: u32, value: U256| {
             let (tail, gas) = push_const(value, self.runs);
-            Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail, gas, wit: None }
+            Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail, gas, wit: None, places: vec![] }
         };
         let mut ops = Vec::new();
         if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_))) {
@@ -187,13 +221,14 @@ impl<'a> Builder<'a> {
         let (LOp::Input(offset) | LOp::Word(offset)) = self.low.ops[id as usize] else { return };
         if !self.loaded[id as usize] {
             self.loaded[id as usize] = true;
-            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3, wit: None });
+            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3, wit: None, places: vec![] });
         }
     }
 
     fn emit(&mut self, ops: &mut Vec<Op>, args: &[u32], with_p: bool, commutes: bool, result: Option<u32>, tail: u8, gas: u32, extra: Option<U256>) {
         let mut req = Vec::new();
         let mut imms = Vec::new();
+        let mut places = Vec::new();
         if with_p {
             req.push(self.p);
         }
@@ -205,9 +240,9 @@ impl<'a> Builder<'a> {
                         // Read this iteration's constant from the table row at the pointer.
                         let column = self.columns[&a];
                         ops.push(if column == 0 {
-                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3, wit: None }
+                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3, wit: None, places: vec![] }
                         } else {
-                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None }
+                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None, places: vec![] }
                         });
                     }
                     req.push(a);
@@ -215,6 +250,7 @@ impl<'a> Builder<'a> {
                 LOp::Const(c) | LOp::Num(c) if !self.pinned(a) => {
                     req.push(IMM | imms.len() as u32);
                     imms.push(c);
+                    places.push(self.stored.get(&a).copied());
                 }
                 _ => req.push(a),
             }
@@ -223,7 +259,7 @@ impl<'a> Builder<'a> {
             req.push(IMM | imms.len() as u32);
             imms.push(value);
         }
-        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas, wit: None });
+        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas, wit: None, places });
     }
 
     fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
@@ -249,7 +285,7 @@ impl<'a> Builder<'a> {
                 tail.extend([0x16, 0x60, 0x05, 0x1b]);
                 tail.extend(push2(self.table_base[t as usize]));
                 tail.extend([0x01, 0x51]);
-                ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail, gas: 21, wit: None });
+                ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail, gas: 21, wit: None, places: vec![] });
             }
             LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
             LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
@@ -427,7 +463,11 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
                 if !stack.contains(&slot) {
                     let mut s = stack.clone();
                     s.push(slot);
-                    let (bytes, gas) = push_const(*imm, opt.runs);
+                    // A constant kept in memory is loaded from there.
+                    let (bytes, gas) = match op.places.get(k).copied().flatten() {
+                        Some(at) => ([push_bytes(U256::from(at)), vec![0x51]].concat(), if at == 0 { 5 } else { 6 }),
+                        None => push_const(*imm, opt.runs),
+                    };
                     moves.push((s, gas, bytes));
                 }
             }
@@ -659,15 +699,31 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let mut b = Builder::new(low, opt);
     let n = low.ops.len();
     let Some(lp) = looped else {
-        let mut ops = b.pins(0..0);
-        for id in 0..n {
-            b.node(id, &mut ops);
-        }
-        b.outputs(&mut ops);
-        let mut need = count_reads(&[&ops], b.values());
-        let beam = run(&ops, vec![State { stack: vec![], cost: 0, code: None }], &mut need, b.p, opt)?;
-        let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
-        return Ok(finish(winner, low.outputs.len(), &[], None, 0));
+        // With every constant read more than once on the stack, or with only
+        // the `keep` most read there and the rest in memory after the outputs.
+        let flat = |keep: Option<usize>| -> Result<Emitted, String> {
+            let mut b = Builder::new(low, opt);
+            if let Some(keep) = keep {
+                b.store_beyond(keep, 32 * low.outputs.len());
+            }
+            let mut ops = b.stores();
+            ops.extend(b.pins(0..0));
+            for id in 0..n {
+                b.node(id, &mut ops);
+            }
+            b.outputs(&mut ops);
+            let mut need = count_reads(&[&ops], b.values());
+            let beam = run(&ops, vec![State { stack: vec![], cost: 0, code: None }], &mut need, b.p, opt)?;
+            let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+            Ok(finish(winner, low.outputs.len(), &[], None, (low.outputs.len() + b.stored.len()) as u64))
+        };
+        // Memory only where the stack cannot hold them all: a constant there
+        // costs twice a copy from the stack at each read. Then the cheapest
+        // of a few numbers kept on the stack, by gas and by size.
+        return flat(None).or_else(|why| {
+            let worth = |e: &Emitted| e.gas * opt.runs + DEPOSIT * e.code.len() as u64;
+            (0..=12).step_by(2).filter_map(|keep| flat(Some(keep)).ok()).min_by_key(worth).ok_or(why)
+        });
     };
 
     let (start, end) = (lp.start, lp.start + lp.len * lp.reps);
@@ -707,7 +763,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     for id in start..start + lp.len {
         b.node(id, &mut body);
     }
-    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3, wit: None });
+    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3, wit: None, places: vec![] });
     let mut suffix = Vec::new();
     for id in end..n {
         b.node(id, &mut suffix);

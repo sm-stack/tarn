@@ -123,6 +123,16 @@ Decisions already made; do not reopen them without being asked:
   took 11 gas off `mulDiv` (418 to 407) and 21 off the key check, and put
   573 on the permutation (13,224 to 13,797) and lost its loop. Trying both
   and keeping the cheaper is open, at twice the search.
+- Where the wide constants read more than once do not all fit on the
+  stack beside the values, a straight-line build keeps the less read of
+  them in memory, after the words it returns: stored once at the start,
+  loaded with a PUSH and an MLOAD at each read, six gas for the three of a
+  DUP (`Builder::stored`, `store_beyond`). `emit` tries that only where
+  the build with all of them on the stack fails, with 0, 2, … 12 kept
+  there, and keeps the cheapest by gas and size, so no build that worked
+  before changes. The checkers needed nothing: both already follow an
+  MSTORE and an MLOAD at a literal offset. A branch or a loop does not get
+  this yet, and a computed value is never put in memory.
 - A call of the model ends one way (`Runs.unique`, with `exec_more`, in
   `Sound.lean`), so two bytecode theorems about the same bytes are about
   one outcome. `Poseidon2/Agree.lean` uses that for `permute_is_plain`:
@@ -278,10 +288,11 @@ the Rust check (`lift.rs`) runs first.
   an ordinary function, and one-line library functions), `algebra`
   (field arithmetic written plainly, for what sharing and folding save,
   and as an ordinary function) and `poseidon` (the Poseidon of circom's
-  library, T3, as ordinary functions; its baseline is the code deployed
-  for poseidon-solidity's `PoseidonT3`, not a build of ours: solc 0.7.6,
-  which that library is built with, does not run on this machine, and
-  solc 0.8.34 via-IR makes its source 58,278 gas and too large to deploy).
+  library, T3 and T4, as ordinary functions; its baseline is the code
+  deployed for poseidon-solidity's libraries, not a build of ours: solc
+  0.7.6, which they are built with, does not run on this machine, and
+  solc 0.8.34 via-IR makes the T3 source 58,278 gas and too large to
+  deploy).
 
 ### Compiler and Examples
 
@@ -342,6 +353,8 @@ decides whether it runs at all. Measured on Lean 4.33:
 - The permutation's file takes 22 s and 3.3 GB and is 457 KB; its loop
   build 14 s, 2.1 GB and 394 KB; the 12.8 KB sponge 42 s, 6.1 GB and 925 KB.
   Checked in one layer, before the split, they took 21 s, 9 s and 33 s.
+  The Poseidon example, T3 of 10.7 KB and T4 of 16.3 KB with files of
+  0.7 and 1.1 MB, builds in 200 s and 5.5 GB.
 - A generated file is a `noncomputable section`: compiling the tries of a
   large kernel overflows Lean's compiler, and nothing in it is ever run.
 - An equation that holds by unfolding a long term is stated for the kernel
