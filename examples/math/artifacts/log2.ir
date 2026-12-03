@@ -1,45 +1,45 @@
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 W 4
-U ffffffffffffffffffffffffffffffff
-S 2 1
-U 7
-shlby 4 3
-U ffffffffffffffff
-shrby 5 1
-S 6 7
-U 6
-shlby 9 8
-or 5 10
-U ffffffff
-shrby 11 1
-S 12 13
-U 5
-shlby 15 14
-or 11 16
-U ffff
-shrby 17 1
-S 18 19
-U 4
-shlby 21 20
-or 17 22
-U ff
-shrby 23 1
-S 24 25
-U 3
-shlby 27 26
-or 23 28
-U f
-shrby 29 1
-S 30 31
-U 2
-shlby 33 32
-or 29 34
-shrby 35 1
-S 27 36
 U 1
-shlby 38 37
-or 35 39
+U 3
+U ffffffffffffffffffffffffffffffff
+S 4 1
+U 7
+shlby 6 5
+shrby 7 1
+U ffffffffffffffff
+S 9 8
+U 6
+shlby 11 10
+or 7 12
+shrby 13 1
+U ffffffff
+S 15 14
+U 5
+shlby 17 16
+or 13 18
+shrby 19 1
+U ffff
+S 21 20
+U 4
+shlby 23 22
+or 19 24
+shrby 25 1
+U ff
+S 27 26
+shlby 3 28
+or 25 29
+shrby 30 1
+U f
+S 32 31
+U 2
+shlby 34 33
+or 30 35
+shrby 36 1
+S 3 37
+shlby 2 38
+or 36 39
 shrby 40 1
-S 38 41
+S 2 41
 or 40 42
 O 43

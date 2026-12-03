@@ -6,7 +6,6 @@
 //! that (1) no plain addition or shift can overflow, (2) every output is below
 //! p, and (3) read as field operations, the outputs are the recorded terms.
 
-use crate::field::P;
 use crate::graph::{FGraph, FNode};
 use ruint::aliases::U256;
 use std::collections::HashMap;
@@ -30,6 +29,8 @@ pub struct Lifted {
     pub steps: usize,
     /// Result node of each ADD, ADDMOD and MULMOD on calldata-derived words, in execution order.
     pub trace: Vec<u32>,
+    /// The number every ADDMOD, MULMOD and MOD of the code reduces by.
+    pub modulus: U256,
 }
 
 #[derive(Clone, Copy)]
@@ -65,19 +66,19 @@ fn small(word: Word, what: &str) -> Result<usize, String> {
 }
 
 /// Symbolically execute `code` until RETURN.
-pub fn lift(code: &[u8]) -> Result<Lifted, String> {
-    lift_from(code, None)
+pub fn lift(code: &[u8], modulus: U256) -> Result<Lifted, String> {
+    lift_from(code, None, modulus)
 }
 
 /// Symbolically execute a stack fragment: the inputs (calldata offsets) on the
 /// stack with the first on top, run to the end of the code, the outputs left
 /// in their place.
-pub fn lift_fragment(code: &[u8], inputs: &[u32]) -> Result<Lifted, String> {
-    lift_from(code, Some(inputs))
+pub fn lift_fragment(code: &[u8], inputs: &[u32], modulus: U256) -> Result<Lifted, String> {
+    lift_from(code, Some(inputs), modulus)
 }
 
-fn lift_from(code: &[u8], fragment: Option<&[u32]>) -> Result<Lifted, String> {
-    let mut out = Lifted::default();
+fn lift_from(code: &[u8], fragment: Option<&[u32]>, modulus: U256) -> Result<Lifted, String> {
+    let mut out = Lifted { modulus, ..Lifted::default() };
     let mut stack: Vec<Word> = Vec::new();
     for &offset in fragment.unwrap_or(&[]).iter().rev() {
         let id = out.intern(WNode::Input(offset));
@@ -160,7 +161,7 @@ fn lift_from(code: &[u8], fragment: Option<&[u32]>) -> Result<Lifted, String> {
                 let a = pop(&mut stack)?;
                 let b = if op == 0x06 { None } else { Some(pop(&mut stack)?) };
                 match pop(&mut stack)? {
-                    Word::Known(n) if n == P => {}
+                    Word::Known(n) if n == modulus => {}
                     _ => return Err(format!("modulus is not p at pc {pc}")),
                 }
                 let x = out.node_of(a);
@@ -266,7 +267,7 @@ fn lift_from(code: &[u8], fragment: Option<&[u32]>) -> Result<Lifted, String> {
 
 /// For the Lean checker: the source node each traced instruction computes.
 pub fn witness(lifted: &Lifted, source: &FGraph) -> Result<Vec<u32>, String> {
-    let mut unified = FGraph::default();
+    let mut unified = FGraph::over(source.modulus);
     let mut of_term: HashMap<u32, u32> = HashMap::new();
     let mut expect: Vec<u32> = Vec::with_capacity(source.nodes.len());
     for (id, node) in source.nodes.iter().enumerate() {
@@ -301,13 +302,17 @@ pub fn witness(lifted: &Lifted, source: &FGraph) -> Result<Vec<u32>, String> {
 
 /// Check that the lifted bytecode computes `outputs` of `source` on every calldata.
 pub fn check(lifted: &Lifted, source: &FGraph, outputs: &[u32]) -> Result<(), String> {
+    let p = source.modulus;
+    if lifted.modulus != p {
+        return Err("the code reduces by another modulus than the source's".into());
+    }
     // (1) Bounds: plain ADD and SHL must be exact integer operations.
     let mut bound: Vec<U256> = Vec::with_capacity(lifted.nodes.len());
     for (id, node) in lifted.nodes.iter().enumerate() {
         let b = match *node {
             WNode::Input(_) => U256::MAX,
             WNode::Const(c) => c,
-            WNode::AddMod(..) | WNode::MulMod(..) | WNode::Mod(_) => P - U256::from(1),
+            WNode::AddMod(..) | WNode::MulMod(..) | WNode::Mod(_) => p - U256::from(1),
             WNode::Add(a, b) => bound[a as usize]
                 .checked_add(bound[b as usize])
                 .ok_or(format!("node {id}: ADD may overflow"))?,
@@ -322,13 +327,13 @@ pub fn check(lifted: &Lifted, source: &FGraph, outputs: &[u32]) -> Result<(), St
         return Err(format!("{} outputs, expected {}", lifted.outputs.len(), outputs.len()));
     }
     for (i, &o) in lifted.outputs.iter().enumerate() {
-        if bound[o as usize] >= P {
+        if bound[o as usize] >= p {
             return Err(format!("output {i} may be at or above p"));
         }
     }
     // (3) Same field terms. Both graphs are rebuilt in one hash-consed graph, so
     // equal terms (up to operand order) get equal ids.
-    let mut unified = FGraph::default();
+    let mut unified = FGraph::over(source.modulus);
     let mut expect: Vec<u32> = Vec::with_capacity(source.nodes.len());
     for node in &source.nodes {
         expect.push(match *node {

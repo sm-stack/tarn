@@ -9,6 +9,13 @@ namespace Algebra.BothArtifact
 
 noncomputable section
 
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+theorem modulus_ok : (compile Algebra.both.kernel).modulus = μ := by decide +kernel
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 70
 
@@ -60,12 +67,12 @@ def s : CState := ⟨0, [], []⟩
 def w1 : List Nat := [
   3, 4, 6, 7, 9, 10, 11]
 
-theorem last0 : lastOk ctx 32 s w1 = true := by decide +kernel
+theorem last0 : lastOk μ ctx 32 s w1 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd ctx.code (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  have h := start_ok cd noLoops noEnv lowNodes
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+  have h := start_ok μ cd noLoops noEnv lowNodes
   (last_held ctx_ok hcd last0 h Held.nil)
 
 /-! The upper check: the kernel of words computes the source kernel. -/
@@ -84,30 +91,31 @@ theorem src_ok : CtxOk (compile Algebra.both.kernel).nodes src := ⟨by decide +
 def factT : Trie Entry :=
   (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) (.node (some (.node ⟨7, .val 6 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [4, 6]⟩)) .nil .nil) (.node (some (.node ⟨11, .val 9 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [10, 0]⟩)) .nil .nil)) (.node (some (.node ⟨5, .lit 0x3, []⟩)) (.node (some (.node ⟨9, .val 8 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [7, 8, 0]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) (.node (some (.node ⟨8, .lit 0x5, []⟩)) .nil .nil) .nil) (.node (some (.node ⟨6, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 5, 0]⟩)) (.node (some (.node ⟨10, .val 9 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 3]⟩)) .nil .nil) .nil)))
 
-theorem facts0 : Covered frame src ctx factT 0 12 :=
+theorem facts0 : Covered μ frame src ctx factT 0 12 :=
   covered_of (lo := 0) (n := 12) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 12 :=
+theorem facts_ok : Covered μ frame src ctx factT 0 12 :=
   facts0
 
-theorem outs_ok : outsOk src factT 12 (compile Algebra.both.kernel).outs ctx.outs [9, 11] = true := by
+theorem outs_ok : outsOk μ src factT 12 (compile Algebra.both.kernel).outs ctx.outs [9, 11] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk src factT 12 (compile Algebra.both.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 12 (compile Algebra.both.kernel).requires reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd code (outcomeOf cd (loopsOf cd (compile Algebra.both.kernel).bodies) noEnv (compile Algebra.both.kernel).nodes (compile Algebra.both.kernel).outs (compile Algebra.both.kernel).requires) := by
+    Runs cd code (outcomeOf (compile Algebra.both.kernel).modulus cd (loopsOf (compile Algebra.both.kernel).modulus cd (compile Algebra.both.kernel).bodies) noEnv (compile Algebra.both.kernel).nodes (compile Algebra.both.kernel).outs (compile Algebra.both.kernel).requires) := by
+  rw [modulus_ok]
   have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Algebra.both.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Algebra.both.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd code ((compile Algebra.both.kernel).outs.map (den cd (loopsOf cd (compile Algebra.both.kernel).bodies) noEnv (compile Algebra.both.kernel).nodes)) := by
+    Returns cd code ((compile Algebra.both.kernel).outs.map (den (compile Algebra.both.kernel).modulus cd (loopsOf (compile Algebra.both.kernel).modulus cd (compile Algebra.both.kernel).bodies) noEnv (compile Algebra.both.kernel).nodes)) := by
   have h := runs cd hcd
   rw [show (compile Algebra.both.kernel).requires = [] from by decide +kernel] at h
   exact h

@@ -20,6 +20,14 @@ open Adder
 
 namespace BabyJubJub
 
+/-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
+    the one a kernel has when it names none (`Compiled` in `Lang.lean`). The
+    contract's functions are two of these kernels. -/
+
+example : (compile isValidPublicKey).modulus = P := rfl
+example : (compile isValidPublicKeyEarly).modulus = P := rfl
+example : (compile requireValidPublicKey).modulus = P := rfl
+
 /-- The bytes compiled from `isValidPublicKey`. -/
 def keyCode : List Nat := KeyArtifact.code
 

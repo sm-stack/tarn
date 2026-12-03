@@ -10,6 +10,11 @@ namespace BabyJubJub.ContractArtifact
 
 noncomputable section
 
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 685
 
@@ -38,7 +43,7 @@ theorem ctxD_ok : CtxOk dnodes ctxD := ⟨by decide +kernel, table_ok⟩
 
 def d0 : CState := ⟨5, [.is 2], []⟩
 
-theorem pro : segOk ctxD 4 ⟨0, [], []⟩ d0 [2] = true := by decide +kernel
+theorem pro : segOk μ ctxD 4 ⟨0, [], []⟩ d0 [2] = true := by decide +kernel
 
 def t0 : CState := ⟨30, [.is 2], []⟩
 
@@ -46,16 +51,16 @@ def d1 : CState := ⟨16, [.is 2], []⟩
 
 def e0 : CState := ⟨32, [], []⟩
 
-theorem test0 : forkValOk ctxD 4 d0 4 t0 d1 [4] = true := by decide +kernel
+theorem test0 : forkValOk μ ctxD 4 d0 4 t0 d1 [4] = true := by decide +kernel
 
-theorem enter0 : segOk ctxD 2 t0 e0 [] = true := by decide +kernel
+theorem enter0 : segOk μ ctxD 2 t0 e0 [] = true := by decide +kernel
 
-theorem hit0 (cd : Calldata) (c : Chosen (den cd noLoops noEnv dnodes 4) true) : selector cd = 0x3e99c395 :=
+theorem hit0 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 4) true) : selector cd = 0x3e99c395 :=
   selector_hit (g := dnodes) (r := 4) (n := 3) (s := 0x3e99c395)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem miss0 (cd : Calldata) (c : Chosen (den cd noLoops noEnv dnodes 4) false) : selector cd ≠ 0x3e99c395 :=
+theorem miss0 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 4) false) : selector cd ≠ 0x3e99c395 :=
   selector_miss (g := dnodes) (r := 4) (n := 3) (s := 0x3e99c395)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
@@ -66,25 +71,32 @@ def d2 : CState := ⟨27, [.is 2], []⟩
 
 def e1 : CState := ⟨363, [], []⟩
 
-theorem test1 : forkValOk ctxD 4 d1 6 t1 d2 [6] = true := by decide +kernel
+theorem test1 : forkValOk μ ctxD 4 d1 6 t1 d2 [6] = true := by decide +kernel
 
-theorem enter1 : segOk ctxD 2 t1 e1 [] = true := by decide +kernel
+theorem enter1 : segOk μ ctxD 2 t1 e1 [] = true := by decide +kernel
 
-theorem hit1 (cd : Calldata) (c : Chosen (den cd noLoops noEnv dnodes 6) true) : selector cd = 0xa91e37a2 :=
+theorem hit1 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 6) true) : selector cd = 0xa91e37a2 :=
   selector_hit (g := dnodes) (r := 6) (n := 5) (s := 0xa91e37a2)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem miss1 (cd : Calldata) (c : Chosen (den cd noLoops noEnv dnodes 6) false) : selector cd ≠ 0xa91e37a2 :=
+theorem miss1 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 6) false) : selector cd ≠ 0xa91e37a2 :=
   selector_miss (g := dnodes) (r := 6) (n := 5) (s := 0xa91e37a2)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem none_reverts : revertOk ctxD 2 d2 [] [] = true := by decide +kernel
+theorem none_reverts : revertOk μ ctxD 2 d2 [] [] = true := by decide +kernel
 
 /-! Function 0: `BabyJubJub.isValidPublicKeyEarly`, selector 0x3e99c395. -/
 
 namespace F0
+
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+theorem modulus_ok : (compile BabyJubJub.isValidPublicKeyEarly).modulus = μ := by decide +kernel
 
 /-- The kernel of words the code was laid out from. -/
 def lowNodes : List Node := [
@@ -201,26 +213,26 @@ def s10 : CState := ⟨354, [.is 73], []⟩
 def w12 : List Nat := [
 ]
 
-theorem fork0 : forkValOk ctx 46 s 19 s1 s2 w3 = true := by decide +kernel
+theorem fork0 : forkValOk μ ctx 46 s 19 s1 s2 w3 = true := by decide +kernel
 
-theorem seg4 : segOk ctx 161 s1 s5 w6 = true := by decide +kernel
+theorem seg4 : segOk μ ctx 161 s1 s5 w6 = true := by decide +kernel
 
-theorem seg7 : segOk ctx 10 s2 s8 w9 = true := by decide +kernel
+theorem seg7 : segOk μ ctx 10 s2 s8 w9 = true := by decide +kernel
 
-theorem choose0t : chooseOk ctx 19 true s5 s10 = true := by decide +kernel
+theorem choose0t : chooseOk μ ctx 19 true s5 s10 = true := by decide +kernel
 
-theorem choose0f : chooseOk ctx 19 false s8 s10 = true := by decide +kernel
+theorem choose0f : chooseOk μ ctx 19 false s8 s10 = true := by decide +kernel
 
-theorem last11 : lastOk ctx 6 s10 w12 = true := by decide +kernel
+theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
 theorem join0 (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
-    (h : StateOk cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last11 h Held.nil)
 
 /-- From the function's entry the code does what the kernel of words says. -/
 theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
-    (h : StateOk cd noLoops noEnv lowNodes s m) :
-    Reaches cd ctx.code m (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s m) :
+    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (forkVal_sound ctx_ok hcd fork0 h
   (fun c0 _ h0 => (seg_sound ctx_ok hcd seg4 h0 fun _ h4 =>
   (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0t h4))))
@@ -243,27 +255,29 @@ theorem src_ok : CtxOk (compile BabyJubJub.isValidPublicKeyEarly).nodes src := �
 def factT : Trie Entry :=
   (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨7, .val 8 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 1, 0]⟩)) (.node (some (.node ⟨15, .val 15 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [13, 14, 0]⟩)) (.node (some (.node ⟨31, .val 31 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [26, 29, 0]⟩)) (.node (some (.node ⟨63, .val 63 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [61, 62]⟩)) .nil .nil) .nil) (.node (some (.node ⟨47, .val 47 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [38, 39]⟩)) .nil .nil)) (.node (some (.node ⟨23, .val 23 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) (.node (some (.node ⟨39, .val 39 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 36]⟩)) (.node (some (.node ⟨71, .is 71, [70]⟩)) .nil .nil) .nil) (.node (some (.node ⟨55, .val 55 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 52]⟩)) .nil .nil))) (.node (some (.node ⟨11, .val 11 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [10, 0]⟩)) (.node (some (.node ⟨19, .is 18, [6, 18]⟩)) (.node (some (.node ⟨35, .val 35 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [31, 31, 0]⟩)) (.node (some (.node ⟨67, .val 67 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [61, 63, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨51, .val 51 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [50, 50, 0]⟩)) .nil .nil)) (.node (some (.node ⟨27, .val 27 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [8, 21]⟩)) (.node (some (.node ⟨43, .val 43 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [39, 42]⟩)) .nil .nil) (.node (some (.node ⟨59, .val 59 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [55, 58]⟩)) .nil .nil)))) (.node (some (.node ⟨5, .is 4, [2, 3]⟩)) (.node (some (.node ⟨9, .val 10 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 7]⟩)) (.node (some (.node ⟨17, .val 16 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [16, 0]⟩)) (.node (some (.node ⟨33, .val 33 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 29, 0]⟩)) (.node (some (.node ⟨65, .val 65 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [60, 63, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨49, .val 49 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [44, 47, 0]⟩)) .nil .nil)) (.node (some (.node ⟨25, .val 25 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [21, 24]⟩)) (.node (some (.node ⟨41, .val 41 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [40, 40, 0]⟩)) (.node (some (.node ⟨73, .is 73, [19, 71, 72]⟩)) .nil .nil) .nil) (.node (some (.node ⟨57, .val 57 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [48, 49]⟩)) .nil .nil))) (.node (some (.node ⟨13, .lit 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e, []⟩)) (.node (some (.node ⟨21, .val 21 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 7]⟩)) (.node (some (.node ⟨37, .val 37 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [34, 34, 0]⟩)) (.node (some (.node ⟨69, .is 69, [66, 67]⟩)) .nil .nil) .nil) (.node (some (.node ⟨53, .val 53 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [49, 49, 0]⟩)) .nil .nil)) (.node (some (.node ⟨29, .val 29 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [27, 28]⟩)) (.node (some (.node ⟨45, .val 45 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 37]⟩)) .nil .nil) (.node (some (.node ⟨61, .val 61 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [53, 55]⟩)) .nil .nil))))) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .is 3, [1, 3]⟩)) (.node (some (.node ⟨8, .val 9 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 2, 0]⟩)) (.node (some (.node ⟨16, .val 16 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [12, 15]⟩)) (.node (some (.node ⟨32, .val 32 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 30, 0]⟩)) (.node (some (.node ⟨64, .val 64 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [55, 56]⟩)) .nil .nil) .nil) (.node (some (.node ⟨48, .val 48 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [43, 46, 0]⟩)) .nil .nil)) (.node (some (.node ⟨24, .val 24 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [23, 23, 0]⟩)) (.node (some (.node ⟨40, .val 40 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [31, 32]⟩)) (.node (some (.node ⟨72, .lit 0x0, []⟩)) .nil .nil) .nil) (.node (some (.node ⟨56, .val 56 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 53]⟩)) .nil .nil))) (.node (some (.node ⟨12, .lit 0x1, []⟩)) (.node (some (.node ⟨20, .lit 0x2, []⟩)) (.node (some (.node ⟨36, .val 36 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [32, 32, 0]⟩)) (.node (some (.node ⟨68, .is 68, [65]⟩)) .nil .nil) .nil) (.node (some (.node ⟨52, .val 52 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [48, 48, 0]⟩)) .nil .nil)) (.node (some (.node ⟨28, .val 28 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 20]⟩)) (.node (some (.node ⟨44, .val 44 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [36, 38]⟩)) .nil .nil) (.node (some (.node ⟨60, .val 60 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [56, 59]⟩)) .nil .nil)))) (.node (some (.node ⟨6, .is 5, [4, 5]⟩)) (.node (some (.node ⟨10, .val 11 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [8, 9]⟩)) (.node (some (.node ⟨18, .is 17, [11, 17]⟩)) (.node (some (.node ⟨34, .val 34 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [33, 33, 0]⟩)) (.node (some (.node ⟨66, .val 66 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [61, 64, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨50, .val 50 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [44, 46, 0]⟩)) .nil .nil)) (.node (some (.node ⟨26, .val 26 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [22, 25]⟩)) (.node (some (.node ⟨42, .val 42 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [38, 41]⟩)) .nil .nil) (.node (some (.node ⟨58, .val 58 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [57, 57, 0]⟩)) .nil .nil))) (.node (some (.node ⟨14, .val 14 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [7, 8, 0]⟩)) (.node (some (.node ⟨22, .val 22 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 8]⟩)) (.node (some (.node ⟨38, .val 38 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 35]⟩)) (.node (some (.node ⟨70, .is 70, [68, 69]⟩)) .nil .nil) .nil) (.node (some (.node ⟨54, .val 54 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [51, 51, 0]⟩)) .nil .nil)) (.node (some (.node ⟨30, .val 30 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [21, 22]⟩)) (.node (some (.node ⟨46, .val 46 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [44, 45]⟩)) .nil .nil) (.node (some (.node ⟨62, .val 62 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 54]⟩)) .nil .nil))))))
 
-theorem facts0 : Covered frame src ctx factT 0 74 :=
+theorem facts0 : Covered μ frame src ctx factT 0 74 :=
   covered_of (lo := 0) (n := 74) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 74 :=
+theorem facts_ok : Covered μ frame src ctx factT 0 74 :=
   facts0
 
-theorem outs_ok : outsOk src factT 74 (compile BabyJubJub.isValidPublicKeyEarly).outs ctx.outs [73] = true := by
+theorem outs_ok : outsOk μ src factT 74 (compile BabyJubJub.isValidPublicKeyEarly).outs ctx.outs [73] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk src factT 74 (compile BabyJubJub.isValidPublicKeyEarly).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 74 (compile BabyJubJub.isValidPublicKeyEarly).requires reqs [] = true := by
   decide +kernel
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
 theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e : selector cd = 0x3e99c395)
-    (m : Machine) (h : StateOk cd noLoops noEnv lowNodes s m) :
+    (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   have h' := fn cd hcd m h
-  rw [refine_outcome (F := frame) (L := loopsOf cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok hcd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok hcd
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_hit e]
+  unfold outcome
+  rw [modulus_ok]
   exact h'
 
 end F0
@@ -271,6 +285,13 @@ end F0
 /-! Function 1: `BabyJubJub.requireValidPublicKey`, selector 0xa91e37a2. -/
 
 namespace F1
+
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+theorem modulus_ok : (compile BabyJubJub.requireValidPublicKey).modulus = μ := by decide +kernel
 
 /-- The kernel of words the code was laid out from. -/
 def lowNodes : List Node := [
@@ -286,24 +307,24 @@ def lowNodes : List Node := [
   .op .sub [0, 7],
   .op .add [8, 9],
   .op .mod [10, 0],
-  .num 0x1,
-  .num 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e,
   .op .mulmod [7, 8, 0],
-  .op .mulmod [13, 14, 0],
-  .op .add [12, 15],
+  .num 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e,
+  .op .mulmod [12, 13, 0],
+  .num 0x1,
+  .op .add [14, 15],
   .op .mod [16, 0],
   .op .eq [11, 17],
   .op .and [6, 18],
-  .num 0x2,
   .op .sub [0, 8],
   .op .addmod [1, 2, 0],
-  .op .mulmod [22, 22, 0],
-  .op .add [9, 23],
-  .op .add [21, 24],
-  .op .sub [0, 20],
+  .op .mulmod [21, 21, 0],
+  .op .add [9, 22],
+  .op .add [20, 23],
+  .num 0x2,
+  .op .sub [0, 25],
   .op .add [10, 26],
-  .op .add [9, 21],
-  .op .mulmod [25, 27, 0],
+  .op .add [9, 20],
+  .op .mulmod [24, 27, 0],
   .op .mulmod [10, 28, 0],
   .op .mulmod [10, 27, 0],
   .op .mulmod [31, 31, 0],
@@ -346,7 +367,7 @@ def lowNodes : List Node := [
   .op .iszero [68]]
 
 def graphT : Trie Node :=
-  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.op .mulmod [1, 1, 0])) (.node (some (.op .mulmod [13, 14, 0])) (.node (some (.op .mulmod [10, 27, 0])) (.node (some (.op .mulmod [58, 61, 0])) .nil .nil) .nil) (.node (some (.op .mulmod [42, 45, 0])) .nil .nil)) (.node (some (.op .mulmod [22, 22, 0])) (.node (some (.op .mulmod [38, 38, 0])) .nil .nil) (.node (some (.op .add [46, 47])) .nil .nil))) (.node (some (.op .mod [10, 0])) (.node (some (.op .and [6, 18])) (.node (some (.op .addmod [32, 32, 0])) (.node (some (.op .eq [64, 65])) .nil .nil) .nil) (.node (some (.op .mulmod [47, 47, 0])) .nil .nil)) (.node (some (.op .add [10, 26])) (.node (some (.op .sub [0, 35])) .nil .nil) (.node (some (.op .add [51, 53])) .nil .nil)))) (.node (some (.op .lt [2, 3])) (.node (some (.op .sub [0, 7])) (.node (some (.op .mod [16, 0])) (.node (some (.op .mulmod [29, 29, 0])) (.node (some (.op .mulmod [59, 61, 0])) .nil .nil) .nil) (.node (some (.op .mulmod [48, 48, 0])) .nil .nil)) (.node (some (.op .add [21, 24])) (.node (some (.op .add [37, 40])) .nil .nil) (.node (some (.op .add [53, 56])) .nil .nil))) (.node (some (.num 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e)) (.node (some (.op .sub [0, 8])) (.node (some (.op .sub [0, 34])) (.node (some (.op .iszero [68])) .nil .nil) .nil) (.node (some (.op .sub [0, 50])) .nil .nil)) (.node (some (.op .mulmod [25, 27, 0])) (.node (some (.op .add [36, 37])) .nil .nil) (.node (some (.op .add [59, 60])) .nil .nil))))) (.node (some (.word 36)) (.node (some (.op .lt [1, 3])) (.node (some (.op .mulmod [2, 2, 0])) (.node (some (.op .add [12, 15])) (.node (some (.op .mulmod [31, 31, 0])) (.node (some (.op .mulmod [59, 62, 0])) .nil .nil) .nil) (.node (some (.op .mulmod [42, 44, 0])) .nil .nil)) (.node (some (.op .add [9, 23])) (.node (some (.op .add [36, 39])) .nil .nil) (.node (some (.op .mulmod [55, 55, 0])) .nil .nil))) (.node (some (.num 0x1)) (.node (some (.num 0x2)) (.node (some (.op .sub [0, 33])) (.node (some (.op .and [66, 67])) .nil .nil) .nil) (.node (some (.op .addmod [49, 49, 0])) .nil .nil)) (.node (some (.op .add [9, 21])) (.node (some (.op .add [42, 43])) .nil .nil) (.node (some (.op .sub [0, 52])) .nil .nil)))) (.node (some (.op .and [4, 5])) (.node (some (.op .add [8, 9])) (.node (some (.op .eq [11, 17])) (.node (some (.op .mulmod [30, 30, 0])) (.node (some (.op .iszero [63])) .nil .nil) .nil) (.node (some (.op .mulmod [46, 46, 0])) .nil .nil)) (.node (some (.op .sub [0, 20])) (.node (some (.op .add [34, 36])) .nil .nil) (.node (some (.op .add [54, 57])) .nil .nil))) (.node (some (.op .mulmod [7, 8, 0])) (.node (some (.op .addmod [1, 2, 0])) (.node (some (.op .add [29, 30])) .nil .nil) (.node (some (.op .sub [0, 51])) .nil .nil)) (.node (some (.op .mulmod [10, 28, 0])) (.node (some (.op .mulmod [41, 44, 0])) .nil .nil) (.node (some (.op .add [53, 54])) .nil .nil))))))
+  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.op .mulmod [1, 1, 0])) (.node (some (.num 0x1)) (.node (some (.op .mulmod [10, 27, 0])) (.node (some (.op .mulmod [58, 61, 0])) .nil .nil) .nil) (.node (some (.op .mulmod [42, 45, 0])) .nil .nil)) (.node (some (.op .add [9, 22])) (.node (some (.op .mulmod [38, 38, 0])) .nil .nil) (.node (some (.op .add [46, 47])) .nil .nil))) (.node (some (.op .mod [10, 0])) (.node (some (.op .and [6, 18])) (.node (some (.op .addmod [32, 32, 0])) (.node (some (.op .eq [64, 65])) .nil .nil) .nil) (.node (some (.op .mulmod [47, 47, 0])) .nil .nil)) (.node (some (.op .add [10, 26])) (.node (some (.op .sub [0, 35])) .nil .nil) (.node (some (.op .add [51, 53])) .nil .nil)))) (.node (some (.op .lt [2, 3])) (.node (some (.op .sub [0, 7])) (.node (some (.op .mod [16, 0])) (.node (some (.op .mulmod [29, 29, 0])) (.node (some (.op .mulmod [59, 61, 0])) .nil .nil) .nil) (.node (some (.op .mulmod [48, 48, 0])) .nil .nil)) (.node (some (.num 0x2)) (.node (some (.op .add [37, 40])) .nil .nil) (.node (some (.op .add [53, 56])) .nil .nil))) (.node (some (.num 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e)) (.node (some (.op .addmod [1, 2, 0])) (.node (some (.op .sub [0, 34])) (.node (some (.op .iszero [68])) .nil .nil) .nil) (.node (some (.op .sub [0, 50])) .nil .nil)) (.node (some (.op .mulmod [24, 27, 0])) (.node (some (.op .add [36, 37])) .nil .nil) (.node (some (.op .add [59, 60])) .nil .nil))))) (.node (some (.word 36)) (.node (some (.op .lt [1, 3])) (.node (some (.op .mulmod [2, 2, 0])) (.node (some (.op .add [14, 15])) (.node (some (.op .mulmod [31, 31, 0])) (.node (some (.op .mulmod [59, 62, 0])) .nil .nil) .nil) (.node (some (.op .mulmod [42, 44, 0])) .nil .nil)) (.node (some (.op .add [20, 23])) (.node (some (.op .add [36, 39])) .nil .nil) (.node (some (.op .mulmod [55, 55, 0])) .nil .nil))) (.node (some (.op .mulmod [7, 8, 0])) (.node (some (.op .sub [0, 8])) (.node (some (.op .sub [0, 33])) (.node (some (.op .and [66, 67])) .nil .nil) .nil) (.node (some (.op .addmod [49, 49, 0])) .nil .nil)) (.node (some (.op .add [9, 20])) (.node (some (.op .add [42, 43])) .nil .nil) (.node (some (.op .sub [0, 52])) .nil .nil)))) (.node (some (.op .and [4, 5])) (.node (some (.op .add [8, 9])) (.node (some (.op .eq [11, 17])) (.node (some (.op .mulmod [30, 30, 0])) (.node (some (.op .iszero [63])) .nil .nil) .nil) (.node (some (.op .mulmod [46, 46, 0])) .nil .nil)) (.node (some (.op .sub [0, 25])) (.node (some (.op .add [34, 36])) .nil .nil) (.node (some (.op .add [54, 57])) .nil .nil))) (.node (some (.op .mulmod [12, 13, 0])) (.node (some (.op .mulmod [21, 21, 0])) (.node (some (.op .add [29, 30])) .nil .nil) (.node (some (.op .sub [0, 51])) .nil .nil)) (.node (some (.op .mulmod [10, 28, 0])) (.node (some (.op .mulmod [41, 44, 0])) .nil .nil) (.node (some (.op .add [53, 54])) .nil .nil))))))
 
 abbrev ctx : Ctx := ⟨graphT, 70, tableT, 685, code, []⟩
 
@@ -364,34 +385,34 @@ def s1 : CState := ⟨517, [.is 10, .is 9, .is 8, .is 7, .word 36, .is 6, .word 
 def s2 : CState := ⟨514, [.is 10, .is 9, .is 8, .is 7, .word 36, .is 6, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
 
 def w3 : List Nat := [
-  4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 19]
+  4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 17, 18, 19]
 
 def s5 : CState := ⟨681, [.is 47], []⟩
 
 def s6 : CState := ⟨678, [.is 47], []⟩
 
 def w7 : List Nat := [
-  21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+  20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
   41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60,
   61, 62, 63, 64, 65, 66, 67, 68, 69]
 
 def w9 : List Nat := [
 ]
 
-theorem fork0 : forkValOk ctx 49 s 19 s1 s2 w3 = true := by decide +kernel
+theorem fork0 : forkValOk μ ctx 49 s 19 s1 s2 w3 = true := by decide +kernel
 
-theorem revert0 : revertOk ctx 2 s2 [] [] = true := by decide +kernel
+theorem revert0 : revertOk μ ctx 2 s2 [] [] = true := by decide +kernel
 
-theorem fork4 : forkValOk ctx 157 s1 69 s5 s6 w7 = true := by decide +kernel
+theorem fork4 : forkValOk μ ctx 157 s1 69 s5 s6 w7 = true := by decide +kernel
 
-theorem revert4 : revertOk ctx 2 s6 [] [] = true := by decide +kernel
+theorem revert4 : revertOk μ ctx 2 s6 [] [] = true := by decide +kernel
 
-theorem last8 : lastOk ctx 4 s5 w9 = true := by decide +kernel
+theorem last8 : lastOk μ ctx 4 s5 w9 = true := by decide +kernel
 
 /-- From the function's entry the code does what the kernel of words says. -/
 theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
-    (h : StateOk cd noLoops noEnv lowNodes s m) :
-    Reaches cd ctx.code m (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s m) :
+    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (forkVal_sound ctx_ok hcd fork0 h
   (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
   (fun c4 _ h4 => (last_held ctx_ok hcd last8 h4 (Held.cons c0 (Held.cons c4 Held.nil))))
@@ -412,29 +433,31 @@ theorem src_ok : CtxOk (compile BabyJubJub.requireValidPublicKey).nodes src := �
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
-  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨7, .val 8 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 1, 0]⟩)) (.node (some (.node ⟨15, .val 15 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [13, 14, 0]⟩)) (.node (some (.node ⟨28, .val 30 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [21, 22]⟩)) (.node (some (.node ⟨60, .val 62 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 55]⟩)) .nil .nil) .nil) (.node (some (.node ⟨44, .val 46 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [45, 46]⟩)) .nil .nil)) (.node (some (.node ⟨22, .val 23 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) (.node (some (.node ⟨36, .val 38 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 36]⟩)) (.node (some (.node ⟨68, .is 70, [69, 70]⟩)) .nil .nil) .nil) (.node (some (.node ⟨52, .val 54 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [52, 52, 0]⟩)) .nil .nil))) (.node (some (.node ⟨11, .val 11 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [10, 0]⟩)) (.node (some (.node ⟨19, .is 18, [6, 18]⟩)) (.node (some (.node ⟨32, .val 34 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [34, 34, 0]⟩)) (.node (some (.node ⟨64, .val 66 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [62, 65, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨48, .val 50 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [45, 47, 0]⟩)) .nil .nil)) (.node (some (.node ⟨10, .val 27 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [8, 21]⟩)) (.node (some (.node ⟨40, .val 42 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [39, 42]⟩)) .nil .nil) (.node (some (.node ⟨56, .val 58 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [58, 58, 0]⟩)) .nil .nil)))) (.node (some (.node ⟨5, .is 4, [2, 3]⟩)) (.node (some (.node ⟨9, .val 10 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 7]⟩)) (.node (some (.node ⟨17, .val 16 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [16, 0]⟩)) (.node (some (.node ⟨30, .val 32 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 31, 0]⟩)) (.node (some (.node ⟨62, .val 64 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [56, 57]⟩)) .nil .nil) .nil) (.node (some (.node ⟨46, .val 48 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [44, 47, 0]⟩)) .nil .nil)) (.node (some (.node ⟨24, .val 25 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [21, 24]⟩)) (.node (some (.node ⟨38, .val 40 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [32, 33]⟩)) .nil .nil) (.node (some (.node ⟨54, .val 56 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 54]⟩)) .nil .nil))) (.node (some (.node ⟨13, .lit 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e, []⟩)) (.node (some (.node ⟨9, .val 21 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 7]⟩)) (.node (some (.node ⟨34, .val 36 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [33, 33, 0]⟩)) (.node (some (.node ⟨66, .is 68, [66]⟩)) .nil .nil) .nil) (.node (some (.node ⟨50, .val 52 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [49, 49, 0]⟩)) .nil .nil)) (.node (some (.node ⟨26, .val 28 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 20]⟩)) (.node (some (.node ⟨42, .val 44 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [37, 39]⟩)) .nil .nil) (.node (some (.node ⟨58, .val 60 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [57, 60]⟩)) .nil .nil))))) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .is 3, [1, 3]⟩)) (.node (some (.node ⟨8, .val 9 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 2, 0]⟩)) (.node (some (.node ⟨16, .val 16 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [12, 15]⟩)) (.node (some (.node ⟨29, .val 31 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [26, 30, 0]⟩)) (.node (some (.node ⟨61, .val 63 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [62, 63]⟩)) .nil .nil) .nil) (.node (some (.node ⟨45, .val 47 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [39, 40]⟩)) .nil .nil)) (.node (some (.node ⟨23, .val 24 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [23, 23, 0]⟩)) (.node (some (.node ⟨37, .val 39 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 37]⟩)) (.node (some (.node ⟨69, .is 71, [71]⟩)) .nil .nil) .nil) (.node (some (.node ⟨53, .val 55 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 53]⟩)) .nil .nil))) (.node (some (.node ⟨12, .lit 0x1, []⟩)) (.node (some (.node ⟨20, .lit 0x2, []⟩)) (.node (some (.node ⟨33, .val 35 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [32, 32, 0]⟩)) (.node (some (.node ⟨65, .val 67 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [62, 64, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨49, .val 51 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [51, 51, 0]⟩)) .nil .nil)) (.node (some (.node ⟨11, .val 27 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 0]⟩)) (.node (some (.node ⟨41, .val 43 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [40, 43]⟩)) .nil .nil) (.node (some (.node ⟨57, .val 59 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [56, 59]⟩)) .nil .nil)))) (.node (some (.node ⟨6, .is 5, [4, 5]⟩)) (.node (some (.node ⟨10, .val 11 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [8, 9]⟩)) (.node (some (.node ⟨18, .is 17, [11, 17]⟩)) (.node (some (.node ⟨31, .val 33 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 30, 0]⟩)) (.node (some (.node ⟨63, .val 65 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [61, 64, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨47, .val 49 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [45, 48, 0]⟩)) .nil .nil)) (.node (some (.node ⟨25, .val 26 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [22, 25]⟩)) (.node (some (.node ⟨39, .val 41 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [41, 41, 0]⟩)) .nil .nil) (.node (some (.node ⟨55, .val 57 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [49, 50]⟩)) .nil .nil))) (.node (some (.node ⟨14, .val 14 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [7, 8, 0]⟩)) (.node (some (.node ⟨21, .val 22 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 8]⟩)) (.node (some (.node ⟨35, .val 37 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [35, 35, 0]⟩)) (.node (some (.node ⟨67, .is 69, [67, 68]⟩)) .nil .nil) .nil) (.node (some (.node ⟨51, .val 53 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [50, 50, 0]⟩)) .nil .nil)) (.node (some (.node ⟨27, .val 29 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [27, 29]⟩)) (.node (some (.node ⟨43, .val 45 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 38]⟩)) .nil .nil) (.node (some (.node ⟨59, .val 61 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [54, 56]⟩)) .nil .nil))))))
+  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨7, .val 8 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 1, 0]⟩)) (.node (some (.node ⟨14, .val 15 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [14, 13, 0]⟩)) (.node (some (.node ⟨28, .val 30 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [21, 22]⟩)) (.node (some (.node ⟨60, .val 62 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 55]⟩)) .nil .nil) .nil) (.node (some (.node ⟨44, .val 46 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [45, 46]⟩)) .nil .nil)) (.node (some (.node ⟨21, .val 23 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) (.node (some (.node ⟨36, .val 38 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 36]⟩)) (.node (some (.node ⟨68, .is 70, [69, 70]⟩)) .nil .nil) .nil) (.node (some (.node ⟨52, .val 54 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [52, 52, 0]⟩)) .nil .nil))) (.node (some (.node ⟨11, .val 11 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [10, 0]⟩)) (.node (some (.node ⟨19, .is 18, [6, 18]⟩)) (.node (some (.node ⟨32, .val 34 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [34, 34, 0]⟩)) (.node (some (.node ⟨64, .val 66 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [62, 65, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨48, .val 50 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [45, 47, 0]⟩)) .nil .nil)) (.node (some (.node ⟨10, .val 27 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [8, 21]⟩)) (.node (some (.node ⟨40, .val 42 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [39, 42]⟩)) .nil .nil) (.node (some (.node ⟨56, .val 58 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [58, 58, 0]⟩)) .nil .nil)))) (.node (some (.node ⟨5, .is 4, [2, 3]⟩)) (.node (some (.node ⟨9, .val 10 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 7]⟩)) (.node (some (.node ⟨17, .val 16 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [16, 0]⟩)) (.node (some (.node ⟨30, .val 32 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 31, 0]⟩)) (.node (some (.node ⟨62, .val 64 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [56, 57]⟩)) .nil .nil) .nil) (.node (some (.node ⟨46, .val 48 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [44, 47, 0]⟩)) .nil .nil)) (.node (some (.node ⟨23, .val 25 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [21, 24]⟩)) (.node (some (.node ⟨38, .val 40 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [32, 33]⟩)) .nil .nil) (.node (some (.node ⟨54, .val 56 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 54]⟩)) .nil .nil))) (.node (some (.node ⟨13, .lit 0x1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e, []⟩)) (.node (some (.node ⟨9, .val 21 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 7]⟩)) (.node (some (.node ⟨34, .val 36 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [33, 33, 0]⟩)) (.node (some (.node ⟨66, .is 68, [66]⟩)) .nil .nil) .nil) (.node (some (.node ⟨50, .val 52 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [49, 49, 0]⟩)) .nil .nil)) (.node (some (.node ⟨26, .val 28 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 20]⟩)) (.node (some (.node ⟨42, .val 44 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [37, 39]⟩)) .nil .nil) (.node (some (.node ⟨58, .val 60 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [57, 60]⟩)) .nil .nil))))) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .is 3, [1, 3]⟩)) (.node (some (.node ⟨8, .val 9 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 2, 0]⟩)) (.node (some (.node ⟨16, .val 16 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [15, 12]⟩)) (.node (some (.node ⟨29, .val 31 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [26, 30, 0]⟩)) (.node (some (.node ⟨61, .val 63 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [62, 63]⟩)) .nil .nil) .nil) (.node (some (.node ⟨45, .val 47 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002, [39, 40]⟩)) .nil .nil)) (.node (some (.node ⟨22, .val 24 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [23, 23, 0]⟩)) (.node (some (.node ⟨37, .val 39 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 37]⟩)) (.node (some (.node ⟨69, .is 71, [71]⟩)) .nil .nil) .nil) (.node (some (.node ⟨53, .val 55 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 53]⟩)) .nil .nil))) (.node (some (.node ⟨15, .lit 0x1, []⟩)) (.node (some (.node ⟨25, .lit 0x2, []⟩)) (.node (some (.node ⟨33, .val 35 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [32, 32, 0]⟩)) (.node (some (.node ⟨65, .val 67 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [62, 64, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨49, .val 51 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [51, 51, 0]⟩)) .nil .nil)) (.node (some (.node ⟨11, .val 27 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 0]⟩)) (.node (some (.node ⟨41, .val 43 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [40, 43]⟩)) .nil .nil) (.node (some (.node ⟨57, .val 59 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [56, 59]⟩)) .nil .nil)))) (.node (some (.node ⟨6, .is 5, [4, 5]⟩)) (.node (some (.node ⟨10, .val 11 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [8, 9]⟩)) (.node (some (.node ⟨18, .is 17, [11, 17]⟩)) (.node (some (.node ⟨31, .val 33 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [27, 30, 0]⟩)) (.node (some (.node ⟨63, .val 65 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [61, 64, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨47, .val 49 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [45, 48, 0]⟩)) .nil .nil)) (.node (some (.node ⟨24, .val 26 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [22, 25]⟩)) (.node (some (.node ⟨39, .val 41 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [41, 41, 0]⟩)) .nil .nil) (.node (some (.node ⟨55, .val 57 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000000, [49, 50]⟩)) .nil .nil))) (.node (some (.node ⟨12, .val 14 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [7, 8, 0]⟩)) (.node (some (.node ⟨20, .val 22 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 8]⟩)) (.node (some (.node ⟨35, .val 37 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [35, 35, 0]⟩)) (.node (some (.node ⟨67, .is 69, [67, 68]⟩)) .nil .nil) .nil) (.node (some (.node ⟨51, .val 53 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [50, 50, 0]⟩)) .nil .nil)) (.node (some (.node ⟨27, .val 29 0x912ceb58a394e07d28f0d12384840917789bb8d96d2c51b3cba5e0bbd0000002, [27, 29]⟩)) (.node (some (.node ⟨43, .val 45 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, [0, 38]⟩)) .nil .nil) (.node (some (.node ⟨59, .val 61 0x60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000001, [54, 56]⟩)) .nil .nil))))))
 
-theorem facts0 : Covered frame src ctx factT 0 73 :=
+theorem facts0 : Covered μ frame src ctx factT 0 73 :=
   covered_of (lo := 0) (n := 73) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 73 :=
+theorem facts_ok : Covered μ frame src ctx factT 0 73 :=
   facts0
 
-theorem outs_ok : outsOk src factT 73 (compile BabyJubJub.requireValidPublicKey).outs ctx.outs [] = true := by
+theorem outs_ok : outsOk μ src factT 73 (compile BabyJubJub.requireValidPublicKey).outs ctx.outs [] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk src factT 73 (compile BabyJubJub.requireValidPublicKey).requires reqs [19, 72] = true := by
+theorem reqs_ok : reqsOk μ src factT 73 (compile BabyJubJub.requireValidPublicKey).requires reqs [19, 72] = true := by
   decide +kernel
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
 theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x3e99c395) (e : selector cd = 0xa91e37a2)
-    (m : Machine) (h : StateOk cd noLoops noEnv lowNodes s m) :
+    (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   have h' := fn cd hcd m h
-  rw [refine_outcome (F := frame) (L := loopsOf cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok hcd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok hcd
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_skip e0, dispatch_hit e]
+  unfold outcome
+  rw [modulus_ok]
   exact h'
 
 end F1
@@ -447,7 +470,7 @@ theorem none (cd : Calldata) (e0 : selector cd ≠ 0x3e99c395) (e1 : selector cd
 /-- The dispatcher and the functions, put together. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Runs cd ctxD.code (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) :=
-  have h := start_ok cd noLoops noEnv dnodes
+  have h := start_ok μ cd noLoops noEnv dnodes
   (seg_sound ctxD_ok hcd pro h fun _ g0 =>
   (forkVal_sound ctxD_ok hcd test0 g0
   (fun c0 _ a => seg_sound ctxD_ok hcd enter0 a fun m b =>

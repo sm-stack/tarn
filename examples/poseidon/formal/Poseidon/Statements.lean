@@ -24,6 +24,12 @@ open Adder
 
 namespace Poseidon
 
+/-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
+    the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
+
+example : (compile poseidonT3.kernel).modulus = P := rfl
+example : (compile poseidonT4.kernel).modulus = P := rfl
+
 /-- The bytes compiled from `poseidonT3`. -/
 def t3Code : List Nat := T3Artifact.code
 

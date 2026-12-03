@@ -29,6 +29,15 @@ open Adder
 
 namespace Control
 
+/-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
+    the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
+
+example : (compile pick).modulus = P := rfl
+example : (compile pow).modulus = P := rfl
+example : (compile rounds).modulus = P := rfl
+example : (compile powPlain.kernel).modulus = P := rfl
+example : (compile roundsPlain.kernel).modulus = P := rfl
+
 /-- The bytes compiled from `pick`. -/
 def pickCode : List Nat := PickArtifact.code
 

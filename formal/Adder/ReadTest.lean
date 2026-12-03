@@ -71,6 +71,66 @@ plain_kernel edge
 
 example : edge.expr = .ret [.op2 .sub (.num (2 ^ 256 - 1)) (.arg 4)] := rfl
 
+/-! ### One modulus
+
+A function names its modulus in each operation, and the kernel has it. -/
+
+/-- Goldilocks: 2^64 - 2^32 + 1. -/
+def gold : Nat := 0xffffffff00000001
+
+def golden (x y : Nat) : Nat :=
+  let s := Mod.add gold x y
+  Mod.mul gold s (Mod.neg gold 7)
+
+plain_kernel golden
+
+example : golden.read.1 = gold := rfl
+
+example : (compile golden.kernel).modulus = gold := rfl
+
+/-- What is known as the function is read is computed with its modulus: -7. -/
+example : golden.expr =
+    .let_ (.fadd true true (.arg 4) (.arg 36)) (.ret [.fmul false true (.var 0) (.num (gold - 7))]) := rfl
+
+/-- A function with no field arithmetic has the modulus a kernel has by default. -/
+example : (compile edge.kernel).modulus = P := rfl
+
+/-- p in one operation and another modulus in the next. -/
+def twoModuli (x y : Nat) : Nat := Mod.add gold (fadd x y) y
+
+/-- error: the reader cannot read a function with two moduli, 18446744069414584321 and 21888242871839275222246405745257275088548364400416034343698204186575808495617: a kernel has one, and `waddmod` and `wmulmod` take any -/
+#guard_msgs in
+plain_kernel twoModuli
+
+def unknownModulus (x m : Nat) : Nat := Mod.add m x x
+
+/-- error: the reader cannot read _: a modulus is a number known as the function is read -/
+#guard_msgs in
+plain_kernel unknownModulus
+
+def zeroModulus (x : Nat) : Nat := Mod.add 0 x x
+
+/-- error: the reader cannot read arithmetic modulo 0 -/
+#guard_msgs in
+plain_kernel zeroModulus
+
+def wideModulus (x : Nat) : Nat := Mod.add (2 ^ 256) x x
+
+/-- error: the reader cannot read the number 115792089237316195423570985008687907853269984665640564039457584007913129639936: a word is below 2^256 -/
+#guard_msgs in
+plain_kernel wideModulus
+
+/-- A loop and the table it reads, modulo the same number. -/
+def goldenLoop (x n : Nat) : Nat :=
+  iterate n (Mod.of gold x) fun r acc => Mod.mul gold acc (Mod.add gold acc (Mod.entry gold [3, 5, 7] r))
+
+plain_kernel goldenLoop
+
+example : (compile goldenLoop.kernel).modulus = gold := rfl
+
+/-- With `Build`, `modulo` names the modulus, before any node. -/
+example : (compile (do modulo gold; let x ← arg 0; return [x])).modulus = gold := rfl
+
 /-! ### Refused: a number that is not a word
 
 `wsub` and `wnot` are the EVM's SUB and NOT only on words. -/
@@ -222,7 +282,7 @@ plain_kernel wordStart
 
 def bigStart (x n : Nat) : Nat := iterate n (2 ^ 255) fun _ acc => fmul acc x
 
-/-- error: the reader cannot read a loop: it starts from the number 57896044618658097711785492504343953926634992332820282019728792003956564819968, which is not below p -/
+/-- error: the reader cannot read a loop: its state holds the number 57896044618658097711785492504343953926634992332820282019728792003956564819968, which is not below the modulus 21888242871839275222246405745257275088548364400416034343698204186575808495617 -/
 #guard_msgs in
 plain_kernel bigStart
 

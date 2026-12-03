@@ -38,6 +38,17 @@ open Adder
 
 namespace Math
 
+/-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
+    the one a kernel has when it names none (`Compiled` in `Lang.lean`). These
+    kernels compute on words alone: none of them reduces by it. -/
+
+example : (compile mulDiv).modulus = P := rfl
+example : (compile words).modulus = P := rfl
+example : (compile log2).modulus = P := rfl
+example : (compile ints).modulus = P := rfl
+example : (compile checked).modulus = P := rfl
+example : (compile mulDivPlain.kernel).modulus = P := rfl
+
 /-- The bytes compiled from `mulDiv`. -/
 def mulDivCode : List Nat := MulDivArtifact.code
 

@@ -9,6 +9,13 @@ namespace Control.PickArtifact
 
 noncomputable section
 
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+theorem modulus_ok : (compile Control.pick).modulus = μ := by decide +kernel
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 61
 
@@ -24,15 +31,15 @@ def codeNat : Nat :=
 /-- The kernel of words the code was laid out from. -/
 def lowNodes : List Node := [
   .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001,
-  .word 4,
-  .op .mod [1, 0],
   .word 36,
-  .op .mulmod [3, 3, 0],
-  .op .addmod [3, 3, 0],
-  .ite 2 4 5]
+  .op .mulmod [1, 1, 0],
+  .op .addmod [1, 1, 0],
+  .word 4,
+  .op .mod [4, 0],
+  .ite 5 2 3]
 
 def graphT : Trie Node :=
-  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.word 36)) .nil .nil) (.node (some (.op .addmod [3, 3, 0])) .nil .nil)) (.node (some (.op .mod [1, 0])) (.node (some (.op .mulmod [3, 3, 0])) .nil .nil) (.node (some (.ite 2 4 5)) .nil .nil)))
+  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 36)) (.node (some (.op .addmod [1, 1, 0])) .nil .nil) (.node (some (.op .mod [4, 0])) .nil .nil)) (.node (some (.op .mulmod [1, 1, 0])) (.node (some (.word 4)) .nil .nil) (.node (some (.ite 5 2 3)) .nil .nil)))
 
 def tableT : Trie (Instr × Nat) :=
   (.node (some (.push 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, 33)) (.node none (.node none (.node none (.node none .nil (.node (some (.push 0x36, 3)) .nil .nil)) (.node none (.node (some (.cdload, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil))) (.node none (.node none (.node (some (.cdload, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) (.node none .nil (.node (some (.push 0x0, 1)) .nil .nil)))) (.node none (.node none (.node none (.node (some (.push 0x24, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x33, 3)) .nil .nil) (.node (some (.push 0x20, 2)) .nil .nil))) (.node none (.node none (.node (some (.push 0x4, 2)) .nil .nil) (.node (some (.mulmod, 1)) .nil .nil)) (.node none (.node (some (.dup 1, 1)) .nil .nil) .nil)))) (.node none (.node none (.node none .nil (.node none (.node (some (.mod, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node none (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.dup 1, 1)) .nil .nil)) (.node none (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.ret, 1)) .nil .nil)))) (.node none (.node none (.node none .nil (.node (some (.jump, 1)) .nil .nil)) .nil) (.node none (.node none .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node none (.node (some (.addmod, 1)) .nil .nil) .nil)))))
@@ -57,43 +64,43 @@ def s1 : CState := ⟨51, [.word 36, .lit 0x30644e72e131a029b85045b68181585d2833
 def s2 : CState := ⟨45, [.word 36, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
 
 def w3 : List Nat := [
-  2]
+  5]
 
-def s5 : CState := ⟨54, [.is 4], []⟩
+def s5 : CState := ⟨54, [.is 2], []⟩
 
 def w6 : List Nat := [
-  4]
+  2]
 
-def s8 : CState := ⟨54, [.is 5], []⟩
+def s8 : CState := ⟨54, [.is 3], []⟩
 
 def w9 : List Nat := [
-  5]
+  3]
 
 def s10 : CState := ⟨54, [.is 6], []⟩
 
 def w12 : List Nat := [
 ]
 
-theorem fork0 : forkValOk ctx 8 s 2 s1 s2 w3 = true := by decide +kernel
+theorem fork0 : forkValOk μ ctx 8 s 5 s1 s2 w3 = true := by decide +kernel
 
-theorem seg4 : segOk ctx 3 s1 s5 w6 = true := by decide +kernel
+theorem seg4 : segOk μ ctx 3 s1 s5 w6 = true := by decide +kernel
 
-theorem seg7 : segOk ctx 4 s2 s8 w9 = true := by decide +kernel
+theorem seg7 : segOk μ ctx 4 s2 s8 w9 = true := by decide +kernel
 
-theorem choose0t : chooseOk ctx 2 true s5 s10 = true := by decide +kernel
+theorem choose0t : chooseOk μ ctx 5 true s5 s10 = true := by decide +kernel
 
-theorem choose0f : chooseOk ctx 2 false s8 s10 = true := by decide +kernel
+theorem choose0f : chooseOk μ ctx 5 false s8 s10 = true := by decide +kernel
 
-theorem last11 : lastOk ctx 6 s10 w12 = true := by decide +kernel
+theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
 theorem join0 (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
-    (h : StateOk cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last11 h Held.nil)
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd ctx.code (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  have h := start_ok cd noLoops noEnv lowNodes
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+  have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
   (fun c0 _ h0 => (seg_sound ctx_ok hcd seg4 h0 fun _ h4 =>
   (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0t h4))))
@@ -114,32 +121,33 @@ theorem src_ok : CtxOk (compile Control.pick).nodes src := ⟨by decide +kernel,
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
-  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .word 36, []⟩)) (.node (some (.node ⟨2, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [6]⟩)) .nil .nil) .nil) (.node (some (.node ⟨1, .val 3 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, [4]⟩)) (.node (some (.node ⟨5, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨2, .val 0 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 0]⟩)) (.node (some (.lin ⟨1, ⟨0x0, [(3, 0x1)]⟩, 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, true, [(1, 0)], [(0x1, .defn 3), (0x1, .const 2)]⟩)) (.node (some (.node ⟨4, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) .nil .nil) .nil) (.node (some (.lin ⟨2, ⟨0x0, [(3, 0x1)]⟩, 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, true, [(2, 0)], [(0x1, .defn 3), (0x1, .const 2)]⟩)) (.node (some (.node ⟨6, .val 6 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [7, 8, 9]⟩)) .nil .nil) .nil)))
+  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨4, .word 4, []⟩)) (.node (some (.node ⟨1, .word 36, []⟩)) (.node (some (.node ⟨5, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [6]⟩)) .nil .nil) .nil) (.node (some (.node ⟨4, .val 3 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, [4]⟩)) (.node (some (.node ⟨3, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨5, .val 0 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 0]⟩)) (.node (some (.lin ⟨4, ⟨0x0, [(3, 0x1)]⟩, 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, true, [(1, 0)], [(0x1, .defn 3), (0x1, .const 2)]⟩)) (.node (some (.node ⟨2, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) .nil .nil) .nil) (.node (some (.lin ⟨5, ⟨0x0, [(3, 0x1)]⟩, 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, true, [(2, 0)], [(0x1, .defn 3), (0x1, .const 2)]⟩)) (.node (some (.node ⟨6, .val 6 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [7, 8, 9]⟩)) .nil .nil) .nil)))
 
-theorem facts0 : Covered frame src ctx factT 0 11 :=
+theorem facts0 : Covered μ frame src ctx factT 0 11 :=
   covered_of (lo := 0) (n := 11) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 11 :=
+theorem facts_ok : Covered μ frame src ctx factT 0 11 :=
   facts0
 
-theorem outs_ok : outsOk src factT 11 (compile Control.pick).outs ctx.outs [10] = true := by
+theorem outs_ok : outsOk μ src factT 11 (compile Control.pick).outs ctx.outs [10] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk src factT 11 (compile Control.pick).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 11 (compile Control.pick).requires reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd code (outcomeOf cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes (compile Control.pick).outs (compile Control.pick).requires) := by
+    Runs cd code (outcomeOf (compile Control.pick).modulus cd (loopsOf (compile Control.pick).modulus cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes (compile Control.pick).outs (compile Control.pick).requires) := by
+  rw [modulus_ok]
   have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Control.pick).bodies) (env := noEnv) src_ok ctx_ok hcd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.pick).bodies) (env := noEnv) src_ok ctx_ok hcd
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd code ((compile Control.pick).outs.map (den cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes)) := by
+    Returns cd code ((compile Control.pick).outs.map (den (compile Control.pick).modulus cd (loopsOf (compile Control.pick).modulus cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes)) := by
   have h := runs cd hcd
   rw [show (compile Control.pick).requires = [] from by decide +kernel] at h
   exact h

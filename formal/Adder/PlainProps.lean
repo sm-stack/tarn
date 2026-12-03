@@ -3,7 +3,8 @@ What the definitions of `Plain.lean` come to, for proofs about functions
 written with them: that a function is the specification it was written
 from, say. Nothing here is read to trust a bytecode theorem.
 
-Not here: anything about `iterate`, the words, or the field.
+Not here: anything about `iterate`, the words, or the arithmetic modulo a
+number.
 -/
 import Adder.Plain
 
@@ -42,21 +43,26 @@ theorem and_mask : ∀ (k r : Nat), r < 2 ^ k → r &&& (2 ^ k - 1) = r
           omega
       omega
 
-/-- While the turns left are at most the table's length, `entryAt` is the
+/-- While the turns left are at most the table's length, `Mod.entry` is the
     entry before that position: the last turn reads `table[0]`, and a loop
     of `table.length` turns reads the whole table, from its end. -/
-theorem entryAt_of_le (table : List Nat) {r : Nat} (hr : r ≤ table.length) (h0 : 0 < r) :
-    entryAt table r = table.getD (r - 1) 0 % P := by
+theorem Mod.entry_of_le (m : Nat) (table : List Nat) {r : Nat} (hr : r ≤ table.length) (h0 : 0 < r) :
+    Mod.entry m table r = table.getD (r - 1) 0 % m := by
   obtain ⟨hle, k, hk⟩ := maskFor.go_spec table.length table.length 0 (by omega) ⟨0, rfl⟩
   have hm : maskFor table.length = 2 ^ k - 1 := by unfold maskFor; omega
   have hand : Nat.land r (maskFor table.length) = r := by
     rw [hm]
     exact and_mask k r (by omega)
-  unfold entryAt
+  unfold Mod.entry
   rw [hand]
   cases r with
   | zero => omega
   | succ i => rfl
+
+/-- The same modulo p. -/
+theorem entryAt_of_le (table : List Nat) {r : Nat} (hr : r ≤ table.length) (h0 : 0 < r) :
+    entryAt table r = table.getD (r - 1) 0 % P :=
+  Mod.entry_of_le P table hr h0
 
 end Adder
 

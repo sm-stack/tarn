@@ -10,7 +10,6 @@
 //!
 //! Nothing here is checked: the Lean checker reads what this writes.
 
-use crate::field::P;
 use crate::graph::{Body, FGraph, FNode};
 use crate::lower::{LOp, Lowered};
 use ruint::aliases::U256;
@@ -135,7 +134,7 @@ fn exact_args(node: &FNode) -> Vec<u32> {
 /// text and the node of each operation.
 fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
     let mut graph: String = (0..size).map(|j| format!("WV {j}\n")).collect();
-    graph += &format!("U {P:x}\n");
+    graph += &format!("U {:x}\n", low.modulus);
     let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
     let mut next = size + 1;
     let mut results: HashMap<u32, u32> = HashMap::new();
@@ -278,7 +277,7 @@ impl Side<'_> {
                 equations.push(format!("{times:x}:m:{u}"));
                 let FNode::Const(c) = self.shared.nodes[self.to[factor as usize] as usize] else { panic!("a constant that is not one") };
                 if !c.is_zero() {
-                    self.constant_by(other, times.mul_mod(c, P), constant, equations);
+                    self.constant_by(other, times.mul_mod(c, self.source.modulus), constant, equations);
                 }
             }
             ref other => panic!("{other:?} is not a constant the source computes"),
@@ -291,7 +290,7 @@ impl Side<'_> {
         let (low, size) = (self.low, self.head.len() as u32);
         let mut cert = Certificate { lines: Vec::new(), of: HashMap::new() };
         // p is the node after the state.
-        let p = cert.emit(format!("{size} lit {P:x} |"));
+        let p = cert.emit(format!("{size} lit {:x} |", low.modulus));
         let mut ops_of: HashMap<u32, Vec<u32>> = HashMap::new();
         for (i, &h) in low.origin.iter().enumerate() {
             ops_of.entry(h).or_default().push(i as u32);
@@ -390,7 +389,7 @@ impl Side<'_> {
                             let init: Vec<String> = starts.map(|(&x, &a)| cert.entry(x, a).to_string()).collect();
                             cert.emit(format!("{w} val {s} {bound:x} | {}", init.join(" ")))
                         }
-                        LOp::Pick(..) => cert.emit(format!("{w} val {s} {:x} |", P - U256::from(1))),
+                        LOp::Pick(..) => cert.emit(format!("{w} val {s} {:x} |", low.modulus - U256::from(1))),
                         ref other => {
                             let (_, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
                             let reads: Vec<String> = exact_args(source).iter().zip(&args).map(|(&x, &a)| cert.entry(x, a).to_string()).collect();

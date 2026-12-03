@@ -1,3 +1,5 @@
 import Algebra.Plain
 import Algebra.Both
+import Algebra.Gold
+import Algebra.Mixed
 import Algebra.Statements

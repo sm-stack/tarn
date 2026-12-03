@@ -4,8 +4,9 @@ Write a pure function in Lean, get optimized EVM bytecode, and a Lean theorem
 that the bytecode computes the Lean source.
 
 The target is whatever a Solidity `pure` function may do, plus precompile
-calls. Today the language covers part of that: arithmetic over the BN254
-scalar field (`add`, `mul`, `neg`), 256-bit words with any of the EVM's pure
+calls. Today the language covers part of that: arithmetic modulo one number
+a kernel names, the BN254 scalar field's order unless it names another
+(`add`, `mul`, `neg`), 256-bit words with any of the EVM's pure
 instructions (`op`: arithmetic signed and unsigned, comparison, shifts,
 powers, bitwise operations), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`) and requirements that make
@@ -137,6 +138,16 @@ smaller ones and a zero and a one left in. Compiled as written it is 87 B
 and 177 gas; with equal nodes shared and constants folded, 60 B and 87 gas
 (`plain_bytecode`, about the source as written); the Solidity with the sum
 taken once and the constants worked out is 116 B and 222 gas.
+
+A kernel's modulus is its own. `goldRound` in the same example is one round
+of a permutation over the Goldilocks prime, 2^64 - 2^32 + 1, written with
+`Mod.add gold a b`, `Mod.mul` and `Mod.neg`: 125 B and 354 gas, against 274 B
+and 612 gas for the Solidity (`gold_bytecode`). `mixed` is one contract of
+`both` and `goldRound`, two functions with different moduli: 229 B against
+483 B, 155 and 412 gas a call against 291 and 642 (`mixed_bytecode`). The
+modulus need not be prime: the proofs ask that it be above 0 and below
+2^256. A function that names two moduli is refused; `waddmod` and `wmulmod`
+on words take any.
 
 `examples/math` has no field arithmetic at all: every node is a word.
 `mulDiv(a, b, d)` is `a * b / d` with the product in 512 bits, the algorithm
@@ -270,7 +281,7 @@ negate as a field element. The reader refuses anything else and says why.
                        one whose loop reads a table, each against a Solidity
                        version
     examples/algebra/  field arithmetic written plainly, for what sharing and
-                       folding save
+                       folding save; another modulus, and a contract of two
     examples/math/     word arithmetic only: the 512-bit mulDiv, log2, and
                        one-line functions of words and of signed numbers,
                        against Solidity and hand-written Yul
@@ -370,6 +381,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
 - A field element is still doubled with ADD, not SHL.
+- A kernel has one modulus. With a small one a product is still a MULMOD
+  at once: the optimizer leaves sums unreduced while they fit a word, and
+  not yet products.
 - The code computes in the order the source does. Where the source first
   wrote a constant or an argument, and which operand of a sum it wrote
   first, no longer matter; the order of the computing steps still does,

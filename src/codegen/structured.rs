@@ -562,7 +562,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
     let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
     if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
         // Only a loop body reduces: it still finds p where the kernel keeps it.
-        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(P), gas: 3, wit: None, places: vec![] });
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![] });
     }
     for id in (0..n as u32).filter(|&id| early[id as usize]) {
         b.load(id, &mut prologue);

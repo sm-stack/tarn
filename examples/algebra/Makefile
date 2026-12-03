@@ -13,6 +13,8 @@ EXPORT  := lake env lean --run Export.lean
 BOTH    := 56d0b49d
 # plain(uint256,uint256)
 PLAIN   := 6c4e4217
+# goldRound(uint256,uint256,uint256)
+GOLD    := 8f991d8f
 
 .PHONY: check lean tamper diff gas regen proofs tools harness
 
@@ -34,11 +36,24 @@ tamper: lean
 	cd formal && $(GEN) plain tamper Algebra.Tamper Algebra.PlainArtifact ../artifacts/plain.hex ../artifacts/plain.ir ../artifacts/plain.wit Tamper.lean
 	cd formal && $(GEN) plain tamper-facts Algebra.FactsTamper Algebra.PlainArtifact ../artifacts/plain.hex ../artifacts/plain.ir ../artifacts/plain.facts FactsTamper.lean
 	cd formal && $(GEN) both tamper-facts Algebra.BothFactsTamper Algebra.BothArtifact ../artifacts/both.hex ../artifacts/both.ir ../artifacts/both.facts BothFactsTamper.lean
+	# Another modulus: the code with one bit of that constant changed is among
+	# the corrupted copies, as it is for the default's.
+	cd formal && $(GEN) gold tamper Algebra.GoldTamper Algebra.GoldArtifact ../artifacts/gold.hex ../artifacts/gold.ir ../artifacts/gold.plan GoldTamper.lean
+	cd formal && $(GEN) gold tamper-facts Algebra.GoldFactsTamper Algebra.GoldArtifact ../artifacts/gold.hex ../artifacts/gold.ir ../artifacts/gold.facts GoldFactsTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean FactsTamper.lean && lake env lean BothFactsTamper.lean
+	cd formal && $(GEN) mixed tamper Algebra.MixedTamper Algebra.MixedArtifact ../artifacts/mixed.hex ../artifacts/mixed.plan MixedTamper.lean
+	cd formal && lake env lean GoldTamper.lean && lake env lean GoldFactsTamper.lean && lake env lean MixedTamper.lean
+	grep -q "one bit of the modulus" formal/Tamper.lean
+	grep -q "one bit of the modulus" formal/GoldTamper.lean
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Plain.json artifacts/plain.hex 2 5000 $(PLAIN)
 	$(EVMRUN) diff $(OUT)/Both.json artifacts/both.hex 2 5000 $(BOTH)
+	$(EVMRUN) diff $(OUT)/Gold.json artifacts/gold.hex 3 5000 $(GOLD)
+	# The contract of two moduli, under each selector and under one neither has.
+	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 2 5000 $(BOTH)
+	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 3 5000 $(GOLD)
+	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 2 1000 deadbeef
 
 # Not proved: for the size and the gas sharing and folding save.
 gas: tools harness
@@ -50,14 +65,20 @@ gas: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Algebra.Plain Algebra.Both
+	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed
 	cd formal && $(EXPORT) plain > ../out/plain.graph && $(EXPORT) both > ../out/both.graph
+	cd formal && $(EXPORT) gold > ../out/gold.graph && $(EXPORT) mixed > ../out/mixed.graph
 	$(ADDER) lean out/plain.graph artifacts plain
 	$(ADDER) lean out/both.graph artifacts both
+	$(ADDER) lean out/gold.graph artifacts gold
+	$(ADDER) lean out/mixed.graph artifacts mixed
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Algebra.Plain Algebra.Both
+	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed
+	# Each function of the contract against its own kernel of words and modulus.
+	cd formal && $(GEN) mixed contract Algebra.MixedArtifact ../artifacts/mixed.hex ../artifacts/mixed.ir ../artifacts/mixed.facts ../artifacts/mixed.plan Algebra/MixedArtifact.lean
+	cd formal && $(GEN) gold structured Algebra.GoldArtifact ../artifacts/gold.hex ../artifacts/gold.ir ../artifacts/gold.facts ../artifacts/gold.plan Algebra/GoldArtifact.lean
 	cd formal && $(GEN) both structured Algebra.BothArtifact ../artifacts/both.hex ../artifacts/both.ir ../artifacts/both.facts ../artifacts/both.plan Algebra/BothArtifact.lean
 	cd formal && $(GEN) plain artifact Algebra.PlainArtifact ../artifacts/plain.hex ../artifacts/plain.ir ../artifacts/plain.facts ../artifacts/plain.wit Algebra/PlainArtifact.lean

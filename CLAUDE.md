@@ -196,6 +196,28 @@ Decisions already made; do not reopen them without being asked:
   no instruction, though measured once at two `SWAP1`s before the loop
   (6 gas, 2 B) with two such values, and at nothing with one.
 
+- A kernel's field arithmetic is modulo one number, its modulus
+  (`Compiled.modulus`, in `Lang.lean`): the BN254 scalar field's order `P`
+  unless the kernel names another, with `modulo m` in `Build` or by being
+  a function written with `Mod.add m a b`, `Mod.mul`, `Mod.neg`, `Mod.of`
+  and `Mod.entry` of `Plain.lean` (`fadd` and the rest are those at `P`).
+  Write "modulus", not "field": it need not be prime. Every definition
+  and rule that reduces takes the modulus first (`μ`), and the proofs ask
+  only that it be above 0 and below 2^256 (`class Modulus`, in
+  `Sound.lean`). A generated file computes with a literal (`abbrev μ`),
+  proves it the kernel's (`modulus_ok`) and states its final theorem with
+  `(compile K).modulus`, so that `denote` and `outcome` match it as
+  written. The functions of a contract each have their own: the
+  dispatcher computes words and takes the default, and `empty_transfer`
+  changes modulus with the kernel (`examples/algebra`, `mixed`). The
+  graph text names a modulus other than the default on a `P <hex>` line,
+  and `FGraph::modulus` carries it through the optimizer. The reader
+  refuses a function with two moduli, a modulus of 0, and a loop that
+  starts from a number not below the modulus (`ReadTest.lean`);
+  `waddmod` and `wmulmod` on words take any. Each `Statements.lean` pins
+  its kernels' moduli with `rfl`. With a small modulus a product is still
+  reduced at once: only sums are left unreduced while they fit a word.
+
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
   exact word is read (a comparison, an output, a negation). A word is exact:
@@ -213,7 +235,7 @@ Decisions already made; do not reopen them without being asked:
   there either.
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
-`neg` over the BN254 scalar field, the word operations above, `ite`, `loop`
+`neg` modulo the kernel's modulus, the word operations above, `ite`, `loop`
 with `pick`, and `require`. A loop's count is a calldata word, its body sees
 only its state and the turns left, and loops do not nest. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, hashing and precompiles
@@ -287,7 +309,8 @@ the Rust check (`lift.rs`) runs first.
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, and one-line library functions), `algebra`
   (field arithmetic written plainly, for what sharing and folding save,
-  and as an ordinary function) and `poseidon` (the Poseidon of circom's
+  and as an ordinary function; a round over the Goldilocks prime, and a
+  contract of that and a BN254 function) and `poseidon` (the Poseidon of circom's
   library, T3 and T4, as ordinary functions; its baseline is the code
   deployed for poseidon-solidity's libraries, not a build of ours: solc
   0.7.6, which they are built with, does not run on this machine, and
@@ -317,6 +340,9 @@ bytes of an error and `maskFor` from `Lang.lean`): the kernel language is
 not among them. Say in each
 `Statements.lean` which it is.
 
+- A kernel's modulus is part of what is read: `Compiled.modulus` and its
+  default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the
+  `rfl` line in the example's `Statements.lean` that pins it.
 - Treat every edit to `Lang.lean`, `Plain.lean` or `Evm.lean` as a change
   to what is trusted: say so, and keep the model on the safe side (fail on anything not
   modelled) rather than guess at behavior.

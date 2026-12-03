@@ -107,7 +107,7 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         };
         println!("  [{tag}] {} (model {})", op_counts(&low.ops), low.cost);
         println!("  [{tag}] bytecode {} B, modelled gas {}, scheduled in {:.1?}", emitted.code.len(), emitted.gas, started.elapsed());
-        let lifted = lift::lift(&emitted.code).expect("lift");
+        let lifted = lift::lift(&emitted.code, g.modulus).expect("lift");
         lift::check(&lifted, &g, &outputs).expect("check");
         println!("  [{tag}] check PASS ({} steps, {} lifted nodes)", lifted.steps, lifted.nodes.len());
         std::fs::write(file, to_hex(&emitted.code)).expect("write");
@@ -257,7 +257,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
         };
         println!("  [{tag}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
         println!("  [{tag}, {how}] bytecode {} B, modelled gas {}", emitted.code.len(), emitted.gas);
-        let lifted = lift::lift(&emitted.code).expect("lift");
+        let lifted = lift::lift(&emitted.code, source.graph.modulus).expect("lift");
         lift::check(&lifted, &source.graph, &source.outputs).expect("check");
         let made = lift::witness(&lifted, &source.graph).expect("witness");
         println!("  [{tag}, {how}] check PASS, {} steps, witness of {} nodes", lifted.steps, made.len());
@@ -333,7 +333,7 @@ fn fragment(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
             return;
         }
     };
-    let lifted = lift::lift_fragment(&emitted.code, &inputs).expect("lift");
+    let lifted = lift::lift_fragment(&emitted.code, &inputs, g.modulus).expect("lift");
     lift::check(&lifted, &g, &outputs).expect("check");
     println!("{name}: fragment {} B, modelled gas {}, check PASS ({} steps)", emitted.code.len(), emitted.gas, lifted.steps);
     std::fs::create_dir_all(outdir).expect("create outdir");
@@ -361,7 +361,7 @@ fn mutants(path: &str, hexfile: &str, count: usize, outdir: &str) {
         if mutant == code {
             continue;
         }
-        match lift::lift(&mutant) {
+        match lift::lift(&mutant, g.modulus) {
             Err(_) => unliftable += 1,
             Ok(lifted) => match lift::check(&lifted, &g, &outputs) {
                 Err(_) => rejected += 1,
@@ -400,7 +400,7 @@ fn inject(path: &str, count: usize, outdir: &str) {
             other => other,
         };
         let Ok(emitted) = codegen::emit(&low, None, &opt) else { continue };
-        let verdict = lift::lift(&emitted.code).and_then(|lifted| lift::check(&lifted, &g, &outputs));
+        let verdict = lift::lift(&emitted.code, g.modulus).and_then(|lifted| lift::check(&lifted, &g, &outputs));
         match verdict {
             Err(_) => rejected += 1,
             Ok(()) => {

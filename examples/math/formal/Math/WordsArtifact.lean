@@ -9,6 +9,13 @@ namespace Math.WordsArtifact
 
 noncomputable section
 
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+theorem modulus_ok : (compile Math.words).modulus = μ := by decide +kernel
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 96
 
@@ -72,12 +79,12 @@ def s : CState := ⟨0, [], []⟩
 def w1 : List Nat := [
   4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21, 22, 23]
 
-theorem last0 : lastOk ctx 68 s w1 = true := by decide +kernel
+theorem last0 : lastOk μ ctx 68 s w1 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd ctx.code (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  have h := start_ok cd noLoops noEnv lowNodes
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+  have h := start_ok μ cd noLoops noEnv lowNodes
   (last_held ctx_ok hcd last0 h Held.nil)
 
 /-! The upper check: the kernel of words computes the source kernel. -/
@@ -96,30 +103,31 @@ theorem src_ok : CtxOk (compile Math.words).nodes src := ⟨by decide +kernel, b
 def factT : Trie Entry :=
   (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .word 68, []⟩)) (.node (some (.node ⟨7, .is 6, [5, 6]⟩)) (.node (some (.node ⟨14, .is 14, [13, 14]⟩)) .nil .nil) (.node (some (.node ⟨22, .is 22, [2]⟩)) .nil .nil)) (.node (some (.node ⟨10, .is 10, [9, 10]⟩)) (.node (some (.node ⟨18, .is 18, [18, 1]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨5, .is 4, [1, 2]⟩)) (.node (some (.node ⟨5, .is 8, [1, 2]⟩)) (.node (some (.node ⟨16, .is 16, [1, 2, 3]⟩)) .nil .nil) .nil) (.node (some (.node ⟨12, .is 12, [2, 1]⟩)) (.node (some (.node ⟨20, .is 20, [2, 20]⟩)) .nil .nil) .nil))) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .is 3, [1, 2]⟩)) (.node (some (.node ⟨8, .is 7, [4, 7]⟩)) (.node (some (.node ⟨15, .is 15, [1, 3]⟩)) .nil .nil) (.node (some (.node ⟨23, .is 23, [1, 23]⟩)) .nil .nil)) (.node (some (.node ⟨11, .is 11, [2, 11]⟩)) (.node (some (.node ⟨19, .lit 0xffffffffffffffffffffffffffffffff, []⟩)) .nil .nil) .nil)) (.node (some (.node ⟨6, .lit 0x2, []⟩)) (.node (some (.node ⟨9, .is 9, [1, 2]⟩)) (.node (some (.node ⟨17, .lit 0x80, []⟩)) .nil .nil) .nil) (.node (some (.node ⟨13, .is 13, [1, 2]⟩)) (.node (some (.node ⟨21, .is 21, [19, 21]⟩)) .nil .nil) .nil))))
 
-theorem facts0 : Covered frame src ctx factT 0 25 :=
+theorem facts0 : Covered μ frame src ctx factT 0 25 :=
   covered_of (lo := 0) (n := 25) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 25 :=
+theorem facts_ok : Covered μ frame src ctx factT 0 25 :=
   facts0
 
-theorem outs_ok : outsOk src factT 25 (compile Math.words).outs ctx.outs [8, 12, 15, 16, 17, 22, 24] = true := by
+theorem outs_ok : outsOk μ src factT 25 (compile Math.words).outs ctx.outs [8, 12, 15, 16, 17, 22, 24] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk src factT 25 (compile Math.words).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 25 (compile Math.words).requires reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd code (outcomeOf cd (loopsOf cd (compile Math.words).bodies) noEnv (compile Math.words).nodes (compile Math.words).outs (compile Math.words).requires) := by
+    Runs cd code (outcomeOf (compile Math.words).modulus cd (loopsOf (compile Math.words).modulus cd (compile Math.words).bodies) noEnv (compile Math.words).nodes (compile Math.words).outs (compile Math.words).requires) := by
+  rw [modulus_ok]
   have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Math.words).bodies) (env := noEnv) src_ok ctx_ok hcd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.words).bodies) (env := noEnv) src_ok ctx_ok hcd
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd code ((compile Math.words).outs.map (den cd (loopsOf cd (compile Math.words).bodies) noEnv (compile Math.words).nodes)) := by
+    Returns cd code ((compile Math.words).outs.map (den (compile Math.words).modulus cd (loopsOf (compile Math.words).modulus cd (compile Math.words).bodies) noEnv (compile Math.words).nodes)) := by
   have h := runs cd hcd
   rw [show (compile Math.words).requires = [] from by decide +kernel] at h
   exact h

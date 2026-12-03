@@ -18,10 +18,17 @@ structure Build where
   bodies : List Body
   /-- Nodes required to be nonzero, each with the data to revert with, newest first. -/
   requires : List (Nat × List Nat) := []
+  /-- What the field arithmetic is modulo. `compile` starts from the
+      modulus a kernel has by default (`Lang.lean`); `modulo` names another. -/
+  modulus : Nat
 
 abbrev K := StateM Build
 
 def emit (n : Node) : K V := fun s => (⟨s.count⟩, { s with rev := n :: s.rev, count := s.count + 1 })
+
+/-- This kernel's field arithmetic is modulo `m`: said first, before any
+    node. Without it the modulus is the BN254 scalar field's order. -/
+def modulo (m : Nat) : K Unit := fun s => ((), { s with modulus := m })
 
 /-- Calldata word `k` of a call with no selector. -/
 def input (k : Nat) : K V := emit (.input (32 * k))
@@ -204,8 +211,8 @@ structure Turn where
     `xs.length` turns. With more, the entry is 0 up to the next power of two,
     and from there the index wraps around (`Node.pick`): require a bound on
     the count if that must not happen. -/
-def Turn.entry (t : Turn) (xs : List Nat) : K V :=
-  emit (.pick (0 :: xs.map (· % P)) (maskFor xs.length) t.param)
+def Turn.entry (t : Turn) (xs : List Nat) : K V := fun s =>
+  emit (.pick (0 :: xs.map (· % s.modulus)) (maskFor xs.length) t.param) s
 
 /-- A loop: start from `init` and apply `body` to the state `n` times; the
     result is the final state. The body is built on its own, and sees nothing
@@ -215,7 +222,7 @@ def Turn.entry (t : Turn) (xs : List Nat) : K V :=
 def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := fun s =>
   let size := init.length
   -- The body's first nodes are its parameters.
-  let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies, []⟩
+  let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies, [], s.modulus⟩
   let (next, inner) := body ⟨size⟩ ((List.range size).map V.mk) start
   let b := inner.bodies.length
   let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.map (·.id)⟩]
@@ -226,34 +233,30 @@ def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V))
     if inner.requires.isEmpty then (nodes, s.requires)
     else (nodes ++ [Node.num 0], (s.count + size, []) :: s.requires)
   ((List.range size).map fun j => ⟨s.count + j⟩,
-    { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires })
+    { s with rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires })
 
 /-- A loop whose body does not ask which turn it is in. -/
 def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V) :=
   loopWith n init fun _ => body
 
-/-- What a kernel builds: its nodes, the positions of its outputs, its loop
-    bodies, and the positions of the nodes it requires to be nonzero, each
-    with the data to revert with. -/
-structure Compiled where
-  nodes : List Node
-  outs : List Nat
-  bodies : List Body
-  requires : List (Nat × List Nat)
-
+/-- What a kernel builds (`Compiled`, in `Lang.lean`): its nodes, the
+    positions of its outputs, its loop bodies, what it requires, and its
+    modulus, which is the default of `Lang.lean` unless `modulo` named one. -/
 def compile (k : K (List V)) : Compiled :=
-  let r := k ⟨[], 0, [], []⟩
-  ⟨r.2.rev.reverse, r.1.map (·.id), r.2.bodies, r.2.requires.reverse⟩
+  let r := k ⟨[], 0, [], [], Compiled.empty.modulus⟩
+  ⟨r.2.rev.reverse, r.1.map (·.id), r.2.bodies, r.2.requires.reverse, r.2.modulus⟩
 
 /-- What a kernel computes: its output values on the given calldata, which a
     call returns unless a requirement fails. -/
 def denote (k : K (List V)) (cd : Calldata) : List Nat :=
-  (compile k).outs.map (den cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes)
+  (compile k).outs.map
+    (den (compile k).modulus cd (loopsOf (compile k).modulus cd (compile k).bodies) noEnv (compile k).nodes)
 
 /-- What a call of a kernel does: it reverts if a requirement fails, with the
     data of the first that does, and returns the outputs if none does. -/
 def outcome (k : K (List V)) (cd : Calldata) : Outcome :=
-  outcomeOf cd (loopsOf cd (compile k).bodies) noEnv (compile k).nodes (compile k).outs (compile k).requires
+  outcomeOf (compile k).modulus cd (loopsOf (compile k).modulus cd (compile k).bodies) noEnv (compile k).nodes
+    (compile k).outs (compile k).requires
 
 /-- A contract: its functions, each with the selector a call names it by. -/
 abbrev Contract := List (Nat × K (List V))

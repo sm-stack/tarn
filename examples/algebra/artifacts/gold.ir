@@ -1,0 +1,31 @@
+U ffffffff00000001
+W 4
+U b585f766f2144405
+waddmod 1 2 0
+wmulmod 3 3 0
+wmulmod 4 4 0
+wmulmod 4 5 0
+wmulmod 3 6 0
+W 36
+U 7746a55f43921ad7
+waddmod 8 9 0
+wmulmod 10 10 0
+wmulmod 11 11 0
+wmulmod 11 12 0
+wmulmod 10 13 0
+W 68
+U b2fb0d31cee799b4
+waddmod 15 16 0
+wmulmod 17 17 0
+wmulmod 18 18 0
+wmulmod 18 19 0
+wmulmod 17 20 0
+wadd 7 14
+wadd 21 22
+waddmod 7 23 0
+waddmod 14 23 0
+wadd 21 23
+wmod 26 0
+wsub 0 27
+wmod 28 0
+O 24 25 29

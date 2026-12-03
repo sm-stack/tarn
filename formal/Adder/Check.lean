@@ -82,10 +82,10 @@ def tableOk (t : Trie (Instr × Nat)) (stop : Nat) : List Nat → Nat → Nat �
 
 /-- The tagged word is exactly node `x`. A word congruent to a node and known
     to be below p is that node, if the node is a field element. -/
-def exactIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
+def exactIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
   match t with
   | .is i => i == x
-  | .val i b => i == x && decide (b < P)
+  | .val i b => i == x && decide (b < μ)
   | .word o =>
     match c.node x with
     | some (.word o') => o' == o
@@ -94,7 +94,7 @@ def exactIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
     match c.node x with
     | some (.num k') => k' == k && decide (k < W)
     -- A field constant below p is its own residue.
-    | some (.const k') => k' == k && decide (k < P)
+    | some (.const k') => k' == k && decide (k < μ)
     | _ => false
   | _ => false
 
@@ -111,11 +111,11 @@ inductive CStep where
   | fail
 
 /-- The words from `off` on are exactly the output nodes. -/
-def checkOuts (c : Ctx) (mem : List (Nat × Tag)) : Nat → List Nat → Bool
+def checkOuts (μ : Nat) (c : Ctx) (mem : List (Nat × Tag)) : Nat → List Nat → Bool
   | _, [] => true
   | off, o :: os =>
     match lookup mem off with
-    | some t => exactIs c t o && checkOuts c mem (off + 32) os
+    | some t => exactIs μ c t o && checkOuts μ c mem (off + 32) os
     | none => false
 
 /-- `copyWords` on tags: code bytes are literals. -/
@@ -131,20 +131,20 @@ def Ctx.dest (c : Ctx) (d : Nat) : Bool :=
 
 /-- Memory holds entry `i` of `table` as a literal at `base + 32 * i`, and the
     entry is below p. -/
-def holdsEntry (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) (i : Nat) : Bool :=
-  decide (lookup mem (base + 32 * i) = some (.lit (nth table i))) && decide (nth table i < P)
+def holdsEntry (μ : Nat) (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) (i : Nat) : Bool :=
+  decide (lookup mem (base + 32 * i) = some (.lit (nth table i))) && decide (nth table i < μ)
 
 /-- The same for every entry from 0 to `n`. -/
-def holdsTable (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) : Nat → Bool
-  | 0 => holdsEntry mem base table 0
-  | n + 1 => holdsEntry mem base table (n + 1) && holdsTable mem base table n
+def holdsTable (μ : Nat) (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) : Nat → Bool
+  | 0 => holdsEntry μ mem base table 0
+  | n + 1 => holdsEntry μ mem base table (n + 1) && holdsTable μ mem base table n
 
 /-- The instructions that read a table by a region parameter: AND with a
     literal mask keeps the index within the table, SHL and ADD with literals
     make it an address, and MLOAD there gives the `pick` node the witness
     names, if memory holds the whole table as literals. Nothing where the
     instruction is not one of these. -/
-def cslot (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+def cslot (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
   match i, s.tags, w with
   | .and, .lit m :: .pos k :: t, _ =>
     if m < W then some (⟨next, .slot k m 1 0 :: t, s.mem⟩, w) else none
@@ -157,8 +157,8 @@ def cslot (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Optio
   | .mload, .slot k m sc base :: t, r :: w' =>
     match c.node r with
     | some (.pick table mask j) =>
-      if j = k ∧ mask = m ∧ sc = 32 ∧ base % 32 = 0 ∧ holdsTable s.mem base table m = true then
-        some (⟨next, .val r (P - 1) :: t, s.mem⟩, w')
+      if j = k ∧ mask = m ∧ sc = 32 ∧ base % 32 = 0 ∧ holdsTable μ s.mem base table m = true then
+        some (⟨next, .val r (μ - 1) :: t, s.mem⟩, w')
       else none
     | _ => none
   | _, _, _ => none
@@ -181,9 +181,9 @@ def swap2 {α : Type} : List α → List α
   | l => l
 
 /-- The tags from the top are exactly the nodes `xs`, in order. -/
-def exactAll (c : Ctx) : List Tag → List Nat → Bool
+def exactAll (μ : Nat) (c : Ctx) : List Tag → List Nat → Bool
   | _, [] => true
-  | t :: ts, x :: xs => exactIs c t x && exactAll c ts xs
+  | t :: ts, x :: xs => exactIs μ c t x && exactAll μ c ts xs
   | [], _ :: _ => false
 
 def allBelowB (k : Nat) : List Nat → Bool
@@ -196,20 +196,20 @@ def allBelowB (k : Nat) : List Nat → Bool
     exchanged; and the result is exactly the node. One rule for every `Op`.
     Nothing where the witness names no such node: the same opcode may be
     field arithmetic, which `cexec` knows. -/
-def cword (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+def cword (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
   match w with
   | [] => none
   | r :: w' =>
     match c.node r with
     | some (.op o args) =>
       if i = instrOf o ∧ args.length = o.arity ∧ allBelowB r args = true ∧
-          (exactAll c s.tags args = true ∨ (o.comm = true ∧ exactAll c s.tags (swap2 args) = true)) then
+          (exactAll μ c s.tags args = true ∨ (o.comm = true ∧ exactAll μ c s.tags (swap2 args) = true)) then
         some (⟨next, .is r :: drop o.arity s.tags, s.mem⟩, w')
       else none
     | _ => none
 
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
-def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
+def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
   match i with
   | .push v => .next ⟨next, .lit v :: s.tags, s.mem⟩ w
   | .dup j =>
@@ -304,18 +304,18 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .ret =>
     match s.tags with
     | .lit o :: .lit len :: _ =>
-      if o % 32 = 0 ∧ len = 32 * c.outs.length ∧ checkOuts c s.mem o c.outs = true then .done else .fail
+      if o % 32 = 0 ∧ len = 32 * c.outs.length ∧ checkOuts μ c s.mem o c.outs = true then .done else .fail
     | _ => .fail
 
-def cstep (c : Ctx) (s : CState) (w : List Nat) : CStep :=
+def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
   match c.instr s.pc with
   | some (i, len) =>
-    match cslot c i (s.pc + len) s w with
+    match cslot μ c i (s.pc + len) s w with
     | some (s', w') => .next s' w'
     | none =>
-      match cword c i (s.pc + len) s w with
+      match cword μ c i (s.pc + len) s w with
       | some (s', w') => .next s' w'
-      | none => cexec c i (s.pc + len) s w
+      | none => cexec μ c i (s.pc + len) s w
   | none => .fail
 
 inductive CRun where
@@ -324,23 +324,23 @@ inductive CRun where
   | fail
 
 /-- `n` steps, or fewer if RETURN comes first. -/
-def crun (c : Ctx) : Nat → CState → List Nat → CRun
+def crun (μ : Nat) (c : Ctx) : Nat → CState → List Nat → CRun
   | 0, s, _ => .at s
   | n + 1, s, w =>
-    match cstep c s w with
-    | .next s' w' => crun c n s' w'
+    match cstep μ c s w with
+    | .next s' w' => crun μ c n s' w'
     | .done => .done
     | .fail => .fail
 
 /-- `n` checked steps lead from state `a` to state `b`. -/
-def segOk (c : Ctx) (n : Nat) (a b : CState) (w : List Nat) : Bool :=
-  match crun c n a w with
+def segOk (μ : Nat) (c : Ctx) (n : Nat) (a b : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
   | .at s => decide (s = b)
   | _ => false
 
 /-- Within `n` checked steps from state `a` the code returns the kernel's outputs. -/
-def lastOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
-  match crun c n a w with
+def lastOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
   | .done => true
   | _ => false
 
@@ -369,8 +369,8 @@ def crevert (c : Ctx) (s : CState) : Option (List Nat) :=
   | _ => none
 
 /-- `n` checked steps from state `a` reach a REVERT that returns `data`. -/
-def revertOk (c : Ctx) (n : Nat) (a : CState) (w : List Nat) (data : List Nat) : Bool :=
-  match crun c n a w with
+def revertOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) (data : List Nat) : Bool :=
+  match crun μ c n a w with
   | .at s => decide (crevert c s = some data)
   | _ => false
 
@@ -400,8 +400,8 @@ def cfork (c : Ctx) (k : Nat) (s : CState) : Option (CState × CState) :=
 
 /-- `n` checked steps from `a` reach a JUMPI on parameter `k`, which leads to
     `taken` or to `fall`. -/
-def forkOk (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w : List Nat) : Bool :=
-  match crun c n a w with
+def forkOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
   | .at s =>
     match cfork c k s with
     | some (t, f) => decide (t = taken) && decide (f = fall)
@@ -410,21 +410,21 @@ def forkOk (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w :
 
 /-- A JUMPI whose condition is exactly node `x`, so that the word is zero
     exactly when the node is. -/
-def cforkVal (c : Ctx) (x : Nat) (s : CState) : Option (CState × CState) :=
+def cforkVal (μ : Nat) (c : Ctx) (x : Nat) (s : CState) : Option (CState × CState) :=
   match c.instr s.pc with
   | some (.jumpi, len) =>
     match s.tags with
     | .lit d :: a :: t =>
-      if exactIs c a x = true ∧ c.dest d = true then some (⟨d, t, s.mem⟩, ⟨s.pc + len, t, s.mem⟩) else none
+      if exactIs μ c a x = true ∧ c.dest d = true then some (⟨d, t, s.mem⟩, ⟨s.pc + len, t, s.mem⟩) else none
     | _ => none
   | _ => none
 
 /-- `n` checked steps from `a` reach a JUMPI on node `x`, which leads to
     `taken` or to `fall`. -/
-def forkValOk (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall : CState) (w : List Nat) : Bool :=
-  match crun c n a w with
+def forkValOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
   | .at s =>
-    match cforkVal c x s with
+    match cforkVal μ c x s with
     | some (t, f) => decide (t = taken) && decide (f = fall)
     | none => false
   | _ => false
@@ -437,23 +437,23 @@ def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
 /-- On a path where node `x` is known nonzero (`nz`) or zero, slot `a` may be
     read as slot `b`: a word that is exactly the chosen arm of an `ite` on
     `x` is that `ite` node too. -/
-def slotChoose (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
+def slotChoose (μ : Nat) (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
   decide (a = b) ||
     match b with
     | .is o =>
       match c.node o with
       | some (.ite x' t e) =>
-        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && exactIs c a (if nz then t else e)
+        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && exactIs μ c a (if nz then t else e)
       | _ => false
     | _ => false
 
 /-- State `a`, read as state `b` on such a path. -/
-def chooseOk (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=
-  decide (b.pc = a.pc) && all2 (slotChoose c x nz) b.tags a.tags && decide (b.mem = a.mem)
+def chooseOk (μ : Nat) (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=
+  decide (b.pc = a.pc) && all2 (slotChoose μ c x nz) b.tags a.tags && decide (b.mem = a.mem)
 
 /-- Within `n` steps from state `a` the checker meets an instruction it refuses. -/
-def refused (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
-  match crun c n a w with
+def refused (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
   | .fail => true
   | _ => false
 

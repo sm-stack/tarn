@@ -27,6 +27,17 @@ open Adder
 
 namespace Poseidon2
 
+/-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
+    the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
+
+example : (compile permutePlain.kernel).modulus = P := rfl
+
+/-! The two written with `Build` are too long for the elaborator to unfold:
+    the same `rfl`, checked by Lean's kernel alone (`kernel_rfl`). -/
+
+kernel_rfl permute_modulus : (compile permute).modulus = P
+kernel_rfl hashUpTo5_modulus : (compile hashUpTo5).modulus = P
+
 /-- The straight-line build. -/
 def permuteCode : List Nat := Artifact.code
 

@@ -4,9 +4,11 @@ Reads an ordinary Lean function as a kernel.
 `plain_kernel f`, for a function `f` of numbers that returns a number, a
 list of numbers or an `Outcome`, declares
 
+    f.read     the modulus and the body, as the reader found them
     f.expr     the body as bindings, requirements and what it returns
                (`Expr.lean`), its parameters the calldata words at 4, 36, …
-    f.link     that body is the function, by unfolding alone
+    f.link     that body is the function, by unfolding alone, with the
+               modulus the function's field arithmetic names
     f.kernel   the kernel its nodes are
     f.ordered  those nodes read only earlier nodes
     f.denote   `denote f.kernel cd = f (cd 4) (cd 36) …`, or for a function
@@ -24,7 +26,9 @@ and what an operation leaves from them) standing for themselves. Each
 number that gets a name (a `let`, an argument of a function, a component
 of a pair) becomes one binding of the body, in the order it is met. A
 `match` or a recursion on a number that is not known then is refused, as is
-a number of 2^256 or more: a word cannot hold it.
+a number of 2^256 or more: a word cannot hold it. A kernel has one modulus:
+`fadd` and the like are modulo p, `Mod.add m` and the like modulo the `m`
+they name, and a function that names two is refused.
 
 `iterate n init step` on an argument `n` is a loop of the kernel. Its step
 is read once, as a body of its own, and what the step takes from outside
@@ -54,10 +58,15 @@ def words : List (Name × Name) := [
   (``wiszero, ``Op.iszero), (``wand, ``Op.and), (``wor, ``Op.or), (``wxor, ``Op.xor), (``wnot, ``Op.not),
   (``wshl, ``Op.shl), (``wshr, ``Op.shr)]
 
+/-- The operations modulo a number they name first, each with the one of the
+    same meaning modulo p. -/
+def modular : List (Name × Name) :=
+  [(``Mod.add, ``fadd), (``Mod.mul, ``fmul), (``Mod.neg, ``fneg), (``Mod.of, ``felt), (``Mod.entry, ``entryAt)]
+
 /-- An operation of `Plain.lean` that becomes a node. -/
 def isOperation (name : Name) : Bool :=
   name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
-    || words.any (·.1 == name)
+    || words.any (·.1 == name) || modular.any (·.1 == name)
 
 /-- One step of a body. -/
 inductive Item where
@@ -96,6 +105,11 @@ structure Reading where
   depth : Nat := 0
   /-- 1 where a loop's body is being read, 0 outside. -/
   level : Nat := 0
+  /-- The modulus of the field arithmetic read so far, once some was. -/
+  modulus : Option Nat := none
+  /-- The numbers written where a loop's state must be a residue: checked
+      against the modulus once the whole function is read. -/
+  residues : Array Nat := #[]
   /-- What the body being read takes from outside, each as it is there. -/
   carried : Array Expr := #[]
   /-- The variables bound to a choice: no node of field arithmetic. -/
@@ -147,6 +161,16 @@ def number (e : Expr) : ReadM Nat := do
   unless n < 2 ^ 256 do
     throwError "the reader cannot read the number {n}: a word is below 2^256"
   return n
+
+/-- Field arithmetic modulo `m` was read: a function has one modulus. -/
+def modulo (m : Nat) : ReadM Unit := do
+  if m == 0 then throwError "the reader cannot read arithmetic modulo 0"
+  match (← get).modulus with
+  | none => modify fun s => { s with modulus := some m }
+  | some other =>
+    unless other == m do
+      throwError "the reader cannot read a function with two moduli, {other} and {m}: a kernel has one, {""
+        }and `waddmod` and `wmulmod` take any"
 
 /-- A number under a name: the expression itself if it is a variable, an
     argument or a number, and else a new binding of it. -/
@@ -319,7 +343,8 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     -- A number known as the function is read: Lean computes it. Where it
     -- is an operation, what the operation takes must be words too.
     if let .const name _ := v.getAppFn then
-      if isOperation name && name != ``entryAt then for arg in v.getAppArgs do discard <| number arg
+      if isOperation name && name != ``entryAt && name != ``Mod.entry then
+        for arg in v.getAppArgs do discard <| number arg
     return (mkApp (mkConst ``E.num) (mkRawNatLit (← number v)), false)
   if let .mvar m := v then
     let some (x, field, level) := (← get).atoms[m]? | refuse v
@@ -331,8 +356,18 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       | none => modifyGet fun s => (s.carried.size, { s with carried := s.carried.push x })
     return (mkApp (mkConst ``E.var) (mkRawNatLit (carriedFrom + at_)), true)
   let .const name _ := v.getAppFn | refuse v "it is not a number written with the operations of Plain.lean"
+  -- Field arithmetic names its modulus first, or is modulo p.
+  let (name, operands) ← match modular.lookup name with
+    | some same =>
+      let some m := v.getAppArgs[0]? | refuse v
+      unless known m do refuse m "a modulus is a number known as the function is read"
+      modulo (← number m)
+      pure (same, v.getAppArgs.extract 1 v.getAppNumArgs)
+    | none =>
+      if name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt then modulo P
+      pure (name, v.getAppArgs)
   if name == ``entryAt then
-    let #[table, turn] := v.getAppArgs | refuse v
+    let #[table, turn] := operands | refuse v
     unless known table do refuse table "a table is constants"
     let entries ←
       try unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) table
@@ -341,7 +376,7 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       unless entry < 2 ^ 256 do throwError "the reader cannot read the number {entry}: a word is below 2^256"
     unless (← nat #[] turn).1 == turnsLeft do refuse v "a table is read by the turns a loop has left"
     return (mkApp (mkConst ``E.pick) (← mkListLit (mkConst ``Nat) (entries.map mkRawNatLit)), true)
-  let args ← v.getAppArgs.mapM (nat #[])
+  let args ← operands.mapM (nat #[])
   if args.any (·.1 == turnsLeft) then refuse v "the turns a loop has left are read only by `entryAt`"
   let field := name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt
   if !field && args.any (isCarried ·.1) then
@@ -381,7 +416,7 @@ partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let k ← size (← whnf (args[0]!.instantiateRev env)) fail
   let residue (what : String) (v : Expr × Bool) : ReadM Expr := do
     if let some c := num? v.1 then
-      unless c < P do fail s!"{what} the number {c}, which is not below p"
+      modify fun s => { s with residues := s.residues.push c }
       return mkApp (mkConst ``E.felt) v.1
     unless v.2 && !isCarried v.1 && !v.1.isAppOf ``E.ite && !(← get).chosen.contains v.1 && v.1 != turnsLeft do
       fail s!"{what} a number that is not field arithmetic; `felt x` is the word `x` read as a field element"
@@ -455,7 +490,8 @@ def signature (name : Name) : MetaM (Nat × Kind) := do
     if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (xs.size, .list)
     throwError "the reader cannot read {name}: it returns neither a number, a list of numbers nor an Outcome"
 
-/-- The function `name` as a `Prog`, its parameters the calldata words. -/
+/-- The function `name` as its modulus and a `Prog`, its parameters the
+    calldata words. A function with no field arithmetic has p for a modulus. -/
 def readFunction (name : Name) : MetaM Expr := do
   let (arity, kind) ← signature name
   let read : ReadM Expr := do
@@ -480,7 +516,11 @@ def readFunction (name : Name) : MetaM Expr := do
         | .loop count init carried body =>
           pure (mkApp5 (mkConst ``Prog.loop) count (← mkListLit (mkConst ``E) init.toList)
             (← mkListLit (mkConst ``E) carried.toList) body prog)
-    return prog
+    let m := (← get).modulus.getD P
+    for c in (← get).residues do
+      unless c < m do
+        throwError "the reader cannot read a loop: its state holds the number {c}, which is not below the modulus {m}"
+    return mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``Nat) (mkConst ``Prog) (mkRawNatLit m) prog
   read.run' {}
 
 elab "reify% " f:ident : term => do
@@ -506,26 +546,32 @@ elab "plain_kernel " f:ident : command => do
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
   let call ← `($fn $args*)
   let value ← if kind == .number then `([$call]) else pure call
-  let (expr, link, kernel, checked) := (part `expr, part `link, part `kernel, part `checked)
-  elabCommand (← `(set_option maxRecDepth 1000000 in def $expr : Adder.Prog := reify% $fn))
+  let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
+  elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify% $fn))
   -- What the reader refuses is said once.
   if (← get).messages.hasErrors then return
+  elabCommand (← `(def $expr : Adder.Prog := ($read).2))
+  -- The modulus the reader found, written out from here on.
+  let modulus ← liftTermElabM do
+    unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (name ++ `read)))
+  let m := Syntax.mkNumLit (toString modulus)
   -- The reader refuses what the check would; this says so if it did not.
   let passes ← liftTermElabM do
-    unsafe evalExpr Bool (mkConst ``Bool) (mkApp (mkConst ``Adder.Prog.checked) (mkConst (name ++ `expr)))
+    unsafe evalExpr Bool (mkConst ``Bool)
+      (mkApp2 (mkConst ``Adder.Prog.checked) (mkRawNatLit modulus) (mkConst (name ++ `expr)))
   unless passes do
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    kernel_rfl $link : ∀ $cd : Adder.Calldata, $meaning $cd $expr Adder.Trie.nil 0 0 = $value))
-  elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $expr))
+    kernel_rfl $link : ∀ $cd : Adder.Calldata, $meaning $m $cd $expr Adder.Trie.nil 0 0 = $value))
+  elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    theorem $checked : Adder.Prog.checked $expr = true := by decide +kernel))
+    theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
   if kind == .outcome then
     elabCommand (← `(theorem $(part `outcome) ($cd : Adder.Calldata) : Adder.outcome $kernel $cd = $value :=
-      (Adder.outcome_plain $cd $expr $checked).trans ($link $cd)))
+      (Adder.outcome_plain $m $cd $expr $checked).trans ($link $cd)))
   else
     elabCommand (← `(theorem $(part `denote) ($cd : Adder.Calldata) : Adder.denote $kernel $cd = $value :=
-      (Adder.denote_plain $cd $expr $checked).trans ($link $cd)))
+      (Adder.denote_plain $m $cd $expr $checked).trans ($link $cd)))
 
 end Adder.Read

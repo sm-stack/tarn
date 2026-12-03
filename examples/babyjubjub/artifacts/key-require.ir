@@ -10,24 +10,24 @@ wmulmod 2 2 0
 wsub 0 7
 wadd 8 9
 wmod 10 0
-U 1
-U 1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e
 wmulmod 7 8 0
-wmulmod 13 14 0
-wadd 12 15
+U 1aee90f15f2189693df072d799fd11fc039b2959ebb7c867d075ca8cf4d7eb8e
+wmulmod 12 13 0
+U 1
+wadd 14 15
 wmod 16 0
 E 11 17
 D 6 18
-U 2
 wsub 0 8
 waddmod 1 2 0
-wmulmod 22 22 0
-wadd 9 23
-wadd 21 24
-wsub 0 20
+wmulmod 21 21 0
+wadd 9 22
+wadd 20 23
+U 2
+wsub 0 25
 wadd 10 26
-wadd 9 21
-wmulmod 25 27 0
+wadd 9 20
+wmulmod 24 27 0
 wmulmod 10 28 0
 wmulmod 10 27 0
 wmulmod 31 31 0

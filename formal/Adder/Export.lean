@@ -2,7 +2,8 @@
 Text form of a kernel, read by the optimizer: its loop bodies, then one node
 per line in position order, then the output positions, then the positions of
 the nodes it requires to be nonzero, if it requires any, each followed by a
-colon and the bytes it reverts with if it has some. A contract is its
+colon and the bytes it reverts with if it has some. A kernel whose modulus
+is not the default's starts with a line that names it. A contract is its
 functions one after another, each under a line with its selector.
 -/
 import Adder.Build
@@ -38,6 +39,8 @@ def exportNode : Node → String
 /-- Print a kernel for the optimizer. -/
 def exportGraph (k : K (List V)) : IO Unit := do
   let c := compile k
+  if c.modulus != Compiled.empty.modulus then
+    IO.println s!"P {hexDigits c.modulus}"
   -- Each loop body first: `B`, its nodes, then `N` and its next-state nodes.
   for body in c.bodies do
     IO.println "B"

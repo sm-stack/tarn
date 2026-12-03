@@ -9,6 +9,13 @@ namespace Math.IntsArtifact
 
 noncomputable section
 
+/-- The modulus the checks below compute with. -/
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+theorem modulus_ok : (compile Math.ints).modulus = μ := by decide +kernel
+
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 60
 
@@ -61,12 +68,12 @@ def s : CState := ⟨0, [], []⟩
 def w1 : List Nat := [
   3, 4, 5, 6, 8, 9, 10, 11, 12]
 
-theorem last0 : lastOk ctx 50 s w1 = true := by decide +kernel
+theorem last0 : lastOk μ ctx 50 s w1 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd ctx.code (outcomeOf cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  have h := start_ok cd noLoops noEnv lowNodes
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+  have h := start_ok μ cd noLoops noEnv lowNodes
   (last_held ctx_ok hcd last0 h Held.nil)
 
 /-! The upper check: the kernel of words computes the source kernel. -/
@@ -85,30 +92,31 @@ theorem src_ok : CtxOk (compile Math.ints).nodes src := ⟨by decide +kernel, by
 def factT : Trie Entry :=
   (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .is 2, [1, 2]⟩)) (.node (some (.node ⟨7, .lit 0xff, []⟩)) .nil .nil) (.node (some (.node ⟨11, .is 10, [1, 2]⟩)) .nil .nil)) (.node (some (.node ⟨5, .is 4, [1, 2]⟩)) (.node (some (.node ⟨9, .is 8, [1, 8]⟩)) .nil .nil) .nil)) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .is 3, [1, 2]⟩)) (.node (some (.node ⟨8, .is 7, [7, 1]⟩)) .nil .nil) (.node (some (.node ⟨12, .is 11, [2, 1]⟩)) .nil .nil)) (.node (some (.node ⟨6, .is 5, [2, 1]⟩)) (.node (some (.node ⟨10, .is 9, [9, 8]⟩)) .nil .nil) .nil)))
 
-theorem facts0 : Covered frame src ctx factT 0 13 :=
+theorem facts0 : Covered μ frame src ctx factT 0 13 :=
   covered_of (lo := 0) (n := 13) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 13 :=
+theorem facts_ok : Covered μ frame src ctx factT 0 13 :=
   facts0
 
-theorem outs_ok : outsOk src factT 13 (compile Math.ints).outs ctx.outs [3, 4, 5, 6, 10, 11, 12] = true := by
+theorem outs_ok : outsOk μ src factT 13 (compile Math.ints).outs ctx.outs [3, 4, 5, 6, 10, 11, 12] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk src factT 13 (compile Math.ints).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 13 (compile Math.ints).requires reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd code (outcomeOf cd (loopsOf cd (compile Math.ints).bodies) noEnv (compile Math.ints).nodes (compile Math.ints).outs (compile Math.ints).requires) := by
+    Runs cd code (outcomeOf (compile Math.ints).modulus cd (loopsOf (compile Math.ints).modulus cd (compile Math.ints).bodies) noEnv (compile Math.ints).nodes (compile Math.ints).outs (compile Math.ints).requires) := by
+  rw [modulus_ok]
   have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Math.ints).bodies) (env := noEnv) src_ok ctx_ok hcd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.ints).bodies) (env := noEnv) src_ok ctx_ok hcd
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd code ((compile Math.ints).outs.map (den cd (loopsOf cd (compile Math.ints).bodies) noEnv (compile Math.ints).nodes)) := by
+    Returns cd code ((compile Math.ints).outs.map (den (compile Math.ints).modulus cd (loopsOf (compile Math.ints).modulus cd (compile Math.ints).bodies) noEnv (compile Math.ints).nodes)) := by
   have h := runs cd hcd
   rw [show (compile Math.ints).requires = [] from by decide +kernel] at h
   exact h

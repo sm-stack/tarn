@@ -3,7 +3,6 @@
 //! Every value carries an upper bound. An addition whose operand bounds sum below
 //! 2^256 is a plain ADD and stays unreduced; MULMOD and ADDMOD accept any word.
 
-use crate::field::P;
 use crate::graph::{Body, FGraph, FNode};
 use crate::period::{self, Period, Shape};
 use ruint::aliases::U256;
@@ -158,6 +157,8 @@ pub struct Lowered {
     pub requires: Vec<(u32, Vec<u8>)>,
     /// The tables `Pick` operations name.
     pub tables: Vec<Vec<U256>>,
+    /// The graph's modulus: p, where a comment here says p.
+    pub modulus: U256,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -231,9 +232,10 @@ fn lower_graph(
     let mut word: Vec<bool> = Vec::with_capacity(n);
     // The nodes some reader needs reduced.
     let mut reduce = vec![false; n];
-    let reduced = P - U256::from(1);
+    let p = g.modulus;
+    let reduced = p - U256::from(1);
     let mut loops: Vec<Option<LoopLow>> = g.loops.iter().map(|_| None).collect();
-    let exact = |x: u32, ops: &[LOp], bound: &[U256], word: &[bool]| word[x as usize] || matches!(ops[x as usize], LOp::Const(_)) || bound[x as usize] < P;
+    let exact = |x: u32, ops: &[LOp], bound: &[U256], word: &[bool]| word[x as usize] || matches!(ops[x as usize], LOp::Const(_)) || bound[x as usize] < p;
     for (id, node) in g.nodes.iter().enumerate() {
         let (op, b, w) = match *node {
             FNode::Var(j) => (LOp::Var(j), vars[j as usize], false),
@@ -256,7 +258,7 @@ fn lower_graph(
                 let b = if is_word { U256::MAX } else { bound[x as usize].max(bound[y as usize]) };
                 (LOp::Ite(c, x, y), b, is_word)
             }
-            FNode::Neg(a) => (LOp::Neg(a), P, false),
+            FNode::Neg(a) => (LOp::Neg(a), p, false),
             FNode::Word(offset) => (LOp::Word(offset), U256::MAX, true),
             FNode::Num(c) => (LOp::Num(c), c, true),
             FNode::OfWord(a) => (LOp::OfWord(a), bound[a as usize], false),
@@ -312,7 +314,7 @@ fn lower_graph(
         }
         // p - x must not wrap: x at most p.
         if let LOp::Neg(a) = op {
-            if bound[a as usize] > P {
+            if bound[a as usize] > p {
                 reduce[a as usize] = true;
             }
         }
@@ -330,7 +332,7 @@ fn lower_graph(
     // other field element not known to be below p gets a MOD.
     if canonical {
         for &o in outputs {
-            if !word[o as usize] && bound[o as usize] >= P {
+            if !word[o as usize] && bound[o as usize] >= p {
                 reduce[o as usize] = true;
             }
         }
@@ -415,6 +417,7 @@ fn lower_graph(
         loops,
         requires,
         tables: g.tables.clone(),
+        modulus: p,
     }
 }
 

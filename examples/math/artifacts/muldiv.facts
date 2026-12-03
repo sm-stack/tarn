@@ -2,32 +2,32 @@
 1 word 4 |
 2 word 36 |
 3 word 68 |
-4 lit ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff |
-5 is 4 | 1 2 4
-6 is 5 | 1 2
-7 is 6 | 5 6
-8 is 7 | 5 6
-9 is 8 | 7 8
-10 is 9 | 9 3
-11 is 10 | 6 3
-12 is 11 | 1 2 3
-13 is 12 | 6 12
-14 is 13 | 9 13
-15 is 14 | 6 12
-16 lit 0 |
-17 is 16 | 16 3
-18 is 17 | 17 3
-19 is 18 | 3 18
-20 is 19 | 15 18
-21 is 21 | 16 18
-22 is 22 | 21 18
-23 lit 1 |
-24 is 24 | 22 23
-25 is 25 | 14 24
-26 is 26 | 20 25
-27 lit 3 |
-28 is 28 | 27 19
-29 lit 2 |
+6 lit ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff |
+7 is 4 | 1 2 4
+8 is 5 | 1 2
+9 is 6 | 5 6
+10 is 7 | 5 6
+11 is 8 | 7 8
+12 is 9 | 9 3
+13 is 10 | 6 3
+14 is 11 | 1 2 3
+15 is 12 | 6 12
+16 is 13 | 9 13
+17 is 14 | 6 12
+4 lit 0 |
+18 is 16 | 16 3
+19 is 17 | 17 3
+20 is 18 | 3 18
+21 is 19 | 15 18
+22 is 21 | 16 18
+23 is 22 | 21 18
+24 lit 1 |
+25 is 24 | 22 23
+26 is 25 | 14 24
+27 is 26 | 20 25
+28 lit 3 |
+29 is 28 | 27 19
+5 lit 2 |
 30 is 30 | 28 29
 31 is 32 | 19 30
 32 is 33 | 29 31

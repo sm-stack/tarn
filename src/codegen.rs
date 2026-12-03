@@ -6,7 +6,6 @@
 //! emitted once, with its per-iteration constants in a table after the code.
 //! Nothing here is trusted: `lift` checks the emitted bytes against the source.
 
-use crate::field::P;
 use crate::lower::{LOp, Lowered};
 use crate::period::Period;
 use ruint::aliases::U256;
@@ -204,7 +203,7 @@ impl<'a> Builder<'a> {
         };
         let mut ops = Vec::new();
         if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_))) {
-            ops.push(op(self.p, P));
+            ops.push(op(self.p, self.low.modulus));
         }
         let mut ids: Vec<u32> = (0..self.low.ops.len() as u32)
             .filter(|&id| matches!(self.low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && self.pinned(id) && !skip.contains(&(id as usize)))

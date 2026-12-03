@@ -3,7 +3,10 @@ The kernel language: a list of nodes, each naming earlier nodes by position.
 `eval` is its meaning and the reference every bytecode theorem is stated against.
 
 A node is a number. Most are field elements: `add`, `mul` and the like give a
-residue mod p. Some are words, kept as they are: a calldata word, or what one
+residue of the kernel's modulus. That is one number for the whole kernel,
+`Compiled.modulus`: the BN254 scalar field's order unless the kernel names
+another. Nothing here asks that it be prime; the checker asks that it be
+above 0 and below 2^256. Some are words, kept as they are: a calldata word, or what one
 of the EVM's pure instructions (`Op`) leaves from other words. What tells
 them apart is only what a node's operation does; a word used in field
 arithmetic is first read as its residue with `ofWord`, and a field element is
@@ -27,7 +30,7 @@ word it is.
 
 namespace Adder
 
-/-- BN254 scalar field modulus. -/
+/-- The BN254 scalar field's order: the modulus of a kernel that names none. -/
 def P : Nat := 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 
 /-- Words are the numbers below this. -/
@@ -167,33 +170,34 @@ def nodeAt : List Node → Nat → Option Node
   | a :: _, 0 => some a
   | _ :: l, i + 1 => nodeAt l i
 
-/-- Value of one node, given the values of the nodes before it. -/
-def evalNode (cd : Calldata) (L : Loops) (env : Env) (vals : List Nat) : Node → Nat
-  | .input off => cd off % P
-  | .const c => c % P
-  | .add x y => (nth vals x + nth vals y) % P
-  | .mul x y => (nth vals x * nth vals y) % P
+/-- Value of one node, given the values of the nodes before it. `μ` is the
+    kernel's modulus: what its field arithmetic is modulo. -/
+def evalNode (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (vals : List Nat) : Node → Nat
+  | .input off => cd off % μ
+  | .const c => c % μ
+  | .add x y => (nth vals x + nth vals y) % μ
+  | .mul x y => (nth vals x * nth vals y) % μ
   | .ite c x y => if nth vals c = 0 then nth vals y else nth vals x
-  | .neg x => (P - nth vals x % P) % P
+  | .neg x => (μ - nth vals x % μ) % μ
   | .word off => cd off
   | .num c => c
-  | .ofWord x => nth vals x % P
+  | .ofWord x => nth vals x % μ
   | .op o args => o.eval (args.map (nth vals))
-  | .var j => env j % P
-  | .pick table mask j => nth table (Nat.land (env j) mask) % P
-  | .loop b count init j => nth (L b (cd count) (init.map (nth vals))) j % P
+  | .var j => env j % μ
+  | .pick table mask j => nth table (Nat.land (env j) mask) % μ
+  | .loop b count init j => nth (L b (cd count) (init.map (nth vals))) j % μ
   | .wvar j => env j
   | .wloop b count init j => nth (L b (cd count) (init.map (nth vals))) j
 
-def evalFrom (cd : Calldata) (L : Loops) (env : Env) : List Node → List Nat → List Nat
+def evalFrom (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) : List Node → List Nat → List Nat
   | [], acc => acc
-  | n :: ns, acc => evalFrom cd L env ns (acc ++ [evalNode cd L env acc n])
+  | n :: ns, acc => evalFrom μ cd L env ns (acc ++ [evalNode μ cd L env acc n])
 
 /-- Values of all nodes, in order. -/
-def eval (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List Nat := evalFrom cd L env g []
+def eval (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List Nat := evalFrom μ cd L env g []
 
 /-- Value of node `i`. -/
-def den (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (i : Nat) : Nat := nth (eval cd L env g) i
+def den (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (i : Nat) : Nat := nth (eval μ cd L env g) i
 
 /-- A loop body: its nodes, and for each component of the state the node that
     is its next value. The state has as many components as `next` has entries. -/
@@ -208,13 +212,13 @@ def loopEnv (size : Nat) (σ : List Nat) (r : Nat) : Env :=
   fun j => if j = size then r else nth σ j
 
 /-- One turn: the next state is the values of nodes `next` of the body. -/
-def turn (cd : Calldata) (body : List Node) (next : List Nat) (size r : Nat) (σ : List Nat) : List Nat :=
-  next.map (den cd noLoops (loopEnv size σ r) body)
+def turn (μ : Nat) (cd : Calldata) (body : List Node) (next : List Nat) (size r : Nat) (σ : List Nat) : List Nat :=
+  next.map (den μ cd noLoops (loopEnv size σ r) body)
 
 /-- `r` turns, counting down to zero. -/
-def turns (cd : Calldata) (body : List Node) (next : List Nat) (size : Nat) : Nat → List Nat → List Nat
+def turns (μ : Nat) (cd : Calldata) (body : List Node) (next : List Nat) (size : Nat) : Nat → List Nat → List Nat
   | 0, σ => σ
-  | r + 1, σ => turns cd body next size r (turn cd body next size (r + 1) σ)
+  | r + 1, σ => turns μ cd body next size r (turn μ cd body next size (r + 1) σ)
 
 def bodyAt : List Body → Nat → Option Body
   | [], _ => none
@@ -222,9 +226,9 @@ def bodyAt : List Body → Nat → Option Body
   | _ :: l, i + 1 => bodyAt l i
 
 /-- The loops of a kernel with these bodies. -/
-def loopsOf (cd : Calldata) (bodies : List Body) : Loops := fun b r σ =>
+def loopsOf (μ : Nat) (cd : Calldata) (bodies : List Body) : Loops := fun b r σ =>
   match bodyAt bodies b with
-  | some B => turns cd B.nodes B.next B.next.length r σ
+  | some B => turns μ cd B.nodes B.next B.next.length r σ
   | none => σ
 
 /-- What a call does: it returns words, or it reverts with some bytes of data. -/
@@ -241,10 +245,24 @@ def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31
 /-- A kernel with requirements, each a node and the data to revert with. It
     reverts with the data of the first whose node is zero, and returns the
     nodes `outs` if none is. -/
-def outcomeOf (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) :
+def outcomeOf (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) :
     List (Nat × List Nat) → Outcome
-  | [] => .returns (outs.map (den cd L env g))
-  | (r, data) :: reqs => if den cd L env g r = 0 then .reverts data else outcomeOf cd L env g outs reqs
+  | [] => .returns (outs.map (den μ cd L env g))
+  | (r, data) :: reqs => if den μ cd L env g r = 0 then .reverts data else outcomeOf μ cd L env g outs reqs
+
+/-- A kernel: its nodes, the positions of its outputs, its loop bodies, the
+    positions of the nodes it requires to be nonzero, each with the data to
+    revert with, and the modulus of its field arithmetic. A kernel that
+    names no modulus has the BN254 scalar field's order, `P`. -/
+structure Compiled where
+  nodes : List Node
+  outs : List Nat
+  bodies : List Body
+  requires : List (Nat × List Nat)
+  modulus : Nat := P
+
+/-- The kernel of nothing: its modulus is the one a kernel has by default. -/
+def Compiled.empty : Compiled := { nodes := [], outs := [], bodies := [], requires := [] }
 
 /-- Every position in the list is below `k`. -/
 def allBelow (k : Nat) : List Nat → Prop
@@ -280,20 +298,20 @@ theorem nth_append_length : ∀ (l : List Nat) (v : Nat), nth (l ++ [v]) l.lengt
   | [], _ => rfl
   | _ :: l, v => by simpa [nth] using nth_append_length l v
 
-theorem evalFrom_prefix (cd : Calldata) (L : Loops) (env : Env) :
-    ∀ (ns : List Node) (acc : List Nat) (i : Nat), i < acc.length → nth (evalFrom cd L env ns acc) i = nth acc i
+theorem evalFrom_prefix (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) :
+    ∀ (ns : List Node) (acc : List Nat) (i : Nat), i < acc.length → nth (evalFrom μ cd L env ns acc) i = nth acc i
   | [], _, _, _ => rfl
   | n :: ns, acc, i, h => by
-      have h' : i < (acc ++ [evalNode cd L env acc n]).length := by simp; omega
-      rw [evalFrom, evalFrom_prefix cd L env ns _ i h', nth_append_left _ _ _ h]
+      have h' : i < (acc ++ [evalNode μ cd L env acc n]).length := by simp; omega
+      rw [evalFrom, evalFrom_prefix μ cd L env ns _ i h', nth_append_left _ _ _ h]
 
 theorem map_nth_congr {l l' : List Nat} {k : Nat} (h : ∀ i, i < k → nth l i = nth l' i) :
     ∀ init : List Nat, allBelow k init → init.map (nth l) = init.map (nth l')
   | [], _ => rfl
   | x :: xs, ⟨hx, hxs⟩ => by simp [List.map, h x hx, map_nth_congr h xs hxs]
 
-theorem evalNode_congr (cd : Calldata) (L : Loops) (env : Env) {l l' : List Nat} {k : Nat} (h : ∀ i, i < k → nth l i = nth l' i) :
-    ∀ n : Node, ReadsBelow k n → evalNode cd L env l n = evalNode cd L env l' n
+theorem evalNode_congr (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) {l l' : List Nat} {k : Nat} (h : ∀ i, i < k → nth l i = nth l' i) :
+    ∀ n : Node, ReadsBelow k n → evalNode μ cd L env l n = evalNode μ cd L env l' n
   | .input _, _ => rfl
   | .const _, _ => rfl
   | .var _, _ => rfl
@@ -310,104 +328,104 @@ theorem evalNode_congr (cd : Calldata) (L : Loops) (env : Env) {l l' : List Nat}
   | .add x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
   | .mul x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
 
-theorem evalFrom_at (cd : Calldata) (L : Loops) (env : Env) :
+theorem evalFrom_at (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) :
     ∀ (ns : List Node) (acc : List Nat) (j : Nat) (n : Node),
       nodeAt ns j = some n → ReadsBelow (acc.length + j) n →
-      nth (evalFrom cd L env ns acc) (acc.length + j) = evalNode cd L env (evalFrom cd L env ns acc) n
+      nth (evalFrom μ cd L env ns acc) (acc.length + j) = evalNode μ cd L env (evalFrom μ cd L env ns acc) n
   | [], _, _, _, h, _ => by simp [nodeAt] at h
   | m :: ms, acc, 0, n, h, hr => by
       have hm : m = n := by simpa [nodeAt] using h
       subst hm
-      have hlen : acc.length < (acc ++ [evalNode cd L env acc m]).length := by simp
-      have hpre : ∀ i, i < acc.length → nth acc i = nth (evalFrom cd L env (m :: ms) acc) i := by
+      have hlen : acc.length < (acc ++ [evalNode μ cd L env acc m]).length := by simp
+      have hpre : ∀ i, i < acc.length → nth acc i = nth (evalFrom μ cd L env (m :: ms) acc) i := by
         intro i hi
-        have hi' : i < (acc ++ [evalNode cd L env acc m]).length := by simp; omega
-        rw [evalFrom, evalFrom_prefix cd L env ms _ i hi', nth_append_left _ _ _ hi]
-      rw [← evalNode_congr cd L env hpre m (by simpa using hr)]
-      rw [evalFrom, Nat.add_zero, evalFrom_prefix cd L env ms _ _ hlen, nth_append_length]
+        have hi' : i < (acc ++ [evalNode μ cd L env acc m]).length := by simp; omega
+        rw [evalFrom, evalFrom_prefix μ cd L env ms _ i hi', nth_append_left _ _ _ hi]
+      rw [← evalNode_congr μ cd L env hpre m (by simpa using hr)]
+      rw [evalFrom, Nat.add_zero, evalFrom_prefix μ cd L env ms _ _ hlen, nth_append_length]
   | m :: ms, acc, j + 1, n, h, hr => by
       have h' : nodeAt ms j = some n := by simpa [nodeAt] using h
-      have hl : (acc ++ [evalNode cd L env acc m]).length + j = acc.length + (j + 1) := by simp; omega
-      have := evalFrom_at cd L env ms (acc ++ [evalNode cd L env acc m]) j n h' (by rw [hl]; exact hr)
+      have hl : (acc ++ [evalNode μ cd L env acc m]).length + j = acc.length + (j + 1) := by simp; omega
+      have := evalFrom_at μ cd L env ms (acc ++ [evalNode μ cd L env acc m]) j n h' (by rw [hl]; exact hr)
       rw [hl] at this
       simpa [evalFrom] using this
 
 /-- A node's value is its operation applied to the values it names. -/
-theorem den_eq (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (r : Nat) (n : Node)
+theorem den_eq (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (r : Nat) (n : Node)
     (h : nodeAt g r = some n) (hr : ReadsBelow r n) :
-    den cd L env g r = evalNode cd L env (eval cd L env g) n := by
-  have := evalFrom_at cd L env g [] r n h (by simpa using hr)
+    den μ cd L env g r = evalNode μ cd L env (eval μ cd L env g) n := by
+  have := evalFrom_at μ cd L env g [] r n h (by simpa using hr)
   simpa [den, eval] using this
 
-theorem den_add (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+theorem den_add (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
     (h : nodeAt g r = some (.add x y)) (hx : x < r) (hy : y < r) :
-    den cd L env g r = (den cd L env g x + den cd L env g y) % P := by
-  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+    den μ cd L env g r = (den μ cd L env g x + den μ cd L env g y) % μ := by
+  rw [den_eq μ cd L env g r _ h ⟨hx, hy⟩]; rfl
 
-theorem den_mul (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
+theorem den_mul (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x y : Nat}
     (h : nodeAt g r = some (.mul x y)) (hx : x < r) (hy : y < r) :
-    den cd L env g r = (den cd L env g x * den cd L env g y) % P := by
-  rw [den_eq cd L env g r _ h ⟨hx, hy⟩]; rfl
+    den μ cd L env g r = (den μ cd L env g x * den μ cd L env g y) % μ := by
+  rw [den_eq μ cd L env g r _ h ⟨hx, hy⟩]; rfl
 
-theorem den_const (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
-    (h : nodeAt g r = some (.const c)) : den cd L env g r = c % P := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+theorem den_const (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
+    (h : nodeAt g r = some (.const c)) : den μ cd L env g r = c % μ := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_input (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r off : Nat}
-    (h : nodeAt g r = some (.input off)) : den cd L env g r = cd off % P := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+theorem den_input (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r off : Nat}
+    (h : nodeAt g r = some (.input off)) : den μ cd L env g r = cd off % μ := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_ite (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c x y : Nat}
+theorem den_ite (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c x y : Nat}
     (h : nodeAt g r = some (.ite c x y)) (hc : c < r) (hx : x < r) (hy : y < r) :
-    den cd L env g r = if den cd L env g c = 0 then den cd L env g y else den cd L env g x := by
-  rw [den_eq cd L env g r _ h ⟨hc, hx, hy⟩]; rfl
+    den μ cd L env g r = if den μ cd L env g c = 0 then den μ cd L env g y else den μ cd L env g x := by
+  rw [den_eq μ cd L env g r _ h ⟨hc, hx, hy⟩]; rfl
 
-theorem den_neg (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
-    (h : nodeAt g r = some (.neg x)) (hx : x < r) : den cd L env g r = (P - den cd L env g x % P) % P := by
-  rw [den_eq cd L env g r _ h hx]; rfl
+theorem den_neg (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
+    (h : nodeAt g r = some (.neg x)) (hx : x < r) : den μ cd L env g r = (μ - den μ cd L env g x % μ) % μ := by
+  rw [den_eq μ cd L env g r _ h hx]; rfl
 
-theorem den_word (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r off : Nat}
-    (h : nodeAt g r = some (.word off)) : den cd L env g r = cd off := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+theorem den_word (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r off : Nat}
+    (h : nodeAt g r = some (.word off)) : den μ cd L env g r = cd off := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_num (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
-    (h : nodeAt g r = some (.num c)) : den cd L env g r = c := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+theorem den_num (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
+    (h : nodeAt g r = some (.num c)) : den μ cd L env g r = c := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_ofWord (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
-    (h : nodeAt g r = some (.ofWord x)) (hx : x < r) : den cd L env g r = den cd L env g x % P := by
-  rw [den_eq cd L env g r _ h hx]; rfl
+theorem den_ofWord (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r x : Nat}
+    (h : nodeAt g r = some (.ofWord x)) (hx : x < r) : den μ cd L env g r = den μ cd L env g x % μ := by
+  rw [den_eq μ cd L env g r _ h hx]; rfl
 
-theorem den_var (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
-    (h : nodeAt g r = some (.var j)) : den cd L env g r = env j % P := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+theorem den_var (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
+    (h : nodeAt g r = some (.var j)) : den μ cd L env g r = env j % μ := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_op (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r : Nat} {o : Op} {args : List Nat}
+theorem den_op (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r : Nat} {o : Op} {args : List Nat}
     (h : nodeAt g r = some (.op o args)) (ha : allBelow r args) :
-    den cd L env g r = o.eval (args.map (den cd L env g)) := by
-  rw [den_eq cd L env g r _ h ha]; rfl
+    den μ cd L env g r = o.eval (args.map (den μ cd L env g)) := by
+  rw [den_eq μ cd L env g r _ h ha]; rfl
 
-theorem den_pick (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r mask j : Nat} {table : List Nat}
+theorem den_pick (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r mask j : Nat} {table : List Nat}
     (h : nodeAt g r = some (.pick table mask j)) :
-    den cd L env g r = nth table (Nat.land (env j) mask) % P := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+    den μ cd L env g r = nth table (Nat.land (env j) mask) % μ := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_loop (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
+theorem den_loop (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
     (h : nodeAt g r = some (.loop b count init j)) (hinit : allBelow r init) :
-    den cd L env g r = nth (L b (cd count) (init.map (den cd L env g))) j % P := by
-  rw [den_eq cd L env g r _ h hinit]; rfl
+    den μ cd L env g r = nth (L b (cd count) (init.map (den μ cd L env g))) j % μ := by
+  rw [den_eq μ cd L env g r _ h hinit]; rfl
 
-theorem den_wvar (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
-    (h : nodeAt g r = some (.wvar j)) : den cd L env g r = env j := by
-  rw [den_eq cd L env g r _ h trivial]; rfl
+theorem den_wvar (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
+    (h : nodeAt g r = some (.wvar j)) : den μ cd L env g r = env j := by
+  rw [den_eq μ cd L env g r _ h trivial]; rfl
 
-theorem den_wloop (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
+theorem den_wloop (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
     (h : nodeAt g r = some (.wloop b count init j)) (hinit : allBelow r init) :
-    den cd L env g r = nth (L b (cd count) (init.map (den cd L env g))) j := by
-  rw [den_eq cd L env g r _ h hinit]; rfl
+    den μ cd L env g r = nth (L b (cd count) (init.map (den μ cd L env g))) j := by
+  rw [den_eq μ cd L env g r _ h hinit]; rfl
 
-theorem loopsOf_at (cd : Calldata) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
-    (r : Nat) (σ : List Nat) : loopsOf cd bodies b r σ = turns cd B.nodes B.next B.next.length r σ := by
+theorem loopsOf_at (μ : Nat) (cd : Calldata) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
+    (r : Nat) (σ : List Nat) : loopsOf μ cd bodies b r σ = turns μ cd B.nodes B.next B.next.length r σ := by
   simp [loopsOf, h]
 
 end Adder

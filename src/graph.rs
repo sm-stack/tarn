@@ -141,7 +141,7 @@ pub struct Body {
 /// unshared, at the position it was given. The Lean checker tags a word with
 /// the source node it is, so a graph read from Lean must keep the source's
 /// nodes one for one.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct FGraph {
     pub nodes: Vec<FNode>,
     index: HashMap<FNode, u32>,
@@ -150,6 +150,16 @@ pub struct FGraph {
     pub loops: Vec<LoopSpec>,
     /// The tables of constants `Pick` nodes name.
     pub tables: Vec<Vec<U256>>,
+    /// What `Add`, `Mul`, `Neg` and `OfWord` reduce by: one number for the
+    /// kernel and its loop bodies. Nothing here needs it to be prime.
+    pub modulus: U256,
+}
+
+impl Default for FGraph {
+    /// An empty graph with the modulus a kernel has when it names none.
+    fn default() -> Self {
+        FGraph::over(P)
+    }
 }
 
 /// A shift amount as a number of bits, if it is below 256.
@@ -167,6 +177,11 @@ fn magnitude(x: U256) -> U256 {
 }
 
 impl FGraph {
+    /// An empty graph of the modulus `modulus`.
+    pub fn over(modulus: U256) -> Self {
+        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, loops: Vec::new(), tables: Vec::new(), modulus }
+    }
+
     fn intern(&mut self, node: FNode) -> u32 {
         if self.faithful {
             self.nodes.push(node);
@@ -193,7 +208,7 @@ impl FGraph {
     }
 
     pub fn constant(&mut self, value: U256) -> u32 {
-        self.intern(FNode::Const(value % P))
+        self.intern(FNode::Const(value % self.modulus))
     }
 
     pub fn add(&mut self, a: u32, b: u32) -> u32 {
@@ -201,7 +216,7 @@ impl FGraph {
             return self.intern(FNode::Add(a.min(b), a.max(b)));
         }
         match (self.as_const(a), self.as_const(b)) {
-            (Some(x), Some(y)) => return self.constant(x.add_mod(y, P)),
+            (Some(x), Some(y)) => return self.constant(x.add_mod(y, self.modulus)),
             (Some(x), _) if x.is_zero() => return b,
             (_, Some(y)) if y.is_zero() => return a,
             _ => {}
@@ -214,7 +229,7 @@ impl FGraph {
             return self.intern(FNode::Mul(a.min(b), a.max(b)));
         }
         match (self.as_const(a), self.as_const(b)) {
-            (Some(x), Some(y)) => return self.constant(x.mul_mod(y, P)),
+            (Some(x), Some(y)) => return self.constant(x.mul_mod(y, self.modulus)),
             (Some(x), _) if x.is_zero() => return a,
             (_, Some(y)) if y.is_zero() => return b,
             (Some(x), _) if x == U256::from(1) => return b,
@@ -256,7 +271,7 @@ impl FGraph {
     /// where each node of this one went. The optimizer lowers the copy; the
     /// certificate says what each of its nodes is in this one.
     pub fn shared(&self) -> (FGraph, Vec<u32>) {
-        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::default() };
+        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
         let mut to: Vec<u32> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             let t = |x: u32| to[x as usize];
@@ -396,7 +411,7 @@ impl FGraph {
         for (at, &id) in sequence.iter().enumerate() {
             to[id as usize] = at as u32;
         }
-        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::default() };
+        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
         out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: spec.count, init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
         for &id in &sequence {
             let node = match self.nodes[id as usize].reading(|a| to[a as usize]) {
@@ -424,13 +439,14 @@ impl FGraph {
             }
             U256::from_be_bytes(bytes)
         };
+        let p = self.modulus;
         let mut v: Vec<U256> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             v.push(match *node {
-                FNode::Input(offset) => word(offset) % P,
+                FNode::Input(offset) => word(offset) % p,
                 FNode::Const(c) => c,
-                FNode::Add(a, b) => v[a as usize].add_mod(v[b as usize], P),
-                FNode::Mul(a, b) => v[a as usize].mul_mod(v[b as usize], P),
+                FNode::Add(a, b) => v[a as usize].add_mod(v[b as usize], p),
+                FNode::Mul(a, b) => v[a as usize].mul_mod(v[b as usize], p),
                 FNode::Ite(c, x, y) => {
                     if v[c as usize].is_zero() {
                         v[y as usize]
@@ -439,10 +455,10 @@ impl FGraph {
                     }
                 }
                 FNode::Var(_) | FNode::Loop(..) | FNode::Pick(..) => panic!("loops are not evaluated here"),
-                FNode::Neg(a) => (P - v[a as usize] % P) % P,
+                FNode::Neg(a) => (p - v[a as usize] % p) % p,
                 FNode::Word(offset) => word(offset),
                 FNode::Num(c) => c,
-                FNode::OfWord(a) => v[a as usize] % P,
+                FNode::OfWord(a) => v[a as usize] % p,
                 FNode::Shr(k, a) => v[a as usize] >> k as usize,
                 FNode::Eq(a, b) => U256::from(v[a as usize] == v[b as usize]),
                 FNode::Lt(a, b) => U256::from(v[a as usize] < v[b as usize]),
@@ -500,7 +516,8 @@ impl FGraph {
 /// then `Q` and the nodes required to be nonzero, if any, each as `node` or
 /// `node:hex` with the bytes it reverts with. Loop bodies come
 /// first, each from a `B` line to an `N next...` line, with `V j` for its
-/// parameters.
+/// parameters. A `P hex` line before them all names the modulus, where it
+/// is not the one a kernel has by default.
 pub struct Parsed {
     pub graph: FGraph,
     pub outputs: Vec<u32>,
@@ -530,7 +547,13 @@ pub fn parse_contract(text: &str) -> Vec<(u32, Parsed)> {
 }
 
 pub fn parse(text: &str) -> Parsed {
-    let faithful = || FGraph { faithful: true, ..FGraph::default() };
+    // The modulus is the kernel's and its bodies': read before any node.
+    let modulus = text
+        .lines()
+        .find_map(|line| line.strip_prefix("P "))
+        .map_or(P, |value| crate::field::hex(value.trim()));
+    assert!(!modulus.is_zero(), "a kernel's modulus is not zero");
+    let faithful = || FGraph { faithful: true, ..FGraph::over(modulus) };
     let mut graph = faithful();
     let mut here: Vec<u32> = Vec::new();
     let mut position: HashMap<u32, u32> = HashMap::new();
@@ -547,6 +570,7 @@ pub fn parse(text: &str) -> Parsed {
         let number = |i: usize| args[i].parse::<u32>().expect("number");
         let at = |i: usize| here[number(i) as usize];
         let id = match kind {
+            "P" => continue,
             "B" => {
                 outer = Some((std::mem::replace(&mut graph, faithful()), std::mem::take(&mut here)));
                 continue;
@@ -632,6 +656,9 @@ impl FGraph {
     /// The text form `parse` reads.
     pub fn to_text(&self, outputs: &[u32]) -> String {
         let mut text = String::new();
+        if self.modulus != P {
+            text += &format!("P {:x}\n", self.modulus);
+        }
         for node in &self.nodes {
             text += &match *node {
                 FNode::Input(i) => format!("I {i}\n"),
@@ -761,5 +788,37 @@ mod tests {
         let seven = U256::from(7);
         assert_eq!(nodes, vec![FNode::Input(4), FNode::Const(five), FNode::Mul(0, 1), FNode::Const(seven), FNode::Add(2, 3)]);
         assert_eq!(outputs, vec![4]);
+    }
+
+    #[test]
+    fn a_graph_computes_modulo_the_number_it_names() {
+        // Arrange: x + 0x60 modulo 0x61, and the same with no modulus named.
+        let named = parse("P 61\nI 4\nC 60\nA 0 1\nO 2\n");
+        let default = parse("I 4\nC 60\nA 0 1\nO 2\n");
+        let mut calldata = vec![0u8; 36];
+        calldata[35] = 2;
+
+        // Act
+        let (small, wide) = (named.graph.eval(&calldata), default.graph.eval(&calldata));
+        let (shared, _) = named.graph.shared();
+
+        // Assert
+        assert_eq!(named.graph.modulus, U256::from(0x61));
+        assert_eq!(small[2], U256::from(1));
+        assert_eq!(default.graph.modulus, P);
+        assert_eq!(wide[2], U256::from(0x62));
+        assert_eq!(shared.modulus, U256::from(0x61));
+    }
+
+    #[test]
+    fn a_constant_folds_modulo_the_graph_s_number() {
+        // Arrange: 0x60 + 5 modulo 0x61, both constants.
+        let parsed = parse("P 61\nC 60\nC 5\nA 0 1\nO 2\n");
+
+        // Act
+        let (shared, to) = parsed.graph.shared();
+
+        // Assert
+        assert_eq!(shared.nodes[to[2] as usize], FNode::Const(U256::from(4)));
     }
 }

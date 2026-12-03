@@ -33,11 +33,11 @@ theorem pow_bodies : (compile pow).bodies = [⟨powBody, powNext⟩] := by decid
 
 /-- One turn multiplies `acc` by `x`. -/
 theorem pow_turn (cd : Calldata) (r a x : Nat) :
-    turn cd powBody powNext 2 r [a, x] = [(a % P * (x % P)) % P, x % P] := by
-  have h0 : den cd noLoops (loopEnv 2 [a, x] r) powBody 0 = a % P := den_var cd _ _ powBody (r := 0) (j := 0) rfl
-  have h1 : den cd noLoops (loopEnv 2 [a, x] r) powBody 1 = x % P := den_var cd _ _ powBody (r := 1) (j := 1) rfl
-  have h2 : den cd noLoops (loopEnv 2 [a, x] r) powBody 2 = (a % P * (x % P)) % P := by
-    rw [den_mul cd _ _ powBody (r := 2) (x := 0) (y := 1) rfl (by decide) (by decide), h0, h1]
+    turn P cd powBody powNext 2 r [a, x] = [(a % P * (x % P)) % P, x % P] := by
+  have h0 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 0 = a % P := den_var P cd _ _ powBody (r := 0) (j := 0) rfl
+  have h1 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 1 = x % P := den_var P cd _ _ powBody (r := 1) (j := 1) rfl
+  have h2 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 2 = (a % P * (x % P)) % P := by
+    rw [den_mul P cd _ _ powBody (r := 2) (x := 0) (y := 1) rfl (by decide) (by decide), h0, h1]
   simp [turn, powNext, h1, h2]
 
 theorem mul_mod_left (u v : Nat) : (u % P * v) % P = (u * v) % P := by
@@ -45,7 +45,7 @@ theorem mul_mod_left (u v : Nat) : (u % P * v) % P = (u * v) % P := by
 
 /-- After `r` turns from (`a`, `x`), `acc` is `a * x ^ r`. -/
 theorem pow_turns (cd : Calldata) :
-    ∀ (r a x : Nat), nth (turns cd powBody powNext 2 r [a, x]) 0 % P = (a * x ^ r) % P
+    ∀ (r a x : Nat), nth (turns P cd powBody powNext 2 r [a, x]) 0 % P = (a * x ^ r) % P
   | 0, a, x => by simp [turns, nth]
   | r + 1, a, x => by
       rw [turns, pow_turn, pow_turns cd r, mul_mod_left, Nat.mul_assoc, mul_mod_left, ← Nat.pow_succ',
@@ -57,16 +57,16 @@ theorem denote_pow (cd : Calldata) : denote pow cd = [cd 4 ^ cd 36 % P] := by
   have hn1 : nodeAt (compile pow).nodes 1 = some (.const 1) := by decide +kernel
   have hn2 : nodeAt (compile pow).nodes 2 = some (.loop 0 36 [1, 0] 0) := by decide +kernel
   have houts : (compile pow).outs = [2] := by decide +kernel
-  have hloop : ∀ r σ, loopsOf cd (compile pow).bodies 0 r σ = turns cd powBody powNext 2 r σ := by
+  have hloop : ∀ r σ, loopsOf P cd (compile pow).bodies 0 r σ = turns P cd powBody powNext 2 r σ := by
     intro r σ
     rw [pow_bodies]
     rfl
   unfold denote
-  rw [houts]
+  rw [show (compile pow).modulus = P from rfl, houts]
   simp only [List.map]
-  rw [den_loop cd _ noEnv _ hn2 ⟨by decide, by decide, trivial⟩]
+  rw [den_loop P cd _ noEnv _ hn2 ⟨by decide, by decide, trivial⟩]
   simp only [List.map]
-  rw [den_const cd _ noEnv _ hn1, den_input cd _ noEnv _ hn0, hloop, pow_turns, mul_mod_left, Nat.one_mul,
+  rw [den_const P cd _ noEnv _ hn1, den_input P cd _ noEnv _ hn0, hloop, pow_turns, mul_mod_left, Nat.one_mul,
     ← Nat.pow_mod]
 
 end Control

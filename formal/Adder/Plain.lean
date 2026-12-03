@@ -8,6 +8,12 @@ side, so this file and the function are what the right-hand side means.
 `Expr.lean` proves once that each operation is the instruction of the same
 name in `Lang.lean` (`un_eval`, `bin_eval`, `ter_eval`).
 
+A kernel's field arithmetic is arithmetic modulo one number, its modulus:
+`Mod.add m a b` and the rest take it first, and a function uses one modulus
+throughout. `fadd`, `fmul`, `fneg`, `felt` and `entryAt` are those with the
+BN254 scalar field's order `P` for `m`. The modulus need not be prime: what
+is proved of the bytecode asks only that it be above 0 and below 2^256.
+
 Words are meant below 2^256, as calldata words are and as every operation
 here leaves them: `Read.lean` refuses a number that is not. A function that
 may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`. A
@@ -65,9 +71,36 @@ def wshl (shift a : Nat) : Nat := if shift < 256 then (a * 2 ^ shift) % 2 ^ 256 
 /-- `a` shifted right by `shift` bits; 0 from 256 bits on. -/
 def wshr (shift a : Nat) : Nat := if shift < 256 then a / 2 ^ shift else 0
 
-/-! ### Field elements: arithmetic modulo p, the BN254 scalar field's order
+/-! ### Arithmetic modulo `m`
 
-An operand may be any word: it is read as its residue. -/
+An operand may be any word: it is read as its residue. `m` is the same
+number wherever one function uses these. -/
+
+namespace Mod
+
+def add (m a b : Nat) : Nat := (a + b) % m
+
+def mul (m a b : Nat) : Nat := (a * b) % m
+
+/-- The residue `-a`. -/
+def neg (m a : Nat) : Nat := (m - a % m) % m
+
+/-- A word read as a residue. -/
+def of (m a : Nat) : Nat := a % m
+
+/-- The entry of a table of constants for the turn of a loop with `r` turns
+    left, as a residue: `table[r - 1]`, so that the last turn reads the
+    first entry. That holds while `r` is at most the table's length. Past it
+    the entry is 0 up to the next power of two, and from there `r` wraps
+    around: only the bits of `r` that `maskFor` keeps are read. -/
+def entry (m : Nat) (table : List Nat) (r : Nat) : Nat :=
+  match Nat.land r (maskFor table.length) with
+  | 0 => 0
+  | i + 1 => table.getD i 0 % m
+
+end Mod
+
+/-! ### The same modulo p, the BN254 scalar field's order -/
 
 def fadd (a b : Nat) : Nat := (a + b) % P
 
@@ -119,11 +152,8 @@ def iterate {σ : Type} : Nat → σ → (Nat → σ → σ) → σ
   | 0, s, _ => s
   | n + 1, s, step => iterate n (step (n + 1) s) step
 
-/-- The entry of a table of constants for the turn with `r` turns left, as a
-    field element: `table[r - 1]`, so that the last turn reads the first
-    entry. That holds while `r` is at most the table's length. Past it the
-    entry is 0 up to the next power of two, and from there `r` wraps around:
-    only the bits of `r` that `maskFor` keeps are read. -/
+/-- `Mod.entry` modulo p: the entry of a table of constants for the turn
+    with `r` turns left, `table[r - 1]` as a field element. -/
 def entryAt (table : List Nat) (r : Nat) : Nat :=
   match Nat.land r (maskFor table.length) with
   | 0 => 0
