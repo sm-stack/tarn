@@ -69,6 +69,55 @@ pub enum FNode {
     Pick(u32, u32, u32),
 }
 
+impl FNode {
+    /// The nodes it reads, in the order it has them. A `Loop` node reads
+    /// where its loop starts from, which only its graph knows.
+    pub fn reads(&self) -> Vec<u32> {
+        let mut reads = Vec::new();
+        self.reading(|a| {
+            reads.push(a);
+            a
+        });
+        reads
+    }
+
+    /// The same node reading `to` of each node it reads.
+    pub fn reading(&self, mut to: impl FnMut(u32) -> u32) -> FNode {
+        use FNode::*;
+        match *self {
+            Input(_) | Const(_) | Var(_) | Loop(..) | Word(_) | Num(_) | Pick(..) => *self,
+            Add(a, b) => Add(to(a), to(b)),
+            Mul(a, b) => Mul(to(a), to(b)),
+            Ite(c, x, y) => Ite(to(c), to(x), to(y)),
+            Neg(a) => Neg(to(a)),
+            OfWord(a) => OfWord(to(a)),
+            Shr(k, a) => Shr(k, to(a)),
+            Eq(a, b) => Eq(to(a), to(b)),
+            Lt(a, b) => Lt(to(a), to(b)),
+            IsZero(a) => IsZero(to(a)),
+            And(a, b) => And(to(a), to(b)),
+            WAdd(a, b) => WAdd(to(a), to(b)),
+            WSub(a, b) => WSub(to(a), to(b)),
+            WMul(a, b) => WMul(to(a), to(b)),
+            WDiv(a, b) => WDiv(to(a), to(b)),
+            WMod(a, b) => WMod(to(a), to(b)),
+            Or(a, b) => Or(to(a), to(b)),
+            Xor(a, b) => Xor(to(a), to(b)),
+            Not(a) => Not(to(a)),
+            WShl(k, a) => WShl(k, to(a)),
+            WAddMod(a, b, n) => WAddMod(to(a), to(b), to(n)),
+            WMulMod(a, b, n) => WMulMod(to(a), to(b), to(n)),
+            ShlBy(a, b) => ShlBy(to(a), to(b)),
+            ShrBy(a, b) => ShrBy(to(a), to(b)),
+            Sar(a, b) => Sar(to(a), to(b)),
+            SDiv(a, b) => SDiv(to(a), to(b)),
+            SMod(a, b) => SMod(to(a), to(b)),
+            SLt(a, b) => SLt(to(a), to(b)),
+            WExp(a, b) => WExp(to(a), to(b)),
+        }
+    }
+}
+
 /// A loop of a graph: start from the nodes `init` and run body number `body`
 /// as many times as the calldata word at byte offset `count` says.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -249,6 +298,114 @@ impl FGraph {
                 leaf @ (FNode::Var(_) | FNode::Word(_) | FNode::Num(_) | FNode::Pick(..)) => out.node(leaf),
             };
             to.push(id);
+        }
+        (out, to)
+    }
+
+    /// What a node reads. A `Loop` node reads where its loop starts from.
+    fn reads(&self, id: u32) -> Vec<u32> {
+        match self.nodes[id as usize] {
+            FNode::Loop(l, _) => self.loops[l as usize].init.clone(),
+            node => node.reads(),
+        }
+    }
+
+    /// The same graph with its constants, calldata words and operands in an
+    /// order the source's own order has no part in, and where each node
+    /// went. `roots` are the nodes the kernel returns and requires.
+    ///
+    /// First the parameters of a body, then the constants and calldata words
+    /// read from more than one place, each kind by its value. One read from
+    /// a single place comes just before the node that reads it, so that a
+    /// constant of one turn of a repetition stays within that turn. The
+    /// nodes that compute come as the source computes them: that order is
+    /// the schedule, and it is the source's to give. What no root needs
+    /// comes last. A sum or a product then names first the operand that
+    /// comes first.
+    pub fn ordered(&self, roots: &[u32]) -> (FGraph, Vec<u32>) {
+        let n = self.nodes.len();
+        let leaf = |id: u32| matches!(self.nodes[id as usize], FNode::Var(_) | FNode::Input(_) | FNode::Word(_) | FNode::Const(_) | FNode::Num(_));
+        // The nodes of each loop: all are kept where one is needed.
+        let mut of_loop: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (id, node) in self.nodes.iter().enumerate() {
+            if let FNode::Loop(l, _) = *node {
+                of_loop.entry(l).or_default().push(id as u32);
+            }
+        }
+        let mut live = vec![false; n];
+        let mut uses = vec![0u32; n];
+        let mut stack: Vec<u32> = roots.to_vec();
+        for &r in roots {
+            uses[r as usize] += 1;
+        }
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut live[id as usize], true) {
+                continue;
+            }
+            let first_of_loop = match self.nodes[id as usize] {
+                FNode::Loop(l, _) => {
+                    stack.extend(of_loop[&l].iter().copied());
+                    of_loop[&l][0] == id
+                }
+                _ => true,
+            };
+            for a in self.reads(id) {
+                // A loop reads where it starts from once, not once a component.
+                if first_of_loop {
+                    uses[a as usize] += 1;
+                }
+                stack.push(a);
+            }
+        }
+        let key = |id: u32| match self.nodes[id as usize] {
+            FNode::Var(j) => (0, U256::from(j)),
+            FNode::Input(o) => (1, U256::from(o)),
+            FNode::Word(o) => (2, U256::from(o)),
+            FNode::Const(c) => (3, c),
+            FNode::Num(c) => (4, c),
+            _ => unreachable!("not a leaf"),
+        };
+        let mut placed = vec![false; n];
+        let mut sequence: Vec<u32> = (0..n as u32)
+            .filter(|&id| leaf(id) && (matches!(self.nodes[id as usize], FNode::Var(_)) || (live[id as usize] && uses[id as usize] > 1)))
+            .collect();
+        sequence.sort_by_key(|&id| key(id));
+        for &id in &sequence {
+            placed[id as usize] = true;
+        }
+        for id in 0..n as u32 {
+            if live[id as usize] && !leaf(id) {
+                for a in self.reads(id) {
+                    if leaf(a) && !std::mem::replace(&mut placed[a as usize], true) {
+                        sequence.push(a);
+                    }
+                }
+                placed[id as usize] = true;
+                sequence.push(id);
+            }
+        }
+        // A root that is a leaf read once, then what nothing needs.
+        for pass in [true, false] {
+            for id in 0..n as u32 {
+                if live[id as usize] == pass && !std::mem::replace(&mut placed[id as usize], true) {
+                    sequence.push(id);
+                }
+            }
+        }
+        let mut to = vec![0u32; n];
+        for (at, &id) in sequence.iter().enumerate() {
+            to[id as usize] = at as u32;
+        }
+        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::default() };
+        out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: spec.count, init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
+        for &id in &sequence {
+            let node = match self.nodes[id as usize].reading(|a| to[a as usize]) {
+                FNode::Add(a, b) => FNode::Add(a.min(b), a.max(b)),
+                FNode::Mul(a, b) => FNode::Mul(a.min(b), a.max(b)),
+                node => node,
+            };
+            out.index.insert(node, out.nodes.len() as u32);
+            out.nodes.push(node);
         }
         (out, to)
     }
@@ -563,4 +720,46 @@ pub fn record(inputs: usize, kernel: impl FnOnce(&[Sym]) -> Vec<Sym>) -> (FGraph
         .collect();
     let outputs = kernel(&syms).iter().map(|s| s.0).collect();
     (RECORDER.with(|g| g.take()), outputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The copy a graph text is lowered from, and its outputs there.
+    fn copy(text: &str) -> (Vec<FNode>, Vec<u32>) {
+        let parsed = parse(text);
+        let (shared, to) = parsed.graph.shared();
+        let roots: Vec<u32> = parsed.outputs.iter().map(|&o| to[o as usize]).collect();
+        let (ordered, moved) = shared.ordered(&roots);
+        (ordered.nodes, roots.iter().map(|&r| moved[r as usize]).collect())
+    }
+
+    #[test]
+    fn where_a_shared_constant_is_first_written_does_not_matter() {
+        // Arrange: (x + 7) * 5 + (x * 5), the 5 written before all or at each use.
+        let before = "C 5\nI 4\nC 7\nA 1 2\nM 3 0\nM 1 0\nA 4 5\nO 6\n";
+        let at_use = "I 4\nC 7\nA 0 1\nC 5\nM 2 3\nI 4\nC 5\nM 5 6\nA 4 7\nO 8\n";
+
+        // Act
+        let (first, second) = (copy(before), copy(at_use));
+
+        // Assert
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_constant_read_once_stays_before_its_reader() {
+        // Arrange: x * 5 + 7, each constant read once.
+        let text = "I 4\nC 5\nC 7\nM 0 1\nA 3 2\nO 4\n";
+
+        // Act
+        let (nodes, outputs) = copy(text);
+
+        // Assert
+        let five = U256::from(5);
+        let seven = U256::from(7);
+        assert_eq!(nodes, vec![FNode::Input(4), FNode::Const(five), FNode::Mul(0, 1), FNode::Const(seven), FNode::Add(2, 3)]);
+        assert_eq!(outputs, vec![4]);
+    }
 }

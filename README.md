@@ -21,11 +21,11 @@ Solidity call `permute(uint256,uint256,uint256,uint256)`:
 | Poseidon2 permutation (t = 4) | gas | size | proof |
 |---|---:|---:|---|
 | hand-written `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 28,378 | 4,625 B | Halmos, separate |
-| Adder, straight-line | 13,130 | 6,383 B | `permute_bytecode` |
-| Adder, the 56 partial rounds as a loop | 17,496 | 3,896 B | `permute_loop_bytecode` |
+| Adder, straight-line | 13,101 | 6,373 B | `permute_bytecode` |
+| Adder, the 56 partial rounds as a loop | 17,432 | 3,894 B | `permute_loop_bytecode` |
 
 A Solidity contract that calls the straight-line build at another address
-through an `interface` spends 17,186 gas on its first call in a transaction.
+through an `interface` spends 17,157 gas on its first call in a transaction.
 
 The same example compiles the library's shared entry point,
 `hashUpTo5(len, a0, a1, a2, a3, a4)`: one permutation for a length of two or
@@ -191,7 +191,7 @@ numbers, a function for each round, and
       [o0, o1, o2, o3]
 
 `mulDivPlain` (`examples/math`) and `permutePlain` (`examples/poseidon2`)
-compile to the bytes of the kernels written with `Build`, 152 and 6,383 of
+compile to the bytes of the kernels written with `Build`, 152 and 6,373 of
 them; each example's check compares the files. Reading `permutePlain` and
 proving it is the kernel takes 2 s. What depends on a number not known as
 the function is read is refused: a `match` or a recursion on an argument,
@@ -348,13 +348,10 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
 - A field element is still doubled with ADD, not SHL.
-- What the optimizer produces depends on the order the source wrote its
-  nodes in. `permutePlain` first reads the diagonal's constants inside the
-  first partial round, where `permute` builds them before it: loop
-  detection then finds 55 turns, not 56 (3,955 B against 3,896), and with
-  those constants placed first the straight-line build is 3 B smaller than
-  `permute`. Not fixed: the shared copy should be ordered by a rule of its
-  own, and every artifact compared before and after.
+- The code computes in the order the source does. Where the source first
+  wrote a constant or an argument, and which operand of a sum it wrote
+  first, no longer matter; the order of the computing steps still does,
+  and a better one is not searched for.
 - A loop of a function read by `plain_kernel` counts on an argument, keeps
   field elements, and reads a table by the turns left: its first `n`
   entries cannot be read in order.

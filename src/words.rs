@@ -31,12 +31,22 @@ impl Shared {
     /// With `share`, equal nodes become one and constants are folded; without,
     /// the copy is the source itself.
     pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool) -> Shared {
-        let copy = |g: &FGraph| if share { g.shared() } else { (g.clone(), (0..g.nodes.len() as u32).collect()) };
-        let (graph, to) = copy(source);
+        // The shared copy is put in order from what the kernel needs of it.
+        let copy = |g: &FGraph, roots: &[u32]| {
+            if !share {
+                return (g.clone(), (0..g.nodes.len() as u32).collect::<Vec<u32>>());
+            }
+            let (shared, to) = g.shared();
+            let roots: Vec<u32> = roots.iter().map(|&r| to[r as usize]).collect();
+            let (ordered, moved) = shared.ordered(&roots);
+            (ordered, to.iter().map(|&t| moved[t as usize]).collect())
+        };
+        let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
+        let (graph, to) = copy(source, &roots);
         let (bodies, body_to) = bodies
             .iter()
             .map(|body| {
-                let (graph, to) = copy(&body.graph);
+                let (graph, to) = copy(&body.graph, &body.next);
                 (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), graph }, to)
             })
             .unzip();

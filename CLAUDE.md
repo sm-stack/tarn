@@ -106,22 +106,29 @@ Decisions already made; do not reopen them without being asked:
   (`fillSums`), so the optimizer names only premises and equations.
   Regrouping sums and multiplying by constants are in the rules but not yet
   in the optimizer.
-- Known and not yet fixed: what the optimizer produces depends on the order
-  the source wrote its nodes in. The shared copy keeps a shared node where
-  the source first wrote it, so the permutation written as ordinary
-  functions, whose diagonal constants are first read inside the first
-  partial round, has that round unlike the rest: loop detection finds 55
-  turns where it finds 56 for `Source.lean` (3,955 B against 3,896), and
-  with those constants moved to the front the straight-line build comes
-  out 3 B smaller than `permute`. The fix is to order the shared copy by
-  a rule that does not look at the source's order, as work of its own,
-  with the gas and size of every artifact compared before and after.
+- The shared copy is put in an order of its own (`FGraph::ordered`), so
+  that where the source first wrote a constant or a calldata word, and
+  which operand of a sum or a product it wrote first, do not reach the
+  optimizer: a body's parameters first, then the constants and words read
+  from more than one place, by kind and value; one read from a single
+  place just before its reader, so that the constant of one turn of a
+  repetition stays inside the turn; a sum or a product names first the
+  operand that comes first. Before this the permutation written as
+  ordinary functions, whose diagonal constants are first read inside the
+  first partial round, lost a turn of its loop (55 for 56) and differed
+  from `permute` by tie-breaks. The nodes that compute keep the source's
+  order: that order is the schedule the code runs in, and it stays the
+  source's to give. Measured with the default search, ordering those too,
+  from what is returned back through what each instruction wants deepest,
+  took 11 gas off `mulDiv` (418 to 407) and 21 off the key check, and put
+  573 on the permutation (13,224 to 13,797) and lost its loop. Trying both
+  and keeping the cheaper is open, at twice the search.
 - A call of the model ends one way (`Runs.unique`, with `exec_more`, in
   `Sound.lean`), so two bytecode theorems about the same bytes are about
   one outcome. `Poseidon2/Agree.lean` uses that for `permute_is_plain`:
   the two sources of the permutation are one function. It builds only
-  while the two bytecodes are the same bytes, and its ceasing to build
-  after the fix above is not an error. Kernels read as the very nodes of
+  while the two bytecodes are the same bytes, as they are while the two
+  sources compute in the same order. Kernels read as the very nodes of
   a `Build` kernel (`mulDivPlain`, `powPlain`, `roundsPlain`) are compared
   by `cmp` alone.
 - A kernel may also be an ordinary Lean function of numbers, next to

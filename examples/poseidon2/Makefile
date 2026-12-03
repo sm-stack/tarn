@@ -74,9 +74,8 @@ regen: tools
 	cd formal && lake build Poseidon2.Source && lake env lean --run Export.lean > ../out/lean/permute.graph
 	cd formal && lake build Poseidon2.Sponge && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
-	# The same from ordinary functions. Only its straight-line build is
-	# proved; the looped one is 59 B larger than `permute-loop`, as the
-	# first partial round is where the shared copy keeps the diagonal.
+	# The same from ordinary functions. Its straight-line build is proved;
+	# its looped build is that of `permute-loop` and is not kept twice.
 	cd formal && lake build Poseidon2.Plain && lake env lean --run Export.lean plain > ../out/lean/permute-plain.graph
 	$(ADDER) lean out/lean/permute-plain.graph artifacts permute-plain $(SEARCH)
 	rm -f artifacts/permute-plain-loop.*
