@@ -1,0 +1,76 @@
+# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
+# regen   rebuild them from the Lean sources.
+# proofs  rewrite only the Lean files that prove them.
+# consts  regenerate the constants from the Solidity baseline.
+
+ROOT    := ../..
+ADDER   := $(ROOT)/target/release/adder
+EVMRUN  := $(ROOT)/target/release/evmrun
+EXAMPLE := $(ROOT)/target/release/poseidon-rs
+OUT     := baseline/out-r500/Harness.sol
+GEN     := lake env lean --run Gen.lean
+EXPORT  := lake env lean --run Export.lean
+# hash(uint256[2])
+T3      := 561558fe
+# Where poseidon-solidity deploys PoseidonT3 on every chain, and where the
+# contracts of `Harness.sol` are linked to it.
+T3_AT   := 0x3333333C0A88F9BE4fd23ed0536F9B6c427e3B93
+# Words at the edges of the field and of a word: 0, 1, p - 1, p, 2^256 - 1.
+EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
+           0000000000000000000000000000000000000000000000000000000000000001 \
+           30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000 \
+           30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001 \
+           ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+
+.PHONY: check lean tamper diff regen proofs consts tools harness
+
+check: lean tamper diff
+
+tools:
+	$(MAKE) -C $(ROOT) build
+
+harness:
+	cd baseline && forge build
+
+lean:
+	cd formal && lake build
+
+# Each corrupted artifact must be refused: its code by the lower check, and
+# the facts about its kernel of words by the upper one.
+tamper: lean
+	$(MAKE) -C $(ROOT) lean
+	cd formal && $(GEN) t3 tamper Poseidon.T3Tamper Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.wit T3Tamper.lean
+	cd formal && $(GEN) t3 tamper-facts Poseidon.T3FactsTamper Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.facts T3FactsTamper.lean
+	cd formal && lake env lean T3Tamper.lean && lake env lean T3FactsTamper.lean
+
+# The baseline is the library as it is deployed: `baseline/deployed` holds
+# the code at poseidon-solidity's addresses on Ethereum mainnet, fetched with
+# eth_getCode on 2026-12-03. It was built with solc 0.7.6, which this
+# example's profile (0.8.34, via-IR) is not, and which costs a third as much
+# as that profile's build of the same source. First each called directly,
+# then Adder's code put at the library's address under a contract that
+# hashes through the library, as protocols do.
+diff: tools harness
+	mkdir -p out
+	for a in $(EDGES); do for b in $(EDGES); do echo "$$a$$b"; done; done > out/edges2.txt
+	$(EVMRUN) diff baseline/deployed/PoseidonT3.hex artifacts/t3.hex 2 5000 $(T3) in:out/edges2.txt
+	$(EVMRUN) diff baseline/deployed/PoseidonT3.hex $(OUT)/Caller3.json 2 5000 $(T3) $(T3_AT)=artifacts/t3.hex
+
+regen: tools
+	$(MAKE) -C $(ROOT) lean
+	mkdir -p out
+	cd formal && lake build Poseidon.T3
+	cd formal && $(EXPORT) t3 > ../out/t3.graph
+	$(ADDER) lean out/t3.graph artifacts t3
+	# The partial rounds as a loop are smaller and cost more than the
+	# library: not kept.
+	rm -f artifacts/t3-loop.*
+	$(MAKE) proofs
+
+proofs:
+	$(MAKE) -C $(ROOT) lean
+	cd formal && lake build Poseidon.T3
+	cd formal && $(GEN) t3 artifact Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.facts ../artifacts/t3.wit Poseidon/T3Artifact.lean
+
+consts: tools
+	$(EXAMPLE) consts baseline/src/PoseidonT3.sol baseline/src/PoseidonT4.sol formal/Poseidon/Consts.lean

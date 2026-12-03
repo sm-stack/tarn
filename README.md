@@ -40,6 +40,22 @@ The second permutation is in a branch that only the longer lengths take.
 Both revert with the same four bytes. The Adder build holds two copies of
 the permutation, where the Solidity calls one.
 
+`examples/poseidon` is the Poseidon that deployed protocols hash with: the
+BN254 hash of circom's library, state of three, behind the interface of
+poseidon-solidity's `PoseidonT3.hash(uint256[2])`. The source is an ordinary
+Lean function: a function for each kind of round, folded over the tables of
+constants. The baseline is that library's code as it is deployed, a
+hand-written unrolling in Yul:
+
+| Poseidon T3 | gas | called through a contract | size | proof |
+|---|---:|---:|---:|---|
+| poseidon-solidity `PoseidonT3`, as deployed | 18,049 | 21,491 | 23,478 B | none |
+| Adder | 16,333 | 19,775 | 10,722 B | `poseidonT3_bytecode` |
+
+The second column is a Solidity contract that hashes through the library
+linked at its address, with Adder's code put at that address: nothing in the
+caller changes.
+
 ## How it is trusted
 
 The optimizer (Rust) is not trusted. It reads the node graph Lean exports and
@@ -244,6 +260,8 @@ negate as a field element. The reader refuses anything else and says why.
       baseline/        forge harness around the unmodified Poseidon2T4.sol
       rust/            the same kernel written in Rust (no Lean proof from here),
                        and the generator for the constants
+    examples/poseidon/ the Poseidon of circom's library, T3, as ordinary
+                       functions, against the library deployed for it
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
@@ -367,3 +385,6 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 `examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
 `examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from
 privacy-boost-backend (Apache-2.0, Sunnyside Labs).
+`examples/poseidon/baseline/src/PoseidonT3.sol` and `PoseidonT4.sol` are
+copies from poseidon-solidity (MIT), and `baseline/deployed/` holds the code
+at its addresses on Ethereum mainnet.

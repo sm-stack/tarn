@@ -275,9 +275,13 @@ the Rust check (`lift.rs`) runs first.
   a table, and the two loops once more as ordinary functions), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
-  an ordinary function, and one-line library functions) and `algebra`
+  an ordinary function, and one-line library functions), `algebra`
   (field arithmetic written plainly, for what sharing and folding save,
-  and as an ordinary function).
+  and as an ordinary function) and `poseidon` (the Poseidon of circom's
+  library, T3, as ordinary functions; its baseline is the code deployed
+  for poseidon-solidity's `PoseidonT3`, not a build of ours: solc 0.7.6,
+  which that library is built with, does not run on this machine, and
+  solc 0.8.34 via-IR makes its source 58,278 gas and too large to deploy).
 
 ### Compiler and Examples
 
@@ -431,8 +435,10 @@ copy count and the contract size whenever a fragment has more than one caller.
   passes. Push, and open or edit a PR, only when asked.
 - The repository is private, and `examples/poseidon2/baseline/` holds a copy
   of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
-  Labs), as `examples/babyjubjub/baseline/` does of `LibBabyJubJub.sol`. Ask
-  before anything that would make them public.
+  Labs), as `examples/babyjubjub/baseline/` does of `LibBabyJubJub.sol`;
+  `examples/poseidon/baseline/` holds `PoseidonT3.sol` and `PoseidonT4.sol`
+  from poseidon-solidity (MIT) and the code deployed from them. Ask before
+  anything that would make them public.
 
 ## Code Style
 

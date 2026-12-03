@@ -2087,6 +2087,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "poseidon-rs"
+version = "0.0.0"
+dependencies = [
+ "adder",
+ "ruint",
+]
+
+[[package]]
 name = "poseidon2-rs"
 version = "0.0.0"
 dependencies = [
