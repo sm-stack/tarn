@@ -32,6 +32,117 @@ import Adder.Sound
 
 namespace Adder
 
+/-! ### A word that stands for a field element -/
+
+/-- Node `x` is some word read as a field element, and the tagged word is exactly that word. -/
+def viaWord (c : Ctx) (t : Tag) (x : Nat) : Bool :=
+  match c.node x with
+  | some (.ofWord y) => decide (y < x) && exactIs c t y
+  | _ => false
+
+/-- The tagged word stands for node `x` as a field element: it is congruent to it. -/
+def tagIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
+  match t with
+  | .val i _ => i == x || viaWord c t x
+  | .lit k =>
+    match c.node x with
+    | some (.const k') => k' == k
+    | some (.ofWord y) => decide (y < x) && exactIs c t y
+    | _ => false
+  | .word o =>
+    match c.node x with
+    | some (.input o') => o' == o
+    | some (.ofWord y) => decide (y < x) && exactIs c t y
+    | _ => false
+  | .is _ => viaWord c t x
+  | _ => false
+
+def okPair (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
+  (tagIs c a x && tagIs c b y) || (tagIs c a y && tagIs c b x)
+
+theorem viaWord_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : viaWord c t x = true) :
+    v % P = den cd L env g x := by
+  unfold viaWord at h
+  split at h
+  · rename_i y hn
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hy, hex⟩ := h
+    rw [den_ofWord cd L env g (ctx_node hc hn) hy, (exactIs_sound hc hcd ht hex).1]
+  · cases h
+
+theorem tagIs_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
+    {t : Tag} {v x : Nat} (ht : TagOk cd L env g t v) (h : tagIs c t x = true) :
+    v % P = den cd L env g x ∧ v ≤ bnd t := by
+  refine ⟨?_, tag_bound hcd ht⟩
+  cases t with
+  | val i b =>
+    simp only [tagIs, Bool.or_eq_true, beq_iff_eq] at h
+    rcases h with rfl | h
+    · exact ht.1
+    · exact viaWord_sound hc hcd ht h
+  | lit k =>
+    have hv : v = k := ht
+    simp only [tagIs] at h
+    split at h
+    · rename_i k' hk
+      have : k' = k := by simpa using h
+      subst this
+      rw [den_const cd L env g (ctx_node hc hk), hv]
+    · rename_i y hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [den_ofWord cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc hcd ht h.2).1]
+    · cases h
+  | word o =>
+    have hv : v = cd o := ht
+    simp only [tagIs] at h
+    split at h
+    · rename_i o' ho
+      have : o' = o := by simpa using h
+      subst this
+      rw [den_input cd L env g (ctx_node hc ho), hv]
+    · rename_i y hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [den_ofWord cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc hcd ht h.2).1]
+    · cases h
+  | is i => exact viaWord_sound hc hcd ht (by simpa [tagIs] using h)
+  | exact k => simp [tagIs] at h
+  | pos k => simp [tagIs] at h
+  | pred k => simp [tagIs] at h
+  | slot k mask scale base => simp [tagIs] at h
+
+/-- Both operands stand for the two nodes read, in one order or the other. -/
+theorem okPair_sound {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {a b : Tag} {va vb x y : Nat}
+    (hcd : ∀ o, cd o < W)
+    (ha : TagOk cd L env g a va) (hb : TagOk cd L env g b vb) (h : okPair c a b x y = true) :
+    va ≤ bnd a ∧ vb ≤ bnd b ∧
+      ((va % P = den cd L env g x ∧ vb % P = den cd L env g y) ∨ (va % P = den cd L env g y ∧ vb % P = den cd L env g x)) := by
+  simp only [okPair, Bool.or_eq_true, Bool.and_eq_true] at h
+  rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
+  · have ⟨e1, b1⟩ := tagIs_sound hc hcd ha h1
+    have ⟨e2, b2⟩ := tagIs_sound hc hcd hb h2
+    exact ⟨b1, b2, Or.inl ⟨e1, e2⟩⟩
+  · have ⟨e1, b1⟩ := tagIs_sound hc hcd ha h1
+    have ⟨e2, b2⟩ := tagIs_sound hc hcd hb h2
+    exact ⟨b1, b2, Or.inr ⟨e1, e2⟩⟩
+
+/-- p - y is the field element -y, while y is at most p. -/
+theorem neg_ok {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r y vb : Nat}
+    (hden : den cd L env g r = (P - den cd L env g y % P) % P)
+    (hval : vb % P = den cd L env g y) (hvb : vb ≤ P) :
+    TagOk cd L env g (.val r P) ((P + W - vb) % W) := by
+  have hW := P_lt_W
+  have e : P + W - vb = (P - vb) + W := by omega
+  have hsub : (P + W - vb) % W = P - vb := by
+    rw [e, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
+  refine ⟨?_, by rw [hsub]; omega⟩
+  rw [hsub, hden, ← hval, Nat.mod_mod]
+  rcases Nat.lt_or_eq_of_le hvb with hlt | heq
+  · rw [Nat.mod_eq_of_lt hlt]
+  · subst heq
+    simp
+
 /-- Node `w` of the lowered kernel is described by `tag`, a tag over the
     source kernel's nodes, by the facts numbered `pre`. -/
 structure Fact where

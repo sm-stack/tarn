@@ -43,28 +43,28 @@ the permutation, where the Solidity calls one.
 ## How it is trusted
 
 The optimizer (Rust) is not trusted. It reads the node graph Lean exports and
-returns bytecode plus a witness: the node each CALLDATALOAD and each arithmetic
-instruction claims to make. A checker written in Lean replays the bytecode on
-tags instead of words, following jumps as they are taken. Its soundness is
-proved once (`seg_sound`, `last_sound`), and each artifact is checked by
-`decide +kernel`, a few hundred instructions at a time.
+returns bytecode with a certificate in two parts, for a check in two layers.
 
-The check is being split in two layers. Every artifact is proved both ways
-(`permute_bytecode` and `permute_refined`, and so on), over the same bytes. In the new way the optimizer also hands over the kernel of words its code was laid out
-from: every node an EVM instruction, a calldata word or a number. The lower
-check says the code computes that kernel exactly and knows no field
-arithmetic. The upper check (`Refine.lean`) says that kernel computes the
-source, from a list of facts, each telling how one of its nodes stands for a
-source node and checked against the facts before it; no bytecode appears in
-it. A branch of that kernel stands for a branch of the source and its
+The first part is the kernel of words the code was laid out from, where
+every node is an EVM instruction, a calldata word or a number, and a
+witness: the node each arithmetic instruction claims to make. The lower
+check (`Check.lean`) replays the bytecode on tags instead of words,
+following jumps as they are taken, and says the code computes that kernel
+exactly. It knows no field arithmetic. Its soundness is proved once
+(`seg_sound`, `last_sound`), and each artifact is checked by `decide
++kernel`, a few hundred instructions at a time.
+
+The second part is a list of facts, each telling how one node of the kernel
+of words stands for a source node and checked against the facts before it.
+The upper check (`Refine.lean`) says from them that the kernel of words
+computes the source; no bytecode appears in it. A branch of that kernel stands for a branch of the source and its
 requirements for the source's, with the same revert data (`refine_outcome`).
 A loop stays a loop: the kernel of words carries its state as words within
 bounds the optimizer states, the body's facts are checked once from those
 bounds back to them, and induction covers every number of turns
 (`turns_rel`). In a contract each function has its own kernel of words; the
-dispatcher is words already. For the permutation that is 1,191 facts, one
-second more to check and a proof file twice the size; for the sponge, 42 s
-for 33.
+dispatcher is words already. For the permutation that is 1,191 facts and
+22 s to check; for the sponge, 42 s.
 
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is

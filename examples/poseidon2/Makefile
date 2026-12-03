@@ -38,22 +38,18 @@ harness:
 lean:
 	cd formal && lake build
 
-# Each corrupted artifact must be refused by the checker.
+# Each corrupted artifact must be refused: its code by the lower check, and
+# the facts about its kernel of words by the upper one.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) tamper Poseidon2.Tamper Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Tamper.lean
-	cd formal && $(GEN) tamper Poseidon2.LoopTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit LoopTamper.lean
-	cd formal && $(GEN) sponge tamper Poseidon2.SpongeTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan SpongeTamper.lean
-	cd formal && $(GEN) refined-tamper Poseidon2.RefinedTamper Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts RefinedTamper.lean
-	cd formal && $(GEN) refined-tamper Poseidon2.LoopRefinedTamper Poseidon2.LoopRefined ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts LoopRefinedTamper.lean
+	cd formal && $(GEN) tamper Poseidon2.Tamper Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.wit Tamper.lean
+	cd formal && $(GEN) tamper Poseidon2.LoopTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.wit LoopTamper.lean
+	cd formal && $(GEN) sponge tamper Poseidon2.SpongeTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.plan SpongeTamper.lean
+	cd formal && $(GEN) tamper-facts Poseidon2.FactsTamper Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts FactsTamper.lean
+	cd formal && $(GEN) tamper-facts Poseidon2.LoopFactsTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts LoopFactsTamper.lean
+	cd formal && $(GEN) sponge tamper-facts Poseidon2.SpongeFactsTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts SpongeFactsTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean && lake env lean SpongeTamper.lean
-	cd formal && $(GEN) sponge refined-tamper Poseidon2.SpongeRefinedTamper Poseidon2.SpongeRefined ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts SpongeRefinedTamper.lean
-	# The corrupted code again, against the kernels of words.
-	cd formal && $(GEN) tamper Poseidon2.WordTamper Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.irwit WordTamper.lean
-	cd formal && $(GEN) tamper Poseidon2.LoopWordTamper Poseidon2.LoopRefined ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.irwit LoopWordTamper.lean
-	cd formal && $(GEN) sponge tamper Poseidon2.SpongeWordTamper Poseidon2.SpongeRefined ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.irplan SpongeWordTamper.lean
-	cd formal && lake env lean RefinedTamper.lean && lake env lean LoopRefinedTamper.lean && lake env lean SpongeRefinedTamper.lean
-	cd formal && lake env lean WordTamper.lean && lake env lean LoopWordTamper.lean && lake env lean SpongeWordTamper.lean
+	cd formal && lake env lean FactsTamper.lean && lake env lean LoopFactsTamper.lean && lake env lean SpongeFactsTamper.lean
 
 # Against the baseline behind the same Solidity function: each build called
 # directly, then the straight-line build called from a Solidity contract.
@@ -79,12 +75,9 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Poseidon2.Source Poseidon2.Sponge
-	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.wit Poseidon2/Artifact.lean
-	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
-	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean
-	cd formal && $(GEN) refined Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts ../artifacts/permute.irwit Poseidon2/Refined.lean
-	cd formal && $(GEN) refined Poseidon2.LoopRefined ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts ../artifacts/permute-loop.irwit Poseidon2/LoopRefined.lean
-	cd formal && $(GEN) sponge refined-structured Poseidon2.SpongeRefined ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts ../artifacts/sponge.irplan Poseidon2/SpongeRefined.lean
+	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts ../artifacts/permute.wit Poseidon2/Artifact.lean
+	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
+	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean
 
 graphs: tools
 	$(EXAMPLE) graphs out

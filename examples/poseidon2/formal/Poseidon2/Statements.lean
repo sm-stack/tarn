@@ -12,11 +12,8 @@ import Adder.Sound
 import Poseidon2.Source
 import Poseidon2.Artifact
 import Poseidon2.LoopArtifact
-import Poseidon2.Refined
-import Poseidon2.LoopRefined
 import Poseidon2.Sponge
 import Poseidon2.SpongeArtifact
-import Poseidon2.SpongeRefined
 
 open Adder
 
@@ -38,35 +35,6 @@ theorem permute_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 theorem permute_loop_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Returns cd permuteLoopCode (denote permute cd) :=
   LoopArtifact.returns cd hcd
-
-/-- The same statement about the same straight-line build, proved in two
-    layers: the code computes the kernel of words it was laid out from, and
-    that kernel computes `permute`. -/
-theorem permute_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd Refined.code (denote permute cd) :=
-  Refined.returns cd hcd
-
-/-- The two proofs are about the same bytes. -/
-theorem refined_code : Refined.codeNat = Artifact.codeNat ∧ Refined.codeLen = Artifact.codeLen := by
-  decide +kernel
-
-/-- info: 'Poseidon2.permute_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms permute_refined
-
-/-- The loop build in two layers. Its kernel of words is a straight line:
-    the code runs it as a loop of a fixed number of turns. -/
-theorem permute_loop_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Returns cd LoopRefined.code (denote permute cd) :=
-  LoopRefined.returns cd hcd
-
-theorem loop_refined_code :
-    LoopRefined.codeNat = LoopArtifact.codeNat ∧ LoopRefined.codeLen = LoopArtifact.codeLen := by
-  decide +kernel
-
-/-- info: 'Poseidon2.permute_loop_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms permute_loop_refined
 
 /-- info: 'Poseidon2.permute_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -90,18 +58,5 @@ theorem sponge_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Poseidon2.sponge_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sponge_bytecode
-
-/-- The same in two layers, over the same bytes. -/
-theorem sponge_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd SpongeRefined.code (outcome hashUpTo5 cd) :=
-  SpongeRefined.runs cd hcd
-
-theorem sponge_refined_code :
-    SpongeRefined.codeNat = SpongeArtifact.codeNat ∧ SpongeRefined.codeLen = SpongeArtifact.codeLen := by
-  decide +kernel
-
-/-- info: 'Poseidon2.sponge_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms sponge_refined
 
 end Poseidon2

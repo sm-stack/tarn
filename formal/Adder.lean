@@ -3,11 +3,9 @@ import Adder.Evm
 import Adder.Trie
 import Adder.Check
 import Adder.Sound
-import Adder.Toy
 import Adder.Build
 import Adder.Export
 import Adder.Gen
 import Adder.Loop
 import Adder.Dispatch
 import Adder.Refine
-import Adder.IteToy

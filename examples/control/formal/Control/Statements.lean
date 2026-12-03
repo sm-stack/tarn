@@ -14,9 +14,6 @@ import Control.Pow
 import Control.PowArtifact
 import Control.Rounds
 import Control.RoundsArtifact
-import Control.PickRefined
-import Control.PowRefined
-import Control.RoundsRefined
 
 open Adder
 
@@ -64,35 +61,5 @@ theorem rounds_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Control.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms rounds_bytecode
-
-/-! The same kernels, proved in two layers: the code computes the kernel of
-    words it was laid out from, and that kernel computes the source. The bytes
-    are the ones above. -/
-
-theorem pick_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd PickRefined.code (outcome pick cd) :=
-  PickRefined.runs cd hcd
-
-/-- info: 'Control.pick_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms pick_refined
-
-/-- The loop is a loop in the kernel of words too, with its state as words;
-    one check of its body covers every number of turns. -/
-theorem pow_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd PowRefined.code (outcome pow cd) :=
-  PowRefined.runs cd hcd
-
-/-- info: 'Control.pow_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms pow_refined
-
-theorem rounds_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd RoundsRefined.code (outcome rounds cd) :=
-  RoundsRefined.runs cd hcd
-
-/-- info: 'Control.rounds_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms rounds_refined
 
 end Control

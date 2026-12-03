@@ -56,7 +56,7 @@ Decisions already made; do not reopen them without being asked:
   memory before the loop; the checker follows AND, SHL, ADD and MLOAD on
   the counter (`cslot`) and compares memory with the whole table. Memory
   that holds only literals passes through the loop rules (`memOk_lits`).
-- The check is being split in two layers. The optimizer hands over the
+- The check has two layers. The optimizer hands over the
   kernel of words its code was laid out from (`<name>.ir`: `word`, `num`,
   `op` and `ite` nodes, and for a loop `wvar`, `wloop` and `pick`), the
   lower check proves the code computes it exactly, and
@@ -71,12 +71,12 @@ Decisions already made; do not reopen them without being asked:
   The certificate gives a bound for each component (`Frame`); a body's facts
   start from "congruent to the source's, within the bound" and `bodyOk`
   says the next state is there again, so `turns_rel` covers every count and
-  `loops_rel` hands that to the rule for a `wloop`. Every artifact is now
-  proved this way too (`Gen`'s `refined`, `refined-structured` and
-  `refined-contract` modes, with the witness or plan in the lowered
-  numbering as `<name>.irwit` or `<name>.irplan`), next to its proof in one
-  layer, and the tamper generators run against both. The field rules of
-  `cexec` and the proofs in one layer are what is left to take out. Each
+  `loops_rel` hands that to the rule for a `wloop`. The lower check knows
+  no field arithmetic: `tagIs`, `okPair` and what else reads a word as a
+  field element live in `Refine.lean`. `Gen`'s modes are `artifact`,
+  `structured` and `contract`, with the witness or plan in the kernel of
+  words' numbering (`<name>.wit`, `<name>.plan`); `tamper` corrupts the
+  code and `tamper-facts` the facts. Each
   loop has a body of its own in the kernel of words, lowered for the bounds
   it starts from, and its certificate names the source's body it stands
   for (`Frame.invs`, `BodiesRel`). Keep the source side of
@@ -100,10 +100,10 @@ Decisions already made; do not reopen them without being asked:
   as a field element. One rule and one proof cover every `op` (`cword`): a
   new instruction is a line in `Op`, `Op.arity`, `Op.eval`, `instrOf` and
   `Evm.lean`, and a case in `execI_op`, `Op.eval_lt` and, if it commutes,
-  `Op.eval_comm`. The same opcode may be word or field arithmetic: the node
-  the witness names decides, `cword` for an `op` and `cexec` for a field
-  node. The checker keeps a bound for a residue and none for a
-  computed word, so the optimizer must not assume one either.
+  `Op.eval_comm`. Whether an ADD is a field sum is the upper check's
+  matter: the fact about its node says so, with a bound. The lower check
+  keeps no bound for a computed word, so the optimizer must not assume one
+  there either.
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` over the BN254 scalar field, the word operations above, `ite`, `loop`
@@ -139,9 +139,11 @@ Ask before running anything much longer than `evm`.
 
 ## Architecture
 
-Pipeline: Lean source -> graph text -> lower -> codegen -> bytecode -> lift
-and check -> witness -> `Gen` (runs the checker, writes the artifact file) ->
-one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
+Pipeline: Lean source -> graph text -> lower -> codegen -> bytecode, kernel
+of words, facts and witness -> `Gen` (runs both checks, writes the artifact
+file) -> one `decide +kernel` per segment and per 400 facts -> `seg_sound`,
+`last_sound` and `refine_outcome`. For field arithmetic in a straight line
+the Rust check (`lift.rs`) runs first.
 
 - `formal/Adder/`: the Lean library. `Lang.lean` (the language and `eval`),
   `Build.lean` (writing a kernel with `do`), `Export.lean` (graph text),
@@ -150,8 +152,7 @@ one `decide +kernel` per segment -> `seg_sound` and `last_sound`.
   (its soundness), `Refine.lean` (the upper check and its soundness),
   `Loop.lean` (the rule for a loop with an input number of
   turns), `Dispatch.lean` (the rules for a contract of several functions),
-  `Gen.lean` (untrusted: writes artifact and tamper files), `Toy.lean` and
-  `IteToy.lean` (hand-assembled examples).
+  `Gen.lean` (untrusted: writes artifact and tamper files).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`
@@ -221,12 +222,10 @@ decides whether it runs at all. Measured on Lean 4.33:
 - Define kernel-evaluated functions by structural recursion, with `Nat.beq`
   and `cond` rather than `if` on a `Decidable` where it is hot.
 - `tableOk` is the heaviest single evaluation (about 8 s and 2.4 GB for 6 KB
-  of code; the 12.8 KB sponge's file takes 33 s and 5 GB). It is the first
-  thing to split when code gets larger.
-- Through two layers the permutation's file takes 22 s and 3.3 GB (21 s and
-  2.8 GB in one), and is 457 KB for 220; its loop build 14 s and 2.1 GB (9 s
-  and 1.8 GB), 394 KB for 155; the sponge 42 s and 6.1 GB (33 s and 5 GB),
-  925 KB for 447.
+  of code). It is the first thing to split when code gets larger.
+- The permutation's file takes 22 s and 3.3 GB and is 457 KB; its loop
+  build 14 s, 2.1 GB and 394 KB; the 12.8 KB sponge 42 s, 6.1 GB and 925 KB.
+  Checked in one layer, before the split, they took 21 s, 9 s and 33 s.
 - A generated file is a `noncomputable section`: compiling the tries of a
   large kernel overflows Lean's compiler, and nothing in it is ever run.
 

@@ -10,6 +10,11 @@ the next after a fixed number of steps, so that no single evaluation is large.
 
 The checker reads the kernel's nodes and the code's instructions from tries. It
 does not trust them: `graphOk` and `tableOk` tie each to the list it stands for.
+
+This is the lower check. The kernel is a kernel of words, where a node is a
+calldata word, a number or what an instruction leaves, and the code must
+compute each exactly. Field arithmetic is not here: `Refine.lean` says how
+such a kernel stands for a source kernel.
 -/
 import Adder.Evm
 import Adder.Trie
@@ -92,35 +97,6 @@ def exactIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
     | some (.const k') => k' == k && decide (k < P)
     | _ => false
   | _ => false
-
-/-- Node `x` is some word read as a field element, and the tagged word is exactly that word. -/
-def viaWord (c : Ctx) (t : Tag) (x : Nat) : Bool :=
-  match c.node x with
-  | some (.ofWord y) => decide (y < x) && exactIs c t y
-  | _ => false
-
-/-- The tagged word stands for node `x` as a field element: it is congruent to it. -/
-def tagIs (c : Ctx) (t : Tag) (x : Nat) : Bool :=
-  match t with
-  | .val i _ => i == x || viaWord c t x
-  | .lit k =>
-    match c.node x with
-    | some (.const k') => k' == k
-    | some (.ofWord y) => decide (y < x) && exactIs c t y
-    | _ => false
-  | .word o =>
-    match c.node x with
-    | some (.input o') => o' == o
-    | some (.ofWord y) => decide (y < x) && exactIs c t y
-    | _ => false
-  | .is _ => viaWord c t x
-  | _ => false
-
-def exactPair (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
-  (exactIs c a x && exactIs c b y) || (exactIs c a y && exactIs c b x)
-
-def okPair (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
-  (tagIs c a x && tagIs c b y) || (tagIs c a y && tagIs c b x)
 
 structure CState where
   pc : Nat
@@ -257,27 +233,12 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
     | .lit a :: .lit b :: t => .next ⟨next, .lit ((a + b) % W) :: t, s.mem⟩ w
     | .pos k :: .lit a :: t => if a = W - 1 then .next ⟨next, .pred k :: t, s.mem⟩ w else .fail
     | .lit a :: .pos k :: t => if a = W - 1 then .next ⟨next, .pred k :: t, s.mem⟩ w else .fail
-    | a :: b :: t =>
-      match w with
-      | r :: w' =>
-        match c.node r with
-        | some (.add x y) =>
-          if okPair c a b x y = true ∧ x < r ∧ y < r ∧ bnd a + bnd b < W then
-            .next ⟨next, .val r (bnd a + bnd b) :: t, s.mem⟩ w'
-          else .fail
-        | _ => .fail
-      | [] => .fail
     | _ => .fail
-  | .sub =>
-    -- p - y, the field element -y: no wrap-around while y is at most p.
-    match s.tags, w with
-    | .lit n :: b :: t, r :: w' =>
-      match c.node r with
-      | some (.neg y) =>
-        if n = P ∧ tagIs c b y = true ∧ y < r ∧ bnd b ≤ P then .next ⟨next, .val r P :: t, s.mem⟩ w'
-        else .fail
-      | _ => .fail
-    | _, _ => .fail
+  -- On words only: `cword` knows these.
+  | .sub => .fail
+  | .mod => .fail
+  | .addmod => .fail
+  | .mulmod => .fail
   | .eq => .fail
   | .iszero => .fail
   | .and => .fail
@@ -288,35 +249,6 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
     | .lit sh :: .lit a :: t => .next ⟨next, .lit (if sh < 256 then (a * 2 ^ sh) % W else 0) :: t, s.mem⟩ w
     | _ => .fail
   | .shr => .fail
-  | .mod =>
-    -- Reducing a word that stands for a field element leaves that element, below p.
-    match s.tags with
-    | .val i _ :: .lit n :: t => if n = P then .next ⟨next, .val i (P - 1) :: t, s.mem⟩ w else .fail
-    | a :: .lit n :: t =>
-      match w with
-      | r :: w' => if n = P ∧ tagIs c a r = true then .next ⟨next, .val r (P - 1) :: t, s.mem⟩ w' else .fail
-      | [] => .fail
-    | _ => .fail
-  | .addmod =>
-    match s.tags, w with
-    | a :: b :: .lit n :: t, r :: w' =>
-      match c.node r with
-      | some (.add x y) =>
-        if n = P ∧ okPair c a b x y = true ∧ x < r ∧ y < r then
-          .next ⟨next, .val r (P - 1) :: t, s.mem⟩ w'
-        else .fail
-      | _ => .fail
-    | _, _ => .fail
-  | .mulmod =>
-    match s.tags, w with
-    | a :: b :: .lit n :: t, r :: w' =>
-      match c.node r with
-      | some (.mul x y) =>
-        if n = P ∧ okPair c a b x y = true ∧ x < r ∧ y < r then
-          .next ⟨next, .val r (P - 1) :: t, s.mem⟩ w'
-        else .fail
-      | _ => .fail
-    | _, _ => .fail
   | .lt =>
     match s.tags with
     | .lit a :: .lit b :: t => .next ⟨next, .lit (if a < b then 1 else 0) :: t, s.mem⟩ w
@@ -355,7 +287,6 @@ def cexec (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep
   | .jumpdest => .next ⟨next, s.tags, s.mem⟩ w
   -- No run goes through a REVERT: `crevert` is where a path may end in one.
   | .revert => .fail
-  -- On words only, like EQ, ISZERO, AND and SHR above: `cword` knows these.
   | .mul => .fail
   | .div => .fail
   | .or => .fail
@@ -504,17 +435,11 @@ def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
   | _, _ => false
 
 /-- On a path where node `x` is known nonzero (`nz`) or zero, slot `a` may be
-    read as slot `b`: a word that stands for the chosen arm of an `ite` on `x`
-    is that `ite` node too, as a field element or exactly. -/
+    read as slot `b`: a word that is exactly the chosen arm of an `ite` on
+    `x` is that `ite` node too. -/
 def slotChoose (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
   decide (a = b) ||
     match b with
-    | .val o bb =>
-      match c.node o with
-      | some (.ite x' t e) =>
-        decide (x' = x) && decide (x < o ∧ t < o ∧ e < o) && tagIs c a (if nz then t else e) &&
-          decide (bnd a ≤ bb)
-      | _ => false
     | .is o =>
       match c.node o with
       | some (.ite x' t e) =>

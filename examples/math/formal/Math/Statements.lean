@@ -23,11 +23,6 @@ import Math.Ints
 import Math.IntsArtifact
 import Math.Checked
 import Math.CheckedArtifact
-import Math.MulDivRefined
-import Math.WordsRefined
-import Math.Log2Refined
-import Math.IntsRefined
-import Math.CheckedRefined
 
 open Adder
 
@@ -100,49 +95,5 @@ theorem checked_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Math.checked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms checked_bytecode
-
-/-! The same kernels, proved in two layers: the code computes the kernel of
-    words it was laid out from, and that kernel computes the source. The bytes
-    are the ones above. -/
-
-theorem mulDiv_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd MulDivRefined.code (outcome mulDiv cd) :=
-  MulDivRefined.runs cd hcd
-
-/-- info: 'Math.mulDiv_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms mulDiv_refined
-
-theorem words_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd WordsRefined.code (outcome words cd) :=
-  WordsRefined.runs cd hcd
-
-/-- info: 'Math.words_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms words_refined
-
-theorem log2_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd Log2Refined.code (outcome log2 cd) :=
-  Log2Refined.runs cd hcd
-
-/-- info: 'Math.log2_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms log2_refined
-
-theorem ints_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd IntsRefined.code (outcome ints cd) :=
-  IntsRefined.runs cd hcd
-
-/-- info: 'Math.ints_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms ints_refined
-
-theorem checked_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd CheckedRefined.code (outcome checked cd) :=
-  CheckedRefined.runs cd hcd
-
-/-- info: 'Math.checked_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms checked_refined
 
 end Math

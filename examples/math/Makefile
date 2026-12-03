@@ -54,23 +54,16 @@ lean:
 	cd formal && lake build
 
 # Each corrupted copy must be refused: of mulDiv's arithmetic before its
-# requirement and of the requirement, and of each kind of instruction in words.
+# requirement and of the requirement, of each kind of instruction in words,
+# and of the facts about mulDiv's kernel of words.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) muldiv tamper Math.Tamper Math.MulDivArtifact ../artifacts/muldiv.hex ../artifacts/muldiv.plan Tamper.lean
-	cd formal && $(GEN) words tamper Math.WordsTamper Math.WordsArtifact ../artifacts/words.hex ../artifacts/words.plan WordsTamper.lean
-	cd formal && $(GEN) log2 tamper Math.Log2Tamper Math.Log2Artifact ../artifacts/log2.hex ../artifacts/log2.plan Log2Tamper.lean
-	cd formal && $(GEN) ints tamper Math.IntsTamper Math.IntsArtifact ../artifacts/ints.hex ../artifacts/ints.plan IntsTamper.lean
-	cd formal && lake env lean Tamper.lean && lake env lean WordsTamper.lean
-	cd formal && $(GEN) checked tamper Math.CheckedTamper Math.CheckedArtifact ../artifacts/checked.hex ../artifacts/checked.plan CheckedTamper.lean
-	cd formal && $(GEN) muldiv refined-tamper Math.MulDivRefinedTamper Math.MulDivRefined ../artifacts/muldiv.hex ../artifacts/muldiv.ir ../artifacts/muldiv.facts MulDivRefinedTamper.lean
-	cd formal && lake env lean Log2Tamper.lean && lake env lean IntsTamper.lean && lake env lean CheckedTamper.lean
-	cd formal && lake env lean MulDivRefinedTamper.lean
-	# The corrupted code again, against the kernels of words.
 	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
-	  $(GEN) $$k tamper Math.$${m}WordTamper Math.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.irplan $${m}WordTamper.lean && \
-	  lake env lean $${m}WordTamper.lean || exit 1; done
+	  $(GEN) $$k tamper Math.$${m}Tamper Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.plan $${m}Tamper.lean && \
+	  lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && $(GEN) muldiv tamper-facts Math.MulDivFactsTamper Math.MulDivArtifact ../artifacts/muldiv.hex ../artifacts/muldiv.ir ../artifacts/muldiv.facts MulDivFactsTamper.lean
+	cd formal && lake env lean MulDivFactsTamper.lean
 
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small
@@ -126,12 +119,6 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked
-	cd formal && $(GEN) muldiv structured Math.MulDivArtifact ../artifacts/muldiv.hex ../artifacts/muldiv.plan Math/MulDivArtifact.lean
-	cd formal && $(GEN) words structured Math.WordsArtifact ../artifacts/words.hex ../artifacts/words.plan Math/WordsArtifact.lean
-	cd formal && $(GEN) log2 structured Math.Log2Artifact ../artifacts/log2.hex ../artifacts/log2.plan Math/Log2Artifact.lean
-	cd formal && $(GEN) ints structured Math.IntsArtifact ../artifacts/ints.hex ../artifacts/ints.plan Math/IntsArtifact.lean
-	cd formal && $(GEN) checked structured Math.CheckedArtifact ../artifacts/checked.hex ../artifacts/checked.plan Math/CheckedArtifact.lean
-	# The same code through its kernel of words.
 	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
-	  $(GEN) $$k refined-structured Math.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.irplan Math/$${m}Refined.lean || exit 1; done
+	  $(GEN) $$k structured Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Math/$${m}Artifact.lean || exit 1; done

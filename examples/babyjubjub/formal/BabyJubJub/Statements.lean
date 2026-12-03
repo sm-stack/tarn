@@ -15,10 +15,6 @@ import BabyJubJub.KeyArtifact
 import BabyJubJub.KeyEarlyArtifact
 import BabyJubJub.KeyRequireArtifact
 import BabyJubJub.ContractArtifact
-import BabyJubJub.ContractRefined
-import BabyJubJub.KeyRefined
-import BabyJubJub.KeyEarlyRefined
-import BabyJubJub.KeyRequireRefined
 
 open Adder
 
@@ -78,43 +74,5 @@ theorem contract_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'BabyJubJub.contract_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms contract_bytecode
-
-/-! The same kernels, proved in two layers: the code computes the kernel of
-    words it was laid out from, and that kernel computes the source. The bytes
-    are the ones above. -/
-
-theorem key_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd KeyRefined.code (outcome isValidPublicKey cd) :=
-  KeyRefined.runs cd hcd
-
-/-- info: 'BabyJubJub.key_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms key_refined
-
-theorem key_early_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd KeyEarlyRefined.code (outcome isValidPublicKeyEarly cd) :=
-  KeyEarlyRefined.runs cd hcd
-
-/-- info: 'BabyJubJub.key_early_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms key_early_refined
-
-theorem key_require_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd KeyRequireRefined.code (outcome requireValidPublicKey cd) :=
-  KeyRequireRefined.runs cd hcd
-
-/-- info: 'BabyJubJub.key_require_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms key_require_refined
-
-/-- The contract in two layers: the dispatcher is words already, and each
-    function is checked against its kernel of words from its entry. -/
-theorem contract_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
-    Runs cd ContractRefined.code (dispatch contract cd) :=
-  ContractRefined.runs cd hcd
-
-/-- info: 'BabyJubJub.contract_refined' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in
-#print axioms contract_refined
 
 end BabyJubJub

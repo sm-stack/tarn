@@ -32,14 +32,10 @@ lean:
 # each corrupted fact about a loop in the kernel of words.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) rounds tamper Control.RoundsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.plan RoundsTamper.lean
-	cd formal && $(GEN) pow refined-tamper Control.PowRefinedTamper Control.PowRefined ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.irplan PowRefinedTamper.lean
-	cd formal && $(GEN) rounds refined-tamper Control.RoundsRefinedTamper Control.RoundsRefined ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.irplan RoundsRefinedTamper.lean
-	cd formal && lake env lean RoundsTamper.lean
-	# The corrupted loop again, against the kernel of words.
-	cd formal && $(GEN) rounds tamper Control.RoundsWordTamper Control.RoundsRefined ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.irplan RoundsWordTamper.lean
-	cd formal && lake env lean PowRefinedTamper.lean && lake env lean RoundsRefinedTamper.lean
-	cd formal && lake env lean RoundsWordTamper.lean
+	cd formal && $(GEN) rounds tamper Control.RoundsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.plan RoundsTamper.lean
+	cd formal && $(GEN) pow tamper-facts Control.PowFactsTamper Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan PowFactsTamper.lean
+	cd formal && $(GEN) rounds tamper-facts Control.RoundsFactsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.plan RoundsFactsTamper.lean
+	cd formal && lake env lean RoundsTamper.lean && lake env lean PowFactsTamper.lean && lake env lean RoundsFactsTamper.lean
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Pick.json artifacts/pick.hex 2 5000 $(PICK)
@@ -63,10 +59,6 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Control.Pick Control.Pow Control.Rounds
-	cd formal && $(GEN) pick structured Control.PickArtifact ../artifacts/pick.hex ../artifacts/pick.plan Control/PickArtifact.lean
-	cd formal && $(GEN) pow structured Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.plan Control/PowArtifact.lean
-	cd formal && $(GEN) rounds structured Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.plan Control/RoundsArtifact.lean
-	# The same code through its kernel of words.
-	cd formal && for pair in pick:Pick pow:Pow rounds:Rounds; do \
-	  k=$${pair%%:*}; m=$${pair##*:}; \
-	  $(GEN) $$k refined-structured Control.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.irplan Control/$${m}Refined.lean || exit 1; done
+	cd formal && $(GEN) pick structured Control.PickArtifact ../artifacts/pick.hex ../artifacts/pick.ir ../artifacts/pick.facts ../artifacts/pick.plan Control/PickArtifact.lean
+	cd formal && $(GEN) pow structured Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan Control/PowArtifact.lean
+	cd formal && $(GEN) rounds structured Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.plan Control/RoundsArtifact.lean

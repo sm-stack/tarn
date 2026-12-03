@@ -100,7 +100,6 @@ struct Emitter<'a> {
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
     in_body: bool,
-    exact: bool,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
     p: u32,
@@ -335,7 +334,7 @@ impl<'a> Emitter<'a> {
 
     /// Lay out loop `l`: its head, its body, and the way out.
     fn lay_loop(&mut self, l: usize, at: At, need: &mut Vec<u32>) -> Result<At, String> {
-        let (count, number, size) = (self.low.loops[l].count, self.low.loops[l].number, self.low.loops[l].init.len());
+        let (count, size) = (self.low.loops[l].count, self.low.loops[l].init.len());
         let ids = self.loops[l].clone();
 
         // Nothing dead rides through the loop, and nothing computed before it:
@@ -368,9 +367,8 @@ impl<'a> Emitter<'a> {
         self.code.extend(push_bytes(U256::from(count)));
         self.code.push(0x35);
         self.steps += 2;
-        // Against a kernel of words the body is this loop's own.
-        let named = if self.exact { l as u32 } else { number };
-        self.cut(&format!("LOOP {named} {count} {size}"));
+        // The body is this loop's own in the kernel of words.
+        self.cut(&format!("LOOP {l} {count} {size}"));
 
         let rest = at.stack.clone();
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
@@ -482,7 +480,7 @@ impl<'a> Emitter<'a> {
             self.cut("SEG");
 
             // Whether both sides hold a word as it is, or a field element.
-            self.plan.push(format!("JOIN {} {}", self.position[id], (self.exact || self.low.word[id]) as u8));
+            self.plan.push(format!("JOIN {}", self.position[id]));
             self.place(join);
             // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
             at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
@@ -496,23 +494,13 @@ impl<'a> Emitter<'a> {
     }
 }
 
-/// `position[i]` is where the node lowered operation `i` computes sits in the
-/// graph text. `base` is the offset the code is placed at: 0 for a contract
-/// of one function. With `words` the plan is for the check against a kernel
-/// of words: every arithmetic instruction names its node, and both sides of a
-/// branch hold its `ite` as the exact word it is. `words[l][i]` is then the
-/// node of operation `i` of loop `l`'s body in that kernel's body.
-pub fn emit_structured(
-    low: &Lowered,
-    position: &[u32],
-    opt: &Options,
-    base: usize,
-    words: Option<&[Vec<u32>]>,
-) -> Result<Structured, String> {
-    let exact = words.is_some();
+/// The plan is for the check against the kernel of words: `position[i]` is
+/// the node of lowered operation `i` in that kernel, and `bodies[l][i]` the
+/// node of operation `i` of loop `l`'s body in its body there. `base` is the
+/// offset the code is placed at: 0 for a contract of one function.
+pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>]) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
-    b.exact = exact;
 
     // An arm is what the outputs reach only through one edge of an `Ite`.
     // A node in several arms belongs to the smallest, the innermost.
@@ -630,7 +618,6 @@ pub fn emit_structured(
 
         // The body sees p where the kernel keeps it, and pushes its own constants.
         let mut inner = Builder::new(&lp.body, &body_opt);
-        inner.exact = exact;
         inner.pin = false;
         // Tables go in memory after the words the outputs are returned in.
         let mut placed = Vec::new();
@@ -676,8 +663,8 @@ pub fn emit_structured(
             ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None });
         }
         position.resize(values as usize, 0);
-        for (i, &origin) in lp.body.origin.iter().enumerate() {
-            position[base as usize + i] = words.map_or(origin, |nodes| nodes[l][i]);
+        for (i, &node) in bodies[l].iter().enumerate() {
+            position[base as usize + i] = node;
         }
         loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent });
     }
@@ -688,7 +675,6 @@ pub fn emit_structured(
         opt,
         body_opt,
         in_body: false,
-        exact,
         position,
         p: b.p,
         ops,
