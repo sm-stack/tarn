@@ -156,12 +156,6 @@ def require (c : Word) : K Unit := fun s => ((), { s with requires := (c.id, [])
 def requireWith (c : Word) (data : List Nat) : K Unit := fun s =>
   ((), { s with requires := (c.id, data) :: s.requires })
 
-/-- The four bytes of a selector. -/
-def selectorBytes (s : Nat) : List Nat := [s / 2 ^ 24 % 256, s / 2 ^ 16 % 256, s / 2 ^ 8 % 256, s % 256]
-
-/-- The thirty-two bytes of a word, as the ABI writes it. -/
-def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31 - i) % 256
-
 /-- Revert unless `c` is not zero, with a Solidity custom error that takes no
     arguments: the four bytes of its selector `error`. -/
 def requireElse (c : Word) (error : Nat) : K Unit := requireWith c (selectorBytes error)

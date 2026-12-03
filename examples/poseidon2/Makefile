@@ -48,8 +48,10 @@ tamper: lean
 	cd formal && $(GEN) tamper-facts Poseidon2.FactsTamper Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts FactsTamper.lean
 	cd formal && $(GEN) tamper-facts Poseidon2.LoopFactsTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts LoopFactsTamper.lean
 	cd formal && $(GEN) sponge tamper-facts Poseidon2.SpongeFactsTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts SpongeFactsTamper.lean
+	cd formal && $(GEN) plain tamper-facts Poseidon2.PlainFactsTamper Poseidon2.PlainArtifact ../artifacts/permute-plain.hex ../artifacts/permute-plain.ir ../artifacts/permute-plain.facts PlainFactsTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean && lake env lean SpongeTamper.lean
 	cd formal && lake env lean FactsTamper.lean && lake env lean LoopFactsTamper.lean && lake env lean SpongeFactsTamper.lean
+	cd formal && lake env lean PlainFactsTamper.lean
 
 # Against the baseline behind the same Solidity function: each build called
 # directly, then the straight-line build called from a Solidity contract.
@@ -57,6 +59,10 @@ diff: tools harness
 	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json artifacts/permute.hex 4 5000 $(SELECTOR)
 	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json artifacts/permute-loop.hex 4 5000 $(SELECTOR)
 	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json $(HARNESS)/PermuteCaller.json 4 5000 $(SELECTOR) $(KERNEL_AT)=artifacts/permute.hex
+	# The permutation written as ordinary functions compiles to the same
+	# bytes as the straight-line build; it is run all the same.
+	cmp artifacts/permute.hex artifacts/permute-plain.hex
+	$(EVMRUN) diff $(HARNESS)/PermuteAbi.json artifacts/permute-plain.hex 4 5000 $(SELECTOR)
 	# The sponge: lengths 0 to 7, where 2 to 5 hash and the rest revert with the
 	# library's error, then any length.
 	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge.hex 6 5000 $(SPONGE) cap:0:8
@@ -68,13 +74,20 @@ regen: tools
 	cd formal && lake build Poseidon2.Source && lake env lean --run Export.lean > ../out/lean/permute.graph
 	cd formal && lake build Poseidon2.Sponge && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
+	# The same from ordinary functions. Only its straight-line build is
+	# proved; the looped one is 59 B larger than `permute-loop`, as the
+	# first partial round is where the shared copy keeps the diagonal.
+	cd formal && lake build Poseidon2.Plain && lake env lean --run Export.lean plain > ../out/lean/permute-plain.graph
+	$(ADDER) lean out/lean/permute-plain.graph artifacts permute-plain $(SEARCH)
+	rm -f artifacts/permute-plain-loop.*
 	# The default search: the wider one takes four minutes here for under 1% of the gas.
 	$(ADDER) lean out/lean/sponge.graph artifacts sponge
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Poseidon2.Source Poseidon2.Sponge
+	cd formal && lake build Poseidon2.Source Poseidon2.Sponge Poseidon2.Plain
+	cd formal && $(GEN) plain artifact Poseidon2.PlainArtifact ../artifacts/permute-plain.hex ../artifacts/permute-plain.ir ../artifacts/permute-plain.facts ../artifacts/permute-plain.wit Poseidon2/PlainArtifact.lean
 	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts ../artifacts/permute.wit Poseidon2/Artifact.lean
 	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
 	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean

@@ -9,7 +9,9 @@ side, so this file and the function are what the right-hand side means.
 name in `Lang.lean` (`un_eval`, `bin_eval`, `ter_eval`).
 
 Words are meant below 2^256, as calldata words are and as every operation
-here leaves them. Not here: signed arithmetic, requirements, loops.
+here leaves them: `Read.lean` refuses a number that is not. A function that
+may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`.
+Not here: signed arithmetic, loops.
 -/
 import Adder.Lang
 
@@ -77,5 +79,27 @@ def fneg (a : Nat) : Nat := (P - a % P) % P
 
 /-- `x` where `c` is not zero, `y` where it is. -/
 def choose (c x y : Nat) : Nat := if c = 0 then y else x
+
+/-! ### Requirements
+
+A function that may revert ends in `.returns` and asks before it:
+
+    .require (wlt a b) [] <|
+    .returns [wsub b a]
+-/
+
+/-- `rest`, unless `c` is zero: then the call reverts with the bytes `data`. -/
+def Outcome.require (c : Nat) (data : List Nat) (rest : Outcome) : Outcome :=
+  if c = 0 then .reverts data else rest
+
+/-- The same, reverting with a Solidity custom error that takes no
+    arguments: the four bytes of its selector `error`. -/
+def Outcome.requireElse (c error : Nat) (rest : Outcome) : Outcome :=
+  .require c (selectorBytes error) rest
+
+/-- The same, reverting as Solidity does where one of its own checks fails:
+    with `Panic(uint256)` and this code. -/
+def Outcome.requirePanic (c code : Nat) (rest : Outcome) : Outcome :=
+  .require c (selectorBytes 0x4e487b71 ++ wordBytes code) rest
 
 end Adder

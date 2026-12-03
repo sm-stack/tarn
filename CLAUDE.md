@@ -109,19 +109,30 @@ Decisions already made; do not reopen them without being asked:
 - A kernel may also be an ordinary Lean function of numbers, next to
   `Build`, which stays. The function is written with the arithmetic of
   `Plain.lean` (`wadd a b := (a + b) % 2 ^ 256`, `fmul a b := (a * b) % P`:
-  what each operation is, with nothing of the kernel language), `let` and
-  other such functions, and returns a number or a list of them.
-  `plain_kernel f` (`Read.lean`) reads it as an expression and declares
-  `f.kernel` with `f.denote : denote f.kernel cd = f (cd 4) (cd 36) …`, so
-  the final theorem states the function. `Expr.lean` proves once that the
-  nodes compute the expression (`denote_plain`), and that each operation of
-  `Plain.lean` is the instruction of `Lang.lean` (`bin_eval`). An expression
-  is first-order: a variable is the number of its `let`, and what the
-  variables are sits in a trie (`Trie.put`). That shape was measured: with
-  variables bound by Lean functions the proof that an expression uses them
-  as given grew with the square of the body, and with a list for the
-  variables so did reading one bound long ago. No requirement and no loop
-  can be written this way yet.
+  what each operation is, with nothing of the kernel language), `let`, and
+  whatever Lean can work out as the function is read: other functions,
+  pairs and structures of numbers and `match` on them, lists of constants
+  and `List.foldl` over them. It returns a number, a list of numbers, or an
+  `Outcome` where it may revert: `.require c data <| rest` asks, and
+  `.returns` ends (`Outcome.require` in `Plain.lean`). `plain_kernel f`
+  (`Read.lean`) follows the function as Lean would evaluate it, the numbers
+  it does not know standing for themselves, and writes a body (`Prog`):
+  each number that gets a name as one binding, each requirement where it
+  is asked, then what is returned. It declares `f.kernel` with
+  `f.denote : denote f.kernel cd = f (cd 4) (cd 36) …`, or `f.outcome`
+  about `outcome`, so the final theorem states the function. `Expr.lean`
+  proves once that the nodes compute the body (`denote_plain`,
+  `outcome_plain`), and that each operation of `Plain.lean` is the
+  instruction of `Lang.lean` (`bin_eval`). A body is first-order: a
+  variable is the number of its binding, and what the variables are sits
+  in a trie (`Trie.put`). That shape was measured: with variables bound by
+  Lean functions the proof that an expression uses them as given grew with
+  the square of the body, and with a list for the variables so did reading
+  one bound long ago. The reader refuses what depends on a number not
+  known as it reads (a `match` or a recursion on one), and a number of
+  2^256 or more, which `wsub` and `wnot` would not treat as the EVM does;
+  `ReadTest.lean` holds a case of each. No loop on an input can be written
+  this way yet.
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
@@ -187,8 +198,9 @@ the Rust check (`lift.rs`) runs first.
   `Loop.lean` (the rule for a loop with an input number of
   turns), `Dispatch.lean` (the rules for a contract of several functions),
   `Plain.lean` (the arithmetic of a kernel written as a function),
-  `Expr.lean` (such a function as an expression and as nodes, and that they
+  `Expr.lean` (such a function as a body and as nodes, and that they
   agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
+  `ReadTest.lean` (what the reader reads and what it refuses),
   `Gen.lean` (untrusted: writes artifact and tamper files).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
@@ -202,8 +214,9 @@ the Rust check (`lift.rs`) runs first.
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs and calls across several contracts. Library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
-  `poseidon2` (the permutation, straight-line and as a fixed loop, and the
-  sponge that branches and reverts with a custom error), `control`
+  `poseidon2` (the permutation, straight-line and as a fixed loop, and
+  written once more as ordinary functions; the sponge that branches and
+  reverts with a custom error), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
   a table), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
@@ -230,8 +243,8 @@ that text; it does not add a subcommand.
 A bytecode theorem rests on exactly three things a person must read: the
 kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way. For a
 kernel read from an ordinary function the three are the function,
-`Plain.lean` and `Evm.lean` (with `Calldata`, `W`, `P` and `Outcome` from
-`Lang.lean`): the kernel language is not among them. Say in each
+`Plain.lean` and `Evm.lean` (with `Calldata`, `W`, `P`, `Outcome` and the
+bytes of an error from `Lang.lean`): the kernel language is not among them. Say in each
 `Statements.lean` which it is.
 
 - Treat every edit to `Lang.lean`, `Plain.lean` or `Evm.lean` as a change
@@ -279,11 +292,13 @@ decides whether it runs at all. Measured on Lean 4.33:
   `match` on its result. The kernel unfolds the taller definition first, so
   a lookup left at the head of a term waits while the arithmetic beside it
   is unfolded to nothing.
-- Reading a function of 1,094 `let`s (the permutation, written out) takes
-  3.3 s and 2.0 GB beyond defining it: 0.3 s to read, 1.3 s for the link,
-  the rest to check the nodes' order. Four times the size takes five and a
-  half times as long, wherever the variables were bound; Lean's own
-  elaboration of the function grows faster.
+- Reading the permutation written with round functions and folds (634
+  bindings, 1,414 nodes) takes 2.0 s and 1.8 GB beyond defining it: 0.16 s
+  to read, 0.65 s for the link, 1.2 s to check the nodes' order. One
+  function of 1,100 `let`s of two operations each takes 3.5 s, and of 4,400
+  takes 19 s (1.4 s to read): four times the size, five and a half times
+  as long, wherever the variables were bound. Lean's own elaboration of so
+  long a function grows faster (0.9 s, then 10 s).
 
 ### Generated Files
 

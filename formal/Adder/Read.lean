@@ -1,25 +1,36 @@
 /-
 Reads an ordinary Lean function as a kernel.
 
-`plain_kernel f`, for a function `f` of numbers that returns a number or a
-list of them, written with the operations of `Plain.lean`, `let` and other
-such functions, declares
+`plain_kernel f`, for a function `f` of numbers that returns a number, a
+list of numbers or an `Outcome`, declares
 
-    f.expr     the body as an expression (`Expr.lean`), its parameters the
-               calldata words at 4, 36, …
-    f.link     the expression is the function, by unfolding alone
+    f.expr     the body as bindings, requirements and what it returns
+               (`Expr.lean`), its parameters the calldata words at 4, 36, …
+    f.link     that body is the function, by unfolding alone
     f.kernel   the kernel its nodes are
     f.ordered  those nodes read only earlier nodes
-    f.denote   `denote f.kernel cd = f (cd 4) (cd 36) …`
+    f.denote   `denote f.kernel cd = f (cd 4) (cd 36) …`, or for a function
+               that returns an `Outcome`,
+    f.outcome  `outcome f.kernel cd = f (cd 4) (cd 36) …`
 
 so that a theorem about `f.kernel`'s bytecode becomes one about `f`.
 
-Nothing here is trusted: what it declares, Lean's kernel checks. It reads a
-`let` of a number as a binding, a call of another function as that
-function's body with its arguments bound first, and a number written without
-variables as its value. It does not read recursion, pattern matching, or
-values that are not numbers. It walks the body once and never substitutes
-into it, so its work grows with the body and not with its square.
+The function is written with the operations of `Plain.lean`, `let`, and
+anything Lean can work out while the function is read: other functions,
+pairs and structures of numbers and `match` on them, lists of constants
+and what walks them (`List.foldl`). The reader follows the function as
+Lean would evaluate it, with the numbers it does not know (the parameters,
+and what an operation leaves from them) standing for themselves. Each
+number that gets a name (a `let`, an argument of a function, a component
+of a pair) becomes one binding of the body, in the order it is met. A
+`match` or a recursion on a number that is not known then is refused, as is
+a number of 2^256 or more: a word cannot hold it.
+
+Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
+`let`, a function and the arm of a `match` without substituting into them,
+and keeps an argument that is a function, or the rest of a body that may
+revert, as it is written until it is used. So its work grows with what it
+reads and not with its square.
 -/
 import Lean
 import Adder.Expr
@@ -35,54 +46,244 @@ def words : List (Name × Name) := [
   (``wiszero, ``Op.iszero), (``wand, ``Op.and), (``wor, ``Op.or), (``wxor, ``Op.xor), (``wnot, ``Op.not),
   (``wshl, ``Op.shl), (``wshr, ``Op.shr)]
 
-/-- What the binders around a term are, the innermost last: for each the
-    expression it is, and whether that is a field element. -/
-abbrev Binders := Array (Expr × Bool)
+/-- An operation of `Plain.lean` that becomes a node. -/
+def isOperation (name : Name) : Bool :=
+  name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || words.any (·.1 == name)
+
+/-- One step of a body. -/
+inductive Item where
+  /-- A binding of this `E`. -/
+  | bind (value : Expr)
+  /-- A requirement of this `E`, with the bytes to revert with. -/
+  | req (cond : Expr) (data : List Nat)
+
+structure Reading where
+  /-- The body so far. -/
+  items : Array Item := #[]
+  /-- How many of the items are bindings: the number of the next one. -/
+  depth : Nat := 0
+  /-- The numbers not known as the function is read. Each is a metavariable
+      in the terms the reader handles; here is the `E` it stands for, and
+      whether that is a field element. -/
+  atoms : Std.HashMap MVarId (Expr × Bool) := {}
+  /-- What is read only when it is used: a function, or the rest of a body
+      that may revert. Each is a metavariable too; here is the term and
+      what the variables around it are. -/
+  later : Std.HashMap MVarId (Array Expr × Expr) := {}
+
+abbrev ReadM := StateRefT Reading MetaM
 
 def bool (b : Bool) : Expr := mkConst (if b then ``Bool.true else ``Bool.false)
 
-/-- The value of a number written without variables. -/
-def literal? (e : Expr) : MetaM (Option Nat) := do
-  if e.hasLooseBVars || e.hasFVar then return none
-  unless (← whnfR (← inferType e)).isConstOf ``Nat do return none
-  try some <$> unsafe evalExpr Nat (mkConst ``Nat) e catch _ => return none
+/-- Refuses `e`, shown with `_` for what is not known as the function is read. -/
+def refuse {α : Type} (e : Expr) (why : String := "") : ReadM α :=
+  withLocalDeclD `_ (mkConst ``Nat) fun blank => withOptions (pp.fieldNotation.set · false) do
+    let shown := e.replace fun x => if x.isMVar then some blank else none
+    throwError "the reader cannot read {shown}{if why.isEmpty then "" else ": " ++ why}"
 
-/-- `f a₁ … aₙ` with its first argument computed from variables bound by a
-    `let`, if it has one: so that reading `f`'s body in its place computes
-    the argument once. -/
-def bindArgument? (e : Expr) : Option Expr := do
-  let args := e.getAppArgs
-  let j ← args.findIdx? fun arg =>
-    let arg := arg.consumeMData
-    arg.hasLooseBVars && !arg.isBVar && !arg.isAppOf ``List.cons && !arg.isAppOf ``List.nil
-  let under := (args.map (·.liftLooseBVars 0 1)).set! j (.bvar 0)
-  return .letE `x (mkConst ``Nat) args[j]! (mkAppN e.getAppFn under) false
+/-- A number standing for the expression `e`. -/
+def newAtom (e : Expr) (field : Bool) : ReadM Expr := do
+  let m ← mkFreshExprMVar (mkConst ``Nat) .syntheticOpaque
+  modify fun s => { s with atoms := s.atoms.insert m.mvarId! (e, field) }
+  return m
 
-/-- A function's body where a call of another function stands: that
-    function's body, its arguments bound first. -/
-def inline (e : Expr) : MetaM Expr := do
-  if let some bound := bindArgument? e then return bound
-  let some body ← unfoldDefinition? e | throwError "the reader cannot read {e}"
-  return body
-
-/-- An expression of numbers as an `E`, and whether it is a field element.
-    `depth` is the number of `let`s around it. -/
-partial def reify (binders : Binders) (depth : Nat) (e : Expr) : MetaM (Expr × Bool) := do
-  let e := e.consumeMData
+/-- The term `e`, with `env` for its variables, to be read where it is used. -/
+def keep (env : Array Expr) (type e : Expr) : ReadM Expr := do
   if let .bvar i := e then
-    let some x := binders[binders.size - 1 - i]? | throwError "the reader does not know a variable"
+    if let some v := env[env.size - 1 - i]? then return v
+  let m ← mkFreshExprMVar type .syntheticOpaque
+  modify fun s => { s with later := s.later.insert m.mvarId! (env, e) }
+  return m
+
+/-- A term with nothing in it that is not known as the function is read. -/
+def known (e : Expr) : Bool := !e.hasLooseBVars && !e.hasExprMVar
+
+/-- The value of a number that is known. It must be a word. -/
+def number (e : Expr) : ReadM Nat := do
+  let n ← match e, e.nat? with
+    | .lit (.natVal n), _ => pure n
+    | _, some n => pure n
+    | _, none =>
+      try unsafe evalExpr Nat (mkConst ``Nat) e
+      catch _ => refuse e "it is not a number Lean can compute"
+  unless n < 2 ^ 256 do
+    throwError "the reader cannot read the number {n}: a word is below 2^256"
+  return n
+
+/-- A number under a name: the expression itself if it is a variable, an
+    argument or a number, and else a new binding of it. -/
+def named (v : Expr × Bool) : ReadM Expr := do
+  let (e, field) := v
+  if e.isAppOf ``E.num then return e.appArg!
+  if e.isAppOf ``E.var || e.isAppOf ``E.arg then return ← newAtom e field
+  let d := (← get).depth
+  modify fun s => { s with items := s.items.push (.bind e), depth := d + 1 }
+  newAtom (mkApp (mkConst ``E.var) (mkRawNatLit d)) field
+
+/-- The constructor a value is built with, and the value. A known value is
+    worked out by Lean first. -/
+def constructed (v : Expr) : ReadM (ConstructorVal × Expr) := do
+  let v ← if v.hasExprMVar then pure v else whnf v
+  if let .const c _ := v.getAppFn then
+    if let some (.ctorInfo info) := (← getEnv).find? c then
+      if v.getAppNumArgs == info.numParams + info.numFields then return (info, v)
+  refuse v "it is not built from what is known as the function is read"
+
+mutual
+
+/-- What `e` is, once nothing more can be done at its head: a term that is
+    known, a number not known, an operation of `Plain.lean`, a constructor
+    with what it holds, or a function. `env` is what the variables bound
+    around `e` are, the innermost last. Bindings and requirements met on the
+    way join the body. -/
+partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
+  match e with
+  | .mdata _ b => head env b
+  | .bvar i =>
+    let some v := env[env.size - 1 - i]? | refuse e "a variable is not bound"
+    if v.isMVar then head #[] v else return v
+  | .letE _ type value body _ =>
+    let x ← bind env (type.instantiateRev env) value
+    head (env.push x) body
+  | .lam .. | .forallE .. | .sort .. | .lit .. => return e.instantiateRev env
+  | .proj _ i s =>
+    let (info, v) ← constructed (← head env s)
+    head #[] v.getAppArgs[info.numParams + i]!
+  | .fvar .. => refuse e
+  | .mvar .. | .const .. | .app .. =>
+    let fn := e.getAppFn
+    let args := e.getAppArgs
+    match fn with
+    | .lam .. => enter env fn env args 0
+    | .const name us =>
+      if isOperation name then return e.instantiateRev env
+      if name == ``Outcome.require && args.size == 3 then
+        let (cond, _) ← nat env args[0]!
+        let bytes := args[1]!.instantiateRev env
+        unless known bytes do refuse bytes "the bytes of a revert are fixed"
+        let data ←
+          try unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) bytes
+          catch _ => refuse bytes
+        modify fun s => { s with items := s.items.push (.req cond data) }
+        return ← head env args[2]!
+      if (← getEnv).find? name matches some (.ctorInfo _) then return e.instantiateRev env
+      if let some info ← getMatcherInfo? name then return ← arm env name us info args
+      if known e then return e
+      let args := args.map (·.instantiateRev env)
+      if args.all (!·.hasExprMVar) then return mkAppN fn args
+      match ← getConstInfo name with
+      | .defnInfo info =>
+        if hasSmartUnfoldingDecl (← getEnv) name then
+          -- A recursive function: Lean unfolds it one step, on arguments
+          -- named first so that nothing is computed twice.
+          let app := mkAppN fn (← bindAll (← inferType fn) args)
+          let some next ← unfoldDefinition? app | refuse app "it recurses on what is not known"
+          head #[] next
+        else enter #[] (info.value.instantiateLevelParams info.levelParams us) #[] args 0
+      | .recInfo _ =>
+        let app := mkAppN fn args
+        let next ← whnfCore app
+        if next == app then refuse app "it takes apart what is not known"
+        head #[] next
+      | _ => refuse (mkAppN fn args)
+    | .mvar m =>
+      if let some (kept, term) := (← get).later[m]? then return ← enter kept term env args 0
+      if args.isEmpty then return e else refuse (mkAppN fn (args.map (·.instantiateRev env)))
+    | _ =>
+      -- The function is itself to be worked out: a variable, a projection.
+      let f ← if let .bvar i := fn then pure (env[env.size - 1 - i]?.getD fn) else head env fn
+      if args.isEmpty then return f
+      if let .mvar m := f then
+        if let some (kept, term) := (← get).later[m]? then return ← enter kept term env args 0
+      unless f.isLambda || f.getAppFn.isConst do refuse (mkAppN f (args.map (·.instantiateRev env)))
+      head #[] (mkAppN f (args.map (·.instantiateRev env)))
+
+/-- The body of the function `f` (bound in `fenv`), its parameters bound to
+    the arguments from number `i` on (bound in `aenv`). -/
+partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Array Expr) (i : Nat) :
+    ReadM Expr := do
+  if i == args.size then return ← head fenv f
+  match f with
+  | .mdata _ b => enter fenv b aenv args i
+  | .lam _ type body _ =>
+    let x ← bind aenv (type.instantiateRev fenv) args[i]!
+    enter (fenv.push x) body aenv args (i + 1)
+  | _ =>
+    let g ← head fenv f
+    unless g.isLambda || g.getAppFn.isConst do refuse g "it is not a function"
+    head #[] (mkAppN g (args[i:].toArray.map (·.instantiateRev aenv)))
+
+/-- A `match`: Lean finds the arm from what the discriminants are built
+    with, and the reader enters that arm with what they hold. -/
+partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : MatcherInfo)
+    (args : Array Expr) : ReadM Expr := do
+  let first := info.numParams + 1 + info.numDiscrs
+  let alts := info.altInfos.size
+  if args.size < first + alts then return (mkAppN (mkConst name us) args).instantiateRev env
+  let mut front := args[:info.numParams + 1].toArray.map (·.instantiateRev env)
+  for discr in args[info.numParams + 1:first] do
+    let discr := discr.instantiateRev env
+    front := front.push (← if known discr then pure discr else do bind #[] (← inferType discr) discr)
+  let matcher ← instantiateValueLevelParams (← getConstInfo name) us
+  let partly := mkAppN matcher front
+  let (taken, held) ← forallBoundedTelescope (← inferType partly) (some alts) fun hs _ => do
+    let chosen ← whnf (mkAppN partly hs)
+    let some taken := hs.findIdx? (· == chosen.getAppFn)
+      | refuse front[info.numParams + 1]! "which arm of a match it takes is not known as the function is read"
+    return (taken, chosen.getAppArgs)
+  -- The arm takes what the pattern binds; anything after the arms is an
+  -- argument of what the `match` gives.
+  enter env args[first + taken]! #[] (held ++ args[first + alts:].toArray.map (·.instantiateRev env)) 0
+
+/-- What a variable of this type is bound to, from `e`: a number under a
+    name; a function, or the rest of a body that may revert, kept to be
+    read where it is used; and anything else taken apart as far as it is
+    built, each number in it under a name. -/
+partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
+  let type ← whnf type
+  if type.isConstOf ``Nat then return ← named (← nat env e)
+  if known e then return e
+  if type.isForall || type.isConstOf ``Outcome then return ← keep env type e
+  if type.isSort || (← isProp type) then return e.instantiateRev env
+  apart (← head env e)
+
+/-- A value with each number in it under a name. -/
+partial def apart (v : Expr) : ReadM Expr := do
+  unless v.hasExprMVar do return v
+  let .const c us := v.getAppFn | return v
+  let some (.ctorInfo info) := (← getEnv).find? c | return v
+  let args := v.getAppArgs
+  unless args.size == info.numParams + info.numFields do return v
+  let params := args[:info.numParams].toArray
+  let type ← instantiateForall (info.type.instantiateLevelParams info.levelParams us) params
+  return mkAppN (mkAppN v.getAppFn params) (← bindAll type args[info.numParams:].toArray)
+
+/-- The arguments of a function of this type, each bound as its type says. -/
+partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
+  let mut type := type
+  let mut bound := #[]
+  for arg in args do
+    unless type.isForall do type ← whnf type
+    let .forallE _ domain rest _ := type | refuse type "it takes no argument"
+    let x ← bind #[] domain arg
+    bound := bound.push x
+    type := rest.instantiate1 x
+  return bound
+
+/-- A number as an `E`, and whether it is a field element. -/
+partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
+  let v ← head env e
+  unless v.hasExprMVar do
+    -- A number known as the function is read: Lean computes it. Where it
+    -- is an operation, what the operation takes must be words too.
+    if let .const name _ := v.getAppFn then
+      if isOperation name then for arg in v.getAppArgs do discard <| number arg
+    return (mkApp (mkConst ``E.num) (mkRawNatLit (← number v)), false)
+  if let .mvar m := v then
+    let some x := (← get).atoms[m]? | refuse v
     return x
-  if let .letE _ type v b _ := e then
-    unless type.consumeMData.isConstOf ``Nat do return ← reify binders depth (b.instantiate1 v)
-    let (ev, field) ← reify binders depth v
-    let (eb, kind) ← reify (binders.push (mkApp (mkConst ``E.var) (mkRawNatLit depth), field)) (depth + 1) b
-    return (mkApp2 (mkConst ``E.let_) ev eb, kind)
-  if let some n ← literal? e then
-    return (mkApp (mkConst ``E.num) (mkRawNatLit n), false)
-  let .const name _ := e.getAppFn | throwError "the reader cannot read {e}"
-  let known := name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || words.any (·.1 == name)
-  unless known do return ← reify binders depth (← inline e)
-  let args ← e.getAppArgs.mapM (reify binders depth)
+  let .const name _ := v.getAppFn | refuse v "it is not a number written with the operations of Plain.lean"
+  let args ← v.getAppArgs.mapM (nat #[])
   -- A field operation takes a word as an operand to read as a field element.
   match name, args with
   | ``choose, #[(c, _), (x, kx), (y, ky)] => return (mkApp3 (mkConst ``E.ite) c x y, kx && ky)
@@ -90,53 +291,69 @@ partial def reify (binders : Binders) (depth : Nat) (e : Expr) : MetaM (Expr × 
   | ``fmul, #[(a, ka), (b, kb)] => return (mkApp4 (mkConst ``E.fmul) (bool !ka) (bool !kb) a b, true)
   | ``fneg, #[(a, ka)] => return (mkApp2 (mkConst ``E.fneg) (bool !ka) a, true)
   | _, _ =>
-    let some (_, op) := words.find? (·.1 == name) | throwError "{name} takes {args.size} numbers here"
+    let some (_, op) := words.find? (·.1 == name)
+      | refuse v "it is not a number written with the operations of Plain.lean"
     match args with
     | #[(a, _)] => return (mkApp2 (mkConst ``E.op1) (mkConst op) a, false)
     | #[(a, _), (b, _)] => return (mkApp3 (mkConst ``E.op2) (mkConst op) a b, false)
     | #[(a, _), (b, _), (c, _)] => return (mkApp4 (mkConst ``E.op3) (mkConst op) a b c, false)
-    | _ => throwError "{name} takes {args.size} numbers here"
+    | _ => refuse v
 
-/-- The items of a list written out. -/
-partial def listItems? (e : Expr) : Option (List Expr) :=
-  let e := e.consumeMData
-  if e.isAppOfArity ``List.nil 1 then some []
-  else if e.isAppOfArity ``List.cons 3 then (listItems? (e.getArg! 2)).map (e.getArg! 1 :: ·)
-  else none
+end
 
-/-- A function's body as a `Prog`: its bindings, then a list of numbers or
-    one number. -/
-partial def reifyBody (binders : Binders) (depth : Nat) (e : Expr) : MetaM Expr := do
-  let e := e.consumeMData
-  if let .letE _ type v b _ := e then
-    unless type.consumeMData.isConstOf ``Nat do return ← reifyBody binders depth (b.instantiate1 v)
-    let (ev, field) ← reify binders depth v
-    let rest ← reifyBody (binders.push (mkApp (mkConst ``E.var) (mkRawNatLit depth), field)) (depth + 1) b
-    return mkApp2 (mkConst ``Prog.let_) ev rest
-  let ret (items : List Expr) : MetaM Expr := do
-    let outs ← items.mapM fun item => (·.1) <$> reify binders depth item
-    return mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs)
-  if let some items := listItems? e then return ← ret items
-  -- A call of another function may return a list: read its body here.
-  match e.getAppFn with
-  | .const name _ =>
-    let known := name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || words.any (·.1 == name)
-    if known || (← literal? e).isSome then ret [e] else reifyBody binders depth (← inline e)
-  | _ => ret [e]
+/-- The numbers of a list, each as an `E`. -/
+partial def items (v : Expr) : ReadM (List Expr) := do
+  let (info, v) ← constructed v
+  if info.name == ``List.nil then return []
+  unless info.name == ``List.cons do refuse v "it is not a list of numbers"
+  let (item, _) ← nat #[] v.appFn!.appArg!
+  return item :: (← items (← head #[] v.appArg!))
+
+/-- What kind of function the reader is given. -/
+inductive Kind where
+  | number | list | outcome
+  deriving DecidableEq
+
+/-- The parameters of the function `name`, which must be numbers, and what
+    it returns. -/
+def signature (name : Name) : MetaM (Nat × Kind) := do
+  forallTelescope (← getConstInfo name).type fun xs result => do
+    for x in xs do
+      unless (← whnf (← inferType x)).isConstOf ``Nat do
+        throwError "the reader cannot read {name}: its parameter {x} is not a number"
+    let result ← whnf result
+    if result.isConstOf ``Nat then return (xs.size, .number)
+    if result.isConstOf ``Outcome then return (xs.size, .outcome)
+    if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (xs.size, .list)
+    throwError "the reader cannot read {name}: it returns neither a number, a list of numbers nor an Outcome"
 
 /-- The function `name` as a `Prog`, its parameters the calldata words. -/
-def reifyFunction (name : Name) : MetaM Expr := do
-  let some value := (← getConstInfo name).value? | throwError "{name} has no body"
-  let mut (body, binders) : Expr × Binders := (value, #[])
-  while body.isLambda do
-    unless body.bindingDomain!.consumeMData.isConstOf ``Nat do
-      throwError "parameter {binders.size} of {name} is not a number"
-    binders := binders.push (mkApp (mkConst ``E.arg) (mkRawNatLit (4 + 32 * binders.size)), false)
-    body := body.bindingBody!
-  reifyBody binders 0 body
+def readFunction (name : Name) : MetaM Expr := do
+  let (arity, kind) ← signature name
+  let read : ReadM Expr := do
+    let mut params := #[]
+    for i in [:arity] do
+      params := params.push (← newAtom (mkApp (mkConst ``E.arg) (mkRawNatLit (4 + 32 * i))) false)
+    let call := mkAppN (mkConst name) params
+    let outs ← match kind with
+      | .number => pure [(← nat #[] call).1]
+      | .list => items (← head #[] call)
+      | .outcome =>
+        let v ← head #[] call
+        unless v.isAppOfArity ``Outcome.returns 1 do
+          refuse v "a function that returns an Outcome ends in `.returns`"
+        items (← head #[] v.appArg!)
+    let mut prog := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs)
+    for item in (← get).items.reverse do
+      prog ← match item with
+        | .bind value => pure (mkApp2 (mkConst ``Prog.let_) value prog)
+        | .req cond data =>
+          pure (mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) prog)
+    return prog
+  read.run' {}
 
 elab "reify% " f:ident : term => do
-  reifyFunction (← realizeGlobalConstNoOverloadWithInfo f)
+  readFunction (← realizeGlobalConstNoOverloadWithInfo f)
 
 /-- `kernel_rfl name : ∀ xs, lhs = rhs`: the theorem, proved by `Eq.refl`
     and checked by Lean's kernel alone. The elaborator's own check of the
@@ -152,25 +369,28 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
 /-- Declares what the module's header lists, for the function `f`. -/
 elab "plain_kernel " f:ident : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  let (arity, list) ← liftTermElabM do
-    forallTelescope (← getConstInfo name).type fun xs result => do
-      let result ← whnfR result
-      unless result.isConstOf ``Nat || result.isAppOfArity ``List 1 do
-        throwError "{name} returns neither a number nor a list of numbers"
-      return (xs.size, !result.isConstOf ``Nat)
+  let (arity, kind) ← liftTermElabM <| signature name
   let part (suffix : Name) : Ident := mkIdent (`_root_ ++ name ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
   let call ← `($fn $args*)
-  let value ← if list then pure call else `([$call])
-  let (expr, link, kernel, ordered, denote) := (part `expr, part `link, part `kernel, part `ordered, part `denote)
+  let value ← if kind == .number then `([$call]) else pure call
+  let (expr, link, kernel, ordered) := (part `expr, part `link, part `kernel, part `ordered)
   elabCommand (← `(set_option maxRecDepth 1000000 in def $expr : Adder.Prog := reify% $fn))
+  -- What the reader refuses is said once.
+  if (← get).messages.hasErrors then return
+  let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    kernel_rfl $link : ∀ $cd : Adder.Calldata, Adder.Prog.den $cd $expr Adder.Trie.nil 0 = $value))
+    kernel_rfl $link : ∀ $cd : Adder.Calldata, $meaning $cd $expr Adder.Trie.nil 0 = $value))
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    theorem $ordered : Adder.inOrder 0 (Adder.Prog.comp $expr Adder.Trie.nil 0 0).2 = true := by decide +kernel))
-  elabCommand (← `(theorem $denote ($cd : Adder.Calldata) : Adder.denote $kernel $cd = $value :=
-    (Adder.denote_plain $cd $expr $ordered).trans ($link $cd)))
+    theorem $ordered : Adder.inOrder 0 (Adder.Prog.comp $expr Adder.Trie.nil 0 0).nodes = true := by
+      decide +kernel))
+  if kind == .outcome then
+    elabCommand (← `(theorem $(part `outcome) ($cd : Adder.Calldata) : Adder.outcome $kernel $cd = $value :=
+      (Adder.outcome_plain $cd $expr $ordered).trans ($link $cd)))
+  else
+    elabCommand (← `(theorem $(part `denote) ($cd : Adder.Calldata) : Adder.denote $kernel $cd = $value :=
+      (Adder.denote_plain $cd $expr $ordered).trans ($link $cd)))
 
 end Adder.Read

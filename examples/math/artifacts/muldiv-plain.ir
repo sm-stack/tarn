@@ -8,45 +8,47 @@ wsub 4 5
 S 4 5
 wsub 6 7
 W 68
+S 8 9
 wdiv 5 9
 wmulmod 1 2 9
-S 5 11
-wsub 8 12
-wsub 5 11
+S 5 12
+wsub 8 13
+wsub 5 12
 U 0
-wsub 15 9
-D 16 9
-wdiv 9 17
-wdiv 14 17
-wsub 15 17
-wdiv 20 17
+wsub 16 9
+D 17 9
+wdiv 9 18
+wdiv 15 18
+wsub 16 18
+wdiv 21 18
 U 1
-wadd 21 22
-wmul 13 23
-or 19 24
+wadd 22 23
+wmul 14 24
+or 20 25
 U 3
-wmul 26 18
+wmul 27 19
 U 2
-xor 27 28
-wmul 18 29
-wsub 28 30
-wmul 29 31
-wmul 18 32
-wsub 28 33
-wmul 32 34
-wmul 18 35
-wsub 28 36
-wmul 35 37
-wmul 18 38
-wsub 28 39
-wmul 38 40
-wmul 18 41
-wsub 28 42
-wmul 41 43
-wmul 18 44
-wsub 28 45
-wmul 44 46
-wmul 25 47
+xor 28 29
+wmul 19 30
+wsub 29 31
+wmul 30 32
+wmul 19 33
+wsub 29 34
+wmul 33 35
+wmul 19 36
+wsub 29 37
+wmul 36 38
+wmul 19 39
+wsub 29 40
+wmul 39 41
+wmul 19 42
+wsub 29 43
+wmul 42 44
+wmul 19 45
+wsub 29 46
+wmul 45 47
+wmul 26 48
 Z 8
-T 49 10 48
-O 50
+T 50 11 49
+O 51
+Q 10

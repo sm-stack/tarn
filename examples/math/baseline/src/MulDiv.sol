@@ -103,37 +103,3 @@ contract MulDivYul {
         }
     }
 }
-
-/// `mulDiv` without the check that the quotient fits: what the function of
-/// `MulDivPlain.lean` computes, on every input.
-contract MulDivUnchecked {
-    fallback() external {
-        assembly {
-            let a := calldataload(4)
-            let b := calldataload(36)
-            let d := calldataload(68)
-            let z := mul(a, b)
-            let mm := mulmod(a, b, not(0))
-            let p1 := sub(mm, add(z, lt(mm, z)))
-            if iszero(p1) {
-                mstore(0, div(z, d))
-                return(0, 32)
-            }
-            let r := mulmod(a, b, d)
-            let t := and(d, sub(0, d))
-            d := div(d, t)
-            let inv := xor(2, mul(3, d))
-            inv := mul(inv, sub(2, mul(d, inv)))
-            inv := mul(inv, sub(2, mul(d, inv)))
-            inv := mul(inv, sub(2, mul(d, inv)))
-            inv := mul(inv, sub(2, mul(d, inv)))
-            inv := mul(inv, sub(2, mul(d, inv)))
-            z := mul(
-                or(mul(sub(p1, gt(r, z)), add(div(sub(0, t), t), 1)), div(sub(z, r), t)),
-                mul(sub(2, mul(d, inv)), inv)
-            )
-            mstore(0, z)
-            return(0, 32)
-        }
-    }
-}

@@ -7,6 +7,12 @@ kernels), and in the compiler's `formal/Adder`, `Lang.lean` (`eval`, what a
 kernel means), `Build.lean` (`outcome`, what a call of one does) and
 `Evm.lean` (what the opcodes do, and what `Returns` and `Runs` say). The checker, its soundness proof and
 the generated artifact files need no review: Lean's kernel checks them.
+
+`permutePlain_bytecode` states ordinary Lean functions. To read it takes
+those functions and their constants (`Poseidon2/Plain.lean`,
+`Poseidon2/Consts.lean`), the arithmetic they are written with
+(`formal/Adder/Plain.lean`, and `P` in `Lang.lean`), `List.foldl`, and
+`Evm.lean` with `Calldata` and `W`: nothing of the kernel language.
 -/
 import Adder.Sound
 import Poseidon2.Source
@@ -14,6 +20,8 @@ import Poseidon2.Artifact
 import Poseidon2.LoopArtifact
 import Poseidon2.Sponge
 import Poseidon2.SpongeArtifact
+import Poseidon2.Plain
+import Poseidon2.PlainArtifact
 
 open Adder
 
@@ -58,5 +66,19 @@ theorem sponge_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Poseidon2.sponge_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sponge_bytecode
+
+/-- The bytes compiled from `permutePlain`: those of `permuteCode`. -/
+def permutePlainCode : List Nat := PlainArtifact.code
+
+/-- On every calldata the code returns the four numbers `permutePlain` gives
+    for the four argument words. -/
+theorem permutePlain_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd permutePlainCode (permutePlain (cd 4) (cd 36) (cd 68) (cd 100)) := by
+  have h : Returns cd permutePlainCode (denote permutePlain.kernel cd) := PlainArtifact.returns cd hcd
+  rwa [permutePlain.denote] at h
+
+/-- info: 'Poseidon2.permutePlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms permutePlain_bytecode
 
 end Poseidon2

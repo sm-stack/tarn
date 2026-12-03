@@ -225,6 +225,12 @@ inductive Outcome where
   | returns (out : List Nat)
   | reverts (data : List Nat)
 
+/-- The four bytes of a selector. -/
+def selectorBytes (s : Nat) : List Nat := [s / 2 ^ 24 % 256, s / 2 ^ 16 % 256, s / 2 ^ 8 % 256, s % 256]
+
+/-- The thirty-two bytes of a word, as the ABI writes it. -/
+def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31 - i) % 256
+
 /-- A kernel with requirements, each a node and the data to revert with. It
     reverts with the data of the first whose node is zero, and returns the
     nodes `outs` if none is. -/

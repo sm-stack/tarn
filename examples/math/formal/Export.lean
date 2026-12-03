@@ -10,7 +10,7 @@ import Math.MulDivPlain
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["muldiv"] => Adder.exportGraph Math.mulDiv
-  | ["muldiv-plain"] => Adder.exportGraph Math.mulDivUnchecked.kernel
+  | ["muldiv-plain"] => Adder.exportGraph Math.mulDivPlain.kernel
   | ["words"] => Adder.exportGraph Math.words
   | ["log2"] => Adder.exportGraph Math.log2
   | ["ints"] => Adder.exportGraph Math.ints

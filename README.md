@@ -167,11 +167,36 @@ function, and the theorem about its bytecode states the function:
 
 To read that takes the function, `Plain.lean` and `Evm.lean`; the kernel
 language is not in it. `both` is 70 B and 119 gas against 251 B and 285 for
-the Solidity. `mulDivUnchecked` in `examples/math` is `mulDiv` written this
-way, without its requirement: it compiles to the same 141 bytes as the
-`Build` kernel does with the requirement taken out (the proved `mulDiv`,
-with it, is 152 B). A function may use `let`, other functions and numbers;
-it cannot yet require anything or loop.
+the Solidity.
+
+A function that may revert returns an `Outcome`, asks with `.require` and
+ends in `.returns`; its theorem is stated with `Runs`:
+
+    def mulDivPlain (a b d : Nat) : Outcome :=
+      ...
+      .require (wlt prod1 d) [] <|
+      ...
+      .returns [choose (wiszero prod1) short long]
+
+A function may use whatever Lean can work out as it is read: other
+functions, pairs and structures of numbers, and a fold over a list of
+constants, which is written out. So the permutation is a state of four
+numbers, a function for each round, and
+
+    def permutePlain (a0 a1 a2 a3 : Nat) : List Nat :=
+      let s := externalLayer (a0, a1, a2, a3)
+      let s := rcFullFirst.foldl fullRoundPlain s
+      let s := rcPartial.foldl (partialRoundPlain diag) s
+      let (o0, o1, o2, o3) := rcFullLast.foldl fullRoundPlain s
+      [o0, o1, o2, o3]
+
+`mulDivPlain` (`examples/math`) and `permutePlain` (`examples/poseidon2`)
+compile to the bytes of the kernels written with `Build`, 152 and 6,383 of
+them; each example's check compares the files. Reading `permutePlain` and
+proving it is the kernel takes 2 s. What depends on a number not known as
+the function is read is refused: a `match` or a recursion on an argument,
+Lean's own `+` or `if` on one. So is a number of 2^256 or more. No loop on
+an input can be written this way yet.
 
 ## Layout
 

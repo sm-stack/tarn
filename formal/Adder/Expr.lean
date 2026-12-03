@@ -1,19 +1,20 @@
 /-
 A kernel written as an ordinary Lean function, on its way to a node list.
 
-`Read.lean` reads the function as an expression (`E`, `Prog`), in which a
-variable is the number of the `let` that bound it, counted from the outside.
-Its meaning (`den`) keeps what the variables are in a trie, so that reading
-one costs the same however long ago it was bound, and is the function again
-by unfolding alone. `comp` writes the expression as nodes, and
-`denote_plain` says the kernel of those nodes computes the expression. That
-is proved once, here, for every expression whose nodes read only earlier
-nodes (`inOrder`), which Lean's kernel computes for each function.
+`Read.lean` reads the function as a body (`Prog`): bindings of expressions
+(`E`) and requirements, then what it returns. A variable is the number of
+the binding that bound it, counted from the first. The body's meaning
+(`den`, `out`) keeps what the variables are in a trie, so that reading one
+costs the same however long ago it was bound, and is the function again by
+unfolding alone. `comp` writes the body as nodes, and `denote_plain` and
+`outcome_plain` say the kernel of those nodes computes the body. That is
+proved once, here, for every body whose nodes read only earlier nodes
+(`inOrder`), which Lean's kernel computes for each function.
 
 Nothing here is read to understand a final theorem: it states the function,
 and `Plain.lean` is what the function is written with.
 
-Not here: requirements and loops.
+Not here: loops.
 -/
 import Adder.Build
 import Adder.Plain
@@ -122,10 +123,10 @@ end Trie
 
 /-! ### Expressions -/
 
-/-- An expression. A variable is the number of its binding: the outermost
-    `let` around it binds 0. A field operation says of each operand whether
-    it is a word still to be read as a field element (`true`) or a field
-    element already; that changes the nodes and not the meaning. -/
+/-- An expression. A variable is the number of its binding: the first of
+    the body binds 0. A field operation says of each operand whether it is
+    a word still to be read as a field element (`true`) or a field element
+    already; that changes the nodes and not the meaning. -/
 inductive E where
   | var (n : Nat)
   /-- The calldata word at this byte offset. -/
@@ -138,12 +139,13 @@ inductive E where
   | fmul (wa wb : Bool) (a b : E)
   | fneg (wa : Bool) (a : E)
   | ite (c x y : E)
-  | let_ (a b : E)
 
-/-- A function's body: bindings, then the values it returns. -/
+/-- A function's body: bindings and requirements, then the values it
+    returns. A requirement reverts with `data` where `c` is zero. -/
 inductive Prog where
   | ret (outs : List E)
   | let_ (a : E) (b : Prog)
+  | req (c : E) (data : List Nat) (b : Prog)
 
 /-- What an expression is, under `d` bindings whose values are `ctx`. A
     variable no binding names is 0. -/
@@ -161,15 +163,22 @@ def E.den (cd : Calldata) : E → Trie Nat → Nat → Nat
   | .fmul _ _ a b, ctx, d => Adder.fmul (a.den cd ctx d) (b.den cd ctx d)
   | .fneg _ a, ctx, d => Adder.fneg (a.den cd ctx d)
   | .ite c x y, ctx, d => choose (c.den cd ctx d) (x.den cd ctx d) (y.den cd ctx d)
-  | .let_ a b, ctx, d => b.den cd (ctx.put (d + 1) d (a.den cd ctx d)) (d + 1)
 
 def denOuts (cd : Calldata) : List E → Trie Nat → Nat → List Nat
   | [], _, _ => []
   | e :: es, ctx, d => e.den cd ctx d :: denOuts cd es ctx d
 
+/-- What a body returns where no requirement fails. -/
 def Prog.den (cd : Calldata) : Prog → Trie Nat → Nat → List Nat
   | .ret outs, ctx, d => denOuts cd outs ctx d
   | .let_ a b, ctx, d => b.den cd (ctx.put (d + 1) d (a.den cd ctx d)) (d + 1)
+  | .req _ _ b, ctx, d => b.den cd ctx d
+
+/-- What a call of a body does. -/
+def Prog.out (cd : Calldata) : Prog → Trie Nat → Nat → Outcome
+  | .ret outs, ctx, d => .returns (denOuts cd outs ctx d)
+  | .let_ a b, ctx, d => b.out cd (ctx.put (d + 1) d (a.den cd ctx d)) (d + 1)
+  | .req c data b, ctx, d => .require (c.den cd ctx d) data (b.out cd ctx d)
 
 /-! ### As nodes -/
 
@@ -221,10 +230,6 @@ def comp : E → Trie Nat → Nat → Nat → Nat × List Node
     let rx := comp x ctx d (n + rc.2.length)
     let ry := comp y ctx d (n + rc.2.length + rx.2.length)
     (n + rc.2.length + rx.2.length + ry.2.length, rc.2 ++ (rx.2 ++ (ry.2 ++ [.ite rc.1 rx.1 ry.1])))
-  | .let_ a b, ctx, d, n =>
-    let ra := comp a ctx d n
-    let rb := comp b (ctx.put (d + 1) d ra.1) (d + 1) (n + ra.2.length)
-    (rb.1, ra.2 ++ rb.2)
 
 def compOuts : List E → Trie Nat → Nat → Nat → List Nat × List Node
   | [], _, _, _ => ([], [])
@@ -233,12 +238,25 @@ def compOuts : List E → Trie Nat → Nat → Nat → List Nat × List Node
     let rs := compOuts es ctx d (n + r.2.length)
     (r.1 :: rs.1, r.2 ++ rs.2)
 
-def Prog.comp : Prog → Trie Nat → Nat → Nat → List Nat × List Node
-  | .ret outs, ctx, d, n => compOuts outs ctx d n
+/-- A body as nodes: the nodes, those it returns, and those it requires to
+    be nonzero, each with the data to revert with, the first asked first. -/
+structure Flat where
+  nodes : List Node
+  outs : List Nat
+  requires : List (Nat × List Nat)
+
+def Prog.comp : Prog → Trie Nat → Nat → Nat → Flat
+  | .ret outs, ctx, d, n =>
+    let r := compOuts outs ctx d n
+    ⟨r.2, r.1, []⟩
   | .let_ a b, ctx, d, n =>
     let ra := Adder.comp a ctx d n
     let rb := b.comp (ctx.put (d + 1) d ra.1) (d + 1) (n + ra.2.length)
-    (rb.1, ra.2 ++ rb.2)
+    ⟨ra.2 ++ rb.nodes, rb.outs, rb.requires⟩
+  | .req c data b, ctx, d, n =>
+    let rc := Adder.comp c ctx d n
+    let rb := b.comp ctx d (n + rc.2.length)
+    ⟨rc.2 ++ rb.nodes, rb.outs, (rc.1, data) :: rb.requires⟩
 
 /-! ### Nodes that read only earlier nodes -/
 
@@ -500,13 +518,6 @@ theorem comp_ok (hs : inOrder 0 G = true) :
       simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr
       rw [den_ite cd L env G hat hr.1.1 hr.1.2 hr.2]
       simp only [E.den, va, vb, vc, choose]
-  | .let_ a b, cv, ci, d, ht, pre, rest, hG => by
-      simp only [comp, List.append_assoc] at hG ⊢
-      obtain ⟨la, va⟩ := comp_ok hs a cv ci d ht pre _ hG
-      have hb := comp_ok hs b _ _ (d + 1) (ht.put d (v := a.den cd cv d) ⟨la, va⟩)
-        (pre ++ (comp a ci d pre.length).2) rest (by rw [List.length_append, List.append_assoc]; exact hG)
-      rw [List.length_append] at hb
-      simpa only [E.den] using hb
 
 theorem compOuts_ok (hs : inOrder 0 G = true) {cv ci : Trie Nat} (d : Nat) (ht : Tied (Bound cd L env G) cv ci) :
     ∀ (es : List E) (pre rest : List Node), G = pre ++ ((compOuts es ci d pre.length).2 ++ rest) →
@@ -522,8 +533,8 @@ theorem compOuts_ok (hs : inOrder 0 G = true) {cv ci : Trie Nat} (d : Nat) (ht :
 
 theorem Prog.comp_ok (hs : inOrder 0 G = true) :
     ∀ (p : Prog) (cv ci : Trie Nat) (d : Nat), Tied (Bound cd L env G) cv ci →
-      ∀ (pre rest : List Node), G = pre ++ ((p.comp ci d pre.length).2 ++ rest) →
-        (p.comp ci d pre.length).1.map (Adder.den cd L env G) = p.den cd cv d
+      ∀ (pre rest : List Node), G = pre ++ ((p.comp ci d pre.length).nodes ++ rest) →
+        (p.comp ci d pre.length).outs.map (Adder.den cd L env G) = p.den cd cv d
   | .ret outs, cv, ci, d, ht, pre, rest, hG => by
       simp only [Prog.comp, Prog.den] at hG ⊢
       exact compOuts_ok hs d ht outs pre rest hG
@@ -534,32 +545,75 @@ theorem Prog.comp_ok (hs : inOrder 0 G = true) :
         (pre ++ (Adder.comp a ci d pre.length).2) rest (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at hb
       exact hb
+  | .req c data b, cv, ci, d, ht, pre, rest, hG => by
+      simp only [Prog.comp, Prog.den, List.append_assoc] at hG ⊢
+      have hb := Prog.comp_ok hs b cv ci d ht (pre ++ (Adder.comp c ci d pre.length).2) rest
+        (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at hb
+      exact hb
+
+/-- The same for what a call does: the requirements are asked in the order
+    the body asks them. -/
+theorem Prog.out_ok (hs : inOrder 0 G = true) :
+    ∀ (p : Prog) (cv ci : Trie Nat) (d : Nat), Tied (Bound cd L env G) cv ci →
+      ∀ (pre rest : List Node), G = pre ++ ((p.comp ci d pre.length).nodes ++ rest) →
+        outcomeOf cd L env G (p.comp ci d pre.length).outs (p.comp ci d pre.length).requires = p.out cd cv d
+  | .ret outs, cv, ci, d, ht, pre, rest, hG => by
+      simp only [Prog.comp, Prog.out] at hG ⊢
+      rw [outcomeOf, compOuts_ok hs d ht outs pre rest hG]
+  | .let_ a b, cv, ci, d, ht, pre, rest, hG => by
+      simp only [Prog.comp, Prog.out, List.append_assoc] at hG ⊢
+      obtain ⟨la, va⟩ := Adder.comp_ok hs a cv ci d ht pre _ hG
+      have hb := Prog.out_ok hs b _ _ (d + 1) (ht.put d (v := a.den cd cv d) ⟨la, va⟩)
+        (pre ++ (Adder.comp a ci d pre.length).2) rest (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at hb
+      exact hb
+  | .req c data b, cv, ci, d, ht, pre, rest, hG => by
+      simp only [Prog.comp, Prog.out, List.append_assoc] at hG ⊢
+      obtain ⟨_, vc⟩ := Adder.comp_ok hs c cv ci d ht pre _ hG
+      have hb := Prog.out_ok hs b cv ci d ht (pre ++ (Adder.comp c ci d pre.length).2) rest
+        (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at hb
+      simp only [outcomeOf, vc, hb, Outcome.require]
 
 end
 
 /-! ### The kernel of a function -/
 
-/-- A kernel that is these nodes, with these outputs. -/
-def kernelOf (nodes : List Node) (outs : List Nat) : K (List V) :=
-  fun s => (outs.map V.mk, { s with rev := nodes.reverse ++ s.rev, count := s.count + nodes.length })
+/-- A kernel that is these nodes, with these outputs and requirements. -/
+def kernelOf (f : Flat) : K (List V) := fun s =>
+  (f.outs.map V.mk,
+    { s with rev := f.nodes.reverse ++ s.rev, count := s.count + f.nodes.length,
+             requires := f.requires.reverse ++ s.requires })
 
-theorem compile_kernelOf (nodes : List Node) (outs : List Nat) :
-    compile (kernelOf nodes outs) = ⟨nodes, outs, [], []⟩ := by
+theorem compile_kernelOf (f : Flat) : compile (kernelOf f) = ⟨f.nodes, f.outs, [], f.requires⟩ := by
   simp [compile, kernelOf, List.map_map, Function.comp_def]
 
 /-- The kernel a function's body compiles to. -/
-def Prog.kernel (p : Prog) : K (List V) := kernelOf (p.comp .nil 0 0).2 (p.comp .nil 0 0).1
+def Prog.kernel (p : Prog) : K (List V) := kernelOf (p.comp .nil 0 0)
 
 /-- PLAIN. The kernel of a function's body computes the body: what its
     theorem about bytecode says of the kernel, it says of the function. -/
-theorem denote_plain (cd : Calldata) (p : Prog) (hs : inOrder 0 (p.comp .nil 0 0).2 = true) :
+theorem denote_plain (cd : Calldata) (p : Prog) (hs : inOrder 0 (p.comp .nil 0 0).nodes = true) :
     denote p.kernel cd = p.den cd .nil 0 := by
   unfold denote Prog.kernel
   rw [compile_kernelOf]
-  exact Prog.comp_ok (G := (p.comp .nil 0 0).2) hs p .nil .nil 0 (Tied.nil _) [] [] (by simp)
+  exact Prog.comp_ok (G := (p.comp .nil 0 0).nodes) hs p .nil .nil 0 (Tied.nil _) [] [] (by simp)
+
+/-- The same for a body that may revert: a call of its kernel does what a
+    call of the body does. -/
+theorem outcome_plain (cd : Calldata) (p : Prog) (hs : inOrder 0 (p.comp .nil 0 0).nodes = true) :
+    outcome p.kernel cd = p.out cd .nil 0 := by
+  unfold outcome Prog.kernel
+  rw [compile_kernelOf]
+  exact Prog.out_ok (G := (p.comp .nil 0 0).nodes) hs p .nil .nil 0 (Tied.nil _) [] [] (by simp)
 
 end Adder
 
 /-- info: 'Adder.denote_plain' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.denote_plain
+
+/-- info: 'Adder.outcome_plain' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.outcome_plain

@@ -54,11 +54,12 @@ lean:
 	cd formal && lake build
 
 # Each corrupted copy must be refused: of mulDiv's arithmetic before its
-# requirement and of the requirement, of each kind of instruction in words,
-# and of the facts about mulDiv's kernel of words.
+# requirement and of the requirement, written with `Build` and as a plain
+# function; of each kind of instruction in words; and of the facts about
+# mulDiv's kernel of words.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked; do \
+	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k tamper Math.$${m}Tamper Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.plan $${m}Tamper.lean && \
 	  lake env lean $${m}Tamper.lean || exit 1; done
@@ -75,11 +76,12 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv.hex 3 5000 $(SELECT) cap:2:4000000000
 	$(EVMRUN) diff $(OUT)/MulDivYul.json artifacts/muldiv.hex 3 5000 $(SELECT)
 	$(EVMRUN) diff $(OUT)/MulDivYul.json artifacts/muldiv.hex 3 5000 $(SELECT) cap:0:1000000007 cap:1:1000000007
-	# The function read from plain Lean has no requirement: against the Yul
-	# without its revert, on the same three kinds of input.
-	$(EVMRUN) diff $(OUT)/MulDivUnchecked.json artifacts/muldiv-plain.hex 3 5000 $(SELECT)
-	$(EVMRUN) diff $(OUT)/MulDivUnchecked.json artifacts/muldiv-plain.hex 3 5000 $(SELECT) cap:0:1000000007 cap:1:1000000007
-	$(EVMRUN) diff $(OUT)/MulDivUnchecked.json artifacts/muldiv-plain.hex 3 5000 $(SELECT) cap:2:4000000000
+	# The function read from plain Lean compiles to the same bytes; it is run
+	# all the same, on the three kinds of input.
+	cmp artifacts/muldiv.hex artifacts/muldiv-plain.hex
+	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv-plain.hex 3 5000 $(SELECT)
+	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv-plain.hex 3 5000 $(SELECT) cap:0:1000000007 cap:1:1000000007
+	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv-plain.hex 3 5000 $(SELECT) cap:2:4000000000
 	# words: any three words, then a modulus of 0 to 2, then operands near each other.
 	$(EVMRUN) diff $(OUTW)/Words.json artifacts/words.hex 3 5000 $(WORDS)
 	$(EVMRUN) diff $(OUTW)/Words.json artifacts/words.hex 3 5000 $(WORDS) cap:2:3

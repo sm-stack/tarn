@@ -12,3 +12,4 @@ import Adder.Refine
 import Adder.Plain
 import Adder.Expr
 import Adder.Read
+import Adder.ReadTest
