@@ -282,6 +282,9 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
     let mut bodies: Vec<u8> = Vec::new();
     let mut parts: Vec<(usize, codegen::Structured)> = Vec::new();
     let mut plan = vec!["DISPATCH 4".to_string()];
+    // The same against each function's kernel of words, while every one has it.
+    let mut words_plan = Some(plan.clone());
+    let (mut graphs, mut facts) = (String::new(), String::new());
     println!("{name}: {} functions", functions.len());
     for (selector, Parsed { graph: g, outputs, position, bodies: loops, requires, .. }) in functions {
         let low = lower::lower_structured(&g, &outputs, &loops, &requires);
@@ -297,6 +300,17 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
         code.extend([0x14, 0x61, (at >> 8) as u8, at as u8, 0x57]);
         plan.push(format!("FUNCTION {selector} 4 2"));
         plan.extend(built.plan.iter().cloned());
+        match (words(&low, &position, &g, loops.len()), words_plan.as_mut()) {
+            (Some(lowered), Some(lines)) => {
+                let exact = codegen::emit_structured(&low, &lowered.node, opt, at + 2, Some(&lowered.bodies)).expect("codegen");
+                assert!(exact.code == built.code && exact.data == built.data, "the plan for the kernel of words is of other code");
+                lines.push(format!("FUNCTION {selector} 4 2"));
+                lines.extend(exact.plan);
+                graphs += &format!("X {selector:08x}\n{}", lowered.graph);
+                facts += &format!("X {selector:08x}\n{}", lowered.facts);
+            }
+            _ => words_plan = None,
+        }
         bodies.extend([0x5b, 0x50]);
         bodies.extend(&built.code);
         let start = at + 2;
@@ -305,12 +319,20 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
     }
     code.extend([0x5f, 0x5f, 0xfd]);
     plan.push("NONE 2".into());
+    if let Some(lines) = words_plan.as_mut() {
+        lines.push("NONE 2".into());
+    }
     code.extend(bodies);
     let parts: Vec<(usize, &codegen::Structured)> = parts.iter().map(|(start, built)| (*start, built)).collect();
     let code = codegen::link(code, &parts);
     println!("  bytecode {} B", code.len());
     std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code)).expect("write");
     std::fs::write(format!("{outdir}/{name}.plan"), plan.join("\n") + "\n").expect("write");
+    if let Some(lines) = words_plan {
+        std::fs::write(format!("{outdir}/{name}.ir"), graphs).expect("write");
+        std::fs::write(format!("{outdir}/{name}.facts"), facts).expect("write");
+        std::fs::write(format!("{outdir}/{name}.irplan"), lines.join("\n") + "\n").expect("write");
+    }
 }
 
 /// Bytecode for the Lean checker, straight-line and looped, each with the
@@ -376,13 +398,25 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         println!("  [{tag}] bytecode {} B, modelled gas {}", emitted.code.len(), emitted.gas);
         let lifted = lift::lift(&emitted.code).expect("lift");
         lift::check(&lifted, &g, &outputs).expect("check");
-        let witness: Vec<String> = lift::witness(&lifted, &g).expect("witness").iter().map(|id| position[id].to_string()).collect();
+        let made = lift::witness(&lifted, &g).expect("witness");
+        let witness: Vec<String> = made.iter().map(|id| position[id].to_string()).collect();
         println!("  [{tag}] check PASS, {} steps, witness of {} nodes", lifted.steps, witness.len());
         std::fs::write(format!("{outdir}/{file}.hex"), to_hex(&emitted.code)).expect("write");
         std::fs::write(format!("{outdir}/{file}.wit"), witness.join(" ")).expect("write");
-        // The same code against the kernel of words it was laid out from.
-        if let (None, Some(lowered)) = (looped, words(&low, &position, &g, 0)) {
-            let wit: Vec<String> = emitted.wit.iter().map(|&id| lowered.node[id as usize].to_string()).collect();
+        // The same code against the kernel of words it was laid out from. An
+        // instruction that ran makes the operation of its source node: the
+        // reduced copy if it is a MOD, the operation itself if not.
+        if let Some(lowered) = words(&low, &position, &g, 0) {
+            let mut of: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
+            for (i, op) in low.ops.iter().enumerate() {
+                of.entry((low.origin[i], matches!(op, LOp::Mod(_)))).or_insert(lowered.node[i]);
+            }
+            let wit: Vec<String> = lifted
+                .trace
+                .iter()
+                .zip(&made)
+                .map(|(&ran, &source)| of[&(source, matches!(lifted.nodes[ran as usize], lift::WNode::Mod(_)))].to_string())
+                .collect();
             std::fs::write(format!("{outdir}/{file}.ir"), lowered.graph).expect("write");
             std::fs::write(format!("{outdir}/{file}.facts"), lowered.facts).expect("write");
             std::fs::write(format!("{outdir}/{file}.irwit"), wit.join(" ") + "\n").expect("write");

@@ -36,7 +36,10 @@ tamper: lean
 	cd formal && $(GEN) pow refined-tamper Control.PowRefinedTamper Control.PowRefined ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.irplan PowRefinedTamper.lean
 	cd formal && $(GEN) rounds refined-tamper Control.RoundsRefinedTamper Control.RoundsRefined ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.irplan RoundsRefinedTamper.lean
 	cd formal && lake env lean RoundsTamper.lean
+	# The corrupted loop again, against the kernel of words.
+	cd formal && $(GEN) rounds tamper Control.RoundsWordTamper Control.RoundsRefined ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.irplan RoundsWordTamper.lean
 	cd formal && lake env lean PowRefinedTamper.lean && lake env lean RoundsRefinedTamper.lean
+	cd formal && lake env lean RoundsWordTamper.lean
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Pick.json artifacts/pick.hex 2 5000 $(PICK)

@@ -49,10 +49,8 @@ tags instead of words, following jumps as they are taken. Its soundness is
 proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
-The check is being split in two layers. The straight-line Poseidon2 build
-and every kernel of one function in `examples/math`, `examples/babyjubjub`
-and `examples/control` are proved both ways (`permute_bytecode` and
-`permute_refined`, and so on), over the same bytes. In the new way the optimizer also hands over the kernel of words its code was laid out
+The check is being split in two layers. Every artifact is proved both ways
+(`permute_bytecode` and `permute_refined`, and so on), over the same bytes. In the new way the optimizer also hands over the kernel of words its code was laid out
 from: every node an EVM instruction, a calldata word or a number. The lower
 check says the code computes that kernel exactly and knows no field
 arithmetic. The upper check (`Refine.lean`) says that kernel computes the
@@ -63,9 +61,10 @@ requirements for the source's, with the same revert data (`refine_outcome`).
 A loop stays a loop: the kernel of words carries its state as words within
 bounds the optimizer states, the body's facts are checked once from those
 bounds back to them, and induction covers every number of turns
-(`turns_rel`). For the permutation that is 1,191 facts, one second more to
-check and a proof file twice the size. Contracts of several functions, the
-sponge and the Poseidon2 loop of fixed length still go the old way.
+(`turns_rel`). In a contract each function has its own kernel of words; the
+dispatcher is words already. For the permutation that is 1,191 facts, one
+second more to check and a proof file twice the size; for the sponge, 42 s
+for 33.
 
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is

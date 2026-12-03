@@ -35,10 +35,16 @@ tamper: lean
 	cd formal && $(GEN) key tamper BabyJubJub.Tamper BabyJubJub.KeyArtifact ../artifacts/key.hex ../artifacts/key.plan Tamper.lean
 	cd formal && $(GEN) key-require tamper BabyJubJub.RequireTamper BabyJubJub.KeyRequireArtifact ../artifacts/key-require.hex ../artifacts/key-require.plan RequireTamper.lean
 	cd formal && $(GEN) contract tamper BabyJubJub.ContractTamper BabyJubJub.ContractArtifact ../artifacts/contract.hex ../artifacts/contract.plan ContractTamper.lean
+	cd formal && $(GEN) contract tamper BabyJubJub.ContractRefinedTamper BabyJubJub.ContractRefined ../artifacts/contract.hex ../artifacts/contract.irplan ContractRefinedTamper.lean
 	cd formal && $(GEN) key-early refined-tamper BabyJubJub.EarlyRefinedTamper BabyJubJub.KeyEarlyRefined ../artifacts/key-early.hex ../artifacts/key-early.ir ../artifacts/key-early.facts EarlyRefinedTamper.lean
 	cd formal && $(GEN) key-require refined-tamper BabyJubJub.RequireRefinedTamper BabyJubJub.KeyRequireRefined ../artifacts/key-require.hex ../artifacts/key-require.ir ../artifacts/key-require.facts RequireRefinedTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean RequireTamper.lean && lake env lean ContractTamper.lean
 	cd formal && lake env lean EarlyRefinedTamper.lean && lake env lean RequireRefinedTamper.lean
+	# The corrupted code again, against the kernels of words.
+	cd formal && $(GEN) key tamper BabyJubJub.WordTamper BabyJubJub.KeyRefined ../artifacts/key.hex ../artifacts/key.ir ../artifacts/key.irplan WordTamper.lean
+	cd formal && $(GEN) key-require tamper BabyJubJub.RequireWordTamper BabyJubJub.KeyRequireRefined ../artifacts/key-require.hex ../artifacts/key-require.ir ../artifacts/key-require.irplan RequireWordTamper.lean
+	cd formal && lake env lean ContractRefinedTamper.lean
+	cd formal && lake env lean WordTamper.lean && lake env lean RequireWordTamper.lean
 
 # A random word is never on the curve, so points of each kind go first.
 diff: tools harness
@@ -87,3 +93,5 @@ proofs:
 	cd formal && for pair in key:Key key-early:KeyEarly key-require:KeyRequire; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k refined-structured BabyJubJub.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.irplan BabyJubJub/$${m}Refined.lean || exit 1; done
+	# The contract, each function through its kernel of words.
+	cd formal && $(GEN) contract refined-contract BabyJubJub.ContractRefined ../artifacts/contract.hex ../artifacts/contract.ir ../artifacts/contract.facts ../artifacts/contract.irplan BabyJubJub/ContractRefined.lean

@@ -71,14 +71,14 @@ Decisions already made; do not reopen them without being asked:
   The certificate gives a bound for each component (`Frame`); a body's facts
   start from "congruent to the source's, within the bound" and `bodyOk`
   says the next state is there again, so `turns_rel` covers every count and
-  `loops_rel` hands that to the rule for a `wloop`. A kernel that is one
-  function goes this way (`Gen`'s `refined` and `refined-structured` modes,
-  with the plan in the lowered numbering as `<name>.irplan`), next to its
-  proof in one layer; contracts, the Poseidon2 loop that runs a fixed
-  number of times and the sponge (46 s for 33, and a file twice the size)
-  still use only the field rules of `cexec`, which leave once everything is
-  moved. A source body must be the body of exactly one loop for now: the
-  upper check pairs body with body. Keep the source side of
+  `loops_rel` hands that to the rule for a `wloop`. Every artifact is now
+  proved this way too (`Gen`'s `refined`, `refined-structured` and
+  `refined-contract` modes, with the witness or plan in the lowered
+  numbering as `<name>.irwit` or `<name>.irplan`), next to its proof in one
+  layer, and the tamper generators run against both. The field rules of
+  `cexec` and the proofs in one layer are what is left to take out. A
+  source body must be the body of exactly one loop for now: the upper check
+  pairs body with body. Keep the source side of
   a fact open: it is one node today and will be a sum of nodes.
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`
@@ -223,7 +223,9 @@ decides whether it runs at all. Measured on Lean 4.33:
   of code; the 12.8 KB sponge's file takes 33 s and 5 GB). It is the first
   thing to split when code gets larger.
 - Through two layers the permutation's file takes 22 s and 3.3 GB (21 s and
-  2.8 GB in one), and is 457 KB for 220.
+  2.8 GB in one), and is 457 KB for 220; its loop build 14 s and 2.1 GB (9 s
+  and 1.8 GB), 394 KB for 155; the sponge 42 s and 6.1 GB (33 s and 5 GB),
+  925 KB for 447.
 - A generated file is a `noncomputable section`: compiling the tries of a
   large kernel overflows Lean's compiler, and nothing in it is ever run.
 

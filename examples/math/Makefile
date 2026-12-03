@@ -66,6 +66,11 @@ tamper: lean
 	cd formal && $(GEN) muldiv refined-tamper Math.MulDivRefinedTamper Math.MulDivRefined ../artifacts/muldiv.hex ../artifacts/muldiv.ir ../artifacts/muldiv.facts MulDivRefinedTamper.lean
 	cd formal && lake env lean Log2Tamper.lean && lake env lean IntsTamper.lean && lake env lean CheckedTamper.lean
 	cd formal && lake env lean MulDivRefinedTamper.lean
+	# The corrupted code again, against the kernels of words.
+	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked; do \
+	  k=$${pair%%:*}; m=$${pair##*:}; \
+	  $(GEN) $$k tamper Math.$${m}WordTamper Math.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.irplan $${m}WordTamper.lean && \
+	  lake env lean $${m}WordTamper.lean || exit 1; done
 
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small

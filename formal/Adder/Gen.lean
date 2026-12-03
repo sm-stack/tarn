@@ -458,6 +458,19 @@ def Lowered.sem (l : Lowered) : String :=
 def Lowered.loops (l : Lowered) : String :=
   if l.bodies.isEmpty then "(LoopsRel.nil _ _)" else "(loops cd hcd)"
 
+/-- The kernel of words as definitions: its nodes, its loop bodies and the
+    trie of its nodes. -/
+def wordDefs (l : Lowered) : String :=
+  "/-- The kernel of words the code was laid out from. -/\n" ++
+  s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
+  "".intercalate ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) =>
+    s!"def lowBody{b} : List Node := {list (body.nodes.map node)}\n\n" ++
+    s!"def lowNext{b} : List Nat := {list (body.next.map toString)}\n\n") ++
+  (if l.bodies.isEmpty then "" else
+    "/-- Its loop bodies. -/\n" ++
+    s!"def lowBodies : List Body := {list ((List.range l.bodies.length).map fun b => s!"⟨lowBody{b}, lowNext{b}⟩")}\n\n") ++
+  s!"def graphT : Trie Node :=\n  {trie node l.low.graph}\n\n"
+
 /-- The definitions of the lower check through a kernel of words: the bytes,
     that kernel, the tries and the context. -/
 def lowerDefs (l : Lowered) (codeHex : String) : String :=
@@ -468,15 +481,7 @@ def lowerDefs (l : Lowered) (codeHex : String) : String :=
   "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n" ++
   "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n" ++
   "/-! The lower check: the code computes the kernel of words. -/\n\n" ++
-  "/-- The kernel of words the code was laid out from. -/\n" ++
-  s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
-  "".intercalate ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) =>
-    s!"def lowBody{b} : List Node := {list (body.nodes.map node)}\n\n" ++
-    s!"def lowNext{b} : List Nat := {list (body.next.map toString)}\n\n") ++
-  (if l.bodies.isEmpty then "" else
-    "/-- Its loop bodies. -/\n" ++
-    s!"def lowBodies : List Body := {list ((List.range l.bodies.length).map fun b => s!"⟨lowBody{b}, lowNext{b}⟩")}\n\n") ++
-  s!"def graphT : Trie Node :=\n  {trie node c.graph}\n\n" ++
+  wordDefs l ++
   s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
   s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
   "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
@@ -1141,9 +1146,21 @@ def planSections (lines : List String) : Except String (Nat × List (List Nat ×
   | some n => return (first, sections, n)
   | none => throw "a contract's plan ends with NONE"
 
+/-- The parts of a text that follow each of its `X` lines. -/
+def afterX (text : String) : List String :=
+  ((text.splitOn "\n").foldl (fun (parts : List (List String)) line =>
+    if line.startsWith "X" then parts ++ [[]] else
+      match parts.reverse with
+      | last :: before => before.reverse ++ [last ++ [line]]
+      | [] => []) []).map ("\n".intercalate ·)
+
 /-- The artifact file of a contract: the dispatcher's check, each function's,
-    and `runs`. -/
-def contract (fs : List Fn) (t : Target) (codeHex plan : String) : Except String String := do
+    and `runs`. With `words`, the kernels of words the functions were laid out
+    from and their facts, each function is checked in two layers: its code
+    against its kernel of words, and that kernel against the source. The
+    dispatcher is words already. -/
+def contract (fs : List Fn) (t : Target) (codeHex plan : String) (words : Option (String × String) := none) :
+    Except String String := do
   let code := fromHex codeHex
   let (table, stop) := tableOf code
   let (first, sections, last) ← planSections (plan.splitOn "\n")
@@ -1155,7 +1172,14 @@ def contract (fs : List Fn) (t : Target) (codeHex plan : String) : Except String
   let goal := s!"(dispatch {fnsText} cd)"
   let semD := "noLoops noEnv dnodes"
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
-  let mut out := header t ["Adder.Dispatch"]
+  let lowered ← match words with
+    | some (irText, factsText) =>
+      let (irs, known) := (afterX irText, afterX factsText)
+      if irs.length ≠ fs.length ∨ known.length ≠ fs.length then
+        throw "the kernels of words are not one for each function"
+      (fs.zip (irs.zip known)).mapM fun (f, ir, facts) => (lowered f.k code ir facts).map some
+    | none => pure (fs.map fun _ => none)
+  let mut out := header t (["Adder.Dispatch"] ++ if words.isSome then ["Adder.Refine"] else [])
   out := out ++ s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {code.length}\n\n"
   out := out ++ s!"/-- The bytecode as one big-endian number. -/\ndef codeNat : Nat :=\n  0x{codeText}\n\n"
   out := out ++ "/-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/\n"
@@ -1215,32 +1239,60 @@ def contract (fs : List Fn) (t : Target) (codeHex plan : String) : Except String
 
   -- Each function, as a kernel checked from its entry.
   i := 0
-  for (f, (_, body)) in fs.zip sections do
+  for ((f, (_, body)), l) in (fs.zip sections).zip lowered do
     let some start := entries[i]? | throw "unreachable"
-    let c := context f.k code
-    let kernel := compile f.k
     let (parsed, _) ← parsePlan body
-    let sem := s!"(loopsOf cd (compile {f.kernel}).bodies) noEnv (compile {f.kernel}).nodes"
-    let reading : Reading := ⟨sem, s!"(outcomeOf cd {sem} ctx.outs reqs)", kernel, s!"(compile {f.kernel}).bodies"⟩
     let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
-    let (term, written) ← (follow c reading [] noJoin parsed start "s" "h").run {}
     out := out ++ s!"/-! Function {i}: `{f.kernel}`, selector {hex f.selector}. -/\n\nnamespace F{i}\n\n"
-    out := out ++ s!"/-- The kernel's nodes by position. -/\ndef graphT : Trie Node :=\n  {trie node c.graph}\n\n"
-    out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {stop}, code, {list (c.outs.map toString)}⟩\n\n"
-    out := out ++ s!"theorem graph_ok : graphOk (compile {f.kernel}).nodes ctx.graph ctx.nodes = true := by decide +kernel\n\n"
-    out := out ++ s!"theorem outs_ok : ctx.outs = (compile {f.kernel}).outs := by decide +kernel\n\n"
-    out := out ++ s!"theorem ctx_ok : CtxOk (compile {f.kernel}).nodes ctx := ⟨graph_ok, table_ok⟩\n\n"
-    out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements kernel.requires}\n\n"
-    out := out ++ s!"theorem reqs_ok : reqs = (compile {f.kernel}).requires := by decide +kernel\n\n"
-    out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
-    out := out ++ "/-- From the function's entry the code does what the kernel says. -/\n"
-    out := out ++ "theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)\n"
-    out := out ++ s!"    (h : StateOk cd {sem} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
-    out := out ++ "/-- The same, as what a call with this selector does to the contract. -/\n"
-    out := out ++ s!"theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
-    out := out ++ s!"    (m : Machine) (h : StateOk cd {sem} s m) :\n    Reaches cd code m {goal} := by\n"
-    out := out ++ "  have h' := fn cd hcd m h\n  rw [outs_ok, reqs_ok] at h'\n"
-    out := out ++ s!"  rw [{", ".intercalate (skips i ++ ["dispatch_hit e"])}]\n  exact h'\n\n"
+    match l with
+    | none =>
+      let c := context f.k code
+      let kernel := compile f.k
+      let sem := s!"(loopsOf cd (compile {f.kernel}).bodies) noEnv (compile {f.kernel}).nodes"
+      let reading : Reading := ⟨sem, s!"(outcomeOf cd {sem} ctx.outs reqs)", kernel, s!"(compile {f.kernel}).bodies"⟩
+      let (term, written) ← (follow c reading [] noJoin parsed start "s" "h").run {}
+      out := out ++ s!"/-- The kernel's nodes by position. -/\ndef graphT : Trie Node :=\n  {trie node c.graph}\n\n"
+      out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {stop}, code, {list (c.outs.map toString)}⟩\n\n"
+      out := out ++ s!"theorem graph_ok : graphOk (compile {f.kernel}).nodes ctx.graph ctx.nodes = true := by decide +kernel\n\n"
+      out := out ++ s!"theorem outs_ok : ctx.outs = (compile {f.kernel}).outs := by decide +kernel\n\n"
+      out := out ++ s!"theorem ctx_ok : CtxOk (compile {f.kernel}).nodes ctx := ⟨graph_ok, table_ok⟩\n\n"
+      out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements kernel.requires}\n\n"
+      out := out ++ s!"theorem reqs_ok : reqs = (compile {f.kernel}).requires := by decide +kernel\n\n"
+      out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
+      out := out ++ "/-- From the function's entry the code does what the kernel says. -/\n"
+      out := out ++ "theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)\n"
+      out := out ++ s!"    (h : StateOk cd {sem} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
+      out := out ++ "/-- The same, as what a call with this selector does to the contract. -/\n"
+      out := out ++ s!"theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
+      out := out ++ s!"    (m : Machine) (h : StateOk cd {sem} s m) :\n    Reaches cd code m {goal} := by\n"
+      out := out ++ "  have h' := fn cd hcd m h\n  rw [outs_ok, reqs_ok] at h'\n"
+      out := out ++ s!"  rw [{", ".intercalate (skips i ++ ["dispatch_hit e"])}]\n  exact h'\n\n"
+    | some l =>
+      let (c, low, source) := (l.low, l.sem, s!"(compile {f.kernel})")
+      let reading : Reading := ⟨low, s!"(outcomeOf cd {low} ctx.outs reqs)", ⟨l.nodes, l.outs, l.bodies, l.reqs⟩, "lowBodies"⟩
+      let (term, written) ← (follow c reading [] noJoin parsed start "s" "h").run {}
+      let above ← upper f.k l source
+      out := out ++ wordDefs l
+      out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {stop}, code, {list (c.outs.map toString)}⟩\n\n"
+      out := out ++ "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n"
+      out := out ++ "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
+      out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
+      out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
+      out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
+      out := out ++ "/-- From the function's entry the code does what the kernel of words says. -/\n"
+      out := out ++ "theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)\n"
+      out := out ++ s!"    (h : StateOk cd {low} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
+      out := out ++ above
+      out := out ++ s!"theorem reqs_ok : reqsOk src factT {l.facts.length} {source}.requires reqs {list (l.reqs.map (toString ·.1))} = true := by\n"
+      out := out ++ "  decide +kernel\n\n"
+      out := out ++ "/-- The same, as what a call with this selector does to the contract: the\n"
+      out := out ++ "    kernel of words does what the source kernel does. -/\n"
+      out := out ++ s!"theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
+      out := out ++ s!"    (m : Machine) (h : StateOk cd {low} s m) :\n    Reaches cd code m {goal} := by\n"
+      out := out ++ "  have h' := fn cd hcd m h\n"
+      out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
+      out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok] at h'\n"
+      out := out ++ s!"  rw [{", ".intercalate (skips i ++ ["dispatch_hit e"])}]\n  exact h'\n\n"
     out := out ++ s!"end F{i}\n\n"
     i := i + 1
 
@@ -1404,17 +1456,34 @@ where
       | .done => none
       | .fail => some (steps + 1, max top s.pc)
 
+/-- What corrupted code is checked against: a source kernel, or the kernel of
+    words its code was laid out from. -/
+structure Against where
+  nodes : List Node
+  outs : List Nat
+  bodies : List Body
+
+def Against.source (k : K (List V)) : Against :=
+  ⟨(compile k).nodes, (compile k).outs, (compile k).bodies⟩
+
+def Against.words (irText : String) : Except String Against :=
+  (parseWords irText).map fun (nodes, outs, _, bodies) => ⟨nodes, outs, bodies⟩
+
+def Against.context (a : Against) (code : List Nat) : Ctx :=
+  let (table, stop) := tableOf code
+  ⟨ofList a.nodes, a.nodes.length, table, stop, code, a.outs⟩
+
 /-- A file stating that the checker refuses each mutant. Each gets an honest
     instruction table, checked as far as the run goes, so that the refusal is
     the checker's and not a bad table's. `artifact` is the namespace of the
     artifact file, whose graph is reused. -/
-def tamper (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) (witness : List Nat) :
+def tamper (a : Against) (t : Target) (artifact : String) (codeHex : String) (witness : List Nat) :
     Except String String := do
   let code := fromHex codeHex
   let mut out := header t []
   let mut j := 0
-  for m in mutants (context k code) code witness do
-    let full := context k m.code
+  for m in mutants (a.context code) code witness do
+    let full := a.context m.code
     let some (steps, top) := refusal full m.witness
       | throw s!"the checker accepts a corrupted artifact: {m.what}"
     let (table, stop) := tableOf m.code (top + 34)
@@ -1456,10 +1525,10 @@ def firstRequire (c : Ctx) : Plan → CState → Except String (CState × Nat ×
     them, corruptions of the arithmetic that leads to the requirement, each
     refused within the steps of that piece. Each is refused at the check that covers it in
     the honest proof, from the honest states. -/
-def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : String) (plan : Plan) :
+def tamperRequire (a : Against) (t : Target) (artifact : String) (codeHex : String) (plan : Plan) :
     Except String String := do
   let code := fromHex codeHex
-  let c := context k code
+  let c := a.context code
   let (start, cond, steps, wit, revert) ← firstRequire c plan ⟨0, [], []⟩
   let (n, atJumpi) ← match advance c steps 0 start wit with
     | .at n s _ => pure (n, s)
@@ -1477,11 +1546,11 @@ def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : S
     | some (.push _, len) => len
     | _ => 1
   let misnamed := code.set (fails.pc + pushed - 1) (code.getD (fails.pc + pushed - 1) 0 ^^^ 1)
-  if forkValOk (context k untested) n start cond holds fails wit then
+  if forkValOk (a.context untested) n start cond holds fails wit then
     throw "the checker accepts a requirement that is never tested"
-  if revertOk (context k unreverted) revert fails [] data then
+  if revertOk (a.context unreverted) revert fails [] data then
     throw "the checker accepts a failed requirement that does not revert"
-  if !data.isEmpty ∧ revertOk (context k misnamed) revert fails [] data then
+  if !data.isEmpty ∧ revertOk (a.context misnamed) revert fails [] data then
     throw "the checker accepts a revert with other data"
   let mut out := header t []
   out := out ++ s!"def start : CState := {state start}\n\n"
@@ -1508,7 +1577,7 @@ def tamperRequire (k : K (List V)) (t : Target) (artifact : String) (codeHex : S
     | some pc =>
       if pc < atJumpi.pc then
         let mutant := code.set pc to
-        if !refused (context k mutant) n start wit then throw s!"the checker accepts a corrupted artifact: {what}"
+        if !refused (a.context mutant) n start wit then throw s!"the checker accepts a corrupted artifact: {what}"
         cases := cases ++ [(what, mutant, fun j => s!"refused ctx{j} {n} start wit = true")]
     | none => pure ()
   let mut j := 0
@@ -1595,24 +1664,24 @@ def wordLoopCases (k : K (List V)) (artifact codeHex irText factsText plan : Str
     the shift that makes it an address, and the table's place in memory. Each
     is refused in the loop's body, from the state the corrupted code itself
     brings to the start of a turn. -/
-def tamperLoop (k : K (List V)) (t : Target) (codeHex : String) (plan : Plan) : Except String String := do
+def tamperLoop (a : Against) (t : Target) (codeHex : String) (plan : Plan) : Except String String := do
   let code := fromHex codeHex
-  let kernel := compile k
-  let honest := context k code
+  let honest := a.context code
   let (start, b, size, steps, wit, head, turn, turnWit) ← firstLoop honest plan ⟨0, [], []⟩
-  let some body := bodyAt kernel.bodies b | throw s!"the kernel has no loop body {b}"
+  let some body := bodyAt a.bodies b | throw s!"the kernel has no loop body {b}"
+  let exact := carriesWords body
   let inside (code : List Nat) : Ctx :=
     let (table, stop) := tableOf code
     ⟨ofList body.nodes, body.nodes.length, table, stop, code, []⟩
   -- The state a turn starts from, as this code's own prefix leaves memory.
   let arrive (code : List Nat) : Except String CState :=
-    match advance (context k code) steps 0 start wit with
+    match advance (a.context code) steps 0 start wit with
     | .at _ s _ => .ok s
     | _ => .error "the checker does not reach the loop"
   let reached ← arrive code
-  let bounds ← settleBounds (inside code) reached size head turn turnWit false 16 (((reached.tags.drop 1).take size).map bnd)
+  let bounds ← settleBounds (inside code) reached size head turn turnWit exact 16 (((reached.tags.drop 1).take size).map bnd)
   let turnStart (code : List Nat) : Except String CState := do
-    let atHead := headState (← arrive code) size bounds false
+    let atHead := headState (← arrive code) size bounds exact
     match advance (inside code) head 0 atHead [] with
     | .at _ atJumpi _ =>
       match cfork (inside code) size atJumpi with
@@ -1662,6 +1731,19 @@ def witnessOf (text : String) : Except String (List Nat) :=
     | .error why => .error why
   else .ok (nats text)
 
+/-- The tamper file of the lower check, from a witness or a plan. A plan of
+    several pieces: the cases are about its first loop, if it has one, and
+    else about its first requirement. -/
+def corrupted (against : Except String Against) (target : Target) (module code text : String) :
+    Except String String := do
+  let a ← against
+  if (text.splitOn "LOOP").length > 1 then
+    (parsePlan (text.splitOn "\n")).bind fun (plan, _) => tamperLoop a target code plan
+  else if (text.splitOn ":").length > 1 && !text.startsWith "END" then
+    (parsePlan (text.splitOn "\n")).bind fun (plan, _) => tamperRequire a target module code plan
+  else
+    (witnessOf text).bind (tamper a target module code)
+
 /-- From a file that names the kernel:
     `lake env lean --run <file> artifact <namespace> <code.hex> <code.wit> <out.lean>`
     `lake env lean --run <file> structured <namespace> <code.hex> <code.plan> <out.lean>`
@@ -1703,19 +1785,14 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
   | ["structured", namespace_, hexFile, planFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
   | ["tamper", namespace_, module, hexFile, witFile, outFile] =>
-    let code ← IO.FS.readFile hexFile
-    let text ← IO.FS.readFile witFile
-    let target : Target := ⟨kernel, imports ++ [module], namespace_⟩
-    -- A plan of several pieces: the cases are about its first loop, if it
-    -- has one, and else about its first requirement.
-    if (text.splitOn "LOOP").length > 1 then
-      finish outFile ((parsePlan (text.splitOn "\n")).bind fun (plan, _) => tamperLoop k target code plan)
-    else if (text.splitOn ":").length > 1 && !text.startsWith "END" then
-      finish outFile ((parsePlan (text.splitOn "\n")).bind fun (plan, _) => tamperRequire k target module code plan)
-    else
-      finish outFile ((witnessOf text).bind (tamper k target module code))
+    finish outFile (corrupted (.ok (.source k)) ⟨kernel, imports ++ [module], namespace_⟩ module
+      (← IO.FS.readFile hexFile) (← IO.FS.readFile witFile))
+  -- The same against the kernel of words, with its witness or plan.
+  | ["tamper", namespace_, module, hexFile, irFile, witFile, outFile] =>
+    finish outFile (corrupted (Against.words (← IO.FS.readFile irFile)) ⟨kernel, imports ++ [module], namespace_⟩ module
+      (← IO.FS.readFile hexFile) (← IO.FS.readFile witFile))
   | _ =>
-    IO.eprintln "usage: refined <namespace> <code.hex> <code.ir> <code.facts> <code.irwit> <out.lean> | refined-tamper <namespace> <artifact module> <code.hex> <code.ir> <code.facts> [<code.irplan>] <out.lean> | artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
+    IO.eprintln "usage: refined <namespace> <code.hex> <code.ir> <code.facts> <code.irwit> <out.lean> | refined-tamper <namespace> <artifact module> <code.hex> <code.ir> <code.facts> [<code.irplan>] <out.lean> | artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> [<code.ir>] <code.wit> <out.lean>"
     return 1
 
 /-- A file stating that the checker refuses a contract whose dispatcher
@@ -1765,11 +1842,14 @@ def contractMain (fs : List Fn) (imports : List String) (args : List String) : I
   match args with
   | ["contract", namespace_, hexFile, planFile, outFile] =>
     finish outFile (contract fs ⟨"", imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
+  | ["refined-contract", namespace_, hexFile, irFile, factsFile, planFile, outFile] =>
+    finish outFile (contract fs ⟨"", imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile)
+      (some (← IO.FS.readFile irFile, ← IO.FS.readFile factsFile)))
   | ["tamper", namespace_, module, hexFile, planFile, outFile] =>
     finish outFile (tamperContract fs ⟨"", imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile)
       (← IO.FS.readFile planFile))
   | _ =>
-    IO.eprintln "usage: contract <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>"
+    IO.eprintln "usage: contract <namespace> <code.hex> <code.plan> <out.lean> | refined-contract <namespace> <code.hex> <code.ir> <code.facts> <code.irplan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>"
     return 1
 
 end Adder.Gen

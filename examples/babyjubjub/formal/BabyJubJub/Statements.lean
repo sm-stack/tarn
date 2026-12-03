@@ -15,6 +15,7 @@ import BabyJubJub.KeyArtifact
 import BabyJubJub.KeyEarlyArtifact
 import BabyJubJub.KeyRequireArtifact
 import BabyJubJub.ContractArtifact
+import BabyJubJub.ContractRefined
 import BabyJubJub.KeyRefined
 import BabyJubJub.KeyEarlyRefined
 import BabyJubJub.KeyRequireRefined
@@ -105,5 +106,15 @@ theorem key_require_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'BabyJubJub.key_require_refined' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms key_require_refined
+
+/-- The contract in two layers: the dispatcher is words already, and each
+    function is checked against its kernel of words from its entry. -/
+theorem contract_refined (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd ContractRefined.code (dispatch contract cd) :=
+  ContractRefined.runs cd hcd
+
+/-- info: 'BabyJubJub.contract_refined' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms contract_refined
 
 end BabyJubJub

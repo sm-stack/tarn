@@ -45,8 +45,15 @@ tamper: lean
 	cd formal && $(GEN) tamper Poseidon2.LoopTamper Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit LoopTamper.lean
 	cd formal && $(GEN) sponge tamper Poseidon2.SpongeTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan SpongeTamper.lean
 	cd formal && $(GEN) refined-tamper Poseidon2.RefinedTamper Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts RefinedTamper.lean
+	cd formal && $(GEN) refined-tamper Poseidon2.LoopRefinedTamper Poseidon2.LoopRefined ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts LoopRefinedTamper.lean
 	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean && lake env lean SpongeTamper.lean
-	cd formal && lake env lean RefinedTamper.lean
+	cd formal && $(GEN) sponge refined-tamper Poseidon2.SpongeRefinedTamper Poseidon2.SpongeRefined ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts SpongeRefinedTamper.lean
+	# The corrupted code again, against the kernels of words.
+	cd formal && $(GEN) tamper Poseidon2.WordTamper Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.irwit WordTamper.lean
+	cd formal && $(GEN) tamper Poseidon2.LoopWordTamper Poseidon2.LoopRefined ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.irwit LoopWordTamper.lean
+	cd formal && $(GEN) sponge tamper Poseidon2.SpongeWordTamper Poseidon2.SpongeRefined ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.irplan SpongeWordTamper.lean
+	cd formal && lake env lean RefinedTamper.lean && lake env lean LoopRefinedTamper.lean && lake env lean SpongeRefinedTamper.lean
+	cd formal && lake env lean WordTamper.lean && lake env lean LoopWordTamper.lean && lake env lean SpongeWordTamper.lean
 
 # Against the baseline behind the same Solidity function: each build called
 # directly, then the straight-line build called from a Solidity contract.
@@ -67,9 +74,6 @@ regen: tools
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
 	# The default search: the wider one takes four minutes here for under 1% of the gas.
 	$(ADDER) lean out/lean/sponge.graph artifacts sponge
-	# The sponge is checked in one layer here: through two it passes too, in
-	# 46 s for 33 and a file twice the size, which is not worth carrying twice.
-	rm -f artifacts/sponge.ir artifacts/sponge.facts artifacts/sponge.irplan
 	$(MAKE) proofs
 
 proofs:
@@ -79,6 +83,8 @@ proofs:
 	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
 	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean
 	cd formal && $(GEN) refined Poseidon2.Refined ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts ../artifacts/permute.irwit Poseidon2/Refined.lean
+	cd formal && $(GEN) refined Poseidon2.LoopRefined ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts ../artifacts/permute-loop.irwit Poseidon2/LoopRefined.lean
+	cd formal && $(GEN) sponge refined-structured Poseidon2.SpongeRefined ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts ../artifacts/sponge.irplan Poseidon2/SpongeRefined.lean
 
 graphs: tools
 	$(EXAMPLE) graphs out
