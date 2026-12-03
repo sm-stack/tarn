@@ -122,8 +122,8 @@ abbrev src : Ctx := ⟨srcT, 13, .nil, 0, [], []⟩
 theorem src_ok : CtxOk (compile Math.checked).nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
-def factT : Trie Fact :=
-  (.node (some (⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨1, .word 4, []⟩)) (.node (some (⟨3, .word 68, []⟩)) (.node (some (⟨7, .is 6, [5, 1]⟩)) .nil .nil) (.node (some (⟨11, .is 10, [10, 5]⟩)) .nil .nil)) (.node (some (⟨5, .is 4, [1, 2]⟩)) (.node (some (⟨9, .is 8, [6, 8]⟩)) .nil .nil) (.node (some (⟨13, .is 12, [10, 4]⟩)) .nil .nil))) (.node (some (⟨2, .word 36, []⟩)) (.node (some (⟨4, .word 100, []⟩)) (.node (some (⟨8, .is 7, [7, 2]⟩)) .nil .nil) (.node (some (⟨12, .is 11, [11]⟩)) .nil .nil)) (.node (some (⟨6, .is 5, [1]⟩)) (.node (some (⟨10, .is 9, [5, 3]⟩)) .nil .nil) .nil)))
+def factT : Trie Entry :=
+  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .word 68, []⟩)) (.node (some (.node ⟨7, .is 6, [5, 1]⟩)) .nil .nil) (.node (some (.node ⟨11, .is 10, [10, 5]⟩)) .nil .nil)) (.node (some (.node ⟨5, .is 4, [1, 2]⟩)) (.node (some (.node ⟨9, .is 8, [6, 8]⟩)) .nil .nil) (.node (some (.node ⟨13, .is 12, [10, 4]⟩)) .nil .nil))) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .word 100, []⟩)) (.node (some (.node ⟨8, .is 7, [7, 2]⟩)) .nil .nil) (.node (some (.node ⟨12, .is 11, [11]⟩)) .nil .nil)) (.node (some (.node ⟨6, .is 5, [1]⟩)) (.node (some (.node ⟨10, .is 9, [5, 3]⟩)) .nil .nil) .nil)))
 
 theorem facts0 : Covered frame src ctx factT 0 14 :=
   covered_of (lo := 0) (n := 14) (by decide +kernel)
@@ -131,7 +131,8 @@ theorem facts0 : Covered frame src ctx factT 0 14 :=
 theorem facts_ok : Covered frame src ctx factT 0 14 :=
   facts0
 
-theorem outs_ok : outsOk src factT 14 (compile Math.checked).outs ctx.outs ctx.outs = true := by decide +kernel
+theorem outs_ok : outsOk src factT 14 (compile Math.checked).outs ctx.outs [13] = true := by
+  decide +kernel
 
 theorem reqs_ok : reqsOk src factT 14 (compile Math.checked).requires reqs [9, 12, 4] = true := by
   decide +kernel

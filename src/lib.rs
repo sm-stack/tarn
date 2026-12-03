@@ -7,4 +7,5 @@ pub mod graph;
 pub mod lift;
 pub mod lower;
 pub mod period;
+pub mod words;
 pub mod yul;

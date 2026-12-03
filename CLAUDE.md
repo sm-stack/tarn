@@ -79,15 +79,33 @@ Decisions already made; do not reopen them without being asked:
   code and `tamper-facts` the facts. Each
   loop has a body of its own in the kernel of words, lowered for the bounds
   it starts from, and its certificate names the source's body it stands
-  for (`Frame.invs`, `BodiesRel`). Keep the source side of
-  a fact open: it is one node today and will be a sum of nodes.
+  for (`Frame.invs`, `BodiesRel`). An entry of the certificate is a fact
+  about one source node or a sum of them (`Entry`); the entries about the
+  outputs and the requirements are named (`O` and `Q` lines), since a node
+  may have several.
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`
   follows the plan with the checker to write every state and the proof that
   joins them (`examples/control`).
-- A graph read from Lean is kept node for node, unfolded and unshared, because
-  the checker tags a word with the source node it is. Folding and sharing are
-  the source's job until there is a certificate for rewriting the graph.
+- A graph read from Lean is kept node for node: the certificate names its
+  nodes. The optimizer lowers a copy with equal nodes shared and constants
+  folded (`FGraph::shared`) and, where that changed anything, the kernel as
+  written too, and keeps the cheaper by gas over `--runs` calls plus 200 a
+  byte: a value shared across the sides of a branch has to stay on the
+  stack, which may cost more than computing it twice or not fit at all (the
+  sponge). `--share 0` lowers only the kernel as written. `words.rs` writes
+  what each node of the result is in the source. A node of the kernel of
+  words may stand for several source nodes, with an entry for each. Where
+  the copy folded a node away, the entry is a sum (`Lin`): a `Form` of
+  source nodes with coefficients, from the sums of what the instruction
+  takes (ADD, ADDMOD, MOD, MULMOD by a constant, p minus) or from another
+  entry about the same word, plus equations of the source (`Eqn`: a node's
+  definition, a constant computed from constants, a product with one) that
+  rewrite the sum without changing it. `convOk` reads a sum that is one
+  node as that node. The generator computes each sum with the checker
+  (`fillSums`), so the optimizer names only premises and equations.
+  Regrouping sums and multiplying by constants are in the rules but not yet
+  in the optimizer.
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
@@ -139,9 +157,9 @@ Ask before running anything much longer than `evm`.
 
 ## Architecture
 
-Pipeline: Lean source -> graph text -> lower -> codegen -> bytecode, kernel
-of words, facts and witness -> `Gen` (runs both checks, writes the artifact
-file) -> one `decide +kernel` per segment and per 400 facts -> `seg_sound`,
+Pipeline: Lean source -> graph text -> shared copy -> lower -> codegen ->
+bytecode, kernel of words, facts and witness -> `Gen` (runs both checks,
+writes the artifact file) -> one `decide +kernel` per segment and per 400 facts -> `seg_sound`,
 `last_sound` and `refine_outcome`. For field arithmetic in a straight line
 the Rust check (`lift.rs`) runs first.
 
@@ -155,7 +173,8 @@ the Rust check (`lift.rs`) runs first.
   `Gen.lean` (untrusted: writes artifact and tamper files).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
-  detection), `lower.rs` (ADD vs ADDMOD from value bounds), `codegen.rs`
+  detection), `lower.rs` (ADD vs ADDMOD from value bounds), `words.rs` (the
+  kernel of words and its certificate), `codegen.rs`
   (stack scheduling by beam search; standalone and fragment forms; its
   `structured` child lays out branches and input-counted loops and writes
   the plan), `lift.rs`
@@ -168,9 +187,10 @@ the Rust check (`lift.rs`) runs first.
   sponge that branches and reverts with a custom error), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
   a table), `babyjubjub` (a public-key check with comparisons and
-  requirements, taken from a Solidity library, alone and as a contract) and
+  requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv` and one-line library
-  functions).
+  functions) and `algebra` (field arithmetic written plainly, for what
+  sharing and folding save).
 
 ### Compiler and Examples
 

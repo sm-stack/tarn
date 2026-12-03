@@ -34,14 +34,12 @@ S 30 31
 U 2
 shlby 33 32
 or 29 34
-U 3
 shrby 35 1
-S 36 37
+S 27 36
 U 1
-shlby 39 38
-or 35 40
-U 1
-shrby 41 1
-S 42 43
-or 41 44
-O 45
+shlby 38 37
+or 35 39
+shrby 40 1
+S 38 41
+or 40 42
+O 43

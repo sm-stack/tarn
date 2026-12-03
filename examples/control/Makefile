@@ -28,14 +28,16 @@ harness:
 lean:
 	cd formal && lake build
 
-# Each corrupted copy of the loop that reads a table must be refused, and
-# each corrupted fact about a loop in the kernel of words.
+# Each corrupted copy of the loop that reads a table must be refused, each
+# corrupted fact about a loop in the kernel of words, and each corrupted sum
+# where a zero was folded away.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) rounds tamper Control.RoundsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.plan RoundsTamper.lean
+	cd formal && $(GEN) pick tamper-facts Control.PickFactsTamper Control.PickArtifact ../artifacts/pick.hex ../artifacts/pick.ir ../artifacts/pick.facts PickFactsTamper.lean
 	cd formal && $(GEN) pow tamper-facts Control.PowFactsTamper Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan PowFactsTamper.lean
 	cd formal && $(GEN) rounds tamper-facts Control.RoundsFactsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.plan RoundsFactsTamper.lean
-	cd formal && lake env lean RoundsTamper.lean && lake env lean PowFactsTamper.lean && lake env lean RoundsFactsTamper.lean
+	cd formal && lake env lean RoundsTamper.lean && lake env lean PowFactsTamper.lean && lake env lean RoundsFactsTamper.lean && lake env lean PickFactsTamper.lean
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Pick.json artifacts/pick.hex 2 5000 $(PICK)

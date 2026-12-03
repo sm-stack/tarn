@@ -57,7 +57,13 @@ exactly. It knows no field arithmetic. Its soundness is proved once
 The second part is a list of facts, each telling how one node of the kernel
 of words stands for a source node and checked against the facts before it.
 The upper check (`Refine.lean`) says from them that the kernel of words
-computes the source; no bytecode appears in it. A branch of that kernel stands for a branch of the source and its
+computes the source; no bytecode appears in it. The source stays as it is
+written and the optimizer works on a copy: it shares what is written twice
+and folds what is constant, and keeps that build unless the kernel as
+written comes out cheaper. A node of the kernel of words may then stand
+for several source nodes, with a fact for each, and where a fold left no
+one node to point at, the fact is a sum of source nodes with the source's
+own equations that turn it back into the node. A branch of that kernel stands for a branch of the source and its
 requirements for the source's, with the same revert data (`refine_outcome`).
 A loop stays a loop: the kernel of words carries its state as words within
 bounds the optimizer states, the body's facts are checked once from those
@@ -74,7 +80,7 @@ version on 5,000 inputs:
 
 | kernel | Adder | solc 0.8.34 | proof |
 |---|---:|---:|---|
-| `pick(c, x)`: `x * x` or `x + x`, by `c` | 62 B, 67 gas | 118 B, 197 gas | `pick_bytecode` |
+| `pick(c, x)`: `x * x` or `x + x`, by `c` | 61 B, 62 gas | 118 B, 197 gas | `pick_bytecode` |
 | `pow(x, n)`: a loop of `n` turns | 108 B, 69 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
 | `rounds(x, n)`: `n` turns, at most 16, each with its constant from a table | 696 B, 303 gas and 129 a turn | 945 B, 565 gas and 169 a turn | `rounds_bytecode` |
 
@@ -94,7 +100,7 @@ with both functions:
 | | size | gas, usable key | gas, random words | proof |
 |---|---:|---:|---:|---|
 | `isValidPublicKey`, solc 0.8.34 | | 2,598 | 537 | none |
-| Adder, no branch | 314 B | 764 | 764 | `key_bytecode` |
+| Adder, no branch | 309 B | 750 | 750 | `key_bytecode` |
 | Adder, stops when the point is off the curve | 329 B | 769 | 214 | `key_early_bytecode` |
 | `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
 | Adder, two requirements | 322 B | 768 | 176, reverting | `key_require_bytecode` |
@@ -105,6 +111,13 @@ does; the contract of both does, and reverts on any other selector as the
 Solidity does. None examines the calldata length or the call's value.
 `key_require_bytecode` says the code reverts exactly where the kernel does,
 and `contract_bytecode` that each selector gets its function.
+
+`examples/algebra` is field arithmetic written as on paper: `(x + y)^2 +
+3 (x + y) + 5` with `x + y` written three times, the constants as sums of
+smaller ones and a zero and a one left in. Compiled as written it is 87 B
+and 177 gas; with equal nodes shared and constants folded, 60 B and 87 gas
+(`plain_bytecode`, about the source as written); the Solidity with the sum
+taken once and the constants worked out is 116 B and 222 gas.
 
 `examples/math` has no field arithmetic at all: every node is a word.
 `mulDiv(a, b, d)` is `a * b / d` with the product in 512 bits, the algorithm
@@ -121,7 +134,7 @@ Three more kernels cover the rest of the word operations:
 
 | kernel | Adder | Solidity | hand-written Yul | proof |
 |---|---:|---:|---:|---|
-| `words(a, b, c)`: average, minimum, subtraction that stops at zero, remainder, sum modulo, two halves packed, bits cleared | 98 B, 239 gas | 174 B, 402 gas | | `words_bytecode` |
+| `words(a, b, c)`: average, minimum, subtraction that stops at zero, remainder, sum modulo, two halves packed, bits cleared | 96 B, 233 gas | 174 B, 402 gas | | `words_bytecode` |
 | `log2(x)`: the highest set bit, by shifts whose amount is computed | 109 B, 196 gas | 230 B, 474 gas | 117 B, 211 gas | `log2_bytecode` |
 | `ints(a, b)`: signed quotient, remainder, comparison and shift, magnitude, power, left shift | 60 B, 234 gas | 129 B, 396 gas | | `ints_bytecode` |
 
@@ -152,6 +165,7 @@ instructions mean is written in `Lang.lean` and has no other check.
       graph.rs         hash-consed field graph, its text form, constant folding
       period.rs        finds a repeated segment (a loop)
       lower.rs         ADD vs ADDMOD from value bounds
+      words.rs         the kernel of words, and the facts that it is the source
       codegen.rs       beam search over stack layouts -> bytecode
       lift.rs          bytecode -> graph again, and the witness for Lean
       yul.rs           `verbatim` wrapper, IR function replacement, solc on Yul
@@ -165,6 +179,8 @@ instructions mean is written in `Lang.lean` and has no other check.
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
+    examples/algebra/  field arithmetic written plainly, for what sharing and
+                       folding save
     examples/math/     word arithmetic only: the 512-bit mulDiv, log2, and
                        one-line functions of words and of signed numbers,
                        against Solidity and hand-written Yul

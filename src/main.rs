@@ -20,10 +20,11 @@
 //! given): the more, the less a byte of code counts against a unit of gas.
 
 use adder::codegen;
-use adder::graph::{parse, parse_contract, FGraph, FNode, Parsed};
+use adder::graph::{parse, parse_contract, Parsed};
 use adder::lift;
 use adder::lower::{self, LOp};
 use adder::period;
+use adder::words::{words, Shared};
 use adder::yul;
 use std::time::Instant;
 
@@ -113,169 +114,80 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     }
 }
 
-/// A lowered kernel as a kernel of words, for the upper check.
-struct Words {
-    /// Its graph text, and the fact each node stands for: fact `k` is about
-    /// node `k`. Each loop body comes first, with the bounds of its state.
-    graph: String,
+/// One build of a kernel for the Lean checker: its code, the kernel of words
+/// it was laid out from with its facts, and the witness or the plan.
+struct Build {
+    tag: &'static str,
+    file: String,
+    code: Vec<u8>,
+    gas: u64,
+    words: String,
     facts: String,
-    /// The node of each lowered operation. An operation that is another's
-    /// word under a new name has that one's node.
-    node: Vec<u32>,
-    /// The same for each loop's body.
-    bodies: Vec<Vec<u32>>,
+    /// The extension of the last file, `wit` or `plan`, and its text.
+    guide: (&'static str, String),
 }
 
-/// One list of lowered operations as nodes and facts. `at` gives the place in
-/// the graph text of the source node an operation computes. A loop body has
-/// `head`, the bounds of its state: its nodes start with the state as words,
-/// then p; a kernel's start with p. `loop_at` gives the place of the source's
-/// node for a component of a loop's result.
-fn listing(
-    low: &lower::Lowered,
-    at: &dyn Fn(usize) -> u32,
-    head: &[ruint::aliases::U256],
-    loop_at: &dyn Fn(u32, u32) -> u32,
-) -> (String, String, Vec<u32>) {
-    let p = adder::field::P;
-    let size = head.len() as u32;
-    let (mut graph, mut facts) = (String::new(), String::new());
-    for (j, bound) in head.iter().enumerate() {
-        // A component nothing reads is still a parameter of the source's body.
-        let var = low.ops.iter().position(|op| *op == LOp::Var(j as u32)).map_or(j as u32, at);
-        graph += &format!("WV {j}\n");
-        facts += &format!("{j} val {var} {bound:x} |\n");
+/// What a build costs over `runs` calls: its gas each time, and 200 gas a
+/// byte once.
+fn cost(gas: u64, bytes: usize, runs: u64) -> u128 {
+    gas as u128 * runs as u128 + 200 * bytes as u128
+}
+
+/// A kernel as read, and the copies of it to lower: with equal nodes shared
+/// and constants folded and, where that changed anything, as it is written.
+/// The cheaper build is kept, so sharing never costs: a value shared across
+/// the sides of a branch must be kept on the stack, which may cost more than
+/// computing it again, or not fit.
+struct Kernel {
+    source: Parsed,
+    copies: Vec<(&'static str, Shared)>,
+}
+
+impl Kernel {
+    fn of(source: Parsed, share: bool) -> Kernel {
+        let copy = |share: bool| Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share);
+        let mut copies = vec![(if share { "shared" } else { "as written" }, copy(share))];
+        let changed = copies[0].1.graph.nodes != source.graph.nodes
+            || copies[0].1.bodies.iter().zip(&source.bodies).any(|(shared, written)| shared.graph.nodes != written.graph.nodes);
+        if share && changed {
+            copies.push(("as written", copy(false)));
+        }
+        Kernel { source, copies }
     }
-    graph += &format!("U {p:x}\n");
-    facts += &format!("{size} lit {p:x} |\n");
-    let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
-    let mut next = size + 1;
-    // The first node of each loop's result, once it is written.
-    let mut results: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
-    for (i, op) in low.ops.iter().enumerate() {
-        let (at, bound) = (at(i), low.bound[i]);
-        let n = |x: u32| node[x as usize];
-        // An exact instruction: the same one in the source, on the same nodes.
-        let exact = |name: &str, args: &[u32]| {
-            let args: Vec<String> = args.iter().map(|&x| n(x).to_string()).collect();
-            (format!("{name} {}", args.join(" ")), format!("is {at} | {}", args.join(" ")))
-        };
-        let (text, fact) = match *op {
-            LOp::OfWord(a) => {
-                node.push(n(a));
-                continue;
-            }
-            LOp::Var(j) => {
-                node.push(j);
-                continue;
-            }
-            // Every component of the result, read or not: the state after
-            // the loop holds them all.
-            LOp::LoopOut(l, j) => {
-                if !results.contains_key(&l) {
-                    let lp = &low.loops[l as usize];
-                    let init: Vec<String> = lp.init.iter().map(|&x| n(x).to_string()).collect();
-                    results.insert(l, next);
-                    for (component, bound) in lp.head.iter().enumerate() {
-                        let source = loop_at(l, component as u32);
-                        graph += &format!("WL {l} {} {component} {}\n", lp.count, init.join(" "));
-                        facts += &format!("{next} val {source} {bound:x} | {}\n", init.join(" "));
-                        next += 1;
+
+    fn words(&self, shared: &Shared, low: &lower::Lowered) -> adder::words::Words {
+        words(&self.source.graph, &self.source.outputs, &self.source.bodies, &self.source.requires, shared, low)
+    }
+
+    /// The cheapest layout among the copies of a kernel that branches, loops
+    /// or requires, placed at code offset `base`.
+    fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
+        let mut best: Option<(codegen::Structured, adder::words::Words)> = None;
+        for (how, shared) in &self.copies {
+            let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+            let lowered = self.words(shared, &low);
+            match codegen::emit_structured(&low, &lowered.node, opt, base, &lowered.bodies) {
+                Ok(built) => {
+                    // With its tables, as it would be alone.
+                    let bytes = built.linked().len();
+                    println!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
+                    println!("  [{label}, {how}] {bytes} B, modelled gas {} on the costlier path, one turn of each loop", built.gas);
+                    let cheaper = best.as_ref().is_none_or(|(kept, _)| cost(built.gas, bytes, opt.runs) < cost(kept.gas, kept.linked().len(), opt.runs));
+                    if cheaper {
+                        best = Some((built, lowered));
                     }
                 }
-                node.push(results[&l] + j);
-                continue;
+                Err(why) => println!("  [{label}, {how}] not emitted: {why}"),
             }
-            // The table is read by the turns left, the parameter after the state.
-            LOp::Pick(t, mask) => {
-                let table: Vec<String> = low.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
-                (format!("K {mask} {size} {}", table.join(" ")), format!("val {at} {:x} |", p - ruint::aliases::U256::from(1)))
-            }
-            LOp::Input(o) | LOp::Word(o) => (format!("W {o}"), format!("word {o} |")),
-            LOp::Const(c) | LOp::Num(c) => (format!("U {c:x}"), format!("lit {c:x} |")),
-            LOp::Add(a, b) => (format!("wadd {} {}", n(a), n(b)), format!("val {at} {bound:x} | {} {}", n(a), n(b))),
-            LOp::Shl(1, a) => (format!("wadd {} {}", n(a), n(a)), format!("val {at} {bound:x} | {} {}", n(a), n(a))),
-            LOp::AddMod(a, b) => {
-                (format!("waddmod {} {} {size}", n(a), n(b)), format!("val {at} {bound:x} | {} {} {size}", n(a), n(b)))
-            }
-            LOp::MulMod(a, b) => {
-                (format!("wmulmod {} {} {size}", n(a), n(b)), format!("val {at} {bound:x} | {} {} {size}", n(a), n(b)))
-            }
-            LOp::Mod(a) => (format!("wmod {} {size}", n(a)), format!("val {at} {bound:x} | {} {size}", n(a))),
-            LOp::Neg(a) => (format!("wsub {size} {}", n(a)), format!("val {at} {bound:x} | {size} {}", n(a))),
-            LOp::Ite(c, x, y) => {
-                let reads = format!("{} {} {}", n(c), n(x), n(y));
-                let tag = if low.word[i] { format!("is {at}") } else { format!("val {at} {bound:x}") };
-                (format!("T {reads}"), format!("{tag} | {reads}"))
-            }
-            LOp::Eq(a, b) => exact("E", &[a, b]),
-            LOp::Lt(a, b) => exact("S", &[a, b]),
-            LOp::IsZero(a) => exact("Z", &[a]),
-            LOp::And(a, b) => exact("D", &[a, b]),
-            LOp::WAdd(a, b) => exact("wadd", &[a, b]),
-            LOp::WSub(a, b) => exact("wsub", &[a, b]),
-            LOp::WMul(a, b) => exact("wmul", &[a, b]),
-            LOp::WDiv(a, b) => exact("wdiv", &[a, b]),
-            LOp::WMod(a, b) => exact("wmod", &[a, b]),
-            LOp::Or(a, b) => exact("or", &[a, b]),
-            LOp::Xor(a, b) => exact("xor", &[a, b]),
-            LOp::Not(a) => exact("not", &[a]),
-            LOp::ShlBy(s, a) => exact("shlby", &[s, a]),
-            LOp::ShrBy(s, a) => exact("shrby", &[s, a]),
-            LOp::Sar(s, a) => exact("sar", &[s, a]),
-            LOp::SDiv(a, b) => exact("sdiv", &[a, b]),
-            LOp::SMod(a, b) => exact("smod", &[a, b]),
-            LOp::SLt(a, b) => exact("slt", &[a, b]),
-            LOp::WExp(a, b) => exact("wexp", &[a, b]),
-            LOp::WAddMod(a, b, m) => exact("waddmod", &[a, b, m]),
-            LOp::WMulMod(a, b, m) => exact("wmulmod", &[a, b, m]),
-            ref other => panic!("no word form for {other:?}"),
-        };
-        graph += &format!("{text}\n");
-        facts += &format!("{next} {fact}\n");
-        node.push(next);
-        next += 1;
+        }
+        best.expect("codegen")
     }
-    (graph, facts, node)
-}
-
-/// `position` gives a source node's place in the graph text, and `g` is the
-/// source. Each loop has a body of its own, lowered for the bounds it starts
-/// from; its facts name the source's body it stands for.
-fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>, g: &FGraph) -> Words {
-    let join = |nodes: &mut dyn Iterator<Item = String>| nodes.collect::<Vec<_>>().join(" ");
-    let (mut graph, mut facts, mut inside) = (String::new(), String::new(), Vec::new());
-    for lp in &low.loops {
-        let (nodes, known, node) = listing(&lp.body, &|i| lp.body.origin[i], &lp.head, &|_, _| panic!("a loop inside a loop"));
-        let next = join(&mut lp.body.outputs.iter().map(|&o| node[o as usize].to_string()));
-        graph += &format!("B\n{nodes}N {next}\n");
-        facts += &format!("B {}\nI {}\n{known}N {next}\n", lp.number, join(&mut lp.head.iter().map(|bound| format!("{bound:x}"))));
-        inside.push(node);
-    }
-    let result = |l: u32, j: u32| {
-        let id = g.nodes.iter().position(|node| *node == FNode::Loop(l, j)).expect("the source has a node for each component of a loop");
-        position[&(id as u32)]
-    };
-    let (nodes, known, node) = listing(low, &|i| position[&low.origin[i]], &[], &result);
-    graph += &nodes;
-    facts += &known;
-    graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize].to_string())));
-    if !low.requires.is_empty() {
-        let hex = |data: &[u8]| data.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let reqs: Vec<String> = low
-            .requires
-            .iter()
-            .map(|(r, data)| if data.is_empty() { node[*r as usize].to_string() } else { format!("{}:{}", node[*r as usize], hex(data)) })
-            .collect();
-        graph += &format!("Q {}\n", reqs.join(" "));
-    }
-    Words { graph, facts, node, bodies: inside }
 }
 
 /// A contract of several functions: a dispatcher on the selector, then each
 /// function's code, entered with an empty stack. The plan gives the
 /// dispatcher's steps and each function's own plan.
-fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &codegen::Options) {
+fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &codegen::Options, share: bool) {
     // PUSH0 CALLDATALOAD PUSH1 224 SHR; a test of 11 bytes for each function; PUSH0 PUSH0 REVERT.
     let mut code = vec![0x5f, 0x35, 0x60, 0xe0, 0x1c];
     let mut at = code.len() + 11 * functions.len() + 3;
@@ -285,13 +197,11 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
     // Each function's kernel of words and facts, after an `X <selector>` line.
     let (mut graphs, mut facts) = (String::new(), String::new());
     println!("{name}: {} functions", functions.len());
-    for (selector, Parsed { graph: g, outputs, position, bodies: loops, requires, .. }) in functions {
-        let low = lower::lower_structured(&g, &outputs, &loops, &requires);
-        let lowered = words(&low, &position, &g);
+    for (selector, parsed) in functions {
+        let kernel = Kernel::of(parsed, share);
         // The function starts after a JUMPDEST and the POP of the selector.
-        let built = codegen::emit_structured(&low, &lowered.node, opt, at + 2, &lowered.bodies).expect("codegen");
-        println!("  [{selector:08x}] {} (model {})", op_counts(&low.ops), low.cost);
-        println!("  [{selector:08x}] {} B at offset {at}, modelled gas {} on the costlier path", built.code.len() + 2, built.gas);
+        let (built, lowered) = kernel.structured(opt, at + 2, &format!("{selector:08x}"));
+        println!("  [{selector:08x}] {} B at offset {at}", built.code.len() + 2);
         // DUP1 PUSH4 selector EQ PUSH2 target JUMPI
         code.push(0x80);
         code.push(0x63);
@@ -319,67 +229,41 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
     std::fs::write(format!("{outdir}/{name}.facts"), facts).expect("write");
 }
 
-/// Bytecode for the Lean checker, straight-line and looped, each with what
-/// the checker needs: the kernel of words the code was laid out from, the
-/// fact each of its nodes stands for in the source, and the witness: per
-/// arithmetic instruction, in execution order, the node of that kernel it
-/// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
-    let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
-    if !functions.is_empty() {
-        std::fs::create_dir_all(outdir).expect("create outdir");
-        return lean_contract(functions, outdir, name, opt);
-    }
-    let Parsed { graph: g, outputs, position, bodies, requires, .. } = read_graph(path);
-    println!("{name}: {} distinct nodes", g.nodes.len());
-    std::fs::create_dir_all(outdir).expect("create outdir");
-
-    // A kernel with more than field arithmetic in a straight line: the code
-    // comes with a plan of its pieces, which carries the witness. The Rust
-    // check knows field arithmetic only and follows no branch on an input.
-    if !g.plain() || !requires.is_empty() {
-        let low = lower::lower_structured(&g, &outputs, &bodies, &requires);
-        let lowered = words(&low, &position, &g);
-        let built = codegen::emit_structured(&low, &lowered.node, opt, 0, &lowered.bodies).expect("codegen");
-        println!("  [structured] {} (model {})", op_counts(&low.ops), low.cost);
-        let code = built.linked();
-        println!("  [structured] bytecode {} B, modelled gas {} on the costlier path, one turn of each loop", code.len(), built.gas);
-        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code)).expect("write");
-        std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
-        std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
-        std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
-        return;
-    }
-
-    let found = period::find(&lower::graph_shapes(&g));
-    let mut builds = vec![("flat", None, name.to_string())];
+/// The builds of field arithmetic in a straight line from one copy: flat,
+/// and with its repeated part as a loop if it has one. Each passes the Rust
+/// check against the source as read.
+fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codegen::Options) -> Vec<Build> {
+    let (source, g, outputs) = (&kernel.source, &shared.graph, &shared.outputs);
+    let found = period::find(&lower::graph_shapes(g));
+    let mut wanted = vec![("flat", None, name.to_string())];
     if let Some(p) = found.as_ref() {
-        builds.push(("loop", Some(p), format!("{name}-loop")));
+        wanted.push(("loop", Some(p), format!("{name}-loop")));
     }
-    for (tag, looped, file) in builds {
+    let mut builds = Vec::new();
+    for (tag, looped, file) in wanted {
         // Additions only: the Lean semantics has no SHL.
-        let low = lower::lower(&g, &outputs, looped, false);
+        let low = lower::lower(g, outputs, looped, false);
         let period = looped.and_then(|p| low.period(p));
         if looped.is_some() && period.is_none() {
-            println!("  [loop] iterations lowered differently; skipped");
+            println!("  [loop, {how}] iterations lowered differently; skipped");
             continue;
         }
         let emitted = match codegen::emit(&low, period.as_ref(), opt) {
             Ok(emitted) => emitted,
             Err(why) => {
-                println!("  [{tag}] not emitted: {why}");
+                println!("  [{tag}, {how}] not emitted: {why}");
                 continue;
             }
         };
-        println!("  [{tag}] {} (model {})", op_counts(&low.ops), low.cost);
-        println!("  [{tag}] bytecode {} B, modelled gas {}", emitted.code.len(), emitted.gas);
+        println!("  [{tag}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
+        println!("  [{tag}, {how}] bytecode {} B, modelled gas {}", emitted.code.len(), emitted.gas);
         let lifted = lift::lift(&emitted.code).expect("lift");
-        lift::check(&lifted, &g, &outputs).expect("check");
-        let made = lift::witness(&lifted, &g).expect("witness");
-        println!("  [{tag}] check PASS, {} steps, witness of {} nodes", lifted.steps, made.len());
+        lift::check(&lifted, &source.graph, &source.outputs).expect("check");
+        let made = lift::witness(&lifted, &source.graph).expect("witness");
+        println!("  [{tag}, {how}] check PASS, {} steps, witness of {} nodes", lifted.steps, made.len());
         // An instruction that ran makes the operation of its source node:
         // the reduced copy if it is a MOD, the operation itself if not.
-        let lowered = words(&low, &position, &g);
+        let lowered = kernel.words(shared, &low);
         let mut of: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
         for (i, op) in low.ops.iter().enumerate() {
             of.entry((low.origin[i], matches!(op, LOp::Mod(_)))).or_insert(lowered.node[i]);
@@ -388,12 +272,53 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
             .trace
             .iter()
             .zip(&made)
-            .map(|(&ran, &source)| of[&(source, matches!(lifted.nodes[ran as usize], lift::WNode::Mod(_)))].to_string())
+            .map(|(&ran, &made)| of[&(shared.to[made as usize], matches!(lifted.nodes[ran as usize], lift::WNode::Mod(_)))].to_string())
             .collect();
-        std::fs::write(format!("{outdir}/{file}.hex"), to_hex(&emitted.code)).expect("write");
-        std::fs::write(format!("{outdir}/{file}.ir"), lowered.graph).expect("write");
-        std::fs::write(format!("{outdir}/{file}.facts"), lowered.facts).expect("write");
-        std::fs::write(format!("{outdir}/{file}.wit"), wit.join(" ") + "\n").expect("write");
+        builds.push(Build { tag, file, code: emitted.code, gas: emitted.gas, words: lowered.graph, facts: lowered.facts, guide: ("wit", wit.join(" ") + "\n") });
+    }
+    builds
+}
+
+/// Bytecode for the Lean checker, straight-line and looped, each with what
+/// the checker needs: the kernel of words the code was laid out from, the
+/// fact each of its nodes stands for in the source, and the witness: per
+/// arithmetic instruction, in execution order, the node of that kernel it
+/// makes.
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: bool) {
+    let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
+    std::fs::create_dir_all(outdir).expect("create outdir");
+    if !functions.is_empty() {
+        return lean_contract(functions, outdir, name, opt, share);
+    }
+    let kernel = Kernel::of(read_graph(path), share);
+    let source = &kernel.source;
+    println!("{name}: {} nodes, {} in the copy that is lowered", source.graph.nodes.len(), kernel.copies[0].1.graph.nodes.len());
+
+    // A kernel with more than field arithmetic in a straight line: the code
+    // comes with a plan of its pieces, which carries the witness. The Rust
+    // check knows field arithmetic only and follows no branch on an input.
+    let mut builds: Vec<Build> = Vec::new();
+    if !source.graph.plain() || !source.requires.is_empty() {
+        let (built, lowered) = kernel.structured(opt, 0, "structured");
+        let code = built.linked();
+        builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, guide: ("plan", built.plan.join("\n") + "\n") });
+    } else {
+        for (how, shared) in &kernel.copies {
+            for build in straight(&kernel, how, shared, name, opt) {
+                match builds.iter_mut().find(|kept| kept.file == build.file) {
+                    Some(kept) if cost(build.gas, build.code.len(), opt.runs) < cost(kept.gas, kept.code.len(), opt.runs) => *kept = build,
+                    Some(_) => {}
+                    None => builds.push(build),
+                }
+            }
+        }
+    }
+    for build in builds {
+        println!("  [{}] kept: {} B, modelled gas {}", build.tag, build.code.len(), build.gas);
+        std::fs::write(format!("{outdir}/{}.hex", build.file), to_hex(&build.code)).expect("write");
+        std::fs::write(format!("{outdir}/{}.ir", build.file), build.words).expect("write");
+        std::fs::write(format!("{outdir}/{}.facts", build.file), build.facts).expect("write");
+        std::fs::write(format!("{outdir}/{}.{}", build.file, build.guide.0), build.guide.1).expect("write");
     }
 }
 
@@ -504,11 +429,18 @@ fn compile_yul(input: &str, out: &str) {
     println!("{out}: {} B", code.len() / 2);
 }
 
+/// `--share 0` lowers the source as it is written: for measuring what
+/// sharing equal nodes and folding constants gains.
+fn sharing(args: &[String]) -> bool {
+    !args.chunks(2).any(|pair| pair[0] == "--share" && pair[1] == "0")
+}
+
 fn options(args: &[String]) -> codegen::Options {
     let mut opt = codegen::Options::default();
     for pair in args.chunks(2) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
+            "--share" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             "--swap" => opt.max_swap = value,
@@ -525,7 +457,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..])),
+        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..])),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

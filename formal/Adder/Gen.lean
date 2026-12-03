@@ -179,10 +179,14 @@ def requirements (reqs : List (Nat × List Nat)) : String :=
 /-! ### Through a kernel of words
 
 The optimizer writes the kernel of words its code was laid out from, in
-the graph text; the fact each of its nodes stands for, one a line as
-`<node> lit <hex> |`, `<node> word <offset> |`, `<node> val <source node> <hex bound> | <facts>`
-or `<node> is <source node> | <facts>`; and the node each arithmetic
-instruction computes. The file then holds two checks: the code against the
+the graph text; the entries that say what its nodes stand for, one a line
+and numbered from 0, as `<node> lit <hex> |`, `<node> word <offset> |`,
+`<node> val <source node> <hex bound> | <entries>`,
+`<node> is <source node> | <entries>` or, for a sum of source nodes,
+`<node> lin <same> | <entry>:<source node> ... | <hex times>:<d, c or m>:<source node> ...`,
+whose sum and bound the generator computes with the checker; then `O` and
+`Q` lines with the entries about the outputs and the requirements; and the
+node each arithmetic instruction computes. The file then holds two checks: the code against the
 kernel of words (the lower check), and that kernel against the source (the
 upper check, `Refine.lean`). -/
 
@@ -246,15 +250,31 @@ def parseWords (text : String) :
       | none => throw s!"not a node of a kernel of words: {line}"
   return (nodes, outs, reqs, bodies)
 
-def parseFact (line : String) : Option Fact :=
+def parseEntry (line : String) : Option Entry :=
   match line.splitOn "|" with
   | [claim, pre] =>
     let pre := (words pre).filterMap String.toNat?
     match words claim with
-    | [w, "lit", h] => w.toNat?.map fun w => ⟨w, .lit (hexNat h), pre⟩
-    | [w, "word", o] => do return ⟨← w.toNat?, .word (← o.toNat?), pre⟩
-    | [w, "val", r, h] => do return ⟨← w.toNat?, .val (← r.toNat?) (hexNat h), pre⟩
-    | [w, "is", r] => do return ⟨← w.toNat?, .is (← r.toNat?), pre⟩
+    | [w, "lit", h] => w.toNat?.map fun w => .node ⟨w, .lit (hexNat h), pre⟩
+    | [w, "word", o] => do return .node ⟨← w.toNat?, .word (← o.toNat?), pre⟩
+    | [w, "val", r, h] => do return .node ⟨← w.toNat?, .val (← r.toNat?) (hexNat h), pre⟩
+    | [w, "is", r] => do return .node ⟨← w.toNat?, .is (← r.toNat?), pre⟩
+    | _ => none
+  | [claim, pre, eqs] =>
+    match words claim with
+    | [w, "lin", same] => do
+      let pre ← (words pre).mapM fun pair =>
+        match pair.splitOn ":" with
+        | [i, s] => do return (← i.toNat?, ← s.toNat?)
+        | _ => none
+      let eqs ← (words eqs).mapM fun eq =>
+        match eq.splitOn ":" with
+        | [m, "d", r] => r.toNat?.map (hexNat m, Eqn.defn ·)
+        | [m, "c", r] => r.toNat?.map (hexNat m, Eqn.const ·)
+        | [m, "m", r] => r.toNat?.map (hexNat m, Eqn.mulc ·)
+        | _ => none
+      -- The sum and the bound are filled in by `fillSums`.
+      return .lin ⟨← w.toNat?, ⟨0, []⟩, 0, same == "1", pre, eqs⟩
     | _ => none
   | _ => none
 
@@ -264,16 +284,26 @@ def parseFact (line : String) : Option Fact :=
 structure BodyFacts where
   src : Nat
   inv : List Nat
-  facts : List Fact
+  facts : List Entry
   next : List Nat
 
+/-- What a facts file holds: the certificate of each loop body, the kernel's
+    entries, and the entries about its outputs and its requirements. -/
+structure Facts where
+  bodies : List BodyFacts
+  entries : List Entry
+  outs : List Nat
+  reqs : List Nat
+
 /-- The facts of each loop body, as `B <source body>`, `I <hex bounds>`, its
-    facts and `N <facts of the next state>`, then the kernel's. -/
-def parseFacts (text : String) : Except String (List BodyFacts × List Fact) := do
-  let mut facts : List Fact := []
+    entries and `N <entries of the next state>`, then the kernel's. -/
+def parseFacts (text : String) : Except String Facts := do
+  let mut facts : List Entry := []
   let mut inv : List Nat := []
   let mut src := 0
   let mut bodies : List BodyFacts := []
+  let mut outs : List Nat := []
+  let mut reqs : List Nat := []
   for line in (text.splitOn "\n").filter (· ≠ "") do
     if line.startsWith "B" then
       if !facts.isEmpty then throw "a loop body after the kernel's facts"
@@ -286,13 +316,46 @@ def parseFacts (text : String) : Except String (List BodyFacts × List Fact) := 
       bodies := bodies ++ [⟨src, inv, facts, (words line).filterMap String.toNat?⟩]
       facts := []
       inv := []
+    else if line.startsWith "O" then
+      outs := (words line).filterMap String.toNat?
+    else if line.startsWith "Q" then
+      reqs := (words line).filterMap String.toNat?
     else
-      match parseFact line with
+      match parseEntry line with
       | some f => facts := facts ++ [f]
       | none => throw s!"not a fact: {line}"
-  return (bodies, facts)
+  return ⟨bodies, facts, outs, reqs⟩
+
+/-- Each sum given what the checker computes from its premises and equations. -/
+def fillSums (src ir : Ctx) (entries : List Entry) : Except String (List Entry) := do
+  let mut T : Trie Entry := .nil
+  let mut filled : Array Entry := #[]
+  for e in entries do
+    let k := filled.size
+    let e' ← match e with
+      | .lin l =>
+        match (ir.node l.w).bind (linForm src T k l) with
+        | some (F, b) => pure (Entry.lin { l with form := F, bound := b })
+        | none => throw s!"entry {k}: the sum of node {l.w} does not follow from its premises and equations"
+      | e => pure e
+    T := set 64 T k e'
+    filled := filled.push e'
+  return filled.toList
 
 def fact (f : Fact) : String := s!"⟨{f.w}, {tag f.tag}, {list (f.pre.map toString)}⟩"
+
+def lin (l : Lin) : String :=
+  let pair (p : Nat × Nat) : String := s!"({p.1}, {hex p.2})"
+  let eq : Nat × Eqn → String
+    | (m, .defn r) => s!"({hex m}, .defn {r})"
+    | (m, .const r) => s!"({hex m}, .const {r})"
+    | (m, .mulc r) => s!"({hex m}, .mulc {r})"
+  s!"⟨{l.w}, ⟨{hex l.form.c0}, {list (l.form.terms.map pair)}⟩, {hex l.bound}, {l.same}, " ++
+    s!"{list (l.pre.map fun p => s!"({p.1}, {p.2})")}, {list (l.eqs.map eq)}⟩"
+
+def entry : Entry → String
+  | .node f => s!".node {fact f}"
+  | .lin l => s!".lin {lin l}"
 
 /-- What the two checks share: the kernel of words and the source, each with
     its context, and the facts. -/
@@ -300,7 +363,10 @@ structure Lowered where
   nodes : List Node
   outs : List Nat
   reqs : List (Nat × List Nat)
-  facts : List Fact
+  facts : List Entry
+  /-- The entries about the outputs and about the requirements. -/
+  outFacts : List Nat
+  reqFacts : List Nat
   /-- The context of the code against the kernel of words. -/
   low : Ctx
   /-- The context of the source kernel, for the facts' tags. -/
@@ -313,14 +379,19 @@ structure Lowered where
 
 def lowered (k : K (List V)) (code : List Nat) (irText factsText : String) : Except String Lowered := do
   let (nodes, outs, reqs, bodies) ← parseWords irText
-  let (bodyFacts, facts) ← parseFacts factsText
+  let certificate ← parseFacts factsText
   let (table, stop) := tableOf code
   let source := compile k
-  if bodies.length ≠ bodyFacts.length ∨ bodyFacts.any (fun cert => source.bodies.length ≤ cert.src) then
+  if bodies.length ≠ certificate.bodies.length ∨
+      certificate.bodies.any (fun cert => source.bodies.length ≤ cert.src) then
     throw "the loop bodies of the kernel of words do not each stand for a body of the source"
-  return ⟨nodes, outs, reqs, facts, ⟨ofList nodes, nodes.length, table, stop, code, outs⟩,
-    ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩, bodies, bodyFacts,
-    ⟨[], bodyFacts.map fun cert => (cert.inv, cert.src)⟩⟩
+  let alone (nodes : List Node) : Ctx := ⟨ofList nodes, nodes.length, .nil, 0, [], []⟩
+  let (low, src) : Ctx × Ctx := (⟨ofList nodes, nodes.length, table, stop, code, outs⟩, alone source.nodes)
+  let bodyFacts ← (bodies.zip certificate.bodies).mapM fun (body, cert) => do
+    let some srcBody := bodyAt source.bodies cert.src | throw s!"the source has no loop body {cert.src}"
+    return { cert with facts := ← fillSums (alone srcBody.nodes) (alone body.nodes) cert.facts }
+  return ⟨nodes, outs, reqs, ← fillSums src low certificate.entries, certificate.outs, certificate.reqs, low, src,
+    bodies, bodyFacts, ⟨[], bodyFacts.map fun cert => (cert.inv, cert.src)⟩⟩
 
 /-- A context for nodes alone: of a source kernel, or of a loop body. -/
 def bare (nodes : List Node) : Ctx := ⟨ofList nodes, nodes.length, .nil, 0, [], []⟩
@@ -368,15 +439,15 @@ def upper (k : K (List V)) (l : Lowered) (source : String) : Except String Strin
     out := out ++ "/-- The bound of each component of the state at the head of every turn. -/\n"
     out := out ++ s!"def inv{b} : List Nat := {list (cert.inv.map hex)}\n\n"
     out := out ++ s!"abbrev frame{b} : Frame := ⟨inv{b}, []⟩\n\n"
-    out := out ++ s!"def bfactT{b} : Trie Fact :=\n  {trie fact T}\n\n"
+    out := out ++ s!"def bfactT{b} : Trie Entry :=\n  {trie entry T}\n\n"
     out := out ++ coveredText s!"bfacts{b}_" s!"frame{b}" s!"srcB{b}" s!"lowB{b}" s!"bfactT{b}" m
     out := out ++ "/-- The next state stands for the source's, within the same bounds. -/\n"
     out := out ++ s!"theorem bnext{b} : bodyOk srcB{b} bfactT{b} {m} inv{b} srcNext{b} lowNext{b} "
     out := out ++ s!"{list (cert.next.map toString)} = true := by\n  decide +kernel\n\n"
     b := b + 1
   if !factsOk l.frame l.src c factT 0 n then throw "the upper check refuses a fact"
-  if !outsOk l.src factT n (compile k).outs l.outs l.outs then throw "an output is not exactly its source node"
-  if !reqsOk l.src factT n (compile k).requires l.reqs (l.reqs.map (·.1)) then
+  if !outsOk l.src factT n (compile k).outs l.outs l.outFacts then throw "an output is not exactly its source node"
+  if !reqsOk l.src factT n (compile k).requires l.reqs l.reqFacts then
     throw "a requirement is not exactly its source node, or reverts with other data"
   let numbers := List.range l.bodies.length
   let sources := l.bodyFacts.map (·.src)
@@ -393,9 +464,10 @@ def upper (k : K (List V)) (l : Lowered) (source : String) : Except String Strin
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
   out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
   out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
-  out := out ++ s!"def factT : Trie Fact :=\n  {trie fact factT}\n\n"
+  out := out ++ s!"def factT : Trie Entry :=\n  {trie entry factT}\n\n"
   out := out ++ coveredText "facts" "frame" "src" "ctx" "factT" n
-  out := out ++ s!"theorem outs_ok : outsOk src factT {n} {source}.outs ctx.outs ctx.outs = true := by decide +kernel\n\n"
+  out := out ++ s!"theorem outs_ok : outsOk src factT {n} {source}.outs ctx.outs {list (l.outFacts.map toString)} = true := by\n"
+  out := out ++ "  decide +kernel\n\n"
   return out
 
 /-- How the kernel of words is read, and the proof that its loops are the
@@ -484,10 +556,16 @@ def artifact (k : K (List V)) (t : Target) (codeHex irText factsText : String) (
 /-- The corruptions of one list of facts the upper check must refuse, of each
     kind the list has, as text: each fact is put in the place of an honest
     one and checked against the honest table, named as in the artifact file. -/
-def refusedFacts (F : Frame) (src low : Ctx) (nodes : List Node) (facts : List Fact)
+def refusedFacts (F : Frame) (src low : Ctx) (nodes : List Node) (entries : List Entry)
     (names : String) : Except String (String × Nat) := do
-  let T := ofList facts
-  let numbered := facts.zip (List.range facts.length)
+  let T := ofList entries
+  let all := entries.zip (List.range entries.length)
+  let numbered : List (Fact × Nat) := all.filterMap fun
+    | (.node f, at_) => some (f, at_)
+    | _ => none
+  let sums : List (Lin × Nat) := all.filterMap fun
+    | (.lin l, at_) => some (l, at_)
+    | _ => none
   let nodeOf (f : Fact) : Option Node := nodes[f.w]?
   let residue (f : Fact) : Bool := match f.tag with
     | .val _ _ => true
@@ -503,6 +581,9 @@ def refusedFacts (F : Frame) (src low : Ctx) (nodes : List Node) (facts : List F
   let isVar (f : Fact) : Bool := match nodeOf f with | some (.wvar _) => true | _ => false
   let isPick (f : Fact) : Bool := match nodeOf f with | some (.pick _ _ _) => true | _ => false
   let isLoop (f : Fact) : Bool := match nodeOf f with | some (.wloop _ _ _ _) => true | _ => false
+  let isSum (f : Fact) : Bool := match f.pre.head?.bind (entries[·]?) with
+    | some (.lin _) => true
+    | _ => false
   let lower (f : Fact) : Fact := match f.tag with
     | .val r b => { f with tag := .val r (b - 1) }
     | _ => f
@@ -528,7 +609,9 @@ def refusedFacts (F : Frame) (src low : Ctx) (nodes : List Node) (facts : List F
     ("the state a loop ends in within a bound below the certificate's", isLoop, lower),
     ("a loop said to end in another component of its state", isLoop, other),
     ("a loop resting on the fact about another node than it starts from", isLoop,
-      fun f => { f with pre := 0 :: f.pre.drop 1 })]
+      fun f => { f with pre := 0 :: f.pre.drop 1 }),
+    ("a word said to stand for a source node its sum is not", isSum, other),
+    ("a word said to be within a bound below its sum's", isSum, lower)]
   let mut out := ""
   let mut count := 0
   for (what, pick, corrupt) in kinds do
@@ -537,6 +620,24 @@ def refusedFacts (F : Frame) (src low : Ctx) (nodes : List Node) (facts : List F
         | throw s!"the upper check accepts every corrupted fact of a kind: {what}"
       out := out ++ s!"/-! Refused: {what}. -/\n\n"
       out := out ++ s!"example : factAt {names} {number} {fact f} = false := by\n"
+      out := out ++ "  decide +kernel\n\n"
+      count := count + 1
+  -- Sums: of each corruption, the first the check refuses.
+  let sumKinds : List (String × (Lin → Bool) × (Lin → Lin)) := [
+    ("a sum with one coefficient changed", fun _ => true, fun l => { l with form := match l.form.terms with
+      | (r, c) :: rest => ⟨l.form.c0, (r, c + 1) :: rest⟩
+      | [] => ⟨l.form.c0 + 1, []⟩ }),
+    ("a sum within a bound below what its premises give", fun _ => true, fun l => { l with bound := l.bound - 1 }),
+    ("a sum that leaves out an equation it needs", fun l => !l.eqs.isEmpty, fun l => { l with eqs := l.eqs.drop 1 }),
+    ("a sum resting on an entry about another node", fun l => !l.pre.isEmpty,
+      fun l => { l with pre := l.pre.map fun (i, s) => (i - 1, s) })]
+  for (what, pick, corrupt) in sumKinds do
+    if sums.any fun (l, _) => pick l then
+      let some (l, number) := (sums.find? fun (l, at_) => pick l && !linAt src low T at_ (corrupt l)).map
+          fun (l, at_) => (corrupt l, at_)
+        | throw s!"the upper check accepts every corrupted sum of a kind: {what}"
+      out := out ++ s!"/-! Refused: {what}. -/\n\n"
+      out := out ++ s!"example : linAt {" ".intercalate ((names.splitOn " ").drop 1)} {number} {lin l} = false := by\n"
       out := out ++ "  decide +kernel\n\n"
       count := count + 1
   return (out, count)
@@ -564,7 +665,9 @@ def tamperFacts (k : K (List V)) (t : Target) (artifact : String) (codeHex irTex
     out := out ++ text
     count := count + cases
     -- The bounds one below what the facts give the next state.
-    let reached := cert.next.map fun at_ => (cert.facts[at_]?.map (bnd ·.tag)).getD 0
+    let reached := cert.next.map fun at_ => match cert.facts[at_]? with
+      | some (.node f) => bnd f.tag
+      | _ => 0
     let tight := reached.map (· - 1)
     if bodyOk sc T m tight srcBody.next low.next cert.next then
       throw "the upper check accepts a turn that leaves the state above its bounds"
@@ -580,7 +683,9 @@ def tamperFacts (k : K (List V)) (t : Target) (artifact : String) (codeHex irTex
   count := count + cases
   -- The fact about a loop's result, with its body said to stand for the
   -- source's next body.
-  let numbered := l.facts.zip (List.range l.facts.length)
+  let numbered := (l.facts.zip (List.range l.facts.length)).filterMap fun
+    | (.node f, at_) => some (f, at_)
+    | _ => none
   match numbered.find? fun (f, _) => match l.nodes[f.w]? with
       | some (.wloop _ _ _ _) => true
       | _ => false with
@@ -598,7 +703,7 @@ def tamperFacts (k : K (List V)) (t : Target) (artifact : String) (codeHex irTex
   | (r, data) :: rest =>
     let corrupted := (r, data ++ [1]) :: rest
     let n := l.facts.length
-    let ks := l.reqs.map (·.1)
+    let ks := l.reqFacts
     if reqsOk l.src (ofList l.facts) n (compile k).requires corrupted ks then
       throw "the upper check accepts a requirement that reverts with other data"
     out := out ++ "/-! Refused: a requirement that reverts with other data. -/\n\n"
@@ -994,7 +1099,7 @@ def structured (k : K (List V)) (t : Target) (codeHex irText factsText plan : St
   out := out ++ s!"    Runs cd ctx.code {reading.goal} :=\n"
   out := out ++ s!"  have h := start_ok cd {low}\n  {term}\n\n"
   out := out ++ above
-  out := out ++ s!"theorem reqs_ok : reqsOk src factT {l.facts.length} {source}.requires reqs {list (l.reqs.map (toString ·.1))} = true := by\n"
+  out := out ++ s!"theorem reqs_ok : reqsOk src factT {l.facts.length} {source}.requires reqs {list (l.reqFacts.map toString)} = true := by\n"
   out := out ++ "  decide +kernel\n\n"
   let sem := s!"(loopsOf cd {source}.bodies) noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code does what the source kernel says: it reverts\n"
@@ -1171,7 +1276,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     out := out ++ "theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)\n"
     out := out ++ s!"    (h : StateOk cd {low} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
     out := out ++ above
-    out := out ++ s!"theorem reqs_ok : reqsOk src factT {l.facts.length} {source}.requires reqs {list (l.reqs.map (toString ·.1))} = true := by\n"
+    out := out ++ s!"theorem reqs_ok : reqsOk src factT {l.facts.length} {source}.requires reqs {list (l.reqFacts.map toString)} = true := by\n"
     out := out ++ "  decide +kernel\n\n"
     out := out ++ "/-- The same, as what a call with this selector does to the contract: the\n"
     out := out ++ "    kernel of words does what the source kernel does. -/\n"

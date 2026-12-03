@@ -1,0 +1,12 @@
+[profile.default]
+src = "src"
+out = "out-r500"
+cache_path = "cache-r500"
+solc_version = "0.8.34"
+via_ir = true
+optimizer = true
+optimizer_runs = 500
+evm_version = "osaka"
+bytecode_hash = "none"
+cbor_metadata = false
+remappings = ["src/=src/"]

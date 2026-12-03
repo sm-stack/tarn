@@ -1,0 +1,9 @@
+name = "algebra"
+defaultTargets = ["Algebra"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Algebra"

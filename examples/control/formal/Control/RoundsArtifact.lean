@@ -162,8 +162,8 @@ def inv0 : List Nat := [0xffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
 abbrev frame0 : Frame := ⟨inv0, []⟩
 
-def bfactT0 : Trie Fact :=
-  (.node (some (⟨0, .val 0 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, []⟩)) (.node (some (⟨1, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [0, 2, 1]⟩)) .nil .nil) (.node (some (⟨5, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [4, 4, 1]⟩)) .nil .nil)) (.node (some (⟨2, .val 1 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, []⟩)) (.node (some (⟨4, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 1]⟩)) .nil .nil) (.node (some (⟨6, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 5, 1]⟩)) .nil .nil)))
+def bfactT0 : Trie Entry :=
+  (.node (some (.node ⟨1, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .val 0 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, []⟩)) (.node (some (.node ⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) .nil .nil) (.node (some (.node ⟨5, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [4, 4, 0]⟩)) .nil .nil)) (.node (some (.node ⟨2, .val 1 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, []⟩)) (.node (some (.node ⟨4, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) .nil .nil) (.node (some (.node ⟨6, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 5, 0]⟩)) .nil .nil)))
 
 theorem bfacts0_0 : Covered frame0 srcB0 lowB0 bfactT0 0 7 :=
   covered_of (lo := 0) (n := 7) (by decide +kernel)
@@ -192,8 +192,8 @@ abbrev src : Ctx := ⟨srcT, 5, .nil, 0, [], []⟩
 theorem src_ok : CtxOk (compile Control.rounds).nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
-def factT : Trie Fact :=
-  (.node (some (⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨1, .word 4, []⟩)) (.node (some (⟨3, .lit 0x11, []⟩)) .nil .nil) (.node (some (⟨5, .val 4 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, [1]⟩)) .nil .nil)) (.node (some (⟨2, .word 36, []⟩)) (.node (some (⟨4, .is 3, [2, 3]⟩)) .nil .nil) (.node (some (⟨6, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [5, 0]⟩)) .nil .nil)))
+def factT : Trie Entry :=
+  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .lit 0x11, []⟩)) .nil .nil) (.node (some (.node ⟨5, .val 4 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, [1]⟩)) .nil .nil)) (.node (some (.node ⟨2, .word 36, []⟩)) (.node (some (.node ⟨4, .is 3, [2, 3]⟩)) .nil .nil) (.node (some (.node ⟨6, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [5, 0]⟩)) .nil .nil)))
 
 theorem facts0 : Covered frame src ctx factT 0 7 :=
   covered_of (lo := 0) (n := 7) (by decide +kernel)
@@ -201,7 +201,8 @@ theorem facts0 : Covered frame src ctx factT 0 7 :=
 theorem facts_ok : Covered frame src ctx factT 0 7 :=
   facts0
 
-theorem outs_ok : outsOk src factT 7 (compile Control.rounds).outs ctx.outs ctx.outs = true := by decide +kernel
+theorem outs_ok : outsOk src factT 7 (compile Control.rounds).outs ctx.outs [6] = true := by
+  decide +kernel
 
 theorem reqs_ok : reqsOk src factT 7 (compile Control.rounds).requires reqs [4] = true := by
   decide +kernel

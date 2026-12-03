@@ -147,8 +147,8 @@ def inv0 : List Nat := [0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f5
 
 abbrev frame0 : Frame := ⟨inv0, []⟩
 
-def bfactT0 : Trie Fact :=
-  (.node (some (⟨0, .val 0 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, []⟩)) (.node (some (⟨1, .val 1 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, []⟩)) (.node (some (⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [0, 1, 2]⟩)) .nil .nil) .nil) (.node (some (⟨2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) .nil .nil))
+def bfactT0 : Trie Entry :=
+  (.node (some (.node ⟨2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .val 0 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, []⟩)) (.node (some (.node ⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) .nil .nil) .nil) (.node (some (.node ⟨1, .val 1 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, []⟩)) .nil .nil))
 
 theorem bfacts0_0 : Covered frame0 srcB0 lowB0 bfactT0 0 4 :=
   covered_of (lo := 0) (n := 4) (by decide +kernel)
@@ -157,7 +157,7 @@ theorem bfacts0__ok : Covered frame0 srcB0 lowB0 bfactT0 0 4 :=
   bfacts0_0
 
 /-- The next state stands for the source's, within the same bounds. -/
-theorem bnext0 : bodyOk srcB0 bfactT0 4 inv0 srcNext0 lowNext0 [3, 1] = true := by
+theorem bnext0 : bodyOk srcB0 bfactT0 4 inv0 srcNext0 lowNext0 [3, 2] = true := by
   decide +kernel
 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
@@ -177,18 +177,19 @@ abbrev src : Ctx := ⟨srcT, 4, .nil, 0, [], []⟩
 theorem src_ok : CtxOk (compile Control.pow).nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
-def factT : Trie Fact :=
-  (.node (some (⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨1, .word 4, []⟩)) (.node (some (⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 1]⟩)) .nil .nil) .nil) (.node (some (⟨2, .lit 0x1, []⟩)) (.node (some (⟨4, .val 3 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, [2, 1]⟩)) .nil .nil) .nil))
+def factT : Trie Entry :=
+  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 1]⟩)) .nil .nil) .nil) (.node (some (.node ⟨2, .lit 0x1, []⟩)) .nil .nil))
 
-theorem facts0 : Covered frame src ctx factT 0 5 :=
-  covered_of (lo := 0) (n := 5) (by decide +kernel)
+theorem facts0 : Covered frame src ctx factT 0 4 :=
+  covered_of (lo := 0) (n := 4) (by decide +kernel)
 
-theorem facts_ok : Covered frame src ctx factT 0 5 :=
+theorem facts_ok : Covered frame src ctx factT 0 4 :=
   facts0
 
-theorem outs_ok : outsOk src factT 5 (compile Control.pow).outs ctx.outs ctx.outs = true := by decide +kernel
+theorem outs_ok : outsOk src factT 4 (compile Control.pow).outs ctx.outs [3] = true := by
+  decide +kernel
 
-theorem reqs_ok : reqsOk src factT 5 (compile Control.pow).requires reqs [] = true := by
+theorem reqs_ok : reqsOk src factT 4 (compile Control.pow).requires reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts

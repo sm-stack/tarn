@@ -203,6 +203,56 @@ impl FGraph {
         self.intern(FNode::Loop(at as u32, j))
     }
 
+    /// The same graph with equal nodes shared and constants folded, and
+    /// where each node of this one went. The optimizer lowers the copy; the
+    /// certificate says what each of its nodes is in this one.
+    pub fn shared(&self) -> (FGraph, Vec<u32>) {
+        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::default() };
+        let mut to: Vec<u32> = Vec::with_capacity(self.nodes.len());
+        for node in &self.nodes {
+            let t = |x: u32| to[x as usize];
+            let id = match *node {
+                FNode::Input(offset) => out.input(offset),
+                FNode::Const(c) => out.constant(c),
+                FNode::Add(a, b) => out.add(t(a), t(b)),
+                FNode::Mul(a, b) => out.mul(t(a), t(b)),
+                FNode::Loop(l, j) => {
+                    let spec = &self.loops[l as usize];
+                    out.loop_out(LoopSpec { body: spec.body, count: spec.count, init: spec.init.iter().map(|&i| t(i)).collect() }, j)
+                }
+                FNode::Ite(c, x, y) => out.node(FNode::Ite(t(c), t(x), t(y))),
+                FNode::Neg(a) => out.node(FNode::Neg(t(a))),
+                FNode::OfWord(a) => out.node(FNode::OfWord(t(a))),
+                FNode::Shr(k, a) => out.node(FNode::Shr(k, t(a))),
+                FNode::Eq(a, b) => out.node(FNode::Eq(t(a), t(b))),
+                FNode::Lt(a, b) => out.node(FNode::Lt(t(a), t(b))),
+                FNode::IsZero(a) => out.node(FNode::IsZero(t(a))),
+                FNode::And(a, b) => out.node(FNode::And(t(a), t(b))),
+                FNode::WAdd(a, b) => out.node(FNode::WAdd(t(a), t(b))),
+                FNode::WSub(a, b) => out.node(FNode::WSub(t(a), t(b))),
+                FNode::WMul(a, b) => out.node(FNode::WMul(t(a), t(b))),
+                FNode::WDiv(a, b) => out.node(FNode::WDiv(t(a), t(b))),
+                FNode::WMod(a, b) => out.node(FNode::WMod(t(a), t(b))),
+                FNode::Or(a, b) => out.node(FNode::Or(t(a), t(b))),
+                FNode::Xor(a, b) => out.node(FNode::Xor(t(a), t(b))),
+                FNode::Not(a) => out.node(FNode::Not(t(a))),
+                FNode::WShl(k, a) => out.node(FNode::WShl(k, t(a))),
+                FNode::WAddMod(a, b, n) => out.node(FNode::WAddMod(t(a), t(b), t(n))),
+                FNode::WMulMod(a, b, n) => out.node(FNode::WMulMod(t(a), t(b), t(n))),
+                FNode::ShlBy(a, b) => out.node(FNode::ShlBy(t(a), t(b))),
+                FNode::ShrBy(a, b) => out.node(FNode::ShrBy(t(a), t(b))),
+                FNode::Sar(a, b) => out.node(FNode::Sar(t(a), t(b))),
+                FNode::SDiv(a, b) => out.node(FNode::SDiv(t(a), t(b))),
+                FNode::SMod(a, b) => out.node(FNode::SMod(t(a), t(b))),
+                FNode::SLt(a, b) => out.node(FNode::SLt(t(a), t(b))),
+                FNode::WExp(a, b) => out.node(FNode::WExp(t(a), t(b))),
+                leaf @ (FNode::Var(_) | FNode::Word(_) | FNode::Num(_) | FNode::Pick(..)) => out.node(leaf),
+            };
+            to.push(id);
+        }
+        (out, to)
+    }
+
     /// Some node branches or loops on an input, so the code is not one straight run.
     pub fn structured(&self) -> bool {
         self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..)))
