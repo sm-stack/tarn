@@ -147,6 +147,32 @@ with the same 36 bytes of `Panic(0x11)` or `Panic(0x12)`. It takes 120 B and
 edges of the signed range before any random word: what the signed
 instructions mean is written in `Lang.lean` and has no other check.
 
+## A kernel as an ordinary function
+
+A kernel may be written with `Build`, node by node, or as an ordinary Lean
+function of numbers:
+
+    def both (x y : Nat) : List Nat :=
+      let s := fadd x y
+      [fadd (fadd (fmul s s) (fmul 3 s)) 5, fneg s]
+
+    plain_kernel both
+
+`fadd`, `fmul`, `wadd` and the rest are in `Plain.lean`, each defined as
+the arithmetic it is (`fadd a b := (a + b) % P`). `plain_kernel` reads the
+function, and the theorem about its bytecode states the function:
+
+    theorem both_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+        Returns cd bothCode (both (cd 4) (cd 36))
+
+To read that takes the function, `Plain.lean` and `Evm.lean`; the kernel
+language is not in it. `both` is 70 B and 119 gas against 251 B and 285 for
+the Solidity. `mulDivUnchecked` in `examples/math` is `mulDiv` written this
+way, without its requirement: it compiles to the same 141 bytes as the
+`Build` kernel does with the requirement taken out (the proved `mulDiv`,
+with it, is 152 B). A function may use `let`, other functions and numbers;
+it cannot yet require anything or loop.
+
 ## Layout
 
     formal/Adder/      the Lean library
@@ -156,6 +182,9 @@ instructions mean is written in `Lang.lean` and has no other check.
       Check.lean       the checker
       Sound.lean       its soundness proof
       Refine.lean      the upper check: a kernel of words stands for the source
+      Plain.lean       the arithmetic of a kernel written as a function
+      Expr.lean        such a function as an expression and as nodes
+      Read.lean        reads the function (untrusted)
       Loop.lean        the rule for a loop with an input number of turns
       Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly

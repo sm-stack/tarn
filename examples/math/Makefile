@@ -63,7 +63,8 @@ tamper: lean
 	  $(GEN) $$k tamper Math.$${m}Tamper Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.plan $${m}Tamper.lean && \
 	  lake env lean $${m}Tamper.lean || exit 1; done
 	cd formal && $(GEN) muldiv tamper-facts Math.MulDivFactsTamper Math.MulDivArtifact ../artifacts/muldiv.hex ../artifacts/muldiv.ir ../artifacts/muldiv.facts MulDivFactsTamper.lean
-	cd formal && lake env lean MulDivFactsTamper.lean
+	cd formal && $(GEN) muldiv-plain tamper-facts Math.MulDivPlainFactsTamper Math.MulDivPlainArtifact ../artifacts/muldiv-plain.hex ../artifacts/muldiv-plain.ir ../artifacts/muldiv-plain.facts MulDivPlainFactsTamper.lean
+	cd formal && lake env lean MulDivFactsTamper.lean && lake env lean MulDivPlainFactsTamper.lean
 
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small
@@ -74,6 +75,11 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv.hex 3 5000 $(SELECT) cap:2:4000000000
 	$(EVMRUN) diff $(OUT)/MulDivYul.json artifacts/muldiv.hex 3 5000 $(SELECT)
 	$(EVMRUN) diff $(OUT)/MulDivYul.json artifacts/muldiv.hex 3 5000 $(SELECT) cap:0:1000000007 cap:1:1000000007
+	# The function read from plain Lean has no requirement: against the Yul
+	# without its revert, on the same three kinds of input.
+	$(EVMRUN) diff $(OUT)/MulDivUnchecked.json artifacts/muldiv-plain.hex 3 5000 $(SELECT)
+	$(EVMRUN) diff $(OUT)/MulDivUnchecked.json artifacts/muldiv-plain.hex 3 5000 $(SELECT) cap:0:1000000007 cap:1:1000000007
+	$(EVMRUN) diff $(OUT)/MulDivUnchecked.json artifacts/muldiv-plain.hex 3 5000 $(SELECT) cap:2:4000000000
 	# words: any three words, then a modulus of 0 to 2, then operands near each other.
 	$(EVMRUN) diff $(OUTW)/Words.json artifacts/words.hex 3 5000 $(WORDS)
 	$(EVMRUN) diff $(OUTW)/Words.json artifacts/words.hex 3 5000 $(WORDS) cap:2:3
@@ -111,14 +117,14 @@ gas: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked
-	cd formal && for k in muldiv words log2 ints checked; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in muldiv words log2 ints checked; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain
+	cd formal && for k in muldiv words log2 ints checked muldiv-plain; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in muldiv words log2 ints checked muldiv-plain; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked
-	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked; do \
+	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain
+	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Math/$${m}Artifact.lean || exit 1; done

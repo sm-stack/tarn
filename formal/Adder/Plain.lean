@@ -1,0 +1,81 @@
+/-
+The arithmetic of a kernel written as an ordinary Lean function.
+
+A word is a natural number, and each operation here is what it is in
+arithmetic, with nothing of the kernel language in it. A theorem about a
+kernel read from a function (`Read.lean`) has that function on its right-hand
+side, so this file and the function are what the right-hand side means.
+`Expr.lean` proves once that each operation is the instruction of the same
+name in `Lang.lean` (`un_eval`, `bin_eval`, `ter_eval`).
+
+Words are meant below 2^256, as calldata words are and as every operation
+here leaves them. Not here: signed arithmetic, requirements, loops.
+-/
+import Adder.Lang
+
+namespace Adder
+
+/-! ### Words: arithmetic modulo 2^256, as the EVM's -/
+
+def wadd (a b : Nat) : Nat := (a + b) % 2 ^ 256
+
+def wmul (a b : Nat) : Nat := (a * b) % 2 ^ 256
+
+/-- `a - b`, wrapping below zero. -/
+def wsub (a b : Nat) : Nat := (a + 2 ^ 256 - b) % 2 ^ 256
+
+/-- The quotient, and 0 by zero. -/
+def wdiv (a b : Nat) : Nat := if b = 0 then 0 else a / b
+
+/-- The remainder, and 0 by zero. -/
+def wmod (a b : Nat) : Nat := if b = 0 then 0 else a % b
+
+/-- `(a + b) % n` with the sum in full, and 0 modulo zero. -/
+def waddmod (a b n : Nat) : Nat := if n = 0 then 0 else (a + b) % n
+
+/-- `(a * b) % n` with the product in full, and 0 modulo zero. -/
+def wmulmod (a b n : Nat) : Nat := if n = 0 then 0 else (a * b) % n
+
+def wexp (a b : Nat) : Nat := (a ^ b) % 2 ^ 256
+
+/-- 1 where `a < b`, else 0. -/
+def wlt (a b : Nat) : Nat := if a < b then 1 else 0
+
+/-- 1 where `a = b`, else 0. -/
+def weq (a b : Nat) : Nat := if a = b then 1 else 0
+
+/-- 1 where `a` is zero, else 0. -/
+def wiszero (a : Nat) : Nat := if a = 0 then 1 else 0
+
+def wand (a b : Nat) : Nat := Nat.land a b
+
+def wor (a b : Nat) : Nat := Nat.lor a b
+
+def wxor (a b : Nat) : Nat := Nat.xor a b
+
+/-- Every bit of a word flipped. -/
+def wnot (a : Nat) : Nat := 2 ^ 256 - 1 - a
+
+/-- `a` shifted left by `shift` bits within a word; 0 from 256 bits on. -/
+def wshl (shift a : Nat) : Nat := if shift < 256 then (a * 2 ^ shift) % 2 ^ 256 else 0
+
+/-- `a` shifted right by `shift` bits; 0 from 256 bits on. -/
+def wshr (shift a : Nat) : Nat := if shift < 256 then a / 2 ^ shift else 0
+
+/-! ### Field elements: arithmetic modulo p, the BN254 scalar field's order
+
+An operand may be any word: it is read as its residue. -/
+
+def fadd (a b : Nat) : Nat := (a + b) % P
+
+def fmul (a b : Nat) : Nat := (a * b) % P
+
+/-- The residue `-a`. -/
+def fneg (a : Nat) : Nat := (P - a % P) % P
+
+/-! ### A choice -/
+
+/-- `x` where `c` is not zero, `y` where it is. -/
+def choose (c x y : Nat) : Nat := if c = 0 then y else x
+
+end Adder

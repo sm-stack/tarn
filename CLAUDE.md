@@ -106,6 +106,22 @@ Decisions already made; do not reopen them without being asked:
   (`fillSums`), so the optimizer names only premises and equations.
   Regrouping sums and multiplying by constants are in the rules but not yet
   in the optimizer.
+- A kernel may also be an ordinary Lean function of numbers, next to
+  `Build`, which stays. The function is written with the arithmetic of
+  `Plain.lean` (`wadd a b := (a + b) % 2 ^ 256`, `fmul a b := (a * b) % P`:
+  what each operation is, with nothing of the kernel language), `let` and
+  other such functions, and returns a number or a list of them.
+  `plain_kernel f` (`Read.lean`) reads it as an expression and declares
+  `f.kernel` with `f.denote : denote f.kernel cd = f (cd 4) (cd 36) …`, so
+  the final theorem states the function. `Expr.lean` proves once that the
+  nodes compute the expression (`denote_plain`), and that each operation of
+  `Plain.lean` is the instruction of `Lang.lean` (`bin_eval`). An expression
+  is first-order: a variable is the number of its `let`, and what the
+  variables are sits in a trie (`Trie.put`). That shape was measured: with
+  variables bound by Lean functions the proof that an expression uses them
+  as given grew with the square of the body, and with a list for the
+  variables so did reading one bound long ago. No requirement and no loop
+  can be written this way yet.
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the
@@ -170,6 +186,9 @@ the Rust check (`lift.rs`) runs first.
   (its soundness), `Refine.lean` (the upper check and its soundness),
   `Loop.lean` (the rule for a loop with an input number of
   turns), `Dispatch.lean` (the rules for a contract of several functions),
+  `Plain.lean` (the arithmetic of a kernel written as a function),
+  `Expr.lean` (such a function as an expression and as nodes, and that they
+  agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
   `Gen.lean` (untrusted: writes artifact and tamper files).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
@@ -188,9 +207,10 @@ the Rust check (`lift.rs`) runs first.
   (a kernel that branches, one that loops on an input, one whose loop reads
   a table), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
-  `math` (word arithmetic only: the 512-bit `mulDiv` and one-line library
-  functions) and `algebra` (field arithmetic written plainly, for what
-  sharing and folding save).
+  `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
+  an ordinary function, and one-line library functions) and `algebra`
+  (field arithmetic written plainly, for what sharing and folding save,
+  and as an ordinary function).
 
 ### Compiler and Examples
 
@@ -208,10 +228,14 @@ that text; it does not add a subcommand.
 ### Trust Boundary
 
 A bytecode theorem rests on exactly three things a person must read: the
-kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way.
+kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way. For a
+kernel read from an ordinary function the three are the function,
+`Plain.lean` and `Evm.lean` (with `Calldata`, `W`, `P` and `Outcome` from
+`Lang.lean`): the kernel language is not among them. Say in each
+`Statements.lean` which it is.
 
-- Treat every edit to `Lang.lean` or `Evm.lean` as a change to what is
-  trusted: say so, and keep the model on the safe side (fail on anything not
+- Treat every edit to `Lang.lean`, `Plain.lean` or `Evm.lean` as a change
+  to what is trusted: say so, and keep the model on the safe side (fail on anything not
   modelled) rather than guess at behavior.
 - Never weaken `Check.lean` to make an artifact pass. Fix the optimizer or
   the witness.
@@ -248,6 +272,18 @@ decides whether it runs at all. Measured on Lean 4.33:
   Checked in one layer, before the split, they took 21 s, 9 s and 33 s.
 - A generated file is a `noncomputable section`: compiling the tries of a
   large kernel overflows Lean's compiler, and nothing in it is ever run.
+- An equation that holds by unfolding a long term is stated for the kernel
+  alone (`kernel_rfl`): the elaborator's check of the same `rfl` unfolds
+  without sharing and timed out at a thousand `let`s.
+- A lookup the kernel must do while comparing two terms goes inside a
+  `match` on its result. The kernel unfolds the taller definition first, so
+  a lookup left at the head of a term waits while the arithmetic beside it
+  is unfolded to nothing.
+- Reading a function of 1,094 `let`s (the permutation, written out) takes
+  3.3 s and 2.0 GB beyond defining it: 0.3 s to read, 1.3 s for the link,
+  the rest to check the nodes' order. Four times the size takes five and a
+  half times as long, wherever the variables were bound; Lean's own
+  elaboration of the function grows faster.
 
 ### Generated Files
 

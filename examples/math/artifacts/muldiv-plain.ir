@@ -1,0 +1,52 @@
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 4
+W 36
+U ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+wmulmod 1 2 3
+wmul 1 2
+wsub 4 5
+S 4 5
+wsub 6 7
+W 68
+wdiv 5 9
+wmulmod 1 2 9
+S 5 11
+wsub 8 12
+wsub 5 11
+U 0
+wsub 15 9
+D 16 9
+wdiv 9 17
+wdiv 14 17
+wsub 15 17
+wdiv 20 17
+U 1
+wadd 21 22
+wmul 13 23
+or 19 24
+U 3
+wmul 26 18
+U 2
+xor 27 28
+wmul 18 29
+wsub 28 30
+wmul 29 31
+wmul 18 32
+wsub 28 33
+wmul 32 34
+wmul 18 35
+wsub 28 36
+wmul 35 37
+wmul 18 38
+wsub 28 39
+wmul 38 40
+wmul 18 41
+wsub 28 42
+wmul 41 43
+wmul 18 44
+wsub 28 45
+wmul 44 46
+wmul 25 47
+Z 8
+T 49 10 48
+O 50

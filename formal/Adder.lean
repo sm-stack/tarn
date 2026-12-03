@@ -9,3 +9,6 @@ import Adder.Gen
 import Adder.Loop
 import Adder.Dispatch
 import Adder.Refine
+import Adder.Plain
+import Adder.Expr
+import Adder.Read

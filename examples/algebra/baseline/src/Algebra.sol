@@ -11,3 +11,11 @@ contract Plain {
         return addmod(addmod(mulmod(s, s, PRIME), mulmod(3, s, PRIME), PRIME), 5, PRIME);
     }
 }
+
+/// What the function `both` computes, written in Solidity.
+contract Both {
+    function both(uint256 x, uint256 y) external pure returns (uint256, uint256) {
+        uint256 s = addmod(x, y, PRIME);
+        return (addmod(addmod(mulmod(s, s, PRIME), mulmod(3, s, PRIME), PRIME), 5, PRIME), (PRIME - s) % PRIME);
+    }
+}

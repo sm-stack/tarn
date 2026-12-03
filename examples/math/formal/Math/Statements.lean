@@ -8,6 +8,13 @@ what a call of one does) and `Evm.lean` (what the opcodes do, and what `Runs`
 says). The checker, its soundness proof and the generated artifact file need
 no review: Lean's kernel checks them.
 
+`mulDivUnchecked_bytecode` is about a kernel read from an ordinary Lean
+function, and states the function itself. To read it takes that function
+(`Math/MulDivPlain.lean`), the arithmetic it is written with
+(`formal/Adder/Plain.lean`), and `Evm.lean` for the opcodes and `Returns`,
+with `Calldata` and `W` from `Lang.lean`. It takes nothing else of
+`Lang.lean`, and nothing of `Build.lean`: no node, no `eval`, no `denote`.
+
 Each theorem says the bytes compute the kernel. That `mulDiv` is `a * b / d`
 rounded down, or that a kernel of `words` is the function its comment names,
 is not proved here.
@@ -23,6 +30,8 @@ import Math.Ints
 import Math.IntsArtifact
 import Math.Checked
 import Math.CheckedArtifact
+import Math.MulDivPlain
+import Math.MulDivPlainArtifact
 
 open Adder
 
@@ -95,5 +104,20 @@ theorem checked_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Math.checked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms checked_bytecode
+
+/-- The bytes compiled from `mulDivUnchecked`, a function of three numbers. -/
+def mulDivUncheckedCode : List Nat := MulDivPlainArtifact.code
+
+/-- On every calldata the code returns `mulDivUnchecked` of the three
+    argument words: the function as it is written, with no kernel between. -/
+theorem mulDivUnchecked_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Returns cd mulDivUncheckedCode [mulDivUnchecked (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd mulDivUncheckedCode (denote mulDivUnchecked.kernel cd) :=
+    MulDivPlainArtifact.returns cd hcd
+  rwa [mulDivUnchecked.denote] at h
+
+/-- info: 'Math.mulDivUnchecked_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms mulDivUnchecked_bytecode
 
 end Math
