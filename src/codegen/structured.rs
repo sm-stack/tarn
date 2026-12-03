@@ -496,10 +496,18 @@ impl<'a> Emitter<'a> {
 
 /// `position[i]` is where the node lowered operation `i` computes sits in the
 /// graph text. `base` is the offset the code is placed at: 0 for a contract
-/// of one function. With `exact` the plan is for the check against a kernel
+/// of one function. With `words` the plan is for the check against a kernel
 /// of words: every arithmetic instruction names its node, and both sides of a
-/// branch hold its `ite` as the exact word it is.
-pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize, exact: bool) -> Result<Structured, String> {
+/// branch hold its `ite` as the exact word it is. `words[l][i]` is then the
+/// node of operation `i` of loop `l`'s body in that kernel's body.
+pub fn emit_structured(
+    low: &Lowered,
+    position: &[u32],
+    opt: &Options,
+    base: usize,
+    words: Option<&[Vec<u32>]>,
+) -> Result<Structured, String> {
+    let exact = words.is_some();
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
     b.exact = exact;
@@ -667,7 +675,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         }
         position.resize(values as usize, 0);
         for (i, &origin) in lp.body.origin.iter().enumerate() {
-            position[base as usize + i] = origin;
+            position[base as usize + i] = words.map_or(origin, |nodes| nodes[l][i]);
         }
         loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent });
     }

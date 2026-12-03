@@ -20,7 +20,7 @@
 //! given): the more, the less a byte of code counts against a unit of gas.
 
 use adder::codegen;
-use adder::graph::{parse, parse_contract, Parsed};
+use adder::graph::{parse, parse_contract, FGraph, FNode, Parsed};
 use adder::lift;
 use adder::lower::{self, LOp};
 use adder::period;
@@ -115,23 +115,45 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
 
 /// A lowered kernel as a kernel of words, for the upper check.
 struct Words {
-    /// Its graph text, and the fact each node stands for: fact `k` is about node `k`.
+    /// Its graph text, and the fact each node stands for: fact `k` is about
+    /// node `k`. Each loop body comes first, with the bounds of its state.
     graph: String,
     facts: String,
-    /// The node of each lowered operation. Node 0 is p; an operation that is
-    /// another's word under a new name has that one's node.
+    /// The node of each lowered operation. An operation that is another's
+    /// word under a new name has that one's node.
     node: Vec<u32>,
+    /// The same for each loop's body.
+    bodies: Vec<Vec<u32>>,
 }
 
-/// `position` gives a source node's place in the graph text. Nothing for a
-/// kernel with a loop: the upper check has no rule for one yet.
-fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>) -> Option<Words> {
+/// One list of lowered operations as nodes and facts. `at` gives the place in
+/// the graph text of the source node an operation computes. A loop body has
+/// `head`, the bounds of its state: its nodes start with the state as words,
+/// then p; a kernel's start with p. `loop_at` gives the place of the source's
+/// node for a component of a loop's result.
+fn listing(
+    low: &lower::Lowered,
+    at: &dyn Fn(usize) -> u32,
+    head: &[ruint::aliases::U256],
+    loop_at: &dyn Fn(u32, u32) -> Option<u32>,
+) -> Option<(String, String, Vec<u32>)> {
     let p = adder::field::P;
-    let (mut graph, mut facts) = (format!("U {p:x}\n"), format!("0 lit {p:x} |\n"));
+    let size = head.len() as u32;
+    let (mut graph, mut facts) = (String::new(), String::new());
+    for (j, bound) in head.iter().enumerate() {
+        // A component nothing reads is still a parameter of the source's body.
+        let var = low.ops.iter().position(|op| *op == LOp::Var(j as u32)).map_or(j as u32, at);
+        graph += &format!("WV {j}\n");
+        facts += &format!("{j} val {var} {bound:x} |\n");
+    }
+    graph += &format!("U {p:x}\n");
+    facts += &format!("{size} lit {p:x} |\n");
     let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
-    let mut next = 1u32;
+    let mut next = size + 1;
+    // The first node of each loop's result, once it is written.
+    let mut results: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
     for (i, op) in low.ops.iter().enumerate() {
-        let (at, bound) = (position[&low.origin[i]], low.bound[i]);
+        let (at, bound) = (at(i), low.bound[i]);
         let n = |x: u32| node[x as usize];
         // An exact instruction: the same one in the source, on the same nodes.
         let exact = |name: &str, args: &[u32]| {
@@ -143,15 +165,44 @@ fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>) -
                 node.push(n(a));
                 continue;
             }
-            LOp::Var(_) | LOp::LoopOut(..) | LOp::Pick(..) => return None,
+            LOp::Var(j) => {
+                node.push(j);
+                continue;
+            }
+            // Every component of the result, read or not: the state after
+            // the loop holds them all.
+            LOp::LoopOut(l, j) => {
+                if !results.contains_key(&l) {
+                    let lp = &low.loops[l as usize];
+                    let init: Vec<String> = lp.init.iter().map(|&x| n(x).to_string()).collect();
+                    results.insert(l, next);
+                    for (component, bound) in lp.head.iter().enumerate() {
+                        let source = loop_at(l, component as u32)?;
+                        graph += &format!("WL {} {} {component} {}\n", lp.number, lp.count, init.join(" "));
+                        facts += &format!("{next} val {source} {bound:x} | {}\n", init.join(" "));
+                        next += 1;
+                    }
+                }
+                node.push(results[&l] + j);
+                continue;
+            }
+            // The table is read by the turns left, the parameter after the state.
+            LOp::Pick(t, mask) => {
+                let table: Vec<String> = low.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
+                (format!("K {mask} {size} {}", table.join(" ")), format!("val {at} {:x} |", p - ruint::aliases::U256::from(1)))
+            }
             LOp::Input(o) | LOp::Word(o) => (format!("W {o}"), format!("word {o} |")),
             LOp::Const(c) | LOp::Num(c) => (format!("U {c:x}"), format!("lit {c:x} |")),
             LOp::Add(a, b) => (format!("wadd {} {}", n(a), n(b)), format!("val {at} {bound:x} | {} {}", n(a), n(b))),
             LOp::Shl(1, a) => (format!("wadd {} {}", n(a), n(a)), format!("val {at} {bound:x} | {} {}", n(a), n(a))),
-            LOp::AddMod(a, b) => (format!("waddmod {} {} 0", n(a), n(b)), format!("val {at} {bound:x} | {} {} 0", n(a), n(b))),
-            LOp::MulMod(a, b) => (format!("wmulmod {} {} 0", n(a), n(b)), format!("val {at} {bound:x} | {} {} 0", n(a), n(b))),
-            LOp::Mod(a) => (format!("wmod {} 0", n(a)), format!("val {at} {bound:x} | {} 0", n(a))),
-            LOp::Neg(a) => (format!("wsub 0 {}", n(a)), format!("val {at} {bound:x} | 0 {}", n(a))),
+            LOp::AddMod(a, b) => {
+                (format!("waddmod {} {} {size}", n(a), n(b)), format!("val {at} {bound:x} | {} {} {size}", n(a), n(b)))
+            }
+            LOp::MulMod(a, b) => {
+                (format!("wmulmod {} {} {size}", n(a), n(b)), format!("val {at} {bound:x} | {} {} {size}", n(a), n(b)))
+            }
+            LOp::Mod(a) => (format!("wmod {} {size}", n(a)), format!("val {at} {bound:x} | {} {size}", n(a))),
+            LOp::Neg(a) => (format!("wsub {size} {}", n(a)), format!("val {at} {bound:x} | {size} {}", n(a))),
             LOp::Ite(c, x, y) => {
                 let reads = format!("{} {} {}", n(c), n(x), n(y));
                 let tag = if low.word[i] { format!("is {at}") } else { format!("val {at} {bound:x}") };
@@ -185,8 +236,30 @@ fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>) -
         node.push(next);
         next += 1;
     }
-    let outs: Vec<String> = low.outputs.iter().map(|&o| node[o as usize].to_string()).collect();
-    graph += &format!("O {}\n", outs.join(" "));
+    Some((graph, facts, node))
+}
+
+/// `position` gives a source node's place in the graph text, and `g` is the
+/// source. Nothing where the loops are not the source's bodies, each once and
+/// in their order: the upper check pairs body with body.
+fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>, g: &FGraph, bodies: usize) -> Option<Words> {
+    if low.loops.len() != bodies || low.loops.iter().enumerate().any(|(l, lp)| lp.number as usize != l) {
+        return None;
+    }
+    let join = |nodes: &mut dyn Iterator<Item = String>| nodes.collect::<Vec<_>>().join(" ");
+    let (mut graph, mut facts, mut inside) = (String::new(), String::new(), Vec::new());
+    for lp in &low.loops {
+        let (nodes, known, node) = listing(&lp.body, &|i| lp.body.origin[i], &lp.head, &|_, _| None)?;
+        let next = join(&mut lp.body.outputs.iter().map(|&o| node[o as usize].to_string()));
+        graph += &format!("B\n{nodes}N {next}\n");
+        facts += &format!("B\nI {}\n{known}N {next}\n", join(&mut lp.head.iter().map(|bound| format!("{bound:x}"))));
+        inside.push(node);
+    }
+    let result = |l: u32, j: u32| g.nodes.iter().position(|node| *node == FNode::Loop(l, j)).map(|id| position[&(id as u32)]);
+    let (nodes, known, node) = listing(low, &|i| position[&low.origin[i]], &[], &result)?;
+    graph += &nodes;
+    facts += &known;
+    graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize].to_string())));
     if !low.requires.is_empty() {
         let hex = |data: &[u8]| data.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         let reqs: Vec<String> = low
@@ -196,7 +269,7 @@ fn words(low: &lower::Lowered, position: &std::collections::HashMap<u32, u32>) -
             .collect();
         graph += &format!("Q {}\n", reqs.join(" "));
     }
-    Some(Words { graph, facts, node })
+    Some(Words { graph, facts, node, bodies: inside })
 }
 
 /// A contract of several functions: a dispatcher on the selector, then each
@@ -214,7 +287,7 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
         let low = lower::lower_structured(&g, &outputs, &loops, &requires);
         let positions: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
         // The function starts after a JUMPDEST and the POP of the selector.
-        let built = codegen::emit_structured(&low, &positions, opt, at + 2, false).expect("codegen");
+        let built = codegen::emit_structured(&low, &positions, opt, at + 2, None).expect("codegen");
         println!("  [{selector:08x}] {} (model {})", op_counts(&low.ops), low.cost);
         println!("  [{selector:08x}] {} B at offset {at}, modelled gas {} on the costlier path", built.code.len() + 2, built.gas);
         // DUP1 PUSH4 selector EQ PUSH2 target JUMPI
@@ -259,7 +332,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
     if !g.plain() || !requires.is_empty() {
         let low = lower::lower_structured(&g, &outputs, &bodies, &requires);
         let at: Vec<u32> = low.origin.iter().map(|id| position[id]).collect();
-        let built = codegen::emit_structured(&low, &at, opt, 0, false).expect("codegen");
+        let built = codegen::emit_structured(&low, &at, opt, 0, None).expect("codegen");
         println!("  [structured] {} (model {})", op_counts(&low.ops), low.cost);
         let code = built.linked();
         println!("  [structured] bytecode {} B, modelled gas {} on the costlier path, one turn of each loop", code.len(), built.gas);
@@ -267,12 +340,14 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
         // The same code against the kernel of words it was laid out from:
         // its plan names that kernel's nodes.
-        if let Some(lowered) = words(&low, &position) {
-            let exact = codegen::emit_structured(&low, &lowered.node, opt, 0, true).expect("codegen");
+        if let Some(lowered) = words(&low, &position, &g, bodies.len()) {
+            let exact = codegen::emit_structured(&low, &lowered.node, opt, 0, Some(&lowered.bodies)).expect("codegen");
             assert_eq!(exact.linked(), code, "the plan for the kernel of words is of other code");
             std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
             std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
             std::fs::write(format!("{outdir}/{name}.irplan"), exact.plan.join("\n") + "\n").expect("write");
+        } else {
+            println!("  [structured] no kernel of words: a loop body is not the body of exactly one loop");
         }
         return;
     }
@@ -306,7 +381,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         std::fs::write(format!("{outdir}/{file}.hex"), to_hex(&emitted.code)).expect("write");
         std::fs::write(format!("{outdir}/{file}.wit"), witness.join(" ")).expect("write");
         // The same code against the kernel of words it was laid out from.
-        if let (None, Some(lowered)) = (looped, words(&low, &position)) {
+        if let (None, Some(lowered)) = (looped, words(&low, &position, &g, 0)) {
             let wit: Vec<String> = emitted.wit.iter().map(|&id| lowered.node[id as usize].to_string()).collect();
             std::fs::write(format!("{outdir}/{file}.ir"), lowered.graph).expect("write");
             std::fs::write(format!("{outdir}/{file}.facts"), lowered.facts).expect("write");

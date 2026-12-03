@@ -28,11 +28,15 @@ harness:
 lean:
 	cd formal && lake build
 
-# Each corrupted copy of the loop that reads a table must be refused.
+# Each corrupted copy of the loop that reads a table must be refused, and
+# each corrupted fact about a loop in the kernel of words.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) rounds tamper Control.RoundsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.plan RoundsTamper.lean
+	cd formal && $(GEN) pow refined-tamper Control.PowRefinedTamper Control.PowRefined ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.irplan PowRefinedTamper.lean
+	cd formal && $(GEN) rounds refined-tamper Control.RoundsRefinedTamper Control.RoundsRefined ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.irplan RoundsRefinedTamper.lean
 	cd formal && lake env lean RoundsTamper.lean
+	cd formal && lake env lean PowRefinedTamper.lean && lake env lean RoundsRefinedTamper.lean
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Pick.json artifacts/pick.hex 2 5000 $(PICK)
@@ -59,5 +63,7 @@ proofs:
 	cd formal && $(GEN) pick structured Control.PickArtifact ../artifacts/pick.hex ../artifacts/pick.plan Control/PickArtifact.lean
 	cd formal && $(GEN) pow structured Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.plan Control/PowArtifact.lean
 	cd formal && $(GEN) rounds structured Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.plan Control/RoundsArtifact.lean
-	# The kernel without a loop, through its kernel of words.
-	cd formal && $(GEN) pick refined-structured Control.PickRefined ../artifacts/pick.hex ../artifacts/pick.ir ../artifacts/pick.facts ../artifacts/pick.irplan Control/PickRefined.lean
+	# The same code through its kernel of words.
+	cd formal && for pair in pick:Pick pow:Pow rounds:Rounds; do \
+	  k=$${pair%%:*}; m=$${pair##*:}; \
+	  $(GEN) $$k refined-structured Control.$${m}Refined ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.irplan Control/$${m}Refined.lean || exit 1; done

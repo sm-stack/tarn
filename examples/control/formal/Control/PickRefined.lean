@@ -103,6 +103,9 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
+/-- The bounds of each loop's state. -/
+abbrev frame : Frame := ⟨[], []⟩
+
 def srcT : Trie Node :=
   (.node (some (.input 4)) (.node (some (.input 36)) (.node (some (.add 0 2)) .nil .nil) (.node (some (.add 1 1)) .nil .nil)) (.node (some (.const 0x0)) (.node (some (.mul 1 1)) .nil .nil) (.node (some (.ite 3 4 5)) .nil .nil)))
 
@@ -114,10 +117,10 @@ theorem src_ok : CtxOk (compile Control.pick).nodes src := ⟨by decide +kernel,
 def factT : Trie Fact :=
   (.node (some (⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨1, .word 4, []⟩)) (.node (some (⟨3, .lit 0x0, []⟩)) (.node (some (⟨7, .val 6 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [4, 5, 6]⟩)) .nil .nil) .nil) (.node (some (⟨5, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 2, 0]⟩)) .nil .nil)) (.node (some (⟨2, .word 36, []⟩)) (.node (some (⟨4, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 3, 0]⟩)) .nil .nil) (.node (some (⟨6, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [2, 2, 0]⟩)) .nil .nil)))
 
-theorem facts0 : Covered src ctx factT 0 8 :=
+theorem facts0 : Covered frame src ctx factT 0 8 :=
   covered_of (lo := 0) (n := 8) (by decide +kernel)
 
-theorem facts_ok : Covered src ctx factT 0 8 :=
+theorem facts_ok : Covered frame src ctx factT 0 8 :=
   facts0
 
 theorem outs_ok : outsOk src factT 8 (compile Control.pick).outs ctx.outs ctx.outs = true := by decide +kernel
@@ -130,8 +133,8 @@ theorem reqs_ok : reqsOk src factT 8 (compile Control.pick).requires reqs [] = t
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf cd (loopsOf cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes (compile Control.pick).outs (compile Control.pick).requires) := by
   have h := run cd hcd
-  rw [refine_outcome (L := loopsOf cd (compile Control.pick).bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok outs_ok
-    _ _ _ reqs_ok, code_ok] at h
+  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Control.pick).bodies) (env := noEnv) src_ok ctx_ok hcd
+    EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 end

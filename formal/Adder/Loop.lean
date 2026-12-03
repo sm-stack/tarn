@@ -63,8 +63,9 @@ theorem memOk_lits {cd : Calldata} {L L' : Loops} {env env' : Env} {g g' : List 
 /-! ### From one turn to the next -/
 
 /-- A slot of the loop-head state `f` against what the body leaves there, `b`:
-    a state slot now holds the node that computes its next value, the counter
-    slot holds one less, and a literal is unchanged. -/
+    a state slot now holds the node that computes its next value, as a residue
+    (`var`) or as the word itself (`wvar`), the counter slot holds one less,
+    and a literal is unchanged. -/
 def slotStep (c : Ctx) (next : List Nat) (size : Nat) (f b : Tag) : Bool :=
   match f, b with
   | .lit x, .lit y => x == y
@@ -72,6 +73,10 @@ def slotStep (c : Ctx) (next : List Nat) (size : Nat) (f b : Tag) : Bool :=
   | .val vj bf, .val o bb =>
     match c.node vj with
     | some (.var j) => decide (j < size) && decide (nth? next j = some o) && decide (bb ≤ bf)
+    | _ => false
+  | .is vj, .is o =>
+    match c.node vj with
+    | some (.wvar j) => decide (j < size) && decide (nth? next j = some o)
     | _ => false
   | .exact k, .pred k' => k == size && k' == size
   | _, _ => false
@@ -108,6 +113,18 @@ theorem slotStep_sound {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk 
       have hne : j ≠ size := by omega
       simp only [loopEnv, hne, if_false, turn]
       rw [nth_map _ next j o hnext, ← hval, Nat.mod_mod]
+    · cases h
+  · rename_i vj o
+    split at h
+    · rename_i j hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨hj, hnext⟩ := h
+      obtain ⟨hval, hlt⟩ := hb
+      refine ⟨?_, hlt⟩
+      rw [den_wvar cd noLoops _ body (ctx_node hc hn)]
+      have hne : j ≠ size := by omega
+      simp only [loopEnv, hne, if_false, turn]
+      rw [nth_map _ next j o hnext, ← hval]
     · cases h
   · rename_i k k'
     simp only [Bool.and_eq_true, beq_iff_eq] at h
@@ -157,8 +174,9 @@ theorem loop_sound {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk body
 /-! ### Into the loop -/
 
 /-- A slot of the state before the loop, `a`, against the loop-head state `f`:
-    a state slot starts as the node `init` names, and the counter slot starts
-    as the calldata word at `count`. `cg` is the context before the loop. -/
+    a state slot starts as the node `init` names, exactly it where the slot
+    is a `wvar`, and the counter slot starts as the calldata word at `count`.
+    `cg` is the context before the loop. -/
 def slotEntry (cg c : Ctx) (init : List Nat) (size count : Nat) (f a : Tag) : Bool :=
   match f with
   | .lit x =>
@@ -174,6 +192,13 @@ def slotEntry (cg c : Ctx) (init : List Nat) (size count : Nat) (f a : Tag) : Bo
     | some (.var j) =>
       match nth? init j with
       | some x => decide (j < size) && tagIs cg a x && decide (bnd a ≤ bf)
+      | none => false
+    | _ => false
+  | .is vj =>
+    match c.node vj with
+    | some (.wvar j) =>
+      match nth? init j with
+      | some x => decide (j < size) && exactIs cg a x
       | none => false
     | _ => false
   | .exact k =>
@@ -224,6 +249,21 @@ theorem slotEntry_sound {cd : Calldata} {L : Loops} {env : Env} {g body : List N
         rw [nth_map _ init j x hx, ← hval, Nat.mod_mod]
       · cases h
     · cases h
+  · rename_i vj
+    split at h
+    · rename_i j hn
+      split at h
+      · rename_i x hx
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨hj, hx'⟩ := h
+        obtain ⟨hval, hlt⟩ := exactIs_sound hg hcd ha hx'
+        refine ⟨?_, hlt⟩
+        rw [den_wvar cd noLoops _ body (ctx_node hc hn)]
+        have hne : j ≠ size := by omega
+        simp only [loopEnv, hne, if_false]
+        rw [nth_map _ init j x hx, ← hval]
+      · cases h
+    · cases h
   · rename_i k
     split at h
     · rename_i o
@@ -254,7 +294,8 @@ theorem entry_transfer {cd : Calldata} {L : Loops} {env : Env} {g body : List No
 
 /-- A slot of the state after the loop, `a`, against the body's state at the
     exit, `e`: state slot `j` is now the kernel's `loop` node for component
-    `j` of this loop, and a literal is unchanged. -/
+    `j` of this loop, or its `wloop` node where the slot is a `wvar`, and a
+    literal is unchanged. -/
 def slotExit (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (a e : Tag) : Bool :=
   match a, e with
   | .lit x, .lit y => x == y
@@ -264,6 +305,12 @@ def slotExit (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (a e : 
     | some (.loop b' count' init' j'), some (.var j) =>
       decide (b' = b) && decide (count' = count) && decide (init' = init) && decide (j' = j) &&
         decide (j < size) && allBelowB o init && decide (be ≤ ba)
+    | _, _ => false
+  | .is o, .is vj =>
+    match cg.node o, c.node vj with
+    | some (.wloop b' count' init' j'), some (.wvar j) =>
+      decide (b' = b) && decide (count' = count) && decide (init' = init) && decide (j' = j) &&
+        decide (j < size) && allBelowB o init
     | _, _ => false
   | _, _ => false
 
@@ -302,6 +349,20 @@ theorem slotExit_sound {cd : Calldata} {L : Loops} {env : Env} {g body : List No
       have hne : j' ≠ size := by omega
       simp only [loopEnv, hne, if_false] at hval
       rw [den_loop cd L env g (ctx_node hg ho) (allBelowB_sound _ hbelow), hL]
+      exact hval
+    · cases h
+  · rename_i o vj
+    split at h
+    · rename_i b' count' init' j' j ho hvj
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨hb, hcount⟩, hinit⟩, hj⟩, hlt⟩, hbelow⟩ := h
+      subst hb hcount hinit hj
+      obtain ⟨hval, hw⟩ := he
+      refine ⟨?_, hw⟩
+      rw [den_wvar cd noLoops _ body (ctx_node hc hvj)] at hval
+      have hne : j' ≠ size := by omega
+      simp only [loopEnv, hne, if_false] at hval
+      rw [den_wloop cd L env g (ctx_node hg ho) (allBelowB_sound _ hbelow), hL]
       exact hval
     · cases h
   · cases h

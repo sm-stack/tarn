@@ -58,18 +58,27 @@ Decisions already made; do not reopen them without being asked:
   that holds only literals passes through the loop rules (`memOk_lits`).
 - The check is being split in two layers. The optimizer hands over the
   kernel of words its code was laid out from (`<name>.ir`: `word`, `num`,
-  `op` and `ite` nodes only), the lower check proves the code computes it exactly, and
+  `op` and `ite` nodes, and for a loop `wvar`, `wloop` and `pick`), the
+  lower check proves the code computes it exactly, and
   the upper check (`Refine.lean`) proves it computes the source: a numbered
   list of facts (`<name>.facts`), each a node of the kernel of words, a tag
   over the source's nodes and the earlier facts it rests on, each passing
   one local rule (`ruleOk`). The facts are checked in pieces of 400
   (`Covered`, `covered_of`); `refine_outs` joins the two layers, and
-  `refine_outcome` does for a kernel that requires. A kernel without a loop
-  goes this way (`Gen`'s `refined` and `refined-structured` modes, with the
-  plan in the lowered numbering as `<name>.irplan`), next to its proof in
-  one layer; loops, contracts and the sponge (46 s for 33, and a file twice
-  the size) still use only the field rules of `cexec`, which leave once
-  everything is moved. Keep the source side of
+  `refine_outcome` does for a kernel that requires. A loop of the kernel of
+  words carries its state as words: `wvar` and `wloop` are `var` and `loop`
+  without the `% P`, in `Lang.lean` for this and not written by `Build`.
+  The certificate gives a bound for each component (`Frame`); a body's facts
+  start from "congruent to the source's, within the bound" and `bodyOk`
+  says the next state is there again, so `turns_rel` covers every count and
+  `loops_rel` hands that to the rule for a `wloop`. A kernel that is one
+  function goes this way (`Gen`'s `refined` and `refined-structured` modes,
+  with the plan in the lowered numbering as `<name>.irplan`), next to its
+  proof in one layer; contracts, the Poseidon2 loop that runs a fixed
+  number of times and the sponge (46 s for 33, and a file twice the size)
+  still use only the field rules of `cexec`, which leave once everything is
+  moved. A source body must be the body of exactly one loop for now: the
+  upper check pairs body with body. Keep the source side of
   a fact open: it is one node today and will be a sum of nodes.
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`

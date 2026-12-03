@@ -111,6 +111,9 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
+/-- The bounds of each loop's state. -/
+abbrev frame : Frame := ⟨[], []⟩
+
 def srcT : Trie Node :=
   (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.word 100)) (.node (some (.op .eq [6, 1])) .nil .nil) (.node (some (.op .iszero [10])) .nil .nil)) (.node (some (.op .iszero [0])) (.node (some (.op .add [4, 2])) .nil .nil) .nil)) (.node (some (.word 68)) (.node (some (.op .mul [0, 1])) (.node (some (.op .or [5, 7])) .nil .nil) (.node (some (.op .div [9, 3])) .nil .nil)) (.node (some (.op .div [4, 0])) (.node (some (.op .lt [9, 4])) .nil .nil) .nil)))
 
@@ -122,10 +125,10 @@ theorem src_ok : CtxOk (compile Math.checked).nodes src := ⟨by decide +kernel,
 def factT : Trie Fact :=
   (.node (some (⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨1, .word 4, []⟩)) (.node (some (⟨3, .word 68, []⟩)) (.node (some (⟨7, .is 6, [5, 1]⟩)) .nil .nil) (.node (some (⟨11, .is 10, [10, 5]⟩)) .nil .nil)) (.node (some (⟨5, .is 4, [1, 2]⟩)) (.node (some (⟨9, .is 8, [6, 8]⟩)) .nil .nil) (.node (some (⟨13, .is 12, [10, 4]⟩)) .nil .nil))) (.node (some (⟨2, .word 36, []⟩)) (.node (some (⟨4, .word 100, []⟩)) (.node (some (⟨8, .is 7, [7, 2]⟩)) .nil .nil) (.node (some (⟨12, .is 11, [11]⟩)) .nil .nil)) (.node (some (⟨6, .is 5, [1]⟩)) (.node (some (⟨10, .is 9, [5, 3]⟩)) .nil .nil) .nil)))
 
-theorem facts0 : Covered src ctx factT 0 14 :=
+theorem facts0 : Covered frame src ctx factT 0 14 :=
   covered_of (lo := 0) (n := 14) (by decide +kernel)
 
-theorem facts_ok : Covered src ctx factT 0 14 :=
+theorem facts_ok : Covered frame src ctx factT 0 14 :=
   facts0
 
 theorem outs_ok : outsOk src factT 14 (compile Math.checked).outs ctx.outs ctx.outs = true := by decide +kernel
@@ -138,8 +141,8 @@ theorem reqs_ok : reqsOk src factT 14 (compile Math.checked).requires reqs [9, 1
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf cd (loopsOf cd (compile Math.checked).bodies) noEnv (compile Math.checked).nodes (compile Math.checked).outs (compile Math.checked).requires) := by
   have h := run cd hcd
-  rw [refine_outcome (L := loopsOf cd (compile Math.checked).bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok outs_ok
-    _ _ _ reqs_ok, code_ok] at h
+  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Math.checked).bodies) (env := noEnv) src_ok ctx_ok hcd
+    EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 end

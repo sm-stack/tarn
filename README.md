@@ -50,7 +50,7 @@ proved once (`seg_sound`, `last_sound`), and each artifact is checked by
 `decide +kernel`, a few hundred instructions at a time.
 
 The check is being split in two layers. The straight-line Poseidon2 build
-and every kernel without a loop in `examples/math`, `examples/babyjubjub`
+and every kernel of one function in `examples/math`, `examples/babyjubjub`
 and `examples/control` are proved both ways (`permute_bytecode` and
 `permute_refined`, and so on), over the same bytes. In the new way the optimizer also hands over the kernel of words its code was laid out
 from: every node an EVM instruction, a calldata word or a number. The lower
@@ -60,9 +60,12 @@ source, from a list of facts, each telling how one of its nodes stands for a
 source node and checked against the facts before it; no bytecode appears in
 it. A branch of that kernel stands for a branch of the source and its
 requirements for the source's, with the same revert data (`refine_outcome`).
-For the permutation that is 1,191 facts, one second more to check and a
-proof file twice the size. Loops and contracts of several functions still
-go the old way.
+A loop stays a loop: the kernel of words carries its state as words within
+bounds the optimizer states, the body's facts are checked once from those
+bounds back to them, and induction covers every number of turns
+(`turns_rel`). For the permutation that is 1,191 facts, one second more to
+check and a proof file twice the size. Contracts of several functions, the
+sponge and the Poseidon2 loop of fixed length still go the old way.
 
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is

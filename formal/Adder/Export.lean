@@ -32,6 +32,8 @@ def exportNode : Node → String
   | .op o args => s!"{opName o} {" ".intercalate (args.map toString)}"
   | .pick table mask j => s!"K {mask} {j} {" ".intercalate (table.map hexDigits)}"
   | .loop b count init j => s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
+  | .wvar j => s!"WV {j}"
+  | .wloop b count init j => s!"WL {b} {count} {j} {" ".intercalate (init.map toString)}"
 
 /-- Print a kernel for the optimizer. -/
 def exportGraph (k : K (List V)) : IO Unit := do

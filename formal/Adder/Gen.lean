@@ -9,6 +9,7 @@ to find the states, so they cannot drift from what the checker computes.
 import Adder.Build
 import Adder.Check
 import Adder.Refine
+import Adder.Loop
 
 namespace Adder.Gen
 
@@ -103,6 +104,8 @@ def node : Node → String
   | .op o args => s!".op {op o} [{", ".intercalate (args.map toString)}]"
   | .pick table mask j => s!".pick [{", ".intercalate (table.map hex)}] {mask} {j}"
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
+  | .wvar j => s!".wvar {j}"
+  | .wloop b count init j => s!".wloop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
@@ -264,6 +267,10 @@ def parseNode (line : String) : Option Node :=
   | ["W", o] => o.toNat?.map .word
   | ["U", h] => some (.num (hexNat h))
   | ["T", c, x, y] => do return .ite (← c.toNat?) (← x.toNat?) (← y.toNat?)
+  | ["WV", j] => j.toNat?.map .wvar
+  | "WL" :: b :: count :: j :: init => do
+    return .wloop (← b.toNat?) (← count.toNat?) (← init.mapM String.toNat?) (← j.toNat?)
+  | "K" :: mask :: j :: table => do return .pick (table.map hexNat) (← mask.toNat?) (← j.toNat?)
   | name :: args => (opNamed name).bind fun o => (args.mapM String.toNat?).map (.op o)
   | [] => none
 
@@ -274,14 +281,22 @@ def parseRequire (word : String) : Option (Nat × List Nat) :=
   | [r, data] => r.toNat?.map (·, fromHex data)
   | _ => none
 
-/-- A kernel of words from its graph text: its nodes, its outputs and its
-    requirements. -/
-def parseWords (text : String) : Except String (List Node × List Nat × List (Nat × List Nat)) := do
+/-- A kernel of words from its graph text: its nodes, its outputs, its
+    requirements and, before them, its loop bodies: `B`, a body's nodes, `N`
+    and the nodes of its next state. -/
+def parseWords (text : String) :
+    Except String (List Node × List Nat × List (Nat × List Nat) × List Body) := do
   let mut nodes : List Node := []
   let mut outs : List Nat := []
   let mut reqs : List (Nat × List Nat) := []
+  let mut bodies : List Body := []
   for line in (text.splitOn "\n").filter (· ≠ "") do
-    if line.startsWith "O" then
+    if line = "B" then
+      if !nodes.isEmpty then throw "a loop body after the kernel's nodes"
+    else if line.startsWith "N" then
+      bodies := bodies ++ [⟨nodes, (words line).filterMap String.toNat?⟩]
+      nodes := []
+    else if line.startsWith "O" then
       outs := (words line).filterMap String.toNat?
     else if line.startsWith "Q" then
       reqs := ((words line).drop 1).filterMap parseRequire
@@ -289,7 +304,7 @@ def parseWords (text : String) : Except String (List Node × List Nat × List (N
       match parseNode line with
       | some nd => nodes := nodes ++ [nd]
       | none => throw s!"not a node of a kernel of words: {line}"
-  return (nodes, outs, reqs)
+  return (nodes, outs, reqs, bodies)
 
 def parseFact (line : String) : Option Fact :=
   match line.splitOn "|" with
@@ -303,11 +318,33 @@ def parseFact (line : String) : Option Fact :=
     | _ => none
   | _ => none
 
-def parseFacts (text : String) : Except String (List Fact) :=
-  ((text.splitOn "\n").filter (· ≠ "")).mapM fun line =>
-    match parseFact line with
-    | some f => .ok f
-    | none => .error s!"not a fact: {line}"
+/-- The certificate of a loop body: the bound of each component of the state,
+    the facts about the body's nodes, and the facts about its next state. -/
+structure BodyFacts where
+  inv : List Nat
+  facts : List Fact
+  next : List Nat
+
+/-- The facts of each loop body, as `B`, `I <hex bounds>`, its facts and
+    `N <facts of the next state>`, then the kernel's. -/
+def parseFacts (text : String) : Except String (List BodyFacts × List Fact) := do
+  let mut facts : List Fact := []
+  let mut inv : List Nat := []
+  let mut bodies : List BodyFacts := []
+  for line in (text.splitOn "\n").filter (· ≠ "") do
+    if line = "B" then
+      if !facts.isEmpty then throw "a loop body after the kernel's facts"
+    else if line.startsWith "I" then
+      inv := ((words line).drop 1).map hexNat
+    else if line.startsWith "N" then
+      bodies := bodies ++ [⟨inv, facts, (words line).filterMap String.toNat?⟩]
+      facts := []
+      inv := []
+    else
+      match parseFact line with
+      | some f => facts := facts ++ [f]
+      | none => throw s!"not a fact: {line}"
+  return (bodies, facts)
 
 def fact (f : Fact) : String := s!"⟨{f.w}, {tag f.tag}, {list (f.pre.map toString)}⟩"
 
@@ -322,41 +359,104 @@ structure Lowered where
   low : Ctx
   /-- The context of the source kernel, for the facts' tags. -/
   src : Ctx
+  /-- The loop bodies of the kernel of words, and the certificate of each. -/
+  bodies : List Body
+  bodyFacts : List BodyFacts
+  /-- The bounds of each loop's state, for the facts about the kernel. -/
+  frame : Frame
 
 def lowered (k : K (List V)) (code : List Nat) (irText factsText : String) : Except String Lowered := do
-  let (nodes, outs, reqs) ← parseWords irText
-  let facts ← parseFacts factsText
+  let (nodes, outs, reqs, bodies) ← parseWords irText
+  let (bodyFacts, facts) ← parseFacts factsText
   let (table, stop) := tableOf code
   let source := compile k
+  if bodies.length ≠ source.bodies.length ∨ bodyFacts.length ≠ source.bodies.length then
+    throw "the kernel of words has other loop bodies than the source"
   return ⟨nodes, outs, reqs, facts, ⟨ofList nodes, nodes.length, table, stop, code, outs⟩,
-    ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩⟩
+    ⟨ofList source.nodes, source.nodes.length, .nil, 0, [], []⟩, bodies, bodyFacts, ⟨[], bodyFacts.map (·.inv)⟩⟩
+
+/-- A context for nodes alone: of a source kernel, or of a loop body. -/
+def bare (nodes : List Node) : Ctx := ⟨ofList nodes, nodes.length, .nil, 0, [], []⟩
+
+/-- `Covered` for facts `0` to `n`, proved in pieces of 400 under `name`. -/
+def coveredText (name frame src low T : String) (n : Nat) : String := Id.run do
+  let pieces := (n + 399) / 400
+  let mut out := ""
+  for j in List.range pieces do
+    let (lo, len) := (400 * j, min 400 (n - 400 * j))
+    out := out ++ s!"theorem {name}{j} : Covered {frame} {src} {low} {T} {lo} {lo + len} :=\n"
+    out := out ++ s!"  covered_of (lo := {lo}) (n := {len}) (by decide +kernel)\n\n"
+  let all := (List.range pieces).foldr
+    (fun j rest => if rest.isEmpty then s!"{name}{j}" else s!"({name}{j}.append {rest})") ""
+  let all := if all.isEmpty then "fun _ _ h => absurd h (Nat.not_lt_zero _)" else all
+  return out ++ s!"theorem {name}_ok : Covered {frame} {src} {low} {T} 0 {n} :=\n  {all}\n\n"
 
 /-- The text of the upper check: the source's context, the facts in pieces,
-    and the pairing of outputs and of requirements. The generator first
-    checks what the file will ask Lean to check. -/
+    and the pairing of outputs and of requirements; before them, each loop
+    body with its own facts and the check of its next state. The generator
+    first checks what the file will ask Lean to check. -/
 def upper (k : K (List V)) (l : Lowered) (source : String) : Except String String := do
   let c := l.low
   let n := l.facts.length
   let factT := ofList l.facts
-  if !factsOk l.src c factT 0 n then throw "the upper check refuses a fact"
+  let sourceBodies := (compile k).bodies
+  let mut out := "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
+  let mut b := 0
+  for (low, cert, srcBody) in l.bodies.zip (l.bodyFacts.zip sourceBodies) do
+    let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
+    if !factsOk ⟨cert.inv, []⟩ sc lc T 0 m then throw s!"the upper check refuses a fact of loop body {b}"
+    if !bodyOk sc T m cert.inv srcBody.next low.next cert.next then
+      throw s!"the next state of loop body {b} does not stand for the source's within its bounds"
+    out := out ++ s!"/-! Loop body {b}, in the source and in the kernel of words. -/\n\n"
+    out := out ++ s!"def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
+    out := out ++ s!"def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
+    out := out ++ s!"def srcBodyT{b} : Trie Node :=\n  {trie node sc.graph}\n\n"
+    out := out ++ s!"abbrev srcB{b} : Ctx := ⟨srcBodyT{b}, {sc.nodes}, .nil, 0, [], []⟩\n\n"
+    out := out ++ s!"theorem srcB{b}_ok : CtxOk srcBody{b} srcB{b} := ⟨by decide +kernel, by decide⟩\n\n"
+    out := out ++ s!"def lowBodyT{b} : Trie Node :=\n  {trie node lc.graph}\n\n"
+    out := out ++ s!"abbrev lowB{b} : Ctx := ⟨lowBodyT{b}, {lc.nodes}, .nil, 0, [], []⟩\n\n"
+    out := out ++ s!"theorem lowB{b}_ok : CtxOk lowBody{b} lowB{b} := ⟨by decide +kernel, by decide⟩\n\n"
+    out := out ++ "/-- The bound of each component of the state at the head of every turn. -/\n"
+    out := out ++ s!"def inv{b} : List Nat := {list (cert.inv.map hex)}\n\n"
+    out := out ++ s!"abbrev frame{b} : Frame := ⟨inv{b}, []⟩\n\n"
+    out := out ++ s!"def bfactT{b} : Trie Fact :=\n  {trie fact T}\n\n"
+    out := out ++ coveredText s!"bfacts{b}_" s!"frame{b}" s!"srcB{b}" s!"lowB{b}" s!"bfactT{b}" m
+    out := out ++ "/-- The next state stands for the source's, within the same bounds. -/\n"
+    out := out ++ s!"theorem bnext{b} : bodyOk srcB{b} bfactT{b} {m} inv{b} srcNext{b} lowNext{b} "
+    out := out ++ s!"{list (cert.next.map toString)} = true := by\n  decide +kernel\n\n"
+    b := b + 1
+  if !factsOk l.frame l.src c factT 0 n then throw "the upper check refuses a fact"
   if !outsOk l.src factT n (compile k).outs l.outs l.outs then throw "an output is not exactly its source node"
   if !reqsOk l.src factT n (compile k).requires l.reqs (l.reqs.map (·.1)) then
     throw "a requirement is not exactly its source node, or reverts with other data"
-  let mut out := "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
+  let numbers := List.range l.bodies.length
+  out := out ++ "/-- The bounds of each loop's state. -/\n"
+  out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map (s!"inv{·}"))}⟩\n\n"
+  if !l.bodies.isEmpty then
+    out := out ++ s!"theorem src_bodies : {source}.bodies = {list (numbers.map fun b => s!"⟨srcBody{b}, srcNext{b}⟩")} := by\n"
+    out := out ++ "  decide +kernel\n\n"
+    let rel := numbers.foldr (init := "(BodiesRel.nil cd _ _)") fun b rest =>
+      s!"(BodiesRel.cons (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok hcd bfacts{b}__ok bnext{b})\n    {rest})"
+    out := out ++ "/-- Each loop of the kernel of words against the source's, for any number of turns. -/\n"
+    out := out ++ "theorem loops (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+    out := out ++ s!"    LoopsRel frame.invs (loopsOf cd lowBodies) (loopsOf cd {source}.bodies) := by\n"
+    out := out ++ s!"  rw [src_bodies]\n  exact loops_rel _ _ _ {rel}\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
   out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
   out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
   out := out ++ s!"def factT : Trie Fact :=\n  {trie fact factT}\n\n"
-  let pieces := (n + 399) / 400
-  for j in List.range pieces do
-    let (lo, len) := (400 * j, min 400 (n - 400 * j))
-    out := out ++ s!"theorem facts{j} : Covered src ctx factT {lo} {lo + len} :=\n"
-    out := out ++ s!"  covered_of (lo := {lo}) (n := {len}) (by decide +kernel)\n\n"
-  let all := (List.range pieces).foldr (fun j rest => if rest.isEmpty then s!"facts{j}" else s!"(facts{j}.append {rest})") ""
-  out := out ++ s!"theorem facts_ok : Covered src ctx factT 0 {n} :=\n  {all}\n\n"
+  out := out ++ coveredText "facts" "frame" "src" "ctx" "factT" n
   out := out ++ s!"theorem outs_ok : outsOk src factT {n} {source}.outs ctx.outs ctx.outs = true := by decide +kernel\n\n"
   return out
+
+/-- How the kernel of words is read, and the proof that its loops are the
+    source's: nothing to say where it has none. -/
+def Lowered.sem (l : Lowered) : String :=
+  if l.bodies.isEmpty then "noLoops noEnv lowNodes" else "(loopsOf cd lowBodies) noEnv lowNodes"
+
+def Lowered.loops (l : Lowered) : String :=
+  if l.bodies.isEmpty then "(LoopsRel.nil _ _)" else "(loops cd hcd)"
 
 /-- The definitions of the lower check through a kernel of words: the bytes,
     that kernel, the tries and the context. -/
@@ -370,6 +470,12 @@ def lowerDefs (l : Lowered) (codeHex : String) : String :=
   "/-! The lower check: the code computes the kernel of words. -/\n\n" ++
   "/-- The kernel of words the code was laid out from. -/\n" ++
   s!"def lowNodes : List Node := [\n  {",\n  ".intercalate (l.nodes.map node)}]\n\n" ++
+  "".intercalate ((l.bodies.zip (List.range l.bodies.length)).map fun (body, b) =>
+    s!"def lowBody{b} : List Node := {list (body.nodes.map node)}\n\n" ++
+    s!"def lowNext{b} : List Nat := {list (body.next.map toString)}\n\n") ++
+  (if l.bodies.isEmpty then "" else
+    "/-- Its loop bodies. -/\n" ++
+    s!"def lowBodies : List Body := {list ((List.range l.bodies.length).map fun b => s!"⟨lowBody{b}, lowNext{b}⟩")}\n\n") ++
   s!"def graphT : Trie Node :=\n  {trie node c.graph}\n\n" ++
   s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
   s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
@@ -417,35 +523,33 @@ def refined (k : K (List V)) (t : Target) (codeHex irText factsText : String) (w
   out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Returns cd code ({source}.outs.map (den cd {sem})) := by\n"
   out := out ++ "  have h := run cd hcd\n"
-  out := out ++ s!"  rw [refine_outs (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok _ _ _ outs_ok,\n"
+  out := out ++ s!"  rw [refine_outs (F := frame) (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
+  out := out ++ "    EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,\n"
   out := out ++ "    code_ok] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
-/-- A file stating that the upper check refuses corrupted facts, of each kind
-    the kernel has: a sum with a bound below what its operands allow, said to
-    stand for another source node, or resting on a fact about another node; a
-    product whose modulus is not p; an instruction on words said to be
-    another source node; a branch with its arms exchanged; a requirement that
-    reverts with other data. Each fact is put in the place of an honest one
-    and checked against the honest table of the artifact file. -/
-def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irText factsText : String) :
-    Except String String := do
-  let l ← lowered k (fromHex codeHex) irText factsText
-  let T := ofList l.facts
-  let numbered := l.facts.zip (List.range l.facts.length)
-  let nodeOf (f : Fact) : Option Node := l.nodes[f.w]?
+/-- The corruptions of one list of facts the upper check must refuse, of each
+    kind the list has, as text: each fact is put in the place of an honest
+    one and checked against the honest table, named as in the artifact file. -/
+def refusedFacts (F : Frame) (src low : Ctx) (nodes : List Node) (facts : List Fact)
+    (names : String) : Except String (String × Nat) := do
+  let T := ofList facts
+  let numbered := facts.zip (List.range facts.length)
+  let nodeOf (f : Fact) : Option Node := nodes[f.w]?
   let residue (f : Fact) : Bool := match f.tag with
     | .val _ _ => true
     | _ => false
   -- The first fact of a kind whose corruption the check refuses.
   let refusedOf (pick : Fact → Bool) (corrupt : Fact → Fact) : Option (Nat × Fact) :=
-    (numbered.find? fun (f, at_) => pick f && !factAt l.src l.low T at_ (corrupt f)).map fun (f, at_) => (at_, corrupt f)
-  let isSum (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .add _) => true | _ => false)
-  let isProduct (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .mulmod _) => true | _ => false)
-  let isNeg (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .sub _) => true | _ => false)
-  let isMod (f : Fact) : Bool := residue f && (match nodeOf f with | some (.op .mod _) => true | _ => false)
+    (numbered.find? fun (f, at_) => pick f && !factAt F src low T at_ (corrupt f)).map fun (f, at_) => (at_, corrupt f)
+  let isOp (o : Op) (f : Fact) : Bool := residue f && (match nodeOf f with
+    | some (.op o' _) => o == o'
+    | _ => false)
   let isExact (f : Fact) : Bool := !residue f && (match nodeOf f with | some (.op _ _) => true | _ => false)
   let isBranch (f : Fact) : Bool := match nodeOf f with | some (.ite _ _ _) => true | _ => false
+  let isVar (f : Fact) : Bool := match nodeOf f with | some (.wvar _) => true | _ => false
+  let isPick (f : Fact) : Bool := match nodeOf f with | some (.pick _ _ _) => true | _ => false
+  let isLoop (f : Fact) : Bool := match nodeOf f with | some (.wloop _ _ _ _) => true | _ => false
   let lower (f : Fact) : Fact := match f.tag with
     | .val r b => { f with tag := .val r (b - 1) }
     | _ => f
@@ -454,41 +558,86 @@ def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irT
     | .is r => { f with tag := .is (r + 1) }
     | _ => f
   let kinds : List (String × (Fact → Bool) × (Fact → Fact)) := [
-    ("a sum with a bound below what its operands allow", isSum, lower),
-    ("a sum said to stand for another source node", isSum, other),
-    ("a sum resting on the fact about another node", isSum, fun f => { f with pre := 0 :: f.pre.drop 1 }),
-    ("a product whose modulus is not p", isProduct, fun f => { f with pre := f.pre.take 2 ++ f.pre.take 1 }),
-    ("a negation taken from something other than p", isNeg, fun f => { f with pre := f.pre.drop 1 ++ f.pre.drop 1 }),
-    ("a negation with a bound below p", isNeg, lower),
-    ("a reduction said to stand for another source node", isMod, other),
+    ("a sum with a bound below what its operands allow", isOp .add, lower),
+    ("a sum said to stand for another source node", isOp .add, other),
+    ("a sum resting on the fact about another node", isOp .add, fun f => { f with pre := 0 :: f.pre.drop 1 }),
+    ("a product whose modulus is not p", isOp .mulmod, fun f => { f with pre := f.pre.take 2 ++ f.pre.take 1 }),
+    ("a negation taken from something other than p", isOp .sub, fun f => { f with pre := f.pre.drop 1 ++ f.pre.drop 1 }),
+    ("a negation with a bound below p", isOp .sub, lower),
+    ("a reduction said to stand for another source node", isOp .mod, other),
     ("an instruction on words said to be another source node", isExact, other),
     ("a branch with its arms exchanged", isBranch, fun f => { f with pre := match f.pre with
       | [c, x, y] => [c, y, x]
-      | pre => pre })]
-  let mut out := header t ["Adder.Refine"]
+      | pre => pre }),
+    ("a component of a loop's state within a bound below the certificate's", isVar, lower),
+    ("a component of a loop's state said to be another parameter", isVar, other),
+    ("an entry of a table said to be another source node", isPick, other),
+    ("the state a loop ends in within a bound below the certificate's", isLoop, lower),
+    ("a loop said to end in another component of its state", isLoop, other),
+    ("a loop resting on the fact about another node than it starts from", isLoop,
+      fun f => { f with pre := 0 :: f.pre.drop 1 })]
+  let mut out := ""
   let mut count := 0
   for (what, pick, corrupt) in kinds do
     if numbered.any fun (f, _) => pick f then
       let some (number, f) := refusedOf pick corrupt
         | throw s!"the upper check accepts every corrupted fact of a kind: {what}"
       out := out ++ s!"/-! Refused: {what}. -/\n\n"
-      out := out ++ s!"example : factAt {artifact}.src {artifact}.ctx {artifact}.factT {number} {fact f} = false := by\n"
+      out := out ++ s!"example : factAt {names} {number} {fact f} = false := by\n"
       out := out ++ "  decide +kernel\n\n"
       count := count + 1
+  return (out, count)
+
+/-- A file stating that the upper check refuses corrupted facts, of each kind
+    the kernel and its loop bodies have: a sum with a bound below what its
+    operands allow, said to stand for another source node, or resting on a
+    fact about another node; a product whose modulus is not p; an
+    instruction on words said to be another source node; a branch with its
+    arms exchanged; a loop's state or result within a smaller bound, or
+    starting from another node; a turn that leaves the state above its
+    bound; a requirement that reverts with other data. `more` is cases
+    from elsewhere, counted as `extra`. -/
+def tamperRefined (k : K (List V)) (t : Target) (artifact : String) (codeHex irText factsText : String)
+    (more : String := "") (extra : Nat := 0) : Except String String := do
+  let l ← lowered k (fromHex codeHex) irText factsText
+  let mut out := header t ["Adder.Refine"]
+  let mut count := 0
+  let mut b := 0
+  for (low, cert, srcBody) in l.bodies.zip (l.bodyFacts.zip (compile k).bodies) do
+    let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
+    let names := s!"{artifact}.frame{b} {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b}"
+    let (text, cases) ← refusedFacts ⟨cert.inv, []⟩ sc lc low.nodes cert.facts names
+    out := out ++ text
+    count := count + cases
+    -- The bounds one below what the facts give the next state.
+    let reached := cert.next.map fun at_ => (cert.facts[at_]?.map (bnd ·.tag)).getD 0
+    let tight := reached.map (· - 1)
+    if bodyOk sc T m tight srcBody.next low.next cert.next then
+      throw "the upper check accepts a turn that leaves the state above its bounds"
+    out := out ++ "/-! Refused: a turn that leaves the state above the bounds it started within. -/\n\n"
+    out := out ++ s!"example : bodyOk {artifact}.srcB{b} {artifact}.bfactT{b} {m} {list (tight.map hex)}\n"
+    out := out ++ s!"    {artifact}.srcNext{b} {artifact}.lowNext{b} {list (cert.next.map toString)} = false := by\n"
+    out := out ++ "  decide +kernel\n\n"
+    count := count + 1
+    b := b + 1
+  let names := s!"{artifact}.frame {artifact}.src {artifact}.ctx {artifact}.factT"
+  let (text, cases) ← refusedFacts l.frame l.src l.low l.nodes l.facts names
+  out := out ++ text
+  count := count + cases
   match l.reqs with
   | (r, data) :: rest =>
     let corrupted := (r, data ++ [1]) :: rest
     let n := l.facts.length
     let ks := l.reqs.map (·.1)
-    if reqsOk l.src T n (compile k).requires corrupted ks then
+    if reqsOk l.src (ofList l.facts) n (compile k).requires corrupted ks then
       throw "the upper check accepts a requirement that reverts with other data"
     out := out ++ "/-! Refused: a requirement that reverts with other data. -/\n\n"
     out := out ++ s!"example : reqsOk {artifact}.src {artifact}.factT {n} (compile {t.kernel}).requires\n"
     out := out ++ s!"    {requirements corrupted} {list (ks.map toString)} = false := by\n  decide +kernel\n\n"
     count := count + 1
   | [] => pure ()
-  if count = 0 then throw "the kernel of words has nothing this file knows how to corrupt"
-  return out ++ s!"end\n\nend {t.namespace_}\n"
+  if count + extra = 0 then throw "the kernel of words has nothing this file knows how to corrupt"
+  return out ++ more ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### A kernel that branches or loops on an input
 
@@ -657,19 +806,27 @@ def addDef (text : String) : GenM Unit :=
 def loopInit (nodes : List Node) (b count : Nat) : Option (List Nat) :=
   nodes.findSome? fun
     | .loop b' count' init _ => if b' = b ∧ count' = count then some init else none
+    | .wloop b' count' init _ => if b' = b ∧ count' = count then some init else none
     | _ => none
 
 def loopNode (nodes : List Node) (b count : Nat) (init : List Nat) (j : Nat) : Option Nat :=
   let rec go : List Node → Nat → Option Nat
     | [], _ => none
-    | n :: rest, i => if n = .loop b count init j then some i else go rest (i + 1)
+    | n :: rest, i => if n = .loop b count init j ∨ n = .wloop b count init j then some i else go rest (i + 1)
   go nodes 0
 
 /-- The loop-head state for the state bounds `bounds`: turns left, the state,
-    and whatever sits under it. -/
-def headState (arrive : CState) (size : Nat) (bounds : List Nat) : CState :=
-  ⟨arrive.pc, .exact size :: (List.range size).map (fun j => Tag.val j (bounds.getD j 0)) ++ arrive.tags.drop (size + 1),
-    arrive.mem⟩
+    and whatever sits under it. Where the body carries its state as words
+    (`exact`), a slot is the word and has no bound. -/
+def headState (arrive : CState) (size : Nat) (bounds : List Nat) (exact : Bool) : CState :=
+  ⟨arrive.pc, .exact size :: (List.range size).map (fun j => if exact then Tag.is j else Tag.val j (bounds.getD j 0)) ++
+    arrive.tags.drop (size + 1), arrive.mem⟩
+
+/-- The body carries its state as words: its parameters are `wvar` nodes. -/
+def carriesWords (body : Body) : Bool :=
+  body.nodes.any fun
+    | .wvar _ => true
+    | _ => false
 
 /-- One turn from the head: the states where the turn starts, where the loop
     is left, and where the turn ends. -/
@@ -688,13 +845,13 @@ def turnFrom (cb : Ctx) (size head turn : Nat) (turnWit : List Nat) (f : CState)
   | .fail n bad => .error s!"the checker refuses step {n} from a loop head, at code offset {bad.pc}"
 
 /-- Widen the state bounds until a turn keeps within them. -/
-def settleBounds (cb : Ctx) (arrive : CState) (size head turn : Nat) (turnWit : List Nat) :
+def settleBounds (cb : Ctx) (arrive : CState) (size head turn : Nat) (turnWit : List Nat) (exact : Bool) :
     Nat → List Nat → Except String (List Nat)
   | 0, _ => .error "the bounds of a loop's state do not settle"
   | fuel + 1, bounds => do
-    let (_, _, back) ← turnFrom cb size head turn turnWit (headState arrive size bounds)
+    let (_, _, back) ← turnFrom cb size head turn turnWit (headState arrive size bounds exact)
     let wider := List.zipWith max bounds (((back.tags.drop 1).take size).map bnd)
-    if wider = bounds then return bounds else settleBounds cb arrive size head turn turnWit fuel wider
+    if wider = bounds then return bounds else settleBounds cb arrive size head turn turnWit exact fuel wider
 
 /-- The first 400 steps of a long piece, as a segment of their own; `next`
     goes on from the state they reach, with the witness they leave. -/
@@ -786,8 +943,9 @@ partial def follow (c : Ctx) (r : Reading) (facts : List Fact)
     | .at n arrive _ =>
       let i ← fresh
       let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
-      let bounds ← settleBounds cb arrive size head turn turnWit 16 (((arrive.tags.drop 1).take size).map bnd)
-      let atHead := headState arrive size bounds
+      let exact := carriesWords body
+      let bounds ← settleBounds cb arrive size head turn turnWit exact 16 (((arrive.tags.drop 1).take size).map bnd)
+      let atHead := headState arrive size bounds exact
       let (taken, exit, back) ← turnFrom cb size head turn turnWit atHead
       -- After the loop the state is the kernel's `loop` nodes.
       let mut afterTags : List Tag := []
@@ -796,6 +954,9 @@ partial def follow (c : Ctx) (r : Reading) (facts : List Fact)
         | .val j bound =>
           let some at_ := loopNode r.kernel.nodes b count init j | throw s!"the kernel has no node for component {j} of a loop"
           afterTags := afterTags ++ [.val at_ bound]
+        | .is j =>
+          let some at_ := loopNode r.kernel.nodes b count init j | throw s!"the kernel has no node for component {j} of a loop"
+          afterTags := afterTags ++ [.is at_]
         | other => afterTags := afterTags ++ [other]
       let after : CState := ⟨exit.pc, afterTags, exit.mem⟩
       let nameA ← addState arrive
@@ -903,8 +1064,8 @@ def refinedStructured (k : K (List V)) (t : Target) (codeHex irText factsText pl
   let l ← lowered k (fromHex codeHex) irText factsText
   let (parsed, _) ← parsePlan (plan.splitOn "\n")
   let source := s!"(compile {t.kernel})"
-  let low := "noLoops noEnv lowNodes"
-  let reading : Reading := ⟨low, s!"(outcomeOf cd {low} ctx.outs reqs)", ⟨l.nodes, l.outs, [], l.reqs⟩, "[]"⟩
+  let low := l.sem
+  let reading : Reading := ⟨low, s!"(outcomeOf cd {low} ctx.outs reqs)", ⟨l.nodes, l.outs, l.bodies, l.reqs⟩, "lowBodies"⟩
   let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
   let (term, written) ← (follow l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h").run {}
   let above ← upper k l source
@@ -925,8 +1086,8 @@ def refinedStructured (k : K (List V)) (t : Target) (codeHex irText factsText pl
   out := out ++ "theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Runs cd code (outcomeOf cd {sem} {source}.outs {source}.requires) := by\n"
   out := out ++ "  have h := run cd hcd\n"
-  out := out ++ s!"  rw [refine_outcome (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok outs_ok\n"
-  out := out ++ "    _ _ _ reqs_ok, code_ok] at h\n  exact h\n\n"
+  out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
+  out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### A contract of several functions
@@ -1383,6 +1544,52 @@ def firstLoop (c : Ctx) : Plan → CState →
   | .loop b _ size steps wit head turn turnWit _, s => .ok (s, b, size, steps, wit, head, turn, turnWit)
   | _, _ => .error "tamper cases need a kernel with no branch on an input before its first loop"
 
+/-- Cases stating that the lower check refuses a loop of a kernel of words
+    told wrongly, for the first loop of its plan: a turn said to leave other
+    nodes as the next state, a loop said to start from other nodes, and a
+    state after it said to be other nodes than the loop's results. The
+    states are the honest ones, written out. -/
+def wordLoopCases (k : K (List V)) (artifact codeHex irText factsText plan : String) : Except String String := do
+  let l ← lowered k (fromHex codeHex) irText factsText
+  let (parsed, _) ← parsePlan (plan.splitOn "\n")
+  let c := l.low
+  let (start, b, size, steps, wit, head, turn, turnWit) ← firstLoop c parsed ⟨0, [], []⟩
+  let some body := bodyAt l.bodies b | throw s!"the kernel of words has no loop body {b}"
+  let some (count, init) := l.nodes.findSome? fun
+      | .wloop b' count init _ => if b' = b then some (count, init) else none
+      | _ => none
+    | throw s!"the kernel of words has no loop on body {b}"
+  let arrive ← match advance c steps 0 start wit with
+    | .at _ s _ => pure s
+    | _ => throw "the checker does not reach the loop"
+  let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
+  let atHead := headState arrive size [] true
+  let (_, exit, back) ← turnFrom cb size head turn turnWit atHead
+  let result (shift : Nat) : Except String CState := do
+    let tags ← exit.tags.mapM fun
+      | .is j =>
+        match loopNode l.nodes b count init j with
+        | some at_ => pure (Tag.is (at_ + shift))
+        | none => throw s!"the kernel of words has no node for component {j} of a loop"
+      | other => pure other
+    return ⟨exit.pc, tags, exit.mem⟩
+  let after ← result 0
+  if !(entryOk c cb init size count arrive atHead && stepOk cb body.next size atHead back &&
+      exitOk c cb b count init size exit after) then
+    throw "the lower check refuses the honest loop"
+  let inside := s!"(⟨{artifact}.lowBodyT{b}, {cb.nodes}, {artifact}.ctx.table, {artifact}.ctx.stop, {artifact}.ctx.code, []⟩ : Ctx)"
+  let numbers (ns : List Nat) : String := list (ns.map toString)
+  let (next', init', after') := (body.next.map (· + 1), init.map (· + 1), ← result 1)
+  if stepOk cb next' size atHead back then throw "the lower check accepts a turn told to leave other nodes"
+  if entryOk c cb init' size count arrive atHead then throw "the lower check accepts a loop told to start from other nodes"
+  if exitOk c cb b count init size exit after' then throw "the lower check accepts other nodes as a loop's results"
+  return "/-! Refused by the lower check: a turn said to leave other nodes as the next state. -/\n\n" ++
+    s!"example : stepOk {inside} {numbers next'} {size}\n    {state atHead}\n    {state back} = false := by\n  decide +kernel\n\n" ++
+    "/-! Refused by the lower check: a loop said to start from other nodes. -/\n\n" ++
+    s!"example : entryOk {artifact}.ctx {inside} {numbers init'} {size} {count}\n    {state arrive}\n    {state atHead} = false := by\n  decide +kernel\n\n" ++
+    "/-! Refused by the lower check: a state after the loop said to be other nodes than its results. -/\n\n" ++
+    s!"example : exitOk {artifact}.ctx {inside} {b} {count} {numbers init} {size}\n    {state exit}\n    {state after'} = false := by\n  decide +kernel\n\n"
+
 /-- A file stating that the checker refuses corruptions of a loop that reads
     a table: a table entry, the mask that keeps the index within the table,
     the shift that makes it an address, and the table's place in memory. Each
@@ -1403,9 +1610,9 @@ def tamperLoop (k : K (List V)) (t : Target) (codeHex : String) (plan : Plan) : 
     | .at _ s _ => .ok s
     | _ => .error "the checker does not reach the loop"
   let reached ← arrive code
-  let bounds ← settleBounds (inside code) reached size head turn turnWit 16 (((reached.tags.drop 1).take size).map bnd)
+  let bounds ← settleBounds (inside code) reached size head turn turnWit false 16 (((reached.tags.drop 1).take size).map bnd)
   let turnStart (code : List Nat) : Except String CState := do
-    let atHead := headState (← arrive code) size bounds
+    let atHead := headState (← arrive code) size bounds false
     match advance (inside code) head 0 atHead [] with
     | .at _ atJumpi _ =>
       match cfork (inside code) size atJumpi with
@@ -1486,6 +1693,13 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
   | ["refined-tamper", namespace_, module, hexFile, irFile, factsFile, outFile] =>
     finish outFile (tamperRefined k ⟨kernel, imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile)
       (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile))
+  -- With the plan, for a kernel that loops: the lower check's cases too.
+  | ["refined-tamper", namespace_, module, hexFile, irFile, factsFile, planFile, outFile] =>
+    let (code, ir, facts) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile factsFile)
+    let plan ← IO.FS.readFile planFile
+    finish outFile do
+      let more ← wordLoopCases k module code ir facts plan
+      tamperRefined k ⟨kernel, imports ++ [module], namespace_⟩ module code ir facts more 3
   | ["structured", namespace_, hexFile, planFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile))
   | ["tamper", namespace_, module, hexFile, witFile, outFile] =>
@@ -1501,7 +1715,7 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
     else
       finish outFile ((witnessOf text).bind (tamper k target module code))
   | _ =>
-    IO.eprintln "usage: refined <namespace> <code.hex> <code.ir> <code.facts> <code.irwit> <out.lean> | refined-tamper <namespace> <artifact module> <code.hex> <code.ir> <code.facts> <out.lean> | artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
+    IO.eprintln "usage: refined <namespace> <code.hex> <code.ir> <code.facts> <code.irwit> <out.lean> | refined-tamper <namespace> <artifact module> <code.hex> <code.ir> <code.facts> [<code.irplan>] <out.lean> | artifact <namespace> <code.hex> <code.wit> <out.lean> | structured <namespace> <code.hex> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.wit> <out.lean>"
     return 1
 
 /-- A file stating that the checker refuses a contract whose dispatcher

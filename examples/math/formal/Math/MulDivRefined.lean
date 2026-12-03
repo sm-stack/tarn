@@ -168,6 +168,9 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
+/-- The bounds of each loop's state. -/
+abbrev frame : Frame := ⟨[], []⟩
+
 def srcT : Trie Node :=
   (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff)) (.node (some (.op .lt [4, 5])) (.node (some (.num 0x0)) (.node (some (.num 0x2)) .nil .nil) (.node (some (.num 0x2)) .nil .nil)) (.node (some (.num 0x1)) (.node (some (.num 0x2)) .nil .nil) (.node (some (.op .mul [26, 54])) .nil .nil))) (.node (some (.op .mulmod [0, 1, 2])) (.node (some (.op .div [14, 17])) (.node (some (.num 0x2)) .nil .nil) (.node (some (.num 0x2)) .nil .nil)) (.node (some (.num 0x3)) (.node (some (.num 0x2)) .nil .nil) .nil))) (.node (some (.op .mul [0, 1])) (.node (some (.op .lt [8, 2])) (.node (some (.op .and [16, 2])) (.node (some (.op .sub [31, 32])) .nil .nil) (.node (some (.op .sub [47, 48])) .nil .nil)) (.node (some (.op .mul [13, 24])) (.node (some (.op .sub [39, 40])) .nil .nil) (.node (some (.ite 56 10 55)) .nil .nil))) (.node (some (.op .sub [8, 12])) (.node (some (.op .sub [20, 17])) (.node (some (.op .sub [35, 36])) .nil .nil) (.node (some (.op .sub [51, 52])) .nil .nil)) (.node (some (.num 0x2)) (.node (some (.op .sub [43, 44])) .nil .nil) .nil)))) (.node (some (.word 68)) (.node (some (.op .mulmod [0, 1, 3])) (.node (some (.op .sub [6, 7])) (.node (some (.op .sub [15, 2])) (.node (some (.op .mul [18, 30])) .nil .nil) (.node (some (.op .mul [18, 46])) .nil .nil)) (.node (some (.op .add [22, 23])) (.node (some (.op .mul [18, 38])) .nil .nil) (.node (some (.op .iszero [8])) .nil .nil))) (.node (some (.op .lt [5, 11])) (.node (some (.num 0x0)) (.node (some (.op .mul [18, 34])) .nil .nil) (.node (some (.op .mul [18, 50])) .nil .nil)) (.node (some (.op .mul [27, 18])) (.node (some (.op .mul [18, 42])) .nil .nil) .nil))) (.node (some (.op .sub [4, 5])) (.node (some (.op .div [5, 2])) (.node (some (.op .div [2, 17])) (.node (some (.op .mul [30, 33])) .nil .nil) (.node (some (.op .mul [46, 49])) .nil .nil)) (.node (some (.op .or [19, 25])) (.node (some (.op .mul [38, 41])) .nil .nil) .nil)) (.node (some (.op .sub [5, 11])) (.node (some (.op .div [21, 17])) (.node (some (.op .mul [34, 37])) .nil .nil) (.node (some (.op .mul [50, 53])) .nil .nil)) (.node (some (.op .xor [28, 29])) (.node (some (.op .mul [42, 45])) .nil .nil) .nil)))))
 
@@ -179,10 +182,10 @@ theorem src_ok : CtxOk (compile Math.mulDiv).nodes src := ⟨by decide +kernel, 
 def factT : Trie Fact :=
   (.node (some (⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (⟨1, .word 4, []⟩)) (.node (some (⟨3, .word 68, []⟩)) (.node (some (⟨7, .is 6, [5, 6]⟩)) (.node (some (⟨15, .is 14, [6, 12]⟩)) (.node (some (⟨31, .is 30, [29, 30]⟩)) .nil .nil) (.node (some (⟨47, .is 46, [43, 46]⟩)) .nil .nil)) (.node (some (⟨23, .is 22, [22, 18]⟩)) (.node (some (⟨39, .is 38, [35, 38]⟩)) .nil .nil) (.node (some (⟨55, .is 54, [51, 54]⟩)) .nil .nil))) (.node (some (⟨11, .is 10, [6, 3]⟩)) (.node (some (⟨19, .is 18, [3, 18]⟩)) (.node (some (⟨35, .is 34, [31, 34]⟩)) .nil .nil) (.node (some (⟨51, .is 50, [47, 50]⟩)) .nil .nil)) (.node (some (⟨27, .is 26, [20, 26]⟩)) (.node (some (⟨43, .is 42, [39, 42]⟩)) .nil .nil) .nil))) (.node (some (⟨5, .is 4, [1, 2, 4]⟩)) (.node (some (⟨9, .is 8, [7, 8]⟩)) (.node (some (⟨17, .is 16, [16, 3]⟩)) (.node (some (⟨33, .is 32, [19, 31]⟩)) .nil .nil) (.node (some (⟨49, .is 48, [19, 47]⟩)) .nil .nil)) (.node (some (⟨25, .is 24, [23, 24]⟩)) (.node (some (⟨41, .is 40, [19, 39]⟩)) .nil .nil) (.node (some (⟨57, .is 56, [9]⟩)) .nil .nil))) (.node (some (⟨13, .is 12, [6, 12]⟩)) (.node (some (⟨21, .lit 0x0, []⟩)) (.node (some (⟨37, .is 36, [19, 35]⟩)) .nil .nil) (.node (some (⟨53, .is 52, [19, 51]⟩)) .nil .nil)) (.node (some (⟨29, .is 28, [28, 19]⟩)) (.node (some (⟨45, .is 44, [19, 43]⟩)) .nil .nil) .nil)))) (.node (some (⟨2, .word 36, []⟩)) (.node (some (⟨4, .lit 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, []⟩)) (.node (some (⟨8, .is 7, [5, 6]⟩)) (.node (some (⟨16, .lit 0x0, []⟩)) (.node (some (⟨32, .lit 0x2, []⟩)) .nil .nil) (.node (some (⟨48, .lit 0x2, []⟩)) .nil .nil)) (.node (some (⟨24, .lit 0x1, []⟩)) (.node (some (⟨40, .lit 0x2, []⟩)) .nil .nil) (.node (some (⟨56, .is 55, [27, 55]⟩)) .nil .nil))) (.node (some (⟨12, .is 11, [1, 2, 3]⟩)) (.node (some (⟨20, .is 19, [15, 18]⟩)) (.node (some (⟨36, .lit 0x2, []⟩)) .nil .nil) (.node (some (⟨52, .lit 0x2, []⟩)) .nil .nil)) (.node (some (⟨28, .lit 0x3, []⟩)) (.node (some (⟨44, .lit 0x2, []⟩)) .nil .nil) .nil))) (.node (some (⟨6, .is 5, [1, 2]⟩)) (.node (some (⟨10, .is 9, [9, 3]⟩)) (.node (some (⟨18, .is 17, [17, 3]⟩)) (.node (some (⟨34, .is 33, [32, 33]⟩)) .nil .nil) (.node (some (⟨50, .is 49, [48, 49]⟩)) .nil .nil)) (.node (some (⟨26, .is 25, [14, 25]⟩)) (.node (some (⟨42, .is 41, [40, 41]⟩)) .nil .nil) (.node (some (⟨58, .is 57, [57, 11, 56]⟩)) .nil .nil))) (.node (some (⟨14, .is 13, [9, 13]⟩)) (.node (some (⟨22, .is 21, [21, 18]⟩)) (.node (some (⟨38, .is 37, [36, 37]⟩)) .nil .nil) (.node (some (⟨54, .is 53, [52, 53]⟩)) .nil .nil)) (.node (some (⟨30, .lit 0x2, []⟩)) (.node (some (⟨46, .is 45, [44, 45]⟩)) .nil .nil) .nil)))))
 
-theorem facts0 : Covered src ctx factT 0 59 :=
+theorem facts0 : Covered frame src ctx factT 0 59 :=
   covered_of (lo := 0) (n := 59) (by decide +kernel)
 
-theorem facts_ok : Covered src ctx factT 0 59 :=
+theorem facts_ok : Covered frame src ctx factT 0 59 :=
   facts0
 
 theorem outs_ok : outsOk src factT 59 (compile Math.mulDiv).outs ctx.outs ctx.outs = true := by decide +kernel
@@ -195,8 +198,8 @@ theorem reqs_ok : reqsOk src factT 59 (compile Math.mulDiv).requires reqs [10] =
 theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf cd (loopsOf cd (compile Math.mulDiv).bodies) noEnv (compile Math.mulDiv).nodes (compile Math.mulDiv).outs (compile Math.mulDiv).requires) := by
   have h := run cd hcd
-  rw [refine_outcome (L := loopsOf cd (compile Math.mulDiv).bodies) (env := noEnv) src_ok ctx_ok hcd facts_ok outs_ok
-    _ _ _ reqs_ok, code_ok] at h
+  rw [refine_outcome (F := frame) (L := loopsOf cd (compile Math.mulDiv).bodies) (env := noEnv) src_ok ctx_ok hcd
+    EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 end
