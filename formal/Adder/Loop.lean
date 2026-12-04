@@ -112,8 +112,8 @@ def stepOk (c : Ctx) (next : List Nat) (size : Nat) (head back : CState) : Bool 
 
 theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {next : List Nat} {size r : Nat} {σ : List Nat} (f b : Tag) (v : Nat)
-    (h : slotStep c next size f b = true) (hb : TagOk μ cd noLoops (loopEnv size σ (r + 1)) body b v) :
-    TagOk μ cd noLoops (loopEnv size (turn μ cd body next size (r + 1) σ) r) body f v := by
+    (h : slotStep c next size f b = true) (hb : TagOk μ cd Lb (loopEnv size σ (r + 1)) body b v) :
+    TagOk μ cd Lb (loopEnv size (turn μ cd Lb body next size (r + 1) σ) r) body f v := by
   unfold slotStep at h
   split at h
   · rename_i x y
@@ -133,7 +133,7 @@ theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body
       obtain ⟨hj, hnext⟩ := h
       obtain ⟨hval, hlt⟩ := hb
       refine ⟨?_, hlt⟩
-      rw [den_wvar μ cd noLoops _ body (ctx_node hc hn)]
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hn)]
       have hne : j ≠ size := by omega
       simp only [loopEnv, hne, if_false, turn]
       rw [nth_map _ next j o hnext, ← hval]
@@ -150,8 +150,8 @@ theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body
 
 theorem step_transfer {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {next : List Nat} {size r : Nat} {σ : List Nat} {head back : CState} {m : Machine}
-    (h : stepOk c next size head back = true) (hb : StateOk μ cd noLoops (loopEnv size σ (r + 1)) body back m) :
-    StateOk μ cd noLoops (loopEnv size (turn μ cd body next size (r + 1) σ) r) body head m := by
+    (h : stepOk c next size head back = true) (hb : StateOk μ cd Lb (loopEnv size σ (r + 1)) body back m) :
+    StateOk μ cd Lb (loopEnv size (turn μ cd Lb body next size (r + 1) σ) r) body head m := by
   simp only [stepOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hb
@@ -169,8 +169,8 @@ theorem loop_sound [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : C
     (hbody : segOk μ c nB taken back wB = true)
     (hstep : stepOk c next size head back = true) {out : Outcome} :
     ∀ (r : Nat) (σ : List Nat) (m : Machine),
-      StateOk μ cd noLoops (loopEnv size σ r) body head m →
-      (∀ m', StateOk μ cd noLoops (loopEnv size (turns μ cd body next size r σ) 0) body exit m' →
+      StateOk μ cd Lb (loopEnv size σ r) body head m →
+      (∀ m', StateOk μ cd Lb (loopEnv size (turns μ cd Lb body next size r σ) 0) body exit m' →
         Reaches cd c.code m' out) →
       Reaches cd c.code m out
   | 0, σ, m, hm, k => by
@@ -216,7 +216,7 @@ theorem slotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
     (hg : CtxOk g cg) (hc : CtxOk body c)
     {init : List Nat} {size count : Nat} (f a : Tag) (v : Nat)
     (h : slotEntry μ cg c init size count f a = true) (ha : TagOk μ cd L env g a v) :
-    TagOk μ cd noLoops (loopEnv size (init.map (den μ cd L env g)) (den μ cd L env g count)) body f v := by
+    TagOk μ cd Lb (loopEnv size (init.map (den μ cd L env g)) (den μ cd L env g count)) body f v := by
   unfold slotEntry at h
   split at h
   · rename_i x
@@ -244,7 +244,7 @@ theorem slotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
         obtain ⟨hj, hx'⟩ := h
         obtain ⟨hval, hlt⟩ := exactIs_sound hg ha hx'
         refine ⟨?_, hlt⟩
-        rw [den_wvar μ cd noLoops _ body (ctx_node hc hn)]
+        rw [den_wvar μ cd Lb _ body (ctx_node hc hn)]
         have hne : j ≠ size := by omega
         simp only [loopEnv, hne, if_false]
         rw [nth_map _ init j x hx, ← hval]
@@ -265,7 +265,7 @@ theorem entry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body 
     (hg : CtxOk g cg) (hc : CtxOk body c)
     {init : List Nat} {size count : Nat} {before head : CState} {m : Machine}
     (h : entryOk μ cg c init size count before head = true) (hm : StateOk μ cd L env g before m) :
-    StateOk μ cd noLoops (loopEnv size (init.map (den μ cd L env g)) (den μ cd L env g count)) body head m := by
+    StateOk μ cd Lb (loopEnv size (init.map (den μ cd L env g)) (den μ cd L env g count)) body head m := by
   simp only [entryOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hm
@@ -295,10 +295,10 @@ def exitOk (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (done aft
 
 theorem slotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {next init : List Nat} {b count size : Nat}
-    (hL : ∀ r σ, L b r σ = turns μ cd body next size r σ) (a e : Tag) (v : Nat)
+    (hL : ∀ r σ, L b r σ = turns μ cd Lb body next size r σ) (a e : Tag) (v : Nat)
     (h : slotExit cg c b count init size a e = true)
-    (he : TagOk μ cd noLoops
-      (loopEnv size (turns μ cd body next size (den μ cd L env g count) (init.map (den μ cd L env g))) 0) body e v) :
+    (he : TagOk μ cd Lb
+      (loopEnv size (turns μ cd Lb body next size (den μ cd L env g count) (init.map (den μ cd L env g))) 0) body e v) :
     TagOk μ cd L env g a v := by
   unfold slotExit at h
   split at h
@@ -320,7 +320,7 @@ theorem slotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} 
       subst hb hcount hinit hj
       obtain ⟨hval, hw⟩ := he
       refine ⟨?_, hw⟩
-      rw [den_wvar μ cd noLoops _ body (ctx_node hc hvj)] at hval
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hvj)] at hval
       have hne : j' ≠ size := by omega
       simp only [loopEnv, hne, if_false] at hval
       rw [den_wloop μ cd L env g (ctx_node hg ho) hco (allBelowB_sound _ hbelow), hL]
@@ -332,10 +332,10 @@ theorem slotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} 
     the loop: the slots that held the loop's state hold its `loop` nodes. -/
 theorem exit_transfer {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {next init : List Nat} {b count size : Nat}
-    (hL : ∀ r σ, L b r σ = turns μ cd body next size r σ) {done after : CState} {m : Machine}
+    (hL : ∀ r σ, L b r σ = turns μ cd Lb body next size r σ) {done after : CState} {m : Machine}
     (h : exitOk cg c b count init size done after = true)
-    (hm : StateOk μ cd noLoops
-      (loopEnv size (turns μ cd body next size (den μ cd L env g count) (init.map (den μ cd L env g))) 0) body done m) :
+    (hm : StateOk μ cd Lb
+      (loopEnv size (turns μ cd Lb body next size (den μ cd L env g count) (init.map (den μ cd L env g))) 0) body done m) :
     StateOk μ cd L env g after m := by
   simp only [exitOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h

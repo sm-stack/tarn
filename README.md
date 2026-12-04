@@ -595,7 +595,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   73. It still keeps a counter beside a pointer it moves: stopping where
   the pointer reaches the end needs a bound on the count, which the lower
   check does not keep. Its body sees only its state and the
-  turns left; loops do not nest, and none may sit inside a branch. Only
+  turns left; no loop is laid out inside another, though the language now
+  gives one a meaning, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.
 - A loop body reads a table of constants by the turns left, so the last

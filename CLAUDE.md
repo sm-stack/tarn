@@ -423,6 +423,18 @@ Decisions already made; do not reopen them without being asked:
   `gf128Mul` fit the stack with the deeper swaps. `Builder::spilled`
   stays for a build that fails at both depths, and `--spill` to measure
   it: on `gf128Mul` each value there adds about 22 gas.
+- A body's own `loop` nodes mean the loops of the bodies before it in the
+  kernel's list (`loopsBelow`, in `Lang.lean`: `turn` and `turns` take the
+  loops a body sees, and `loopsOf` is `loopsBelow` of all the bodies). So
+  no loop is defined by itself, and a body that holds no `loop` node means
+  what it did. The rules name those loops and ask nothing of them:
+  `loop_sound`, `entry_transfer` and `exit_transfer` take them as `Lb`,
+  `turn_rel` and `body_rel` take the two kernels' and that they are
+  related as the body's own bounds say (`LoopsRel` over the body's
+  `Frame.invs`, none today), and `BodiesRel` gives each body the loops
+  below its place. `Prog.comp_ok` asks only that each loop of the kernel
+  be the turns of its body with some loops inside. A call of a function
+  is to be a body turned once, on this same meaning.
 - A loop's count is a node (`loop b count init j`: as many turns as node
   `count`'s value), not a calldata offset: an array's length is read at an
   offset that is computed. The lower check enters a loop with the counter
@@ -496,7 +508,9 @@ with `pick`, `require`, and what a call brings: a calldata word at a
 computed offset, the data's length, the value sent, and the hash of whole
 words or of bytes of words. A loop's count is a
 node of the kernel, its state is residues, words or both, its body sees
-only its state and the turns left, and loops do not nest. A revert carries
+only its state and the turns left. The language gives a loop inside a
+loop's body a meaning (`loopsBelow`), and nothing writes or lays out one
+yet. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, memory kept from one
 turn of a loop to the next and precompiles are goals, not features.
 

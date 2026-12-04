@@ -27,7 +27,9 @@ turn, and the number of turns left. A `pick` node is an entry of a table of
 constants, chosen by a parameter. A `loop` node of the kernel is one
 component of the state its loop ends in; `turns` says what that state is,
 and the loop runs as many turns as the node it names for its count says.
-Loops do not nest: a body is evaluated with `noLoops`. `var` and `loop` read
+A body may itself hold `loop` nodes: it sees the loops of the bodies
+before it in the kernel's list, and none of its own or later ones
+(`loopsBelow`), so no loop is defined by itself. `var` and `loop` read
 a residue; `wvar` and `wloop` read the same parameter or component as the
 word it is, so a loop's state may be words, residues or both: the state
 itself is whatever the body's nodes leave.
@@ -300,25 +302,37 @@ structure Body where
 def loopEnv (size : Nat) (σ : List Nat) (r : Nat) : Env :=
   fun j => if j = size then r else nth σ j
 
-/-- One turn: the next state is the values of nodes `next` of the body. -/
-def turn (μ : Nat) (cd : Call) (body : List Node) (next : List Nat) (size r : Nat) (σ : List Nat) : List Nat :=
-  next.map (den μ cd noLoops (loopEnv size σ r) body)
+/-- One turn: the next state is the values of nodes `next` of the body,
+    whose own `loop` nodes mean the loops `inner`. -/
+def turn (μ : Nat) (cd : Call) (inner : Loops) (body : List Node) (next : List Nat) (size r : Nat) (σ : List Nat) :
+    List Nat :=
+  next.map (den μ cd inner (loopEnv size σ r) body)
 
 /-- `r` turns, counting down to zero. -/
-def turns (μ : Nat) (cd : Call) (body : List Node) (next : List Nat) (size : Nat) : Nat → List Nat → List Nat
+def turns (μ : Nat) (cd : Call) (inner : Loops) (body : List Node) (next : List Nat) (size : Nat) :
+    Nat → List Nat → List Nat
   | 0, σ => σ
-  | r + 1, σ => turns μ cd body next size r (turn μ cd body next size (r + 1) σ)
+  | r + 1, σ => turns μ cd inner body next size r (turn μ cd inner body next size (r + 1) σ)
 
 def bodyAt : List Body → Nat → Option Body
   | [], _ => none
   | a :: _, 0 => some a
   | _ :: l, i + 1 => bodyAt l i
 
-/-- The loops of a kernel with these bodies. -/
-def loopsOf (μ : Nat) (cd : Call) (bodies : List Body) : Loops := fun b r σ =>
-  match bodyAt bodies b with
-  | some B => turns μ cd B.nodes B.next B.next.length r σ
-  | none => σ
+/-- The loops of the first `n` of these bodies. Body `b` below `n` is turned
+    with the loops of the bodies before it for its own `loop` nodes: so a
+    body sees only earlier bodies, and the first sees none. -/
+def loopsBelow (μ : Nat) (cd : Call) (bodies : List Body) : Nat → Loops
+  | 0 => noLoops
+  | n + 1 => fun b r σ =>
+    if b = n then
+      match bodyAt bodies n with
+      | some B => turns μ cd (loopsBelow μ cd bodies n) B.nodes B.next B.next.length r σ
+      | none => σ
+    else loopsBelow μ cd bodies n b r σ
+
+/-- The loops of a kernel with these bodies: all of them. -/
+def loopsOf (μ : Nat) (cd : Call) (bodies : List Body) : Loops := loopsBelow μ cd bodies bodies.length
 
 /-- What a call does: it returns words, or it reverts with some bytes of data. -/
 inductive Outcome where
@@ -543,8 +557,33 @@ theorem den_wloop (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node)
     den μ cd L env g r = nth (L b (den μ cd L env g count) (init.map (den μ cd L env g))) j := by
   rw [den_eq μ cd L env g r _ h ⟨hcount, hinit⟩]; rfl
 
+theorem bodyAt_lt : ∀ (bodies : List Body) (b : Nat) (B : Body), bodyAt bodies b = some B → b < bodies.length
+  | [], _, _, h => by simp [bodyAt] at h
+  | _ :: _, 0, _, _ => by simp
+  | _ :: l, b + 1, B, h => by
+      have := bodyAt_lt l b B (by simpa [bodyAt] using h)
+      simp
+      omega
+
+/-- Among the loops of the first `n` bodies, body `b` below `n` is turned
+    with the loops of the bodies before it. -/
+theorem loopsBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B) :
+    ∀ (n : Nat), b < n → ∀ (r : Nat) (σ : List Nat),
+      loopsBelow μ cd bodies n b r σ = turns μ cd (loopsBelow μ cd bodies b) B.nodes B.next B.next.length r σ
+  | 0, hb, _, _ => by omega
+  | n + 1, hb, r, σ => by
+      simp only [loopsBelow]
+      by_cases hn : b = n
+      · subst hn
+        simp [h]
+      · rw [if_neg hn]
+        exact loopsBelow_at μ cd h n (by omega) r σ
+
+/-- A kernel's loop of body `b`: its turns, the body seeing the loops of the
+    bodies before it. -/
 theorem loopsOf_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
-    (r : Nat) (σ : List Nat) : loopsOf μ cd bodies b r σ = turns μ cd B.nodes B.next B.next.length r σ := by
-  simp [loopsOf, h]
+    (r : Nat) (σ : List Nat) :
+    loopsOf μ cd bodies b r σ = turns μ cd (loopsBelow μ cd bodies b) B.nodes B.next B.next.length r σ :=
+  loopsBelow_at μ cd h bodies.length (bodyAt_lt bodies b B h) r σ
 
 end Adder

@@ -659,10 +659,6 @@ theorem EnvRel.none : EnvRel μ [] noEnv noEnv :=
 theorem LoopsRel.nil (Li Ls : Loops) : LoopsRel μ [] Li Ls :=
   fun b inv sb h => by simp [nth?] at h
 
-/-- A body has no loop inside. -/
-theorem LoopsRel.same (invs : List (List Nat × Nat)) : LoopsRel μ invs noLoops noLoops :=
-  fun _ _ _ _ _ _ _ _ h => h
-
 theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir) :
@@ -1706,72 +1702,112 @@ theorem envRel_loop {inv σi σs : List Nat} (h : StateRel μ inv σi σs) {r : 
   simp only [loopEnv, hne, if_false]
   exact h j b hj
 
-/-- One turn keeps the states related. -/
+/-- One turn keeps the states related, where the loops the two bodies see
+    are related as the body's own bounds say. -/
 theorem turn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs Li Ls) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) {r : Nat} (hr : r < W)
     {σi σs : List Nat} (hσ : StateRel μ F.inv σi σs) :
-    StateRel μ F.inv (turn μ cd ib inext inext.length r σi) (turn μ cd sb snext snext.length r σs) := by
+    StateRel μ F.inv (turn μ cd Li ib inext inext.length r σi) (turn μ cd Ls sb snext snext.length r σs) := by
   simp only [bodyOk, Bool.and_eq_true, decide_eq_true_eq] at hb
   obtain ⟨⟨hli, hls⟩, hnext⟩ := hb
   rw [hli, hls]
   unfold turn
   exact initsOk_sound hg
-    (fun i f' hp => prem_sound hg hi (envRel_loop hσ hr) (LoopsRel.same F.invs) h hp) F.inv inext snext ks hnext
+    (fun i f' hp => prem_sound hg hi (envRel_loop hσ hr) hin h hp) F.inv inext snext ks hnext
 
 /-- LOOP, in the upper check: any number of turns keeps the states related. -/
 theorem turns_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs Li Ls) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
     ∀ (r : Nat) (σi σs : List Nat), r < W → StateRel μ F.inv σi σs →
-      StateRel μ F.inv (turns μ cd ib inext inext.length r σi) (turns μ cd sb snext snext.length r σs)
+      StateRel μ F.inv (turns μ cd Li ib inext inext.length r σi) (turns μ cd Ls sb snext snext.length r σs)
   | 0, _, _, _, hσ => hσ
   | r + 1, _, _, hr, hσ => by
       simp only [turns]
-      exact turns_rel hg hi h hb r _ _ (by omega) (turn_rel hg hi h hb hr hσ)
+      exact turns_rel hg hi hin h hb r _ _ (by omega) (turn_rel hg hi hin h hb hr hσ)
 
 /-- What a checked body gives: its loop in the lowered kernel against the
-    source's. -/
-def BodyRel (μ : Nat) (cd : Call) (inv : List Nat) (BI BS : Body) : Prop :=
+    source's, each body seeing the loops given for it. -/
+def BodyRel (μ : Nat) (cd : Call) (Li Ls : Loops) (inv : List Nat) (BI BS : Body) : Prop :=
   ∀ r σi σs, r < W → StateRel μ inv σi σs →
-    StateRel μ inv (turns μ cd BI.nodes BI.next BI.next.length r σi) (turns μ cd BS.nodes BS.next BS.next.length r σs)
+    StateRel μ inv (turns μ cd Li BI.nodes BI.next BI.next.length r σi)
+      (turns μ cd Ls BS.nodes BS.next BS.next.length r σs)
 
 theorem body_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs Li Ls) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
-    BodyRel μ cd F.inv ⟨ib, inext⟩ ⟨sb, snext⟩ :=
-  fun r σi σs hr hσ => turns_rel hg hi h hb r σi σs hr hσ
+    BodyRel μ cd Li Ls F.inv ⟨ib, inext⟩ ⟨sb, snext⟩ :=
+  fun r σi σs hr hσ => turns_rel hg hi hin h hb r σi σs hr hσ
 
-/-- Every body of the kernel of words is checked against the body of the
-    source, among `Bs`, that the bounds name for it. -/
-def BodiesRel (μ : Nat) (cd : Call) (Bs : List Body) : List (List Nat × Nat) → List Body → Prop
-  | [], _ => True
-  | (inv, sb) :: invs, BI :: Bi => (∃ BS, bodyAt Bs sb = some BS ∧ BodyRel μ cd inv BI BS) ∧ BodiesRel μ cd Bs invs Bi
-  | _ :: _, [] => False
+/-- From body `k` of the kernel of words `Ba` on, every body is checked
+    against the body of the source, among `Bs`, that the bounds name for
+    it, each of the two seeing the loops of the bodies before it. -/
+def BodiesRel (μ : Nat) (cd : Call) (Bs Ba : List Body) : Nat → List (List Nat × Nat) → List Body → Prop
+  | _, [], _ => True
+  | k, (inv, sb) :: invs, BI :: Bi =>
+    (∃ BS, bodyAt Bs sb = some BS ∧ BodyRel μ cd (loopsBelow μ cd Ba k) (loopsBelow μ cd Bs sb) inv BI BS) ∧
+      BodiesRel μ cd Bs Ba (k + 1) invs Bi
+  | _, _ :: _, [] => False
 
-theorem loops_rel {cd : Call} {Bs : List Body} :
-    ∀ (invs : List (List Nat × Nat)) (Bi : List Body), BodiesRel μ cd Bs invs Bi →
-      LoopsRel μ invs (loopsOf μ cd Bi) (loopsOf μ cd Bs)
-  | [], _, _ => LoopsRel.nil _ _
-  | (inv, sb) :: invs, BI :: Bi, h => by
-      obtain ⟨⟨BS, hBS, h1⟩, h2⟩ := h
-      intro b inv' sb' hb r σi σs hr hσ
-      cases b with
-      | zero =>
-        have hpair : inv = inv' ∧ sb = sb' := by simpa [nth?] using hb
-        obtain ⟨rfl, rfl⟩ := hpair
-        rw [loopsOf_at μ cd hBS]
-        simpa [loopsOf, bodyAt] using h1 r σi σs hr hσ
-      | succ b =>
-        have hb' : nth? invs b = some (inv', sb') := by simpa [nth?] using hb
-        simpa [loopsOf, bodyAt] using loops_rel invs Bi h2 b inv' sb' hb' r σi σs hr hσ
-  | _ :: _, [], h => by cases h
+theorem bodyAt_drop : ∀ (l : List Body) (k j : Nat), bodyAt (l.drop k) j = bodyAt l (k + j)
+  | [], k, j => by simp [bodyAt]
+  | _ :: _, 0, j => by simp
+  | _ :: l, k + 1, j => by
+      rw [List.drop_succ_cons, bodyAt_drop l k j, show k + 1 + j = (k + j) + 1 by omega]
+      rfl
 
-theorem BodiesRel.nil (μ : Nat) (cd : Call) (Bs Bi : List Body) : BodiesRel μ cd Bs [] Bi := trivial
+/-- The bodies from `k` on, checked: the loop of each of them in the two kernels. -/
+theorem bodies_at {cd : Call} {Bs Ba : List Body} :
+    ∀ (invs : List (List Nat × Nat)) (k : Nat), BodiesRel μ cd Bs Ba k invs (Ba.drop k) →
+      ∀ j inv sb, nth? invs j = some (inv, sb) →
+        ∀ r σi σs, r < W → StateRel μ inv σi σs →
+          StateRel μ inv (loopsOf μ cd Ba (k + j) r σi) (loopsOf μ cd Bs sb r σs)
+  | [], _, _, _, _, _, hj => by simp [nth?] at hj
+  | (inv, sb) :: invs, k, h, j, inv', sb', hj => by
+      cases hd : Ba.drop k with
+      | nil =>
+        rw [hd] at h
+        cases h
+      | cons BI Bi =>
+        rw [hd] at h
+        obtain ⟨⟨BS, hBS, h1⟩, h2⟩ := h
+        have hBI : bodyAt Ba k = some BI := by
+          have := bodyAt_drop Ba k 0
+          rw [hd, Nat.add_zero] at this
+          exact this.symm
+        have hrest : Bi = Ba.drop (k + 1) := by
+          have := congrArg List.tail hd
+          simpa [List.tail_drop] using this.symm
+        cases j with
+        | zero =>
+          have hpair : inv = inv' ∧ sb = sb' := by simpa [nth?] using hj
+          obtain ⟨rfl, rfl⟩ := hpair
+          intro r σi σs hr hσ
+          rw [Nat.add_zero, loopsOf_at μ cd hBI, loopsOf_at μ cd hBS]
+          exact h1 r σi σs hr hσ
+        | succ j =>
+          have hj' : nth? invs j = some (inv', sb') := by simpa [nth?] using hj
+          rw [show k + (j + 1) = k + 1 + j by omega]
+          exact bodies_at invs (k + 1) (by rw [← hrest]; exact h2) j inv' sb' hj'
 
-theorem BodiesRel.cons {cd : Call} {inv : List Nat} {sb : Nat} {invs : List (List Nat × Nat)} {BI BS : Body}
-    {Bi Bs : List Body} (hs : bodyAt Bs sb = some BS) (h1 : BodyRel μ cd inv BI BS) (h2 : BodiesRel μ cd Bs invs Bi) :
-    BodiesRel μ cd Bs ((inv, sb) :: invs) (BI :: Bi) := ⟨⟨BS, hs, h1⟩, h2⟩
+theorem loops_rel {cd : Call} {Bs : List Body} (invs : List (List Nat × Nat)) (Bi : List Body)
+    (h : BodiesRel μ cd Bs Bi 0 invs Bi) : LoopsRel μ invs (loopsOf μ cd Bi) (loopsOf μ cd Bs) := by
+  intro b inv sb hb r σi σs hr hσ
+  have := bodies_at invs 0 (by simpa using h) b inv sb hb r σi σs hr hσ
+  rwa [Nat.zero_add] at this
+
+theorem BodiesRel.nil (μ : Nat) (cd : Call) (Bs Ba : List Body) (k : Nat) (Bi : List Body) :
+    BodiesRel μ cd Bs Ba k [] Bi := trivial
+
+theorem BodiesRel.cons {cd : Call} {inv : List Nat} {sb k : Nat} {invs : List (List Nat × Nat)} {BI BS : Body}
+    {Bi Bs Ba : List Body} (hs : bodyAt Bs sb = some BS)
+    (h1 : BodyRel μ cd (loopsBelow μ cd Ba k) (loopsBelow μ cd Bs sb) inv BI BS)
+    (h2 : BodiesRel μ cd Bs Ba (k + 1) invs Bi) :
+    BodiesRel μ cd Bs Ba k ((inv, sb) :: invs) (BI :: Bi) := ⟨⟨BS, hs, h1⟩, h2⟩
 
 /-- Each output of the lowered kernel is exactly the source output it is
     paired with: fact `k` of the pair says so. -/
@@ -1863,6 +1899,6 @@ end Adder
 #guard_msgs in
 #print axioms Adder.body_rel
 
-/-- info: 'Adder.loops_rel' depends on axioms: [propext] -/
+/-- info: 'Adder.loops_rel' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.loops_rel

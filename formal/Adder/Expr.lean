@@ -1082,12 +1082,12 @@ theorem untup_tup : ∀ (k : Nat) (l : List Nat), l.length = k → untup k (tup 
     it carries kept, every number of turns is that many steps. `D` is the
     step, and `Inv` what holds of the state before each and after: that the
     components the kernel keeps as residues are residues. -/
-theorem turns_ok {cd : Call} {nodes : List Node} {next : List Nat} {k size : Nat} {κ : List Nat}
+theorem turns_ok {cd : Call} {Lb : Loops} {nodes : List Node} {next : List Nat} {k size : Nat} {κ : List Nat}
     (Inv : List Nat → Prop) (D : Nat → List Nat → List Nat)
     (hturn : ∀ (t : Nat) (σ : List Nat), σ.length = k → Inv σ →
-      turn μ cd nodes next size t (σ ++ κ) = D t σ ++ κ ∧ (D t σ).length = k ∧ Inv (D t σ)) :
+      turn μ cd Lb nodes next size t (σ ++ κ) = D t σ ++ κ ∧ (D t σ).length = k ∧ Inv (D t σ)) :
     ∀ (n : Nat) (s : Tup k), Inv (untup k s) →
-      turns μ cd nodes next size n (untup k s ++ κ) = untup k (iterate n s fun t s => tup k (D t (untup k s))) ++ κ ∧
+      turns μ cd Lb nodes next size n (untup k s ++ κ) = untup k (iterate n s fun t s => tup k (D t (untup k s))) ++ κ ∧
         Inv (untup k (iterate n s fun t s => tup k (D t (untup k s))))
   | 0, _, hf => ⟨rfl, hf⟩
   | n + 1, s, hf => by
@@ -1150,9 +1150,9 @@ theorem nth_map_at (f : Nat → Nat) : ∀ (l : List Nat) (i : Nat), i < l.lengt
 
 /-- A parameter of a loop's body is its component of the state: as it is
     where the kernel keeps a word, and as a residue where it keeps one. -/
-theorem param_den {cd : Call} (ws : List Bool) (k m : Nat) (nodes : List Node) (τ : List Nat) (t : Nat) {j : Nat}
+theorem param_den {cd : Call} {Lb : Loops} (ws : List Bool) (k m : Nat) (nodes : List Node) (τ : List Nat) (t : Nat) {j : Nat}
     (hj : j < τ.length) :
-    den μ cd noLoops (loopEnv τ.length τ t) ((List.range' 0 τ.length).map (param ws k m) ++ nodes) j =
+    den μ cd Lb (loopEnv τ.length τ t) ((List.range' 0 τ.length).map (param ws k m) ++ nodes) j =
       cond (isWord ws k m j) (nth τ j) (nth τ j % μ) := by
   have hat := block_at (param ws k m) τ.length 0 [] nodes j hj
   simp only [List.nil_append, List.length_nil, Nat.zero_add] at hat
@@ -1167,15 +1167,15 @@ theorem param_den {cd : Call} (ws : List Bool) (k m : Nat) (nodes : List Node) (
 /-- The parameters of a body are tied to the state `σ` as it is, while its
     components kept as residues are residues, to what is carried as words,
     `ω`, as it is, and to what is carried as residues, `κ`, by its residue. -/
-theorem params_tied [Modulus μ] {cd : Call} (ws : List Bool) (nodes : List Node) (σ ω κ : List Nat) (t : Nat)
+theorem params_tied [Modulus μ] {cd : Call} {Lb : Loops} (ws : List Bool) (nodes : List Node) (σ ω κ : List Nat) (t : Nat)
     (hσ : ∀ i, i < σ.length → ws.getD i false = false → nth σ i < μ) :
-    Tied (Bound μ cd noLoops (loopEnv (σ ++ (ω ++ κ.map (· % μ))).length (σ ++ (ω ++ κ.map (· % μ))) t)
+    Tied (Bound μ cd Lb (loopEnv (σ ++ (ω ++ κ.map (· % μ))).length (σ ++ (ω ++ κ.map (· % μ))) t)
         ((List.range' 0 (σ ++ (ω ++ κ.map (· % μ))).length).map (param ws σ.length ω.length) ++ nodes)
         (σ.length + ω.length) (σ.length + ω.length + κ.length))
       (puts .nil 0 (σ ++ (ω ++ κ))) (puts .nil 0 (List.range' 0 (σ ++ (ω ++ κ.map (· % μ))).length)) := by
   refine (Tied.nil _).puts 0 (by simp) fun j hj => ?_
   have hj' : j < (σ ++ (ω ++ κ.map (· % μ))).length := by simpa using hj
-  have hd := param_den (μ := μ) (cd := cd) ws σ.length ω.length nodes (σ ++ (ω ++ κ.map (· % μ))) t hj'
+  have hd := param_den (μ := μ) (cd := cd) (Lb := Lb) ws σ.length ω.length nodes (σ ++ (ω ++ κ.map (· % μ))) t hj'
   have hl : j < ((List.range' 0 (σ ++ (ω ++ κ.map (· % μ))).length).map (param ws σ.length ω.length) ++ nodes).length := by
     simp only [List.length_append, List.length_map, List.length_range'] at hj' ⊢
     omega
@@ -1268,7 +1268,7 @@ theorem loopTup_eq (μ : Nat) (cd : Call) (k n : Nat) (init : List E) (ctx : Tri
 theorem Prog.comp_ok [Modulus μ] (cd : Call) :
     ∀ (p : Prog) (L : Loops) (env : Env) (G : List Node) (Bs : List Body) (sz r lo hi : Nat),
       inOrder G 0 G = true → env sz = r →
-      (∀ b B, bodyAt Bs b = some B → ∀ t τ, L b t τ = turns μ cd B.nodes B.next B.next.length t τ) →
+      (∀ b B, bodyAt Bs b = some B → ∃ Lb, ∀ t τ, L b t τ = turns μ cd Lb B.nodes B.next B.next.length t τ) →
       ∀ (cv ci : Trie Nat) (d : Nat), Tied (Bound μ cd L env G lo hi) cv ci → p.ok μ lo hi = true →
       ∀ (pre rest : List Node) (bpre brest : List Body),
         G = pre ++ ((p.comp μ ci d sz pre.length bpre.length).nodes ++ rest) →
@@ -1361,9 +1361,14 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
           (init.length + cw.length + cr.length) 0 := ⟨_, rfl⟩
       rw [← hfb] at hB hbs hlen hfield
+      have hbody_at : bodyAt Bs bpre.length =
+          some ⟨(List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes,
+            fb.outs ++ List.range' init.length (cw.length + cr.length)⟩ := by rw [hB]; exact bodyAt_append _ _ _
+      -- The loops this body sees: whatever they are, it holds no loop of its own.
+      obtain ⟨Lb, hLb⟩ := hL _ _ hbody_at
       have hturn : ∀ (t : Nat) (σ : List Nat), σ.length = init.length →
           (∀ i, i < σ.length → ws.getD i false = false → nth σ i < μ) →
-          turn μ cd ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
+          turn μ cd Lb ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
               (fb.outs ++ List.range' init.length (cw.length + cr.length)) (init.length + cw.length + cr.length) t
               (σ ++ (ω ++ κ.map (· % μ))) =
             body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t ++ (ω ++ κ.map (· % μ)) ∧
@@ -1375,11 +1380,11 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         subst hfb
         have hτ : (σ ++ (ω ++ κ.map (· % μ))).length = init.length + cw.length + cr.length := by
           simp [hl, hωl, hκl, Nat.add_assoc]
-        have htied := params_tied (cd := cd) ws (Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
+        have htied := params_tied (cd := cd) (Lb := Lb) ws (Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
           (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
           (init.length + cw.length + cr.length) 0).nodes σ ω κ t hf
         rw [hτ, hl, hωl, hκl] at htied
-        have ih := (Prog.comp_ok cd body noLoops _ _ [] (init.length + cw.length + cr.length) t (init.length + cw.length)
+        have ih := (Prog.comp_ok cd body Lb _ _ [] (init.length + cw.length + cr.length) t (init.length + cw.length)
           (init.length + cw.length + cr.length) hbs (by simp [loopEnv]) (fun b B h => by simp [bodyAt] at h) _ _
           (init.length + cw.length + cr.length) htied hbody
           ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length)) []
@@ -1388,12 +1393,12 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         refine ⟨?_, by rw [← ih, List.length_map, hlen], fun i _ hw => by rw [← ih]; exact field_lt hbs ws _ hfield i hw⟩
         rw [turn, List.map_append, ih]
         congr 1
-        have := map_range' (Adder.den μ cd noLoops (loopEnv (init.length + cw.length + cr.length) (σ ++ (ω ++ κ.map (· % μ))) t) _)
+        have := map_range' (Adder.den μ cd Lb (loopEnv (init.length + cw.length + cr.length) (σ ++ (ω ++ κ.map (· % μ))) t) _)
           (ω ++ κ.map (· % μ)) init.length fun j hj => by
             have hj' : init.length + j < (σ ++ (ω ++ κ.map (· % μ))).length := by
               simp only [List.length_append, List.length_map] at hj ⊢
               omega
-            have hd := param_den (μ := μ) (cd := cd) ws init.length cw.length
+            have hd := param_den (μ := μ) (cd := cd) (Lb := Lb) ws init.length cw.length
               (Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
                 (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
                 (init.length + cw.length + cr.length) 0).nodes
@@ -1422,9 +1427,6 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         (fun t σ => body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t)
         hturn turnsN (tup init.length σ₀) (by rw [untup_tup _ _ hσl]; exact hσ₀)
       rw [untup_tup _ _ hσl] at hturns
-      have hbody_at : bodyAt Bs bpre.length =
-          some ⟨(List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes,
-            fb.outs ++ List.range' init.length (cw.length + cr.length)⟩ := by rw [hB]; exact bodyAt_append _ _ _
       have hloop : ∀ j, j < init.length →
           Adder.den μ cd L env G (q.length + rv.2.length + rc.2.length + ri.2.length + j) =
             nth (loopEnd init.length turnsN σ₀ (ω ++ κ)
@@ -1438,7 +1440,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           simp only [result, hiw, cond_false] at hat
           simp only [Nat.zero_add, result, hiw, cond_false, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
           rw [den_loop μ cd L env G hat hb.1.1 (belowB_sound _ hb.1.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
-            hL _ _ hbody_at]
+            hLb]
           simp only [List.length_append, List.length_range', hlen, ← Nat.add_assoc]
           rw [hturns, nth_append_left _ _ _ (by rw [untup_length]; exact hj)]
           exact Nat.mod_eq_of_lt (hend j (by rw [untup_length]; exact hj) hw)
@@ -1447,7 +1449,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           simp only [result, hiw, cond_true] at hat
           simp only [Nat.zero_add, result, hiw, cond_true, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
           rw [den_wloop μ cd L env G hat hb.1 (belowB_sound _ hb.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
-            hL _ _ hbody_at]
+            hLb]
           simp only [List.length_append, List.length_range', hlen, ← Nat.add_assoc]
           rw [hturns, nth_append_left _ _ _ (by rw [untup_length]; exact hj)]
           rfl
@@ -1499,7 +1501,7 @@ theorem plain_ok (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
   unfold denote outcome Prog.kernel
   rw [compile_kernelOf]
   exact Prog.comp_ok cd p _ noEnv _ (p.comp μ .nil 0 0 0 0).bodies 0 0 0 0 hs.1.1.1 rfl
-    (fun b B h t τ => loopsOf_at μ cd h t τ) .nil .nil 0 (Tied.nil _) hs.1.1.2 [] [] [] [] (by simp) (by simp)
+    (fun b B h => ⟨_, fun t τ => loopsOf_at μ cd h t τ⟩) .nil .nil 0 (Tied.nil _) hs.1.1.2 [] [] [] [] (by simp) (by simp)
 
 /-- PLAIN. The kernel of a function's body computes the body: what its
     theorem about bytecode says of the kernel, it says of the function. -/

@@ -106,7 +106,7 @@ theorem bodies0 : bodyAt lowBodies 0 = some ⟨nodes0, next0⟩ := by decide +ke
 theorem inside0_ok : CtxOk nodes0 inside0 := ⟨by decide +kernel, table_ok⟩
 
 theorem loop0 (cd : Call) (r : Nat) (σ : List Nat) :
-    loopsOf μ cd lowBodies 0 r σ = turns μ cd nodes0 next0 2 r σ :=
+    loopsOf μ cd lowBodies 0 r σ = turns μ cd (loopsBelow μ cd lowBodies 0) nodes0 next0 2 r σ :=
   loopsOf_at μ cd bodies0 r σ
 
 theorem entry0 : entryOk μ ctx inside0 [7, 5] 2 6 s1 s3 = true := by decide +kernel
@@ -126,7 +126,7 @@ theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
   (seg_sound ctx_ok seg0 h fun _ a0 =>
-  loop_sound inside0_ok fork0 turn0 step0 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 6) _ _
+  loop_sound (Lb := loopsBelow μ cd lowBodies 0) inside0_ok fork0 turn0 step0 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 6) _ _
     (entry_transfer ctx_ok inside0_ok entry0 a0) fun _ d0 =>
   (last_held ctx_ok last9 (exit_transfer ctx_ok inside0_ok (loop0 cd) exit0 d0) Held.nil))
 
@@ -178,8 +178,8 @@ abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
 theorem loops (cd : Call) :
     LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Calldata.sum.kernel).bodies) :=
-  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok bfacts0__ok bnext0)
-    (BodiesRel.nil μ cd _ _))
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0)
+    (BodiesRel.nil μ cd _ _ _ _))
 
 def srcT : Trie Node :=
   (.node (some (.word 4)) (.node (some (.num 0x4)) (.node (some (.num 0x20)) (.node (some (.wloop 0 5 [6, 4] 0)) .nil .nil) .nil) (.node (some (.read 2)) .nil .nil)) (.node (some (.op .add [0, 1])) (.node (some (.op .add [2, 3])) (.node (some (.wloop 0 5 [6, 4] 1)) .nil .nil) .nil) (.node (some (.num 0x0)) .nil .nil)))

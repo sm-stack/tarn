@@ -499,8 +499,8 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
   out := out ++ "/-- The bounds of each loop body's state, and the source's body it stands for. -/\n"
   out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map fun b => s!"(inv{b}, {sources.getD b 0})")}⟩\n\n"
   if !l.bodies.isEmpty then
-    let rel := numbers.foldr (init := "(BodiesRel.nil μ cd _ _)") fun b rest =>
-      s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok bfacts{b}__ok bnext{b})\n    {rest})"
+    let rel := numbers.foldr (init := "(BodiesRel.nil μ cd _ _ _ _)") fun b rest =>
+      s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok (LoopsRel.nil _ _) bfacts{b}__ok bnext{b})\n    {rest})"
     out := out ++ "/-- Each loop of the kernel of words against the source's, for any number of turns. -/\n"
     out := out ++ "theorem loops (cd : Call) :\n"
     out := out ++ s!"    LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd {source}.bodies) :=\n"
@@ -1121,7 +1121,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some ⟨nodes{i}, next{i}⟩ := by decide +kernel\n\n" ++
         s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨by decide +kernel, table_ok⟩\n\n" ++
         s!"theorem loop{i} (cd : Call) (r : Nat) (σ : List Nat) :\n" ++
-        s!"    loopsOf μ cd {r.bodies} {b} r σ = turns μ cd nodes{i} next{i} {size} r σ :=\n" ++
+        s!"    loopsOf μ cd {r.bodies} {b} r σ = turns μ cd (loopsBelow μ cd {r.bodies} {b}) nodes{i} next{i} {size} r σ :=\n" ++
         s!"  loopsOf_at μ cd bodies{i} r σ\n\n" }
       addCheck s!"entry{i}" s!"entryOk μ ctx inside{i} {initText} {size} {count} {nameA} {nameH}"
       addCheck s!"fork{i}" s!"forkOk μ inside{i} {head} {nameH} {size} {nameT} {nameE} []"
@@ -1131,7 +1131,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let out := s!"(exit_transfer ctx_ok inside{i}_ok (loop{i} cd) exit{i} d{i})"
       let restTerm ← follow μ c r facts atJoin rest after nameN out
       return s!"(seg_sound ctx_ok seg{i} {h} fun _ a{i} =>\n" ++
-        s!"  loop_sound inside{i}_ok fork{i} turn{i} step{i} (den μ cd {r.sem} {count}) _ _\n" ++
+        s!"  loop_sound (Lb := loopsBelow μ cd {r.bodies} {b}) inside{i}_ok fork{i} turn{i} step{i} (den μ cd {r.sem} {count}) _ _\n" ++
         s!"    (entry_transfer ctx_ok inside{i}_ok entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"

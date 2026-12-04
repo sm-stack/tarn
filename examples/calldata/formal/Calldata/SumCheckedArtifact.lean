@@ -188,7 +188,7 @@ theorem bodies24 : bodyAt lowBodies 0 = some ⟨nodes24, next24⟩ := by decide 
 theorem inside24_ok : CtxOk nodes24 inside24 := ⟨by decide +kernel, table_ok⟩
 
 theorem loop24 (cd : Call) (r : Nat) (σ : List Nat) :
-    loopsOf μ cd lowBodies 0 r σ = turns μ cd nodes24 next24 2 r σ :=
+    loopsOf μ cd lowBodies 0 r σ = turns μ cd (loopsBelow μ cd lowBodies 0) nodes24 next24 2 r σ :=
   loopsOf_at μ cd bodies24 r σ
 
 theorem entry24 : entryOk μ ctx inside24 [23, 18] 2 16 s25 s27 = true := by decide +kernel
@@ -214,7 +214,7 @@ theorem run (cd : Call) :
   (fun c12 _ h12 => (forkVal_sound ctx_ok fork16 h12
   (fun c16 _ h16 => (forkVal_sound ctx_ok fork20 h16
   (fun c20 _ h20 => (seg_sound ctx_ok seg24 h20 fun _ a24 =>
-  loop_sound inside24_ok fork24 turn24 step24 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 16) _ _
+  loop_sound (Lb := loopsBelow μ cd lowBodies 0) inside24_ok fork24 turn24 step24 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 16) _ _
     (entry_transfer ctx_ok inside24_ok entry24 a24) fun _ d24 =>
   (last_held ctx_ok last33 (exit_transfer ctx_ok inside24_ok (loop24 cd) exit24 d24) (Held.cons c0 (Held.cons c4 (Held.cons c8 (Held.cons c12 (Held.cons c16 (Held.cons c20 Held.nil)))))))))
   (fun c20 _ h20 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.skip c12 (FailsAt.skip c16 (FailsAt.here c20)))))) (revert_sound ctx_ok revert20 h20))))
@@ -272,8 +272,8 @@ abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
 theorem loops (cd : Call) :
     LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Calldata.sumChecked.kernel).bodies) :=
-  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok bfacts0__ok bnext0)
-    (BodiesRel.nil μ cd _ _))
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0)
+    (BodiesRel.nil μ cd _ _ _ _))
 
 def srcT : Trie Node :=
   (.node (some (.size)) (.node (some (.value)) (.node (some (.num 0x24)) (.node (some (.num 0x10000000000000000)) (.node (some (.read 11)) .nil .nil) (.node (some (.op .lt [0, 22])) .nil .nil)) (.node (some (.op .add [9, 10])) (.node (some (.op .add [11, 18])) .nil .nil) (.node (some (.wloop 0 15 [25, 19] 1)) .nil .nil))) (.node (some (.op .iszero [4])) (.node (some (.word 4)) (.node (some (.op .lt [15, 16])) .nil .nil) (.node (some (.num 0x0)) .nil .nil)) (.node (some (.op .add [11, 12])) (.node (some (.op .mul [15, 20])) .nil .nil) .nil))) (.node (some (.op .iszero [1])) (.node (some (.op .lt [0, 3])) (.node (some (.op .lt [6, 7])) (.node (some (.num 0x10000000000000000)) .nil .nil) (.node (some (.op .iszero [23])) .nil .nil)) (.node (some (.num 0x1f)) (.node (some (.num 0x20)) .nil .nil) .nil)) (.node (some (.word 4)) (.node (some (.num 0x4)) (.node (some (.num 0x20)) .nil .nil) (.node (some (.wloop 0 15 [25, 19] 0)) .nil .nil)) (.node (some (.op .lt [13, 0])) (.node (some (.op .add [19, 21])) .nil .nil) .nil))))

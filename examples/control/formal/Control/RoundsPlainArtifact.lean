@@ -114,7 +114,7 @@ theorem bodies4 : bodyAt lowBodies 0 = some ⟨nodes4, next4⟩ := by decide +ke
 theorem inside4_ok : CtxOk nodes4 inside4 := ⟨by decide +kernel, table_ok⟩
 
 theorem loop4 (cd : Call) (r : Nat) (σ : List Nat) :
-    loopsOf μ cd lowBodies 0 r σ = turns μ cd nodes4 next4 1 r σ :=
+    loopsOf μ cd lowBodies 0 r σ = turns μ cd (loopsBelow μ cd lowBodies 0) nodes4 next4 1 r σ :=
   loopsOf_at μ cd bodies4 r σ
 
 theorem entry4 : entryOk μ ctx inside4 [4] 1 1 s5 s7 = true := by decide +kernel
@@ -135,7 +135,7 @@ theorem run (cd : Call) :
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
   (forkVal_sound ctx_ok fork0 h
   (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ a4 =>
-  loop_sound inside4_ok fork4 turn4 step4 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 1) _ _
+  loop_sound (Lb := loopsBelow μ cd lowBodies 0) inside4_ok fork4 turn4 step4 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 1) _ _
     (entry_transfer ctx_ok inside4_ok entry4 a4) fun _ d4 =>
   (last_held ctx_ok last13 (exit_transfer ctx_ok inside4_ok (loop4 cd) exit4 d4) (Held.cons c0 Held.nil))))
   (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
@@ -188,8 +188,8 @@ abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
 theorem loops (cd : Call) :
     LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.roundsPlain.kernel).bodies) :=
-  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok bfacts0__ok bnext0)
-    (BodiesRel.nil μ cd _ _))
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0)
+    (BodiesRel.nil μ cd _ _ _ _))
 
 def srcT : Trie Node :=
   (.node (some (.input 4)) (.node (some (.word 36)) (.node (some (.op .lt [1, 2])) .nil .nil) (.node (some (.loop 0 4 [0] 0)) .nil .nil)) (.node (some (.num 0x11)) (.node (some (.word 36)) .nil .nil) .nil))

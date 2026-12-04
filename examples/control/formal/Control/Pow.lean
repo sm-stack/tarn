@@ -34,7 +34,7 @@ theorem pow_bodies : (compile pow).bodies = [⟨powBody, powNext⟩] := by decid
 
 /-- One turn multiplies `acc` by `x`. -/
 theorem pow_turn (cd : Call) (r a x : Nat) :
-    turn P cd powBody powNext 2 r [a, x] = [(a % P * (x % P)) % P, x % P] := by
+    turn P cd noLoops powBody powNext 2 r [a, x] = [(a % P * (x % P)) % P, x % P] := by
   have h0 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 0 = a % P := den_var P cd _ _ powBody (r := 0) (j := 0) rfl
   have h1 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 1 = x % P := den_var P cd _ _ powBody (r := 1) (j := 1) rfl
   have h2 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 2 = (a % P * (x % P)) % P := by
@@ -46,7 +46,7 @@ theorem mul_mod_left (u v : Nat) : (u % P * v) % P = (u * v) % P := by
 
 /-- After `r` turns from (`a`, `x`), `acc` is `a * x ^ r`. -/
 theorem pow_turns (cd : Call) :
-    ∀ (r a x : Nat), nth (turns P cd powBody powNext 2 r [a, x]) 0 % P = (a * x ^ r) % P
+    ∀ (r a x : Nat), nth (turns P cd noLoops powBody powNext 2 r [a, x]) 0 % P = (a * x ^ r) % P
   | 0, a, x => by simp [turns, nth]
   | r + 1, a, x => by
       rw [turns, pow_turn, pow_turns cd r, mul_mod_left, Nat.mul_assoc, mul_mod_left, ← Nat.pow_succ',
@@ -59,7 +59,7 @@ theorem denote_pow (cd : Call) : denote pow cd = [cd 4 ^ cd 36 % P] := by
   have hn2 : nodeAt (compile pow).nodes 2 = some (.word 36) := by decide +kernel
   have hn3 : nodeAt (compile pow).nodes 3 = some (.loop 0 2 [1, 0] 0) := by decide +kernel
   have houts : (compile pow).outs = [3] := by decide +kernel
-  have hloop : ∀ r σ, loopsOf P cd (compile pow).bodies 0 r σ = turns P cd powBody powNext 2 r σ := by
+  have hloop : ∀ r σ, loopsOf P cd (compile pow).bodies 0 r σ = turns P cd noLoops powBody powNext 2 r σ := by
     intro r σ
     rw [pow_bodies]
     rfl
