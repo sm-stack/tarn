@@ -338,7 +338,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 ## Limits
 
-- A loop's count is a calldata word. Its body sees only its state and the
+- A loop's count is a word of the kernel, a calldata word or one computed.
+  Its body sees only its state and the
   turns left; loops do not nest, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.

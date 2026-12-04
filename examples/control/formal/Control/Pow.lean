@@ -15,7 +15,8 @@ namespace Control
 def pow : K (List V) := do
   let x ← arg 0
   let one ← const 1
-  let out ← loop (argCount 1) [one, x] fun s =>
+  let n ← argWord 1
+  let out ← loop n [one, x] fun s =>
     match s with
     | [acc, x] => do
       let acc' ← acc * x
@@ -55,8 +56,9 @@ theorem pow_turns (cd : Calldata) :
 theorem denote_pow (cd : Calldata) : denote pow cd = [cd 4 ^ cd 36 % P] := by
   have hn0 : nodeAt (compile pow).nodes 0 = some (.input 4) := by decide +kernel
   have hn1 : nodeAt (compile pow).nodes 1 = some (.const 1) := by decide +kernel
-  have hn2 : nodeAt (compile pow).nodes 2 = some (.loop 0 36 [1, 0] 0) := by decide +kernel
-  have houts : (compile pow).outs = [2] := by decide +kernel
+  have hn2 : nodeAt (compile pow).nodes 2 = some (.word 36) := by decide +kernel
+  have hn3 : nodeAt (compile pow).nodes 3 = some (.loop 0 2 [1, 0] 0) := by decide +kernel
+  have houts : (compile pow).outs = [3] := by decide +kernel
   have hloop : ∀ r σ, loopsOf P cd (compile pow).bodies 0 r σ = turns P cd powBody powNext 2 r σ := by
     intro r σ
     rw [pow_bodies]
@@ -64,9 +66,10 @@ theorem denote_pow (cd : Calldata) : denote pow cd = [cd 4 ^ cd 36 % P] := by
   unfold denote
   rw [show (compile pow).modulus = P from rfl, houts]
   simp only [List.map]
-  rw [den_loop P cd _ noEnv _ hn2 ⟨by decide, by decide, trivial⟩]
+  rw [den_loop P cd _ noEnv _ hn3 (by decide) ⟨by decide, by decide, trivial⟩]
   simp only [List.map]
-  rw [den_const P cd _ noEnv _ hn1, den_input P cd _ noEnv _ hn0, hloop, pow_turns, mul_mod_left, Nat.one_mul,
+  rw [den_const P cd _ noEnv _ hn1, den_input P cd _ noEnv _ hn0, den_word P cd _ noEnv _ hn2, hloop, pow_turns,
+    mul_mod_left, Nat.one_mul,
     ← Nat.pow_mod]
 
 end Control

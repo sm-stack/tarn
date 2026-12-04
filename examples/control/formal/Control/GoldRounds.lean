@@ -29,7 +29,7 @@ def goldRounds : K (List V) := do
   let x ← arg 0
   let n ← argWord 1
   require (← below n (← num 9))
-  loopWith (argCount 1) [x] fun turn s =>
+  loopWith n [x] fun turn s =>
     match s with
     | [x] => do
       let y ← x + (← turn.entry goldConstants)

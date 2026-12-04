@@ -131,7 +131,7 @@ pub struct LoopLow {
     pub head: Vec<U256>,
     /// The kernel's operations the state starts from.
     pub init: Vec<u32>,
-    /// Calldata offset of the number of turns.
+    /// The kernel's operation that is the number of turns, an exact word.
     pub count: u32,
     /// The body's number in the source.
     pub number: u32,
@@ -243,6 +243,10 @@ fn lower_graph(
             FNode::Pick(t, mask, _) => (LOp::Pick(t, mask), reduced, false),
             FNode::Loop(l, j) => {
                 let spec = &g.loops[l as usize];
+                // The count is read as the word it is.
+                if !exact(spec.count, &ops, &bound, &word) {
+                    reduce[spec.count as usize] = true;
+                }
                 let lowered = loops[l as usize].get_or_insert_with(|| {
                     let init: Vec<U256> = spec.init.iter().map(|&i| bound[i as usize]).collect();
                     let (body, head) = lower_body(&bodies[spec.body as usize], &init);
@@ -361,11 +365,15 @@ fn lower_graph(
             live[x as usize] = true;
             live_reduced[x as usize] |= from_reduced;
         }
-        // A loop needs all it starts from, whichever of its results is read.
+        // A loop needs all it starts from, whichever of its results is
+        // read, and its count.
         if let LOp::LoopOut(l, _) = ops[id] {
-            for &i in &g.loops[l as usize].init {
+            let spec = &g.loops[l as usize];
+            for &i in &spec.init {
                 live[i as usize] = true;
             }
+            live[spec.count as usize] = true;
+            live_reduced[spec.count as usize] |= reduce[spec.count as usize];
         }
     }
     let mut renumber = vec![u32::MAX; n];
@@ -403,7 +411,7 @@ fn lower_graph(
     let loops = loops
         .into_iter()
         .flatten()
-        .map(|l| LoopLow { init: l.init.iter().map(|&i| renumber[i as usize]).collect(), ..l })
+        .map(|l| LoopLow { init: l.init.iter().map(|&i| renumber[i as usize]).collect(), count: output_of(l.count, reduce[l.count as usize]), ..l })
         .collect();
     let requires = requires.iter().map(|&r| (output_of(r, reduce[r as usize]), Vec::new())).collect();
     Lowered {

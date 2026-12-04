@@ -157,7 +157,7 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
                     let init: Vec<String> = lp.init.iter().map(|&x| n(x).to_string()).collect();
                     results.insert(l, next);
                     for component in 0..lp.head.len() {
-                        graph += &format!("WL {l} {} {component} {}\n", lp.count, init.join(" "));
+                        graph += &format!("WL {l} {} {component} {}\n", n(lp.count), init.join(" "));
                         next += 1;
                     }
                 }
@@ -385,9 +385,12 @@ impl Side<'_> {
                         }
                         LOp::LoopOut(l, _) => {
                             let FNode::Loop(from, _) = *source else { panic!("node {s} is not a loop's result") };
-                            let starts = self.source.loops[from as usize].init.iter().zip(&low.loops[l as usize].init);
-                            let init: Vec<String> = starts.map(|(&x, &a)| cert.entry(x, a).to_string()).collect();
-                            cert.emit(format!("{w} val {s} {bound:x} | {}", init.join(" ")))
+                            let (spec, lowered) = (&self.source.loops[from as usize], &low.loops[l as usize]);
+                            // The count first, then where the loop starts from.
+                            let count = cert.entry(spec.count, lowered.count).to_string();
+                            let starts = spec.init.iter().zip(&lowered.init);
+                            let reads: Vec<String> = [count].into_iter().chain(starts.map(|(&x, &a)| cert.entry(x, a).to_string())).collect();
+                            cert.emit(format!("{w} val {s} {bound:x} | {}", reads.join(" ")))
                         }
                         LOp::Pick(..) => cert.emit(format!("{w} val {s} {:x} |", low.modulus - U256::from(1))),
                         ref other => {

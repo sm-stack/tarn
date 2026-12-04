@@ -198,13 +198,6 @@ def checkedDiv (x y : Word) : K Word := do
   requirePanic y 0x12
   x / y
 
-/-- A calldata word used as it is, not as a field element: a number of turns. -/
-structure Count where
-  off : Nat
-
-/-- Argument `k` of a Solidity call, as a count. -/
-def argCount (k : Nat) : Count := ⟨4 + 32 * k⟩
-
 /-- The turn a loop body is in, known by the number of turns left. -/
 structure Turn where
   /-- The body's parameter that holds the turns left. -/
@@ -218,12 +211,12 @@ structure Turn where
 def Turn.entry (t : Turn) (xs : List Nat) : K V := fun s =>
   emit (.pick (0 :: xs.map (· % s.modulus)) (maskFor xs.length) t.param) s
 
-/-- A loop: start from `init` and apply `body` to the state `n` times; the
-    result is the final state. The body is built on its own, and sees nothing
+/-- A loop: start from `init` and apply `body` to the state as many times as
+    the word `n` says; the result is the final state. The body is built on its own, and sees nothing
     but the state it is given and which turn it is in: whatever else it needs
     must be a component of the state. It must return as many values as it
     receives. -/
-def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := fun s =>
+def loopWith (n : Word) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := fun s =>
   let size := init.length
   -- The body's first nodes are its parameters.
   let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies, [], s.modulus⟩
@@ -231,7 +224,7 @@ def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V))
   let b := inner.bodies.length
   let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.map (·.id)⟩]
   -- One node of the kernel for each component of the final state.
-  let nodes := (List.range size).map fun j => Node.loop b n.off (init.map (·.id)) j
+  let nodes := (List.range size).map fun j => Node.loop b n.id (init.map (·.id)) j
   -- A requirement made inside the body becomes one that never holds.
   let (nodes, requires) :=
     if inner.requires.isEmpty then (nodes, s.requires)
@@ -243,7 +236,7 @@ def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V))
       modulus := modulus })
 
 /-- A loop whose body does not ask which turn it is in. -/
-def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V) :=
+def loop (n : Word) (init : List V) (body : List V → K (List V)) : K (List V) :=
   loopWith n init fun _ => body
 
 /-- What a kernel builds (`Compiled`, in `Lang.lean`): its nodes, the

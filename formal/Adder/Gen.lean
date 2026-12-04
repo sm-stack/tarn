@@ -629,6 +629,8 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     ("the state a loop ends in within a bound below the certificate's", isLoop, lower),
     ("a loop said to end in another component of its state", isLoop, other),
     ("a loop resting on the fact about another node than it starts from", isLoop,
+      fun f => { f with pre := f.pre.take 1 ++ 0 :: f.pre.drop 2 }),
+    ("a loop whose count rests on the fact about another node", isLoop,
       fun f => { f with pre := 0 :: f.pre.drop 1 }),
     ("a word said to stand for a source node its sum is not", isSum, other),
     ("a word said to be within a bound below its sum's", isSum, lower)]
@@ -1052,7 +1054,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let out := s!"(exit_transfer ctx_ok inside{i}_ok (loop{i} cd) exit{i} d{i})"
       let restTerm ← follow μ c r facts atJoin rest after nameN out
       return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ a{i} =>\n" ++
-        s!"  loop_sound inside{i}_ok hcd fork{i} turn{i} step{i} (cd {count}) _ _\n" ++
+        s!"  loop_sound inside{i}_ok hcd fork{i} turn{i} step{i} (den μ cd {r.sem} {count}) _ _\n" ++
         s!"    (entry_transfer ctx_ok inside{i}_ok hcd entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"

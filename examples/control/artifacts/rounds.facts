@@ -13,7 +13,7 @@ N 6
 1 word 36 |
 2 lit 11 |
 3 is 3 | 2 3
-5 val 4 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff | 1
+5 val 4 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff | 2 1
 6 val 4 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000 | 5 0
 O 6
 Q 4

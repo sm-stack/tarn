@@ -242,7 +242,8 @@ def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → Lis
     source's within the frame's bound, and an entry of a table read by the
     turns left is the source's entry. In a kernel, a component of the state
     a loop ends in stands for the source's, within the bound, if the values
-    the loop starts from stand for the source's within theirs. -/
+    the loop starts from stand for the source's within theirs and its count
+    is exactly the source's: the first fact named is about the count. -/
 def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fact) (nd : Node) : Bool :=
   match nd, f.tag, f.pre with
   | .word o, .word o', [] => o == o'
@@ -302,12 +303,12 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
     | some (.pick table' mask' j') =>
       decide (table = table') && mask == mask' && j == j' && j == F.inv.length && b == μ - 1
     | _ => false
-  | .wloop lb count init j, .val r b, pre =>
-    match src.node r, nth? F.invs lb with
-    | some (.loop lb' count' sinit j'), some (inv, sb) =>
-      sb == lb' && count == count' && j == j' && initsOk μ src T k inv init sinit pre &&
-        allBelowB r sinit && decide (nth? inv j = some b)
-    | _, _ => false
+  | .wloop lb count init j, .val r b, ic :: pre =>
+    match src.node r, nth? F.invs lb, prem T k ic with
+    | some (.loop lb' count' sinit j'), some (inv, sb), some fc =>
+      sb == lb' && fc.w == count && exactIs μ src fc.tag count' && decide (count' < r) && j == j' &&
+        initsOk μ src T k inv init sinit pre && allBelowB r sinit && decide (nth? inv j = some b)
+    | _, _, _ => false
   | _, _, _ => false
 
 /-! ### Sums of source nodes
@@ -500,7 +501,7 @@ def convOk (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fact) : Bool :=
 def readsOk (w : Nat) : Node → Bool
   | .op _ args => allBelowB w args
   | .ite c x y => decide (c < w ∧ x < w ∧ y < w)
-  | .wloop _ _ init _ => allBelowB w init
+  | .wloop _ count init _ => decide (count < w) && allBelowB w init
   | _ => true
 
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
@@ -905,16 +906,21 @@ theorem rule_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : 
       omega
     · cases h
   -- A component of the state a loop ends in.
-  · rename_i lb count init j r b
+  · rename_i lb count init j r b ic pre
     split at h
-    · rename_i lb' count' sinit j' inv sb hn hinv
+    · rename_i lb' count' sinit j' inv sb fc hn hinv hfc
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-      obtain ⟨⟨⟨⟨⟨hb', hc⟩, hj⟩, hinit⟩, hbelow⟩, hbound⟩ := h
-      subst hb' hc hj
-      have hrel := initsOk_sound hg hcd hpre inv init sinit pre hinit
-      obtain ⟨e, l⟩ := hL lb inv sb hinv (cd count) _ _ hrel j b hbound
-      rw [den_wloop μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
-      exact ⟨by rw [den_loop μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]; exact e, l⟩
+      obtain ⟨⟨⟨⟨⟨⟨⟨hb', hc⟩, hcx⟩, hclt⟩, hj⟩, hinit⟩, hbelow⟩, hbound⟩ := h
+      subst hb' hj
+      have hac := hpre ic fc hfc
+      simp only [Fact.Holds] at hac
+      rw [hc] at hac
+      obtain ⟨ec, _⟩ := exactIs_sound hg hcd hac hcx
+      have hrel := initsOk_sound hg hcd (fun i f hf => hpre i f hf) inv init sinit pre hinit
+      simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
+      obtain ⟨e, l⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ hrel j b hbound
+      rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
+      exact ⟨by rw [den_loop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]; exact e, l⟩
     · cases h
   · cases h
 

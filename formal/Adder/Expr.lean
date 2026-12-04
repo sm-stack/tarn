@@ -256,8 +256,7 @@ inductive E where
 
 /-- A function's body: bindings, requirements and loops, then the values it
     returns. A requirement reverts with `data` where `c` is zero. A loop
-    runs as many turns as the calldata word at byte offset `count` says,
-    from the state `init`. Its `body` is a body of its own, which returns
+    runs as many turns as the word `count` says, from the state `init`. Its `body` is a body of its own, which returns
     the next state: there the state is variables 0 up to `init.length` and
     the values of `carried`, taken from outside, the variables after them.
     The state the loop ends in is bound for `rest`. -/
@@ -265,7 +264,7 @@ inductive Prog where
   | ret (outs : List E)
   | let_ (a : E) (b : Prog)
   | req (c : E) (data : List Nat) (b : Prog)
-  | loop (count : Nat) (init carried : List E) (body rest : Prog)
+  | loop (count : E) (init carried : List E) (body rest : Prog)
 
 /-- What an expression is, where the variables' values are `ctx` and, in a
     loop's body, `r` turns are left. A variable no binding names is 0. -/
@@ -318,7 +317,7 @@ def Prog.den (μ : Nat) (cd : Calldata) : Prog → Trie Nat → Nat → Nat → 
   | .let_ a b, ctx, d, r => b.den μ cd (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
   | .req _ _ b, ctx, d, r => b.den μ cd ctx d r
   | .loop count init carried body rest, ctx, d, r =>
-    rest.den μ cd (puts ctx d (loopEnd init.length (cd count) (denOuts μ cd init ctx r) (denOuts μ cd carried ctx r)
+    rest.den μ cd (puts ctx d (loopEnd init.length (count.den μ cd ctx r) (denOuts μ cd init ctx r) (denOuts μ cd carried ctx r)
       fun c t => body.den μ cd c (init.length + carried.length) t)) (d + init.length) r
 
 /-- What a call of a body does. -/
@@ -327,7 +326,7 @@ def Prog.out (μ : Nat) (cd : Calldata) : Prog → Trie Nat → Nat → Nat → 
   | .let_ a b, ctx, d, r => b.out μ cd (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
   | .req c data b, ctx, d, r => .require (c.den μ cd ctx r) data (b.out μ cd ctx d r)
   | .loop count init carried body rest, ctx, d, r =>
-    rest.out μ cd (puts ctx d (loopEnd init.length (cd count) (denOuts μ cd init ctx r) (denOuts μ cd carried ctx r)
+    rest.out μ cd (puts ctx d (loopEnd init.length (count.den μ cd ctx r) (denOuts μ cd init ctx r) (denOuts μ cd carried ctx r)
       fun c t => body.den μ cd c (init.length + carried.length) t)) (d + init.length) r
 
 /-! ### As nodes -/
@@ -404,7 +403,8 @@ structure Flat where
 
 /-- `d` bindings are around the body, its first node is node `n`, and `nb`
     loops come before it. A loop's nodes are what it carries, the state it
-    starts from, then a node for each component of the state it ends in. -/
+    starts from, then a node for each component of the state it ends in;
+    before them all, its count. -/
 def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat → Flat
   | .ret outs, ctx, _, sz, n, _ =>
     let r := compOuts μ false outs ctx sz n
@@ -420,12 +420,13 @@ def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat →
   | .loop count init carried body rest, ctx, d, sz, n, nb =>
     let k := init.length
     let size := k + carried.length
-    let rc := compOuts μ true carried ctx sz n
-    let ri := compOuts μ false init ctx sz (n + rc.2.length)
-    let first := n + rc.2.length + ri.2.length
+    let rn := Adder.comp μ count ctx sz n
+    let rc := compOuts μ true carried ctx sz (n + rn.2.length)
+    let ri := compOuts μ false init ctx sz (n + rn.2.length + rc.2.length)
+    let first := n + rn.2.length + rc.2.length + ri.2.length
     let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size 0
     let rb := rest.comp μ (puts ctx d (List.range' first k)) (d + k) sz (first + size) (nb + 1)
-    ⟨rc.2 ++ (ri.2 ++ ((List.range' 0 size).map (Node.loop nb count (ri.1 ++ rc.1)) ++ rb.nodes)), rb.outs,
+    ⟨rn.2 ++ (rc.2 ++ (ri.2 ++ ((List.range' 0 size).map (Node.loop nb rn.1 (ri.1 ++ rc.1)) ++ rb.nodes))), rb.outs,
       rb.requires,
       -- The body's parameters are its first nodes; what it carries stays.
       ⟨(List.range' 0 size).map Node.var ++ fb.nodes, fb.outs ++ List.range' k carried.length⟩ :: rb.bodies⟩
@@ -471,7 +472,7 @@ def readsB (g : List Node) (k : Nat) : Node → Bool
   | .ite c x y => decide (c < k) && decide (x < k) && decide (y < k)
   | .op _ args => belowB k args
   -- One look at where the loop starts from is enough: at its first node.
-  | .loop _ _ init j => belowB k init && (j != 0 || residues g init)
+  | .loop _ count init j => decide (count < k) && belowB k init && (j != 0 || residues g init)
   | _ => false
 
 /-- Every node of the list, the first being node `k` of `g`, passes. -/
@@ -509,14 +510,14 @@ def Prog.ok (μ : Nat) (lo hi : Nat) : Prog → Bool
   | .ret outs => outs.all (strict lo hi)
   | .let_ a b => strict lo hi a && b.ok μ lo hi
   | .req c _ b => strict lo hi c && b.ok μ lo hi
-  | .loop _ init carried body rest =>
+  | .loop count init carried body rest =>
     let k := init.length
     let size := k + carried.length
     let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size 0
     let nodes := (List.range' 0 size).map Node.var ++ fb.nodes
     !init.isEmpty && init.all (strict lo hi) && carried.all (fun e => loose e (strict lo hi e)) && body.simple
       && body.ok μ k size && inOrder nodes 0 nodes && decide (fb.outs.length = k) && residues nodes fb.outs
-      && rest.ok μ lo hi
+      && rest.ok μ lo hi && strict lo hi count
 
 /-- What `denote_plain` asks of a function's body, and of its modulus: that
     it is above zero and a word. -/
@@ -901,7 +902,7 @@ theorem field_lt [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {G : List 
             | rw [den_ofWord μ cd L env G hn hb]
             | rw [den_var μ cd L env G hn]
             | rw [den_pick μ cd L env G hn]
-            | rw [den_loop μ cd L env G hn (belowB_sound _ hb.1)]
+            | rw [den_loop μ cd L env G hn hb.1.1 (belowB_sound _ hb.1.2)]
           all_goals exact Nat.mod_lt _ hP
 
 /-- A parameter of a loop's body is its component of the state, as a residue. -/
@@ -986,27 +987,35 @@ theorem Prog.comp_ok [Modulus μ] (cd : Calldata) :
       bpre, brest, hG, hB => by
       have hP : 0 < μ := Modulus.pos
       simp only [Prog.ok, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hok
-      obtain ⟨⟨⟨⟨⟨⟨⟨⟨hne, hinit⟩, hcar⟩, hsimple⟩, hbody⟩, hbs⟩, hlen⟩, hfield⟩, hrest⟩ := hok
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hne, hinit⟩, hcar⟩, hsimple⟩, hbody⟩, hbs⟩, hlen⟩, hfield⟩, hrest⟩, hcnt⟩ := hok
       have hk : 0 < init.length := by cases init <;> simp_all
       simp only [Prog.comp, Prog.den, Prog.out, List.append_assoc, List.cons_append] at hG hB ⊢
+      -- The count: its nodes are part of what comes before the loop's own.
+      obtain ⟨_, vn⟩ := Adder.comp_ok hs hr count cv ci ht hcnt pre _ hG
+      generalize Adder.comp μ count ci sz pre.length = rn at hG hB vn ⊢
+      generalize count.den μ cd cv r = turnsN at vn ⊢
+      have e0 : pre.length + rn.2.length = (pre ++ rn.2).length := by simp
+      rw [← List.append_assoc] at hG
+      simp only [e0] at hG hB ⊢
+      generalize pre ++ rn.2 = q at hG hB ⊢
       -- What is carried, where the loop starts from, and the names of both.
-      have hκ := liftOuts_ok hs hr ht carried hcar pre _ hG
-      have hσ := compOuts_ok hs hr ht init hinit (pre ++ (compOuts μ true carried ci sz pre.length).2) _
+      have hκ := liftOuts_ok hs hr ht carried hcar q _ hG
+      have hσ := compOuts_ok hs hr ht init hinit (q ++ (compOuts μ true carried ci sz q.length).2) _
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at hσ
       have hκl := denOuts_length μ cd carried cv r
       have hσl := denOuts_length μ cd init cv r
-      generalize compOuts μ true carried ci sz pre.length = rc at hG hB hκ hσ ⊢
-      generalize compOuts μ false init ci sz (pre.length + rc.2.length) = ri at hG hB hσ ⊢
+      generalize compOuts μ true carried ci sz q.length = rc at hG hB hκ hσ ⊢
+      generalize compOuts μ false init ci sz (q.length + rc.2.length) = ri at hG hB hσ ⊢
       generalize denOuts μ cd carried cv r = κ at hκ hκl ⊢
       generalize denOuts μ cd init cv r = σ₀ at hσ hσl ⊢
       -- The loop's nodes: one for each component of the state it ends in.
       have hnode : ∀ j, j < init.length + carried.length →
-          nodeAt G (pre.length + rc.2.length + ri.2.length + j) = some (.loop bpre.length count (ri.1 ++ rc.1) j) := by
+          nodeAt G (q.length + rc.2.length + ri.2.length + j) = some (.loop bpre.length rn.1 (ri.1 ++ rc.1) j) := by
         intro j hj
-        rw [hG, ← List.append_assoc rc.2, ← List.append_assoc pre,
-          show pre.length + rc.2.length + ri.2.length = (pre ++ (rc.2 ++ ri.2)).length by simp [Nat.add_assoc],
-          show Node.loop bpre.length count (ri.1 ++ rc.1) j = Node.loop bpre.length count (ri.1 ++ rc.1) (0 + j) by
+        rw [hG, ← List.append_assoc rc.2, ← List.append_assoc q,
+          show q.length + rc.2.length + ri.2.length = (q ++ (rc.2 ++ ri.2)).length by simp [Nat.add_assoc],
+          show Node.loop bpre.length rn.1 (ri.1 ++ rc.1) j = Node.loop bpre.length rn.1 (ri.1 ++ rc.1) (0 + j) by
             rw [Nat.zero_add]]
         exact block_at _ _ 0 _ _ j hj
       have hfirst := inOrder_at G 0 _ _ hs (hnode 0 (by omega))
@@ -1056,36 +1065,37 @@ theorem Prog.comp_ok [Modulus μ] (cd : Calldata) :
         rwa [List.length_map, hκl] at this
       -- So every number of turns is that many steps, from where the loop starts.
       obtain ⟨hturns, hend⟩ := turns_ok (fun t σ => body.den μ cd (puts .nil 0 (σ ++ κ)) (init.length + carried.length) t)
-        hturn (cd count) (tup init.length σ₀) (by rw [untup_tup _ _ hσl]; exact hσ₀)
+        hturn turnsN (tup init.length σ₀) (by rw [untup_tup _ _ hσl]; exact hσ₀)
       rw [untup_tup _ _ hσl] at hturns
       have hbody_at : bodyAt Bs bpre.length = some ⟨(List.range' 0 (init.length + carried.length)).map Node.var ++
           fb.nodes, fb.outs ++ List.range' init.length carried.length⟩ := by rw [hB]; exact bodyAt_append _ _ _
-      have hloop : ∀ j, j < init.length → Adder.den μ cd L env G (pre.length + rc.2.length + ri.2.length + j) =
-          nth (loopEnd init.length (cd count) σ₀ κ fun c t => body.den μ cd c (init.length + carried.length) t) j := by
+      have hloop : ∀ j, j < init.length → Adder.den μ cd L env G (q.length + rc.2.length + ri.2.length + j) =
+          nth (loopEnd init.length turnsN σ₀ κ fun c t => body.den μ cd c (init.length + carried.length) t) j := by
         intro j hj
         have hat := hnode j (by omega)
         have hb := inOrder_at G 0 _ _ hs hat
         simp only [Nat.zero_add, readsB, Bool.and_eq_true] at hb
-        rw [den_loop μ cd L env G hat (belowB_sound _ hb.1), List.map_append, hσ, hκ, hL _ _ hbody_at]
+        simp only [decide_eq_true_eq] at hb
+        rw [den_loop μ cd L env G hat hb.1.1 (belowB_sound _ hb.1.2), vn, List.map_append, hσ, hκ, hL _ _ hbody_at]
         simp only [List.length_append, List.length_range', hlen]
         rw [hturns, nth_append_left _ _ _ (by rw [untup_length]; exact hj)]
         exact Nat.mod_eq_of_lt (hend j)
       -- The state the loop ends in is bound for what follows.
       have htied : Tied (Bound μ cd L env G lo hi)
-          (puts cv d (loopEnd init.length (cd count) σ₀ κ fun c t => body.den μ cd c (init.length + carried.length) t))
-          (puts ci d (List.range' (pre.length + rc.2.length + ri.2.length) init.length)) :=
+          (puts cv d (loopEnd init.length turnsN σ₀ κ fun c t => body.den μ cd c (init.length + carried.length) t))
+          (puts ci d (List.range' (q.length + rc.2.length + ri.2.length) init.length)) :=
         ht.puts d (by rw [List.length_range', loopEnd, untup_length]) fun j hj => by
           have hj' : j < init.length := by rwa [loopEnd, untup_length] at hj
           rw [nth_range' _ _ _ hj']
           exact ⟨nodeAt_within _ _ _ (hnode j (by omega)), by rw [hloop j hj'], fun _ => hloop j hj'⟩
-      have e : (pre ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + carried.length)).map
-          (Node.loop bpre.length count (ri.1 ++ rc.1))))).length =
-          pre.length + rc.2.length + ri.2.length + (init.length + carried.length) := by
+      have e : (q ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + carried.length)).map
+          (Node.loop bpre.length rn.1 (ri.1 ++ rc.1))))).length =
+          q.length + rc.2.length + ri.2.length + (init.length + carried.length) := by
         simp only [List.length_append, List.length_map, List.length_range']
         omega
       have hb := Prog.comp_ok cd rest' L env G Bs sz r lo hi hs hr hL _ _ (d + init.length) htied hrest
-        (pre ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + carried.length)).map
-          (Node.loop bpre.length count (ri.1 ++ rc.1))))) rest
+        (q ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + carried.length)).map
+          (Node.loop bpre.length rn.1 (ri.1 ++ rc.1))))) rest
         (bpre ++ [⟨(List.range' 0 (init.length + carried.length)).map Node.var ++ fb.nodes,
           fb.outs ++ List.range' init.length carried.length⟩]) brest
         (by rw [e, List.length_append, List.length_singleton]; simp only [List.append_assoc]; exact hG)

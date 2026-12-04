@@ -239,7 +239,8 @@ Decisions already made; do not reopen them without being asked:
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` modulo the kernel's modulus, the word operations above, `ite`, `loop`
-with `pick`, and `require`. A loop's count is a calldata word, its body sees
+with `pick`, and `require`. A loop's count is a node of the kernel, a word
+(`loop`'s `count` names it: a calldata word for an argument), its body sees
 only its state and the turns left, and loops do not nest. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, hashing and precompiles
 are goals, not features.

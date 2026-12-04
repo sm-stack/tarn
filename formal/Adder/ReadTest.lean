@@ -138,7 +138,7 @@ example : (compile (do let x ← arg 0; modulo gold; return [x])).modulus = 0 :=
     modulus of that moment, and inside a loop's body, even one with no state. -/
 example : (compile (do
     let x ← arg 0
-    let out ← loopWith (argCount 1) [x] fun turn s => do
+    let out ← loopWith (← argWord 1) [x] fun turn s => do
       let c ← turn.entry [gold + 3]
       return s.map fun _ => c
     modulo gold
@@ -146,13 +146,13 @@ example : (compile (do
 
 example : (compile (do
     modulo gold
-    let _ ← loop (argCount 1) [] fun s => do modulo 97; return s
+    let _ ← loop (← argWord 1) [] fun s => do modulo 97; return s
     return [])).modulus = 0 := rfl
 
 /-- Naming the kernel's own modulus again inside a body changes nothing. -/
 example : (compile (do
     modulo gold
-    let _ ← loop (argCount 1) [] fun s => do modulo gold; return s
+    let _ ← loop (← argWord 1) [] fun s => do modulo gold; return s
     return [])).modulus = gold := rfl
 
 /-- No theorem is stated of a kernel whose modulus is 0: the soundness of
@@ -267,7 +267,7 @@ plain_kernel carries
 
 example : carries.expr =
     .let_ (.fadd true true (.arg 4) (.arg 36))
-      (.loop 68 [.var 0, .felt (.num 1)] [.var 0, .arg 36]
+      (.loop (.arg 68) [.var 0, .felt (.num 1)] [.var 0, .arg 36]
         (.ret [.fmul false false (.var 0) (.var 2), .fadd false false (.var 1) (.fneg false (.var 3))])
         (.ret [.var 1, .var 2])) := rfl
 
@@ -281,7 +281,7 @@ def reads (x n : Nat) : Nat :=
 plain_kernel reads
 
 example : reads.expr =
-    .loop 36 [.felt (.arg 4)] []
+    .loop (.arg 36) [.felt (.arg 4)] []
       (.let_ (.fadd false false (.var 0) (.pick [3, 5, 7])) (.ret [.fmul false false (.var 1) (.var 1)]))
       (.ret [.var 0]) := rfl
 

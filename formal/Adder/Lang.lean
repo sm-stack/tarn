@@ -130,7 +130,7 @@ inductive Node where
   | pick (table : List Nat) (mask j : Nat)
   /-- Component `j` of the state a loop ends in. The loop starts from the
       values of nodes `init` and runs body number `body` as many times as the
-      calldata word at byte offset `count` says. -/
+      value of node `count` says. -/
   | loop (body count : Nat) (init : List Nat) (j : Nat)
   /-- Parameter `j` of the loop this list is the body of, as it is. -/
   | wvar (j : Nat)
@@ -185,9 +185,9 @@ def evalNode (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (vals : List Nat
   | .op o args => o.eval (args.map (nth vals))
   | .var j => env j % μ
   | .pick table mask j => nth table (Nat.land (env j) mask) % μ
-  | .loop b count init j => nth (L b (cd count) (init.map (nth vals))) j % μ
+  | .loop b count init j => nth (L b (nth vals count) (init.map (nth vals))) j % μ
   | .wvar j => env j
-  | .wloop b count init j => nth (L b (cd count) (init.map (nth vals))) j
+  | .wloop b count init j => nth (L b (nth vals count) (init.map (nth vals))) j
 
 def evalFrom (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) : List Node → List Nat → List Nat
   | [], acc => acc
@@ -283,9 +283,9 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .op _ args => allBelow k args
   | .var _ => True
   | .pick _ _ _ => True
-  | .loop _ _ init _ => allBelow k init
+  | .loop _ count init _ => count < k ∧ allBelow k init
   | .wvar _ => True
-  | .wloop _ _ init _ => allBelow k init
+  | .wloop _ count init _ => count < k ∧ allBelow k init
 
 theorem nth_append_left : ∀ (l r : List Nat) (i : Nat), i < l.length → nth (l ++ r) i = nth l i
   | [], _, _, h => by simp at h
@@ -316,9 +316,9 @@ theorem evalNode_congr (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) {l l' 
   | .const _, _ => rfl
   | .var _, _ => rfl
   | .pick _ _ _, _ => rfl
-  | .loop _ _ init _, hr => by simp [evalNode, map_nth_congr h init hr]
+  | .loop _ count init _, hr => by simp [evalNode, h count hr.1, map_nth_congr h init hr.2]
   | .wvar _, _ => rfl
-  | .wloop _ _ init _, hr => by simp [evalNode, map_nth_congr h init hr]
+  | .wloop _ count init _, hr => by simp [evalNode, h count hr.1, map_nth_congr h init hr.2]
   | .op _ args, hr => by simp [evalNode, map_nth_congr h args hr]
   | .ite c x y, ⟨hc, hx, hy⟩ => by simp [evalNode, h c hc, h x hx, h y hy]
   | .neg x, hx => by simp [evalNode, h x hx]
@@ -411,18 +411,18 @@ theorem den_pick (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List No
   rw [den_eq μ cd L env g r _ h trivial]; rfl
 
 theorem den_loop (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
-    (h : nodeAt g r = some (.loop b count init j)) (hinit : allBelow r init) :
-    den μ cd L env g r = nth (L b (cd count) (init.map (den μ cd L env g))) j % μ := by
-  rw [den_eq μ cd L env g r _ h hinit]; rfl
+    (h : nodeAt g r = some (.loop b count init j)) (hcount : count < r) (hinit : allBelow r init) :
+    den μ cd L env g r = nth (L b (den μ cd L env g count) (init.map (den μ cd L env g))) j % μ := by
+  rw [den_eq μ cd L env g r _ h ⟨hcount, hinit⟩]; rfl
 
 theorem den_wvar (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
     (h : nodeAt g r = some (.wvar j)) : den μ cd L env g r = env j := by
   rw [den_eq μ cd L env g r _ h trivial]; rfl
 
 theorem den_wloop (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
-    (h : nodeAt g r = some (.wloop b count init j)) (hinit : allBelow r init) :
-    den μ cd L env g r = nth (L b (cd count) (init.map (den μ cd L env g))) j := by
-  rw [den_eq μ cd L env g r _ h hinit]; rfl
+    (h : nodeAt g r = some (.wloop b count init j)) (hcount : count < r) (hinit : allBelow r init) :
+    den μ cd L env g r = nth (L b (den μ cd L env g count) (init.map (den μ cd L env g))) j := by
+  rw [den_eq μ cd L env g r _ h ⟨hcount, hinit⟩]; rfl
 
 theorem loopsOf_at (μ : Nat) (cd : Calldata) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
     (r : Nat) (σ : List Nat) : loopsOf μ cd bodies b r σ = turns μ cd B.nodes B.next B.next.length r σ := by

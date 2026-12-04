@@ -74,7 +74,7 @@ inductive Item where
   | bind (value : Expr)
   /-- A requirement of this `E`, with the bytes to revert with. -/
   | req (cond : Expr) (data : List Nat)
-  /-- A loop: the offset of its count, where it starts, what its body takes
+  /-- A loop: its count, an `E`, where it starts, what its body takes
       from outside, and the body, a `Prog`. It binds its state. -/
   | loop (count : Expr) (init carried : Array Expr) (body : Expr)
 
@@ -410,8 +410,8 @@ partial def parts (k : Nat) (env : Array Expr) (e : Expr) : ReadM (Array (Expr �
 partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
   if (← get).level > 0 then fail "it is inside a loop's body"
-  let .app (.const ``E.arg _) count := (← nat env args[1]!).1
-    | fail "its number of turns is not an argument of the function"
+  let count := (← nat env args[1]!).1
+  unless count.isAppOf ``E.arg do fail "its number of turns is not an argument of the function"
   -- The state: a number or a tuple of them, each a field element all along.
   let k ← size (← whnf (args[0]!.instantiateRev env)) fail
   let residue (what : String) (v : Expr × Bool) : ReadM Expr := do

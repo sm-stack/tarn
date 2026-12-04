@@ -119,7 +119,7 @@ impl FNode {
 }
 
 /// A loop of a graph: start from the nodes `init` and run body number `body`
-/// as many times as the calldata word at byte offset `count` says.
+/// as many times as the word that node `count` is says.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LoopSpec {
     pub body: u32,
@@ -282,7 +282,7 @@ impl FGraph {
                 FNode::Mul(a, b) => out.mul(t(a), t(b)),
                 FNode::Loop(l, j) => {
                     let spec = &self.loops[l as usize];
-                    out.loop_out(LoopSpec { body: spec.body, count: spec.count, init: spec.init.iter().map(|&i| t(i)).collect() }, j)
+                    out.loop_out(LoopSpec { body: spec.body, count: t(spec.count), init: spec.init.iter().map(|&i| t(i)).collect() }, j)
                 }
                 FNode::Ite(c, x, y) => out.node(FNode::Ite(t(c), t(x), t(y))),
                 FNode::Neg(a) => out.node(FNode::Neg(t(a))),
@@ -317,10 +317,14 @@ impl FGraph {
         (out, to)
     }
 
-    /// What a node reads. A `Loop` node reads where its loop starts from.
+    /// What a node reads. A `Loop` node reads where its loop starts from,
+    /// then its count.
     fn reads(&self, id: u32) -> Vec<u32> {
         match self.nodes[id as usize] {
-            FNode::Loop(l, _) => self.loops[l as usize].init.clone(),
+            FNode::Loop(l, _) => {
+                let spec = &self.loops[l as usize];
+                spec.init.iter().copied().chain([spec.count]).collect()
+            }
             node => node.reads(),
         }
     }
@@ -412,7 +416,7 @@ impl FGraph {
             to[id as usize] = at as u32;
         }
         let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
-        out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: spec.count, init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
+        out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: to[spec.count as usize], init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
         for &id in &sequence {
             let node = match self.nodes[id as usize].reading(|a| to[a as usize]) {
                 FNode::Add(a, b) => FNode::Add(a.min(b), a.max(b)),
@@ -627,7 +631,7 @@ pub fn parse(text: &str) -> Parsed {
             }
             "L" => {
                 let init = (3..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: number(1), init }, number(2))
+                graph.loop_out(LoopSpec { body: number(0), count: at(1), init }, number(2))
             }
             "O" => {
                 outputs = (0..args.len()).map(at).collect();

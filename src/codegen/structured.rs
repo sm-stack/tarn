@@ -168,6 +168,7 @@ fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
                 for &i in &low.loops[l as usize].init {
                     live[i as usize] = true;
                 }
+                live[low.loops[l as usize].count as usize] = true;
             }
             op => {
                 for (x, _) in op.reads(false) {
@@ -317,7 +318,9 @@ impl<'a> Emitter<'a> {
         self.pins.contains(&id)
     }
 
-    /// The loop's initial values on top, component 0 topmost: they become its state.
+    /// The loop's initial values on top, component 0 topmost: they become
+    /// its state. A count that is computed goes above them: it becomes the
+    /// counter. One that is a calldata word is loaded there by `lay_loop`.
     fn enter(&self, l: usize) -> Op {
         let (mut req, mut imms) = (Vec::new(), Vec::new());
         for &v in self.low.loops[l].init.iter().rev() {
@@ -328,6 +331,15 @@ impl<'a> Emitter<'a> {
                 }
                 _ => req.push(v),
             }
+        }
+        let count = self.low.loops[l].count;
+        match self.low.ops[count as usize] {
+            LOp::Word(_) => {}
+            LOp::Const(c) | LOp::Num(c) if !self.pinned(count) => {
+                req.push(IMM | imms.len() as u32);
+                imms.push(c);
+            }
+            _ => req.push(count),
         }
         Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![] }
     }
@@ -364,11 +376,13 @@ impl<'a> Emitter<'a> {
         if !at.stack.iter().all(|&v| kept(v)) {
             return Err("a value computed before a loop is read after it: carry it in the loop's state".into());
         }
-        self.code.extend(push_bytes(U256::from(count)));
-        self.code.push(0x35);
-        self.steps += 2;
+        if let LOp::Word(offset) = self.low.ops[count as usize] {
+            self.code.extend(push_bytes(U256::from(offset)));
+            self.code.push(0x35);
+            self.steps += 2;
+        }
         // The body is this loop's own in the kernel of words.
-        self.cut(&format!("LOOP {l} {count} {size}"));
+        self.cut(&format!("LOOP {l} {} {size}", self.position[count as usize]));
 
         let rest = at.stack.clone();
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
