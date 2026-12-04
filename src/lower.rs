@@ -5,6 +5,11 @@
 //! operand bounds multiply below it, a plain MUL; MULMOD and ADDMOD accept any
 //! word. With a modulus of 31 or 64 bits most products fit; with one of 254
 //! only a product with a small constant does.
+//!
+//! A function of the kernel is lowered once for the bounds every call gives
+//! it: a field element reduced, a word as it is. A call reduces an argument
+//! that is not so. Where its own additions reduce is searched as for the
+//! kernel (`lower_fn`).
 
 use crate::graph::{hashed, Body, FGraph, FNode, Parts};
 use crate::period::{self, Period, Shape};
@@ -207,6 +212,7 @@ impl LOp {
 }
 
 /// A loop whose number of turns is an input, lowered.
+#[derive(Clone)]
 pub struct LoopLow {
     /// The body; its outputs are the next state.
     pub body: Lowered,
@@ -214,14 +220,19 @@ pub struct LoopLow {
     pub head: Vec<U256>,
     /// The kernel's operations the state starts from.
     pub init: Vec<u32>,
-    /// The kernel's operation that is the number of turns, an exact word.
-    pub count: u32,
+    /// The kernel's operation that is the number of turns, an exact word;
+    /// none where the body is a function, called once on `init`.
+    pub count: Option<u32>,
     /// Which components of the state are kept as words.
     pub words: Vec<bool>,
     /// The body's number in the source.
     pub number: u32,
+    /// For a function, which of its results are read as words: those leave
+    /// it as the exact word. Empty for a loop.
+    pub exact: Vec<bool>,
 }
 
+#[derive(Clone)]
 pub struct Lowered {
     /// Live operations only, in dependency order.
     pub ops: Vec<LOp>,
@@ -294,9 +305,66 @@ fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) 
     lower_graph(g, outputs, forced, shifts, &[], true, &[], &[], &[])
 }
 
+thread_local! {
+    /// The functions lowered so far for the kernel being lowered, by the
+    /// body's number, the bounds of its arguments and which results are
+    /// read as words: the search over the kernel's own reductions lowers
+    /// the kernel many times, and each function once.
+    static FUNCTIONS: std::cell::RefCell<HashMap<(u32, Vec<U256>, Vec<bool>), Lowered>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// A function's body, lowered for arguments within `args`: field elements
+/// reduced, words as they are. Result `j` leaves it as the exact word where
+/// `exact[j]`, and within whatever bound it comes to where not. Where to reduce
+/// is searched as for the kernel itself, by the same hill-climb over its
+/// additions and the products left unreduced. Without it the permutation
+/// as a function kept 194 ADDMODs where the kernel's own search leaves 92.
+fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[bool]) -> Lowered {
+    let key = (number, args.to_vec(), exact.to_vec());
+    if let Some(found) = FUNCTIONS.with(|known| known.borrow().get(&key).cloned()) {
+        return found;
+    }
+    let g = &body.graph;
+    let run = |forced: &HashSet<u32>| {
+        let mut forced = forced.clone();
+        loop {
+            let low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &[], exact);
+            // A product left unreduced and then reduced is one MULMOD instead.
+            let again = low.reduced_products();
+            if again.is_empty() {
+                return low;
+            }
+            forced.extend(again);
+        }
+    };
+    let mut forced: HashSet<u32> = HashSet::new();
+    let mut best = run(&forced);
+    let mut candidates: Vec<u32> = (0..g.nodes.len() as u32).filter(|id| is_add(g, *id)).collect();
+    candidates.extend(best.lazy_products());
+    loop {
+        let mut improved = false;
+        for &id in &candidates {
+            let was = forced.contains(&id);
+            flip(&mut forced, &[id], !was);
+            let trial = run(&forced);
+            if trial.cost < best.cost {
+                best = trial;
+                improved = true;
+            } else {
+                flip(&mut forced, &[id], was);
+            }
+        }
+        if !improved {
+            break;
+        }
+    }
+    FUNCTIONS.with(|known| known.borrow_mut().insert(key, best.clone()));
+    best
+}
+
 /// One turn of a loop whose state starts within `init`: its body lowered, and
 /// the bound each state component keeps at the head of every turn.
-fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
+fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256>) {
     // A component kept as a word leaves the turn as the exact word.
     let words = body.words();
     // What is carried to the next turn is reduced, so the bounds settle.
@@ -304,7 +372,7 @@ fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
     let mut forced = forced;
     let mut head = init.to_vec();
     loop {
-        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, &[], &[], &words);
+        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &[], &words);
         // A product left unreduced and then reduced is one MULMOD instead.
         let again = low.reduced_products();
         if !again.is_empty() {
@@ -368,9 +436,31 @@ fn lower_graph(
             FNode::Pick(t, mask, _) => (LOp::Pick(t, mask), reduced, false),
             FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                 let spec = &g.loops[l as usize];
+                // A function: each argument a word as it is or a field element
+                // reduced, so that every call of it is of one body.
+                if spec.count.is_none() {
+                    let body = &bodies[spec.body as usize];
+                    let words = body.params(spec.init.len());
+                    for (&i, &w) in spec.init.iter().zip(&words) {
+                        if (w && !exact(i, &ops, &bound, &word)) || (!w && bound[i as usize] > reduced) {
+                            reduce[i as usize] = true;
+                        }
+                    }
+                    let lowered = loops[l as usize].get_or_insert_with(|| {
+                        let head: Vec<U256> = words.iter().map(|&w| if w { U256::MAX } else { reduced }).collect();
+                        let used: Vec<bool> = (0..body.next.len() as u32)
+                            .map(|j| g.nodes.iter().any(|n| matches!(*n, FNode::WLoop(other, k) if k == j && g.loops[other as usize].body == spec.body && g.loops[other as usize].count.is_none())))
+                            .collect();
+                        let low = lower_fn(spec.body, body, bodies, &head, &used);
+                        LoopLow { body: low, head, init: spec.init.clone(), count: None, number: spec.body, words, exact: used }
+                    });
+                    let out = lowered.body.outputs[j as usize] as usize;
+                    if matches!(node, FNode::WLoop(..)) { (LOp::LoopOut(l, j), U256::MAX, true) } else { (LOp::LoopOut(l, j), lowered.body.bound[out], false) }
+                } else {
+                let count = spec.count.expect("a loop has a count");
                 // The count is read as the word it is.
-                if !exact(spec.count, &ops, &bound, &word) {
-                    reduce[spec.count as usize] = true;
+                if !exact(count, &ops, &bound, &word) {
+                    reduce[count as usize] = true;
                 }
                 // So is what a component kept as a word starts from.
                 let words = bodies[spec.body as usize].words();
@@ -381,13 +471,14 @@ fn lower_graph(
                 }
                 let lowered = loops[l as usize].get_or_insert_with(|| {
                     let init: Vec<U256> = spec.init.iter().zip(&words).map(|(&i, &w)| if w { U256::MAX } else { bound[i as usize] }).collect();
-                    let (body, head) = lower_body(&bodies[spec.body as usize], &init);
-                    LoopLow { body, head, init: spec.init.clone(), count: spec.count, number: spec.body, words }
+                    let (body, head) = lower_body(&bodies[spec.body as usize], bodies, &init);
+                    LoopLow { body, head, init: spec.init.clone(), count: spec.count, number: spec.body, words, exact: Vec::new() }
                 });
                 if matches!(node, FNode::WLoop(..)) {
                     (LOp::LoopOut(l, j), U256::MAX, true)
                 } else {
                     (LOp::LoopOut(l, j), lowered.head[j as usize], false)
+                }
                 }
             }
             // A calldata word every reader takes reduced, where that was chosen:
@@ -513,13 +604,34 @@ fn lower_graph(
         // read, and its count.
         if let LOp::LoopOut(l, _) = ops[id] {
             let spec = &g.loops[l as usize];
-            let words = bodies[spec.body as usize].words();
-            for (j, &i) in spec.init.iter().enumerate() {
-                live[i as usize] = true;
-                live_reduced[i as usize] |= (words[j] || early[i as usize]) && reduce[i as usize];
+            match spec.count {
+                Some(count) => {
+                    let words = bodies[spec.body as usize].words();
+                    for (j, &i) in spec.init.iter().enumerate() {
+                        live[i as usize] = true;
+                        live_reduced[i as usize] |= (words[j] || early[i as usize]) && reduce[i as usize];
+                    }
+                    live[count as usize] = true;
+                    live_reduced[count as usize] |= reduce[count as usize];
+                }
+                // A function takes the reduced copy of whatever was reduced for it.
+                None => {
+                    for &i in &spec.init {
+                        live[i as usize] = true;
+                        live_reduced[i as usize] |= reduce[i as usize];
+                    }
+                }
             }
-            live[spec.count as usize] = true;
-            live_reduced[spec.count as usize] |= reduce[spec.count as usize];
+        }
+    }
+    // A call leaves every result of its function: where one is read, the
+    // others are kept too, to be named and dropped. What they start from
+    // the one read has kept already.
+    for id in 0..n {
+        if let LOp::LoopOut(l, _) = ops[id] {
+            if g.loops[l as usize].count.is_none() && (0..n).any(|other| live[other] && matches!(ops[other], LOp::LoopOut(of, _) if of == l)) {
+                live[id] = true;
+            }
         }
     }
     // A hash of two words that a bit puts in order, each read by nothing
@@ -541,7 +653,7 @@ fn lower_graph(
         readers[o as usize] += 1;
     }
     for l in loops.iter().flatten() {
-        for &i in l.init.iter().chain([&l.count]) {
+        for &i in l.init.iter().chain(l.count.iter()) {
             readers[i as usize] += 1;
         }
     }
@@ -673,8 +785,8 @@ fn lower_graph(
         .into_iter()
         .flatten()
         .map(|l| LoopLow {
-            init: l.init.iter().zip(&l.words).map(|(&i, &w)| output_of(i, (w || early[i as usize]) && reduce[i as usize])).collect(),
-            count: output_of(l.count, reduce[l.count as usize]),
+            init: l.init.iter().zip(&l.words).map(|(&i, &w)| output_of(i, (l.count.is_none() || w || early[i as usize]) && reduce[i as usize])).collect(),
+            count: l.count.map(|c| output_of(c, reduce[c as usize])),
             ..l
         })
         .collect();
@@ -809,6 +921,8 @@ fn flip(forced: &mut HashSet<u32>, group: &[u32], on: bool) {
 /// A kernel that branches, loops on an input or requires something: the same
 /// hill-climb over its own additions; a loop body is lowered as it is.
 pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Lowered {
+    // The functions are this kernel's own.
+    FUNCTIONS.with(|known| known.borrow_mut().clear());
     let nodes: Vec<u32> = requires.iter().map(|(node, _)| *node).collect();
     let mut forced: HashSet<u32> = outputs.iter().chain(&nodes).copied().filter(|&o| is_sum_or_product(g, o)).collect();
     // A branch tests a reduced word: reduce in the addition rather than after it.
@@ -872,6 +986,47 @@ pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
             _ => Shape { kind: 8 << 32 | id as u64, args: vec![] },
         })
         .collect()
+}
+
+/// The number each body of a lowered kernel has among the bodies of the
+/// kernel of words: of each of `Lowered::loops`, and the same for the loops
+/// of each loop's own body. A body comes after the bodies it holds, so
+/// that it sees them; a loop has a body of its own, and the calls of a
+/// function lowered the same way share one.
+#[derive(Clone)]
+pub struct Numbers {
+    pub of: Vec<usize>,
+    pub inner: Vec<Numbers>,
+}
+
+/// The functions numbered so far, each by what tells two apart, and the
+/// next number.
+#[derive(Default)]
+pub struct Numbering {
+    known: Vec<(String, usize, Numbers)>,
+    pub count: usize,
+}
+
+impl Numbering {
+    pub fn of(&mut self, low: &Lowered) -> Numbers {
+        let (mut of, mut inner) = (Vec::new(), Vec::new());
+        for lp in &low.loops {
+            let key = lp.count.is_none().then(|| format!("{} {:?} {:?} {:?} {:?}", lp.number, lp.head, lp.words, lp.body.ops, lp.body.outputs));
+            if let Some((_, at, tree)) = key.as_ref().and_then(|key| self.known.iter().find(|(known, ..)| known == key)) {
+                of.push(*at);
+                inner.push(tree.clone());
+                continue;
+            }
+            let tree = self.of(&lp.body);
+            if let Some(key) = key {
+                self.known.push((key, self.count, tree.clone()));
+            }
+            of.push(self.count);
+            inner.push(tree);
+            self.count += 1;
+        }
+        Numbers { of, inner }
+    }
 }
 
 impl Lowered {

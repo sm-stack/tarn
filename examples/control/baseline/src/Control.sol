@@ -93,3 +93,39 @@ contract GoldRounds {
         return x;
     }
 }
+
+/// `x ^ n + (x + 1) ^ n` modulo the prime: one function, called twice.
+contract TwoPowers {
+    function power(uint256 x, uint256 n) internal pure returns (uint256 r) {
+        r = 1;
+        for (uint256 i = 0; i < n; ++i) {
+            r = mulmod(r, x, PRIME);
+        }
+    }
+
+    function twoPowers(uint256 x, uint256 n) external pure returns (uint256) {
+        return addmod(power(x, n), power(addmod(x, 1, PRIME), n), PRIME);
+    }
+}
+
+/// From `x`, `m` times `acc := acc ^ n + x ^ n` modulo the prime: a loop
+/// that calls a function, which calls the function that holds a loop.
+contract Tower {
+    function power(uint256 x, uint256 n) internal pure returns (uint256 r) {
+        r = 1;
+        for (uint256 i = 0; i < n; ++i) {
+            r = mulmod(r, x, PRIME);
+        }
+    }
+
+    function both(uint256 a, uint256 x, uint256 n) internal pure returns (uint256) {
+        return addmod(power(a, n), power(x, n), PRIME);
+    }
+
+    function tower(uint256 x, uint256 n, uint256 m) external pure returns (uint256 acc) {
+        acc = x % PRIME;
+        for (uint256 i = 0; i < m; ++i) {
+            acc = both(acc, x, n);
+        }
+    }
+}

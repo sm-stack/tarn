@@ -204,7 +204,9 @@ impl FNode {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LoopSpec {
     pub body: u32,
-    pub count: u32,
+    /// The node that is the number of turns; none where the body is a
+    /// function, called once on `init`, its arguments.
+    pub count: Option<u32>,
     pub init: Vec<u32>,
 }
 
@@ -220,7 +222,13 @@ impl Body {
     /// Which components of the state the body takes as words: those its
     /// parameter is a `WVar` for.
     pub fn words(&self) -> Vec<bool> {
-        (0..self.next.len() as u32).map(|j| self.graph.nodes.contains(&FNode::WVar(j))).collect()
+        self.params(self.next.len())
+    }
+
+    /// Which of its first `k` parameters the body takes as words: a
+    /// function has as many parameters as it has arguments.
+    pub fn params(&self, k: usize) -> Vec<bool> {
+        (0..k as u32).map(|j| self.graph.nodes.contains(&FNode::WVar(j))).collect()
     }
 }
 
@@ -373,7 +381,7 @@ impl FGraph {
                 FNode::Mul(a, b) => out.mul(t(a), t(b)),
                 FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                     let spec = &self.loops[l as usize];
-                    let spec = LoopSpec { body: spec.body, count: t(spec.count), init: spec.init.iter().map(|&i| t(i)).collect() };
+                    let spec = LoopSpec { body: spec.body, count: spec.count.map(|c| t(c)), init: spec.init.iter().map(|&i| t(i)).collect() };
                     out.loop_out(spec, j, matches!(node, FNode::WLoop(..)))
                 }
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
@@ -419,7 +427,7 @@ impl FGraph {
         match self.nodes[id as usize] {
             FNode::Loop(l, _) | FNode::WLoop(l, _) => {
                 let spec = &self.loops[l as usize];
-                spec.init.iter().copied().chain([spec.count]).collect()
+                spec.init.iter().copied().chain(spec.count).collect()
             }
             node => node.reads(),
         }
@@ -512,7 +520,7 @@ impl FGraph {
             to[id as usize] = at as u32;
         }
         let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
-        out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: to[spec.count as usize], init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
+        out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: spec.count.map(|c| to[c as usize]), init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
         for &id in &sequence {
             let node = match self.nodes[id as usize].reading(|a| to[a as usize]) {
                 FNode::Add(a, b) => FNode::Add(a.min(b), a.max(b)),
@@ -738,11 +746,16 @@ pub fn parse(text: &str) -> Parsed {
             }
             "L" => {
                 let init = (3..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: at(1), init }, number(2), false)
+                graph.loop_out(LoopSpec { body: number(0), count: Some(at(1)), init }, number(2), false)
             }
             "WL" => {
                 let init = (3..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: at(1), init }, number(2), true)
+                graph.loop_out(LoopSpec { body: number(0), count: Some(at(1)), init }, number(2), true)
+            }
+            // A function's result: the body, which result, then the arguments.
+            "call" | "wcall" => {
+                let init = (2..args.len()).map(at).collect();
+                graph.loop_out(LoopSpec { body: number(0), count: None, init }, number(1), kind == "wcall")
             }
             "WV" => graph.node(FNode::WVar(number(0))),
             "read" => graph.node(FNode::Read(at(0))),
@@ -838,8 +851,11 @@ impl FGraph {
                 FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                     let spec = &self.loops[l as usize];
                     let init: Vec<String> = spec.init.iter().map(|i| i.to_string()).collect();
-                    let kind = if matches!(node, FNode::WLoop(..)) { "WL" } else { "L" };
-                    format!("{kind} {} {} {j} {}\n", spec.body, spec.count, init.join(" "))
+                    let word = matches!(node, FNode::WLoop(..));
+                    match spec.count {
+                        Some(count) => format!("{} {} {count} {j} {}\n", if word { "WL" } else { "L" }, spec.body, init.join(" ")),
+                        None => format!("{} {} {j} {}\n", if word { "wcall" } else { "call" }, spec.body, init.join(" ")),
+                    }
                 }
                 FNode::WVar(j) => format!("WV {j}\n"),
                 FNode::Read(a) => format!("read {a}\n"),

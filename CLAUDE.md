@@ -276,7 +276,8 @@ Decisions already made; do not reopen them without being asked:
   its state: as a residue where the step gives it to `fadd`, `fmul`,
   `fneg` or `felt` alone (`cr`, `strict`), and as the word it is anywhere
   else (`cw`). The turns left are a word (`E.turns`). Still refused: a
-  loop in a loop's body, a requirement there, a state that is a list, and
+  loop written directly in a loop's body (it goes in a function the body
+  calls), a requirement there, a state that is a list, and
   a table read by anything but the turns left. A table can be read from
   the front only as `entryAt table.reverse r`, which is the table's last
   `n` entries in order. `entryAt_of_le` (`PlainProps.lean`) says it is
@@ -431,10 +432,69 @@ Decisions already made; do not reopen them without being asked:
   `loop_sound`, `entry_transfer` and `exit_transfer` take them as `Lb`,
   `turn_rel` and `body_rel` take the two kernels' and that they are
   related as the body's own bounds say (`LoopsRel` over the body's
-  `Frame.invs`, none today), and `BodiesRel` gives each body the loops
-  below its place. `Prog.comp_ok` asks only that each loop of the kernel
-  be the turns of its body with some loops inside. A call of a function
-  is to be a body turned once, on this same meaning.
+  `Frame.invs` and `Frame.fns`), and `Rels` gives each body the bodies
+  below its place (`seen_rel`: those that stand for a body of the source
+  before its own). `Prog.comp_ok` is stated of `loopsBelow` itself.
+- A function of the kernel is a body laid out once and called. What the
+  bodies compute is `Loops`, a structure: `turned` for a body as a loop
+  and `called` for it as a function. A `call` or `wcall` node is one
+  result of body `f` on some arguments, and its meaning has a name of its
+  own, `applied`: the values of the body's `next` nodes where its
+  parameters are the arguments (`callEnv`). No reader has to see a call
+  in a loop of one turn. `Build` has `fnOf`, `Fn.call` and `inPlace`
+  (the same kernel with each function written out where it is called:
+  another kernel, with a theorem of its own).
+- The rule for a call is `Call.lean`. A call puts the arguments and a
+  return address on the stack, the first argument on top and the address
+  over it, and jumps to the function's entry; the function ends by
+  jumping to that address with its results in the arguments' place, the
+  first on top. The function's code is checked once, from its entry,
+  with only its own slots known: the arguments and the return address
+  are its parameters (the address is the parameter after the arguments,
+  which the body must not read: `paramFree`), and the check ends at a
+  JUMP whose target is exactly that parameter (`retOk`, `ret_to`). What
+  lies under those slots is the caller's: no instruction reaches under
+  the slots it takes (`execI_under`), so what is proved from a stack is
+  proved over anything (`Back`, `back_under`). `FnCode` is what that
+  gives, of the code alone, and `fn_code` proves it; `call_to` is the
+  rule at a call (`callOk`: the argument slots exactly the nodes, a
+  literal return address that is a JUMPDEST, the results the `wcall`
+  nodes). A call forgets memory. Rules that end in `_to` (`seg_to`,
+  `loop_to`, `forkVal_to`) are those of `Sound.lean` and `Loop.lean`
+  said of any set of machines that goes back a step (`Back`) and not of
+  reaching one outcome: a function's code is followed with them, and a
+  turn of a loop that calls. `under_to` puts aside the slots a loop's
+  code does not see, a function's return address or a value read after
+  the loop, so that only literals and calldata words lie under a loop's
+  state as before. `Gen.tamperCalls` writes the five cases only these
+  rules refuse (`examples/control`, `make tamper`).
+- Each artifact with a function keeps the function's code as a statement
+  of its own, `fn<i>_returns`, about the code alone: entered with the
+  arguments and a return address that is a JUMPDEST, over anything, it
+  comes to that address with the results. `fnRel<i>` says those results
+  are the source's function's on related arguments. The inlined form in
+  a Solidity contract is to use the first.
+- A function in an ordinary Lean function is one marked `@[plain_fn]`
+  (`Read.lean`, untrusted): a function of numbers that returns a number
+  or a tuple of them. The reader keeps it a function where another calls
+  it: `Prog.fn` and `Prog.call` in `Expr.lean`, whose meaning takes what
+  each function computes (`Fns`) and whose nodes are `wcall`s; the
+  arguments and results are words. `plain_kernel f` then declares a
+  second kernel, `f.placed`, with every function written out, where
+  that can be read; both theorems state `f`. `adder lean ... --placed
+  <graph>` lays out both and keeps the cheaper by gas over `--runs`
+  calls plus 200 a byte, `<name>.form` says which, and the artifact
+  file's `function` states the code by the function whichever it was
+  (`Gen.main`'s last argument names the reader's theorem). Measured: the
+  sponge with the permutation called is 6,589 B for 12,805 B and 13,362
+  and 26,644 gas for 13,276 and 26,638, kept below about 200,000 calls;
+  `twoPowersPlain` is kept in place (172 B and 244 gas for 171 B and
+  321). A function's body is lowered with the kernel's own search over
+  its reductions (`lower_fn`): without it the permutation as a function
+  kept 194 ADDMODs for 92 and cost 1,000 gas more.
+- Still not laid out: a branch or a requirement in a function; a
+  function of a contract of several functions; results in memory. A loop
+  whose body calls reads no table, since a call forgets memory.
 - A loop's count is a node (`loop b count init j`: as many turns as node
   `count`'s value), not a calldata offset: an array's length is read at an
   offset that is computed. The lower check enters a loop with the counter
@@ -508,9 +568,9 @@ with `pick`, `require`, and what a call brings: a calldata word at a
 computed offset, the data's length, the value sent, and the hash of whole
 words or of bytes of words. A loop's count is a
 node of the kernel, its state is residues, words or both, its body sees
-only its state and the turns left. The language gives a loop inside a
-loop's body a meaning (`loopsBelow`), and nothing writes or lays out one
-yet. A revert carries
+only its state and the turns left. A function is a body called on some
+arguments; a loop inside a loop is a loop in a function the outer loop's
+body calls. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, memory kept from one
 turn of a loop to the next and precompiles are goals, not features.
 
@@ -525,6 +585,7 @@ make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comp
 make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 4 minutes)
 make -C examples/poseidon2 proofs      # Only their Lean files, after a checker change (seconds)
 make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
+make -C examples/poseidon2 forms       # The sponge with the permutation called and in place: which is kept
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ```
@@ -553,7 +614,9 @@ the Rust check (`lift.rs`) runs first.
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
   (its soundness), `Refine.lean` (the upper check and its soundness),
   `Loop.lean` (the rule for a loop with an input number of
-  turns), `Dispatch.lean` (the rules for a contract of several functions),
+  turns), `Call.lean` (the rule for a call of a function of the kernel,
+  and what a function's code does as a statement of its own),
+  `Dispatch.lean` (the rules for a contract of several functions),
   `Plain.lean` (the arithmetic of a kernel written as a function),
   `Expr.lean` (such a function as a body and as nodes, and that they
   agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
@@ -575,10 +638,14 @@ the Rust check (`lift.rs`) runs first.
 - `examples/<name>/`: one worked example each, with its own Makefile:
   `poseidon2` (the permutation, straight-line and as a fixed loop, and
   written once more as ordinary functions; the sponge that branches and
-  reverts with a custom error), `control`
+  reverts with a custom error, in place and with the permutation a
+  function that is called), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
-  a table, the two loops once more as ordinary functions, and a table loop
-  written with `Build` over the Goldilocks prime), `babyjubjub` (a public-key check with comparisons and
+  a table, the two loops once more as ordinary functions, a table loop
+  written with `Build` over the Goldilocks prime, and kernels with
+  functions, with `Build` and as ordinary functions: one that holds a
+  loop and is called twice, and a loop whose turn calls a function that
+  calls it), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, one-line library functions, and the product in the
@@ -656,6 +723,11 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
   each artifact against its baseline, and of the model itself with
   EthLib's Keccak-256 as its hash (`examples/sphincs/model`).
 
+- What a call of a function means is part of what is read of a kernel
+  written with `Build`: `applied`, `callEnv` and `loopsBelow` in
+  `Lang.lean`. A function read from an ordinary Lean function adds
+  nothing to read: `@[plain_fn]` is the reader's, and the theorem states
+  the function that calls, as written.
 - A kernel's modulus is part of what is read: `Compiled.modulus` and its
   default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the
   `rfl` line in the example's `Statements.lean` that pins it.
@@ -722,6 +794,14 @@ decides whether it runs at all. Measured on Lean 4.33:
   `ReadTest.lean` has the case).
 - The column's file is 693 KB for 19,077 bytes of code and takes 36 s and
   6.6 GB.
+- A generated file names a body by its definition (`lowBody3`), never as
+  the part of a structure found by a lookup: Lean's elaborator, asked
+  whether `Body.nodes ⟨lowBody0, lowNext0⟩` is `lowBody0`, unfolded the
+  1,190 nodes of the permutation and ran out of recursion. The lemmas the
+  generator uses take the nodes and the next values as they are named
+  (`calledOf_body`, `turnedBelow_body`, in `Call.lean`).
+- The sponge with the permutation called is 6.6 KB, its file 555 KB, and
+  takes 22 s and 3.7 GB, where the one in place takes 40 s and 6.3 GB.
 - Reading the permutation written with round functions and folds (634
   bindings, 1,414 nodes) takes 2.0 s and 1.8 GB beyond defining it: 0.16 s
   to read, 0.65 s for the link, 1.2 s to check the nodes' order. One

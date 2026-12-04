@@ -167,6 +167,13 @@ struct Op {
     /// For an immediate that is kept in memory, where: it is then loaded
     /// from there and not pushed. Shorter than `imms` where none is.
     places: Vec<Option<usize>>,
+    /// What else it leaves, above `result`, the last on top: a call leaves
+    /// each of the function's results.
+    more: Vec<u32>,
+    /// For a call: the loop, of `Lowered::loops`, that is the function.
+    /// Its tail ends in the return address, the entry, JUMP and the
+    /// JUMPDEST it comes back to, the two addresses to be filled in.
+    call: Option<u32>,
 }
 
 impl Op {
@@ -225,6 +232,9 @@ struct Builder<'a> {
     /// Nothing is taken to be in memory already: where an operation may run
     /// more than once.
     forgetful: bool,
+    /// The modelled gas of each function, by its loop of `Lowered::loops`:
+    /// what a call of it costs beyond getting there and back.
+    pub(crate) fn_gas: HashMap<u32, u32>,
     runs: u64,
 }
 
@@ -267,6 +277,7 @@ impl<'a> Builder<'a> {
             held: HashMap::new(),
             regions: Vec::new(),
             forgetful: false,
+            fn_gas: HashMap::new(),
             runs: opt.runs,
         }
     }
@@ -305,7 +316,7 @@ impl<'a> Builder<'a> {
                 let mut tail = push_bytes(c);
                 tail.extend(push_bytes(U256::from(at)));
                 tail.push(0x52);
-                Op { req: vec![], imms: vec![], commutes: false, result: None, tail, gas: 9, wit: None, places: vec![] }
+                Op { req: vec![], imms: vec![], commutes: false, result: None, tail, gas: 9, wit: None, places: vec![], more: vec![], call: None }
             })
             .collect()
     }
@@ -313,7 +324,7 @@ impl<'a> Builder<'a> {
     fn pins(&self, skip: std::ops::Range<usize>) -> Vec<Op> {
         let op = |result: u32, value: U256| {
             let (tail, gas) = push_const(value, self.runs);
-            Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail, gas, wit: None, places: vec![] }
+            Op { req: vec![], imms: vec![], commutes: false, result: Some(result), tail, gas, wit: None, places: vec![], more: vec![], call: None }
         };
         let mut ops = Vec::new();
         if self.low.ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_))) {
@@ -334,7 +345,7 @@ impl<'a> Builder<'a> {
         let (LOp::Input(offset) | LOp::Word(offset)) = self.low.ops[id as usize] else { return };
         if !self.loaded[id as usize] {
             self.loaded[id as usize] = true;
-            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3, wit: None, places: vec![] });
+            ops.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(id), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         }
     }
 
@@ -360,9 +371,9 @@ impl<'a> Builder<'a> {
                         // Read this iteration's constant from the table row at the pointer.
                         let column = self.columns[&a];
                         ops.push(if column == 0 {
-                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3, wit: None, places: vec![] }
+                            Op { req: vec![self.ptr], imms: vec![], commutes: false, result: Some(a), tail: vec![0x51], gas: 3, wit: None, places: vec![], more: vec![], call: None }
                         } else {
-                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None, places: vec![] }
+                            Op { req: vec![self.ptr, IMM], imms: vec![U256::from(32 * column)], commutes: true, result: Some(a), tail: vec![0x01, 0x51], gas: 6, wit: None, places: vec![], more: vec![], call: None }
                         });
                     }
                     req.push(a);
@@ -379,7 +390,7 @@ impl<'a> Builder<'a> {
             req.push(IMM | imms.len() as u32);
             imms.push(value);
         }
-        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas, wit: None, places });
+        ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas, wit: None, places, more: vec![], call: None });
     }
 
     /// The two words of a `HashAt` that stay where the bit does not say
@@ -495,7 +506,7 @@ impl<'a> Builder<'a> {
         tail.extend(push_bytes(U256::from(start)));
         tail.push(0x20);
         let gas = 36 + 6 * total.div_ceil(32) as u32 - if start == 0 { 1 } else { 0 };
-        ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![] });
+        ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![], more: vec![], call: None });
         // The checker takes the hash, then the bit that places a pair, or
         // the hash again where none does.
         self.pairs.insert(id as u32, pair.map_or(id as u32, |(_, place)| place[4]));
@@ -514,7 +525,26 @@ impl<'a> Builder<'a> {
         let before = ops.len();
         match self.low.ops[id] {
             // A branch or a loop is not one instruction: `structured` lays it out.
+            // A function's results: at the first of them, the call. The
+            // arguments on top, the first topmost; then the return address,
+            // the entry and JUMP, and the JUMPDEST the function comes back
+            // to with its results in the arguments' place, the first topmost.
+            LOp::LoopOut(l, _) if self.low.loops[l as usize].count.is_none() => {
+                let result = |j: u32| (0..self.low.ops.len()).find(|&i| self.low.ops[i] == LOp::LoopOut(l, j)).map(|i| i as u32);
+                let lp = &self.low.loops[l as usize];
+                let count = lp.body.outputs.len() as u32;
+                if (0..count).filter_map(result).min() == Some(id as u32) {
+                    let args: Vec<u32> = lp.init.iter().rev().copied().collect();
+                    self.emit(ops, &args, false, false, None, 0x56, 15 + self.fn_gas.get(&l).copied().unwrap_or(0), None);
+                    let call = ops.last_mut().expect("just pushed");
+                    call.tail = vec![0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b];
+                    call.more = (0..count).rev().map(|j| result(j).expect("every result of a call is kept")).collect();
+                    call.call = Some(l);
+                    self.held.clear();
+                }
+            }
             LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
+
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
             // The first word on top: each is stored in its turn from offset 0.
             // Then the length and the offset, and KECCAK256: an operation of
@@ -532,7 +562,7 @@ impl<'a> Builder<'a> {
                 ops.last_mut().expect("just pushed").tail = tail;
                 let mut tail = push_bytes(U256::from(32 * count as usize));
                 tail.extend([0x5f, 0x20]);
-                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![] });
+                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![], more: vec![], call: None });
             }
             // No instruction: memory comes to hold it, where its hash stores.
             LOp::Sel(..) | LOp::Data(_) => {}
@@ -550,12 +580,12 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &[x, s], false, false, None, 0x52, 3, None);
                 ops.last_mut().expect("just pushed").wit = Some(m0);
                 self.pairs.insert(m0, m1);
-                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x60, 0x40, 0x5f, 0x20], gas: 47, wit: None, places: vec![] });
+                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x60, 0x40, 0x5f, 0x20], gas: 47, wit: None, places: vec![], more: vec![], call: None });
             }
-            LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![] }),
-            LOp::Value => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x34], gas: 2, wit: None, places: vec![] }),
+            LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![], more: vec![], call: None }),
+            LOp::Value => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x34], gas: 2, wit: None, places: vec![], more: vec![], call: None }),
             // The counter under another name: no instruction.
-            LOp::Turns => ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail: vec![], gas: 0, wit: None, places: vec![] }),
+            LOp::Turns => ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }),
             // p on top of the word: SUB leaves p minus it.
             LOp::Neg(a) => {
                 self.emit(ops, &[a], false, false, r, 0x03, 3, None);
@@ -573,7 +603,7 @@ impl<'a> Builder<'a> {
                 tail.extend([0x16, 0x60, 0x05, 0x1b]);
                 tail.extend(push2(self.table_base[t as usize]));
                 tail.extend([0x01, 0x51]);
-                ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail, gas: 21, wit: None, places: vec![] });
+                ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail, gas: 21, wit: None, places: vec![], more: vec![], call: None });
             }
             LOp::Shr(k, a) => self.emit(ops, &[a], false, false, r, 0x1c, 3, Some(U256::from(k))),
             LOp::Eq(a, b) => self.emit(ops, &[a, b], false, true, r, 0x14, 3, None),
@@ -630,7 +660,7 @@ impl<'a> Builder<'a> {
         if let Some(&at) = self.spilled.get(&(id as u32)) {
             let mut tail = push_bytes(U256::from(at));
             tail.push(0x52);
-            ops.push(Op { req: vec![id as u32], imms: vec![], commutes: false, result: None, tail, gas: 6, wit: None, places: vec![] });
+            ops.push(Op { req: vec![id as u32], imms: vec![], commutes: false, result: None, tail, gas: 6, wit: None, places: vec![], more: vec![], call: None });
         }
     }
 
@@ -646,6 +676,7 @@ struct Chunk {
     prev: Option<Rc<Chunk>>,
     bytes: Vec<u8>,
     wit: Option<u32>,
+    call: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -666,17 +697,20 @@ impl State {
         chunks.into_iter().rev().flatten().collect()
     }
 
-    /// The operations along this path that the checker takes a node for, in order.
-    fn witness(&self) -> Vec<u32> {
+    /// The pieces of code along this path, in order: the bytes of each
+    /// operation with the moves before it, the node the checker takes for
+    /// it, and the function it calls.
+    fn chunks(&self) -> Vec<(Vec<u8>, Option<u32>, Option<u32>)> {
         let mut out = Vec::new();
         let mut cursor = self.code.clone();
         while let Some(chunk) = cursor {
-            out.extend(chunk.wit);
+            out.push((chunk.bytes.clone(), chunk.wit, chunk.call));
             cursor = chunk.prev.clone();
         }
         out.reverse();
         out
     }
+
 }
 
 fn matches(stack: &[u32], op: &Op) -> bool {
@@ -732,8 +766,11 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
     seen.insert(start.to_vec(), 0);
     let mut frontier = vec![0usize];
     let mut goals = Vec::new();
-    let mut last = opt.max_moves;
-    for depth in 0..=opt.max_moves {
+    // A call takes all its arguments at once, in the function's order: the
+    // search goes as deep as that may take, where nothing is found sooner.
+    let deepest = if op.call.is_some() { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
+    let mut last = deepest;
+    for depth in 0..=deepest {
         if depth > last {
             break;
         }
@@ -906,7 +943,8 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         let mut dup_ok = vec![false; need.len()];
         for v in op.values() {
             let used = op.req.iter().filter(|&&r| r == v).count() as u32;
-            dup_ok[v as usize] = !tidy || need[v as usize] > used;
+            // An operation that takes a value twice needs its copy.
+            dup_ok[v as usize] = !tidy || need[v as usize] > used || used > 1;
         }
         if ops[i..ops.len().min(i + 1 + opt.lookahead)].iter().any(|o| o.req.contains(&p)) {
             dup_ok[p as usize] = true;
@@ -920,12 +958,13 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                 if let Some(result) = op.result {
                     stack.push(result);
                 }
+                stack.extend(&op.more);
                 bytes.extend_from_slice(&op.tail);
                 let cost = state.cost + moves_cost + op.gas;
                 if best.get(&stack).is_some_and(|s| s.cost <= cost) {
                     continue;
                 }
-                let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit }));
+                let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit, call: op.call }));
                 best.insert(stack.clone(), State { stack, cost, code });
             }
         }
@@ -1073,7 +1112,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     for id in start..start + lp.len {
         b.node(id, &mut body);
     }
-    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3, wit: None, places: vec![] });
+    body.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::from(step)], commutes: true, result: Some(b.ptr_next), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
     let mut suffix = Vec::new();
     for id in end..n {
         b.node(id, &mut suffix);
@@ -1196,7 +1235,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         })
         .collect();
     let cost = entry_state.cost + entry_cost + setup_gas + 3 + loop_cost + 23 * lp.reps as u32;
-    let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code, wit: None })) };
+    let state = State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes: code, wit: None, call: None })) };
     let mut need = count_reads(&[&suffix], b.values());
     let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;
     let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");

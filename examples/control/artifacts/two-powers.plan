@@ -1,0 +1,8 @@
+CALL 1 13 : 2 ; 4
+CALL 1 6 : 6 ; 7
+END 7 : 8
+FN 1 72 2 1
+LOOP 0 1 2 8 : 
+HEAD 3 : 2 1 0
+BODY 9 : 3
+RET 5 : 

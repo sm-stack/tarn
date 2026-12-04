@@ -20,6 +20,7 @@ import Poseidon2.Artifact
 import Poseidon2.LoopArtifact
 import Poseidon2.Sponge
 import Poseidon2.SpongeArtifact
+import Poseidon2.SpongeCalledArtifact
 import Poseidon2.Plain
 import Poseidon2.PlainArtifact
 
@@ -77,6 +78,34 @@ theorem sponge_bytecode (cd : Call) :
 /-- info: 'Poseidon2.sponge_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sponge_bytecode
+
+/-- The bytes compiled from `hashUpTo5Called`: the same sponge, with the
+    permutation a function of the kernel, laid out once and called. -/
+def spongeCalledCode : List Nat := SpongeCalledArtifact.code
+
+kernel_rfl hashUpTo5Called_modulus : (compile hashUpTo5Called).modulus = P
+
+/-- On every calldata the code does what `hashUpTo5Called` says. That
+    kernel and `hashUpTo5` are two kernels: no theorem here says they
+    compute the same, and the two codes are run against one baseline. -/
+theorem spongeCalled_bytecode (cd : Call) :
+    Runs cd spongeCalledCode (outcome hashUpTo5Called cd) :=
+  SpongeCalledArtifact.runs cd
+
+/-- info: 'Poseidon2.spongeCalled_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms spongeCalled_bytecode
+
+/-! `SpongeCalledArtifact.fn0_returns` is the permutation's code inside those
+    bytes, as a statement of its own:
+    entered with a state of four words and a return address on the stack,
+    over anything, it comes to that address with the permuted state in
+    their place. `SpongeCalledArtifact.fnRel0` says the results are the
+    source's function's, on arguments that are related. -/
+
+/-- info: 'Poseidon2.SpongeCalledArtifact.fn0_returns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms SpongeCalledArtifact.fn0_returns
 
 /-- The bytes compiled from `permutePlain`: those of `permuteCode`. -/
 def permutePlainCode : List Nat := PlainArtifact.code

@@ -8,10 +8,15 @@
 //! entry is a sum of source nodes (`lin`), turned back into the node by the
 //! equations of the source that the fold used.
 //!
+//! A body, of a loop or of a function, is written once under its number
+//! (`lower::Numbering`), after the bodies it names; a function called from
+//! several places is one body. A function's certificate has the bounds of
+//! its arguments and, on an `R` line, of its results.
+//!
 //! Nothing here is checked: the Lean checker reads what this writes.
 
 use crate::graph::{hashed, Body, FGraph, FNode};
-use crate::lower::{LOp, Lowered};
+use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use ruint::aliases::U256;
 use std::collections::HashMap;
 
@@ -60,6 +65,15 @@ impl Shared {
     }
 }
 
+/// Where the nodes of a body's operations went, the number of each body its
+/// loops and calls name, and the same for those bodies.
+#[derive(Clone)]
+pub struct Places {
+    pub node: Vec<u32>,
+    pub number: Vec<usize>,
+    pub inner: Vec<Places>,
+}
+
 /// A lowered kernel as a kernel of words, for the Lean checker.
 pub struct Words {
     /// Its graph text, and the entries that say what its nodes stand for.
@@ -69,8 +83,8 @@ pub struct Words {
     /// The node of each lowered operation. An operation that is another's
     /// word under a new name has that one's node.
     pub node: Vec<u32>,
-    /// The same for each loop's body.
-    pub bodies: Vec<Vec<u32>>,
+    /// The same for the bodies, as they nest, with the number of each.
+    pub places: Places,
 }
 
 /// The instruction of an operation on exact words, by its name in the graph
@@ -143,7 +157,7 @@ fn exact_args(node: &FNode) -> Vec<u32> {
 /// an instruction or a leaf. A loop body, whose state has `size` components,
 /// starts with them as words, then p; a kernel starts with p. Returns the
 /// text and the node of each operation.
-fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
+fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
     let mut graph: String = (0..size).map(|j| format!("WV {j}\n")).collect();
     graph += &format!("U {:x}\n", low.modulus);
     let mut node: Vec<u32> = Vec::with_capacity(low.ops.len());
@@ -167,9 +181,21 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
                     let lp = &low.loops[l as usize];
                     let init: Vec<String> = lp.init.iter().map(|&x| n(x).to_string()).collect();
                     results.insert(l, next);
-                    for component in 0..lp.head.len() {
-                        graph += &format!("WL {l} {} {component} {}\n", n(lp.count), init.join(" "));
-                        next += 1;
+                    let body = numbers.of[l as usize];
+                    match lp.count {
+                        Some(count) => {
+                            for component in 0..lp.head.len() {
+                                graph += &format!("WL {body} {} {component} {}\n", n(count), init.join(" "));
+                                next += 1;
+                            }
+                        }
+                        // A function's results, one node each.
+                        None => {
+                            for result in 0..lp.body.outputs.len() {
+                                graph += &format!("wcall {body} {result} {}\n", init.join(" "));
+                                next += 1;
+                            }
+                        }
                     }
                 }
                 node.push(results[&l] + j);
@@ -408,10 +434,11 @@ impl Side<'_> {
                         LOp::LoopOut(l, _) => {
                             let (FNode::Loop(from, _) | FNode::WLoop(from, _)) = *source else { panic!("node {s} is not a loop's result") };
                             let (spec, lowered) = (&self.source.loops[from as usize], &low.loops[l as usize]);
-                            // The count first, then where the loop starts from.
-                            let count = cert.entry(spec.count, lowered.count).to_string();
+                            // The count first, if it is a loop, then where it
+                            // starts from: for a function, its arguments.
+                            let count = spec.count.zip(lowered.count).map(|(s, c)| cert.entry(s, c).to_string());
                             let starts = spec.init.iter().zip(&lowered.init);
-                            let reads: Vec<String> = [count].into_iter().chain(starts.map(|(&x, &a)| cert.entry(x, a).to_string())).collect();
+                            let reads: Vec<String> = count.into_iter().chain(starts.map(|(&x, &a)| cert.entry(x, a).to_string())).collect();
                             let tag = if matches!(source, FNode::WLoop(..)) { format!("is {s}") } else { format!("val {s} {bound:x}") };
                             cert.emit(format!("{w} {tag} | {}", reads.join(" ")))
                         }
@@ -435,20 +462,11 @@ impl Side<'_> {
 /// lowered from.
 pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], shared: &Shared, low: &Lowered) -> Words {
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
-    let (mut graph, mut facts, mut inside) = (String::new(), String::new(), Vec::new());
-    for lp in &low.loops {
-        let number = lp.number as usize;
-        let (text, node) = nodes(&lp.body, lp.head.len() as u32);
-        let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
-        let cert = side.certify();
-        graph += &format!("B\n{text}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
-        // A component kept as a word has 2^256 for its bound: the mark of one.
-        let bounds: Vec<String> = lp.head.iter().zip(&lp.words).map(|(bound, &word)| if word { format!("1{}", "0".repeat(64)) } else { format!("{bound:x}") }).collect();
-        let next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
-        facts += &format!("B {number}\nI {}\n{}\nN {next}\n", bounds.join(" "), cert.lines.join("\n"));
-        inside.push(node);
-    }
-    let (text, node) = nodes(low, 0);
+    let (mut graph, mut facts) = (String::new(), String::new());
+    let numbers = Numbering::default().of(low);
+    let mut written = 0;
+    let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts);
+    let (text, node) = nodes(low, 0, &numbers);
     let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify();
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
@@ -463,5 +481,40 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         graph += &format!("Q {}\n", reqs.join(" "));
         facts += &format!("Q {}\n", join(&mut requires.iter().zip(&low.requires).map(|((s, _), (r, _))| cert.entry(*s, *r))));
     }
-    Words { graph, facts, node, bodies: inside }
+    Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside } }
 }
+
+/// The bodies of `low`'s loops and functions, each after the bodies it
+/// holds, written once: a function called from several places has one
+/// body. Returns where the nodes of each went.
+fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, written: &mut usize, graph: &mut String, facts: &mut String) -> Vec<Places> {
+    let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
+    let mut out = Vec::new();
+    for (l, lp) in low.loops.iter().enumerate() {
+        let deeper = inner(&lp.body, &numbers.inner[l], bodies, shared, written, graph, facts);
+        let number = lp.number as usize;
+        let (text, node) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l]);
+        if numbers.of[l] == *written {
+            *written += 1;
+            let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
+            let cert = side.certify();
+            *graph += &format!("B\n{text}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
+            // A component kept as a word has 2^256 for its bound: the mark of one.
+            let mark = |bound: &U256, word: bool| if word { format!("1{}", "0".repeat(64)) } else { format!("{bound:x}") };
+            let bounds: Vec<String> = lp.head.iter().zip(&lp.words).map(|(bound, &word)| mark(bound, word)).collect();
+            let next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
+            // A function: the bounds of its results too.
+            let results = if lp.count.is_none() {
+                // A result read as a word is one: its bound is the mark of a word.
+                let outs: Vec<String> = lp.body.outputs.iter().enumerate().map(|(j, &o)| mark(&lp.body.bound[o as usize], lp.body.word[o as usize] || lp.exact.get(j) == Some(&true))).collect();
+                format!("R {}\n", outs.join(" "))
+            } else {
+                String::new()
+            };
+            *facts += &format!("B {number}\nI {}\n{results}{}\nN {next}\n", bounds.join(" "), cert.lines.join("\n"));
+        }
+        out.push(Places { node, number: numbers.inner[l].of.clone(), inner: deeper });
+    }
+    out
+}
+

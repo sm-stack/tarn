@@ -3,7 +3,8 @@ STATEMENTS for the kernels with control flow.
 
 What to read: the kernels (`Control/Pick.lean`, `Control/Pow.lean`,
 `Control/Rounds.lean`, and `Control/GoldRounds.lean`, whose modulus is
-another: `modulo` in `Build.lean` names it), and in the compiler's
+another: `modulo` in `Build.lean` names it), and `Control/Calls.lean`, whose
+kernels call functions, and in the compiler's
 `formal/Adder`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
@@ -27,6 +28,11 @@ import Control.GoldRoundsArtifact
 import Control.Plain
 import Control.PowPlainArtifact
 import Control.RoundsPlainArtifact
+import Control.Calls
+import Control.TwoPowersArtifact
+import Control.TowerArtifact
+import Control.TwoPowersPlainArtifact
+import Control.TowerPlainArtifact
 
 open Adder
 
@@ -129,5 +135,85 @@ theorem roundsPlain_bytecode (cd : Call) :
 /-- info: 'Control.roundsPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms roundsPlain_bytecode
+
+/-! Kernels with functions (`Control/Calls.lean`). What a `call` node means
+    is `applied` in `Lang.lean`: the function's body, its parameters the
+    arguments. -/
+
+example : (compile twoPowers).modulus = P := rfl
+example : (compile tower).modulus = P := rfl
+
+/-- The bytes compiled from `twoPowers`: the function `power`, which holds a
+    loop, is laid out once and called twice. -/
+def twoPowersCode : List Nat := TwoPowersArtifact.code
+
+/-- On every calldata the code returns what `twoPowers` denotes. -/
+theorem twoPowers_bytecode (cd : Call) : Returns cd twoPowersCode (denote twoPowers cd) :=
+  TwoPowersArtifact.returns cd
+
+/-- info: 'Control.twoPowers_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoPowers_bytecode
+
+/-! `TwoPowersArtifact.fn1_returns` is the code of `power` alone, inside those
+    bytes: entered with its two
+    arguments and a return address on the stack, over anything, it comes to
+    that address with its result in their place. The result is that of the
+    body of the kernel of words the code was laid out from;
+    `TwoPowersArtifact.fnRel1` says that body's results are the source's
+    function's, on arguments that are related. -/
+
+/-- info: 'Control.TwoPowersArtifact.fn1_returns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms TwoPowersArtifact.fn1_returns
+
+/-- The bytes compiled from `tower`: a loop whose turn calls a function,
+    which calls twice the function that holds a loop. -/
+def towerCode : List Nat := TowerArtifact.code
+
+/-- On every calldata, whatever the two counts, the code returns what
+    `tower` denotes. -/
+theorem tower_bytecode (cd : Call) : Returns cd towerCode (denote tower cd) :=
+  TowerArtifact.returns cd
+
+/-- info: 'Control.tower_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms tower_bytecode
+
+/-! The same two as plain functions (`Control/Plain.lean`): `powerOf` and
+    `bothOf` are marked `@[plain_fn]`, and the reader keeps each a function
+    of the kernel. What is stated is the function as written. The bytes
+    were laid out from one of two kernels, with those functions called or
+    with each written out where it is called, whichever the optimizer
+    found cheaper; each kernel has its own theorem that it is the function,
+    and the artifact file states the code by the one that is its kernel's
+    (`function`), so that nothing here names the form. -/
+
+/-- The bytes compiled from `twoPowersPlain`. -/
+def twoPowersPlainCode : List Nat := TwoPowersPlainArtifact.code
+
+/-- On every calldata the code returns `twoPowersPlain` of the two argument words. -/
+theorem twoPowersPlain_bytecode (cd : Call) :
+    Returns cd twoPowersPlainCode [twoPowersPlain (cd 4) (cd 36)] :=
+  TwoPowersPlainArtifact.function cd
+
+/-- info: 'Control.twoPowersPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoPowersPlain_bytecode
+
+/-- The bytes compiled from `towerPlain`: its one kernel calls `bothOf`,
+    which calls `powerOf`, in every turn of its loop. -/
+def towerPlainCode : List Nat := TowerPlainArtifact.code
+
+/-- On every calldata, whatever the two counts, the code returns
+    `towerPlain` of the three argument words. -/
+theorem towerPlain_bytecode (cd : Call) :
+    Returns cd towerPlainCode [towerPlain (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd towerPlainCode (denote towerPlain.kernel cd) := TowerPlainArtifact.returns cd
+  rwa [towerPlain.denote] at h
+
+/-- info: 'Control.towerPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms towerPlain_bytecode
 
 end Control

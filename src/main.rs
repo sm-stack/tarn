@@ -15,6 +15,10 @@
 //!                                                     replace one function body in solc's IR by a `verbatim`
 //!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
 //!
+//! `adder lean ... --placed <graph>` takes a second graph, the same kernel
+//! with its functions written in place where they are called, lays out both
+//! and keeps the cheaper; `<name>.form` then says `called` or `placed`.
+//!
 //! search: --beam N --moves N --swap N --lookahead N --slack N
 //! and --runs N, the calls the contract is expected to get (500 unless
 //! given): the more, the less a byte of code counts against a unit of gas.
@@ -168,13 +172,21 @@ impl Kernel {
     /// loop, the way to a revert or a side of a branch. Cheaper on the
     /// costlier path alone, it made a revert of the key check 9 gas dearer.
     fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
+        self.laid_out(opt, base, label).unwrap_or_else(|| {
+            eprintln!("{label}: no copy of the kernel could be laid out");
+            std::process::exit(1)
+        })
+    }
+
+    /// The same, or nothing where no copy can be laid out.
+    fn laid_out(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, adder::words::Words)> {
         let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
         for (at, (how, shared)) in self.copies.iter().enumerate() {
             let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
             let words = self.words(shared, &low);
-            let (built, spent) = codegen::worked(|| codegen::emit_structured(&low, &words.node, opt, base, &words.bodies));
+            let (built, spent) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base));
             match built {
                 Ok(built) => {
                     // With its tables, as it would be alone.
@@ -205,7 +217,7 @@ impl Kernel {
                 Some((kept, _)) => price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns),
                 None => true,
             };
-            match codegen::worked(|| codegen::emit_structured(low, &words.node, &wide, base, &words.bodies)).0 {
+            match codegen::worked(|| codegen::emit_structured(low, &words.places, &wide, base)).0 {
                 Ok(built) if better(&built) => {
                     println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no way through dearer: kept", built.linked().len(), built.gas);
                     best = Some((built, at));
@@ -214,11 +226,8 @@ impl Kernel {
                 Err(why) => println!("  [{label}, {how}] swaps to any depth: {why}"),
             }
         }
-        let Some((built, at)) = best else {
-            eprintln!("{label}: no copy of the kernel could be laid out");
-            std::process::exit(1)
-        };
-        (built, lowered.swap_remove(at).1)
+        let (built, at) = best?;
+        Some((built, lowered.swap_remove(at).1))
     }
 }
 
@@ -325,11 +334,45 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
 /// fact each of its nodes stands for in the source, and the witness: per
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: bool) {
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: bool, placed: Option<&str>) {
     let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
     std::fs::create_dir_all(outdir).expect("create outdir");
     if !functions.is_empty() {
         return lean_contract(functions, outdir, name, opt, share);
+    }
+    // Two forms of one kernel: with its functions called, and with each
+    // written in place where it is called. Both are laid out, and the
+    // cheaper is kept by the measure of every other choice here: gas over
+    // the calls expected plus 200 a byte. `<name>.form` says which.
+    if let Some(placed) = placed {
+        let price = |built: &Option<(codegen::Structured, adder::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt.runs));
+        println!("{name}: with its functions called");
+        let called = Kernel::of(read_graph(path), share).laid_out(opt, 0, "called");
+        println!("{name}: with its functions in place");
+        let flat = Kernel::of(read_graph(placed), share).laid_out(opt, 0, "in place");
+        let tell = |built: &Option<(codegen::Structured, adder::words::Words)>| match built {
+            Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt.runs)),
+            None => "not laid out".to_string(),
+        };
+        println!("  [forms] called: {}", tell(&called));
+        println!("  [forms] in place: {}", tell(&flat));
+        let keep_called = match (price(&called), price(&flat)) {
+            (Some(called), Some(flat)) => called < flat,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => {
+                eprintln!("{name}: neither form of the kernel could be laid out");
+                std::process::exit(1)
+            }
+        };
+        println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
+        std::fs::write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" }).expect("write");
+        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None) }) else { unreachable!() };
+        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
+        std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
+        std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
+        std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
+        return;
     }
     let kernel = Kernel::of(read_graph(path), share);
     let source = &kernel.source;
@@ -476,9 +519,14 @@ fn sharing(args: &[String]) -> bool {
     !args.chunks(2).any(|pair| pair[0] == "--share" && pair[1] == "0")
 }
 
+/// The graph of the same kernel with its functions written in place.
+fn placed(args: &[String]) -> Option<&str> {
+    args.chunks(2).find(|pair| pair[0] == "--placed").map(|pair| pair[1].as_str())
+}
+
 fn options(args: &[String]) -> codegen::Options {
     let mut opt = codegen::Options::default();
-    for pair in args.chunks(2) {
+    for pair in args.chunks(2).filter(|pair| pair[0] != "--placed") {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
             "--share" => {}
@@ -500,7 +548,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..])),
+        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..])),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

@@ -4,6 +4,7 @@ import Control.Pow
 import Control.Rounds
 import Control.GoldRounds
 import Control.Plain
+import Control.Calls
 
 /-- `lake env lean --run Export.lean <kernel>` prints that kernel's graph. -/
 def main (args : List String) : IO UInt32 := do
@@ -14,7 +15,14 @@ def main (args : List String) : IO UInt32 := do
   | ["gold-rounds"] => Adder.exportGraph Control.goldRounds
   | ["pow-plain"] => Adder.exportGraph Control.powPlain.kernel
   | ["rounds-plain"] => Adder.exportGraph Control.roundsPlain.kernel
+  | ["two-powers"] => Adder.exportGraph Control.twoPowers
+  | ["tower"] => Adder.exportGraph Control.tower
+  | ["two-powers-flat"] => Adder.exportGraph (Adder.inPlace Control.twoPowers)
+  | ["tower-flat"] => Adder.exportGraph (Adder.inPlace Control.tower)
+  | ["two-powers-plain"] => Adder.exportGraph Control.twoPowersPlain.kernel
+  | ["two-powers-plain-placed"] => Adder.exportGraph Control.twoPowersPlain.placed.kernel
+  | ["tower-plain"] => Adder.exportGraph Control.towerPlain.kernel
   | _ =>
-    IO.eprintln "usage: <kernel>, one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain"
+    IO.eprintln "usage: <kernel>, one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain, two-powers, tower, two-powers-flat, tower-flat"
     return 1
   return 0

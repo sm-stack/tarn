@@ -18,6 +18,17 @@ list of numbers or an `Outcome`, declares
 
 so that a theorem about `f.kernel`'s bytecode becomes one about `f`.
 
+A function marked `@[plain_fn]`, of numbers, that returns a number or a
+tuple of numbers, is kept a function of the kernel where `f` or another
+such function calls it: its body is read once, on its own, and each use is
+a call. Its arguments and its results are words. `f` then gets a second
+kernel, `f.placed.kernel` with `f.placed.denote` or `f.placed.outcome`,
+where every function is written out where it is called, as with no mark:
+both theorems state `f`, so which kernel the bytes were laid out from does
+not show in what is proved of them. The optimizer lays out both and keeps
+the cheaper. A loop inside a loop is written as a loop in a function that
+the outer loop's body calls.
+
 The function is written with the operations of `Plain.lean`, `let`, and
 anything Lean can work out while the function is read: other functions,
 pairs and structures of numbers and `match` on them, lists of constants
@@ -78,6 +89,14 @@ def isOperation (name : Name) : Bool :=
     || name == ``keccakOf
     || words.any (·.1 == name) || modular.any (·.1 == name)
 
+/-- `@[plain_fn]` on a function of numbers that returns a number or a tuple
+    of numbers: where another function calls it, the reader keeps it a
+    function of the kernel, read once and called, and does not write it out
+    where it is called. Nothing else changes: what the kernel's theorem
+    says is the function that calls it, as written. -/
+initialize plainFn : TagAttribute ←
+  registerTagAttribute `plain_fn "a function the reader keeps as a function of the kernel"
+
 /-- One step of a body. -/
 inductive Item where
   /-- A binding of this `E`. -/
@@ -88,6 +107,9 @@ inductive Item where
       state are kept as words, what its body takes from outside, as words
       and as residues, and the body, a `Prog`. It binds its state. -/
   | loop (count : Expr) (init : Array Expr) (words : Array Bool) (cw cr : Array Expr) (body : Expr)
+  /-- A call of the function that is body `idx` of the kernel, on these
+      `E`s. It binds its results, this many. -/
+  | call (idx : Nat) (args : Array Expr) (results : Nat)
 
 /-- The turns left, where a loop's body is read: a word. -/
 def turnsLeft : Expr := mkConst ``E.turns
@@ -164,6 +186,16 @@ structure Reading where
       that may revert. Each is a metavariable too; here is the term and
       what the variables around it are. -/
   later : Std.HashMap MVarId (Array Expr × Expr) := {}
+  /-- The functions kept as functions, in the order their bodies were
+      read, which puts one after those it calls: the name, the number of
+      its body in the kernel, how many numbers it takes and gives, and its
+      body, a `Prog`. -/
+  fns : Array (Name × Nat × Nat × Nat × Expr) := #[]
+  /-- How many bodies of the kernel those functions take, with their loops. -/
+  bodies : Nat := 0
+  /-- Every function is written out where it is called: the kernel with
+      no function, which the optimizer lays out beside the one with. -/
+  placed : Bool := false
 
 abbrev ReadM := StateRefT Reading MetaM
 
@@ -226,6 +258,40 @@ def named (v : Expr × Bool) : ReadM Expr := do
                            chosen := if e.isAppOf ``E.ite then s.chosen.push x else s.chosen }
   newAtom x field
 
+/-- Numbers as the tuple of them. -/
+def tuple (xs : Array Expr) : Expr := Id.run do
+  let nat := Lean.mkConst ``Nat
+  let mut (value, type) := (xs.back!, nat)
+  for x in xs.pop.reverse do
+    value := mkApp4 (Lean.mkConst ``Prod.mk [.zero, .zero]) nat type x value
+    type := mkApp2 (Lean.mkConst ``Prod [.zero, .zero]) nat type
+  return value
+
+/-- How many numbers a value of this type is: a number, or a tuple of them. -/
+partial def numbersIn (type : Expr) : MetaM (Option Nat) := do
+  let type ← whnf type
+  if type.isConstOf ``Nat then return some 1
+  if let .app (.app (.const ``Prod _) first) rest := type then
+    if (← whnf first).isConstOf ``Nat then return (← numbersIn rest).map (· + 1)
+  return none
+
+/-- A body from its items, in order, and what it returns: the `Prog`. -/
+def assemble (items : Array Item) (outs : List Expr) : MetaM Expr := do
+  let mut prog := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs)
+  for item in items.reverse do
+    prog ← match item with
+      | .bind value => pure (mkApp2 (mkConst ``Prog.let_) value prog)
+      | .req cond data =>
+        pure (mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) prog)
+      | .loop count init words cw cr body =>
+        pure (mkAppN (mkConst ``Prog.loop) #[count, ← mkListLit (mkConst ``E) init.toList,
+          ← mkListLit (mkConst ``Bool) (words.toList.map bool), ← mkListLit (mkConst ``E) cw.toList,
+          ← mkListLit (mkConst ``E) cr.toList, body, prog])
+      | .call idx args results =>
+        pure (mkApp4 (mkConst ``Prog.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
+          (mkRawNatLit results) prog)
+  return prog
+
 /-- The constructor a value is built with, and the value. A known value is
     worked out by Lean first. -/
 def constructed (v : Expr) : ReadM (ConstructorVal × Expr) := do
@@ -279,6 +345,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       if known e then return e
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
+      -- A function kept as one: a call, unless every function is written out.
+      if !(← get).placed && plainFn.hasTag (← getEnv) name then
+        if let some v ← call name us args then return v
       match ← getConstInfo name with
       | .defnInfo info =>
         if hasSmartUnfoldingDecl (← getEnv) name then
@@ -320,6 +389,50 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
     let g ← head fenv f
     unless g.isLambda || g.getAppFn.isConst do refuse g "it is not a function"
     head #[] (mkAppN g (args[i:].toArray.map (·.instantiateRev aenv)))
+
+/-- A call of the function `name`, kept as a function of the kernel. Its
+    body is read once, where it is first called, on arguments that stand
+    for themselves, as a body of its own: it sees nothing but them. The
+    arguments and the results are words. Nothing where the function is
+    given only some of its arguments: then it is written out. -/
+partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
+  let fail {α : Type} (why : String) : ReadM α :=
+    throwError "the reader cannot read a call of {name}, a function kept as one (`plain_fn`): {why}"
+  let .defnInfo info ← getConstInfo name | fail "it is no definition"
+  let (k, results) ← forallTelescope info.type fun xs result => do
+    for x in xs do
+      unless (← whnf (← inferType x)).isConstOf ``Nat do fail "its parameters are not all numbers"
+    let some results ← numbersIn result | fail "it returns neither a number nor a tuple of numbers"
+    return (xs.size, results)
+  if args.size < k then return none
+  if args.size > k then fail "it is given more than it takes"
+  if hasSmartUnfoldingDecl (← getEnv) name then fail "it is defined by recursion"
+  let given ← args.mapM fun arg => do return (← nat #[] arg).1
+  let idx ← match (← get).fns.find? (·.1 == name) with
+    | some (_, idx, _, _, _) => pure idx
+    | none =>
+      -- The body, read on its own from parameters that are its first variables.
+      let outer ← get
+      set { outer with items := #[], depth := k, level := 0, carried := #[], chosen := #[] }
+      let mut params := #[]
+      for i in [:k] do params := params.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false)
+      let outs ← parts results #[] (mkAppN (info.value.instantiateLevelParams info.levelParams us) params)
+      let inner ← get
+      for item in inner.items do
+        if item matches .req .. then fail "it requires"
+      let body ← assemble inner.items (outs.toList.map (·.1))
+      -- Its body comes after those of its own loops, which come after the
+      -- functions read so far, those it calls among them.
+      let loops := (inner.items.filter (· matches .loop ..)).size
+      let idx := inner.bodies + loops
+      set { outer with atoms := inner.atoms, later := inner.later, modulus := inner.modulus, residues := inner.residues,
+                       fns := inner.fns.push (name, idx, k, results, body), bodies := idx + 1 }
+      pure idx
+  let d := (← get).depth
+  modify fun s => { s with items := s.items.push (.call idx given results), depth := d + results }
+  let mut out := #[]
+  for j in [:results] do out := out.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (d + j))) false)
+  return some (tuple out)
 
 /-- A `match`: Lean finds the arm from what the discriminants are built
     with, and the reader enters that arm with what they hold. -/
@@ -474,7 +587,7 @@ partial def parts (k : Nat) (env : Array Expr) (e : Expr) : ReadM (Array (Expr �
     of its own; what it takes from outside the loop is listed. -/
 partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
-  if (← get).level > 0 then fail "it is inside a loop's body"
+  if (← get).level > 0 then fail "it is inside a loop's body: put it in a function the body calls (`plain_fn`)"
   let count := (← nat env args[1]!).1
   -- The state: a number or a tuple of them.
   let k ← size (← whnf (args[0]!.instantiateRev env)) fail
@@ -497,8 +610,15 @@ partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   -- that leaves another component as it is leaves what that one is.
   let m := inner.modulus.getD P
   let small (v : Expr × Bool) : Bool := (num? v.1).any (· < m)
+  -- And the body reads it only as an operand of field arithmetic: an
+  -- argument of a call is a word.
+  let read := (inner.items.foldl (fun acc item => match item with
+      | .bind value => wordUses value acc
+      | .call _ args _ => args.foldl (fun acc a => wordUses a acc) acc
+      | _ => acc) #[])
+  let read := nexts.foldl (fun acc v => if (var? v.1).isSome then acc else wordUses v.1 acc) read
   let mut residue := (Array.range k).map fun i =>
-    (startField[i]! || small starts[i]!) && (nextField[i]! || small nexts[i]!)
+    (startField[i]! || small starts[i]!) && (nextField[i]! || small nexts[i]!) && !read.contains i
   for _ in [:k] do
     residue := (Array.range k).map fun i =>
       residue[i]! && ((var? nexts[i]!.1).all fun j => j ≥ k || residue[j]!)
@@ -514,13 +634,15 @@ partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
     init := init.push (← kept starts[i]! i)
     next := next.push (← kept nexts[i]! i)
   let inner ← get
-  set { outer with atoms := inner.atoms, later := inner.later, modulus := inner.modulus, residues := inner.residues }
+  set { outer with atoms := inner.atoms, later := inner.later, modulus := inner.modulus, residues := inner.residues,
+                   fns := inner.fns, bodies := inner.bodies }
   -- What the body takes from outside it knows by its residue, unless it
   -- reads it anywhere but as an operand of field arithmetic: then the
   -- kernel carries the word. Those come first.
-  let values := next ++ inner.items.filterMap fun
-    | .bind value => some value
-    | _ => none
+  let values := next ++ inner.items.flatMap fun
+    | .bind value => #[value]
+    | .call _ args _ => args
+    | _ => #[]
   let uses := values.foldl (fun acc e => wordUses e acc) #[]
   let asWord (i : Nat) : Bool := uses.contains (carriedFrom + i)
   let order := ((List.range inner.carried.size).filter asWord ++ (List.range inner.carried.size).filter (!asWord ·)).toArray
@@ -538,8 +660,12 @@ partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let final (e : Expr) : Expr := reflag isWord (renumber e)
   let mut body := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (next.toList.map final))
   for item in inner.items.reverse do
-    let .bind value := item | fail "its body requires"
-    body := mkApp2 (mkConst ``Prog.let_) (final value) body
+    match item with
+    | .bind value => body := mkApp2 (mkConst ``Prog.let_) (final value) body
+    | .call idx args results =>
+      body := mkApp4 (mkConst ``Prog.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) (args.toList.map final))
+        (mkRawNatLit results) body
+    | _ => fail "its body requires, or holds a loop: a loop inside a loop is one in a function the body calls"
   let carried := order.map (inner.carried[·]!)
   modify fun s => { s with
     items := s.items.push (.loop count init (residue.map (!·)) (carried.extract 0 words) (carried.extract words carried.size) body),
@@ -555,14 +681,6 @@ where
     if let .app (.app (.const ``Prod _) first) rest := type then
       if (← whnf first).isConstOf ``Nat then return 1 + (← size (← whnf rest) fail)
     fail "its state is neither a number nor a tuple of numbers"
-  /-- Numbers as the tuple of them. -/
-  tuple (xs : Array Expr) : Expr := Id.run do
-    let nat := Lean.mkConst ``Nat
-    let mut (value, type) := (xs.back!, nat)
-    for x in xs.pop.reverse do
-      value := mkApp4 (Lean.mkConst ``Prod.mk [.zero, .zero]) nat type x value
-      type := mkApp2 (Lean.mkConst ``Prod [.zero, .zero]) nat type
-    return value
 
 /-- The parts of a hash: of each, the word as an `E`, and its first byte
     and how many, which are numbers known as the function is read. -/
@@ -614,9 +732,10 @@ def signature (name : Name) : MetaM (Bool × Nat × Kind) := do
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
-def readFunction (name : Name) : MetaM Expr := do
+def readFunction (name : Name) (placed : Bool := false) : MetaM Expr := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
+    modify fun s => { s with placed := placed }
     let mut params := #[]
     if call then
       let given ← mkFreshExprMVar (mkConst ``Call) .syntheticOpaque
@@ -633,16 +752,10 @@ def readFunction (name : Name) : MetaM Expr := do
         unless v.isAppOfArity ``Outcome.returns 1 do
           refuse v "a function that returns an Outcome ends in `.returns`"
         items (← head #[] v.appArg!)
-    let mut prog := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs)
-    for item in (← get).items.reverse do
-      prog ← match item with
-        | .bind value => pure (mkApp2 (mkConst ``Prog.let_) value prog)
-        | .req cond data =>
-          pure (mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) prog)
-        | .loop count init words cw cr body =>
-          pure (mkAppN (mkConst ``Prog.loop) #[count, ← mkListLit (mkConst ``E) init.toList,
-            ← mkListLit (mkConst ``Bool) (words.toList.map bool), ← mkListLit (mkConst ``E) cw.toList,
-            ← mkListLit (mkConst ``E) cr.toList, body, prog])
+    let mut prog ← assemble (← get).items outs
+    -- The functions first, each after those it calls.
+    for (_, idx, k, _, body) in (← get).fns.reverse do
+      prog := mkApp4 (mkConst ``Prog.fn) (mkRawNatLit idx) (mkRawNatLit k) body prog
     let m := (← get).modulus.getD P
     for c in (← get).residues do
       unless c < m do
@@ -652,6 +765,10 @@ def readFunction (name : Name) : MetaM Expr := do
 
 elab "reify% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f)
+
+/-- The same with every function written out where it is called. -/
+elab "reify_placed% " f:ident : term => do
+  readFunction (← realizeGlobalConstNoOverloadWithInfo f) true
 
 register_option adder.kernelSeconds : Nat := {
   defValue := 120
@@ -700,36 +817,42 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs))
   liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value })
 
-/-- Declares what the module's header lists, for the function `f`. -/
-elab "plain_kernel " f:ident : command => do
-  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+/-- Declares what the module's header lists for the function `name`, under
+    `name` itself or, with `placed`, under `name.placed`: there every
+    function is written out where it is called. Says whether the body has
+    a function of its own. -/
+def declare (name : Name) (placed : Bool) : CommandElabM Bool := do
   let (takesCall, arity, kind) ← liftTermElabM <| signature name
-  let part (suffix : Name) : Ident := mkIdent (`_root_ ++ name ++ suffix)
+  let under := if placed then name ++ `placed else name
+  let part (suffix : Name) : Ident := mkIdent (`_root_ ++ under ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
   let args := if takesCall then #[(cd : Term)] ++ args else args
   let call ← `($fn $args*)
   let value ← if kind == .number then `([$call]) else pure call
   let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
-  elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify% $fn))
+  if placed then
+    elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placed% $fn))
+  else
+    elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify% $fn))
   -- What the reader refuses is said once.
-  if (← get).messages.hasErrors then return
+  if (← get).messages.hasErrors then return false
   elabCommand (← `(def $expr : Adder.Prog := ($read).2))
   -- The modulus the reader found, written out from here on.
   let modulus ← liftTermElabM do
-    unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (name ++ `read)))
+    unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (under ++ `read)))
   let m := Syntax.mkNumLit (toString modulus)
   -- The reader refuses what the check would; this says so if it did not.
   let passes ← liftTermElabM do
     unsafe evalExpr Bool (mkConst ``Bool)
-      (mkApp2 (mkConst ``Adder.Prog.checked) (mkRawNatLit modulus) (mkConst (name ++ `expr)))
+      (mkApp2 (mkConst ``Adder.Prog.checked) (mkRawNatLit modulus) (mkConst (under ++ `expr)))
   unless passes do
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.Trie.nil 0 0 = $value))
+    kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.noFns Adder.Trie.nil 0 0 = $value))
   -- Where the kernel did not finish, that is said once.
-  if (← get).messages.hasErrors then return
+  if (← get).messages.hasErrors then return false
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
@@ -739,5 +862,22 @@ elab "plain_kernel " f:ident : command => do
   else
     elabCommand (← `(theorem $(part `denote) ($cd : Adder.Call) : Adder.denote $kernel $cd = $value :=
       (Adder.denote_plain $m $cd $expr $checked).trans ($link $cd)))
+  -- A body with a function of its own starts with one.
+  liftTermElabM do
+    let body ← whnf (mkProj ``Prod 1 (← whnf (mkConst (under ++ `read))))
+    return body.isAppOf ``Adder.Prog.fn
+
+/-- Declares what the module's header lists, for the function `f`; and
+    where the function calls one kept as a function (`plain_fn`), the same
+    under `f.placed` for the kernel with every function written out where
+    it is called: both state `f`, and the optimizer keeps the cheaper. -/
+elab "plain_kernel " f:ident : command => do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  if ← declare name false then
+    -- Where the body cannot be read with its functions written out, a loop
+    -- then lying inside a loop, there is the one kernel.
+    let saved ← get
+    try discard <| declare name true catch _ => set saved
+    if (← get).messages.hasErrors then set saved
 
 end Adder.Read

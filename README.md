@@ -39,10 +39,15 @@ The second permutation is in a branch that only the longer lengths take.
 | `hashUpTo5` | size | length 3 | length 5 | invalid length | proof |
 |---|---:|---:|---:|---:|---|
 | `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 4,514 B | 26,630 | 51,094 | 2,034 | none |
-| Adder | 12,805 B | 13,276 | 26,638 | 77 | `sponge_bytecode` |
+| Adder, the permutation in place | 12,805 B | 13,276 | 26,638 | 77 | `sponge_bytecode` |
+| Adder, the permutation called | 6,589 B | 13,362 | 26,644 | 65 | `spongeCalled_bytecode` |
 
-Both revert with the same four bytes. The Adder build holds two copies of
-the permutation, where the Solidity calls one.
+All revert with the same four bytes. The first Adder build holds two copies
+of the permutation; in the second the permutation is a function of the
+kernel, laid out once and called (see Functions below). `make -C
+examples/poseidon2 forms` lays out both and says which the optimizer keeps:
+by gas over the calls expected plus 200 a byte, the called one at 500
+calls, and the one in place only from about 200,000 calls on.
 
 `examples/poseidon` is the Poseidon that deployed protocols hash with: the
 BN254 hash of circom's library, with a state of three and of four, behind
@@ -485,6 +490,62 @@ multiples of 32. The model's hash there is EthLib's Keccak-256, computed
 in Lean, so the bytes hashed and their order are compared too
 (`make -C examples/sphincs model`).
 
+## Functions
+
+A function of the kernel is a body that is laid out once in the code and
+called from wherever its results are wanted: the arguments and a return
+address go on the stack, the code jumps to the function's entry, and the
+function's last instruction jumps to the address it was given. In an
+ordinary function it is one the source marks:
+
+    @[plain_fn] def powerOf (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
+
+    def twoPowersPlain (x n : Nat) : Nat := fadd (powerOf x n) (powerOf (fadd x 1) n)
+
+    plain_kernel twoPowersPlain
+
+The theorem is about `twoPowersPlain` as written; the mark changes no
+statement. `plain_kernel` then declares two kernels, one where `powerOf`
+is a function that is called and one where it is written out where it is
+called, each with its theorem that it is `twoPowersPlain`. `adder lean
+<graph> <dir> <name> --placed <graph>` lays out both and keeps the cheaper
+by gas over `--runs` calls plus 200 a byte, the measure of every other
+choice it makes; `<name>.form` says which, and the artifact file's
+`function` states the code by the function whichever it was. Here the one
+in place is kept (172 B and 244 gas, against 171 B and 321 gas): a small
+function is not worth its calls. With `Build`, `fnOf` makes a function,
+`Fn.call` calls it, and `inPlace` is the same kernel with each function
+written out; those are two kernels, each with its own theorem.
+
+What a function makes possible beyond size:
+
+- a loop inside a loop, as a loop in a function the outer loop's body
+  calls (`towerPlain`: a loop whose turn calls a function, which calls
+  twice the function that holds a loop);
+- a function that calls a function, to any depth: a body sees the bodies
+  before it (`loopsBelow` in `Lang.lean`).
+
+In `Lang.lean` a call is `applied`: the values of the body's `next` nodes
+where its parameters are the arguments. The checker follows a function's
+code once, from its entry, with only its own slots of the stack known, and
+ends at a JUMP whose target is exactly the return address
+(`formal/Adder/Call.lean`). Each artifact with a function states what the
+function's code does, as a theorem of its own (`fn<i>_returns`): entered
+with the arguments and a return address that is a JUMPDEST, over anything,
+it comes to that address with the results in the arguments' place. The
+statement is about the code alone, and is what an inlined form in a
+Solidity contract would use. Memory is forgotten across a call.
+
+| `hashUpTo5` of the Poseidon2 example | size | one permutation | two | check |
+|---|---:|---:|---:|---|
+| the permutation in place | 12,805 B | 13,276 | 26,638 | 40 s, 6.3 GB |
+| the permutation called | 6,589 B | 13,362 | 26,644 | 22 s, 3.7 GB |
+
+Execution gas in revm (`evmrun gas`), and the time and peak memory of the
+artifact's Lean file. The call costs 86 gas where one permutation runs
+and 6 where two do: the jumps there and back are 24, and the rest is how
+each build happened to be scheduled.
+
 ## Layout
 
     formal/Adder/      the Lean library
@@ -499,6 +560,7 @@ in Lean, so the bytes hashed and their order are compared too
       Read.lean        reads the function (untrusted)
       PlainProps.lean  lemmas about that arithmetic, for proofs of a function
       Loop.lean        the rule for a loop with an input number of turns
+      Call.lean        the rule for a call of a function of the kernel
       Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly
       Gen.lean         writes the Lean file that proves an artifact (untrusted)
@@ -530,9 +592,11 @@ in Lean, so the bytes hashed and their order are compared too
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
-    examples/control/  a kernel that branches, one that loops on an input and
-                       one whose loop reads a table, each against a Solidity
-                       version
+    examples/control/  a kernel that branches, one that loops on an input,
+                       one whose loop reads a table, and kernels with
+                       functions: one that holds a loop, a loop that calls
+                       one, a function that calls a function; each against
+                       a Solidity version
     examples/algebra/  field arithmetic written plainly, for what sharing and
                        folding save; another modulus, and a contract of two
     examples/math/     word arithmetic only: the 512-bit mulDiv, log2,
@@ -595,10 +659,12 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   73. It still keeps a counter beside a pointer it moves: stopping where
   the pointer reaches the end needs a bound on the count, which the lower
   check does not keep. Its body sees only its state and the
-  turns left; no loop is laid out inside another, though the language now
-  gives one a meaning, and none may sit inside a branch. Only
-  constants and calldata words may be kept across a loop: a value computed
-  before it and read after it must be carried in its state.
+  turns left. A loop inside a loop is written as a loop in a function that
+  the outer loop's body calls; one written directly in a loop's body is
+  not laid out, and none may sit inside a branch. A value computed before
+  a loop and read after it stays on the stack under what the loop's code
+  sees, and the checker follows the loop with that part put aside
+  (`under_to`).
 - A loop body reads a table of constants by the turns left, so the last
   turn reads the first entry. The index is masked to a power of two (6 gas
   a read) rather than proved in range from a bound on the count, and the
@@ -610,9 +676,15 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   at all: a `choose` there is refused unless it is that. An input read on both sides of
   a branch, or by a branch and the code around it, is loaded before
   everything; any other where it is first read.
-- Equal nodes are computed once, but no code is shared between two runs of
-  one computation on different values: the sponge holds the permutation
-  twice. There are no internal calls.
+- Equal nodes are computed once, and a function of the kernel is laid out
+  once and called. The optimizer does not find a repeated computation by
+  itself: a function is one the source marks. A function's body holds no
+  branch and no requirement, and its results come back on the stack; a
+  call forgets what the checker knew of memory, so a loop whose body
+  calls a function reads no table, and a function is given what it needs
+  as arguments. A function of a contract of several functions
+  (`contract`) is not yet laid out. A plain function kept as a function
+  takes and gives words: an argument is reduced before the call.
 - Kernels that branch, loop on an input, use words or require anything are
   checked by Lean only: the Rust check (`lift.rs`, `adder mutants`, `adder
   inject`) knows field arithmetic alone. Tamper cases for Lean's checks
@@ -702,7 +774,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   a straight-line build only.
 - Checking the instruction table is one evaluation over the whole code, and
   takes about 2.4 GB for 6 KB of bytecode. The file that proves the 12.8 KB
-  sponge takes 42 s and 6.1 GB.
+  sponge takes 42 s and 6.1 GB; with the permutation called it is 6.6 KB
+  and takes 22 s and 3.7 GB.
 
 `examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
 `examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from

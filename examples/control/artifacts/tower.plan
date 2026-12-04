@@ -1,0 +1,14 @@
+LOOP 3 3 3 10 : 
+HEAD 3 : 3 1 2 0
+CALL 2 13 : 4 5 ; 6
+BODY 3 : 
+END 8 : 7
+FN 1 115 2 1
+LOOP 0 1 2 8 : 
+HEAD 3 : 2 1 0
+BODY 9 : 3
+RET 5 : 
+FN 2 211 3 1
+CALL 1 6 :  ; 4
+CALL 1 4 :  ; 5
+RET 3 : 6

@@ -22,6 +22,14 @@ only as an operand of field arithmetic, as a residue. A component kept as a
 word asks nothing: the kernel's turns are then the function's steps as
 they are.
 
+A function the reader keeps as one (`Prog.fn`) is a body of the kernel that
+is called (`Prog.call`): its meaning takes what each function defined so
+far computes (`Fns`), so that a call is the function's body on the
+arguments, and unfolds to the Lean function that was called. Its
+parameters and results are words. `Prog.comp_ok` is stated of the bodies a
+kernel's loops and calls mean (`loopsBelow`), each body seeing those before
+it, so that it holds of a function's body with the functions it calls.
+
 Nothing here is read to understand a final theorem: it states the function,
 and `Plain.lean` is what the function is written with.
 -/
@@ -291,6 +299,23 @@ inductive Prog where
   | let_ (a : E) (b : Prog)
   | req (c : E) (data : List Nat) (b : Prog)
   | loop (count : E) (init : List E) (ws : List Bool) (cw cr : List E) (body rest : Prog)
+  /-- A function of `k` words, for `rest` to call: `body`, whose variables
+      0 up to `k` are the arguments, returns its results. It is body `idx`
+      of the kernel, after the bodies of its own loops. -/
+  | fn (idx k : Nat) (body rest : Prog)
+  /-- A call of function `idx` on `args`: its `m` results are bound for `rest`. -/
+  | call (idx : Nat) (args : List E) (m : Nat) (rest : Prog)
+
+/-- What each function defined so far computes, by the number of its body:
+    its results from its arguments. -/
+abbrev Fns := Nat → List Nat → List Nat
+
+/-- No function is defined. -/
+def noFns : Fns := fun _ _ => []
+
+/-- The same, and function `idx` is `f`. -/
+def Fns.and (F : Fns) (idx : Nat) (f : List Nat → List Nat) : Fns :=
+  fun i xs => cond (Nat.beq i idx) (f xs) (F i xs)
 
 mutual
 /-- What an expression is, where the variables' values are `ctx` and, in a
@@ -370,9 +395,10 @@ def denTup (μ : Nat) (cd : Call) : (k : Nat) → List E → Trie Nat → Nat �
 
 /-- What a turn of a loop's body leaves, as the tuple the function has: the
     body is bindings, then what it returns. -/
-def Prog.tupOf (μ : Nat) (cd : Call) (k : Nat) : Prog → Trie Nat → Nat → Nat → Tup k
+def Prog.tupOf (μ : Nat) (cd : Call) (F : Fns) (k : Nat) : Prog → Trie Nat → Nat → Nat → Tup k
   | .ret outs, ctx, _, r => denTup μ cd k outs ctx r
-  | .let_ a b, ctx, d, r => b.tupOf μ cd k (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
+  | .let_ a b, ctx, d, r => b.tupOf μ cd F k (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
+  | .call idx args m b, ctx, d, r => b.tupOf μ cd F k (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r
   | _, _, _, _ => Adder.tup k []
 
 /-- `loopEnd`, with the state a tuple throughout. -/
@@ -380,24 +406,33 @@ def loopTup (k n : Nat) (start : Tup k) (κ : List Nat) (step : Trie Nat → Nat
   untup k (iterate n start fun t s => step (puts .nil 0 (untup k s ++ κ)) t)
 
 /-- What a body returns where no requirement fails; `d` bindings are around it. -/
-def Prog.den (μ : Nat) (cd : Call) : Prog → Trie Nat → Nat → Nat → List Nat
-  | .ret outs, ctx, _, r => denOuts μ cd outs ctx r
-  | .let_ a b, ctx, d, r => b.den μ cd (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
-  | .req _ _ b, ctx, d, r => b.den μ cd ctx d r
-  | .loop count init _ cw cr body rest, ctx, d, r =>
-    rest.den μ cd (puts ctx d (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
+def Prog.den (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat → List Nat
+  | .ret outs, _, ctx, _, r => denOuts μ cd outs ctx r
+  | .let_ a b, F, ctx, d, r => b.den μ cd F (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
+  | .req _ _ b, F, ctx, d, r => b.den μ cd F ctx d r
+  | .loop count init _ cw cr body rest, F, ctx, d, r =>
+    rest.den μ cd F (puts ctx d (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
-      fun c t => body.tupOf μ cd init.length c (init.length + cw.length + cr.length) t)) (d + init.length) r
+      fun c t => body.tupOf μ cd F init.length c (init.length + cw.length + cr.length) t)) (d + init.length) r
+  -- A function is its body on the arguments, with no turns left to read.
+  | .fn idx k body rest, F, ctx, d, r =>
+    rest.den μ cd (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) ctx d r
+  | .call idx args m rest, F, ctx, d, r =>
+    rest.den μ cd F (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r
 
 /-- What a call of a body does. -/
-def Prog.out (μ : Nat) (cd : Call) : Prog → Trie Nat → Nat → Nat → Outcome
-  | .ret outs, ctx, _, r => .returns (denOuts μ cd outs ctx r)
-  | .let_ a b, ctx, d, r => b.out μ cd (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
-  | .req c data b, ctx, d, r => .require (c.den μ cd ctx r) data (b.out μ cd ctx d r)
-  | .loop count init _ cw cr body rest, ctx, d, r =>
-    rest.out μ cd (puts ctx d (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
+def Prog.out (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat → Outcome
+  | .ret outs, _, ctx, _, r => .returns (denOuts μ cd outs ctx r)
+  | .let_ a b, F, ctx, d, r => b.out μ cd F (ctx.put (d + 1) d (a.den μ cd ctx r)) (d + 1) r
+  | .req c data b, F, ctx, d, r => .require (c.den μ cd ctx r) data (b.out μ cd F ctx d r)
+  | .loop count init _ cw cr body rest, F, ctx, d, r =>
+    rest.out μ cd F (puts ctx d (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
-      fun c t => body.tupOf μ cd init.length c (init.length + cw.length + cr.length) t)) (d + init.length) r
+      fun c t => body.tupOf μ cd F init.length c (init.length + cw.length + cr.length) t)) (d + init.length) r
+  | .fn idx k body rest, F, ctx, d, r =>
+    rest.out μ cd (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) ctx d r
+  | .call idx args m rest, F, ctx, d, r =>
+    rest.out μ cd F (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r
 
 /-! ### As nodes -/
 
@@ -540,13 +575,25 @@ def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat →
     let rc := compOuts μ true cr ctx sz (n + rn.2.length + rw.2.length)
     let ri := compOuts μ false init ctx sz (n + rn.2.length + rw.2.length + rc.2.length)
     let first := n + rn.2.length + rw.2.length + rc.2.length + ri.2.length
-    let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size 0
+    let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size nb
     let rb := rest.comp μ (puts ctx d (List.range' first k)) (d + k) sz (first + size) (nb + 1)
     ⟨rn.2 ++ (rw.2 ++ (rc.2 ++ (ri.2 ++
         ((List.range' 0 size).map (result ws k m nb rn.1 (ri.1 ++ (rw.1 ++ rc.1))) ++ rb.nodes)))), rb.outs,
       rb.requires,
       -- The body's parameters are its first nodes; what it carries stays.
       ⟨(List.range' 0 size).map (param ws k m) ++ fb.nodes, fb.outs ++ List.range' k (m + cr.length)⟩ :: rb.bodies⟩
+  -- A function is no node where it is defined: a body of the kernel, after
+  -- the bodies of its own loops. Its parameters are words.
+  | .fn _ k body rest, ctx, d, sz, n, nb =>
+    let fb := body.comp μ (puts .nil 0 (List.range' 0 k)) k k k nb
+    let rb := rest.comp μ ctx d sz n (nb + fb.bodies.length + 1)
+    ⟨rb.nodes, rb.outs, rb.requires, fb.bodies ++ (⟨(List.range' 0 k).map Node.wvar ++ fb.nodes, fb.outs⟩ :: rb.bodies)⟩
+  -- A call's nodes are its arguments, then a node for each result, a word.
+  | .call idx args m rest, ctx, d, sz, n, nb =>
+    let ra := compOuts μ false args ctx sz n
+    let first := n + ra.2.length
+    let rb := rest.comp μ (puts ctx d (List.range' first m)) (d + m) sz (first + m) nb
+    ⟨ra.2 ++ ((List.range' 0 m).map (Node.wcall idx ra.1) ++ rb.nodes), rb.outs, rb.requires, rb.bodies⟩
 
 /-! ### The check -/
 
@@ -634,34 +681,51 @@ def strict (lo hi : Nat) : E → Bool
   | .fneg _ a | .felt a => loose a (strict lo hi a)
   | .ite c x y => strict lo hi c && strict lo hi x && strict lo hi y
 
-/-- Bindings, then what is returned: what a loop's body may be. -/
+/-- Whether a function of body `i`, `k` arguments and `a` results is among
+    those defined, each written so. -/
+def hasDef : List (Nat × Nat × Nat) → Nat → Nat → Nat → Bool
+  | [], _, _, _ => false
+  | (i', k', a') :: l, i, k, a => (decide (i' = i) && decide (k' = k) && decide (a' = a)) || hasDef l i k a
+
+/-- Bindings and calls, then what is returned: what a loop's body may be. -/
 def Prog.simple : Prog → Bool
   | .ret _ => true
   | .let_ _ b => b.simple
+  | .call _ _ _ b => b.simple
   | _ => false
 
 /-- The body passes: `strict` everywhere, and for each loop, a body that is
     `simple` and in order and leaves a residue for each component the kernel
     keeps as one. That such a component starts from a residue is asked of
     the kernel's nodes (`readsB`). -/
-def Prog.ok (μ : Nat) (lo hi : Nat) : Prog → Bool
-  | .ret outs => outs.all (strict lo hi)
-  | .let_ a b => strict lo hi a && b.ok μ lo hi
-  | .req c _ b => strict lo hi c && b.ok μ lo hi
-  | .loop count init ws cw cr body rest =>
+def Prog.ok (μ : Nat) (lo hi : Nat) : Prog → Nat → List (Nat × Nat × Nat) → Bool
+  | .ret outs, _, _ => outs.all (strict lo hi)
+  | .let_ a b, nb, fs => strict lo hi a && b.ok μ lo hi nb fs
+  | .req c _ b, nb, fs => strict lo hi c && b.ok μ lo hi nb fs
+  | .loop count init ws cw cr body rest, nb, fs =>
     let k := init.length
     let m := cw.length
     let size := k + m + cr.length
-    let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size 0
+    let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size nb
     let nodes := (List.range' 0 size).map (param ws k m) ++ fb.nodes
     !init.isEmpty && init.all (strict lo hi) && cr.all (fun e => loose e (strict lo hi e)) && body.simple
-      && body.ok μ (k + m) size && inOrder nodes 0 nodes && decide (fb.outs.length = k) && residues nodes ws fb.outs
-      && rest.ok μ lo hi && strict lo hi count && cw.all (strict lo hi)
+      && body.ok μ (k + m) size nb fs && inOrder nodes 0 nodes && decide (fb.outs.length = k) && residues nodes ws fb.outs
+      && rest.ok μ lo hi (nb + 1) fs && strict lo hi count && cw.all (strict lo hi)
+  -- A function's body passes on its own, its nodes are in order, and it
+  -- is the body of the number it is called by.
+  | .fn idx k body rest, nb, fs =>
+    let fb := body.comp μ (puts .nil 0 (List.range' 0 k)) k k k nb
+    let nodes := (List.range' 0 k).map Node.wvar ++ fb.nodes
+    decide (idx = nb + fb.bodies.length) && body.ok μ 0 0 nb fs && inOrder nodes 0 nodes
+      && rest.ok μ lo hi (idx + 1) ((idx, k, fb.outs.length) :: fs)
+  -- A call is of a function defined before it, with as many arguments
+  -- and results as that one has.
+  | .call idx args m rest, nb, fs => args.all (strict lo hi) && hasDef fs idx args.length m && rest.ok μ lo hi nb fs
 
 /-- What `denote_plain` asks of a function's body, and of its modulus: that
     it is above zero and a word. -/
 def Prog.checked (μ : Nat) (p : Prog) : Bool :=
-  inOrder (p.comp μ .nil 0 0 0 0).nodes 0 (p.comp μ .nil 0 0 0 0).nodes && p.ok μ 0 0
+  inOrder (p.comp μ .nil 0 0 0 0).nodes 0 (p.comp μ .nil 0 0 0 0).nodes && p.ok μ 0 0 0 []
     && decide (0 < μ) && decide (μ < W)
 
 theorem inOrder_at {g : List Node} : ∀ (ns : List Node) (k i : Nat) (n : Node),
@@ -1232,8 +1296,10 @@ theorem simple_bodies : ∀ (p : Prog) (ci : Trie Nat) (d sz n nb : Nat), p.simp
     (p.comp μ ci d sz n nb).bodies = []
   | .ret _, _, _, _, _, _, _ => rfl
   | .let_ _ b, _, _, _, _, _, h => simple_bodies b _ _ _ _ _ h
+  | .call _ _ _ b, _, _, _, _, _, h => simple_bodies b _ _ _ _ _ h
   | .req .., _, _, _, _, _, h => by simp [Prog.simple] at h
   | .loop .., _, _, _, _, _, h => by simp [Prog.simple] at h
+  | .fn .., _, _, _, _, _, h => by simp [Prog.simple] at h
 
 /-- The tuple of some expressions is the tuple of their values. -/
 theorem denTup_eq (μ : Nat) (cd : Call) : ∀ (k : Nat) (es : List E) (ctx : Trie Nat) (r : Nat),
@@ -1247,74 +1313,198 @@ theorem denTup_eq (μ : Nat) (cd : Call) : ∀ (k : Nat) (es : List E) (ctx : Tr
       rw [denTup_eq μ cd (k + 1) es ctx r]
 
 /-- What a turn of a simple body leaves, as a tuple, is the tuple of what it returns. -/
-theorem Prog.tupOf_eq (μ : Nat) (cd : Call) (k : Nat) : ∀ (p : Prog) (ctx : Trie Nat) (d r : Nat), p.simple = true →
-    p.tupOf μ cd k ctx d r = Adder.tup k (p.den μ cd ctx d r)
+theorem Prog.tupOf_eq (μ : Nat) (cd : Call) (F : Fns) (k : Nat) : ∀ (p : Prog) (ctx : Trie Nat) (d r : Nat), p.simple = true →
+    p.tupOf μ cd F k ctx d r = Adder.tup k (p.den μ cd F ctx d r)
   | .ret outs, ctx, _, r, _ => denTup_eq μ cd k outs ctx r
-  | .let_ _ b, ctx, d, r, h => Prog.tupOf_eq μ cd k b _ (d + 1) r h
+  | .let_ _ b, ctx, d, r, h => Prog.tupOf_eq μ cd F k b _ (d + 1) r h
+  | .call _ _ m b, ctx, d, r, h => Prog.tupOf_eq μ cd F k b _ (d + m) r h
   | .req .., _, _, _, h => by simp [Prog.simple] at h
   | .loop .., _, _, _, h => by simp [Prog.simple] at h
+  | .fn .., _, _, _, h => by simp [Prog.simple] at h
 
 /-- A loop with its state a tuple throughout is the loop on the values. -/
-theorem loopTup_eq (μ : Nat) (cd : Call) (k n : Nat) (init : List E) (ctx : Trie Nat) (r : Nat) (κ : List Nat)
+theorem loopTup_eq (μ : Nat) (cd : Call) (F : Fns) (k n : Nat) (init : List E) (ctx : Trie Nat) (r : Nat) (κ : List Nat)
     (body : Prog) (size : Nat) (hs : body.simple = true) :
-    loopTup k n (denTup μ cd k init ctx r) κ (fun c t => body.tupOf μ cd k c size t) =
-      loopEnd k n (denOuts μ cd init ctx r) κ (fun c t => body.den μ cd c size t) := by
+    loopTup k n (denTup μ cd k init ctx r) κ (fun c t => body.tupOf μ cd F k c size t) =
+      loopEnd k n (denOuts μ cd init ctx r) κ (fun c t => body.den μ cd F c size t) := by
   unfold loopTup loopEnd
   rw [denTup_eq]
   congr 2
   funext t s
-  exact Prog.tupOf_eq μ cd k body _ size t hs
+  exact Prog.tupOf_eq μ cd F k body _ size t hs
+
+/-- What is known of the functions defined so far, each written as the
+    number of its body, how many arguments it takes and how many results
+    it gives: the body is one of the kernel's, before body `nb`, and on
+    that many arguments it gives what `F` says, that many results. -/
+def Known (μ : Nat) (cd : Call) (Bs : List Body) (F : Fns) (fs : List (Nat × Nat × Nat)) (nb : Nat) : Prop :=
+  ∀ i k a, hasDef fs i k a = true → i < nb ∧ ∃ B, bodyAt Bs i = some B ∧
+    ∀ xs, xs.length = k → applied μ cd (loopsBelow μ cd Bs i) B.nodes B.next xs = F i xs ∧ (F i xs).length = a
+
+theorem Known.nil (μ : Nat) (cd : Call) (Bs : List Body) (F : Fns) (nb : Nat) : Known μ cd Bs F [] nb :=
+  fun _ _ _ h => by simp [hasDef] at h
+
+theorem Known.mono {cd : Call} {Bs : List Body} {F : Fns} {fs : List (Nat × Nat × Nat)} {nb nb' : Nat}
+    (h : Known μ cd Bs F fs nb) (hle : nb ≤ nb') : Known μ cd Bs F fs nb' :=
+  fun i k a hd => ⟨Nat.lt_of_lt_of_le (h i k a hd).1 hle, (h i k a hd).2⟩
+
+/-- A function's parameters, words, are tied to its arguments. -/
+theorem args_tied [Modulus μ] {cd : Call} {L : Loops} (nodes : List Node) (xs : List Nat) :
+    Tied (Bound μ cd L (callEnv xs) ((List.range' 0 xs.length).map Node.wvar ++ nodes) 0 0)
+      (puts .nil 0 xs) (puts .nil 0 (List.range' 0 xs.length)) := by
+  refine (Tied.nil _).puts 0 (by simp) fun j hj => ?_
+  have hat := block_at Node.wvar xs.length 0 [] nodes j hj
+  simp only [List.nil_append, List.length_nil, Nat.zero_add] at hat
+  have hd : den μ cd L (callEnv xs) ((List.range' 0 xs.length).map Node.wvar ++ nodes) j = nth xs j := by
+    rw [den_wvar μ cd _ _ _ hat]; rfl
+  rw [Nat.zero_add, nth_range' _ _ _ hj, Nat.zero_add]
+  exact ⟨by simp only [List.length_append, List.length_map, List.length_range']; omega, by rw [hd], fun _ => hd⟩
 
 /-- BODY. The nodes of a body that passes compute it, loops and all: what
     it returns where no requirement fails, and what a call of it does. -/
 theorem Prog.comp_ok [Modulus μ] (cd : Call) :
-    ∀ (p : Prog) (L : Loops) (env : Env) (G : List Node) (Bs : List Body) (sz r lo hi : Nat),
-      inOrder G 0 G = true → env sz = r →
-      (∀ b B, bodyAt Bs b = some B → ∃ Lb, ∀ t τ, L b t τ = turns μ cd Lb B.nodes B.next B.next.length t τ) →
-      ∀ (cv ci : Trie Nat) (d : Nat), Tied (Bound μ cd L env G lo hi) cv ci → p.ok μ lo hi = true →
+    ∀ (p : Prog) (L : Loops) (N : Nat) (F : Fns) (fs : List (Nat × Nat × Nat)) (env : Env) (G : List Node)
+      (Bs : List Body) (sz r lo hi : Nat),
+      L = loopsBelow μ cd Bs N → inOrder G 0 G = true → env sz = r →
+      ∀ (cv ci : Trie Nat) (d : Nat), Tied (Bound μ cd L env G lo hi) cv ci →
       ∀ (pre rest : List Node) (bpre brest : List Body),
+        Known μ cd Bs F fs bpre.length → p.ok μ lo hi bpre.length fs = true →
         G = pre ++ ((p.comp μ ci d sz pre.length bpre.length).nodes ++ rest) →
         Bs = bpre ++ ((p.comp μ ci d sz pre.length bpre.length).bodies ++ brest) →
-        (p.comp μ ci d sz pre.length bpre.length).outs.map (Adder.den μ cd L env G) = p.den μ cd cv d r ∧
+        bpre.length + (p.comp μ ci d sz pre.length bpre.length).bodies.length ≤ N →
+        (p.comp μ ci d sz pre.length bpre.length).outs.map (Adder.den μ cd L env G) = p.den μ cd F cv d r ∧
           outcomeOf μ cd L env G (p.comp μ ci d sz pre.length bpre.length).outs
-            (p.comp μ ci d sz pre.length bpre.length).requires = p.out μ cd cv d r
-  | .ret outs, L, env, G, Bs, sz, r, lo, hi, hs, hr, _, cv, ci, d, ht, hok, pre, rest, bpre, brest, hG, _ => by
+            (p.comp μ ci d sz pre.length bpre.length).requires = p.out μ cd F cv d r
+  | .ret outs, L, N, F, fs, env, G, Bs, sz, r, lo, hi, _, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, _, hok, hG, _, _ => by
       simp only [Prog.comp, Prog.den, Prog.out, Prog.ok] at hG hok ⊢
       have h := compOuts_ok hs hr ht outs hok pre rest hG
       exact ⟨h, by rw [outcomeOf, h]⟩
-  | .let_ a b, L, env, G, Bs, sz, r, lo, hi, hs, hr, hL, cv, ci, d, ht, hok, pre, rest, bpre, brest, hG, hB => by
-      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hok ⊢
+  | .let_ a b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK, hok, hG, hB, hN => by
+      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hN hok ⊢
       obtain ⟨la, va⟩ := Adder.comp_ok hs hr a cv ci ht hok.1 pre _ hG
-      have hb := Prog.comp_ok cd b L env G Bs sz r lo hi hs hr hL _ _ (d + 1)
-        (ht.put d (v := a.den μ cd cv r) ⟨la, by rw [va], fun _ => va⟩) hok.2
-        (pre ++ (Adder.comp μ a ci sz pre.length).2) rest bpre brest
+      have hb := Prog.comp_ok cd b L N F fs env G Bs sz r lo hi hLN hs hr _ _ (d + 1)
+        (ht.put d (v := a.den μ cd cv r) ⟨la, by rw [va], fun _ => va⟩)
+        (pre ++ (Adder.comp μ a ci sz pre.length).2) rest bpre brest hK hok.2
         (by rw [List.length_append, List.append_assoc]; exact hG) (by rw [List.length_append]; exact hB)
+        (by rw [List.length_append]; exact hN)
       rw [List.length_append] at hb
       exact hb
-  | .req c data b, L, env, G, Bs, sz, r, lo, hi, hs, hr, hL, cv, ci, d, ht, hok, pre, rest, bpre, brest, hG, hB => by
-      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hok ⊢
+  | .req c data b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK, hok, hG, hB, hN => by
+      simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hN hok ⊢
       obtain ⟨_, vc⟩ := Adder.comp_ok hs hr c cv ci ht hok.1 pre _ hG
-      have hb := Prog.comp_ok cd b L env G Bs sz r lo hi hs hr hL cv ci d ht hok.2
-        (pre ++ (Adder.comp μ c ci sz pre.length).2) rest bpre brest
+      have hb := Prog.comp_ok cd b L N F fs env G Bs sz r lo hi hLN hs hr cv ci d ht
+        (pre ++ (Adder.comp μ c ci sz pre.length).2) rest bpre brest hK hok.2
         (by rw [List.length_append, List.append_assoc]; exact hG) (by rw [List.length_append]; exact hB)
+        (by rw [List.length_append]; exact hN)
       rw [List.length_append] at hb
       exact ⟨hb.1, by simp only [outcomeOf, vc, hb.2, Outcome.require]⟩
-  | .loop count init ws cw cr body rest', L, env, G, Bs, sz, r, lo, hi, hs, hr, hL, cv, ci, d, ht, hok, pre, rest,
-      bpre, brest, hG, hB => by
+  -- A function: its body's nodes compute the body on any arguments, and
+  -- what follows knows it so.
+  | .fn idx k body rest', L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK,
+      hok, hG, hB, hN => by
+      simp only [Prog.ok, Bool.and_eq_true, decide_eq_true_eq] at hok
+      obtain ⟨⟨⟨hidx, hbody⟩, hbs⟩, hrest⟩ := hok
+      simp only [Prog.comp, Prog.den, Prog.out, List.append_assoc, List.cons_append, List.length_append,
+        List.length_cons] at hG hB hN ⊢
+      obtain ⟨fb, hfb⟩ : ∃ fb, fb = Prog.comp μ body (puts .nil 0 (List.range' 0 k)) k k k bpre.length := ⟨_, rfl⟩
+      rw [← hfb] at hG hB hN hidx hbs hrest ⊢
+      have hat : bodyAt Bs idx = some ⟨(List.range' 0 k).map Node.wvar ++ fb.nodes, fb.outs⟩ := by
+        rw [hB, ← List.append_assoc, hidx, ← List.length_append]
+        exact bodyAt_append _ _ _
+      -- The body on arguments `xs`, with the bodies before it for its own loops and calls.
+      have hfn : ∀ xs : List Nat, xs.length = k →
+          applied μ cd (loopsBelow μ cd Bs idx) ((List.range' 0 k).map Node.wvar ++ fb.nodes) fb.outs xs =
+            body.den μ cd F (puts .nil 0 xs) k 0 := by
+        intro xs hx
+        subst hx hfb
+        have ih := (Prog.comp_ok cd body (loopsBelow μ cd Bs idx) idx F fs (callEnv xs) _ Bs xs.length 0 0 0 rfl hbs
+          (by show nth xs xs.length = 0; exact nth_ge xs _ (Nat.le_refl _)) _ _ xs.length (args_tied _ xs)
+          ((List.range' 0 xs.length).map Node.wvar) [] bpre _ hK hbody
+          (by simp) (by rw [List.length_map, List.length_range']; exact hB)
+          (by rw [List.length_map, List.length_range']; exact Nat.le_of_eq hidx.symm)).1
+        rw [List.length_map, List.length_range'] at ih
+        exact ih
+      have hK' : Known μ cd Bs (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0)
+          ((idx, k, fb.outs.length) :: fs) (idx + 1) := by
+        intro i k' a hd
+        simp only [hasDef, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hd
+        rcases hd with ⟨⟨rfl, rfl⟩, rfl⟩ | hd
+        · refine ⟨Nat.lt_succ_self _, _, hat, fun xs hx => ?_⟩
+          have hsame : (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) idx xs =
+              body.den μ cd F (puts .nil 0 xs) k 0 := by simp [Fns.and]
+          rw [hsame, ← hfn xs hx]
+          exact ⟨rfl, by simp [applied]⟩
+        · obtain ⟨hlt, B, hB', hxs⟩ := hK i k' a hd
+          refine ⟨by omega, B, hB', fun xs hx => ?_⟩
+          have hne : Nat.beq i idx = false := by
+            rw [Bool.eq_false_iff]; intro h; exact absurd (Nat.eq_of_beq_eq_true h) (by omega)
+          have hother : (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) i xs = F i xs := by
+            simp [Fns.and, hne]
+          rw [hother]
+          exact hxs xs hx
+      have hb := Prog.comp_ok cd rest' L N _ _ env G Bs sz r lo hi hLN hs hr cv ci d ht pre rest
+        (bpre ++ (fb.bodies ++ [⟨(List.range' 0 k).map Node.wvar ++ fb.nodes, fb.outs⟩])) brest
+        (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc, ← hidx]; exact hK')
+        (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc, ← hidx]; exact hrest)
+        (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc]; exact hG)
+        (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc, List.append_assoc, List.cons_append,
+              List.nil_append]; exact hB)
+        (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc]; omega)
+      simp only [List.length_append, List.length_singleton, ← Nat.add_assoc] at hb
+      exact hb
+  -- A call: its result nodes are what the function gives on the arguments.
+  | .call idx args m rest', L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK,
+      hok, hG, hB, hN => by
+      simp only [Prog.ok, Bool.and_eq_true] at hok
+      obtain ⟨⟨hargs, hdef⟩, hrest⟩ := hok
+      simp only [Prog.comp, Prog.den, Prog.out, List.append_assoc] at hG hB hN ⊢
+      have hσ := compOuts_ok hs hr ht args hargs pre _ hG
+      have hσl := denOuts_length μ cd args cv r
+      generalize compOuts μ false args ci sz pre.length = ra at hG hB hN hσ ⊢
+      generalize denOuts μ cd args cv r = xs at hσ hσl ⊢
+      obtain ⟨hlt, B, hBat, hxs⟩ := hK idx args.length m hdef
+      obtain ⟨hF, hFl⟩ := hxs xs hσl
+      have hnode : ∀ j, j < m → nodeAt G (pre.length + ra.2.length + j) = some (Node.wcall idx ra.1 j) := by
+        intro j hj
+        rw [hG, ← List.append_assoc, show pre.length + ra.2.length = (pre ++ ra.2).length by simp,
+          show Node.wcall idx ra.1 j = Node.wcall idx ra.1 (0 + j) by rw [Nat.zero_add]]
+        exact block_at _ _ 0 _ _ j hj
+      have hres : ∀ j, j < m → Adder.den μ cd L env G (pre.length + ra.2.length + j) = nth (F idx xs) j := by
+        intro j hj
+        have hat := hnode j hj
+        have hb := inOrder_at G 0 _ _ hs hat
+        simp only [Nat.zero_add, readsB] at hb
+        rw [den_wcall μ cd L env G hat (belowB_sound _ hb), hσ, hLN, calledBelow_at μ cd hBat N (by omega), hF]
+      have htied : Tied (Bound μ cd L env G lo hi) (puts cv d (F idx xs))
+          (puts ci d (List.range' (pre.length + ra.2.length) m)) :=
+        ht.puts d (by rw [List.length_range', hFl]) fun j hj => by
+          have hj' : j < m := by rwa [hFl] at hj
+          rw [nth_range' _ _ _ hj']
+          exact ⟨nodeAt_within _ _ _ (hnode j hj'), by rw [hres j hj'], fun _ => hres j hj'⟩
+      have e : (pre ++ (ra.2 ++ (List.range' 0 m).map (Node.wcall idx ra.1))).length = pre.length + ra.2.length + m := by
+        simp only [List.length_append, List.length_map, List.length_range']
+        omega
+      have hb := Prog.comp_ok cd rest' L N F fs env G Bs sz r lo hi hLN hs hr _ _ (d + m) htied
+        (pre ++ (ra.2 ++ (List.range' 0 m).map (Node.wcall idx ra.1))) rest bpre brest hK hrest
+        (by rw [e]; simp only [List.append_assoc]; exact hG) (by rw [e]; exact hB) (by rw [e]; exact hN)
+      rw [e] at hb
+      exact hb
+  | .loop count init ws cw cr body rest', L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest,
+      bpre, brest, hK, hok, hG, hB, hN => by
       have hP : 0 < μ := Modulus.pos
       simp only [Prog.ok, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hok
       obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hne, hinit⟩, hcar⟩, hsimple⟩, hbody⟩, hbs⟩, hlen⟩, hfield⟩, hrest⟩, hcnt⟩, hcw⟩ := hok
       have hk : 0 < init.length := by cases init <;> simp_all
-      simp only [Prog.comp, Prog.den, Prog.out, List.append_assoc, List.cons_append] at hG hB ⊢
-      rw [loopTup_eq μ cd _ _ _ _ _ _ _ _ hsimple]
+      simp only [Prog.comp, Prog.den, Prog.out, List.append_assoc, List.cons_append, List.length_cons] at hG hB hN ⊢
+      rw [loopTup_eq μ cd F _ _ _ _ _ _ _ _ hsimple]
       -- The count: its nodes are part of what comes before the loop's own.
       obtain ⟨_, vn⟩ := Adder.comp_ok hs hr count cv ci ht hcnt pre _ hG
-      generalize Adder.comp μ count ci sz pre.length = rn at hG hB vn ⊢
+      generalize Adder.comp μ count ci sz pre.length = rn at hG hB hN vn ⊢
       generalize count.den μ cd cv r = turnsN at vn ⊢
       have e0 : pre.length + rn.2.length = (pre ++ rn.2).length := by simp
       rw [← List.append_assoc] at hG
-      simp only [e0] at hG hB ⊢
-      generalize pre ++ rn.2 = q at hG hB ⊢
+      simp only [e0] at hG hB hN ⊢
+      generalize pre ++ rn.2 = q at hG hB hN ⊢
       -- What is carried, as words and as residues, and where the loop starts from.
       have hω := compOuts_ok hs hr ht cw hcw q _ hG
       have hκ := liftOuts_ok hs hr ht cr hcar (q ++ (compOuts μ false cw ci sz q.length).2) _
@@ -1328,9 +1518,9 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       have hωl := denOuts_length μ cd cw cv r
       have hκl := denOuts_length μ cd cr cv r
       have hσl := denOuts_length μ cd init cv r
-      generalize compOuts μ false cw ci sz q.length = rv at hG hB hω hκ hσ ⊢
-      generalize compOuts μ true cr ci sz (q.length + rv.2.length) = rc at hG hB hκ hσ ⊢
-      generalize compOuts μ false init ci sz (q.length + rv.2.length + rc.2.length) = ri at hG hB hσ ⊢
+      generalize compOuts μ false cw ci sz q.length = rv at hG hB hN hω hκ hσ ⊢
+      generalize compOuts μ true cr ci sz (q.length + rv.2.length) = rc at hG hB hN hκ hσ ⊢
+      generalize compOuts μ false init ci sz (q.length + rv.2.length + rc.2.length) = ri at hG hB hN hσ ⊢
       generalize denOuts μ cd cw cv r = ω at hω hωl ⊢
       generalize denOuts μ cd cr cv r = κ at hκ hκl ⊢
       generalize denOuts μ cd init cv r = σ₀ at hσ hσl ⊢
@@ -1361,37 +1551,42 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       -- One turn of the body's nodes is the body, once.
       obtain ⟨fb, hfb⟩ : ∃ fb, fb = Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
           (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
-          (init.length + cw.length + cr.length) 0 := ⟨_, rfl⟩
+          (init.length + cw.length + cr.length) bpre.length := ⟨_, rfl⟩
       rw [← hfb] at hB hbs hlen hfield
       have hbody_at : bodyAt Bs bpre.length =
           some ⟨(List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes,
             fb.outs ++ List.range' init.length (cw.length + cr.length)⟩ := by rw [hB]; exact bodyAt_append _ _ _
-      -- The loops this body sees: whatever they are, it holds no loop of its own.
-      obtain ⟨Lb, hLb⟩ := hL _ _ hbody_at
+      -- The loops this body sees are those of the bodies before it; it holds no loop of its own.
+      have hLb : ∀ t τ, L bpre.length t τ = turns μ cd (loopsBelow μ cd Bs bpre.length) _ _ _ t τ := fun t τ => by
+        rw [hLN]
+        exact loopsBelow_at μ cd hbody_at N (by omega) t τ
+      generalize hLbdef : loopsBelow μ cd Bs bpre.length = Lb at hLb
       have hturn : ∀ (t : Nat) (σ : List Nat), σ.length = init.length →
           (∀ i, i < σ.length → ws.getD i false = false → nth σ i < μ) →
           turn μ cd Lb ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
               (fb.outs ++ List.range' init.length (cw.length + cr.length)) (init.length + cw.length + cr.length) t
               (σ ++ (ω ++ κ.map (· % μ))) =
-            body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t ++ (ω ++ κ.map (· % μ)) ∧
-          (body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).length = init.length ∧
-          ∀ i, i < (body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).length →
+            body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t ++ (ω ++ κ.map (· % μ)) ∧
+          (body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).length = init.length ∧
+          ∀ i, i < (body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).length →
             ws.getD i false = false →
-            nth (body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t) i < μ := by
+            nth (body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t) i < μ := by
         intro t σ hl hf
         subst hfb
         have hτ : (σ ++ (ω ++ κ.map (· % μ))).length = init.length + cw.length + cr.length := by
           simp [hl, hωl, hκl, Nat.add_assoc]
         have htied := params_tied (cd := cd) (Lb := Lb) ws (Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
           (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
-          (init.length + cw.length + cr.length) 0).nodes σ ω κ t hf
+          (init.length + cw.length + cr.length) bpre.length).nodes σ ω κ t hf
         rw [hτ, hl, hωl, hκl] at htied
-        have ih := (Prog.comp_ok cd body Lb _ _ [] (init.length + cw.length + cr.length) t (init.length + cw.length)
-          (init.length + cw.length + cr.length) hbs (by simp [loopEnv]) (fun b B h => by simp [bodyAt] at h) _ _
-          (init.length + cw.length + cr.length) htied hbody
+        have ih := (Prog.comp_ok cd body Lb bpre.length F fs _ _ Bs (init.length + cw.length + cr.length) t
+          (init.length + cw.length) (init.length + cw.length + cr.length) hLbdef.symm hbs (by simp [loopEnv]) _ _
+          (init.length + cw.length + cr.length) htied
           ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length)) []
-          [] [] (by simp) (by simp [simple_bodies body _ _ _ _ _ hsimple])).1
-        simp only [List.length_map, List.length_range', List.length_nil] at ih
+          bpre _ hK hbody (by simp)
+          (by rw [simple_bodies body _ _ _ _ _ hsimple, List.nil_append]; exact hB)
+          (by rw [simple_bodies body _ _ _ _ _ hsimple]; exact Nat.le_refl _)).1
+        simp only [List.length_map, List.length_range'] at ih
         refine ⟨?_, by rw [← ih, List.length_map, hlen], fun i _ hw => by rw [← ih]; exact field_lt hbs ws _ hfield i hw⟩
         rw [turn, List.map_append, ih]
         congr 1
@@ -1403,7 +1598,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
             have hd := param_den (μ := μ) (cd := cd) (Lb := Lb) ws init.length cw.length
               (Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
                 (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
-                (init.length + cw.length + cr.length) 0).nodes
+                (init.length + cw.length + cr.length) bpre.length).nodes
               (σ ++ (ω ++ κ.map (· % μ))) t hj'
             have e : nth (σ ++ (ω ++ κ.map (· % μ))) (init.length + j) = nth (ω ++ κ.map (· % μ)) j := by
               rw [← hl]; exact nth_append_right _ _ _
@@ -1426,13 +1621,13 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       -- So every number of turns is that many steps, from where the loop starts.
       obtain ⟨hturns, hend⟩ := turns_ok (κ := ω ++ κ.map (· % μ))
         (fun σ => ∀ i, i < σ.length → ws.getD i false = false → nth σ i < μ)
-        (fun t σ => body.den μ cd (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t)
+        (fun t σ => body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t)
         hturn turnsN (tup init.length σ₀) (by rw [untup_tup _ _ hσl]; exact hσ₀)
       rw [untup_tup _ _ hσl] at hturns
       have hloop : ∀ j, j < init.length →
           Adder.den μ cd L env G (q.length + rv.2.length + rc.2.length + ri.2.length + j) =
             nth (loopEnd init.length turnsN σ₀ (ω ++ κ)
-              fun c t => body.den μ cd c (init.length + cw.length + cr.length) t) j := by
+              fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) j := by
         intro j hj
         have hat := hnode j (by omega)
         have hb := inOrder_at G 0 _ _ hs hat
@@ -1458,7 +1653,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       -- The state the loop ends in is bound for what follows.
       have htied : Tied (Bound μ cd L env G lo hi)
           (puts cv d (loopEnd init.length turnsN σ₀ (ω ++ κ)
-            fun c t => body.den μ cd c (init.length + cw.length + cr.length) t))
+            fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t))
           (puts ci d (List.range' (q.length + rv.2.length + rc.2.length + ri.2.length) init.length)) :=
         ht.puts d (by rw [List.length_range', loopEnd, untup_length]) fun j hj => by
           have hj' : j < init.length := by rwa [loopEnd, untup_length] at hj
@@ -1469,14 +1664,17 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           q.length + rv.2.length + rc.2.length + ri.2.length + (init.length + cw.length + cr.length) := by
         simp only [List.length_append, List.length_map, List.length_range']
         omega
-      have hb := Prog.comp_ok cd rest' L env G Bs sz r lo hi hs hr hL _ _ (d + init.length) htied hrest
+      have hb := Prog.comp_ok cd rest' L N F fs env G Bs sz r lo hi hLN hs hr _ _ (d + init.length) htied
         (q ++ (rv.2 ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + cw.length + cr.length)).map
           (result ws init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1))))))) rest
         (bpre ++ [⟨(List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes,
           fb.outs ++ List.range' init.length (cw.length + cr.length)⟩]) brest
+        (by rw [List.length_append, List.length_singleton]; exact hK.mono (Nat.le_succ _))
+        (by rw [List.length_append, List.length_singleton]; exact hrest)
         (by rw [e, List.length_append, List.length_singleton]; simp only [List.append_assoc]; exact hG)
         (by rw [e, List.length_append, List.length_singleton]
             simp only [List.append_assoc, List.cons_append, List.nil_append]; exact hB)
+        (by rw [e, List.length_append, List.length_singleton]; omega)
       rw [e, List.length_append, List.length_singleton] at hb
       exact hb
 
@@ -1497,24 +1695,24 @@ theorem compile_kernelOf (μ : Nat) (f : Flat) :
 def Prog.kernel (μ : Nat) (p : Prog) : K (List V) := kernelOf μ (p.comp μ .nil 0 0 0 0)
 
 theorem plain_ok (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
-    denote (p.kernel μ) cd = p.den μ cd .nil 0 0 ∧ outcome (p.kernel μ) cd = p.out μ cd .nil 0 0 := by
+    denote (p.kernel μ) cd = p.den μ cd noFns .nil 0 0 ∧ outcome (p.kernel μ) cd = p.out μ cd noFns .nil 0 0 := by
   simp only [Prog.checked, Bool.and_eq_true, decide_eq_true_eq] at hs
   have : Modulus μ := ⟨hs.1.2, hs.2⟩
   unfold denote outcome Prog.kernel
   rw [compile_kernelOf]
-  exact Prog.comp_ok cd p _ noEnv _ (p.comp μ .nil 0 0 0 0).bodies 0 0 0 0 hs.1.1.1 rfl
-    (fun b B h => ⟨_, fun t τ => loopsOf_at μ cd h t τ⟩) .nil .nil 0 (Tied.nil _) hs.1.1.2 [] [] [] [] (by simp) (by simp)
+  exact Prog.comp_ok cd p _ (p.comp μ .nil 0 0 0 0).bodies.length noFns [] noEnv _ (p.comp μ .nil 0 0 0 0).bodies 0 0 0 0
+    rfl hs.1.1.1 rfl .nil .nil 0 (Tied.nil _) [] [] [] [] (Known.nil μ cd _ _ _) hs.1.1.2 (by simp) (by simp) (by simp)
 
 /-- PLAIN. The kernel of a function's body computes the body: what its
     theorem about bytecode says of the kernel, it says of the function. -/
 theorem denote_plain (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
-    denote (p.kernel μ) cd = p.den μ cd .nil 0 0 :=
+    denote (p.kernel μ) cd = p.den μ cd noFns .nil 0 0 :=
   (plain_ok μ cd p hs).1
 
 /-- The same for a body that may revert: a call of its kernel does what a
     call of the body does. -/
 theorem outcome_plain (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
-    outcome (p.kernel μ) cd = p.out μ cd .nil 0 0 :=
+    outcome (p.kernel μ) cd = p.out μ cd noFns .nil 0 0 :=
   (plain_ok μ cd p hs).2
 
 end Adder

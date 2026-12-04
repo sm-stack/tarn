@@ -25,7 +25,7 @@ SELECTOR  := da5fb280
 SPONGE    := 0bda1d56
 KERNEL_AT := 0x00000000000000000000000000000000000A11b5
 
-.PHONY: check lean tamper diff regen proofs graphs evm verbatim marginal consts tools harness
+.PHONY: check lean tamper diff regen proofs graphs evm verbatim marginal consts tools harness forms
 
 check: lean tamper diff
 
@@ -52,6 +52,11 @@ tamper: lean
 	cd formal && lake env lean Tamper.lean && lake env lean LoopTamper.lean && lake env lean SpongeTamper.lean
 	cd formal && lake env lean FactsTamper.lean && lake env lean LoopFactsTamper.lean && lake env lean SpongeFactsTamper.lean
 	cd formal && lake env lean PlainFactsTamper.lean
+	# The sponge with the permutation called: its requirement, and the facts
+	# about its kernel of words and about the function's body.
+	cd formal && $(GEN) sponge-called tamper Poseidon2.SpongeCalledTamper Poseidon2.SpongeCalledArtifact ../artifacts/sponge-called.hex ../artifacts/sponge-called.ir ../artifacts/sponge-called.plan SpongeCalledTamper.lean
+	cd formal && $(GEN) sponge-called tamper-facts Poseidon2.SpongeCalledFactsTamper Poseidon2.SpongeCalledArtifact ../artifacts/sponge-called.hex ../artifacts/sponge-called.ir ../artifacts/sponge-called.facts SpongeCalledFactsTamper.lean
+	cd formal && lake env lean SpongeCalledTamper.lean && lake env lean SpongeCalledFactsTamper.lean
 
 # Against the baseline behind the same Solidity function: each build called
 # directly, then the straight-line build called from a Solidity contract.
@@ -67,6 +72,9 @@ diff: tools harness
 	# library's error, then any length.
 	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge.hex 6 5000 $(SPONGE) cap:0:8
 	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge.hex 6 500 $(SPONGE)
+	# The same sponge with the permutation called.
+	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge-called.hex 6 5000 $(SPONGE) cap:0:8
+	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge-called.hex 6 500 $(SPONGE)
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
@@ -75,6 +83,7 @@ regen: tools
 	cd formal && lake build Poseidon2.Source Poseidon2.Sponge Poseidon2.Plain
 	cd formal && lake env lean --run Export.lean > ../out/lean/permute.graph
 	cd formal && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
+	cd formal && lake env lean --run Export.lean sponge-called > ../out/lean/sponge-called.graph
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
 	# The same from ordinary functions. Its straight-line build is proved;
 	# its looped build is that of `permute-loop` and is not kept twice.
@@ -83,7 +92,19 @@ regen: tools
 	rm -f artifacts/permute-plain-loop.*
 	# The default search: the wider one takes four minutes here for under 1% of the gas.
 	$(ADDER) lean out/lean/sponge.graph artifacts sponge
+	# The sponge with the permutation as a function: both are kept, each
+	# with its theorem. `make forms` says which the optimizer would keep.
+	$(ADDER) lean out/lean/sponge-called.graph artifacts sponge-called
 	$(MAKE) proofs
+
+# The sponge laid out both ways, with the permutation called and with it in
+# place, and which the optimizer keeps for the calls expected (`--runs`).
+forms: tools
+	mkdir -p out/lean out/forms
+	cd formal && lake build Poseidon2.Source Poseidon2.Sponge Poseidon2.Plain
+	cd formal && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
+	cd formal && lake env lean --run Export.lean sponge-called > ../out/lean/sponge-called.graph
+	$(ADDER) lean out/lean/sponge-called.graph out/forms sponge --placed out/lean/sponge.graph
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
@@ -92,6 +113,7 @@ proofs:
 	cd formal && $(GEN) artifact Poseidon2.Artifact ../artifacts/permute.hex ../artifacts/permute.ir ../artifacts/permute.facts ../artifacts/permute.wit Poseidon2/Artifact.lean
 	cd formal && $(GEN) artifact Poseidon2.LoopArtifact ../artifacts/permute-loop.hex ../artifacts/permute-loop.ir ../artifacts/permute-loop.facts ../artifacts/permute-loop.wit Poseidon2/LoopArtifact.lean
 	cd formal && $(GEN) sponge structured Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts ../artifacts/sponge.plan Poseidon2/SpongeArtifact.lean
+	cd formal && $(GEN) sponge-called structured Poseidon2.SpongeCalledArtifact ../artifacts/sponge-called.hex ../artifacts/sponge-called.ir ../artifacts/sponge-called.facts ../artifacts/sponge-called.plan Poseidon2/SpongeCalledArtifact.lean
 
 graphs: tools
 	$(EXAMPLE) graphs out

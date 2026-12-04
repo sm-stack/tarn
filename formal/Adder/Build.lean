@@ -21,6 +21,8 @@ structure Build where
   /-- What the field arithmetic is modulo. `compile` starts from the
       modulus a kernel has by default (`Lang.lean`); `modulo` names another. -/
   modulus : Nat
+  /-- Functions are written in place where they are called (`inPlace`). -/
+  flat : Bool := false
 
 abbrev K := StateM Build
 
@@ -243,7 +245,7 @@ def loopOf (n : Word) (init : List V) (winit : List Word)
   let size := k + winit.length
   -- The body's first nodes are its parameters: residues, then words.
   let params := (List.range k).map Node.var ++ (List.range' k winit.length).map Node.wvar
-  let start : Build := ⟨params.reverse, size, s.bodies, [], s.modulus⟩
+  let start : Build := { rev := params.reverse, count := size, bodies := s.bodies, modulus := s.modulus, flat := s.flat }
   let (next, inner) := body ⟨size⟩ ((List.range k).map V.mk) ((List.range' k winit.length).map Word.mk) start
   let b := inner.bodies.length
   let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.1.map (·.id) ++ next.2.map (·.id)⟩]
@@ -259,7 +261,7 @@ def loopOf (n : Word) (init : List V) (winit : List Word)
   let modulus := if inner.modulus == s.modulus then s.modulus else 0
   (((List.range k).map fun j => ⟨s.count + j⟩, (List.range' k winit.length).map fun j => ⟨s.count + j⟩),
     { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires,
-      modulus := modulus })
+      modulus := modulus, flat := s.flat })
 
 /-- A loop whose state is field elements alone. -/
 def loopWith (n : Word) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := do
@@ -270,11 +272,57 @@ def loopWith (n : Word) (init : List V) (body : Turn → List V → K (List V)) 
 def loop (n : Word) (init : List V) (body : List V → K (List V)) : K (List V) :=
   loopWith n init fun _ => body
 
-/-- What a kernel builds (`Compiled`, in `Lang.lean`): its nodes, the
+/-- A function of the kernel: the number of its body, how many field
+    elements and how many words it gives, and the function itself, to write
+    in place where the kernel is built with no calls. -/
+structure Fn where
+  body : Nat
+  outs : Nat × Nat
+  inline : List V → List Word → K (List V × List Word)
+
+/-- A function of `k` field elements and `w` words. Its body is built on
+    its own, like a loop's, and sees nothing but its arguments; it may hold
+    loops and call functions made before it. A call of it is a `call` node
+    for each field element it gives and a `wcall` node for each word
+    (`Fn.call`). A requirement inside a function, like `modulo` there,
+    leaves the kernel's modulus 0. -/
+def fnOf (k w : Nat) (body : List V → List Word → K (List V × List Word)) : K Fn := fun s =>
+  let params := (List.range k).map Node.var ++ (List.range' k w).map Node.wvar
+  let start : Build := { rev := params.reverse, count := k + w, bodies := s.bodies, modulus := s.modulus, flat := s.flat }
+  let (next, inner) := body ((List.range k).map V.mk) ((List.range' k w).map Word.mk) start
+  if s.flat then (⟨0, (next.1.length, next.2.length), body⟩, s)
+  else
+    let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.1.map (·.id) ++ next.2.map (·.id)⟩]
+    let modulus := if inner.modulus == s.modulus && inner.requires.isEmpty then s.modulus else 0
+    (⟨inner.bodies.length, (next.1.length, next.2.length), body⟩, { s with bodies := bodies, modulus := modulus })
+
+/-- The function's results on some arguments. -/
+def Fn.call (f : Fn) (xs : List V) (ws : List Word) : K (List V × List Word) := fun s =>
+  if s.flat then f.inline xs ws s
+  else
+    let args := xs.map (·.id) ++ ws.map (·.id)
+    let nodes := ((List.range f.outs.1).map fun j => Node.call f.body args j) ++
+      ((List.range' f.outs.1 f.outs.2).map fun j => Node.wcall f.body args j)
+    (((List.range f.outs.1).map fun j => ⟨s.count + j⟩, (List.range' f.outs.1 f.outs.2).map fun j => ⟨s.count + j⟩),
+      { s with rev := nodes.reverse ++ s.rev, count := s.count + nodes.length })
+
+/-- The one field element of a function that gives one and no word. -/
+def Fn.one (f : Fn) (xs : List V) (ws : List Word) : K V := do
+  let (out, _) ← f.call xs ws
+  match out with
+  | [v] => return v
+  | _ => const 0
+
+/-- The same kernel with every function written in place where it is
+    called: the nodes of its body there, and no `call`. -/
+def inPlace {α : Type} (k : K α) : K α := fun s => k { s with flat := true }
+
+/-- What a kernel builds (`Compiled`, in `Lang.lean`)
+: its nodes, the
     positions of its outputs, its loop bodies, what it requires, and its
     modulus, which is the default of `Lang.lean` unless `modulo` named one. -/
 def compile (k : K (List V)) : Compiled :=
-  let r := k ⟨[], 0, [], [], Compiled.empty.modulus⟩
+  let r := k { rev := [], count := 0, bodies := [], modulus := Compiled.empty.modulus }
   ⟨r.2.rev.reverse, r.1.map (·.id), r.2.bodies, r.2.requires.reverse, r.2.modulus⟩
 
 /-- What a kernel computes: its output values on the given calldata, which a

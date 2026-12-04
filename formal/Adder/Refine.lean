@@ -1990,6 +1990,87 @@ theorem below_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)
     rw [calledBelow_at μ cd hBI n hfn, calledBelow_at μ cd hBS s hlt]
     exact hrel ai as hai has hσ
 
+/-- The bounds a body starts from where it stands for body `s` of the
+    source: those of the bodies that stand for a body of the source before
+    `s`, which are the ones that body may name. Any other keeps its place
+    and loses its bounds, so that nothing is said of it. -/
+def invsSeen (s : Nat) : List (List Nat × Nat) → List (List Nat × Nat)
+  | [] => []
+  | (inv, sb) :: l => (if sb < s then (inv, sb) else ([], sb)) :: invsSeen s l
+
+/-- The same for the functions: one that stands for a body of the source
+    not before `s` keeps no bound on its results. -/
+def fnsSeen (s : Nat) : List (Nat × List Nat × List Nat × Nat) → List (Nat × List Nat × List Nat × Nat)
+  | [] => []
+  | (f, inv, out, sb) :: l => (if sb < s then (f, inv, out, sb) else (f, inv, [], sb)) :: fnsSeen s l
+
+theorem nth?_seen {s : Nat} : ∀ (l : List (List Nat × Nat)) (b : Nat) (inv : List Nat) (sb : Nat),
+    nth? (invsSeen s l) b = some (inv, sb) → (nth? l b = some (inv, sb) ∧ sb < s) ∨ inv = []
+  | [], _, _, _, h => by simp [invsSeen, nth?] at h
+  | (inv0, sb0) :: l, 0, inv, sb, h => by
+      simp only [invsSeen, nth?] at h
+      rcases Nat.lt_or_ge sb0 s with hlt | hge
+      · rw [if_pos hlt] at h
+        cases h
+        exact Or.inl ⟨rfl, hlt⟩
+      · rw [if_neg (Nat.not_lt.mpr hge)] at h
+        cases h
+        exact Or.inr rfl
+  | (inv0, sb0) :: l, b + 1, inv, sb, h => by
+      simp only [invsSeen, nth?] at h ⊢
+      exact nth?_seen l b inv sb h
+
+theorem lookup_seen {s : Nat} : ∀ (l : List (Nat × List Nat × List Nat × Nat)) (f : Nat) (inv out : List Nat) (sb : Nat),
+    lookup (fnsSeen s l) f = some (inv, out, sb) → (lookup l f = some (inv, out, sb) ∧ sb < s) ∨ out = []
+  | [], _, _, _, _, h => by simp [fnsSeen, lookup] at h
+  | (f0, inv0, out0, sb0) :: l, f, inv, out, sb, h => by
+      simp only [fnsSeen] at h
+      rcases Nat.lt_or_ge sb0 s with hlt | hge
+      · rw [if_pos hlt] at h
+        simp only [lookup] at h ⊢
+        split at h
+        · rename_i hf
+          cases h
+          exact Or.inl ⟨by rw [if_pos hf], hlt⟩
+        · rename_i hf
+          rw [if_neg hf]
+          exact lookup_seen l f inv out sb h
+      · rw [if_neg (Nat.not_lt.mpr hge)] at h
+        simp only [lookup] at h ⊢
+        split at h
+        · cases h
+          exact Or.inr rfl
+        · rename_i hf
+          rw [if_neg hf]
+          exact lookup_seen l f inv out sb h
+
+/-- With the first `n` bodies checked, what they compute is related to
+    what the bodies of the source before `s` compute, for each of them
+    that stands for one of those. This is what the check of body `n`
+    starts from, where it stands for body `s`: bodies that stand for a
+    later one are not its to name. -/
+theorem seen_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
+    {fns : List (Nat × List Nat × List Nat × Nat)} {n : Nat} (s : Nat) (h : Rels μ cd Bs Ba invs fns n) :
+    LoopsRel μ (invsSeen s (invs.take n)) (fnsSeen s (fnsBelow n fns)) (loopsBelow μ cd Ba n) (loopsBelow μ cd Bs s) := by
+  constructor
+  · intro b inv sb hb r σi σs hr hσ
+    rcases nth?_seen _ b inv sb hb with ⟨hb, hlt⟩ | rfl
+    · obtain ⟨hbn, hb'⟩ := nth?_take invs n b _ hb
+      obtain ⟨BI, BS, hBI, hBS, hrel⟩ := (h b hbn).1 inv sb hb'
+      show StateRel μ inv ((loopsBelow μ cd Ba n).turned b r σi) ((loopsBelow μ cd Bs s).turned sb r σs)
+      rw [loopsBelow_at μ cd hBI n hbn, loopsBelow_at μ cd hBS s hlt]
+      exact hrel r σi σs hr hσ
+    · intro j b' hj
+      simp [nth?] at hj
+  · intro f inv out sb hf ai as hai has hσ
+    rcases lookup_seen _ f inv out sb hf with ⟨hf, hlt⟩ | rfl
+    · obtain ⟨hfn, hf'⟩ := lookup_below fns f _ hf
+      obtain ⟨BI, BS, hBI, hBS, hrel⟩ := (h f hfn).2 inv out sb hf'
+      rw [calledBelow_at μ cd hBI n hfn, calledBelow_at μ cd hBS s hlt]
+      exact hrel ai as hai has hσ
+    · intro j b' hj
+      simp [nth?] at hj
+
 /-- With every body checked, the two kernels' loops and functions are related. -/
 theorem loops_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
     {fns : List (Nat × List Nat × List Nat × Nat)} (h : Rels μ cd Bs Ba invs fns Ba.length)

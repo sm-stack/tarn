@@ -521,7 +521,7 @@ plain_kernel listState
 
 def nested (x n : Nat) : Nat := iterate n (felt x) fun _ acc => iterate n acc fun _ b => fmul b b
 
-/-- error: the reader cannot read a loop: it is inside a loop's body -/
+/-- error: the reader cannot read a loop: it is inside a loop's body: put it in a function the body calls (`plain_fn`) -/
 #guard_msgs in
 plain_kernel nested
 
@@ -559,5 +559,107 @@ plain_kernel constantSecond
 def constantFirst (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd c (fmul acc x)) 5
 
 plain_kernel constantFirst
+
+/-! ### Functions kept as functions
+
+A function marked `@[plain_fn]` is read once, as a body of its own, and
+each use of it is a call. -/
+
+/-- A function of two numbers. -/
+@[plain_fn] def sq (x c : Nat) : Nat := fadd (fmul x x) c
+
+/-- Called twice: one body, body 0 of the kernel, and two calls. Its
+    arguments and its result are words, read as field elements where field
+    arithmetic takes them. -/
+def sqTwice (a b : Nat) : Nat := fmul (sq a 3) (sq b 5)
+
+plain_kernel sqTwice
+
+example : sqTwice.expr =
+    .fn 0 2 (.ret [.fadd false true (.fmul true true (.var 0) (.var 0)) (.var 1)])
+      (.call 0 [.arg 4, .num 3] 1
+        (.call 0 [.arg 36, .num 5] 1 (.ret [.fmul true true (.var 0) (.var 1)]))) := rfl
+
+/-- The same function has a second kernel with `sq` written out where it
+    is called, as with no mark; both theorems state `sqTwice`. -/
+example : sqTwice.placed.expr =
+    .ret [.fmul false false (.fadd false true (.fmul true true (.arg 4) (.arg 4)) (.num 3))
+      (.fadd false true (.fmul true true (.arg 36) (.arg 36)) (.num 5))] := rfl
+
+example (cd : Call) : denote sqTwice.kernel cd = [sqTwice (cd 4) (cd 36)] := sqTwice.denote cd
+example (cd : Call) : denote sqTwice.placed.kernel cd = [sqTwice (cd 4) (cd 36)] := sqTwice.placed.denote cd
+
+/-- A function that holds a loop. Its body is body 1 of the kernel, after
+    the body of its loop. -/
+@[plain_fn] def squares (acc n : Nat) : Nat := iterate n acc fun _ b => fmul b b
+
+/-- A loop inside a loop, which `nested` below writes directly and is
+    refused: here the inner loop is in a function the outer loop's body
+    calls. The count is carried into the body as a word, an argument of the
+    call. There is one kernel: with `squares` written out, a loop would
+    lie inside a loop. -/
+def nestedThrough (x n : Nat) : Nat := iterate n (felt x) fun _ acc => squares acc n
+
+plain_kernel nestedThrough
+
+example : nestedThrough.expr =
+    .fn 1 2
+      (.loop (.var 1) [.var 0] [true] [] [] (.ret [.fmul true true (.var 0) (.var 0)]) (.ret [.var 2]))
+      (.loop (.arg 36) [.felt (.arg 4)] [true] [.arg 36] [] (.call 1 [.var 0, .var 1] 1 (.ret [.var 2]))
+        (.ret [.var 0])) := rfl
+
+/-- A function that returns a pair: a call binds both. -/
+@[plain_fn] def sumAnd (a b : Nat) : Nat × Nat := (fadd a b, a)
+
+def usesPair (a b : Nat) : List Nat :=
+  let (s, t) := sumAnd a b
+  [s, t]
+
+plain_kernel usesPair
+
+example : usesPair.expr =
+    .fn 0 2 (.ret [.fadd true true (.var 0) (.var 1), .var 0])
+      (.call 0 [.arg 4, .arg 36] 2 (.ret [.var 0, .var 1])) := rfl
+
+/-- A function that calls a function: each is read once, the one called
+    first. -/
+@[plain_fn] def quad (x : Nat) : Nat := sq (sq x 1) 2
+
+def usesQuad (x : Nat) : Nat := wadd (quad x) (sq x 7)
+
+plain_kernel usesQuad
+
+example : usesQuad.expr =
+    .fn 0 2 (.ret [.fadd false true (.fmul true true (.var 0) (.var 0)) (.var 1)])
+      (.fn 1 1 (.call 0 [.var 0, .num 1] 1 (.call 0 [.var 1, .num 2] 1 (.ret [.var 2])))
+        (.call 1 [.arg 4] 1 (.call 0 [.arg 4, .num 7] 1 (.ret [.op2 .add (.var 0) (.var 1)])))) := rfl
+
+/-! ### Functions kept as functions, refused -/
+
+@[plain_fn] def ofCall (cd : Call) (x : Nat) : Nat := wadd (cd 4) x
+
+def usesCall (cd : Call) (x : Nat) : Nat := ofCall cd (wadd x 1)
+
+/-- error: the reader cannot read a call of Adder.ReadTest.ofCall, a function kept as one (`plain_fn`): its parameters are not all numbers -/
+#guard_msgs in
+plain_kernel usesCall
+
+@[plain_fn] def countDown : Nat → Nat → Nat
+  | 0, a => a
+  | n + 1, a => countDown n (fadd a 1)
+
+def usesRecursion (x n : Nat) : Nat := countDown n x
+
+/-- error: the reader cannot read a call of Adder.ReadTest.countDown, a function kept as one (`plain_fn`): it is defined by recursion -/
+#guard_msgs in
+plain_kernel usesRecursion
+
+@[plain_fn] def asks (x : Nat) : Outcome := .require x [] <| .returns [x]
+
+def usesAsks (x : Nat) : Outcome := asks (wadd x 1)
+
+/-- error: the reader cannot read a call of Adder.ReadTest.asks, a function kept as one (`plain_fn`): it returns neither a number nor a tuple of numbers -/
+#guard_msgs in
+plain_kernel usesAsks
 
 end Adder.ReadTest

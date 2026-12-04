@@ -48,4 +48,34 @@ def hashUpTo5 : K (List V) := do
   let (t0, _, _, _) ← permuteState d (← s0 + (← arg 4), ← s1 + fifth, s2, s3)
   return [← ite short s0 t0]
 
+/-- The permutation as a function of the kernel: its code is laid out once,
+    and each use of it is a call. The diagonal is the function's own. -/
+def permutation : K Fn :=
+  fnOf 4 0 fun xs _ =>
+    match xs with
+    | [a, b, c, e] => do
+      let d : State := (← const diag.1, ← const diag.2.1, ← const diag.2.2.1, ← const diag.2.2.2)
+      let (s0, s1, s2, s3) ← permuteState d (a, b, c, e)
+      return ([s0, s1, s2, s3], [])
+    | _ => pure ([], [])
+
+/-- `hashUpTo5` with the permutation called: the same sponge, where the two
+    permutations are one stretch of code. -/
+def hashUpTo5Called : K (List V) := do
+  let permute ← permutation
+  let len ← argWord 0
+  requireElse (← both (← below (← num 1) len) (← below len (← num 6))) invalidHashLength
+  let third ← counted (← below (← num 2) len) (← arg 3)
+  let capacity ← (← len.toField) * (← const (2 ^ 64))
+  let (s, _) ← permute.call [← arg 1, ← arg 2, third, capacity] []
+  match s with
+  | [s0, s1, s2, s3] => do
+    let short ← below (← argWord 0) (← num 4)
+    let fifth ← counted (← equal (← argWord 0) (← num 5)) (← arg 5)
+    let (t, _) ← permute.call [← s0 + (← arg 4), ← s1 + fifth, s2, s3] []
+    match t with
+    | t0 :: _ => return [← ite short s0 t0]
+    | [] => return []
+  | _ => return []
+
 end Poseidon2

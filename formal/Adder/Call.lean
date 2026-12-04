@@ -453,4 +453,90 @@ theorem call_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
     · cases h
   · cases h
 
+/-- RETURN, in a function's body, whose parameters are the arguments and,
+    after them, the return address. -/
+theorem ret_fn [Modulus μ] {cd : Call} {L : Loops} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {next outs : List Nat} {k n : Nat} {a : CState} {w : List Nat}
+    (h : retOk μ c next k outs n a w = true) {args : List Nat} {ρ : Nat} {m : Machine}
+    (hm : StateOk μ cd L (callEnv (args ++ [ρ])) g a m) (hk : args.length = k) (hρ : isDest c.code ρ = true)
+    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L (callEnv (args ++ [ρ])) g (nth next o) < W) →
+      Q ⟨ρ, outs.map (fun o => den μ cd L (callEnv (args ++ [ρ])) g (nth next o)), mem'⟩) : Q m := by
+  have henv : callEnv (args ++ [ρ]) k = ρ := by
+    subst hk
+    exact nth_append_length args ρ
+  refine ret_to hc hQ h hm (by rw [henv]; exact hρ) (fun mem' hw => ?_)
+  rw [henv]
+  exact kont mem' hw
+
+/-! ### What a piece of code does not reach
+
+A loop's code sees its state and the literals under it. What else lies on
+the stack, a value read after the loop or a function's return address, is
+put aside while the loop is followed: no instruction reaches under the
+slots it takes (`step_under`), so the loop does the same over it. -/
+
+/-- State `top` is `a` with only its first `n` slots, and `after` is `b`
+    over the slots of `a` that were put aside. -/
+def underOk (n : Nat) (a top b after : CState) : Bool :=
+  decide (top = ⟨a.pc, a.tags.take n, a.mem⟩) && decide (after = ⟨b.pc, b.tags ++ a.tags.drop n, b.mem⟩)
+
+theorem rel_split {α β : Type} {R : α → β → Prop} : ∀ (n : Nat) (ts : List α) (st : List β), Rel R ts st →
+    ∃ s1 s2, st = s1 ++ s2 ∧ Rel R (ts.take n) s1 ∧ Rel R (ts.drop n) s2
+  | 0, ts, st, h => ⟨[], st, rfl, by simp [Rel], by simpa using h⟩
+  | _ + 1, [], [], _ => ⟨[], [], rfl, by simp [Rel], by simp [Rel]⟩
+  | _ + 1, [], _ :: _, h => by simp [Rel] at h
+  | _ + 1, _ :: _, [], h => by simp [Rel] at h
+  | n + 1, t :: ts, v :: st, h => by
+      obtain ⟨s1, s2, rfl, h1, h2⟩ := rel_split n ts st h.2
+      exact ⟨v :: s1, s2, rfl, ⟨h.1, h1⟩, h2⟩
+
+/-- UNDER. What is proved of the code from the top slots of a state alone,
+    for every set of machines that goes back a step, holds over the slots
+    under them, which come out as they were. -/
+theorem under_to {cd : Call} {L : Loops} {env : Env} {g : List Node} {code : List Nat}
+    {Q : Machine → Prop} (hQ : Back cd code Q) {n : Nat} {a top b after : CState}
+    (h : underOk n a top b after = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+    (hin : ∀ (Q' : Machine → Prop), Back cd code Q' → ∀ m0, StateOk μ cd L env g top m0 →
+      (∀ m1, StateOk μ cd L env g b m1 → Q' m1) → Q' m0)
+    (kont : ∀ m', StateOk μ cd L env g after m' → Q m') : Q m := by
+  simp only [underOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, hmem⟩ := hm
+  obtain ⟨s1, s2, rfl, h1, h2⟩ := rel_split n a.tags st hst
+  refine hin (fun m => Q (m.under s2)) (back_under hQ s2) ⟨mpc, s1, mem⟩ ⟨hpc, h1, hmem⟩ (fun m1 hm1 => ?_)
+  obtain ⟨m1pc, st1, mem1⟩ := m1
+  obtain ⟨hpc1, hst1, hmem1⟩ := hm1
+  exact kont _ ⟨hpc1, rel_append _ _ hst1 h2, hmem1⟩
+
+/-! ### A body by its nodes
+
+What body `b` of a kernel computes, stated with the body's nodes and next
+values as they are named, and not as the parts of the body found: a
+generated file's types then match as written, and Lean's elaborator does
+not unfold a body of a thousand nodes to compare it with itself. -/
+
+theorem calledOf_body (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {nodes : List Node} {next : List Nat}
+    (h : bodyAt bodies f = some ⟨nodes, next⟩) (args : List Nat) :
+    (loopsOf μ cd bodies).called f args = applied μ cd (loopsBelow μ cd bodies f) nodes next args :=
+  calledOf_at μ cd h args
+
+theorem calledBelow_body (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {nodes : List Node} {next : List Nat}
+    (h : bodyAt bodies f = some ⟨nodes, next⟩) (n : Nat) (hf : f < n) (args : List Nat) :
+    (loopsBelow μ cd bodies n).called f args = applied μ cd (loopsBelow μ cd bodies f) nodes next args :=
+  calledBelow_at μ cd h n hf args
+
+theorem turnedOf_body (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {nodes : List Node} {next : List Nat}
+    (h : bodyAt bodies b = some ⟨nodes, next⟩) {size : Nat} (hs : next.length = size) (r : Nat) (σ : List Nat) :
+    (loopsOf μ cd bodies).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) nodes next size r σ := by
+  subst hs
+  exact loopsOf_at μ cd h r σ
+
+theorem turnedBelow_body (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {nodes : List Node} {next : List Nat}
+    (h : bodyAt bodies b = some ⟨nodes, next⟩) {size : Nat} (hs : next.length = size) (n : Nat) (hb : b < n)
+    (r : Nat) (σ : List Nat) :
+    (loopsBelow μ cd bodies n).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) nodes next size r σ := by
+  subst hs
+  exact loopsBelow_at μ cd h n hb r σ
+
 end Adder

@@ -9,5 +9,6 @@ import Poseidon2.Plain
 def main (args : List String) : IO Unit :=
   match args with
   | ["sponge"] => Adder.exportGraph Poseidon2.hashUpTo5
+  | ["sponge-called"] => Adder.exportGraph Poseidon2.hashUpTo5Called
   | ["plain"] => Adder.exportGraph Poseidon2.permutePlain.kernel
   | _ => Adder.exportGraph Poseidon2.permute

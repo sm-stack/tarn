@@ -36,4 +36,30 @@ def roundsPlain (x n : Nat) : Outcome :=
 
 plain_kernel roundsPlain
 
+/-! ### Functions kept as functions
+
+`@[plain_fn]` keeps a function a function of the kernel where another calls
+it: its code is laid out once. The two functions below are stated like any
+other, by what they are; each also has the kernel where `powerOf` and
+`bothOf` are written out where they are called (`twoPowersPlain.placed`),
+if that can be read: `towerPlain`'s would hold a loop inside a loop. -/
+
+/-- `x ^ n` in the field. A function that holds a loop. -/
+@[plain_fn] def powerOf (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
+
+/-- `x ^ n + (x + 1) ^ n`: one function, called twice. -/
+def twoPowersPlain (x n : Nat) : Nat := fadd (powerOf x n) (powerOf (fadd x 1) n)
+
+plain_kernel twoPowersPlain
+
+/-- `a ^ n + x ^ n`: a function that calls a function. -/
+@[plain_fn] def bothOf (a x n : Nat) : Nat := fadd (powerOf a n) (powerOf x n)
+
+/-- From `x`, `m` times `acc := acc ^ n + x ^ n`: a loop whose body calls a
+    function, which calls the function that holds a loop. -/
+def towerPlain (x n m : Nat) : Nat :=
+  (iterate m (felt x, felt x, n) fun _ s => (bothOf s.1 s.2.1 s.2.2, s.2.1, s.2.2)).1
+
+plain_kernel towerPlain
+
 end Control

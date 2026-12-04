@@ -9,6 +9,8 @@ import Poseidon2.Plain
 def main (args : List String) : IO UInt32 :=
   match args with
   | "sponge" :: rest => Adder.Gen.main Poseidon2.hashUpTo5 "Poseidon2.hashUpTo5" ["Poseidon2.Sponge"] rest
+  | "sponge-called" :: rest =>
+    Adder.Gen.main Poseidon2.hashUpTo5Called "Poseidon2.hashUpTo5Called" ["Poseidon2.Sponge"] rest
   | "plain" :: rest =>
     Adder.Gen.main Poseidon2.permutePlain.kernel "Poseidon2.permutePlain.kernel" ["Poseidon2.Plain"] rest
   | _ => Adder.Gen.main Poseidon2.permute "Poseidon2.permute" ["Poseidon2.Source"] args

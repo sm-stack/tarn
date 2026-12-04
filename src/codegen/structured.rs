@@ -8,8 +8,8 @@
 //! A loop keeps its state on the stack under a counter: the head tests the
 //! counter, the body is scheduled from that layout back to it with the next
 //! state and one turn fewer, and the code after the loop starts from the state
-//! the last turn left. Only literals and calldata words may sit under the
-//! state while the loop runs.
+//! the last turn left. Only literals and calldata words are read from under
+//! the state while the loop runs.
 //!
 //! A requirement becomes a JUMPI over a REVERT with its data, as soon as the
 //! word it tests is there and those before it are tested: the code after it
@@ -28,14 +28,28 @@
 //! words it returns: stored once, loaded with a PUSH and an MLOAD at each
 //! read. The checkers follow both already.
 //!
+//! A function of the kernel is laid out once, after the kernel's own code,
+//! and called: the arguments on top of the stack, the first topmost, then
+//! the return address and the entry are pushed, and a JUMP. Its code starts
+//! from that stack, keeps its own copy of p and of its wide constants, and
+//! ends with its results in the arguments' place under the return address,
+//! which its last JUMP takes. A call is one operation for the scheduler,
+//! at the function's modelled gas. What a loop's code does not see, a
+//! value read after the loop or a function's return address, is put under
+//! the constants before the loop starts: the checker follows the loop
+//! with that part of the stack put aside.
+//!
 //! Not done: an input read on both sides of a branch is loaded before it,
-//! even if one side could do without; a loop may not sit inside a branch.
+//! even if one side could do without; a loop may not sit inside a branch,
+//! nor a branch in a function; a loop whose body calls reads no table.
 //!
 //! A loop tests its counter below its body and is entered at the test, one
 //! jump a turn. Where each slot of its state lies at the test, and whether a
 //! turn counts down first or last, are tried in turn (`Shape`).
 
 use super::*;
+use crate::words::Places;
+use std::collections::BTreeMap;
 
 pub struct Structured {
     pub code: Vec<u8>,
@@ -56,6 +70,20 @@ pub struct Structured {
     /// up to the REVERT of each requirement, and through each side of each
     /// branch to where the two meet.
     pub paths: Vec<u32>,
+    /// Places in `code` holding a two-byte offset into this code itself: a
+    /// jump's target, the address a call returns to. They move with the code.
+    pub jumps: Vec<usize>,
+    /// Places holding the entry of a function, and the function's number:
+    /// filled in where the function's code is placed.
+    pub calls: Vec<(usize, usize)>,
+}
+
+/// A function of a kernel, laid out once: how many arguments it takes and
+/// results it leaves, and its code, as if it started at offset 0.
+pub struct Function {
+    args: usize,
+    results: usize,
+    built: Structured,
 }
 
 impl Structured {
@@ -205,6 +233,14 @@ struct At {
 struct Emitter<'a> {
     low: &'a Lowered,
     opt: &'a Options,
+    /// The number of each body in the kernel of words.
+    numbers: &'a [usize],
+    /// Each call the operations make: the function's number, and its
+    /// results, the first on top.
+    sites: Vec<(usize, Vec<u32>)>,
+    /// See `Structured::jumps` and `Structured::calls`.
+    rets: Vec<usize>,
+    calls: Vec<(usize, usize)>,
     /// The options for a loop's body: a call runs it many times, so there a
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
@@ -284,7 +320,9 @@ fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
                 for &i in &low.loops[l as usize].init {
                     live[i as usize] = true;
                 }
-                live[low.loops[l as usize].count as usize] = true;
+                if let Some(count) = low.loops[l as usize].count {
+                    live[count as usize] = true;
+                }
             }
             op => {
                 for (x, _) in op.reads(false) {
@@ -315,8 +353,42 @@ impl<'a> Emitter<'a> {
         self.steps += 1;
     }
 
+    /// Append the code of a schedule. A call ends the piece being laid out
+    /// at its JUMP, which the checker follows by the function's own check:
+    /// the return address is the JUMPDEST after it, and the entry is filled
+    /// in where the function is placed.
+    fn append(&mut self, state: &State) {
+        for (bytes, wit, call) in state.chunks() {
+            let Some(site) = call else {
+                self.steps += instructions(&bytes);
+                self.wit.extend(wit);
+                self.code.extend(bytes);
+                continue;
+            };
+            // PUSH2 return, PUSH2 entry; then JUMP and JUMPDEST.
+            let cut = bytes.len() - 2;
+            self.steps += instructions(&bytes[..cut]);
+            self.code.extend(&bytes[..cut]);
+            let (ret, entry) = (self.code.len() - 5, self.code.len() - 2);
+            let back = self.base + self.code.len() + 1;
+            self.code[ret] = (back >> 8) as u8;
+            self.code[ret + 1] = back as u8;
+            self.rets.push(ret);
+            let (function, results) = self.sites[site as usize].clone();
+            self.calls.push((entry, function));
+            let results: Vec<String> = results.iter().map(|&v| self.position[v as usize].to_string()).collect();
+            self.cut_with(&format!("CALL {function}"), &format!(" ; {}", results.join(" ")));
+            self.code.extend([0x56, 0x5b]);
+            self.steps = 1;
+        }
+    }
+
     /// End the piece being laid out, as plan line `head`.
     fn cut(&mut self, head: &str) {
+        self.cut_with(head, "");
+    }
+
+    fn cut_with(&mut self, head: &str, more: &str) {
         let named: Vec<u32> = self.wit.drain(..).collect();
         let wit: Vec<String> = named
             .iter()
@@ -324,7 +396,7 @@ impl<'a> Emitter<'a> {
             .flatten()
             .map(|&id| self.position[id as usize].to_string())
             .collect();
-        self.plan.push(format!("{head} {} : {}", self.steps, wit.join(" ")));
+        self.plan.push(format!("{head} {} : {}{more}", self.steps, wit.join(" ")));
         self.steps = 0;
     }
 
@@ -341,10 +413,7 @@ impl<'a> Emitter<'a> {
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt, tidy)?;
         let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
-        let bytes = best.bytes();
-        self.steps += instructions(&bytes);
-        self.wit.extend(best.witness());
-        self.code.extend(bytes);
+        self.append(best);
         Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost })
     }
 
@@ -352,6 +421,9 @@ impl<'a> Emitter<'a> {
     /// of the schedules the search ends with, the cheapest once it is there,
     /// which need not be the cheapest before.
     fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
+        if ops.is_empty() {
+            return self.settle(at, need, done);
+        }
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt, false)?;
         // The cheapest before goes first and stays unless another is cheaper there.
@@ -364,10 +436,8 @@ impl<'a> Emitter<'a> {
             }
         }
         let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
-        let bytes = state.bytes();
-        self.steps += instructions(&bytes) + instructions(&moves);
-        self.wit.extend(state.witness());
-        self.code.extend(bytes);
+        self.append(state);
+        self.steps += instructions(&moves);
         self.code.extend(moves);
         Ok(At { stack, cost: at.cost + cost })
     }
@@ -412,7 +482,7 @@ impl<'a> Emitter<'a> {
 
     /// Bring the condition of a branch to the top and take it off.
     fn branch_ops(&self, c: u32) -> Vec<Op> {
-        vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![] }]
+        vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }]
     }
 
     /// Test the requirements that are due once operation `id` of the kernel
@@ -464,7 +534,7 @@ impl<'a> Emitter<'a> {
             LOp::Const(c) | LOp::Num(c) if !self.pinned(value) => (vec![IMM], vec![c]),
             _ => (vec![value], vec![]),
         };
-        vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None, places: vec![] }]
+        vec![Op { req, imms, commutes: false, result: Some(ite as u32), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }]
     }
 
     fn pinned(&self, id: u32) -> bool {
@@ -476,7 +546,7 @@ impl<'a> Emitter<'a> {
     /// counter. One that is a calldata word is loaded there by `lay_loop`.
     fn enter(&self, l: usize) -> Op {
         let (mut req, mut imms) = (Vec::new(), Vec::new());
-        let (count, size) = (self.low.loops[l].count, self.low.loops[l].init.len());
+        let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
         let on_top = self.shapes[l].order.last() == Some(&size);
         for &slot in &self.shapes[l].order {
             let v = if slot == size { count } else { self.low.loops[l].init[slot] };
@@ -491,12 +561,12 @@ impl<'a> Emitter<'a> {
                 _ => req.push(v),
             }
         }
-        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![] }
+        Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
     }
 
     /// Lay out loop `l`: its head, its body, and the way out.
     fn lay_loop(&mut self, l: usize, at: At, need: &mut Vec<u32>) -> Result<At, String> {
-        let (count, size) = (self.low.loops[l].count, self.low.loops[l].init.len());
+        let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
         let ids = self.loops[l].clone();
 
         // Nothing dead rides through the loop, and nothing computed before it:
@@ -528,13 +598,36 @@ impl<'a> Emitter<'a> {
         if let (LOp::Word(offset), false) = (self.low.ops[count as usize], on_top) {
             let loaded = self.loops[l].loaded;
             need[loaded as usize] += 1;
-            entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![] });
+            entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         }
         entering.push(self.enter(l));
         let at = self.run_with(&entering, at, need, true)?;
-        let kept = |v: u32| v == self.p || matches!(self.low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_)));
-        if !at.stack.iter().all(|&v| kept(v)) {
-            return Err("a value computed before a loop is read after it: carry it in the loop's state".into());
+        // Under the state the loop's code sees p, constants and calldata
+        // words. What else is still read after the loop, and in a function
+        // its return address, goes under those: the loop's code does not
+        // reach there, and the checker follows it with that part put aside.
+        let p = self.p;
+        let low = self.low;
+        let kept = move |v: u32| v == p || matches!(low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_)));
+        let ordered = |under: &[u32]| {
+            let first = under.iter().position(|&v| kept(v)).unwrap_or(under.len());
+            under[first..].iter().all(|&v| kept(v))
+        };
+        let at = if ordered(&at.stack) {
+            at
+        } else {
+            // The state is on the stack by now, in the names it has at the test.
+            let entered = shape.order.len() - if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 1 } else { 0 };
+            let top: Vec<u32> = shape.order[..entered].iter().map(|&slot| if slot == size { ids.ctr } else { ids.state[slot] }).collect();
+            let mut alive = need.clone();
+            top.iter().for_each(|&v| alive[v as usize] += 1);
+            let under = at.stack.len();
+            let with: Vec<u32> = at.stack.iter().chain(&top).copied().collect();
+            let at = self.settle(At { stack: with, cost: at.cost }, &alive, |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]))?;
+            At { stack: at.stack[..under].to_vec(), cost: at.cost }
+        };
+        if self.low.loops[l].body.loops.iter().any(|inner| inner.count.is_none()) && !self.tables[l].is_empty() {
+            return Err("a loop that calls a function and reads a table: a call forgets memory".into());
         }
         if let (LOp::Word(offset), true) = (self.low.ops[count as usize], on_top) {
             self.code.extend(push_bytes(U256::from(offset)));
@@ -548,7 +641,7 @@ impl<'a> Emitter<'a> {
         self.code.push(0x56);
         self.steps += 1;
         // The body is this loop's own in the kernel of words.
-        self.cut(&format!("LOOP {l} {} {size}", self.position[count as usize]));
+        self.cut(&format!("LOOP {} {} {size}", self.numbers[l], self.position[count as usize]));
 
         let rest = at.stack.clone();
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
@@ -601,7 +694,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Lay out `region`, then `tail`.
-    fn region(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, tail: Vec<Op>) -> Result<At, String> {
+    fn region(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
         let mut pending: Vec<Op> = Vec::new();
         for id in 0..self.low.ops.len() {
             if self.region[id] != region {
@@ -647,7 +740,7 @@ impl<'a> Emitter<'a> {
             // one copy of each value still read, nothing else.
             self.plan.push("ELSE".into());
             let start = At { stack: at.stack.clone(), cost: 0 };
-            let fell = self.region(other, start, &mut need_other, self.arm_end(id, y))?;
+            let fell = self.region(other, start, &mut need_other, self.arm_end(id, y), None)?;
             let after = need_other.clone();
             let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
             let fell = self.settle(fell, &after, clean)?;
@@ -659,7 +752,7 @@ impl<'a> Emitter<'a> {
             self.plan.push("THEN".into());
             self.place(to_taken);
             let start = At { stack: at.stack.clone(), cost: 0 };
-            let took = self.region(taken, start, &mut need_taken, self.arm_end(id, x))?;
+            let took = self.region(taken, start, &mut need_taken, self.arm_end(id, x), None)?;
             assert_eq!(need_taken, after, "the two sides of a branch leave different reads ahead");
             let meet = fell.stack.clone();
             let took = self.settle(took, &after, |stack| stack == &meet[..])?;
@@ -677,25 +770,85 @@ impl<'a> Emitter<'a> {
             }
         }
         pending.extend(tail);
-        self.run(&pending, at, need)
+        match target {
+            Some(layout) => {
+                // p was kept for every turn of the loops: now it is read by
+                // what is left, and then dropped.
+                need[self.p as usize] = pending.iter().flat_map(|op| op.values()).filter(|&v| v == self.p).count() as u32;
+                self.run_to(&pending, at, need, |stack| stack == layout)
+            }
+            None => self.run(&pending, at, need),
+        }
     }
 }
 
-/// The plan is for the check against the kernel of words: `position[i]` is
-/// the node of lowered operation `i` in that kernel, and `bodies[l][i]` the
-/// node of operation `i` of loop `l`'s body in its body there. `base` is the
-/// offset the code is placed at: 0 for a contract of one function.
-pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>]) -> Result<Structured, String> {
+/// The functions `low` calls, from its own code, its loops' bodies and
+/// their own: each by its number, with its body and how many arguments.
+fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (&'a Lowered, &'a Places, usize)>) {
+    for (l, lp) in low.loops.iter().enumerate() {
+        gather(&lp.body, &places.inner[l], into);
+        if lp.count.is_none() {
+            into.entry(places.number[l]).or_insert((&lp.body, &places.inner[l], lp.init.len()));
+        }
+    }
+}
+
+/// The plan is for the check against the kernel of words: `places` says
+/// which node of that kernel each lowered operation is, and the same for
+/// each body, with its number there. `base` is the offset the code is
+/// placed at: 0 for a contract of one function.
+///
+/// The code of each function the kernel calls follows the kernel's own,
+/// once, in the order of their numbers, which puts a function after those
+/// it calls. The plan of each follows the kernel's, after an `FN` line.
+pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+    let mut found = BTreeMap::new();
+    gather(low, places, &mut found);
+    let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
+    for (&number, &(body, inside, args)) in &found {
+        let built = emit_unit(body, inside, opt, 0, Some(args), &functions).map_err(|why| format!("function {number}: {why}"))?;
+        functions.insert(number, Function { args, results: body.outputs.len(), built });
+    }
+    let mut main = emit_unit(low, places, opt, base, None, &functions)?;
+    let mut entries: HashMap<usize, usize> = HashMap::new();
+    for (&number, function) in &functions {
+        let start = main.code.len();
+        entries.insert(number, base + start);
+        main.plan.push(format!("FN {number} {} {} {}", base + start, function.args, function.results));
+        main.plan.extend(function.built.plan.iter().cloned());
+        main.code.extend(&function.built.code);
+        for &at in &function.built.jumps {
+            let target = ((main.code[start + at] as usize) << 8 | main.code[start + at + 1] as usize) + base + start;
+            main.code[start + at] = (target >> 8) as u8;
+            main.code[start + at + 1] = target as u8;
+        }
+        main.calls.extend(function.built.calls.iter().map(|&(at, called)| (start + at, called)));
+        main.refs.extend(function.built.refs.iter().map(|&(at, offset)| (start + at, main.data.len() + offset)));
+        main.data.extend(&function.built.data);
+    }
+    for (at, number) in std::mem::take(&mut main.calls) {
+        let entry = entries[&number];
+        main.code[at] = (entry >> 8) as u8;
+        main.code[at + 1] = entry as u8;
+    }
+    Ok(main)
+}
+
+/// The kernel itself, or with `function` the body of a function of so many
+/// arguments, which starts with them and a return address on the stack and
+/// ends by jumping there with its results in their place.
+fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<usize>, functions: &BTreeMap<usize, Function>) -> Result<Structured, String> {
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
-    let mut first = emit_with(low, position, opt, base, bodies, &[], &shapes);
+    let mut first = emit_with(&[], &shapes);
     // Each loop in turn takes the shape whose turn is cheapest, among those
     // that make neither a turn nor the whole call with one turn dearer.
-    for l in 0..low.loops.len() {
+    for l in (0..low.loops.len()).filter(|&l| low.loops[l].count.is_some()) {
         let Ok(mut best) = first else { break };
         let consider = |shape: Shape, best: &mut Structured, shapes: &mut Vec<Shape>| {
             let mut tried = shapes.clone();
             tried[l] = shape;
-            let Ok(built) = emit_with(low, position, opt, base, bodies, &[], &tried) else { return };
+            let Ok(built) = emit_with(&[], &tried) else { return };
             if built.turns[l] <= best.turns[l] && built.gas <= best.gas && (built.turns[l], built.gas, built.code.len()) < (best.turns[l], best.gas, best.code.len()) {
                 (*best, *shapes) = (built, tried);
             }
@@ -735,7 +888,7 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         }
         first = Ok(best);
     }
-    let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
+    let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none();
     if (first.is_ok() && opt.spill == 0) || !straight {
         return first;
     }
@@ -751,12 +904,12 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         .collect();
     wanted.sort_by_key(|&id| (std::cmp::Reverse(uses[id as usize]), id));
     if opt.spill > 0 {
-        return emit_with(low, position, opt, base, bodies, &wanted[..opt.spill.min(wanted.len())], &shapes);
+        return emit_with(&wanted[..opt.spill.min(wanted.len())], &shapes);
     }
     // Each one more costs a PUSH and an MLOAD a read where a DUP did: the
     // fewest that make a build are the cheapest.
     for count in 1..=wanted.len().min(16) {
-        if let Ok(built) = emit_with(low, position, opt, base, bodies, &wanted[..count], &shapes) {
+        if let Ok(built) = emit_with(&wanted[..count], &shapes) {
             return Ok(built);
         }
     }
@@ -764,9 +917,27 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
 }
 
 /// The same, with the values `spill` kept in memory.
-fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>], spill: &[u32], shapes: &[Shape]) -> Result<Structured, String> {
+#[allow(clippy::too_many_arguments)]
+fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<usize>, functions: &BTreeMap<usize, Function>) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
+    // What a call costs is what the function does.
+    let cost_of = |numbers: &[usize], loops: &[crate::lower::LoopLow]| -> HashMap<u32, u32> {
+        let called = (0..loops.len()).filter(|&l| loops[l].count.is_none());
+        called.filter_map(|l| functions.get(&numbers[l]).map(|f| (l as u32, f.built.gas as u32))).collect()
+    };
+    b.fn_gas = cost_of(&places.number, &low.loops);
+    if function.is_some() {
+        if low.ops.iter().any(|op| matches!(op, LOp::Turns)) {
+            return Err("a function reads the turns left: it has none".into());
+        }
+        if !low.requires.is_empty() {
+            return Err("a requirement in a function".into());
+        }
+        if low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+            return Err("a branch in a function is not laid out".into());
+        }
+    }
     // What is kept in memory starts after the words returned, and after
     // those a hash is taken from.
     let kept_from = low.outputs.len().max(low.scratch());
@@ -782,7 +953,6 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
     let mut size = vec![usize::MAX; n];
     let mut arms = HashMap::new();
     let mut regions = 1;
-    let mut values = b.values() as u32;
     for id in 0..n {
         let LOp::Ite(c, ..) = low.ops[id] else { continue };
         if !all[id] {
@@ -822,11 +992,15 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
                 read(x, None, &mut early);
                 read(y, None, &mut early);
             }
+            // A call reads its arguments where it is made.
+            LOp::LoopOut(l, _) if low.loops[l as usize].count.is_none() => {
+                low.loops[l as usize].init.iter().for_each(|&x| read(x, Some(region[id]), &mut early));
+            }
             op => op.reads(low.word[id]).into_iter().for_each(|(x, _)| read(x, Some(region[id]), &mut early)),
         }
     }
     let roots = low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node));
-    for &x in roots.chain(low.loops.iter().flat_map(|l| &l.init)) {
+    for &x in roots.chain(low.loops.iter().filter(|l| l.count.is_some()).flat_map(|l| &l.init)) {
         early[x as usize] = true;
     }
 
@@ -835,20 +1009,60 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
     let reduces = |ops: &[LOp]| ops.iter().any(|op| matches!(op, LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mod(_) | LOp::Neg(_)));
     if !reduces(&low.ops) && low.loops.iter().any(|l| reduces(&l.body.ops)) {
         // Only a loop body reduces: it still finds p where the kernel keeps it.
-        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![] });
+        prologue.insert(0, Op { req: vec![], imms: vec![], commutes: false, result: Some(b.p), tail: push_bytes(low.modulus), gas: 3, wit: None, places: vec![], more: vec![], call: None });
     }
     for id in (0..n as u32).filter(|&id| early[id as usize]) {
         b.load(id, &mut prologue);
     }
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
-    let ops: Vec<Vec<Op>> = (0..n).map(|id| {
+    let mut ops: Vec<Vec<Op>> = (0..n).map(|id| {
         let mut ops = Vec::new();
         b.node(id, &mut ops);
         ops
     }).collect();
+    // Each call by its place among the calls, with the function's number.
+    let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
+    let mut site = |op: &mut Op, numbers: &[usize]| {
+        if let Some(l) = op.call {
+            op.call = Some(sites.len() as u32);
+            sites.push((numbers[l as usize], op.more.iter().rev().copied().collect()));
+        }
+    };
+    ops.iter_mut().flatten().for_each(|op| site(op, &places.number));
+    let mut values = b.values() as u32;
+    // A function starts with its arguments on the stack, the first on top,
+    // and the return address over them. It ends with its results in their
+    // place, the first on top, under that address, and nothing else of its
+    // own: a result takes a name of its own where two are one value or one
+    // is a number, and else is the value where it lies.
     let mut tail = Vec::new();
-    b.outputs(&mut tail);
+    let mut frame: Option<(Vec<u32>, Vec<u32>)> = None;
+    if let Some(args) = function {
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
+        let back = fresh();
+        let plain = |o: u32| !matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_)) || b.pinned(o);
+        let distinct = low.outputs.iter().all(|&o| plain(o) && low.outputs.iter().filter(|&&other| other == o).count() == 1);
+        let results: Vec<u32> = if distinct { low.outputs.clone() } else { low.outputs.iter().map(|_| fresh()).collect() };
+        if !distinct {
+            for (&o, &name) in low.outputs.iter().zip(&results).rev() {
+                let (req, imms) = match low.ops[o as usize] {
+                    LOp::Const(c) | LOp::Num(c) if !b.pinned(o) => (vec![IMM], vec![c]),
+                    _ => (vec![o], vec![]),
+                };
+                tail.push(Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+            }
+        }
+        let start: Vec<u32> = given.iter().rev().copied().chain([back]).collect();
+        let end: Vec<u32> = results.iter().rev().copied().chain([back]).collect();
+        frame = Some((start, end));
+    } else {
+        b.outputs(&mut tail);
+    }
 
     for &(r, _) in &low.requires {
         if matches!(low.ops[r as usize], LOp::Const(_) | LOp::Num(_)) {
@@ -862,7 +1076,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
     // Each loop body gets its own stretch of value numbers, and so do the
     // names its state takes around a turn.
     let body_opt = Options { runs: u64::MAX, ..*opt };
-    let mut position: Vec<u32> = position.to_vec();
+    let mut position: Vec<u32> = places.node.clone();
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
     let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
@@ -874,7 +1088,16 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
             tables.push(Vec::new());
             continue;
         };
+        if lp.count.is_none() {
+            // A function: its code is its own, and a call is one operation.
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![] });
+            tables.push(Vec::new());
+            continue;
+        }
         first.insert(at, l);
+        if lp.body.loops.iter().any(|inner| inner.count.is_some()) {
+            return Err("a loop in a loop's body is not laid out: make the inner loop a function".into());
+        }
         if lp.body.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
             return Err("a branch inside a loop's body is not laid out: there a `choose` may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
         }
@@ -897,6 +1120,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         // The body sees p where the kernel keeps it, and pushes its own constants.
         let mut inner = Builder::new(&lp.body, &body_opt);
         inner.pin = false;
+        inner.fn_gas = cost_of(&places.inner[l].number, &lp.body.loops);
         // Tables go in memory after the words the outputs are returned in.
         let mut placed = Vec::new();
         for t in 0..lp.body.tables.len() as u32 {
@@ -931,19 +1155,21 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
             op.req = op.req.iter().map(|&v| global(v)).collect();
             op.result = op.result.map(global);
             op.wit = op.wit.map(global);
+            op.more = op.more.iter().map(|&v| global(v)).collect();
+            site(op, &places.inner[l].number);
         }
         // One turn fewer: adding 2^256 - 1 is subtracting one.
         let dec = ops.len();
-        ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None, places: vec![] });
+        ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         for (j, &next) in lp.body.outputs.iter().enumerate() {
             let (req, imms) = match lp.body.ops[next as usize] {
                 LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
                 _ => (vec![base + next], vec![]),
             };
-            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None, places: vec![] });
+            ops.push(Op { req, imms, commutes: false, result: Some(out[j]), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
         }
         position.resize(values as usize, 0);
-        for (i, &node) in bodies[l].iter().enumerate() {
+        for (i, &node) in places.inner[l].node.iter().enumerate() {
             position[base as usize + i] = node;
         }
         // What only the next turn reads, made by one instruction from what the
@@ -969,6 +1195,10 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
     let mut e = Emitter {
         low,
         opt,
+        numbers: &places.number,
+        sites,
+        rets: Vec::new(),
+        calls: Vec::new(),
         body_opt,
         in_body: false,
         position,
@@ -1006,17 +1236,35 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         need[e.p as usize] += 1;
     }
 
-    let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
-    let at = e.region(0, at, &mut need, tail)?;
-    e.code.extend(push_bytes(U256::from(32 * low.outputs.len())));
-    e.code.extend([0x5f, 0xf3]);
-    e.steps += 3;
-    e.cut("END");
+    let gas = match &frame {
+        None => {
+            let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
+            let at = e.region(0, at, &mut need, tail, None)?;
+            e.code.extend(push_bytes(U256::from(32 * low.outputs.len())));
+            e.code.extend([0x5f, 0xf3]);
+            e.steps += 3;
+            e.cut("END");
+            at.cost as u64 + 5 + memory_gas((kept_from + spill.len()) as u64)
+        }
+        Some((start, end)) => {
+            // The entry is a JUMPDEST; the last piece ends at the JUMP back.
+            e.code.push(0x5b);
+            e.steps = 1;
+            end.iter().for_each(|&v| need[v as usize] += 1);
+            let at = e.run(&prologue, At { stack: start.clone(), cost: 1 }, &mut need)?;
+            let at = e.region(0, at, &mut need, tail, Some(end))?;
+            e.cut("RET");
+            e.code.push(0x56);
+            at.cost as u64 + 8
+        }
+    };
 
+    let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
         e.code[at] = (target >> 8) as u8;
         e.code[at + 1] = target as u8;
+        jumps.push(at);
     }
-    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas((kept_from + spill.len()) as u64), plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths })
+    Ok(Structured { code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls })
 }
