@@ -2,6 +2,8 @@
 # regen   rebuild them from the Lean sources.
 # proofs  rewrite only the Lean files that prove them.
 # gas     what a hash costs in each piece, beside the verifier's own statements.
+# spec    EthLib's definition, kept in `spec/`, and the verifier's bytecode on
+#         the verifier's known answers.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -19,10 +21,13 @@ CLIMB   := fa08470a
 # chain(bytes32,bytes32,uint256,uint256), and the verifier's chain(uint256,bytes32,uint256)
 CHAIN   := e6e780e4
 THEIRS  := e0ec66a8
+# verify(bytes32,bytes32,bytes32,bytes)
+VERIFY  := 2bf6eda8
+VERIFIER := baseline/out-r200/LeanSphincsLayeredAsm.sol/LeanSphincsLayeredAsm.json
 
-.PHONY: check lean tamper diff gas regen proofs tools harness
+.PHONY: check lean tamper diff gas regen proofs tools harness spec
 
-check: lean tamper diff
+check: lean tamper diff spec
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -58,6 +63,23 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) diff $(OUT)/Aligned.json artifacts/chain.hex 4 5000 $(CHAIN)
 	$(EVMRUN) diff $(OUT)/Aligned.json artifacts/chain.hex 4 5000 $(CHAIN) cap:3:200
+
+# `baseline/kat.txt` holds the verifier's six known answers, a line each:
+# the public key (root, then P), the message and the signature. The
+# definition must say true of each, and the verifier's code return 1 for the
+# call Solidity would make: P and the root each in the high half of a word,
+# the message, then the signature as `bytes`.
+spec: tools harness
+	cd spec && lake build EthLib.Cryptography.Sphincs.Verify EthLib.Cryptography.Sphincs.Serialization
+	while read key message sig; do \
+	  said=$$(cd spec && lake env lean --run Run.lean $$key $$message $$sig); \
+	  zeros=00000000000000000000000000000000; root=$$(echo $$key | cut -c1-32); seed=$$(echo $$key | cut -c33-64); \
+	  call=$(VERIFY)$$seed$$zeros$$root$$zeros$$message$$(printf '%064x%064x' 128 7740)$${sig}00000000; \
+	  ran=$$($(EVMRUN) call $(VERIFIER) $$call); \
+	  echo "definition $$said, verifier $${ran#ret=}" | cut -c1-110; \
+	  [ "$$said" = true ] || exit 1; \
+	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000001\ *) ;; *) exit 1;; esac; \
+	done < baseline/kat.txt
 
 # A chain of 0 to 3 steps; eight levels written out, and four of the
 # verifier's for what one costs; the loop at heights 0, 8 and 16.

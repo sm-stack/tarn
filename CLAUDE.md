@@ -28,7 +28,13 @@ Decisions already made; do not reopen them without being asked:
   scheme is EthLib's, PR #152): one pure function with a Lean
   specification, whose authors list as not proved what the checker here
   proves of a code, where each value lies in memory and which bytes each
-  hash takes. StarkWare's verifier for Cairo is set aside after one
+  hash takes. The specification is EthLib's at commit `cad48a9`, the last
+  with the verifier's bytes, where the hash is a parameter
+  (`verifyWith H`): `examples/sphincs/spec` keeps its 18 modules
+  unchanged, a package of its own with no dependency, which builds on
+  Lean 4.33. EthLib has since changed the layout to FIPS 205's and removed
+  the module. That an implementation here is that definition is not yet
+  begun. StarkWare's verifier for Cairo is set aside after one
   periodic column (`examples/starknet`); leanVM's WHIR verifier and the
   SNARK verifiers are not targets.
 
@@ -506,7 +512,9 @@ the Rust check (`lift.rs`) runs first.
   tree's climb, whose node hash is the scheme's own, written out and as a
   loop, and one WOTS chain, whose hash is not the scheme's since that
   takes 48 bytes; beside the verifier's own statements for the same
-  pieces, built with its settings).
+  pieces, built with its settings; and, in `spec/` and `baseline/`, the
+  definition and the verifier themselves with the verifier's six known
+  answers, which `make spec` runs through both).
 
 ### Compiler and Examples
 
@@ -695,8 +703,10 @@ copy count and the contract size whenever a fragment has more than one caller.
   libraries from sol-whir-p3 (MIT); `examples/starknet/baseline/` holds
   `PedersenHashPointsXColumn.sol` (Apache-2.0, StarkWare) as verified at
   its mainnet address, and the code deployed there;
-  `examples/sphincs/baseline/src/Pieces.sol` holds statements of
-  `LeanSphincsLayeredAsm.sol` (MIT, Nicolas Consigny). Ask before
+  `examples/sphincs/baseline/` holds `LeanSphincsLayeredAsm.sol`, its
+  interface, its known answers and, in `Pieces.sol`, statements of it
+  (MIT, Nicolas Consigny); `examples/sphincs/spec/EthLib/` holds 18
+  modules of EthLib (CC0). Ask before
   anything that would make them public.
 
 ## Code Style

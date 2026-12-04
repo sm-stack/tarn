@@ -444,6 +444,13 @@ shift; on whole words each value is masked and each pair put together
 with shifts. That is what memory by the byte and a hash of a range of
 bytes would take away.
 
+The definition the verifier follows is kept beside it, unchanged:
+`examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
+verifier's bytes, where the hash is a parameter (`verifyWith H`). It
+builds on Lean 4.33 with no dependency, and says true of the verifier's
+six known answers, as the verifier's code does (`make -C examples/sphincs
+spec`). No theorem yet joins it to any code.
+
 ## Layout
 
     formal/Adder/      the Lean library
@@ -654,8 +661,10 @@ copies from OpenZeppelin Contracts (MIT).
 `examples/starknet/baseline/src/PedersenHashPointsXColumn.sol` is a copy
 from StarkWare (Apache-2.0), as verified at the contract's address on
 mainnet, and `baseline/deployed/` holds the code at that address.
-`examples/sphincs/baseline/src/Pieces.sol` holds statements of
-`LeanSphincsLayeredAsm.sol` from leanSPHINCS (MIT, Nicolas Consigny).
+`examples/sphincs/baseline/` holds `LeanSphincsLayeredAsm.sol`, its
+interface and its known answers from leanSPHINCS (MIT, Nicolas Consigny),
+and statements of it in `Pieces.sol`; `examples/sphincs/spec/EthLib/` holds
+18 modules of EthLib at commit cad48a9 (CC0), unchanged.
 `examples/algebra/baseline/src/whir/` holds `KoalaBear.sol`,
 `KoalaBearExt4.sol` and `KoalaBearExt5.sol` from sol-whir-p3 (MIT, commit
 b82359ec), and `examples/math/baseline/gf128-vectors.txt` the products in
