@@ -90,7 +90,7 @@ theorem run (cd : Call) :
 /-! The upper check: the kernel of words computes the source kernel. -/
 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
-abbrev frame : Frame := ⟨[], []⟩
+abbrev frame : Frame := ⟨[], [], []⟩
 
 def srcT : Trie Node :=
   (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.op .and [0, 1])) (.node (some (.op .add [3, 6])) (.node (some (.op .mod [0, 2])) .nil .nil) (.node (some (.op .and [0, 22])) .nil .nil)) (.node (some (.op .xor [1, 10])) (.node (some (.num 0xffffffffffffffffffffffffffffffff)) .nil .nil) .nil)) (.node (some (.num 0x2)) (.node (some (.op .lt [0, 1])) (.node (some (.num 0x80)) .nil .nil) .nil) (.node (some (.op .sub [0, 1])) (.node (some (.op .or [18, 20])) .nil .nil) .nil))) (.node (some (.word 68)) (.node (some (.op .xor [0, 1])) (.node (some (.op .xor [0, 1])) (.node (some (.op .addmod [0, 1, 2])) .nil .nil) .nil) (.node (some (.op .lt [1, 0])) (.node (some (.op .and [1, 19])) .nil .nil) .nil)) (.node (some (.op .div [4, 5])) (.node (some (.op .mul [8, 9])) (.node (some (.op .shl [17, 0])) .nil .nil) .nil) (.node (some (.op .mul [12, 13])) (.node (some (.op .not [1])) .nil .nil) .nil))))

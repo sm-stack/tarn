@@ -41,6 +41,8 @@ def exportNode : Node → String
   | .loop b count init j => s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
   | .wvar j => s!"WV {j}"
   | .wloop b count init j => s!"WL {b} {count} {j} {" ".intercalate (init.map toString)}"
+  | .call f args j => s!"call {f} {j} {" ".intercalate (args.map toString)}"
+  | .wcall f args j => s!"wcall {f} {j} {" ".intercalate (args.map toString)}"
 
 /-- Print a kernel for the optimizer. -/
 def exportGraph (k : K (List V)) : IO Unit := do

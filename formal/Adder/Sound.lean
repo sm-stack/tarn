@@ -2495,7 +2495,96 @@ theorem seg_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
     exact crun_at hc k n a w m hm hrun
   · cases h
 
+/-! ### The same rules, for whatever holds of a machine where it holds of the next
+
+A function's code is checked with only its own slots of the stack known,
+and what lies under them is the caller's. So the rules are also stated for
+any set of machines `Q` that holds of a machine where it holds of the one
+a step later: `Reaches` an outcome is one such set, and so is, for a
+function, reaching it with the caller's slots under the stack. -/
+
+/-- A set of machines that holds of a machine where it holds of the next. -/
+def Back (cd : Call) (code : List Nat) (Q : Machine → Prop) : Prop :=
+  ∀ m m', step cd code m = .next m' → Q m' → Q m
+
+theorem back_reaches (cd : Call) (code : List Nat) (out : Outcome) : Back cd code (fun m => Reaches cd code m out) :=
+  fun _ _ h r => reaches_next h r
+
+theorem crun_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {b : CState}
+    (k : ∀ m', StateOk μ cd L env g b m' → Q m') :
+    ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
+      StateOk μ cd L env g s m → crun μ c n s w = .at b → Q m
+  | 0, s, _, m, hs, h => by
+      simp only [crun] at h
+      cases h
+      exact k m hs
+  | n + 1, s, w, m, hs, h => by
+      simp only [crun] at h
+      split at h
+      · rename_i s' w' hstep
+        obtain ⟨m', hm', hs'⟩ := cstep_next hc hs hstep
+        exact hQ m m' hm' (crun_to hc hQ k n s' w' m' hs' h)
+      · cases h
+      · cases h
+
+theorem seg_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {n : Nat} {a b : CState} {w : List Nat} (h : segOk μ c n a b w = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (k : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m := by
+  unfold segOk at h
+  split at h
+  · rename_i s hrun
+    have : s = b := by simpa using h
+    subst this
+    exact crun_to hc hQ k n a w m hm hrun
+  · cases h
+
+theorem fork_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {n k : Nat} {a taken fall : CState} {w : List Nat}
+    (h : forkOk μ c n a k taken fall w = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kT : env k ≠ 0 → ∀ m', StateOk μ cd L env g taken m' → Q m')
+    (kF : env k = 0 → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m := by
+  unfold forkOk at h
+  split at h
+  · rename_i s hrun
+    split at h
+    · rename_i t f hf
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine crun_to hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun
+      obtain ⟨m'', hstep, hcase⟩ := cfork_sound hc hs' hf
+      rcases hcase with ⟨hk, ht⟩ | ⟨hk, hf'⟩
+      · exact hQ _ _ hstep (kT hk m'' ht)
+      · exact hQ _ _ hstep (kF hk m'' hf')
+    · cases h
+  · cases h
+
+theorem forkVal_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {n x : Nat} {a taken fall : CState} {w : List Nat}
+    (h : forkValOk μ c n a x taken fall w = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kT : Chosen (den μ cd L env g x) true → ∀ m', StateOk μ cd L env g taken m' → Q m')
+    (kF : Chosen (den μ cd L env g x) false → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m := by
+  unfold forkValOk at h
+  split at h
+  · rename_i s hrun
+    split at h
+    · rename_i t f hf
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      refine crun_to hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun
+      obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hs' hf
+      rcases hcase with ⟨hk, ht⟩ | ⟨hk, hf'⟩
+      · exact hQ _ _ hstep (kT hk m'' ht)
+      · exact hQ _ _ hstep (kF hk m'' hf')
+    · cases h
+  · cases h
+
 /-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
+
 theorem last_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
     {m : Machine} (hm : StateOk μ cd L env g a m) :

@@ -605,6 +605,8 @@ def readsB (g : List Node) (k : Nat) : Node → Bool
         | some i => resAt g i
         | none => false)
   | .wloop _ count init _ => decide (count < k) && belowB k init
+  | .call _ args _ => belowB k args
+  | .wcall _ args _ => belowB k args
 
 /-- Every node of the list, the first being node `k` of `g`, passes. -/
 def inOrder (g : List Node) : Nat → List Node → Bool

@@ -182,7 +182,32 @@ theorem loop_sound [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : C
         exact loop_sound hc hfork hbody hstep r _ m'' (step_transfer hc hstep hm'') k
       · simp [loopEnv] at hz
 
+/-- LOOP, with a turn that is any checked pieces and not one segment: `hbody`
+    says that what holds from the state a turn ends in holds from the state
+    it starts in. So a turn may call a function. -/
+theorem loop_to [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {next : List Nat} {size nF : Nat} {head taken exit back : CState} {wF : List Nat}
+    (hfork : forkOk μ c nF head size taken exit wF = true)
+    (hbody : ∀ (r : Nat) (σ : List Nat) (m : Machine),
+      StateOk μ cd Lb (loopEnv size σ (r + 1)) body taken m →
+      (∀ m', StateOk μ cd Lb (loopEnv size σ (r + 1)) body back m' → Q m') → Q m)
+    (hstep : stepOk c next size head back = true) :
+    ∀ (r : Nat) (σ : List Nat) (m : Machine),
+      StateOk μ cd Lb (loopEnv size σ r) body head m →
+      (∀ m', StateOk μ cd Lb (loopEnv size (turns μ cd Lb body next size r σ) 0) body exit m' → Q m') →
+      Q m
+  | 0, σ, m, hm, k => by
+      refine fork_to hc hQ hfork hm (fun hne => ?_) (fun _ m' hm' => k m' hm')
+      simp [loopEnv] at hne
+  | r + 1, σ, m, hm, k => by
+      refine fork_to hc hQ hfork hm (fun _ m' hm' => ?_) (fun hz => ?_)
+      · refine hbody r σ m' hm' (fun m'' hm'' => ?_)
+        exact loop_to hc hQ hfork hbody hstep r _ m'' (step_transfer hc hstep hm'') k
+      · simp [loopEnv] at hz
+
 /-! ### Into the loop -/
+
 
 /-- A slot of the state before the loop, `a`, against the loop-head state `f`:
     a state slot starts as exactly the node `init` names, and the counter

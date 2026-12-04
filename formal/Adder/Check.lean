@@ -28,6 +28,10 @@ import Adder.Trie
 
 namespace Adder
 
+/-- Written as a function, what the bodies compute is their loops: `L b r σ`
+    is `L.turned b r σ`. Here and not in `Lang.lean`, which says it in full. -/
+instance : CoeFun Loops (fun _ => Nat → Nat → List Nat → List Nat) := ⟨Loops.turned⟩
+
 inductive Tag where
   /-- Exactly this word. -/
   | lit (c : Nat)

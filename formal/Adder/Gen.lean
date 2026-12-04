@@ -106,6 +106,8 @@ def node : Node → String
   | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
   | .wvar j => s!".wvar {j}"
   | .wloop b count init j => s!".wloop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
+  | .call f args j => s!".call {f} [{", ".intercalate (args.map toString)}] {j}"
+  | .wcall f args j => s!".wcall {f} [{", ".intercalate (args.map toString)}] {j}"
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
@@ -436,7 +438,7 @@ def lowered (μ : Nat) (k : K (List V)) (code : List Nat) (irText factsText : St
     let some srcBody := bodyAt source.bodies cert.src | throw s!"the source has no loop body {cert.src}"
     return { cert with facts := ← fillSums μ (alone srcBody.nodes) (alone body.nodes) cert.facts }
   return ⟨nodes, outs, reqs, ← fillSums μ src low certificate.entries, certificate.outs, certificate.reqs, low, src,
-    bodies, bodyFacts, ⟨[], bodyFacts.map fun cert => (cert.inv, cert.src)⟩⟩
+    bodies, bodyFacts, ⟨[], bodyFacts.map (fun cert => (cert.inv, cert.src)), []⟩⟩
 
 /-- A context for nodes alone: of a source kernel, or of a loop body. -/
 def bare (nodes : List Node) : Ctx := ⟨ofList nodes, nodes.length, .nil, 0, [], []⟩
@@ -468,7 +470,7 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
   for (low, cert) in l.bodies.zip l.bodyFacts do
     let some srcBody := bodyAt sourceBodies cert.src | throw s!"the source has no loop body {cert.src}"
     let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
-    if !factsOk μ ⟨cert.inv, []⟩ sc lc T 0 m then throw s!"the upper check refuses a fact of loop body {b}"
+    if !factsOk μ ⟨cert.inv, [], []⟩ sc lc T 0 m then throw s!"the upper check refuses a fact of loop body {b}"
     if !bodyOk μ sc T m cert.inv srcBody.next low.next cert.next then
       throw s!"the next state of loop body {b} does not stand for the source's within its bounds"
     out := out ++ s!"/-! Loop body {b} of the kernel of words, and body {cert.src} of the source. -/\n\n"
@@ -483,7 +485,7 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
     out := out ++ s!"theorem lowB{b}_ok : CtxOk lowBody{b} lowB{b} := ⟨by decide +kernel, by decide⟩\n\n"
     out := out ++ "/-- The bound of each component of the state at the head of every turn. -/\n"
     out := out ++ s!"def inv{b} : List Nat := {list (cert.inv.map hex)}\n\n"
-    out := out ++ s!"abbrev frame{b} : Frame := ⟨inv{b}, []⟩\n\n"
+    out := out ++ s!"abbrev frame{b} : Frame := ⟨inv{b}, [], []⟩\n\n"
     out := out ++ s!"def bfactT{b} : Trie Entry :=\n  {trie entry T}\n\n"
     out := out ++ coveredText s!"bfacts{b}_" s!"frame{b}" s!"srcB{b}" s!"lowB{b}" s!"bfactT{b}" m
     out := out ++ "/-- The next state stands for the source's, within the same bounds. -/\n"
@@ -497,14 +499,20 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
   let numbers := List.range l.bodies.length
   let sources := l.bodyFacts.map (·.src)
   out := out ++ "/-- The bounds of each loop body's state, and the source's body it stands for. -/\n"
-  out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map fun b => s!"(inv{b}, {sources.getD b 0})")}⟩\n\n"
+  out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map fun b => s!"(inv{b}, {sources.getD b 0})")}, []⟩\n\n"
   if !l.bodies.isEmpty then
-    let rel := numbers.foldr (init := "(BodiesRel.nil μ cd _ _ _ _)") fun b rest =>
-      s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok (LoopsRel.nil _ _) bfacts{b}__ok bnext{b})\n    {rest})"
-    out := out ++ "/-- Each loop of the kernel of words against the source's, for any number of turns. -/\n"
+    let rels (n : Nat) := s!"Rels μ cd {source}.bodies lowBodies frame.invs frame.fns {n}"
+    out := out ++ s!"theorem rels0 (cd : Call) : {rels 0} := Rels.zero _ _ _ _ _ _\n\n"
+    for i in numbers do
+      out := out ++ s!"theorem lowAt{i} : bodyAt lowBodies {i} = some ⟨lowBody{i}, lowNext{i}⟩ := rfl\n\n"
+      out := out ++ s!"/-- Body {i} of the kernel of words against the source's, for any number of turns. -/\n"
+      out := out ++ s!"theorem rels{i + 1} (cd : Call) : {rels (i + 1)} :=\n"
+      out := out ++ s!"  Rels.succ (rels{i} cd) (EntryRel.loop rfl rfl lowAt{i} srcAt{i}\n"
+      out := out ++ s!"    (body_rel (F := frame{i}) srcB{i}_ok lowB{i}_ok (LoopsRel.nil _ _) bfacts{i}__ok bnext{i}))\n\n"
+    out := out ++ "/-- Each loop of the kernel of words against the source's. -/\n"
     out := out ++ "theorem loops (cd : Call) :\n"
-    out := out ++ s!"    LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd {source}.bodies) :=\n"
-    out := out ++ s!"  loops_rel _ _ {rel}\n\n"
+    out := out ++ s!"    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd {source}.bodies) :=\n"
+    out := out ++ s!"  loops_rel (rels{numbers.length} cd) rfl rfl (by decide +kernel)\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
   out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
@@ -725,7 +733,7 @@ def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (co
     let some srcBody := bodyAt (compile k).bodies cert.src | throw s!"the source has no loop body {cert.src}"
     let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
     let names := s!"{artifact}.frame{b} {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b}"
-    let (text, cases) ← refusedFacts μ ⟨cert.inv, []⟩ sc lc low.nodes cert.facts names
+    let (text, cases) ← refusedFacts μ ⟨cert.inv, [], []⟩ sc lc low.nodes cert.facts names
     out := out ++ text
     count := count + cases
     -- A component kept as a word, said to be kept within a bound: nothing
@@ -739,10 +747,10 @@ def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (co
         | _ => none
       match word with
       | some (f, at_) =>
-        if factAt μ ⟨weak, []⟩ sc lc T at_ f then
+        if factAt μ ⟨weak, [], []⟩ sc lc T at_ f then
           throw "the upper check accepts a word of a loop's state that the certificate keeps only within a bound"
         out := out ++ "/-! Refused: a component kept as a word, where the certificate marks none. -/\n\n"
-        out := out ++ s!"example : factAt μ ⟨{list (weak.map hex)}, []⟩ {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b} {at_} {fact f} = false := by\n"
+        out := out ++ s!"example : factAt μ ⟨{list (weak.map hex)}, [], []⟩ {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b} {at_} {fact f} = false := by\n"
         out := out ++ "  decide +kernel\n\n"
         count := count + 1
       | none => pure ()
@@ -772,12 +780,12 @@ def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (co
       | some (.wloop _ _ _ _) => true
       | _ => false with
   | some (f, at_) =>
-    let other : Frame := ⟨[], l.frame.invs.map fun (inv, sb) => (inv, sb + 1)⟩
+    let other : Frame := ⟨[], l.frame.invs.map (fun (inv, sb) => (inv, sb + 1)), []⟩
     if factAt μ other l.src l.low (ofList l.facts) at_ f then
       throw "the upper check accepts a loop whose body stands for another body of the source"
     let pairs := (List.range l.bodies.length).map fun b => s!"({artifact}.inv{b}, {(l.bodyFacts.map (·.src)).getD b 0 + 1})"
     out := out ++ "/-! Refused: a loop whose body is said to stand for another body of the source. -/\n\n"
-    out := out ++ s!"example : factAt μ ⟨[], {list pairs}⟩ {artifact}.src {artifact}.ctx {artifact}.factT {at_} {fact f} = false := by\n"
+    out := out ++ s!"example : factAt μ ⟨[], {list pairs}, []⟩ {artifact}.src {artifact}.ctx {artifact}.factT {at_} {fact f} = false := by\n"
     out := out ++ "  decide +kernel\n\n"
     count := count + 1
   | none => pure ()

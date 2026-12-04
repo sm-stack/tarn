@@ -8,6 +8,7 @@ import Adder.Export
 import Adder.Gen
 import Adder.Loop
 import Adder.Dispatch
+import Adder.Call
 import Adder.Refine
 import Adder.Plain
 import Adder.Expr

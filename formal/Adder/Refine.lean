@@ -222,6 +222,10 @@ def exactArgs (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → L
 structure Frame where
   inv : List Nat
   invs : List (List Nat × Nat)
+  /-- For each body of the kernel of words that is a function, by its
+      number: the bounds of its arguments, the bounds of its results, and
+      the number of the source's body it stands for. -/
+  fns : List (Nat × List Nat × List Nat × Nat)
 
 /-- The facts `pre` say the lowered nodes `xs` stand for the source nodes `ss`,
     one for one, each within its bound of `inv`, or exactly, where the
@@ -356,6 +360,16 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
     match src.node r with
     | some (.hash sargs scuts) => decide (scuts = cuts) && exactArgs μ src T k args sargs pre && allBelowB r sargs
     | _ => false
+  | .wcall lf args j, .val r b, pre =>
+    match src.node r, lookup F.fns lf with
+    | some (.call lf' sargs j'), some (inv, out, sb) =>
+      sb == lf' && j == j' && initsOk μ src T k inv args sargs pre && allBelowB r sargs && decide (nth? out j = some b)
+    | _, _ => false
+  | .wcall lf args j, .is r, pre =>
+    match src.node r, lookup F.fns lf with
+    | some (.wcall lf' sargs j'), some (inv, out, sb) =>
+      sb == lf' && j == j' && initsOk μ src T k inv args sargs pre && allBelowB r sargs && decide (nth? out j = some W)
+    | _, _ => false
   | _, _, _ => false
 
 /-! ### Sums of source nodes
@@ -552,6 +566,8 @@ def readsOk (w : Nat) : Node → Bool
   | .read x => decide (x < w)
   | .keccak args => allBelowB w args
   | .hash args _ => allBelowB w args
+  | .call _ args _ => allBelowB w args
+  | .wcall _ args _ => allBelowB w args
   | _ => true
 
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
@@ -647,17 +663,22 @@ def EnvRel (μ : Nat) (inv : List Nat) (envi envs : Env) : Prop :=
 /-- The loops of the two kernels: from related states, any number of turns
     that is a word, of body `b` and of the source's body it stands for, end
     in related states. -/
-def LoopsRel (μ : Nat) (invs : List (List Nat × Nat)) (Li Ls : Loops) : Prop :=
-  ∀ b inv sb, nth? invs b = some (inv, sb) →
-    ∀ r σi σs, r < W → StateRel μ inv σi σs → StateRel μ inv (Li b r σi) (Ls sb r σs)
+def LoopsRel (μ : Nat) (invs : List (List Nat × Nat)) (fns : List (Nat × List Nat × List Nat × Nat))
+    (Li Ls : Loops) : Prop :=
+  (∀ b inv sb, nth? invs b = some (inv, sb) →
+    ∀ r σi σs, r < W → StateRel μ inv σi σs → StateRel μ inv (Li b r σi) (Ls sb r σs)) ∧
+  -- And the functions: on related arguments, as many as the function takes, related results.
+  ∀ f inv out sb, lookup fns f = some (inv, out, sb) →
+    ∀ ai as, ai.length = inv.length → as.length = inv.length → StateRel μ inv ai as →
+      StateRel μ out (Li.called f ai) (Ls.called sb as)
 
 /-- A kernel has no parameters. -/
 theorem EnvRel.none : EnvRel μ [] noEnv noEnv :=
   ⟨fun j b h => by simp [nth?] at h, rfl, by show (0 : Nat) < W; decide⟩
 
 /-- A kernel with no loop. -/
-theorem LoopsRel.nil (Li Ls : Loops) : LoopsRel μ [] Li Ls :=
-  fun b inv sb h => by simp [nth?] at h
+theorem LoopsRel.nil (Li Ls : Loops) : LoopsRel μ [] [] Li Ls :=
+  ⟨fun b inv sb h => by simp [nth?] at h, fun f inv out sb h => by simp [lookup] at h⟩
 
 theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
@@ -689,7 +710,19 @@ theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir :
   | _ :: _, [], _, h => by simp [exactArgs] at h
   | _ :: _, _ :: _, [], h => by simp [exactArgs] at h
 
-theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem initsOk_len {src : Ctx} {T : Trie Entry} {k : Nat} :
+    ∀ (inv xs ss pre : List Nat), initsOk μ src T k inv xs ss pre = true →
+      xs.length = inv.length ∧ ss.length = inv.length
+  | [], [], [], [], _ => ⟨rfl, rfl⟩
+  | _ :: inv, _ :: xs, _ :: ss, _ :: pre, h => by
+      simp only [initsOk, Bool.and_eq_true] at h
+      obtain ⟨h1, h2⟩ := initsOk_len inv xs ss pre h.2
+      simp [h1, h2]
+  | [], _ :: _, _, _, h | [], [], _ :: _, _, h | [], [], [], _ :: _, h => by simp [initsOk] at h
+  | _ :: _, [], _, _, h | _ :: _, _ :: _, [], _, h | _ :: _, _ :: _, _ :: _, [], h => by simp [initsOk] at h
+
+theorem initsOk_sound [Modulus μ]
+ {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir) :
     ∀ (inv xs ss pre : List Nat), initsOk μ src T k inv xs ss pre = true →
@@ -734,7 +767,7 @@ theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
 /-- One rule: a fact that follows from facts that hold, holds. -/
 theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) {F : Frame} (hE : EnvRel μ F.inv envi env)
-    (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {k : Nat} {f : Fact} {nd : Node}
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {k : Nat} {f : Fact} {nd : Node}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
     (hnd : nodeAt ir f.w = some nd) (hreads : readsOk f.w nd = true) (h : ruleOk μ F src T k f nd = true) :
     f.Holds μ cd L env g Li envi ir := by
@@ -980,7 +1013,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
       have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
-      obtain ⟨e, l, _⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j b hbound
+      obtain ⟨e, l, _⟩ := hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j b hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
       exact ⟨by rw [den_loop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]; exact e, l⟩
     · cases h
@@ -1041,7 +1074,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
       have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
-      obtain ⟨_, _, hw⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j W hbound
+      obtain ⟨_, _, hw⟩ := hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j W hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
       refine ⟨?_, (hw rfl).2⟩
       rw [den_wloop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]
@@ -1090,6 +1123,36 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       obtain ⟨hmap, _⟩ := exactArgs_sound hg hpre args sargs pre hargs
       rw [den_hash μ cd Li envi ir hnd (allBelowB_sound _ hreads), hmap]
       exact ⟨(den_hash μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)).symm, Nat.mod_lt _ (by decide)⟩
+    · cases h
+  -- A result of a function, a residue.
+  · rename_i lf args j r b
+    split at h
+    · rename_i lf' sargs j' inv out sb hn hfn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨hsb, hj⟩, hinit⟩, hbelow⟩, hbound⟩ := h
+      subst hsb hj
+      have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv args sargs pre hinit
+      obtain ⟨hl1, hl2⟩ := initsOk_len inv args sargs pre hinit
+      obtain ⟨e, l, _⟩ := hL.2 lf inv out sb hfn _ _ (by simp [hl1]) (by simp [hl2]) hrel j b hbound
+      simp only [readsOk] at hreads
+      rw [den_wcall μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
+      exact ⟨by rw [den_call μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]; exact e, l⟩
+    · cases h
+  -- A result of a function, kept as a word.
+  · rename_i lf args j r
+    split at h
+    · rename_i lf' sargs j' inv out sb hn hfn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨hsb, hj⟩, hinit⟩, hbelow⟩, hbound⟩ := h
+      subst hsb hj
+      have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv args sargs pre hinit
+      obtain ⟨hl1, hl2⟩ := initsOk_len inv args sargs pre hinit
+      obtain ⟨_, _, hw⟩ := hL.2 lf inv out sb hfn _ _ (by simp [hl1]) (by simp [hl2]) hrel j W hbound
+      simp only [readsOk] at hreads
+      rw [den_wcall μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
+      refine ⟨?_, (hw rfl).2⟩
+      rw [den_wcall μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]
+      exact (hw rfl).1
     · cases h
   · cases h
 
@@ -1617,7 +1680,7 @@ theorem conv_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
 /-- Checked entries hold: each by the rule it passed, from those before it. -/
 theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
-    (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) :
     ∀ (k : Nat), k < n → ∀ e, T.get k = some e → e.Holds μ cd L env g Li envi ir := by
   intro k
@@ -1661,7 +1724,7 @@ theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
 /-- A fact among the checked entries holds. -/
 theorem prem_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
-    (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) {i : Nat} {f : Fact} (hp : prem T n i = some f) :
     f.Holds μ cd L env g Li envi ir := by
   unfold prem at hp
@@ -1705,7 +1768,7 @@ theorem envRel_loop {inv σi σs : List Nat} (h : StateRel μ inv σi σs) {r : 
 /-- One turn keeps the states related, where the loops the two bodies see
     are related as the body's own bounds say. -/
 theorem turn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs Li Ls) {T : Trie Entry} {n : Nat}
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) {r : Nat} (hr : r < W)
     {σi σs : List Nat} (hσ : StateRel μ F.inv σi σs) :
@@ -1719,7 +1782,7 @@ theorem turn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg
 
 /-- LOOP, in the upper check: any number of turns keeps the states related. -/
 theorem turns_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs Li Ls) {T : Trie Entry} {n : Nat}
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
     ∀ (r : Nat) (σi σs : List Nat), r < W → StateRel μ F.inv σi σs →
@@ -1737,77 +1800,204 @@ def BodyRel (μ : Nat) (cd : Call) (Li Ls : Loops) (inv : List Nat) (BI BS : Bod
       (turns μ cd Ls BS.nodes BS.next BS.next.length r σs)
 
 theorem body_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs Li Ls) {T : Trie Entry} {n : Nat}
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
     BodyRel μ cd Li Ls F.inv ⟨ib, inext⟩ ⟨sb, snext⟩ :=
   fun r σi σs hr hσ => turns_rel hg hi hin h hb r σi σs hr hσ
 
-/-- From body `k` of the kernel of words `Ba` on, every body is checked
-    against the body of the source, among `Bs`, that the bounds name for
-    it, each of the two seeing the loops of the bodies before it. -/
-def BodiesRel (μ : Nat) (cd : Call) (Bs Ba : List Body) : Nat → List (List Nat × Nat) → List Body → Prop
-  | _, [], _ => True
-  | k, (inv, sb) :: invs, BI :: Bi =>
-    (∃ BS, bodyAt Bs sb = some BS ∧ BodyRel μ cd (loopsBelow μ cd Ba k) (loopsBelow μ cd Bs sb) inv BI BS) ∧
-      BodiesRel μ cd Bs Ba (k + 1) invs Bi
-  | _, _ :: _, [] => False
+/-- What a checked function body gives: on related arguments, as many as
+    its bounds, the results in the lowered kernel against the source's. -/
+def FnRel (μ : Nat) (cd : Call) (Li Ls : Loops) (inv out : List Nat) (BI BS : Body) : Prop :=
+  ∀ ai as, ai.length = inv.length → as.length = inv.length → StateRel μ inv ai as →
+    StateRel μ out (applied μ cd Li BI.nodes BI.next ai) (applied μ cd Ls BS.nodes BS.next as)
 
-theorem bodyAt_drop : ∀ (l : List Body) (k j : Nat), bodyAt (l.drop k) j = bodyAt l (k + j)
-  | [], k, j => by simp [bodyAt]
-  | _ :: _, 0, j => by simp
-  | _ :: l, k + 1, j => by
-      rw [List.drop_succ_cons, bodyAt_drop l k j, show k + 1 + j = (k + j) + 1 by omega]
-      rfl
+/-- The results of a function body are within their bounds: the facts `ks`
+    say so of its nodes `inext` and the source's `snext`. -/
+def fnOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) (out snext inext ks : List Nat) : Bool :=
+  decide (inext.length = out.length) && decide (snext.length = out.length) && initsOk μ src T n out inext snext ks
 
-/-- The bodies from `k` on, checked: the loop of each of them in the two kernels. -/
-theorem bodies_at {cd : Call} {Bs Ba : List Body} :
-    ∀ (invs : List (List Nat × Nat)) (k : Nat), BodiesRel μ cd Bs Ba k invs (Ba.drop k) →
-      ∀ j inv sb, nth? invs j = some (inv, sb) →
-        ∀ r σi σs, r < W → StateRel μ inv σi σs →
-          StateRel μ inv (loopsOf μ cd Ba (k + j) r σi) (loopsOf μ cd Bs sb r σs)
-  | [], _, _, _, _, _, hj => by simp [nth?] at hj
-  | (inv, sb) :: invs, k, h, j, inv', sb', hj => by
-      cases hd : Ba.drop k with
-      | nil =>
-        rw [hd] at h
-        cases h
-      | cons BI Bi =>
-        rw [hd] at h
-        obtain ⟨⟨BS, hBS, h1⟩, h2⟩ := h
-        have hBI : bodyAt Ba k = some BI := by
-          have := bodyAt_drop Ba k 0
-          rw [hd, Nat.add_zero] at this
-          exact this.symm
-        have hrest : Bi = Ba.drop (k + 1) := by
-          have := congrArg List.tail hd
-          simpa [List.tail_drop] using this.symm
-        cases j with
-        | zero =>
-          have hpair : inv = inv' ∧ sb = sb' := by simpa [nth?] using hj
-          obtain ⟨rfl, rfl⟩ := hpair
-          intro r σi σs hr hσ
-          rw [Nat.add_zero, loopsOf_at μ cd hBI, loopsOf_at μ cd hBS]
-          exact h1 r σi σs hr hσ
-        | succ j =>
-          have hj' : nth? invs j = some (inv', sb') := by simpa [nth?] using hj
-          rw [show k + (j + 1) = k + 1 + j by omega]
-          exact bodies_at invs (k + 1) (by rw [← hrest]; exact h2) j inv' sb' hj'
+theorem nth_at_length : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
+  | [], _, _ => rfl
+  | _ :: _, 0, h => by simp at h
+  | _ :: l, i + 1, h => by
+      simp only [nth]
+      exact nth_at_length l i (by simpa using h)
 
-theorem loops_rel {cd : Call} {Bs : List Body} (invs : List (List Nat × Nat)) (Bi : List Body)
-    (h : BodiesRel μ cd Bs Bi 0 invs Bi) : LoopsRel μ invs (loopsOf μ cd Bi) (loopsOf μ cd Bs) := by
-  intro b inv sb hb r σi σs hr hσ
-  have := bodies_at invs 0 (by simpa using h) b inv sb hb r σi σs hr hσ
-  rwa [Nat.zero_add] at this
+/-- Related arguments are related parameters of the function's body. -/
+theorem envRel_call {inv ai as : List Nat} (h : StateRel μ inv ai as) (hi : ai.length = inv.length)
+    (hs : as.length = inv.length) : EnvRel μ inv (callEnv ai) (callEnv as) := by
+  refine ⟨fun j b hj => h j b hj, ?_, ?_⟩
+  · show nth ai inv.length = nth as inv.length
+    rw [nth_at_length ai _ (by omega), nth_at_length as _ (by omega)]
+  · show nth ai inv.length < W
+    rw [nth_at_length ai _ (by omega)]
+    decide
 
-theorem BodiesRel.nil (μ : Nat) (cd : Call) (Bs Ba : List Body) (k : Nat) (Bi : List Body) :
-    BodiesRel μ cd Bs Ba k [] Bi := trivial
+/-- CALL, in the upper check: a function's results on related arguments. -/
+theorem fn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n)
+    {out snext inext ks : List Nat} (hb : fnOk μ src T n out snext inext ks = true) :
+    FnRel μ cd Li Ls F.inv out ⟨ib, inext⟩ ⟨sb, snext⟩ := by
+  intro ai as hai has hσ
+  simp only [fnOk, Bool.and_eq_true, decide_eq_true_eq] at hb
+  unfold applied
+  exact initsOk_sound hg
+    (fun i f' hp => prem_sound hg hi (envRel_call hσ hai has) hin h hp) out inext snext ks hb.2
 
-theorem BodiesRel.cons {cd : Call} {inv : List Nat} {sb k : Nat} {invs : List (List Nat × Nat)} {BI BS : Body}
-    {Bi Bs Ba : List Body} (hs : bodyAt Bs sb = some BS)
-    (h1 : BodyRel μ cd (loopsBelow μ cd Ba k) (loopsBelow μ cd Bs sb) inv BI BS)
-    (h2 : BodiesRel μ cd Bs Ba (k + 1) invs Bi) :
-    BodiesRel μ cd Bs Ba k ((inv, sb) :: invs) (BI :: Bi) := ⟨⟨BS, hs, h1⟩, h2⟩
+/-- Body `b` of the kernel of words is checked against the body of the
+    source, among `Bs`, that the bounds name for it: as a loop, and, where
+    it is a function, as one. Each of the two sees the bodies before it. -/
+def EntryRel (μ : Nat) (cd : Call) (Bs Ba : List Body) (invs : List (List Nat × Nat))
+    (fns : List (Nat × List Nat × List Nat × Nat)) (b : Nat) : Prop :=
+  (∀ inv sb, nth? invs b = some (inv, sb) → ∃ BI BS, bodyAt Ba b = some BI ∧ bodyAt Bs sb = some BS ∧
+    BodyRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv BI BS) ∧
+  ∀ inv out sb, lookup fns b = some (inv, out, sb) → ∃ BI BS, bodyAt Ba b = some BI ∧ bodyAt Bs sb = some BS ∧
+    FnRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv out BI BS
+
+/-- The first `n` bodies are checked. -/
+def Rels (μ : Nat) (cd : Call) (Bs Ba : List Body) (invs : List (List Nat × Nat))
+    (fns : List (Nat × List Nat × List Nat × Nat)) (n : Nat) : Prop :=
+  ∀ b, b < n → EntryRel μ cd Bs Ba invs fns b
+
+theorem Rels.zero (μ : Nat) (cd : Call) (Bs Ba : List Body) (invs : List (List Nat × Nat))
+    (fns : List (Nat × List Nat × List Nat × Nat)) : Rels μ cd Bs Ba invs fns 0 :=
+  fun b hb => absurd hb (Nat.not_lt_zero b)
+
+theorem Rels.succ {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
+    {fns : List (Nat × List Nat × List Nat × Nat)} {n : Nat} (h : Rels μ cd Bs Ba invs fns n)
+    (he : EntryRel μ cd Bs Ba invs fns n) : Rels μ cd Bs Ba invs fns (n + 1) := by
+  intro b hb
+  rcases Nat.lt_or_ge b n with h' | h'
+  · exact h b h'
+  · have : b = n := by omega
+    subst this
+    exact he
+
+/-- A loop body, checked. -/
+theorem EntryRel.loop {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
+    {fns : List (Nat × List Nat × List Nat × Nat)} {b : Nat} {inv : List Nat} {sb : Nat} {BI BS : Body}
+    (hinv : nth? invs b = some (inv, sb)) (hfn : lookup fns b = none)
+    (hBI : bodyAt Ba b = some BI) (hBS : bodyAt Bs sb = some BS)
+    (h : BodyRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv BI BS) :
+    EntryRel μ cd Bs Ba invs fns b := by
+  refine ⟨fun inv' sb' h' => ?_, fun inv' out' sb' h' => by rw [hfn] at h'; cases h'⟩
+  rw [hinv] at h'
+  cases h'
+  exact ⟨BI, BS, hBI, hBS, h⟩
+
+/-- A function body, checked. As a loop it has no state to keep. -/
+theorem EntryRel.fn {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
+    {fns : List (Nat × List Nat × List Nat × Nat)} {b : Nat} {inv out : List Nat} {sb : Nat} {BI BS : Body}
+    (hinv : nth? invs b = some ([], sb)) (hfn : lookup fns b = some (inv, out, sb))
+    (hBI : bodyAt Ba b = some BI) (hBS : bodyAt Bs sb = some BS)
+    (h : FnRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv out BI BS) :
+    EntryRel μ cd Bs Ba invs fns b := by
+  refine ⟨fun inv' sb' h' => ?_, fun inv' out' sb' h' => ?_⟩
+  · rw [hinv] at h'
+    cases h'
+    exact ⟨BI, BS, hBI, hBS, fun _ _ _ _ _ j b hj => by simp [nth?] at hj⟩
+  · rw [hfn] at h'
+    cases h'
+    exact ⟨BI, BS, hBI, hBS, h⟩
+
+/-- The functions among the first `n` bodies. -/
+def fnsBelow (n : Nat) : List (Nat × List Nat × List Nat × Nat) → List (Nat × List Nat × List Nat × Nat)
+  | [] => []
+  | (f, x) :: l => if f < n then (f, x) :: fnsBelow n l else fnsBelow n l
+
+theorem lookup_below {n : Nat} : ∀ (fns : List (Nat × List Nat × List Nat × Nat)) (f : Nat)
+    (x : List Nat × List Nat × Nat), lookup (fnsBelow n fns) f = some x → f < n ∧ lookup fns f = some x
+  | [], _, _, h => by simp [fnsBelow, lookup] at h
+  | (f0, x0) :: l, f, x, h => by
+      simp only [fnsBelow] at h
+      split at h
+      · rename_i hlt
+        simp only [lookup] at h ⊢
+        split at h
+        · rename_i hf
+          subst hf
+          exact ⟨hlt, by simpa using h⟩
+        · rename_i hf
+          obtain ⟨h1, h2⟩ := lookup_below l f x h
+          exact ⟨h1, by rw [if_neg hf]; exact h2⟩
+      · rename_i hge
+        obtain ⟨h1, h2⟩ := lookup_below l f x h
+        refine ⟨h1, ?_⟩
+        simp only [lookup]
+        rw [if_neg (fun e => hge (by rw [e]; exact h1))]
+        exact h2
+
+theorem nth?_take {α : Type} : ∀ (l : List α) (n b : Nat) (x : α), nth? (l.take n) b = some x →
+    b < n ∧ nth? l b = some x
+  | [], _, _, _, h => by simp [nth?] at h
+  | _ :: _, 0, _, _, h => by simp [nth?] at h
+  | a :: l, n + 1, 0, x, h => by
+      simp only [List.take_succ_cons, nth?] at h ⊢
+      exact ⟨by omega, h⟩
+  | a :: l, n + 1, b + 1, x, h => by
+      simp only [List.take_succ_cons, nth?] at h ⊢
+      obtain ⟨h1, h2⟩ := nth?_take l n b x h
+      exact ⟨by omega, h2⟩
+
+/-- The source's bodies that the first `n` stand for are all below `s`. -/
+def sourcesBelow (invs : List (List Nat × Nat)) (fns : List (Nat × List Nat × List Nat × Nat)) (s : Nat) : Bool :=
+  invs.all (fun p => decide (p.2 < s)) && fns.all (fun p => decide (p.2.2.2 < s))
+
+theorem nth?_mem {α : Type} : ∀ (l : List α) (b : Nat) (x : α), nth? l b = some x → x ∈ l
+  | [], _, _, h => by simp [nth?] at h
+  | a :: _, 0, x, h => by
+      have : a = x := by simpa [nth?] using h
+      simp [this]
+  | _ :: l, b + 1, x, h => by
+      have := nth?_mem l b x (by simpa [nth?] using h)
+      simp [this]
+
+theorem lookup_mem : ∀ (fns : List (Nat × List Nat × List Nat × Nat)) (f : Nat) (x : List Nat × List Nat × Nat),
+    lookup fns f = some x → (f, x) ∈ fns
+  | [], _, _, h => by simp [lookup] at h
+  | (f0, x0) :: l, f, x, h => by
+      simp only [lookup] at h
+      split at h
+      · rename_i hf
+        have : x0 = x := by simpa using h
+        simp [hf, this]
+      · have := lookup_mem l f x h
+        simp [this]
+
+/-- With the first `n` bodies checked, what the first `n` bodies of the two
+    kernels compute is related: their loops and their functions. A body
+    after them sees exactly those, so this is what its own check starts
+    from. -/
+theorem below_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
+    {fns : List (Nat × List Nat × List Nat × Nat)} {n s : Nat} (h : Rels μ cd Bs Ba invs fns n)
+    (hs : sourcesBelow (invs.take n) (fnsBelow n fns) s = true) :
+    LoopsRel μ (invs.take n) (fnsBelow n fns) (loopsBelow μ cd Ba n) (loopsBelow μ cd Bs s) := by
+  simp only [sourcesBelow, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hs
+  constructor
+  · intro b inv sb hb r σi σs hr hσ
+    have hlt := hs.1 _ (nth?_mem _ b _ hb)
+    obtain ⟨hbn, hb'⟩ := nth?_take invs n b _ hb
+    obtain ⟨BI, BS, hBI, hBS, hrel⟩ := (h b hbn).1 inv sb hb'
+    show StateRel μ inv ((loopsBelow μ cd Ba n).turned b r σi) ((loopsBelow μ cd Bs s).turned sb r σs)
+    rw [loopsBelow_at μ cd hBI n hbn, loopsBelow_at μ cd hBS s hlt]
+    exact hrel r σi σs hr hσ
+  · intro f inv out sb hf ai as hai has hσ
+    have hlt := hs.2 _ (lookup_mem _ f _ hf)
+    obtain ⟨hfn, hf'⟩ := lookup_below fns f _ hf
+    obtain ⟨BI, BS, hBI, hBS, hrel⟩ := (h f hfn).2 inv out sb hf'
+    rw [calledBelow_at μ cd hBI n hfn, calledBelow_at μ cd hBS s hlt]
+    exact hrel ai as hai has hσ
+
+/-- With every body checked, the two kernels' loops and functions are related. -/
+theorem loops_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
+    {fns : List (Nat × List Nat × List Nat × Nat)} (h : Rels μ cd Bs Ba invs fns Ba.length)
+    (hi : invs.take Ba.length = invs) (hf : fnsBelow Ba.length fns = fns)
+    (hs : sourcesBelow invs fns Bs.length = true) :
+    LoopsRel μ invs fns (loopsOf μ cd Ba) (loopsOf μ cd Bs) := by
+  have := below_rel (s := Bs.length) h (by rw [hi, hf]; exact hs)
+  rwa [hi, hf] at this
 
 /-- Each output of the lowered kernel is exactly the source output it is
     paired with: fact `k` of the pair says so. -/
@@ -1824,7 +2014,7 @@ def outsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) : List Nat → List
     returns. -/
 theorem refine_outs [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
-    (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) :
     ∀ (outs irOuts ks : List Nat), outsOk μ src T n outs irOuts ks = true →
       irOuts.map (den μ cd Li envi ir) = outs.map (den μ cd L env g)
@@ -1863,7 +2053,7 @@ def reqsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) :
     does, with the same data, and returns what it returns where it does not. -/
 theorem refine_outcome [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
-    (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) {outs irOuts ks : List Nat} (ho : outsOk μ src T n outs irOuts ks = true) :
     ∀ (reqs irReqs : List (Nat × List Nat)) (js : List Nat), reqsOk μ src T n reqs irReqs js = true →
       outcomeOf μ cd Li envi ir irOuts irReqs = outcomeOf μ cd L env g outs reqs

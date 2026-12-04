@@ -59,7 +59,7 @@ theorem denote_pow (cd : Call) : denote pow cd = [cd 4 ^ cd 36 % P] := by
   have hn2 : nodeAt (compile pow).nodes 2 = some (.word 36) := by decide +kernel
   have hn3 : nodeAt (compile pow).nodes 3 = some (.loop 0 2 [1, 0] 0) := by decide +kernel
   have houts : (compile pow).outs = [3] := by decide +kernel
-  have hloop : ∀ r σ, loopsOf P cd (compile pow).bodies 0 r σ = turns P cd noLoops powBody powNext 2 r σ := by
+  have hloop : ∀ r σ, (loopsOf P cd (compile pow).bodies).turned 0 r σ = turns P cd noLoops powBody powNext 2 r σ := by
     intro r σ
     rw [pow_bodies]
     rfl

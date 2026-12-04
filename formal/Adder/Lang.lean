@@ -29,7 +29,14 @@ component of the state its loop ends in; `turns` says what that state is,
 and the loop runs as many turns as the node it names for its count says.
 A body may itself hold `loop` nodes: it sees the loops of the bodies
 before it in the kernel's list, and none of its own or later ones
-(`loopsBelow`), so no loop is defined by itself. `var` and `loop` read
+(`loopsBelow`), so no loop is defined by itself.
+
+A body may also be a function. A `call` node of the kernel is one result
+of a function on some arguments: the function is a body, its parameters
+are the arguments, and what it returns is the values of its `next` nodes
+(`applied`). It is taken once: it has no turns and no state. A body sees
+the functions before it as it sees the loops before it, so no function
+calls itself. `var` and `loop` read
 a residue; `wvar` and `wloop` read the same parameter or component as the
 word it is, so a loop's state may be words, residues or both: the state
 itself is whatever the body's nodes leave.
@@ -170,6 +177,11 @@ inductive Node where
   | wvar (j : Nat)
   /-- Component `j` of the state a loop ends in, as it is. -/
   | wloop (body count : Nat) (init : List Nat) (j : Nat)
+  /-- Result `j` of function number `f` on the values of nodes `args`, read
+      as its residue. -/
+  | call (f : Nat) (args : List Nat) (j : Nat)
+  /-- Result `j` of a function on some arguments, as it is. -/
+  | wcall (f : Nat) (args : List Nat) (j : Nat)
   deriving DecidableEq, Repr
 
 /-- The least 2^k - 1 that is at least `n`. -/
@@ -240,11 +252,15 @@ abbrev Env := Nat → Nat
 /-- For a node list with no parameters. -/
 def noEnv : Env := fun _ => 0
 
-/-- What the loop bodies compute: the state body `b` reaches in `r` turns from `σ`. -/
-abbrev Loops := Nat → Nat → List Nat → List Nat
+/-- What the bodies of a kernel compute, for the nodes that name one:
+    `turned b r σ` is the state body `b` reaches in `r` turns from `σ`, and
+    `called f args` what body `f` returns as a function of `args`. -/
+structure Loops where
+  turned : Nat → Nat → List Nat → List Nat
+  called : Nat → List Nat → List Nat
 
-/-- For a node list with no loop in it. -/
-def noLoops : Loops := fun _ _ σ => σ
+/-- For a node list with no loop and no call in it. -/
+def noLoops : Loops := ⟨fun _ _ σ => σ, fun _ _ => []⟩
 
 def nth : List Nat → Nat → Nat
   | [], _ => 0
@@ -276,9 +292,11 @@ def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) : 
   | .op o args => o.eval (args.map (nth vals))
   | .var j => env j % μ
   | .pick table mask j => nth table (Nat.land (env j) mask) % μ
-  | .loop b count init j => nth (L b (nth vals count) (init.map (nth vals))) j % μ
+  | .loop b count init j => nth (L.turned b (nth vals count) (init.map (nth vals))) j % μ
   | .wvar j => env j
-  | .wloop b count init j => nth (L b (nth vals count) (init.map (nth vals))) j
+  | .wloop b count init j => nth (L.turned b (nth vals count) (init.map (nth vals))) j
+  | .call f args j => nth (L.called f (args.map (nth vals))) j % μ
+  | .wcall f args j => nth (L.called f (args.map (nth vals))) j
 
 def evalFrom (μ : Nat) (cd : Call) (L : Loops) (env : Env) : List Node → List Nat → List Nat
   | [], acc => acc
@@ -290,8 +308,9 @@ def eval (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : List N
 /-- Value of node `i`. -/
 def den (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (i : Nat) : Nat := nth (eval μ cd L env g) i
 
-/-- A loop body: its nodes, and for each component of the state the node that
-    is its next value. The state has as many components as `next` has entries. -/
+/-- A body: its nodes, and the positions of the nodes it gives. For a loop
+    those are the next value of each component of the state, which has as
+    many components as `next` has entries; for a function, its results. -/
 structure Body where
   nodes : List Node
   next : List Nat
@@ -319,19 +338,37 @@ def bodyAt : List Body → Nat → Option Body
   | a :: _, 0 => some a
   | _ :: l, i + 1 => bodyAt l i
 
-/-- The loops of the first `n` of these bodies. Body `b` below `n` is turned
-    with the loops of the bodies before it for its own `loop` nodes: so a
-    body sees only earlier bodies, and the first sees none. -/
+/-- A function's parameters: its arguments, in order. -/
+def callEnv (args : List Nat) : Env := fun j => nth args j
+
+/-- CALL. What a body returns as a function of `args`: the values of its
+    `next` nodes, where its parameters are the arguments. Its own `loop`
+    and `call` nodes mean `inner`. -/
+def applied (μ : Nat) (cd : Call) (inner : Loops) (body : List Node) (next : List Nat) (args : List Nat) :
+    List Nat :=
+  next.map (den μ cd inner (callEnv args) body)
+
+/-- What the first `n` of these bodies compute. Body `b` below `n`, as a
+    loop, is turned, and as a function, applied, with the bodies before it
+    for its own `loop` and `call` nodes: so a body sees only earlier
+    bodies, and the first sees none. -/
 def loopsBelow (μ : Nat) (cd : Call) (bodies : List Body) : Nat → Loops
   | 0 => noLoops
-  | n + 1 => fun b r σ =>
-    if b = n then
-      match bodyAt bodies n with
-      | some B => turns μ cd (loopsBelow μ cd bodies n) B.nodes B.next B.next.length r σ
-      | none => σ
-    else loopsBelow μ cd bodies n b r σ
+  | n + 1 =>
+    { turned := fun b r σ =>
+        if b = n then
+          match bodyAt bodies n with
+          | some B => turns μ cd (loopsBelow μ cd bodies n) B.nodes B.next B.next.length r σ
+          | none => σ
+        else (loopsBelow μ cd bodies n).turned b r σ
+      called := fun f args =>
+        if f = n then
+          match bodyAt bodies n with
+          | some B => applied μ cd (loopsBelow μ cd bodies n) B.nodes B.next args
+          | none => []
+        else (loopsBelow μ cd bodies n).called f args }
 
-/-- The loops of a kernel with these bodies: all of them. -/
+/-- What the bodies of a kernel compute: all of them. -/
 def loopsOf (μ : Nat) (cd : Call) (bodies : List Body) : Loops := loopsBelow μ cd bodies bodies.length
 
 /-- What a call does: it returns words, or it reverts with some bytes of data. -/
@@ -383,6 +420,8 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .value => True
   | .keccak args => allBelow k args
   | .hash args _ => allBelow k args
+  | .call _ args _ => allBelow k args
+  | .wcall _ args _ => allBelow k args
   | .num _ => True
   | .ofWord x => x < k
   | .op _ args => allBelow k args
@@ -433,6 +472,8 @@ theorem evalNode_congr (μ : Nat) (cd : Call) (L : Loops) (env : Env) {l l' : Li
   | .value, _ => rfl
   | .keccak args, hr => by simp [evalNode, map_nth_congr h args hr]
   | .hash args _, hr => by simp [evalNode, map_nth_congr h args hr]
+  | .call _ args _, hr => by simp [evalNode, map_nth_congr h args hr]
+  | .wcall _ args _, hr => by simp [evalNode, map_nth_congr h args hr]
   | .num _, _ => rfl
   | .ofWord x, hx => by simp [evalNode, h x hx]
   | .add x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
@@ -545,7 +586,7 @@ theorem den_pick (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) 
 
 theorem den_loop (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
     (h : nodeAt g r = some (.loop b count init j)) (hcount : count < r) (hinit : allBelow r init) :
-    den μ cd L env g r = nth (L b (den μ cd L env g count) (init.map (den μ cd L env g))) j % μ := by
+    den μ cd L env g r = nth (L.turned b (den μ cd L env g count) (init.map (den μ cd L env g))) j % μ := by
   rw [den_eq μ cd L env g r _ h ⟨hcount, hinit⟩]; rfl
 
 theorem den_wvar (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
@@ -554,7 +595,7 @@ theorem den_wvar (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) 
 
 theorem den_wloop (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r b count j : Nat} {init : List Nat}
     (h : nodeAt g r = some (.wloop b count init j)) (hcount : count < r) (hinit : allBelow r init) :
-    den μ cd L env g r = nth (L b (den μ cd L env g count) (init.map (den μ cd L env g))) j := by
+    den μ cd L env g r = nth (L.turned b (den μ cd L env g count) (init.map (den μ cd L env g))) j := by
   rw [den_eq μ cd L env g r _ h ⟨hcount, hinit⟩]; rfl
 
 theorem bodyAt_lt : ∀ (bodies : List Body) (b : Nat) (B : Body), bodyAt bodies b = some B → b < bodies.length
@@ -569,7 +610,8 @@ theorem bodyAt_lt : ∀ (bodies : List Body) (b : Nat) (B : Body), bodyAt bodies
     with the loops of the bodies before it. -/
 theorem loopsBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B) :
     ∀ (n : Nat), b < n → ∀ (r : Nat) (σ : List Nat),
-      loopsBelow μ cd bodies n b r σ = turns μ cd (loopsBelow μ cd bodies b) B.nodes B.next B.next.length r σ
+      (loopsBelow μ cd bodies n).turned b r σ =
+        turns μ cd (loopsBelow μ cd bodies b) B.nodes B.next B.next.length r σ
   | 0, hb, _, _ => by omega
   | n + 1, hb, r, σ => by
       simp only [loopsBelow]
@@ -579,11 +621,41 @@ theorem loopsBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B :
       · rw [if_neg hn]
         exact loopsBelow_at μ cd h n (by omega) r σ
 
+/-- Among the first `n` bodies, body `f` below `n` as a function is applied
+    with the bodies before it. -/
+theorem calledBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {B : Body} (h : bodyAt bodies f = some B) :
+    ∀ (n : Nat), f < n → ∀ (args : List Nat),
+      (loopsBelow μ cd bodies n).called f args = applied μ cd (loopsBelow μ cd bodies f) B.nodes B.next args
+  | 0, hf, _ => by omega
+  | n + 1, hf, args => by
+      simp only [loopsBelow]
+      by_cases hn : f = n
+      · subst hn
+        simp [h]
+      · rw [if_neg hn]
+        exact calledBelow_at μ cd h n (by omega) args
+
+/-- A kernel's function `f`: its body applied, seeing the bodies before it. -/
+theorem calledOf_at (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {B : Body} (h : bodyAt bodies f = some B)
+    (args : List Nat) :
+    (loopsOf μ cd bodies).called f args = applied μ cd (loopsBelow μ cd bodies f) B.nodes B.next args :=
+  calledBelow_at μ cd h bodies.length (bodyAt_lt bodies f B h) args
+
+theorem den_call (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r f j : Nat} {args : List Nat}
+    (h : nodeAt g r = some (.call f args j)) (ha : allBelow r args) :
+    den μ cd L env g r = nth (L.called f (args.map (den μ cd L env g))) j % μ := by
+  rw [den_eq μ cd L env g r _ h ha]; rfl
+
+theorem den_wcall (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r f j : Nat} {args : List Nat}
+    (h : nodeAt g r = some (.wcall f args j)) (ha : allBelow r args) :
+    den μ cd L env g r = nth (L.called f (args.map (den μ cd L env g))) j := by
+  rw [den_eq μ cd L env g r _ h ha]; rfl
+
 /-- A kernel's loop of body `b`: its turns, the body seeing the loops of the
     bodies before it. -/
 theorem loopsOf_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
     (r : Nat) (σ : List Nat) :
-    loopsOf μ cd bodies b r σ = turns μ cd (loopsBelow μ cd bodies b) B.nodes B.next B.next.length r σ :=
+    (loopsOf μ cd bodies).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) B.nodes B.next B.next.length r σ :=
   loopsBelow_at μ cd h bodies.length (bodyAt_lt bodies b B h) r σ
 
 end Adder

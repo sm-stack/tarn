@@ -167,7 +167,7 @@ theorem lowB0_ok : CtxOk lowBody0 lowB0 := ⟨by decide +kernel, by decide⟩
 /-- The bound of each component of the state at the head of every turn. -/
 def inv0 : List Nat := [0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff]
 
-abbrev frame0 : Frame := ⟨inv0, []⟩
+abbrev frame0 : Frame := ⟨inv0, [], []⟩
 
 def bfactT0 : Trie Entry :=
   (.node (some (.node ⟨1, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨0, .val 0 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, []⟩)) (.node (some (.node ⟨3, .val 2 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [1, 2, 0]⟩)) .nil .nil) (.node (some (.node ⟨5, .val 4 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [4, 4, 0]⟩)) .nil .nil)) (.node (some (.node ⟨2, .val 1 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, []⟩)) (.node (some (.node ⟨4, .val 3 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 3, 0]⟩)) .nil .nil) (.node (some (.node ⟨6, .val 5 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000000, [3, 5, 0]⟩)) .nil .nil)))
@@ -183,13 +183,21 @@ theorem bnext0 : bodyOk μ srcB0 bfactT0 7 inv0 srcNext0 lowNext0 [6] = true := 
   decide +kernel
 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
-abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
+abbrev frame : Frame := ⟨[], [(inv0, 0)], []⟩
 
-/-- Each loop of the kernel of words against the source's, for any number of turns. -/
+theorem rels0 (cd : Call) : Rels μ cd (compile Control.roundsPlain.kernel).bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+
+theorem lowAt0 : bodyAt lowBodies 0 = some ⟨lowBody0, lowNext0⟩ := rfl
+
+/-- Body 0 of the kernel of words against the source's, for any number of turns. -/
+theorem rels1 (cd : Call) : Rels μ cd (compile Control.roundsPlain.kernel).bodies lowBodies frame.invs frame.fns 1 :=
+  Rels.succ (rels0 cd) (EntryRel.loop rfl rfl lowAt0 srcAt0
+    (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0))
+
+/-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.roundsPlain.kernel).bodies) :=
-  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0)
-    (BodiesRel.nil μ cd _ _ _ _))
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.roundsPlain.kernel).bodies) :=
+  loops_rel (rels1 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
   (.node (some (.input 4)) (.node (some (.word 36)) (.node (some (.op .lt [1, 2])) .nil .nil) (.node (some (.loop 0 4 [0] 0)) .nil .nil)) (.node (some (.num 0x11)) (.node (some (.word 36)) .nil .nil) .nil))

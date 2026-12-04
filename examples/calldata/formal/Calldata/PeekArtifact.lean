@@ -75,7 +75,7 @@ theorem run (cd : Call) :
 /-! The upper check: the kernel of words computes the source kernel. -/
 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
-abbrev frame : Frame := ⟨[], []⟩
+abbrev frame : Frame := ⟨[], [], []⟩
 
 def srcT : Trie Node :=
   (.node (some (.num 0x24)) (.node (some (.word 4)) (.node (some (.op .mul [1, 2])) (.node (some (.value)) .nil .nil) .nil) (.node (some (.read 4)) .nil .nil)) (.node (some (.num 0x20)) (.node (some (.op .add [0, 3])) .nil .nil) (.node (some (.size)) .nil .nil)))
