@@ -2,7 +2,8 @@
 STATEMENTS for the kernels with control flow.
 
 What to read: the kernels (`Control/Pick.lean`, `Control/Pow.lean`,
-`Control/Rounds.lean`), and in the compiler's
+`Control/Rounds.lean`, and `Control/GoldRounds.lean`, whose modulus is
+another: `modulo` in `Build.lean` names it), and in the compiler's
 `formal/Adder`, `Lang.lean` (what a kernel means) and `Evm.lean` (what the
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
@@ -21,6 +22,8 @@ import Control.Pow
 import Control.PowArtifact
 import Control.Rounds
 import Control.RoundsArtifact
+import Control.GoldRounds
+import Control.GoldRoundsArtifact
 import Control.Plain
 import Control.PowPlainArtifact
 import Control.RoundsPlainArtifact
@@ -80,6 +83,24 @@ theorem rounds_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 /-- info: 'Control.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms rounds_bytecode
+
+/-- The modulus of `goldRounds` is the Goldilocks prime, named with `modulo`. -/
+example : (compile goldRounds).modulus = goldilocks := rfl
+
+/-- The bytes compiled from `goldRounds`: its code, then its table of constants. -/
+def goldRoundsCode : List Nat := GoldRoundsArtifact.code
+
+/-- On every calldata the code does what `goldRounds` says, modulo the
+    Goldilocks prime: it reverts where the number of turns is 9 or more, and
+    otherwise returns the state after that many turns, each reading its
+    constant from the table. -/
+theorem goldRounds_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    Runs cd goldRoundsCode (outcome goldRounds cd) :=
+  GoldRoundsArtifact.runs cd hcd
+
+/-- info: 'Control.goldRounds_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms goldRounds_bytecode
 
 /-- The bytes compiled from `powPlain`: those of `powCode`. -/
 def powPlainCode : List Nat := PowPlainArtifact.code

@@ -26,9 +26,13 @@ abbrev K := StateM Build
 
 def emit (n : Node) : K V := fun s => (⟨s.count⟩, { s with rev := n :: s.rev, count := s.count + 1 })
 
-/-- This kernel's field arithmetic is modulo `m`: said first, before any
-    node. Without it the modulus is the BN254 scalar field's order. -/
-def modulo (m : Nat) : K Unit := fun s => ((), { s with modulus := m })
+/-- This kernel's field arithmetic is modulo `m`. Without it the modulus is
+    the BN254 scalar field's order. It is said before any node: what a
+    kernel already holds was written for the modulus it had (a table's
+    entries are reduced as they are written), so after a node `modulo`
+    leaves the modulus 0. Nothing is proved of a kernel whose modulus is 0,
+    and neither the exporter nor the generator takes one. -/
+def modulo (m : Nat) : K Unit := fun s => ((), { s with modulus := if s.count == 0 then m else 0 })
 
 /-- Calldata word `k` of a call with no selector. -/
 def input (k : Nat) : K V := emit (.input (32 * k))
@@ -232,8 +236,11 @@ def loopWith (n : Count) (init : List V) (body : Turn → List V → K (List V))
   let (nodes, requires) :=
     if inner.requires.isEmpty then (nodes, s.requires)
     else (nodes ++ [Node.num 0], (s.count + size, []) :: s.requires)
+  -- A body has the kernel's modulus: `modulo` inside one leaves the kernel 0.
+  let modulus := if inner.modulus == s.modulus then s.modulus else 0
   ((List.range size).map fun j => ⟨s.count + j⟩,
-    { s with rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires })
+    { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires,
+      modulus := modulus })
 
 /-- A loop whose body does not ask which turn it is in. -/
 def loop (n : Count) (init : List V) (body : List V → K (List V)) : K (List V) :=

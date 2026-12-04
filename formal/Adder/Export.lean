@@ -39,6 +39,8 @@ def exportNode : Node → String
 /-- Print a kernel for the optimizer. -/
 def exportGraph (k : K (List V)) : IO Unit := do
   let c := compile k
+  if c.modulus == 0 then
+    throw (IO.userError "the kernel's modulus is 0: `modulo` comes before any node, and names a number above 0")
   if c.modulus != Compiled.empty.modulus then
     IO.println s!"P {hexDigits c.modulus}"
   -- Each loop body first: `B`, its nodes, then `N` and its next-state nodes.

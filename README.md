@@ -147,7 +147,12 @@ and 612 gas for the Solidity (`gold_bytecode`). `mixed` is one contract of
 483 B, 155 and 412 gas a call against 291 and 642 (`mixed_bytecode`). The
 modulus need not be prime: the proofs ask that it be above 0 and below
 2^256. A function that names two moduli is refused; `waddmod` and `wmulmod`
-on words take any.
+on words take any. A kernel written with `Build` names its modulus with
+`modulo m` before any node: `goldRounds` in `examples/control` is a loop
+over a table of constants modulo the same prime, 419 B and 788 gas a call
+of one to eight turns against 372 B and 1,162 (`goldRounds_bytecode`).
+After a node `modulo` leaves the modulus 0, and nothing is exported,
+compiled or proved of such a kernel.
 
 `examples/math` has no field arithmetic at all: every node is a word.
 `mulDiv(a, b, d)` is `a * b / d` with the product in 512 bits, the algorithm

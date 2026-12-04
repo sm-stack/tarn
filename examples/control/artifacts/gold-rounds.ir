@@ -1,0 +1,19 @@
+B
+WV 0
+U ffffffff00000001
+K 15 1 0 b585f766f2144405 7746a55f43921ad7 b2fb0d31cee799b4 f6760a4803427d7 e10d666650f4e012 8cae14cb07d09bf1 d438539c95f63e9f 4
+waddmod 0 2 1
+wmulmod 3 3 1
+wmulmod 4 4 1
+wmulmod 4 5 1
+wmulmod 3 6 1
+N 7
+U ffffffff00000001
+W 36
+U 9
+S 1 2
+W 4
+WL 0 36 0 4
+wmod 5 0
+O 6
+Q 3

@@ -131,6 +131,34 @@ example : (compile goldenLoop.kernel).modulus = gold := rfl
 /-- With `Build`, `modulo` names the modulus, before any node. -/
 example : (compile (do modulo gold; let x ← arg 0; return [x])).modulus = gold := rfl
 
+/-- After a node it leaves the modulus 0: the node was written for another. -/
+example : (compile (do let x ← arg 0; modulo gold; return [x])).modulus = 0 := rfl
+
+/-- The same after a table was written, whose entries were reduced by the
+    modulus of that moment, and inside a loop's body, even one with no state. -/
+example : (compile (do
+    let x ← arg 0
+    let out ← loopWith (argCount 1) [x] fun turn s => do
+      let c ← turn.entry [gold + 3]
+      return s.map fun _ => c
+    modulo gold
+    return out)).modulus = 0 := rfl
+
+example : (compile (do
+    modulo gold
+    let _ ← loop (argCount 1) [] fun s => do modulo 97; return s
+    return [])).modulus = 0 := rfl
+
+/-- Naming the kernel's own modulus again inside a body changes nothing. -/
+example : (compile (do
+    modulo gold
+    let _ ← loop (argCount 1) [] fun s => do modulo gold; return s
+    return [])).modulus = gold := rfl
+
+/-- No theorem is stated of a kernel whose modulus is 0: the soundness of
+    the checks asks for a modulus above 0. -/
+example : ¬ Modulus 0 := fun h => Nat.lt_irrefl 0 h.pos
+
 /-! ### Refused: a number that is not a word
 
 `wsub` and `wnot` are the EVM's SUB and NOT only on words. -/

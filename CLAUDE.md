@@ -198,8 +198,11 @@ Decisions already made; do not reopen them without being asked:
 
 - A kernel's field arithmetic is modulo one number, its modulus
   (`Compiled.modulus`, in `Lang.lean`): the BN254 scalar field's order `P`
-  unless the kernel names another, with `modulo m` in `Build` or by being
-  a function written with `Mod.add m a b`, `Mod.mul`, `Mod.neg`, `Mod.of`
+  unless the kernel names another, with `modulo m` in `Build` (before
+  any node: after one, or inside a loop's body, it leaves the modulus 0,
+  which the exporter, the optimizer and the generator refuse and of which
+  no theorem is stated, since what the kernel holds was written for the
+  modulus it had) or by being a function written with `Mod.add m a b`, `Mod.mul`, `Mod.neg`, `Mod.of`
   and `Mod.entry` of `Plain.lean` (`fadd` and the rest are those at `P`).
   Write "modulus", not "field": it need not be prime. Every definition
   and rule that reduces takes the modulus first (`μ`), and the proofs ask
@@ -304,7 +307,8 @@ the Rust check (`lift.rs`) runs first.
   written once more as ordinary functions; the sponge that branches and
   reverts with a custom error), `control`
   (a kernel that branches, one that loops on an input, one whose loop reads
-  a table, and the two loops once more as ordinary functions), `babyjubjub` (a public-key check with comparisons and
+  a table, the two loops once more as ordinary functions, and a table loop
+  written with `Build` over the Goldilocks prime), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, and one-line library functions), `algebra`

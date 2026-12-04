@@ -59,3 +59,37 @@ contract Rounds {
         return x;
     }
 }
+
+uint256 constant GOLDILOCKS = 0xffffffff00000001;
+
+/// What the `goldRounds` kernel computes, written in Solidity: arithmetic
+/// modulo the Goldilocks prime. The last constant is above it.
+contract GoldRounds {
+    bytes constant TABLE =
+        hex"000000000000000000000000000000000000000000000000b585f766f2144405"
+        hex"0000000000000000000000000000000000000000000000007746a55f43921ad7"
+        hex"000000000000000000000000000000000000000000000000b2fb0d31cee799b4"
+        hex"0000000000000000000000000000000000000000000000000f6760a4803427d7"
+        hex"000000000000000000000000000000000000000000000000e10d666650f4e012"
+        hex"0000000000000000000000000000000000000000000000008cae14cb07d09bf1"
+        hex"000000000000000000000000000000000000000000000000d438539c95f63e9f"
+        hex"000000000000000000000000000000000000000000000000ffffffff00000005";
+
+    function goldRounds(uint256 x, uint256 n) external pure returns (uint256) {
+        require(n < 9);
+        bytes memory table = TABLE;
+        x %= GOLDILOCKS;
+        for (uint256 r = n; r > 0; --r) {
+            // Entry r - 1: the word r words past the length.
+            uint256 c;
+            assembly ("memory-safe") {
+                c := mload(add(table, shl(5, r)))
+            }
+            uint256 y = addmod(x, c, GOLDILOCKS);
+            uint256 y2 = mulmod(y, y, GOLDILOCKS);
+            uint256 y4 = mulmod(y2, y2, GOLDILOCKS);
+            x = mulmod(mulmod(y4, y2, GOLDILOCKS), y, GOLDILOCKS);
+        }
+        return x;
+    }
+}

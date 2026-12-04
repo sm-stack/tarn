@@ -174,6 +174,14 @@ def header (t : Target) (extra : List String) : String :=
 def modulusDef (μ : Nat) : String :=
   s!"/-- The modulus the checks below compute with. -/\nabbrev μ : Nat := {μ}\n\n"
 
+/-- What a kernel's modulus must be for a theorem about it: above 0, which
+    `modulo` after a node does not leave it, and a word. -/
+def modulusOk (μ : Nat) (kernel : String) : Except String Unit :=
+  if μ == 0 then
+    throw s!"the modulus of {kernel} is 0: `modulo` comes before any node, and names a number above 0"
+  else if μ ≥ W then throw s!"the modulus of {kernel} is not below 2^256"
+  else pure ()
+
 /-- The same, that the proofs may use it as a modulus, and that it is the
     modulus of the source kernel: the final theorem is stated with the
     kernel's own and rewritten with `modulus_ok`. -/
@@ -1763,6 +1771,9 @@ def corrupted (μ : Nat) (irText : String) (target : Target) (module code text :
     pieces. -/
 def main (k : K (List V)) (kernel : String) (imports : List String) (args : List String) : IO UInt32 := do
   let μ := (compile k).modulus
+  if let .error why := modulusOk μ kernel then
+    IO.eprintln why
+    return 1
   let numbers (file : String) : IO (List Nat) := do
     return ((← IO.FS.readFile file).splitOn " ").filterMap
       fun word => (String.ofList (word.toList.filter Char.isDigit)).toNat?
@@ -1835,6 +1846,9 @@ def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan
     `lake env lean --run <file> contract <namespace> <code.hex> <code.ir> <code.facts> <code.plan> <out.lean>`
     `lake env lean --run <file> tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>` -/
 def contractMain (fs : List Fn) (imports : List String) (args : List String) : IO UInt32 := do
+  if let .error why := fs.forM fun f => modulusOk (compile f.k).modulus f.kernel then
+    IO.eprintln why
+    return 1
   let finish (outFile : String) (result : Except String String) : IO UInt32 :=
     match result with
     | .ok text => do
