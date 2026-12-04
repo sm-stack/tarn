@@ -71,12 +71,14 @@ diff: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out/lean
-	cd formal && lake build Poseidon2.Source && lake env lean --run Export.lean > ../out/lean/permute.graph
-	cd formal && lake build Poseidon2.Sponge && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
+	# `Export.lean` imports all three sources: each must be built before any is exported.
+	cd formal && lake build Poseidon2.Source Poseidon2.Sponge Poseidon2.Plain
+	cd formal && lake env lean --run Export.lean > ../out/lean/permute.graph
+	cd formal && lake env lean --run Export.lean sponge > ../out/lean/sponge.graph
 	$(ADDER) lean out/lean/permute.graph artifacts permute $(SEARCH)
 	# The same from ordinary functions. Its straight-line build is proved;
 	# its looped build is that of `permute-loop` and is not kept twice.
-	cd formal && lake build Poseidon2.Plain && lake env lean --run Export.lean plain > ../out/lean/permute-plain.graph
+	cd formal && lake env lean --run Export.lean plain > ../out/lean/permute-plain.graph
 	$(ADDER) lean out/lean/permute-plain.graph artifacts permute-plain $(SEARCH)
 	rm -f artifacts/permute-plain-loop.*
 	# The default search: the wider one takes four minutes here for under 1% of the gas.
