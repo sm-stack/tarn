@@ -324,8 +324,12 @@ Decisions already made; do not reopen them without being asked:
   bytes of words: the node `hash args cuts`, where each cut is a first
   byte and how many (`cutBytes` and `Call.hashParts`, in `Lang.lean`),
   and the function `keccakOf cd [(word, start, len), ...]` of
-  `Plain.lean`, of up to four parts (`E.hashOf`; the reader fills the
-  node with parts of no byte). A value of 16 bytes is then the first 16
+  `Plain.lean`, of any number of parts: in `Expr.lean` the words are a
+  chain of `E.more` down to `E.last` inside `E.hashOf`, an expression of
+  its own shape and no nested list, and `E.den` with `E.dens`, `comp`
+  with `comps` and `comp_ok` with `comps_ok` go down it together. The
+  optimizer holds a hash's parts as a number for the list
+  (`graph::Parts`), so that a node stays a small value to copy. A value of 16 bytes is then the first 16
   of a word, whatever the rest is, so a hash is kept as the word
   KECCAK256 leaves and nothing is masked. The upper rule is the one for
   whole words, with the cuts the same. The optimizer lays the bytes out
@@ -490,12 +494,11 @@ The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` modulo the kernel's modulus, the word operations above, `ite`, `loop`
 with `pick`, `require`, and what a call brings: a calldata word at a
 computed offset, the data's length, the value sent, and the hash of whole
-words or of bytes of up to four words. A loop's count is a
+words or of bytes of words. A loop's count is a
 node of the kernel, its state is residues, words or both, its body sees
 only its state and the turns left, and loops do not nest. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, memory kept from one
-turn of a loop to the next, a hash of more than four parts and precompiles
-are goals, not features.
+turn of a loop to the next and precompiles are goals, not features.
 
 ## Commands
 

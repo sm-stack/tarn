@@ -43,7 +43,7 @@ number of turns that is known, `iterate` is written out like any recursion.
 A function may take the call first, `cd : Call`: then `cd o` is a calldata
 word at an offset that may be computed, `dataSize cd` and `callValue cd`
 are the call's two numbers, `keccakOf cd [(a, start, len), ...]` is the hash
-of bytes of up to four words, and `keccak cd [a, b]` is the hash of two words
+of bytes of words, and `keccak cd [a, b]` is the hash of two words
 (or of one).
 
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
@@ -400,17 +400,13 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   if v.isAppOfArity ``keccakOf 2 then
     unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
     let given ← hashParts (← head #[] v.appArg!)
-    if given.length > 4 then refuse v "a hash takes bytes of at most four words"
-    -- A part of no byte adds nothing to what is hashed.
-    let all := given ++ List.replicate (4 - given.length) (mkApp (mkConst ``E.num) (mkRawNatLit 0), 0, 0)
     let pair := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Nat)
-    let cuts := all.foldr (fun (_, start, len) rest =>
+    let cuts := given.foldr (fun (_, start, len) rest =>
         mkApp3 (mkConst ``List.cons [0]) pair
           (mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Nat) (mkConst ``Nat) (mkRawNatLit start) (mkRawNatLit len)) rest)
       (mkApp (mkConst ``List.nil [0]) pair)
-    match all with
-    | [(a, _), (b, _), (c, _), (d, _)] => return (mkApp5 (mkConst ``E.hashOf) a b c d cuts, false)
-    | _ => refuse v "a hash takes bytes of at most four words"
+    let words : Expr := given.foldr (fun part rest => mkApp2 (mkConst ``E.more) part.1 rest) (Lean.mkConst ``E.last)
+    return (mkApp2 (mkConst ``E.hashOf) words cuts, false)
   unless v.hasExprMVar do
     -- A number known as the function is read: Lean computes it. Where it
     -- is an operation, what the operation takes must be words too.

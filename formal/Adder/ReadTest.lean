@@ -477,22 +477,26 @@ def hashThree (cd : Call) (x : Nat) : Nat := keccak cd [x, x, x]
 plain_kernel hashThree
 
 /-- The hash of bytes of words: the last 24 of one, the first 8 of
-    another and the first 16 of a third. A fourth part of no byte fills
-    the node, and a byte of a word is an instruction. -/
+    another and the first 16 of a third, which is a byte of a word, an
+    instruction. As many parts as are written. -/
 def someBytes (cd : Call) (x y : Nat) : Nat := keccakOf cd [(x, 8, 24), (y, 0, 8), (wbyte 3 x, 0, 16)]
 
 plain_kernel someBytes
 
 example : someBytes.expr =
-    .ret [.hashOf (.arg 4) (.arg 36) (.op2 .byte (.num 3) (.arg 4)) (.num 0) [(8, 24), (0, 8), (0, 16), (0, 0)]] := rfl
+    .ret [.hashOf (.more (.arg 4) (.more (.arg 36) (.more (.op2 .byte (.num 3) (.arg 4)) .last)))
+      [(8, 24), (0, 8), (0, 16)]] := rfl
 
-/-- Bytes of more than four words are not read yet. -/
-def fiveParts (cd : Call) (x : Nat) : Nat := keccakOf cd [(x, 0, 1), (x, 1, 1), (x, 2, 1), (x, 3, 1), (x, 4, 1)]
+/-- A byte of each of nine words, from a list built as the function is read. -/
+def nineParts (cd : Call) (x : Nat) : Nat := keccakOf cd ((List.range 9).map fun i => (wadd x i, i, 1))
 
-/-- error: the reader cannot read keccakOf _
-  [(_, 0, 1), (_, 1, 1), (_, 2, 1), (_, 3, 1), (_, 4, 1)]: a hash takes bytes of at most four words -/
-#guard_msgs in
-plain_kernel fiveParts
+plain_kernel nineParts
+
+example : (match (compile nineParts.kernel).nodes.getLast? with
+    | some (.hash args cuts) =>
+      args.length == 9 && cuts == [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1)]
+    | _ => false) = true := by
+  decide +kernel
 
 /-- Which bytes is known as the function is read, and they are bytes of the word. -/
 def bytesByInput (cd : Call) (x n : Nat) : Nat := keccakOf cd [(x, 0, n)]

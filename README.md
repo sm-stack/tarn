@@ -635,9 +635,11 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   list of facts the optimizer writes, each by one local rule: a rewrite it
   has no rule for cannot be used, however sound.
 - The language has no memory and no precompiles yet: memory is the
-  optimizer's. A hash is of one word or of two, or of bytes of up to four
-  words, in a function read by `plain_kernel`, and of any number of whole
-  words in `Build`, which has no hash of bytes. The bytes a hash of parts
+  optimizer's. A hash is of one word or of two, or of bytes of any number
+  of words, in a function read by `plain_kernel`, and of up to four whole
+  words in `Build`, which has no hash of bytes. The words of a hash of
+  parts are all on the stack before the first is stored: more than the
+  stack holds does not build. The bytes a hash of parts
   takes stay in memory only in a straight line: a branch, a loop and each
   turn of one start with nothing there. Two parts are placed by a bit
   only where one is a calldata word at a computed offset, and a `choose`
@@ -661,6 +663,16 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
 - A field element is still doubled with ADD, not SHL.
+- The optimizer has no rule that folds an expression of word operations:
+  it computes each shift and mask the source writes. On a level of the
+  leanSPHINCS tree that is 11 gas of 176 against solc's 165. Written in
+  the source with the address's fields each one shift and one mask of the
+  leaf's index, as solc folds them, the level is 171 (measured, the code
+  agreeing with the verifier's statements on 5,000 calls; not kept). The
+  6 that remain are the place of the stored word, `0x28 + 16 * bit`: solc
+  takes `and(shl(3, leaf), 0x10)` for the 16 or 0, where the checker's
+  rule for such a place wants a node that is 0 or 1 and the code shifts
+  it.
 - A kernel has one modulus. A product is left unreduced where its operands'
   bounds allow, one at a time: nothing multiplies several coefficients
   packed in one word, as a verifier written by hand does.

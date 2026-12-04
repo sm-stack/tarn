@@ -83,13 +83,56 @@ pub enum FNode {
     /// The hash of bytes of that many of these words: of each, as many bytes
     /// as its cut's second number from the byte that is its first, byte 0
     /// being the most significant.
-    HashOf(u8, [u32; 4], [(u8, u8); 4]),
+    HashOf(Parts),
     /// Byte `i` of a word, the first the most significant: `(i, word)`.
     Byte(u32, u32),
 }
 
 /// The words a hash takes.
+/// The parts of a hash of bytes, any number of them: of each, the word, and
+/// its cut, the first byte taken and how many. A node holds a number for
+/// the list, so that it stays a small value to copy and to compare: equal
+/// lists have the same number.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Parts(u32);
+
+thread_local! {
+    static PARTS: std::cell::RefCell<(Vec<(Vec<u32>, Vec<(u8, u8)>)>, HashMap<(Vec<u32>, Vec<(u8, u8)>), u32>)> =
+        std::cell::RefCell::new((Vec::new(), HashMap::new()));
+}
+
+impl Parts {
+    pub fn new(words: &[u32], cuts: &[(u8, u8)]) -> Parts {
+        assert_eq!(words.len(), cuts.len(), "a cut for each word of a hash");
+        PARTS.with(|parts| {
+            let mut parts = parts.borrow_mut();
+            let key = (words.to_vec(), cuts.to_vec());
+            if let Some(&id) = parts.1.get(&key) {
+                return Parts(id);
+            }
+            let id = parts.0.len() as u32;
+            parts.0.push(key.clone());
+            parts.1.insert(key, id);
+            Parts(id)
+        })
+    }
+
+    pub fn words(self) -> Vec<u32> {
+        PARTS.with(|parts| parts.borrow().0[self.0 as usize].0.clone())
+    }
+
+    pub fn cuts(self) -> Vec<(u8, u8)> {
+        PARTS.with(|parts| parts.borrow().0[self.0 as usize].1.clone())
+    }
+
+    /// The same cuts of other words.
+    pub fn of(self, words: &[u32]) -> Parts {
+        Parts::new(words, &self.cuts())
+    }
+}
+
 pub fn hashed(count: u8, words: &[u32; 4]) -> &[u32] {
+
     &words[..count as usize]
 }
 
@@ -119,12 +162,9 @@ impl FNode {
                 }
                 Hash(count, read)
             }
-            HashOf(count, words, cuts) => {
-                let mut read = words;
-                for word in &mut read[..count as usize] {
-                    *word = to(*word);
-                }
-                HashOf(count, read, cuts)
+            HashOf(parts) => {
+                let words: Vec<u32> = parts.words().into_iter().map(&mut to).collect();
+                HashOf(parts.of(&words))
             }
             Byte(a, b) => Byte(to(a), to(b)),
             Add(a, b) => Add(to(a), to(b)),
@@ -716,14 +756,13 @@ pub fn parse(text: &str) -> Parsed {
                 graph.node(FNode::Hash(args.len() as u8, words))
             }
             "hash" => {
-                assert!(args.len() <= 4, "a hash of bytes of more than four words");
-                let (mut words, mut cuts) = ([0u32; 4], [(0u8, 0u8); 4]);
-                for (i, part) in args.iter().enumerate() {
+                let (mut words, mut cuts) = (Vec::new(), Vec::new());
+                for part in &args {
                     let fields: Vec<u32> = part.split(':').map(|field| field.parse().expect("number")).collect();
-                    words[i] = here[fields[0] as usize];
-                    cuts[i] = (fields[1] as u8, fields[2] as u8);
+                    words.push(here[fields[0] as usize]);
+                    cuts.push((fields[1] as u8, fields[2] as u8));
                 }
-                graph.node(FNode::HashOf(args.len() as u8, words, cuts))
+                graph.node(FNode::HashOf(Parts::new(&words, &cuts)))
             }
             "byte" => graph.node(FNode::Byte(at(0), at(1))),
             "value" => graph.node(FNode::Value),
@@ -809,8 +848,8 @@ impl FGraph {
                     let words: Vec<String> = hashed(count, &words).iter().map(|word| word.to_string()).collect();
                     format!("keccak {}\n", words.join(" "))
                 }
-                FNode::HashOf(count, words, cuts) => {
-                    let parts: Vec<String> = (0..count as usize).map(|i| format!("{}:{}:{}", words[i], cuts[i].0, cuts[i].1)).collect();
+                FNode::HashOf(parts) => {
+                    let parts: Vec<String> = parts.words().iter().zip(parts.cuts()).map(|(word, cut)| format!("{}:{}:{}", word, cut.0, cut.1)).collect();
                     format!("hash {}\n", parts.join(" "))
                 }
                 FNode::Byte(i, a) => format!("byte {i} {a}\n"),

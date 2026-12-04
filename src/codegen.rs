@@ -6,6 +6,7 @@
 //! emitted once, with its per-iteration constants in a table after the code.
 //! Nothing here is trusted: `lift` checks the emitted bytes against the source.
 
+use crate::graph::Parts;
 use crate::lower::{LOp, Lowered, window};
 use crate::period::Period;
 use ruint::aliases::U256;
@@ -404,9 +405,10 @@ impl<'a> Builder<'a> {
     /// the word is stored at the place the bit gives it and the calldata
     /// word's bytes are copied to the other, which the store may have run
     /// over: `pair` is which part, and `[p, q, y, data, bit]`.
-    fn hash_of(&mut self, id: usize, count: u8, words: [u32; 4], cuts: [(u8, u8); 4], pair: Option<(u8, [u32; 5])>, ops: &mut Vec<Op>) {
-        let (start, at) = window(count, &cuts);
-        let total: usize = cuts[..count as usize].iter().map(|&(_, len)| len as usize).sum();
+    fn hash_of(&mut self, id: usize, parts: Parts, pair: Option<(u32, [u32; 5])>, ops: &mut Vec<Op>) {
+        let (words, cuts) = (parts.words(), parts.cuts());
+        let (start, at) = window(&cuts);
+        let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
         let region = self.regions.get(id).copied().unwrap_or(0);
         let mut held = if self.forgetful { Vec::new() } else { self.held.remove(&region).unwrap_or_default() };
         held.resize(held.len().max(start + total + 64), None);
@@ -423,7 +425,7 @@ impl<'a> Builder<'a> {
             Write::Byte(i) => (at[i], at[i] + 1, at[i], at[i] + 1),
             Write::Pair(i) => (at[i], at[i] + cuts[i].1 as usize + 32, at[i], at[i] + 2 * cuts[i].1 as usize),
         };
-        let all: Vec<Write> = (0..count as usize)
+        let all: Vec<Write> = (0..cuts.len())
             .filter(|&i| cuts[i].1 > 0 && pair.is_none_or(|(p, _)| i != p as usize + 1))
             .map(|i| match pair {
                 Some((p, _)) if i == p as usize => Write::Pair(i),
@@ -534,8 +536,8 @@ impl<'a> Builder<'a> {
             }
             // No instruction: memory comes to hold it, where its hash stores.
             LOp::Sel(..) | LOp::Data(_) => {}
-            LOp::HashOf(count, words, cuts) => self.hash_of(id, count, words, cuts, None, ops),
-            LOp::HashPair(count, words, cuts, at, place) => self.hash_of(id, count, words, cuts, Some((at, place)), ops),
+            LOp::HashOf(parts) => self.hash_of(id, parts, None, ops),
+            LOp::HashPair(parts, at, place) => self.hash_of(id, parts, Some((at, place)), ops),
             // Which byte on top of the word.
             LOp::Byte(i, a) => self.emit(ops, &[a, i], false, false, r, 0x1a, 3, None),
             // The two words that stay where the bit does not say otherwise, at 0

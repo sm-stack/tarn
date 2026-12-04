@@ -100,7 +100,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::WMulMod(a, b, m) => ("wmulmod", vec![a, b, m]),
         LOp::Read(a) | LOp::Data(a) => ("read", vec![a]),
         LOp::Byte(i, a) => ("byte", vec![i, a]),
-        LOp::HashOf(count, words, _) | LOp::HashPair(count, words, ..) => ("hash", hashed(count, &words).to_vec()),
+        LOp::HashOf(parts) | LOp::HashPair(parts, ..) => ("hash", parts.words()),
         LOp::Hash(count, words) => ("keccak", hashed(count, &words).to_vec()),
         LOp::HashAt([_, _, _, _, m0, m1]) => ("keccak", vec![m0, m1]),
         LOp::Size => ("size", vec![]),
@@ -114,7 +114,8 @@ fn exact_args(node: &FNode) -> Vec<u32> {
     match *node {
         FNode::IsZero(a) | FNode::Not(a) | FNode::Read(a) => vec![a],
         FNode::Size | FNode::Value => vec![],
-        FNode::Hash(count, words) | FNode::HashOf(count, words, _) => hashed(count, &words).to_vec(),
+        FNode::Hash(count, words) => hashed(count, &words).to_vec(),
+        FNode::HashOf(parts) => parts.words(),
         FNode::Eq(a, b)
         | FNode::Lt(a, b)
         | FNode::And(a, b)
@@ -191,8 +192,8 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
             LOp::Mod(a) => format!("wmod {} {size}", n(a)),
             LOp::Neg(a) => format!("wsub {size} {}", n(a)),
             LOp::Ite(c, x, y) | LOp::Sel(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
-            LOp::HashOf(count, words, cuts) | LOp::HashPair(count, words, cuts, ..) => {
-                let parts: Vec<String> = (0..count as usize).map(|i| format!("{}:{}:{}", n(words[i]), cuts[i].0, cuts[i].1)).collect();
+            LOp::HashOf(parts) | LOp::HashPair(parts, ..) => {
+                let parts: Vec<String> = parts.words().iter().zip(parts.cuts()).map(|(&word, cut)| format!("{}:{}:{}", n(word), cut.0, cut.1)).collect();
                 format!("hash {}", parts.join(" "))
             }
             ref other => {

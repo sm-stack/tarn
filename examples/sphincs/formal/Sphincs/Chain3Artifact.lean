@@ -34,14 +34,14 @@ def lowNodes : List Node := [
   .word 4,
   .num 0x0,
   .word 36,
-  .hash [1, 2, 3, 2] [(8, 24), (0, 8), (0, 16), (0, 0)],
+  .hash [1, 2, 3] [(8, 24), (0, 8), (0, 16)],
   .num 0x21,
   .hash [1, 5, 2, 4] [(8, 23), (31, 1), (0, 8), (0, 16)],
   .num 0x41,
   .hash [1, 7, 2, 6] [(8, 23), (31, 1), (0, 8), (0, 16)]]
 
 def graphT : Trie Node :=
-  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0x41)) .nil .nil) .nil) (.node (some (.num 0x21)) .nil .nil)) (.node (some (.num 0x0)) (.node (some (.hash [1, 2, 3, 2] [(8, 24), (0, 8), (0, 16), (0, 0)])) (.node (some (.hash [1, 7, 2, 6] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil) .nil) (.node (some (.hash [1, 5, 2, 4] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil)))
+  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.num 0x41)) .nil .nil) .nil) (.node (some (.num 0x21)) .nil .nil)) (.node (some (.num 0x0)) (.node (some (.hash [1, 2, 3] [(8, 24), (0, 8), (0, 16)])) (.node (some (.hash [1, 7, 2, 6] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil) .nil) (.node (some (.hash [1, 5, 2, 4] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil)))
 
 def tableT : Trie (Instr × Nat) :=
   (.node (some (.push 0x4, 2)) (.node none (.node (some (.push 0x0, 1)) (.node none (.node (some (.push 0x30, 2)) .nil (.node (some (.mstore, 1)) .nil .nil)) .nil) (.node (some (.cdload, 1)) (.node (some (.keccak, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.ret, 1)) .nil .nil)) (.node (some (.mstore, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil))) (.node (some (.push 0x0, 1)) (.node (some (.push 0x24, 2)) (.node (some (.push 0x8, 2)) (.node (some (.push 0x41, 2)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil)) (.node none (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node none (.node (some (.keccak, 1)) .nil .nil) .nil)))) (.node (some (.cdload, 1)) (.node (some (.mstore, 1)) (.node (some (.mstore, 1)) (.node none (.node (some (.keccak, 1)) .nil .nil) (.node (some (.push 0x20, 2)) .nil .nil)) (.node (some (.mstore8, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node (some (.push 0x28, 2)) (.node (some (.push 0x21, 2)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil))) (.node (some (.push 0x20, 2)) (.node none (.node none .nil (.node (some (.push 0x0, 1)) .nil .nil)) .nil) (.node (some (.mstore, 1)) (.node (some (.push 0x1f, 2)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node (some (.push 0x8, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)))))
@@ -78,15 +78,15 @@ theorem run (cd : Call) :
 abbrev frame : Frame := ⟨[], []⟩
 
 def srcT : Trie Node :=
-  (.node (some (.word 4)) (.node (some (.num 0x0)) (.node (some (.num 0x0)) (.node (some (.num 0x0)) .nil .nil) (.node (some (.num 0x0)) .nil .nil)) (.node (some (.word 4)) (.node (some (.word 4)) .nil .nil) .nil)) (.node (some (.word 36)) (.node (some (.hash [0, 1, 2, 3] [(8, 24), (0, 8), (0, 16), (0, 0)])) (.node (some (.hash [5, 6, 7, 4] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil) (.node (some (.hash [9, 10, 11, 8] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil)) (.node (some (.num 0x21)) (.node (some (.num 0x41)) .nil .nil) .nil)))
+  (.node (some (.word 4)) (.node (some (.num 0x0)) (.node (some (.hash [0, 1, 2] [(8, 24), (0, 8), (0, 16)])) (.node (some (.hash [4, 5, 6, 3] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil) (.node (some (.hash [8, 9, 10, 7] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil)) (.node (some (.num 0x21)) (.node (some (.num 0x41)) .nil .nil) .nil)) (.node (some (.word 36)) (.node (some (.word 4)) (.node (some (.word 4)) .nil .nil) .nil) (.node (some (.num 0x0)) (.node (some (.num 0x0)) .nil .nil) .nil)))
 
-abbrev src : Ctx := ⟨srcT, 13, .nil, 0, [], []⟩
+abbrev src : Ctx := ⟨srcT, 12, .nil, 0, [], []⟩
 
 theorem src_ok : CtxOk (compile Sphincs.chain3.kernel).nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
-  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .word 36, []⟩)) (.node (some (.node ⟨7, .lit 0x41, []⟩)) .nil .nil) .nil) (.node (some (.node ⟨5, .lit 0x21, []⟩)) .nil .nil)) (.node (some (.node ⟨2, .lit 0x0, []⟩)) (.node (some (.node ⟨4, .is 4, [1, 2, 3, 2]⟩)) (.node (some (.node ⟨8, .is 12, [1, 7, 2, 6]⟩)) .nil .nil) .nil) (.node (some (.node ⟨6, .is 8, [1, 5, 2, 4]⟩)) .nil .nil)))
+  (.node (some (.node ⟨0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, []⟩)) (.node (some (.node ⟨1, .word 4, []⟩)) (.node (some (.node ⟨3, .word 36, []⟩)) (.node (some (.node ⟨7, .lit 0x41, []⟩)) .nil .nil) .nil) (.node (some (.node ⟨5, .lit 0x21, []⟩)) .nil .nil)) (.node (some (.node ⟨2, .lit 0x0, []⟩)) (.node (some (.node ⟨4, .is 3, [1, 2, 3]⟩)) (.node (some (.node ⟨8, .is 11, [1, 7, 2, 6]⟩)) .nil .nil) .nil) (.node (some (.node ⟨6, .is 7, [1, 5, 2, 4]⟩)) .nil .nil)))
 
 theorem facts0 : Covered μ frame src ctx factT 0 9 :=
   covered_of (lo := 0) (n := 9) (by decide +kernel)
