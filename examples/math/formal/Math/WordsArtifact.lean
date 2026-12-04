@@ -82,7 +82,7 @@ def w1 : List Nat := [
 theorem last0 : lastOk μ ctx 68 s w1 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (last_held ctx_ok hcd last0 h Held.nil)
@@ -117,7 +117,7 @@ theorem reqs_ok : reqsOk μ src factT 25 (compile Math.words).requires reqs [] =
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile Math.words).modulus cd (loopsOf (compile Math.words).modulus cd (compile Math.words).bodies) noEnv (compile Math.words).nodes (compile Math.words).outs (compile Math.words).requires) := by
   rw [modulus_ok]
   have h := run cd hcd
@@ -126,7 +126,7 @@ theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile Math.words).outs.map (den (compile Math.words).modulus cd (loopsOf (compile Math.words).modulus cd (compile Math.words).bodies) noEnv (compile Math.words).nodes)) := by
   have h := runs cd hcd
   rw [show (compile Math.words).requires = [] from by decide +kernel] at h

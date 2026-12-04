@@ -208,11 +208,16 @@ impl<'a> Emitter<'a> {
 
     /// Schedule `ops` from `at` and append the cheapest result.
     fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        self.run_with(ops, at, need, false)
+    }
+
+    /// The same; with `tidy` no dead copy of an operand is left behind.
+    fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool) -> Result<At, String> {
         if ops.is_empty() {
             return Ok(at);
         }
         let opt = if self.in_body { &self.body_opt } else { self.opt };
-        let beam = run(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt)?;
+        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt, tidy)?;
         let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let bytes = best.bytes();
         self.steps += instructions(&bytes);
@@ -371,7 +376,8 @@ impl<'a> Emitter<'a> {
             copied += 12 + 3 * words as u32 + memory_gas((place / 32 + words) as u64) as u32;
         }
         let at = At { stack: at.stack, cost: at.cost + copied };
-        let at = self.run(&[self.enter(l)], at, need)?;
+        // What the loop starts from is under its state for good: moved, not copied.
+        let at = self.run_with(&[self.enter(l)], at, need, true)?;
         let kept = |v: u32| v == self.p || matches!(self.low.ops.get(v as usize), Some(LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_)));
         if !at.stack.iter().all(|&v| kept(v)) {
             return Err("a value computed before a loop is read after it: carry it in the loop's state".into());

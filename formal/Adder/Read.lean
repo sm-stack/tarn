@@ -6,7 +6,8 @@ list of numbers or an `Outcome`, declares
 
     f.read     the modulus and the body, as the reader found them
     f.expr     the body as bindings, requirements and what it returns
-               (`Expr.lean`), its parameters the calldata words at 4, 36, …
+               (`Expr.lean`), its parameters the calldata words at 4, 36, …,
+               after the call itself if the function takes it first
     f.link     that body is the function, by unfolding alone, with the
                modulus the function's field arithmetic names
     f.kernel   the kernel its nodes are
@@ -30,13 +31,18 @@ a number of 2^256 or more: a word cannot hold it. A kernel has one modulus:
 `fadd` and the like are modulo p, `Mod.add m` and the like modulo the `m`
 they name, and a function that names two is refused.
 
-`iterate n init step` on an argument `n` is a loop of the kernel. Its step
-is read once, as a body of its own, and what the step takes from outside
-the loop is listed for the kernel to carry in its state. The kernel keeps
-a loop's state as residues, so the reader refuses a loop whose state is
-not field arithmetic from the start and after each turn, and a step that
-gives what it takes from outside to anything but field arithmetic. On a
+`iterate n init step` on a number `n` not known as the function is read is
+a loop of the kernel. Its step is read once, as a body of its own, and what
+the step takes from outside the loop is listed for the kernel to carry in
+its state. The kernel keeps a component of the state as a residue where it
+is field arithmetic from the start and after each turn, and as the word it
+is anywhere else; what is taken from outside it keeps as a residue where
+the step gives it to field arithmetic alone, and else as a word. On a
 number of turns that is known, `iterate` is written out like any recursion.
+
+A function may take the call first, `cd : Call`: then `cd o` is a calldata
+word at an offset that may be computed, and `dataSize cd` and `callValue cd`
+are the call's two numbers.
 
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
 `let`, a function and the arm of a `match` without substituting into them,
@@ -66,6 +72,7 @@ def modular : List (Name × Name) :=
 /-- An operation of `Plain.lean` that becomes a node. -/
 def isOperation (name : Name) : Bool :=
   name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
+    || name == ``Call.data || name == ``dataSize || name == ``callValue
     || words.any (·.1 == name) || modular.any (·.1 == name)
 
 /-- One step of a body. -/
@@ -74,13 +81,14 @@ inductive Item where
   | bind (value : Expr)
   /-- A requirement of this `E`, with the bytes to revert with. -/
   | req (cond : Expr) (data : List Nat)
-  /-- A loop: its count, an `E`, where it starts, what its body takes
-      from outside, and the body, a `Prog`. It binds its state. -/
-  | loop (count : Expr) (init carried : Array Expr) (body : Expr)
+  /-- A loop: its count, an `E`, where it starts, which components of its
+      state are kept as words, what its body takes from outside, as words
+      and as residues, and the body, a `Prog`. It binds its state. -/
+  | loop (count : Expr) (init : Array Expr) (words : Array Bool) (cw cr : Array Expr) (body : Expr)
 
-/-- What stands for the turns left where a loop's body is read. It is no
-    `E`: only `entryAt` may take it. -/
-def turnsLeft : Expr := mkConst `Adder.Read.turnsLeft
+/-- The turns left, where a loop's body is read: a word. -/
+def turnsLeft : Expr := mkConst ``E.turns
+
 
 /-- In a loop's body, what is taken from outside is first numbered from
     here: the body's own variables are numbered once it is read. -/
@@ -98,6 +106,34 @@ def num? : Expr → Option Nat
 
 def isCarried (e : Expr) : Bool := (var? e).any (· ≥ carriedFrom)
 
+/-- The variables an `E` reads as the words they are: anywhere but as an
+    operand of field arithmetic, which reads a residue. -/
+partial def wordUses (e : Expr) (acc : Array Nat) : Array Nat :=
+  let operand (acc : Array Nat) (a : Expr) : Array Nat := if (var? a).isSome then acc else wordUses a acc
+  let args := e.getAppArgs
+  if let some n := var? e then acc.push n
+  else if e.isAppOfArity ``E.fadd 4 || e.isAppOfArity ``E.fmul 4 then operand (operand acc args[2]!) args[3]!
+  else if e.isAppOfArity ``E.fneg 2 then operand acc args[1]!
+  else if e.isAppOfArity ``E.felt 1 then operand acc args[0]!
+  else if e.getAppFn.isConst then args.foldl (fun acc a => wordUses a acc) acc
+  else acc
+
+/-- The same `E`, with each operand of field arithmetic that is a variable
+    `word` says is a word marked as one, to be read as its residue. -/
+partial def reflag (word : Nat → Bool) (e : Expr) : Expr :=
+  if !e.isApp then e else
+  let args := e.getAppArgs.map (reflag word)
+  let flag (old a : Expr) : Expr :=
+    match var? a with
+    | some n => if word n then mkConst ``Bool.true else old
+    | none => old
+  let args :=
+    if e.isAppOfArity ``E.fadd 4 || e.isAppOfArity ``E.fmul 4 then
+      #[flag args[0]! args[2]!, flag args[1]! args[3]!, args[2]!, args[3]!]
+    else if e.isAppOfArity ``E.fneg 2 then #[flag args[0]! args[1]!, args[1]!]
+    else args
+  mkAppN e.getAppFn args
+
 structure Reading where
   /-- The body so far. -/
   items : Array Item := #[]
@@ -112,6 +148,9 @@ structure Reading where
   residues : Array Nat := #[]
   /-- What the body being read takes from outside, each as it is there. -/
   carried : Array Expr := #[]
+  /-- What stands for the call, where the function takes it: not known as
+      the function is read, like a number that is not. -/
+  call : Option Expr := none
   /-- The variables bound to a choice: no node of field arithmetic. -/
   chosen : Array Expr := #[]
   /-- The numbers not known as the function is read. Each is a metavariable
@@ -339,6 +378,16 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   let v ← head env e
+  -- What is read of the call the function is given.
+  if v.isAppOfArity ``Call.data 2 then
+    unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    let (o, _) ← nat #[] v.appArg!
+    -- At an offset that is known, a calldata word like an argument.
+    if let some c := num? o then return (mkApp (mkConst ``E.arg) (mkRawNatLit c), false)
+    return (mkApp (mkConst ``E.read) o, false)
+  if v.isAppOfArity ``dataSize 1 || v.isAppOfArity ``callValue 1 then
+    unless some v.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    return (mkConst (if v.isAppOfArity ``dataSize 1 then ``E.size else ``E.value), false)
   unless v.hasExprMVar do
     -- A number known as the function is read: Lean computes it. Where it
     -- is an operation, what the operation takes must be words too.
@@ -349,8 +398,9 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   if let .mvar m := v then
     let some (x, field, level) := (← get).atoms[m]? | refuse v
     if level == (← get).level then return (x, field)
-    -- From outside the loop whose body this is: the body takes it along,
-    -- and knows its residue.
+    -- From outside the loop whose body this is: the body takes it along.
+    -- Whether as a residue or as the word it is, is settled once the body
+    -- is read; until then it counts as a field element.
     let at_ ← match (← get).carried.idxOf? x with
       | some i => pure i
       | none => modifyGet fun s => (s.carried.size, { s with carried := s.carried.push x })
@@ -377,10 +427,6 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     unless (← nat #[] turn).1 == turnsLeft do refuse v "a table is read by the turns a loop has left"
     return (mkApp (mkConst ``E.pick) (← mkListLit (mkConst ``Nat) (entries.map mkRawNatLit)), true)
   let args ← operands.mapM (nat #[])
-  if args.any (·.1 == turnsLeft) then refuse v "the turns a loop has left are read only by `entryAt`"
-  let field := name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt
-  if !field && args.any (isCarried ·.1) then
-    refuse v "the loop's body knows what is from outside by its residue alone, an operand of `fadd`, `fmul`, `fneg` or `felt`"
   -- A field operation takes a word as an operand to read as a field element.
   match name, args with
   | ``felt, #[(a, _)] => return (mkApp (mkConst ``E.felt) a, true)
@@ -411,40 +457,77 @@ partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
   if (← get).level > 0 then fail "it is inside a loop's body"
   let count := (← nat env args[1]!).1
-  unless count.isAppOf ``E.arg do fail "its number of turns is not an argument of the function"
-  -- The state: a number or a tuple of them, each a field element all along.
+  -- The state: a number or a tuple of them.
   let k ← size (← whnf (args[0]!.instantiateRev env)) fail
-  let residue (what : String) (v : Expr × Bool) : ReadM Expr := do
-    if let some c := num? v.1 then
-      modify fun s => { s with residues := s.residues.push c }
-      return mkApp (mkConst ``E.felt) v.1
-    unless v.2 && !isCarried v.1 && !v.1.isAppOf ``E.ite && !(← get).chosen.contains v.1 && v.1 != turnsLeft do
-      fail s!"{what} a number that is not field arithmetic; `felt x` is the word `x` read as a field element"
-    return v.1
-  let init ← (← parts k env args[2]!).mapM (residue "it starts from")
+  -- Whether a number is field arithmetic the kernel has a node of.
+  let arithmetic (v : Expr × Bool) : ReadM Bool := do
+    return v.2 && !isCarried v.1 && !v.1.isAppOf ``E.ite && !(← get).chosen.contains v.1 && v.1 != turnsLeft
+  let starts ← parts k env args[2]!
+  let startField ← starts.mapM arithmetic
   -- The body, read on its own: the state is its first variables.
   let outer ← get
   set { outer with items := #[], depth := k, level := 1, carried := #[], chosen := #[] }
   let mut state := #[]
   for i in [:k] do state := state.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) true)
-  let step := mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft true) (tuple state)
-  let next ← (← parts k #[] step).mapM (residue "a turn leaves")
+  let step := mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft false) (tuple state)
+  let nexts ← parts k #[] step
+  let nextField ← nexts.mapM arithmetic
   let inner ← get
-  set { outer with atoms := inner.atoms, later := inner.later }
+  -- A component is kept as a residue where it starts as one and each turn
+  -- leaves one: field arithmetic, or a number below the modulus. A turn
+  -- that leaves another component as it is leaves what that one is.
+  let m := inner.modulus.getD P
+  let small (v : Expr × Bool) : Bool := (num? v.1).any (· < m)
+  let mut residue := (Array.range k).map fun i =>
+    (startField[i]! || small starts[i]!) && (nextField[i]! || small nexts[i]!)
+  for _ in [:k] do
+    residue := (Array.range k).map fun i =>
+      residue[i]! && ((var? nexts[i]!.1).all fun j => j ≥ k || residue[j]!)
+  let kept (v : Expr × Bool) (i : Nat) : ReadM Expr := do
+    match num? v.1, residue[i]! with
+    | some c, true =>
+      modify fun s => { s with residues := s.residues.push c }
+      return mkApp (mkConst ``E.felt) v.1
+    | _, _ => return v.1
+  let mut init := #[]
+  let mut next := #[]
+  for i in [:k] do
+    init := init.push (← kept starts[i]! i)
+    next := next.push (← kept nexts[i]! i)
+  let inner ← get
+  set { outer with atoms := inner.atoms, later := inner.later, modulus := inner.modulus, residues := inner.residues }
+  -- What the body takes from outside it knows by its residue, unless it
+  -- reads it anywhere but as an operand of field arithmetic: then the
+  -- kernel carries the word. Those come first.
+  let values := next ++ inner.items.filterMap fun
+    | .bind value => some value
+    | _ => none
+  let uses := values.foldl (fun acc e => wordUses e acc) #[]
+  let asWord (i : Nat) : Bool := uses.contains (carriedFrom + i)
+  let order := ((List.range inner.carried.size).filter asWord ++ (List.range inner.carried.size).filter (!asWord ·)).toArray
+  let words := (order.filter asWord).size
   -- The body's own variables come after what it takes from outside.
   let renumber (e : Expr) : Expr := e.replace fun x =>
     match var? x with
     | some n =>
-      let n := if n ≥ carriedFrom then k + (n - carriedFrom) else if n ≥ k then n + inner.carried.size else n
+      let n := if n ≥ carriedFrom then k + (order.idxOf? (n - carriedFrom)).getD 0
+        else if n ≥ k then n + inner.carried.size else n
       some (mkApp (mkConst ``E.var) (mkRawNatLit n))
     | none => none
-  let mut body := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (next.toList.map renumber))
+  -- A variable the kernel keeps as a word is read as a residue where field arithmetic takes it.
+  let isWord (n : Nat) : Bool := if n < k then !residue[n]! else n < k + words
+  let final (e : Expr) : Expr := reflag isWord (renumber e)
+  let mut body := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (next.toList.map final))
   for item in inner.items.reverse do
     let .bind value := item | fail "its body requires"
-    body := mkApp2 (mkConst ``Prog.let_) (renumber value) body
-  modify fun s => { s with items := s.items.push (.loop count init inner.carried body), depth := s.depth + k }
+    body := mkApp2 (mkConst ``Prog.let_) (final value) body
+  let carried := order.map (inner.carried[·]!)
+  modify fun s => { s with
+    items := s.items.push (.loop count init (residue.map (!·)) (carried.extract 0 words) (carried.extract words carried.size) body),
+    depth := s.depth + k }
   let mut ended := #[]
-  for i in [:k] do ended := ended.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (outer.depth + i))) true)
+  for i in [:k] do
+    ended := ended.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (outer.depth + i))) residue[i]!)
   return tuple ended
 where
   /-- How many numbers a state of this type is. -/
@@ -477,25 +560,33 @@ inductive Kind where
   | number | list | outcome
   deriving DecidableEq
 
-/-- The parameters of the function `name`, which must be numbers, and what
-    it returns. -/
-def signature (name : Name) : MetaM (Nat × Kind) := do
+/-- Whether the function `name` takes the call first, how many numbers it
+    takes, which its other parameters must be, and what it returns. -/
+def signature (name : Name) : MetaM (Bool × Nat × Kind) := do
   forallTelescope (← getConstInfo name).type fun xs result => do
-    for x in xs do
+    let call ← match xs[0]? with
+      | some x => pure ((← whnf (← inferType x)).isConstOf ``Call)
+      | none => pure false
+    let numbers := if call then xs.extract 1 xs.size else xs
+    for x in numbers do
       unless (← whnf (← inferType x)).isConstOf ``Nat do
         throwError "the reader cannot read {name}: its parameter {x} is not a number"
     let result ← whnf result
-    if result.isConstOf ``Nat then return (xs.size, .number)
-    if result.isConstOf ``Outcome then return (xs.size, .outcome)
-    if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (xs.size, .list)
+    if result.isConstOf ``Nat then return (call, numbers.size, .number)
+    if result.isConstOf ``Outcome then return (call, numbers.size, .outcome)
+    if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (call, numbers.size, .list)
     throwError "the reader cannot read {name}: it returns neither a number, a list of numbers nor an Outcome"
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
 def readFunction (name : Name) : MetaM Expr := do
-  let (arity, kind) ← signature name
+  let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
     let mut params := #[]
+    if call then
+      let given ← mkFreshExprMVar (mkConst ``Call) .syntheticOpaque
+      modify fun s => { s with call := some given }
+      params := #[given]
     for i in [:arity] do
       params := params.push (← newAtom (mkApp (mkConst ``E.arg) (mkRawNatLit (4 + 32 * i))) false)
     let call := mkAppN (mkConst name) params
@@ -513,9 +604,10 @@ def readFunction (name : Name) : MetaM Expr := do
         | .bind value => pure (mkApp2 (mkConst ``Prog.let_) value prog)
         | .req cond data =>
           pure (mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) prog)
-        | .loop count init carried body =>
-          pure (mkApp5 (mkConst ``Prog.loop) count (← mkListLit (mkConst ``E) init.toList)
-            (← mkListLit (mkConst ``E) carried.toList) body prog)
+        | .loop count init words cw cr body =>
+          pure (mkAppN (mkConst ``Prog.loop) #[count, ← mkListLit (mkConst ``E) init.toList,
+            ← mkListLit (mkConst ``Bool) (words.toList.map bool), ← mkListLit (mkConst ``E) cw.toList,
+            ← mkListLit (mkConst ``E) cr.toList, body, prog])
     let m := (← get).modulus.getD P
     for c in (← get).residues do
       unless c < m do
@@ -540,10 +632,11 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
 /-- Declares what the module's header lists, for the function `f`. -/
 elab "plain_kernel " f:ident : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
-  let (arity, kind) ← liftTermElabM <| signature name
+  let (takesCall, arity, kind) ← liftTermElabM <| signature name
   let part (suffix : Name) : Ident := mkIdent (`_root_ ++ name ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
+  let args := if takesCall then #[(cd : Term)] ++ args else args
   let call ← `($fn $args*)
   let value ← if kind == .number then `([$call]) else pure call
   let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
@@ -563,15 +656,15 @@ elab "plain_kernel " f:ident : command => do
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   elabCommand (← `(set_option maxRecDepth 1000000 in
-    kernel_rfl $link : ∀ $cd : Adder.Calldata, $meaning $m $cd $expr Adder.Trie.nil 0 0 = $value))
+    kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.Trie.nil 0 0 = $value))
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
   if kind == .outcome then
-    elabCommand (← `(theorem $(part `outcome) ($cd : Adder.Calldata) : Adder.outcome $kernel $cd = $value :=
+    elabCommand (← `(theorem $(part `outcome) ($cd : Adder.Call) : Adder.outcome $kernel $cd = $value :=
       (Adder.outcome_plain $m $cd $expr $checked).trans ($link $cd)))
   else
-    elabCommand (← `(theorem $(part `denote) ($cd : Adder.Calldata) : Adder.denote $kernel $cd = $value :=
+    elabCommand (← `(theorem $(part `denote) ($cd : Adder.Call) : Adder.denote $kernel $cd = $value :=
       (Adder.denote_plain $m $cd $expr $checked).trans ($link $cd)))
 
 end Adder.Read

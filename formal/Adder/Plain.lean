@@ -17,7 +17,9 @@ is proved of the bytecode asks only that it be above 0 and below 2^256.
 Words are meant below 2^256, as calldata words are and as every operation
 here leaves them: `Read.lean` refuses a number that is not. A function that
 may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`. A
-loop is `iterate`, on a number of turns that is an argument.
+loop is `iterate`, whose state is a number or a tuple of numbers of any
+kind. A function may take the call itself and read its data at an offset it
+computes, its length and the value sent (`dataSize`, `callValue`).
 Not here: signed arithmetic.
 -/
 import Adder.Lang
@@ -139,11 +141,23 @@ def Outcome.requireElse (c error : Nat) (rest : Outcome) : Outcome :=
 def Outcome.requirePanic (c code : Nat) (rest : Outcome) : Outcome :=
   .require c (selectorBytes 0x4e487b71 ++ wordBytes code) rest
 
+/-! ### The call
+
+A function may take the call itself, `cd : Call` (`Lang.lean`), before the
+argument words: `cd o` is the word of its data at byte offset `o`, as
+CALLDATALOAD reads it, zeros past the end of the data in a real call. -/
+
+/-- The length of the call's data in bytes, as CALLDATASIZE leaves it. -/
+def dataSize (cd : Call) : Nat := cd.size % 2 ^ 256
+
+/-- The value sent with the call, as CALLVALUE leaves it. -/
+def callValue (cd : Call) : Nat := cd.value % 2 ^ 256
+
 /-! ### A loop
 
     def pow (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
 
-The state is a field element or a tuple of them, and so is each step's.
+The state is a number or a tuple of numbers, and so is each step's.
 -/
 
 /-- `step` applied `n` times, from `init`. Each application is told how many

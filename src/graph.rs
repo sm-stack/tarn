@@ -67,6 +67,17 @@ pub enum FNode {
     /// The entry of table (first) of this graph at the bits of parameter
     /// (third) that the mask (second) keeps.
     Pick(u32, u32, u32),
+    /// Parameter `j` of the loop this graph is the body of, as the word it
+    /// is: a component kept as a word, or the turns left.
+    WVar(u32),
+    /// Component (second) of the state the graph's loop (first) ends in, as
+    /// the word it is.
+    WLoop(u32, u32),
+    /// The calldata word at the byte offset this node is.
+    Read(u32),
+    /// The length of the call's data, and the value sent with the call.
+    Size,
+    Value,
 }
 
 impl FNode {
@@ -86,6 +97,8 @@ impl FNode {
         use FNode::*;
         match *self {
             Input(_) | Const(_) | Var(_) | Loop(..) | Word(_) | Num(_) | Pick(..) => *self,
+            WVar(_) | WLoop(..) | Size | Value => *self,
+            Read(a) => Read(to(a)),
             Add(a, b) => Add(to(a), to(b)),
             Mul(a, b) => Mul(to(a), to(b)),
             Ite(c, x, y) => Ite(to(c), to(x), to(y)),
@@ -133,6 +146,14 @@ pub struct LoopSpec {
 pub struct Body {
     pub graph: FGraph,
     pub next: Vec<u32>,
+}
+
+impl Body {
+    /// Which components of the state the body takes as words: those its
+    /// parameter is a `WVar` for.
+    pub fn words(&self) -> Vec<bool> {
+        (0..self.next.len() as u32).map(|j| self.graph.nodes.contains(&FNode::WVar(j))).collect()
+    }
 }
 
 /// Hash-consed graph. Operands are sorted, so equal terms up to commutativity share an id.
@@ -259,12 +280,14 @@ impl FGraph {
         self.nodes.iter().all(|node| matches!(node, FNode::Input(_) | FNode::Const(_) | FNode::Add(..) | FNode::Mul(..)))
     }
 
-    pub fn loop_out(&mut self, spec: LoopSpec, j: u32) -> u32 {
+    /// Component `j` of the state a loop ends in: as a residue, or with
+    /// `word` as the word it is.
+    pub fn loop_out(&mut self, spec: LoopSpec, j: u32, word: bool) -> u32 {
         let at = self.loops.iter().position(|known| *known == spec).unwrap_or_else(|| {
             self.loops.push(spec);
             self.loops.len() - 1
         });
-        self.intern(FNode::Loop(at as u32, j))
+        self.intern(if word { FNode::WLoop(at as u32, j) } else { FNode::Loop(at as u32, j) })
     }
 
     /// The same graph with equal nodes shared and constants folded, and
@@ -280,10 +303,12 @@ impl FGraph {
                 FNode::Const(c) => out.constant(c),
                 FNode::Add(a, b) => out.add(t(a), t(b)),
                 FNode::Mul(a, b) => out.mul(t(a), t(b)),
-                FNode::Loop(l, j) => {
+                FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                     let spec = &self.loops[l as usize];
-                    out.loop_out(LoopSpec { body: spec.body, count: t(spec.count), init: spec.init.iter().map(|&i| t(i)).collect() }, j)
+                    let spec = LoopSpec { body: spec.body, count: t(spec.count), init: spec.init.iter().map(|&i| t(i)).collect() };
+                    out.loop_out(spec, j, matches!(node, FNode::WLoop(..)))
                 }
+                FNode::Read(a) => out.node(FNode::Read(t(a))),
                 FNode::Ite(c, x, y) => out.node(FNode::Ite(t(c), t(x), t(y))),
                 FNode::Neg(a) => out.node(FNode::Neg(t(a))),
                 FNode::OfWord(a) => out.node(FNode::OfWord(t(a))),
@@ -311,6 +336,7 @@ impl FGraph {
                 FNode::SLt(a, b) => out.node(FNode::SLt(t(a), t(b))),
                 FNode::WExp(a, b) => out.node(FNode::WExp(t(a), t(b))),
                 leaf @ (FNode::Var(_) | FNode::Word(_) | FNode::Num(_) | FNode::Pick(..)) => out.node(leaf),
+                leaf @ (FNode::WVar(_) | FNode::Size | FNode::Value) => out.node(leaf),
             };
             to.push(id);
         }
@@ -321,7 +347,7 @@ impl FGraph {
     /// then its count.
     fn reads(&self, id: u32) -> Vec<u32> {
         match self.nodes[id as usize] {
-            FNode::Loop(l, _) => {
+            FNode::Loop(l, _) | FNode::WLoop(l, _) => {
                 let spec = &self.loops[l as usize];
                 spec.init.iter().copied().chain([spec.count]).collect()
             }
@@ -343,11 +369,11 @@ impl FGraph {
     /// comes first.
     pub fn ordered(&self, roots: &[u32]) -> (FGraph, Vec<u32>) {
         let n = self.nodes.len();
-        let leaf = |id: u32| matches!(self.nodes[id as usize], FNode::Var(_) | FNode::Input(_) | FNode::Word(_) | FNode::Const(_) | FNode::Num(_));
+        let leaf = |id: u32| matches!(self.nodes[id as usize], FNode::Var(_) | FNode::WVar(_) | FNode::Input(_) | FNode::Word(_) | FNode::Const(_) | FNode::Num(_));
         // The nodes of each loop: all are kept where one is needed.
         let mut of_loop: HashMap<u32, Vec<u32>> = HashMap::new();
         for (id, node) in self.nodes.iter().enumerate() {
-            if let FNode::Loop(l, _) = *node {
+            if let FNode::Loop(l, _) | FNode::WLoop(l, _) = *node {
                 of_loop.entry(l).or_default().push(id as u32);
             }
         }
@@ -362,7 +388,7 @@ impl FGraph {
                 continue;
             }
             let first_of_loop = match self.nodes[id as usize] {
-                FNode::Loop(l, _) => {
+                FNode::Loop(l, _) | FNode::WLoop(l, _) => {
                     stack.extend(of_loop[&l].iter().copied());
                     of_loop[&l][0] == id
                 }
@@ -377,7 +403,7 @@ impl FGraph {
             }
         }
         let key = |id: u32| match self.nodes[id as usize] {
-            FNode::Var(j) => (0, U256::from(j)),
+            FNode::Var(j) | FNode::WVar(j) => (0, U256::from(j)),
             FNode::Input(o) => (1, U256::from(o)),
             FNode::Word(o) => (2, U256::from(o)),
             FNode::Const(c) => (3, c),
@@ -386,7 +412,7 @@ impl FGraph {
         };
         let mut placed = vec![false; n];
         let mut sequence: Vec<u32> = (0..n as u32)
-            .filter(|&id| leaf(id) && (matches!(self.nodes[id as usize], FNode::Var(_)) || (live[id as usize] && uses[id as usize] > 1)))
+            .filter(|&id| leaf(id) && (matches!(self.nodes[id as usize], FNode::Var(_) | FNode::WVar(_)) || (live[id as usize] && uses[id as usize] > 1)))
             .collect();
         sequence.sort_by_key(|&id| key(id));
         for &id in &sequence {
@@ -431,7 +457,7 @@ impl FGraph {
 
     /// Some node branches or loops on an input, so the code is not one straight run.
     pub fn structured(&self) -> bool {
-        self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..)))
+        self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..) | FNode::WLoop(..)))
     }
 
     /// Value of every node for the given calldata, which reads as zeros past its end.
@@ -458,7 +484,11 @@ impl FGraph {
                         v[x as usize]
                     }
                 }
-                FNode::Var(_) | FNode::Loop(..) | FNode::Pick(..) => panic!("loops are not evaluated here"),
+                FNode::Var(_) | FNode::Loop(..) | FNode::Pick(..) | FNode::WVar(_) | FNode::WLoop(..) => panic!("loops are not evaluated here"),
+                // Past what a u32 holds no calldata is: zeros.
+                FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
+                FNode::Size => U256::from(calldata.len()),
+                FNode::Value => U256::ZERO,
                 FNode::Neg(a) => (p - v[a as usize] % p) % p,
                 FNode::Word(offset) => word(offset),
                 FNode::Num(c) => c,
@@ -514,7 +544,9 @@ impl FGraph {
 /// A kernel read from its text form: one node per line (`I offset`, `C hex`,
 /// `A x y`, `M x y`, `T c x y`, `L body count j init...`, `G x` for a negation,
 /// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
-/// for the words, `wadd x y` and the like for their arithmetic, `K mask j
+/// for the words, `read x` for the calldata word at a computed offset,
+/// `size` and `value` for the call's, `WV j` and `WL body count j init...`
+/// for a parameter and a loop's result kept as words, `wadd x y` and the like for their arithmetic, `K mask j
 /// entries...` for a table entry chosen by parameter `j`, naming earlier
 /// lines by position), then `O` and the outputs,
 /// then `Q` and the nodes required to be nonzero, if any, each as `node` or
@@ -631,8 +663,16 @@ pub fn parse(text: &str) -> Parsed {
             }
             "L" => {
                 let init = (3..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: at(1), init }, number(2))
+                graph.loop_out(LoopSpec { body: number(0), count: at(1), init }, number(2), false)
             }
+            "WL" => {
+                let init = (3..args.len()).map(at).collect();
+                graph.loop_out(LoopSpec { body: number(0), count: at(1), init }, number(2), true)
+            }
+            "WV" => graph.node(FNode::WVar(number(0))),
+            "read" => graph.node(FNode::Read(at(0))),
+            "size" => graph.node(FNode::Size),
+            "value" => graph.node(FNode::Value),
             "O" => {
                 outputs = (0..args.len()).map(at).collect();
                 continue;
@@ -702,11 +742,16 @@ impl FGraph {
                     let entries: Vec<String> = self.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
                     format!("K {mask} {j} {}\n", entries.join(" "))
                 }
-                FNode::Loop(l, j) => {
+                FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                     let spec = &self.loops[l as usize];
                     let init: Vec<String> = spec.init.iter().map(|i| i.to_string()).collect();
-                    format!("L {} {} {j} {}\n", spec.body, spec.count, init.join(" "))
+                    let kind = if matches!(node, FNode::WLoop(..)) { "WL" } else { "L" };
+                    format!("{kind} {} {} {j} {}\n", spec.body, spec.count, init.join(" "))
                 }
+                FNode::WVar(j) => format!("WV {j}\n"),
+                FNode::Read(a) => format!("read {a}\n"),
+                FNode::Size => "size\n".to_string(),
+                FNode::Value => "value\n".to_string(),
             };
         }
         let outs: Vec<String> = outputs.iter().map(|o| o.to_string()).collect();

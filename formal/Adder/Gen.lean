@@ -93,6 +93,9 @@ def node : Node → String
   | .var j => s!".var {j}"
   | .neg x => s!".neg {x}"
   | .word off => s!".word {off}"
+  | .read x => s!".read {x}"
+  | .size => ".size"
+  | .value => ".value"
   | .num c => s!".num {hex c}"
   | .ofWord x => s!".ofWord {x}"
   | .op o args => s!".op {op o} [{", ".intercalate (args.map toString)}]"
@@ -106,7 +109,9 @@ def instr : Instr → String
   | .mul => ".mul" | .div => ".div" | .or => ".or" | .xor => ".xor" | .not => ".not"
   | .sdiv => ".sdiv" | .smod => ".smod" | .slt => ".slt" | .sar => ".sar" | .exp => ".exp"
   | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shl => ".shl" | .shr => ".shr"
-  | .cdload => ".cdload" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
+  | .cdload => ".cdload"
+  | .cdsize => ".cdsize"
+  | .callvalue => ".callvalue" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret" | .revert => ".revert"
   | .push v => s!".push {hex v}"
@@ -231,6 +236,9 @@ def parseNode (line : String) : Option Node :=
   | ["W", o] => o.toNat?.map .word
   | ["U", h] => some (.num (hexNat h))
   | ["T", c, x, y] => do return .ite (← c.toNat?) (← x.toNat?) (← y.toNat?)
+  | ["read", x] => x.toNat?.map .read
+  | ["size"] => some .size
+  | ["value"] => some .value
   | ["WV", j] => j.toNat?.map .wvar
   | "WL" :: b :: count :: j :: init => do
     return .wloop (← b.toNat?) (← count.toNat?) (← init.mapM String.toNat?) (← j.toNat?)
@@ -477,7 +485,7 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
     let rel := numbers.foldr (init := "(BodiesRel.nil μ cd _ _)") fun b rest =>
       s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok hcd bfacts{b}__ok bnext{b})\n    {rest})"
     out := out ++ "/-- Each loop of the kernel of words against the source's, for any number of turns. -/\n"
-    out := out ++ "theorem loops (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+    out := out ++ "theorem loops (cd : Call) (hcd : ∀ o, cd o < W) :\n"
     out := out ++ s!"    LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd {source}.bodies) :=\n"
     out := out ++ s!"  loops_rel _ _ {rel}\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
@@ -558,14 +566,14 @@ def artifact (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsText 
     i := i + 1
   out := out ++ defs ++ proofs
   out := out ++ "/-- The code returns the outputs of the kernel of words. -/\n"
-  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem run (cd : Call) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ "    Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=\n"
   out := out ++ "  have h0 := start_ok μ cd noLoops noEnv lowNodes\n"
   out := out ++ chain ++ close ++ "\n"
   out := out ++ above
   let sem := s!"(loopsOf {source}.modulus cd {source}.bodies) noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code returns the source kernel's outputs. -/\n"
-  out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Returns cd code ({source}.outs.map (den {source}.modulus cd {sem})) := by\n"
   out := out ++ "  rw [modulus_ok]\n  have h := run cd hcd\n"
   out := out ++ s!"  rw [refine_outs (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
@@ -601,6 +609,8 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
   let isVar (f : Fact) : Bool := match nodeOf f with | some (.wvar _) => true | _ => false
   let isPick (f : Fact) : Bool := match nodeOf f with | some (.pick _ _ _) => true | _ => false
   let isLoop (f : Fact) : Bool := match nodeOf f with | some (.wloop _ _ _ _) => true | _ => false
+  let isRead (f : Fact) : Bool := match nodeOf f with | some (.read _) => true | _ => false
+  let isCall (f : Fact) : Bool := match nodeOf f with | some .size | some .value => true | _ => false
   let isSum (f : Fact) : Bool := match f.pre.head?.bind (entries[·]?) with
     | some (.lin _) => true
     | _ => false
@@ -623,15 +633,19 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     ("a branch with its arms exchanged", isBranch, fun f => { f with pre := match f.pre with
       | [c, x, y] => [c, y, x]
       | pre => pre }),
-    ("a component of a loop's state within a bound below the certificate's", isVar, lower),
+    ("a component of a loop's state within a bound below the certificate's", fun f => residue f && isVar f, lower),
     ("a component of a loop's state said to be another parameter", isVar, other),
     ("an entry of a table said to be another source node", isPick, other),
-    ("the state a loop ends in within a bound below the certificate's", isLoop, lower),
+    ("the state a loop ends in within a bound below the certificate's", fun f => residue f && isLoop f, lower),
     ("a loop said to end in another component of its state", isLoop, other),
     ("a loop resting on the fact about another node than it starts from", isLoop,
       fun f => { f with pre := f.pre.take 1 ++ 0 :: f.pre.drop 2 }),
     ("a loop whose count rests on the fact about another node", isLoop,
       fun f => { f with pre := 0 :: f.pre.drop 1 }),
+    ("a calldata word read at an offset that rests on the fact about another node", isRead,
+      fun f => { f with pre := [0] }),
+    ("a calldata word read said to be another source node", isRead, other),
+    ("the call's size or value said to be another source node", isCall, other),
     ("a word said to stand for a source node its sum is not", isSum, other),
     ("a word said to be within a bound below its sum's", isSum, lower)]
   let mut out := ""
@@ -670,8 +684,10 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     fact about another node; a product whose modulus is not p; an
     instruction on words said to be another source node; a branch with its
     arms exchanged; a loop's state or result within a smaller bound, or
-    starting from another node; a turn that leaves the state above its
-    bound; a requirement that reverts with other data. `more` is cases
+    starting from another node or counting by one; a word of its state
+    where the certificate marks none; a turn that leaves the state above its
+    bound; a calldata word read at another offset; a requirement that
+    reverts with other data. `more` is cases
     from elsewhere, counted as `extra`. -/
 def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (codeHex irText factsText : String)
     (more : String := "") (extra : Nat := 0) : Except String String := do
@@ -686,6 +702,24 @@ def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (co
     let (text, cases) ← refusedFacts μ ⟨cert.inv, []⟩ sc lc low.nodes cert.facts names
     out := out ++ text
     count := count + cases
+    -- A component kept as a word, said to be kept within a bound: nothing
+    -- then says the word is the source's.
+    if cert.inv.contains W then
+      let weak := cert.inv.map fun bound => if bound = W then W - 1 else bound
+      let word := (cert.facts.zip (List.range m)).findSome? fun
+        | (.node f, at_) => match low.nodes[f.w]?, f.tag with
+          | some (.wvar j), .is _ => if cert.inv[j]? = some W then some (f, at_) else none
+          | _, _ => none
+        | _ => none
+      match word with
+      | some (f, at_) =>
+        if factAt μ ⟨weak, []⟩ sc lc T at_ f then
+          throw "the upper check accepts a word of a loop's state that the certificate keeps only within a bound"
+        out := out ++ "/-! Refused: a component kept as a word, where the certificate marks none. -/\n\n"
+        out := out ++ s!"example : factAt μ ⟨{list (weak.map hex)}, []⟩ {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b} {at_} {fact f} = false := by\n"
+        out := out ++ "  decide +kernel\n\n"
+        count := count + 1
+      | none => pure ()
     -- The bounds one below what the facts give the next state.
     let reached := cert.next.map fun at_ => match cert.facts[at_]? with
       | some (.node f) => bnd f.tag
@@ -1043,7 +1077,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       modify fun w => { w with checks := w.checks ++
         s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some ⟨nodes{i}, next{i}⟩ := by decide +kernel\n\n" ++
         s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨by decide +kernel, table_ok⟩\n\n" ++
-        s!"theorem loop{i} (cd : Calldata) (r : Nat) (σ : List Nat) :\n" ++
+        s!"theorem loop{i} (cd : Call) (r : Nat) (σ : List Nat) :\n" ++
         s!"    loopsOf μ cd {r.bodies} {b} r σ = turns μ cd nodes{i} next{i} {size} r σ :=\n" ++
         s!"  loopsOf_at μ cd bodies{i} r σ\n\n" }
       addCheck s!"entry{i}" s!"entryOk μ ctx inside{i} {initText} {size} {count} {nameA} {nameH}"
@@ -1092,7 +1126,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let restTerm ← follow μ c r facts atJoin rest joined nameJ "h"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       modify fun w => { w with joins := w.joins ++
-        s!"theorem join{i} (cd : Calldata) (hcd : ∀ o, cd o < W){binders} (m : Machine)\n" ++
+        s!"theorem join{i} (cd : Call) (hcd : ∀ o, cd o < W){binders} (m : Machine)\n" ++
         s!"    (h : StateOk μ cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n" }
       return s!"(forkVal_sound ctx_ok hcd fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
@@ -1117,7 +1151,7 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ written.joins
   out := out ++ "/-- The code does what the kernel of words says. -/\n"
-  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem run (cd : Call) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Runs cd ctx.code {reading.goal} :=\n"
   out := out ++ s!"  have h := start_ok μ cd {low}\n  {term}\n\n"
   out := out ++ above
@@ -1126,14 +1160,14 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   let sem := s!"(loopsOf {source}.modulus cd {source}.bodies) noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code does what the source kernel says: it reverts\n"
   out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
-  out := out ++ "theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Runs cd code (outcomeOf {source}.modulus cd {sem} {source}.outs {source}.requires) := by\n"
   out := out ++ "  rw [modulus_ok]\n  have h := run cd hcd\n"
   out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
   out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h\n  exact h\n\n"
   if (compile k).requires.isEmpty then
     out := out ++ "/-- The kernel requires nothing: on every calldata the code returns its outputs. -/\n"
-    out := out ++ "theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+    out := out ++ "theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :\n"
     out := out ++ s!"    Returns cd code ({source}.outs.map (den {source}.modulus cd {sem})) := by\n"
     out := out ++ "  have h := runs cd hcd\n"
     out := out ++ s!"  rw [show {source}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
@@ -1265,9 +1299,9 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     let facts := s!"(g := dnodes) (r := {r}) (n := {r - 1}) (s := {hex s})\n" ++
       "    (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)\n" ++
       "    (by decide) (by decide) c"
-    out := out ++ s!"theorem hit{i} (cd : Calldata) (c : Chosen (den μ cd {semD} {r}) true) : selector cd = {hex s} :=\n"
+    out := out ++ s!"theorem hit{i} (cd : Call) (c : Chosen (den μ cd {semD} {r}) true) : selector cd = {hex s} :=\n"
     out := out ++ s!"  selector_hit {facts}\n\n"
-    out := out ++ s!"theorem miss{i} (cd : Calldata) (c : Chosen (den μ cd {semD} {r}) false) : selector cd ≠ {hex s} :=\n"
+    out := out ++ s!"theorem miss{i} (cd : Call) (c : Chosen (den μ cd {semD} {r}) false) : selector cd ≠ {hex s} :=\n"
     out := out ++ s!"  selector_miss {facts}\n\n"
     entries := entries ++ [start]
     at_ := fall
@@ -1300,14 +1334,14 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
     out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
     out := out ++ "/-- From the function's entry the code does what the kernel of words says. -/\n"
-    out := out ++ "theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)\n"
+    out := out ++ "theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)\n"
     out := out ++ s!"    (h : StateOk μ cd {low} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
     out := out ++ above
     out := out ++ s!"theorem reqs_ok : reqsOk μ src factT {l.facts.length} {source}.requires reqs {list (l.reqFacts.map toString)} = true := by\n"
     out := out ++ "  decide +kernel\n\n"
     out := out ++ "/-- The same, as what a call with this selector does to the contract: the\n"
     out := out ++ "    kernel of words does what the source kernel does. -/\n"
-    out := out ++ s!"theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
+    out := out ++ s!"theorem entry (cd : Call) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
     out := out ++ s!"    (m : Machine) (h : StateOk μ cd {low} s m) :\n    Reaches cd code m {goal} := by\n"
     out := out ++ "  have h' := fn cd hcd m h\n"
     out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
@@ -1319,7 +1353,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
 
   -- No function has the selector.
   let n := fs.length
-  out := out ++ s!"theorem none (cd : Calldata){passed n} (m : Machine)\n"
+  out := out ++ s!"theorem none (cd : Call){passed n} (m : Machine)\n"
   out := out ++ s!"    (h : Reaches cd code m (.reverts [])) : Reaches cd code m {goal} := by\n"
   out := out ++ s!"  rw [{", ".intercalate (skips n ++ ["dispatch_none"])}]\n  exact h\n\n"
   let misses (k : Nat) : String := "".intercalate ((List.range k).map fun j => s!" (miss{j} cd c{j})")
@@ -1331,13 +1365,13 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
       s!"    F{j}.entry cd hcd{misses j} (hit{j} cd c{j}) m (empty_transfer b))\n" ++
       s!"  (fun c{j} _ g{j + 1} =>\n  {chain}))"
   out := out ++ "/-- The dispatcher and the functions, put together. -/\n"
-  out := out ++ "theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem run (cd : Call) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Runs cd ctxD.code {goal} :=\n"
   out := out ++ s!"  have h := start_ok μ cd {semD}\n"
   out := out ++ s!"  (seg_sound ctxD_ok hcd pro h fun _ g0 =>\n  {chain})\n\n"
   out := out ++ "/-- On every calldata the code does what the contract says: what the function\n"
   out := out ++ "    with the call's selector does, and a revert if there is none. -/\n"
-  out := out ++ "theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :\n"
   out := out ++ s!"    Runs cd code {goal} :=\n  run cd hcd\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
@@ -1460,6 +1494,12 @@ def mutants (μ : Nat) (c : Ctx) (code witness : List Nat) : List Mutant :=
     | none => []) ++
   (match findInstr code (· == .exp) with
     | some (pc, _, _) => [⟨"an EXP turned into MUL", flip pc (fun _ => 0x02), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .cdsize) with
+    | some (pc, _, _) => [⟨"a CALLDATASIZE turned into CALLVALUE", flip pc (fun _ => 0x34), witness⟩]
+    | none => []) ++
+  (match findInstr code (· == .callvalue) with
+    | some (pc, _, _) => [⟨"a CALLVALUE turned into CALLDATASIZE", flip pc (fun _ => 0x36), witness⟩]
     | none => []) ++
   (match findInstr code (· == .jumpi) with
     | some (pc, _, _) => [⟨"a loop that jumps one byte past its JUMPDEST", flip (pc - 1) (· + 1), witness⟩]

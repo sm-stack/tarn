@@ -9,7 +9,9 @@ a kernel names, the BN254 scalar field's order unless it names another
 (`add`, `mul`, `neg`), 256-bit words with any of the EVM's pure
 instructions (`op`: arithmetic signed and unsigned, comparison, shifts,
 powers, bitwise operations), a conditional (`ite`), a
-loop whose number of turns is an input (`loop`) and requirements that make
+loop whose number of turns is an input (`loop`), with a state of field
+elements, words or both, what a call brings (a calldata word at a computed
+offset, the data's length, the value sent) and requirements that make
 the call revert, with a custom error or Solidity's `Panic` if wanted
 (`require`, `requireElse`, `requirePanic`), all compiled by the optimizer
 and proved. A
@@ -128,7 +130,8 @@ with both functions:
 
 The builds of one function do not examine the selector, which the Solidity
 does; the contract of both does, and reverts on any other selector as the
-Solidity does. None examines the calldata length or the call's value.
+Solidity does. None examines the calldata length or the call's value: a
+kernel that does says so (`examples/calldata`).
 `key_require_bytecode` says the code reverts exactly where the kernel does,
 and `contract_bytecode` that each selector gets its function.
 
@@ -197,7 +200,7 @@ function of numbers:
 the arithmetic it is (`fadd a b := (a + b) % P`). `plain_kernel` reads the
 function, and the theorem about its bytecode states the function:
 
-    theorem both_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+    theorem both_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
         Returns cd bothCode (both (cd 4) (cd 36))
 
 To read that takes the function, `Plain.lean` and `Evm.lean`; the kernel
@@ -238,11 +241,34 @@ A loop is `iterate` on an argument:
 
 `iterate n init step` is `step` applied `n` times, each told how many are
 left; `entryAt table r` is a table's entry for a turn, `table[r - 1]`. The
-state is a number or a tuple of numbers. The kernel's loop keeps its state
-as residues, so the state must be field arithmetic from the start and after
-each turn (`felt x` is the word `x` read as a field element), and what the
-step takes from outside the loop, here `x`, it may only add, multiply or
-negate as a field element. The reader refuses anything else and says why.
+state is a number or a tuple of numbers. The kernel keeps a component as a
+residue where it is field arithmetic from the start and after each turn
+(`felt x` is the word `x` read as a field element), and as the word it is
+anywhere else; what the step takes from outside the loop, here `x`, it
+carries as a residue where the step only adds, multiplies or negates it as
+a field element, and else as a word. The count is any word.
+
+A function that takes the call first reads its data where it computes:
+
+    def sumFrom (cd : Call) (first n : Nat) : Nat :=
+      (iterate n (0, first) fun _ (acc, at_) => (wadd acc (cd at_), wadd at_ 32)).1
+
+    def sum (cd : Call) (off : Nat) : Nat :=
+      let start := wadd off 4
+      sumFrom cd (wadd start 32) (cd start)
+
+`examples/calldata` has that sum of a `uint256[]` and a polynomial by
+Horner's rule over one, each as it is and with what Solidity requires of
+such a call (`dataSize cd`, `callValue cd`, six requirements, the same
+reverts on 5,000 calls Solidity accepts or refuses):
+
+| kernel | Adder | with Solidity's checks | solc 0.8.34 |
+|---|---:|---:|---:|
+| `sum(uint256[])` | 83 B, 76 gas and 68 an element | 173 B, 249 gas and 68 an element | 154 B, 312 gas and 73 an element |
+| `horner(uint256,uint256[])` | 132 B, 96 gas and 106 an element | 220 B, 261 gas and 106 an element | 299 B, 317 gas and 196 an element |
+
+Without the checks a length that runs past the data adds the zeros the EVM
+reads there, where Solidity reverts.
 `powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
 `pow` and `rounds`, 108 and 696 of them.
 
@@ -282,6 +308,8 @@ negate as a field element. The reader refuses anything else and says why.
     examples/poseidon/ the Poseidon of circom's library, T3 and T4, as
                        ordinary functions, against the libraries deployed
                        for it
+    examples/calldata/ an array read from calldata: its sum and a polynomial
+                       by Horner's rule, with Solidity's checks and without
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
@@ -339,7 +367,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 ## Limits
 
 - A loop's count is a word of the kernel, a calldata word or one computed.
-  Its body sees only its state and the
+  It tests its counter at the head and counts down with a 33-byte ADD: a
+  turn of the array sum is 68 gas where solc's is 73. Its body sees only its state and the
   turns left; loops do not nest, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.
@@ -373,9 +402,10 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
   add the requirement Solidity adds.
 - The dispatcher tests the selectors in the order the contract lists them,
-  22 gas each. The model has no CALLVALUE and no CALLDATASIZE: the code
-  accepts a call that sends value, which a Solidity `pure` function refuses,
-  and reads calldata past its end as zeros, where Solidity reverts.
+  22 gas each. A kernel that does not ask accepts a call that sends value,
+  which a Solidity `pure` function refuses, and reads calldata past its end
+  as zeros, where Solidity reverts: the checks are requirements the kernel
+  writes (`dataSize`, `callValue`), 173 gas for the six of an array.
 - A revert carries bytes the kernel fixes: a custom error without arguments
   or a `Panic`, but no error whose arguments are computed. Two requirements
   with the same data each get their own copy of the revert. A requirement

@@ -12,7 +12,7 @@ no review: Lean's kernel checks them.
 function, and states the function itself. To read it takes that function
 (`Math/MulDivPlain.lean`), the arithmetic it is written with
 (`formal/Adder/Plain.lean`), and `Evm.lean` for the opcodes and `Runs`,
-with `Calldata`, `W` and `Outcome` from `Lang.lean`. It takes nothing else
+with `Call`, `W` and `Outcome` from `Lang.lean`. It takes nothing else
 of `Lang.lean`, and nothing of `Build.lean`: no node, no `eval`, no
 `outcome`.
 
@@ -56,7 +56,7 @@ def mulDivCode : List Nat := MulDivArtifact.code
     data where the high word of the product is not below the divisor, and
     otherwise returns the word the kernel computes, by one division or by the
     long way. -/
-theorem mulDiv_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem mulDiv_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd mulDivCode (outcome mulDiv cd) :=
   MulDivArtifact.runs cd hcd
 
@@ -68,7 +68,7 @@ theorem mulDiv_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 def wordsCode : List Nat := WordsArtifact.code
 
 /-- On every calldata the code returns the seven words `words` denotes. -/
-theorem words_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem words_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd wordsCode (denote words cd) :=
   WordsArtifact.returns cd hcd
 
@@ -80,7 +80,7 @@ theorem words_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
 def log2Code : List Nat := Log2Artifact.code
 
 /-- On every calldata the code returns the word `log2` denotes. -/
-theorem log2_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem log2_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd log2Code (denote log2 cd) :=
   Log2Artifact.returns cd hcd
 
@@ -94,7 +94,7 @@ def intsCode : List Nat := IntsArtifact.code
 /-- On every calldata the code returns the seven words `ints` denotes. What
     the signed operations are is `sdivW`, `smodW`, `sltW` and `sarW` in
     `Lang.lean`, which `Evm.lean` takes as the instructions' meaning too. -/
-theorem ints_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem ints_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd intsCode (denote ints cd) :=
   IntsArtifact.returns cd hcd
 
@@ -109,7 +109,7 @@ def checkedCode : List Nat := CheckedArtifact.code
     36 bytes of `Panic(0x11)` where the product or the sum does not fit, with
     those of `Panic(0x12)` where the divisor is zero, the first of these in
     that order, and otherwise returns the quotient. -/
-theorem checked_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem checked_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd checkedCode (outcome checked cd) :=
   CheckedArtifact.runs cd hcd
 
@@ -122,7 +122,7 @@ def mulDivPlainCode : List Nat := MulDivPlainArtifact.code
 
 /-- On every calldata the code does what `mulDivPlain` of the three argument
     words is: the function as it is written, with no kernel between. -/
-theorem mulDivPlain_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem mulDivPlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd mulDivPlainCode (mulDivPlain (cd 4) (cd 36) (cd 68)) := by
   have h : Runs cd mulDivPlainCode (outcome mulDivPlain.kernel cd) := MulDivPlainArtifact.runs cd hcd
   rwa [mulDivPlain.outcome] at h

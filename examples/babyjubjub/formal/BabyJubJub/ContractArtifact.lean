@@ -55,12 +55,12 @@ theorem test0 : forkValOk μ ctxD 4 d0 4 t0 d1 [4] = true := by decide +kernel
 
 theorem enter0 : segOk μ ctxD 2 t0 e0 [] = true := by decide +kernel
 
-theorem hit0 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 4) true) : selector cd = 0x3e99c395 :=
+theorem hit0 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 4) true) : selector cd = 0x3e99c395 :=
   selector_hit (g := dnodes) (r := 4) (n := 3) (s := 0x3e99c395)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem miss0 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 4) false) : selector cd ≠ 0x3e99c395 :=
+theorem miss0 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 4) false) : selector cd ≠ 0x3e99c395 :=
   selector_miss (g := dnodes) (r := 4) (n := 3) (s := 0x3e99c395)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
@@ -75,12 +75,12 @@ theorem test1 : forkValOk μ ctxD 4 d1 6 t1 d2 [6] = true := by decide +kernel
 
 theorem enter1 : segOk μ ctxD 2 t1 e1 [] = true := by decide +kernel
 
-theorem hit1 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 6) true) : selector cd = 0xa91e37a2 :=
+theorem hit1 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 6) true) : selector cd = 0xa91e37a2 :=
   selector_hit (g := dnodes) (r := 6) (n := 5) (s := 0xa91e37a2)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem miss1 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 6) false) : selector cd ≠ 0xa91e37a2 :=
+theorem miss1 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 6) false) : selector cd ≠ 0xa91e37a2 :=
   selector_miss (g := dnodes) (r := 6) (n := 5) (s := 0xa91e37a2)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
@@ -225,12 +225,12 @@ theorem choose0f : chooseOk μ ctx 19 false s8 s10 = true := by decide +kernel
 
 theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
-theorem join0 (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem join0 (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last11 h Held.nil)
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (forkVal_sound ctx_ok hcd fork0 h
@@ -269,7 +269,7 @@ theorem reqs_ok : reqsOk μ src factT 74 (compile BabyJubJub.isValidPublicKeyEar
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e : selector cd = 0x3e99c395)
+theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e : selector cd = 0x3e99c395)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   have h' := fn cd hcd m h
@@ -410,7 +410,7 @@ theorem revert4 : revertOk μ ctx 2 s6 [] [] = true := by decide +kernel
 theorem last8 : lastOk μ ctx 4 s5 w9 = true := by decide +kernel
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (forkVal_sound ctx_ok hcd fork0 h
@@ -449,7 +449,7 @@ theorem reqs_ok : reqsOk μ src factT 73 (compile BabyJubJub.requireValidPublicK
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x3e99c395) (e : selector cd = 0xa91e37a2)
+theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x3e99c395) (e : selector cd = 0xa91e37a2)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   have h' := fn cd hcd m h
@@ -462,13 +462,13 @@ theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x3e
 
 end F1
 
-theorem none (cd : Calldata) (e0 : selector cd ≠ 0x3e99c395) (e1 : selector cd ≠ 0xa91e37a2) (m : Machine)
+theorem none (cd : Call) (e0 : selector cd ≠ 0x3e99c395) (e1 : selector cd ≠ 0xa91e37a2) (m : Machine)
     (h : Reaches cd code m (.reverts [])) : Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   rw [dispatch_skip e0, dispatch_skip e1, dispatch_none]
   exact h
 
 /-- The dispatcher and the functions, put together. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctxD.code (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) :=
   have h := start_ok μ cd noLoops noEnv dnodes
   (seg_sound ctxD_ok hcd pro h fun _ g0 =>
@@ -484,7 +484,7 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-- On every calldata the code does what the contract says: what the function
     with the call's selector does, and a revert if there is none. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) :=
   run cd hcd
 

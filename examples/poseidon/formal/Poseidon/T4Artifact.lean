@@ -2841,7 +2841,7 @@ theorem seg16 : segOk μ ctx 400 s16 s17 w16 = true := by decide +kernel
 theorem seg17 : lastOk μ ctx 319 s17 w17 = true := by decide +kernel
 
 /-- The code returns the outputs of the kernel of words. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=
   have h0 := start_ok μ cd noLoops noEnv lowNodes
   seg_sound ctx_ok hcd seg0 h0 fun _ h1 =>
@@ -2907,7 +2907,7 @@ theorem outs_ok : outsOk μ src factT 2562 (compile Poseidon.poseidonT4.kernel).
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
-theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile Poseidon.poseidonT4.kernel).outs.map (den (compile Poseidon.poseidonT4.kernel).modulus cd (loopsOf (compile Poseidon.poseidonT4.kernel).modulus cd (compile Poseidon.poseidonT4.kernel).bodies) noEnv (compile Poseidon.poseidonT4.kernel).nodes)) := by
   rw [modulus_ok]
   have h := run cd hcd

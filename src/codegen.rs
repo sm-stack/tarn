@@ -267,6 +267,11 @@ impl<'a> Builder<'a> {
         match self.low.ops[id] {
             // A branch or a loop is not one instruction: `structured` lays it out.
             LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
+            LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
+            LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![] }),
+            LOp::Value => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x34], gas: 2, wit: None, places: vec![] }),
+            // The counter under another name: no instruction.
+            LOp::Turns => ops.push(Op { req: vec![self.ptr], imms: vec![], commutes: false, result: r, tail: vec![], gas: 0, wit: None, places: vec![] }),
             // p on top of the word: SUB leaves p minus it.
             LOp::Neg(a) => {
                 self.emit(ops, &[a], false, false, r, 0x03, 3, None);
@@ -326,6 +331,7 @@ impl<'a> Builder<'a> {
         let asks = match self.low.ops[id] {
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Shl(1, _) => true,
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
+            LOp::Read(_) | LOp::Size | LOp::Value => true,
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
@@ -592,12 +598,20 @@ fn debt(stack: &[u32], need: &[u32], soon: &[u32]) -> u32 {
 
 /// Schedule `ops` from every state in `beam`. `need` counts the reads still ahead
 /// of each value and is advanced past `ops`.
-fn run(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options) -> Result<Vec<State>, String> {
+fn run(ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options) -> Result<Vec<State>, String> {
+    run_with(ops, beam, need, p, opt, false)
+}
+
+/// With `tidy`, an operand nothing reads afterwards is moved and never
+/// copied, so that no dead copy of it stays on the stack: for where what is
+/// left under the operands cannot be popped later.
+fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool) -> Result<Vec<State>, String> {
     for (i, op) in ops.iter().enumerate() {
         // Operands of this operation may be copied; p may also be placed ahead of time.
         let mut dup_ok = vec![false; need.len()];
         for v in op.values() {
-            dup_ok[v as usize] = true;
+            let used = op.req.iter().filter(|&&r| r == v).count() as u32;
+            dup_ok[v as usize] = !tidy || need[v as usize] > used;
         }
         if ops[i..ops.len().min(i + 1 + opt.lookahead)].iter().any(|o| o.req.contains(&p)) {
             dup_ok[p as usize] = true;

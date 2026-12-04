@@ -113,7 +113,7 @@ theorem bodies4 : bodyAt lowBodies 0 = some ⟨nodes4, next4⟩ := by decide +ke
 
 theorem inside4_ok : CtxOk nodes4 inside4 := ⟨by decide +kernel, table_ok⟩
 
-theorem loop4 (cd : Calldata) (r : Nat) (σ : List Nat) :
+theorem loop4 (cd : Call) (r : Nat) (σ : List Nat) :
     loopsOf μ cd lowBodies 0 r σ = turns μ cd nodes4 next4 1 r σ :=
   loopsOf_at μ cd bodies4 r σ
 
@@ -130,7 +130,7 @@ theorem exit4 : exitOk ctx inside4 0 1 [4] 1 s9 s11 = true := by decide +kernel
 theorem last13 : lastOk μ ctx 11 s11 w14 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -186,7 +186,7 @@ theorem bnext0 : bodyOk μ srcB0 bfactT0 8 inv0 srcNext0 lowNext0 [7] = true := 
 abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
-theorem loops (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem loops (cd : Call) (hcd : ∀ o, cd o < W) :
     LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.goldRounds).bodies) :=
   loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
     (BodiesRel.nil μ cd _ _))
@@ -216,7 +216,7 @@ theorem reqs_ok : reqsOk μ src factT 7 (compile Control.goldRounds).requires re
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile Control.goldRounds).modulus cd (loopsOf (compile Control.goldRounds).modulus cd (compile Control.goldRounds).bodies) noEnv (compile Control.goldRounds).nodes (compile Control.goldRounds).outs (compile Control.goldRounds).requires) := by
   rw [modulus_ok]
   have h := run cd hcd

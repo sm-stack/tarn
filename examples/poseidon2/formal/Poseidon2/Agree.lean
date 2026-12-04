@@ -30,7 +30,7 @@ theorem same_code : permutePlainCode = permuteCode := by
 
 /-- On every calldata of words, `permute` denotes what `permutePlain` gives
     for the four argument words. -/
-theorem permute_is_plain (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem permute_is_plain (cd : Call) (hcd : ∀ o, cd o < W) :
     denote permute cd = permutePlain (cd 4) (cd 36) (cd 68) (cd 100) := by
   have h := permutePlain_bytecode cd hcd
   rw [same_code] at h

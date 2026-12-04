@@ -2703,12 +2703,12 @@ theorem choose28f : chooseOk μ ctx 1203 false s60 s62 = true := by decide +kern
 
 theorem last63 : lastOk μ ctx 6 s62 w64 = true := by decide +kernel
 
-theorem join28 (cd : Calldata) (hcd : ∀ o, cd o < W) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (m : Machine)
+theorem join28 (cd : Call) (hcd : ∀ o, cd o < W) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s62 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last63 h (Held.cons c0 Held.nil))
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -2780,7 +2780,7 @@ theorem reqs_ok : reqsOk μ src factT 2391 (compile Poseidon2.hashUpTo5).require
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile Poseidon2.hashUpTo5).modulus cd (loopsOf (compile Poseidon2.hashUpTo5).modulus cd (compile Poseidon2.hashUpTo5).bodies) noEnv (compile Poseidon2.hashUpTo5).nodes (compile Poseidon2.hashUpTo5).outs (compile Poseidon2.hashUpTo5).requires) := by
   rw [modulus_ok]
   have h := run cd hcd

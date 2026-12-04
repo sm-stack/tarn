@@ -12,7 +12,7 @@ the generated artifact files need no review: Lean's kernel checks them.
 those functions and their constants (`Poseidon2/Plain.lean`,
 `Poseidon2/Consts.lean`), the arithmetic they are written with
 (`formal/Adder/Plain.lean`, and `P` in `Lang.lean`), `List.foldl`, and
-`Evm.lean` with `Calldata` and `W`: nothing of the kernel language.
+`Evm.lean` with `Call` and `W`: nothing of the kernel language.
 -/
 import Adder.Sound
 import Poseidon2.Source
@@ -46,12 +46,12 @@ def permuteLoopCode : List Nat := LoopArtifact.code
 
 /-- On every calldata, the straight-line bytecode returns exactly what `permute`
     denotes: the four output lanes, as canonical field elements. -/
-theorem permute_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem permute_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd permuteCode (denote permute cd) :=
   Artifact.returns cd hcd
 
 /-- The same for the loop build. -/
-theorem permute_loop_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem permute_loop_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd permuteLoopCode (denote permute cd) :=
   LoopArtifact.returns cd hcd
 
@@ -70,7 +70,7 @@ def spongeCode : List Nat := SpongeArtifact.code
     outside two to five it reverts with the four bytes of
     `InvalidHashLength()`, and otherwise it returns the hash, after one
     permutation or two. -/
-theorem sponge_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem sponge_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd spongeCode (outcome hashUpTo5 cd) :=
   SpongeArtifact.runs cd hcd
 
@@ -83,7 +83,7 @@ def permutePlainCode : List Nat := PlainArtifact.code
 
 /-- On every calldata the code returns the four numbers `permutePlain` gives
     for the four argument words. -/
-theorem permutePlain_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem permutePlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd permutePlainCode (permutePlain (cd 4) (cd 36) (cd 68) (cd 100)) := by
   have h : Returns cd permutePlainCode (denote permutePlain.kernel cd) := PlainArtifact.returns cd hcd
   rwa [permutePlain.denote] at h

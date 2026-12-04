@@ -105,7 +105,7 @@ theorem revert8 : revertOk μ ctx 12 s10 [] [0x4e, 0x48, 0x7b, 0x71, 0x0, 0x0, 0
 theorem last12 : lastOk μ ctx 9 s9 w13 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -146,7 +146,7 @@ theorem reqs_ok : reqsOk μ src factT 14 (compile Math.checked).requires reqs [9
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile Math.checked).modulus cd (loopsOf (compile Math.checked).modulus cd (compile Math.checked).bodies) noEnv (compile Math.checked).nodes (compile Math.checked).outs (compile Math.checked).requires) := by
   rw [modulus_ok]
   have h := run cd hcd

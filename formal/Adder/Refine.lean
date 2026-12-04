@@ -19,11 +19,14 @@ stands for an `ite` of the source, and the requirements are paired like the
 outputs.
 
 A loop keeps its place too. The lowered kernel carries the state as words
-(`wvar`, `wloop`) where the source carries residues (`var`, `loop`), and the
-certificate gives a bound for each component. A body's facts start from "a
-component is congruent to the source's and within its bound" and must end
-there for the next state (`bodyOk`); then the same holds after any number of
-turns (`turns_rel`), which is the fact about a `wloop` node.
+(`wvar`, `wloop`) where the source carries residues (`var`, `loop`) or
+words of its own, and the certificate gives a bound for each component, or
+marks it as a word (`CompRel`). A body's facts start from "a component is
+congruent to the source's and within its bound, or the same word" and must
+end there for the next state (`bodyOk`); then the same holds after any
+number of turns (`turns_rel`), which is the fact about a `wloop` node. The
+count of a loop, the turns left, the call's size and value and a calldata
+word read at a computed offset are exactly the source's.
 
 Not here yet: rules that fold constants or share work; a source side that is
 more than one node.
@@ -62,7 +65,7 @@ def tagIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
 def okPair (μ : Nat) (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
   (tagIs μ c a x && tagIs μ c b y) || (tagIs μ c a y && tagIs μ c b x)
 
-theorem viaWord_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem viaWord_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : viaWord μ c t x = true) :
     v % μ = den μ cd L env g x := by
   unfold viaWord at h
@@ -73,7 +76,7 @@ theorem viaWord_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : 
     rw [den_ofWord μ cd L env g (ctx_node hc hn) hy, (exactIs_sound hc hcd ht hex).1]
   · cases h
 
-theorem tagIs_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
+theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
     {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : tagIs μ c t x = true) :
     v % μ = den μ cd L env g x ∧ v ≤ bnd t := by
   refine ⟨?_, tag_bound hcd ht⟩
@@ -114,7 +117,7 @@ theorem tagIs_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : Li
   | slot k mask scale base => simp [tagIs] at h
 
 /-- Both operands stand for the two nodes read, in one order or the other. -/
-theorem okPair_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+theorem okPair_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {a b : Tag} {va vb x y : Nat}
     (hcd : ∀ o, cd o < W)
     (ha : TagOk μ cd L env g a va) (hb : TagOk μ cd L env g b vb) (h : okPair μ c a b x y = true) :
@@ -130,7 +133,7 @@ theorem okPair_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : L
     exact ⟨b1, b2, Or.inr ⟨e1, e2⟩⟩
 
 /-- p - y is the field element -y, while y is at most p. -/
-theorem neg_ok [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r y vb : Nat}
+theorem neg_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {r y vb : Nat}
     (hden : den μ cd L env g r = (μ - den μ cd L env g y % μ) % μ)
     (hval : vb % μ = den μ cd L env g y) (hvb : vb ≤ μ) :
     TagOk μ cd L env g (.val r μ) ((μ + W - vb) % W) := by
@@ -210,7 +213,8 @@ def exactArgs (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → L
   | _, _, _ => false
 
 /-- What the rules about a loop are checked against: where the facts are
-    about a loop's body, the bound of each component of its state, and where
+    about a loop's body, the bound of each component of its state (2^256
+    for one kept as a word: `CompRel`), and where
     they are about a kernel, for each of its loop bodies those bounds and the
     number of the source's body it stands for. Two bodies of the kernel of
     words may stand for one of the source: a loop is lowered for the bounds
@@ -220,12 +224,14 @@ structure Frame where
   invs : List (List Nat × Nat)
 
 /-- The facts `pre` say the lowered nodes `xs` stand for the source nodes `ss`,
-    one for one, each within its bound of `inv`. -/
+    one for one, each within its bound of `inv`, or exactly, where the
+    bound marks a word. -/
 def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → List Nat → List Nat → List Nat → Bool
   | [], [], [], [] => true
   | b :: inv, x :: xs, s :: ss, i :: pre =>
     (match prem T k i with
-      | some f => f.w == x && tagIs μ src f.tag s && decide (bnd f.tag ≤ b)
+      | some f => f.w == x &&
+        (if b = W then exactIs μ src f.tag s else tagIs μ src f.tag s && decide (bnd f.tag ≤ b))
       | none => false) && initsOk μ src T k inv xs ss pre
   | _, _, _, _ => false
 
@@ -243,7 +249,10 @@ def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → Lis
     turns left is the source's entry. In a kernel, a component of the state
     a loop ends in stands for the source's, within the bound, if the values
     the loop starts from stand for the source's within theirs and its count
-    is exactly the source's: the first fact named is about the count. -/
+    is exactly the source's: the first fact named is about the count. A
+    component kept as a word, and the turns left, are exactly the source's.
+    The call's size and value are what they are, and a calldata word read
+    at an offset that is exactly the source's is the source's. -/
 def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fact) (nd : Node) : Bool :=
   match nd, f.tag, f.pre with
   | .word o, .word o', [] => o == o'
@@ -308,6 +317,28 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
     | some (.loop lb' count' sinit j'), some (inv, sb), some fc =>
       sb == lb' && fc.w == count && exactIs μ src fc.tag count' && decide (count' < r) && j == j' &&
         initsOk μ src T k inv init sinit pre && allBelowB r sinit && decide (nth? inv j = some b)
+    | _, _, _ => false
+  | .size, .is r, [] =>
+    match src.node r with
+    | some .size => true
+    | _ => false
+  | .value, .is r, [] =>
+    match src.node r with
+    | some .value => true
+    | _ => false
+  | .read x, .is r, [i] =>
+    match prem T k i, src.node r with
+    | some fx, some (.read sx) => fx.w == x && exactIs μ src fx.tag sx && decide (sx < r)
+    | _, _ => false
+  | .wvar j, .is r, [] =>
+    match src.node r with
+    | some (.wvar j') => j == j' && (decide (nth? F.inv j = some W) || j == F.inv.length)
+    | _ => false
+  | .wloop lb count init j, .is r, ic :: pre =>
+    match src.node r, nth? F.invs lb, prem T k ic with
+    | some (.wloop lb' count' sinit j'), some (inv, sb), some fc =>
+      sb == lb' && fc.w == count && exactIs μ src fc.tag count' && decide (count' < r) && j == j' &&
+        initsOk μ src T k inv init sinit pre && allBelowB r sinit && decide (nth? inv j = some W)
     | _, _, _ => false
   | _, _, _ => false
 
@@ -502,6 +533,7 @@ def readsOk (w : Nat) : Node → Bool
   | .op _ args => allBelowB w args
   | .ite c x y => decide (c < w ∧ x < w ∧ y < w)
   | .wloop _ count init _ => decide (count < w) && allBelowB w init
+  | .read x => decide (x < w)
   | _ => true
 
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
@@ -553,47 +585,57 @@ theorem Covered.append {F : Frame} {src ir : Ctx} {T : Trie Entry} {a b c : Nat}
 /-- What a fact says: its tag, over the source kernel `g` with its loops and
     parameters, describes the value of its node in the lowered kernel `ir`
     with its own. -/
-def Fact.Holds (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (Li : Loops) (envi : Env)
+def Fact.Holds (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (Li : Loops) (envi : Env)
     (ir : List Node) (f : Fact) : Prop :=
   TagOk μ cd L env g f.tag (den μ cd Li envi ir f.w)
 
 /-- The value of a term list: each node's value times its coefficient. -/
-def termsVal (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) : List (Nat × Nat) → Nat
+def termsVal (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : List (Nat × Nat) → Nat
   | [] => 0
   | (r, c) :: ts => c * den μ cd L env g r + termsVal μ cd L env g ts
 
-def Form.val (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (F : Form) : Nat :=
+def Form.val (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (F : Form) : Nat :=
   F.c0 + termsVal μ cd L env g F.terms
 
 /-- What a sum says: the node's value is congruent to it, and within the bound. -/
-def Lin.Holds (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (Li : Loops) (envi : Env)
+def Lin.Holds (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (Li : Loops) (envi : Env)
     (ir : List Node) (l : Lin) : Prop :=
   den μ cd Li envi ir l.w % μ = l.form.val μ cd L env g % μ ∧ den μ cd Li envi ir l.w ≤ l.bound
 
-def Entry.Holds (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (Li : Loops) (envi : Env)
+def Entry.Holds (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (Li : Loops) (envi : Env)
     (ir : List Node) : Entry → Prop
   | .node f => f.Holds μ cd L env g Li envi ir
   | .lin l => l.Holds μ cd L env g Li envi ir
 
+/-- A component of a loop's state in the two kernels, `vi` in the lowered
+    and `vs` in the source, under the certificate's bound `b`: congruent,
+    and the lowered within the bound. A bound of 2^256, which no word
+    reaches, marks a component kept as a word: there the two are the same
+    word. -/
+def CompRel (μ b vi vs : Nat) : Prop :=
+  vi % μ = vs % μ ∧ vi ≤ b ∧ (b = W → vi = vs ∧ vi < W)
+
 /-- Two states of a loop, the lowered kernel's and the source's: each
-    component is congruent to the source's and within its bound. -/
+    component as `CompRel` says for its bound. -/
 def StateRel (μ : Nat) (inv σi σs : List Nat) : Prop :=
-  ∀ j b, nth? inv j = some b → nth σi j % μ = nth σs j % μ ∧ nth σi j ≤ b
+  ∀ j b, nth? inv j = some b → CompRel μ b (nth σi j) (nth σs j)
 
 /-- The parameters of a body in the two kernels: the state as in `StateRel`,
-    and the same number of turns left. -/
+    and the same number of turns left, a word. -/
 def EnvRel (μ : Nat) (inv : List Nat) (envi envs : Env) : Prop :=
-  (∀ j b, nth? inv j = some b → envi j % μ = envs j % μ ∧ envi j ≤ b) ∧ envi inv.length = envs inv.length
+  (∀ j b, nth? inv j = some b → CompRel μ b (envi j) (envs j)) ∧ envi inv.length = envs inv.length ∧
+    envi inv.length < W
 
 /-- The loops of the two kernels: from related states, any number of turns
-    of body `b` and of the source's body it stands for end in related states. -/
+    that is a word, of body `b` and of the source's body it stands for, end
+    in related states. -/
 def LoopsRel (μ : Nat) (invs : List (List Nat × Nat)) (Li Ls : Loops) : Prop :=
   ∀ b inv sb, nth? invs b = some (inv, sb) →
-    ∀ r σi σs, StateRel μ inv σi σs → StateRel μ inv (Li b r σi) (Ls sb r σs)
+    ∀ r σi σs, r < W → StateRel μ inv σi σs → StateRel μ inv (Li b r σi) (Ls sb r σs)
 
 /-- A kernel has no parameters. -/
 theorem EnvRel.none : EnvRel μ [] noEnv noEnv :=
-  ⟨fun j b h => by simp [nth?] at h, rfl⟩
+  ⟨fun j b h => by simp [nth?] at h, rfl, by show (0 : Nat) < W; decide⟩
 
 /-- A kernel with no loop. -/
 theorem LoopsRel.nil (Li Ls : Loops) : LoopsRel μ [] Li Ls :=
@@ -601,9 +643,9 @@ theorem LoopsRel.nil (Li Ls : Loops) : LoopsRel μ [] Li Ls :=
 
 /-- A body has no loop inside. -/
 theorem LoopsRel.same (invs : List (List Nat × Nat)) : LoopsRel μ invs noLoops noLoops :=
-  fun _ _ _ _ _ _ _ h => h
+  fun _ _ _ _ _ _ _ _ h => h
 
-theorem exactArgs_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
+theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir) :
     ∀ (xs ss pre : List Nat), exactArgs μ src T k xs ss pre = true →
@@ -633,7 +675,7 @@ theorem exactArgs_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g 
   | _ :: _, [], _, h => by simp [exactArgs] at h
   | _ :: _, _ :: _, [], h => by simp [exactArgs] at h
 
-theorem initsOk_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir) :
     ∀ (inv xs ss pre : List Nat), initsOk μ src T k inv xs ss pre = true →
@@ -645,19 +687,25 @@ theorem initsOk_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir
       have ih := initsOk_sound hg hcd hpre inv xs ss pre hrest
       split at hone
       · rename_i f hf
-        simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hone
-        obtain ⟨⟨hw, hstands⟩, hle⟩ := hone
+        simp only [Bool.and_eq_true, beq_iff_eq] at hone
+        obtain ⟨hw, hstands⟩ := hone
         have hh := hpre i f hf
         simp only [Fact.Holds] at hh
         rw [hw] at hh
-        obtain ⟨e, l⟩ := tagIs_sound hg hcd hh hstands
         intro j b hj
         cases j with
         | zero =>
           have hb : b0 = b := by simpa [nth?] using hj
           subst hb
           simp only [List.map, nth]
-          exact ⟨by rw [← e, Nat.mod_mod], Nat.le_trans l hle⟩
+          split at hstands
+          · rename_i hW
+            obtain ⟨e, l⟩ := exactIs_sound hg hcd hh hstands
+            exact ⟨by rw [e], by omega, fun _ => ⟨e, l⟩⟩
+          · rename_i hW
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hstands
+            obtain ⟨e, l⟩ := tagIs_sound hg hcd hh hstands.1
+            exact ⟨by rw [← e, Nat.mod_mod], Nat.le_trans l hstands.2, fun h => absurd h hW⟩
         | succ j =>
           have hj' : nth? inv j = some b := by simpa [nth?] using hj
           simpa [nth] using ih j b hj'
@@ -670,7 +718,7 @@ theorem initsOk_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir
   | _ :: _, _ :: _, _ :: _, [], h => by simp [initsOk] at h
 
 /-- One rule: a fact that follows from facts that hold, holds. -/
-theorem rule_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
+theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {k : Nat} {f : Fact} {nd : Node}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
@@ -889,7 +937,7 @@ theorem rule_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : 
       obtain ⟨hj, hb⟩ := h
       subst hj
       rw [den_wvar μ cd Li envi ir hnd]
-      obtain ⟨e, l⟩ := hE.1 j b hb
+      obtain ⟨e, l, _⟩ := hE.1 j b hb
       exact ⟨by rw [den_var μ cd L env g (ctx_node hg hn)]; exact e, l⟩
     · cases h
   -- An entry of a table, read by the turns left.
@@ -899,7 +947,7 @@ theorem rule_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : 
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
       obtain ⟨⟨⟨⟨ht, hm⟩, hj⟩, hsize⟩, hb⟩ := h
       subst ht hm hj
-      have hctr : envi j = env j := by rw [hsize]; exact hE.2
+      have hctr : envi j = env j := by rw [hsize]; exact hE.2.1
       rw [den_pick μ cd Li envi ir hnd, hb, hctr]
       refine ⟨by rw [Nat.mod_mod, den_pick μ cd L env g (ctx_node hg hn)], ?_⟩
       have := Nat.mod_lt (nth table (Nat.land (env j) mask)) (Modulus.pos (μ := μ))
@@ -915,12 +963,75 @@ theorem rule_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : 
       have hac := hpre ic fc hfc
       simp only [Fact.Holds] at hac
       rw [hc] at hac
-      obtain ⟨ec, _⟩ := exactIs_sound hg hcd hac hcx
+      obtain ⟨ec, lc⟩ := exactIs_sound hg hcd hac hcx
       have hrel := initsOk_sound hg hcd (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
-      obtain ⟨e, l⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ hrel j b hbound
+      obtain ⟨e, l, _⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j b hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
       exact ⟨by rw [den_loop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]; exact e, l⟩
+    · cases h
+  -- The call's size.
+  · rename_i r
+    split at h
+    · rename_i hn
+      rw [den_size μ cd Li envi ir hnd]
+      exact ⟨(den_size μ cd L env g (ctx_node hg hn)).symm, Nat.mod_lt _ (by decide)⟩
+    · cases h
+  -- The value sent with it.
+  · rename_i r
+    split at h
+    · rename_i hn
+      rw [den_value μ cd Li envi ir hnd]
+      exact ⟨(den_value μ cd L env g (ctx_node hg hn)).symm, Nat.mod_lt _ (by decide)⟩
+    · cases h
+  -- A calldata word at a computed offset.
+  · rename_i x r i
+    split at h
+    · rename_i fx sx hfx hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨hx, hex⟩, hlt⟩ := h
+      have hax := hpre i fx hfx
+      simp only [Fact.Holds] at hax
+      rw [hx] at hax
+      obtain ⟨e, _⟩ := exactIs_sound hg hcd hax hex
+      simp only [readsOk, decide_eq_true_eq] at hreads
+      rw [den_read μ cd Li envi ir hnd hreads, e]
+      exact ⟨(den_read μ cd L env g (ctx_node hg hn) hlt).symm, hcd _⟩
+    · cases h
+  -- A component kept as a word, or the turns left, in a loop's body.
+  · rename_i j r
+    split at h
+    · rename_i j' hn
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨hj, hk⟩ := h
+      subst hj
+      rw [den_wvar μ cd Li envi ir hnd]
+      show envi j = den μ cd L env g r ∧ envi j < W
+      rw [den_wvar μ cd L env g (ctx_node hg hn)]
+      rcases hk with hk | hk
+      · obtain ⟨_, _, hw⟩ := hE.1 j W hk
+        exact hw rfl
+      · rw [hk]
+        exact ⟨hE.2.1, hE.2.2⟩
+    · cases h
+  -- A component, kept as a word, of the state a loop ends in.
+  · rename_i lb count init j r ic pre
+    split at h
+    · rename_i lb' count' sinit j' inv sb fc hn hinv hfc
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨⟨⟨hb', hc⟩, hcx⟩, hclt⟩, hj⟩, hinit⟩, hbelow⟩, hbound⟩ := h
+      subst hb' hj
+      have hac := hpre ic fc hfc
+      simp only [Fact.Holds] at hac
+      rw [hc] at hac
+      obtain ⟨ec, lc⟩ := exactIs_sound hg hcd hac hcx
+      have hrel := initsOk_sound hg hcd (fun i f hf => hpre i f hf) inv init sinit pre hinit
+      simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
+      obtain ⟨_, _, hw⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j W hbound
+      rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
+      refine ⟨?_, (hw rfl).2⟩
+      rw [den_wloop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]
+      exact (hw rfl).1
     · cases h
   · cases h
 
@@ -959,13 +1070,13 @@ theorem rearr1 (u x v y : Nat) : u + x + (v + y) = v + (u + x + y) := by omega
 theorem rearr2 (ca cb d x y : Nat) : ca * d + x + (cb * d + y) = (ca + cb) * d + (x + y) := by
   rw [Nat.add_mul]; omega
 
-theorem termsVal_append (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) :
+theorem termsVal_append (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) :
     ∀ (xs ys : List (Nat × Nat)),
       termsVal μ cd L env g (xs ++ ys) = termsVal μ cd L env g xs + termsVal μ cd L env g ys
   | [], ys => by simp [termsVal]
   | (r, c) :: xs, ys => by simp [termsVal, termsVal_append μ cd L env g xs ys, Nat.add_assoc]
 
-theorem mergeT_sound (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) :
+theorem mergeT_sound (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) :
     ∀ (f : Nat) (xs ys : List (Nat × Nat)),
       termsVal μ cd L env g (mergeT μ f xs ys) % μ = (termsVal μ cd L env g xs + termsVal μ cd L env g ys) % μ
   | 0, xs, ys => by simp [mergeT, termsVal_append]
@@ -995,7 +1106,7 @@ theorem mergeT_sound (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : Lis
             rw [rearr2]
             exact add_congr (mul_congr (Nat.mod_mod _ _) rfl) ih
 
-theorem scaleT_sound (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (k : Nat) :
+theorem scaleT_sound (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (k : Nat) :
     ∀ (ts : List (Nat × Nat)), termsVal μ cd L env g (scaleT μ k ts) % μ = (k * termsVal μ cd L env g ts) % μ
   | [] => by simp [scaleT, termsVal]
   | (r, c) :: ts => by
@@ -1013,7 +1124,7 @@ theorem scaleT_sound (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : Lis
         rw [e]
         exact add_congr (mul_congr (Nat.mod_mod _ _) rfl) ih
 
-theorem Form.add_val (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (F G : Form) :
+theorem Form.add_val (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (F G : Form) :
     (F.add μ G).val μ cd L env g % μ = (F.val μ cd L env g + G.val μ cd L env g) % μ := by
   simp only [Form.add, Form.val]
   have e : F.c0 + termsVal μ cd L env g F.terms + (G.c0 + termsVal μ cd L env g G.terms) =
@@ -1021,17 +1132,17 @@ theorem Form.add_val (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : Lis
   rw [e]
   exact add_congr (Nat.mod_mod _ _) (mergeT_sound μ cd L env g _ _ _)
 
-theorem Form.scale_val (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (k : Nat) (F : Form) :
+theorem Form.scale_val (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (k : Nat) (F : Form) :
     (F.scale μ k).val μ cd L env g % μ = (k * F.val μ cd L env g) % μ := by
   simp only [Form.scale, Form.val]
   rw [Nat.mul_add]
   exact add_congr (Nat.mod_mod _ _) (scaleT_sound μ cd L env g k _)
 
-theorem Form.single_val (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) (g : List Node) (r c : Nat) :
+theorem Form.single_val (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (r c : Nat) :
     (Form.single r c).val μ cd L env g = c * den μ cd L env g r := by
   simp [Form.single, Form.val, termsVal]
 
-theorem srcConst_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src) :
+theorem srcConst_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src) :
     ∀ (fuel r c : Nat), srcConst μ src fuel r = some c → den μ cd L env g r = c ∧ c < μ
   | 0, _, _, h => by simp [srcConst] at h
   | fuel + 1, r, c, h => by
@@ -1075,7 +1186,7 @@ theorem srcConst_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g :
       · cases h
 
 /-- An equation's sum is zero modulo p. -/
-theorem eqForm_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src)
+theorem eqForm_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src)
     {e : Eqn} {F : Form} (h : eqForm μ src e = some F) : F.val μ cd L env g % μ = 0 := by
   cases e with
   | defn r =>
@@ -1160,7 +1271,7 @@ theorem eqForm_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : L
     · cases h
 
 /-- Adding equations does not change what a sum is. -/
-theorem addEqs_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src) :
+theorem addEqs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src) :
     ∀ (eqs : List (Nat × Eqn)) (F F' : Form), addEqs μ src eqs F = some F' →
       F'.val μ cd L env g % μ = F.val μ cd L env g % μ
   | [], F, F', h => by
@@ -1176,7 +1287,7 @@ theorem addEqs_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : L
       · cases h
 
 /-- A premise read as a sum is that sum. -/
-theorem premForm_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem premForm_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     {i s x : Nat} {F : Form} {b : Nat} (h : premForm μ src T k i s = some (x, F, b)) :
@@ -1206,7 +1317,7 @@ theorem premForm_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g i
     · cases h
   · cases h
 
-theorem isP_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem isP_sound {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {T : Trie Entry} {k q p : Nat} (hprem : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
     (h : isP μ T k q p = true) : den μ cd Li envi ir p = μ := by
   unfold isP at h
@@ -1220,7 +1331,7 @@ theorem isP_sound {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li
   · cases h
 
 /-- What an instruction makes of sums is the sum the rule says. -/
-theorem linBase_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat} {l : Lin} {nd : Node}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     (hprem : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
@@ -1366,7 +1477,7 @@ theorem linBase_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir
     · cases h
 
 /-- SUM. An entry that says what its premises and equations give, holds. -/
-theorem lin_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem lin_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat} {l : Lin} {nd : Node}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     (hprem : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
@@ -1396,7 +1507,7 @@ theorem lin_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : L
       rw [← h1, ← h2]
       exact ⟨by rw [addEqs_sound hg _ _ _ hF']; exact e, le⟩
 
-theorem fieldNode_lt [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src)
+theorem fieldNode_lt [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src)
     {r : Nat} (h : fieldNode src r = true) : den μ cd L env g r < μ := by
   unfold fieldNode at h
   split at h
@@ -1421,7 +1532,7 @@ theorem fieldNode_lt [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g : L
   · cases h
 
 /-- A word that stands for the sum that is one node stands for the node. -/
-theorem conv_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+theorem conv_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
     {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {k : Nat} {f : Fact}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     (h : convOk src T k f = true) : f.Holds μ cd L env g Li envi ir := by
@@ -1446,7 +1557,7 @@ theorem conv_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : 
   · cases h
 
 /-- Checked entries hold: each by the rule it passed, from those before it. -/
-theorem entries_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) :
@@ -1490,7 +1601,7 @@ theorem entries_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir
       · cases hok
 
 /-- A fact among the checked entries holds. -/
-theorem prem_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+theorem prem_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) {i : Nat} {f : Fact} (hp : prem T n i = some f) :
@@ -1526,17 +1637,17 @@ theorem nth?_lt {α : Type} : ∀ (l : List α) (j : Nat) (b : α), nth? l j = s
       omega
 
 /-- Related states are related parameters of the body, with the same turns left. -/
-theorem envRel_loop {inv σi σs : List Nat} (h : StateRel μ inv σi σs) (r : Nat) :
+theorem envRel_loop {inv σi σs : List Nat} (h : StateRel μ inv σi σs) {r : Nat} (hr : r < W) :
     EnvRel μ inv (loopEnv inv.length σi r) (loopEnv inv.length σs r) := by
-  refine ⟨fun j b hj => ?_, by simp [loopEnv]⟩
+  refine ⟨fun j b hj => ?_, by simp [loopEnv], by simpa [loopEnv] using hr⟩
   have hne : j ≠ inv.length := Nat.ne_of_lt (nth?_lt inv j b hj)
   simp only [loopEnv, hne, if_false]
   exact h j b hj
 
 /-- One turn keeps the states related. -/
-theorem turn_rel [Modulus μ] {cd : Calldata} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
+theorem turn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
     (hcd : ∀ o, cd o < W) {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
-    {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) (r : Nat)
+    {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) {r : Nat} (hr : r < W)
     {σi σs : List Nat} (hσ : StateRel μ F.inv σi σs) :
     StateRel μ F.inv (turn μ cd ib inext inext.length r σi) (turn μ cd sb snext snext.length r σs) := by
   simp only [bodyOk, Bool.and_eq_true, decide_eq_true_eq] at hb
@@ -1544,59 +1655,59 @@ theorem turn_rel [Modulus μ] {cd : Calldata} {sb ib : List Node} {src ic : Ctx}
   rw [hli, hls]
   unfold turn
   exact initsOk_sound hg hcd
-    (fun i f' hp => prem_sound hg hi hcd (envRel_loop hσ r) (LoopsRel.same F.invs) h hp) F.inv inext snext ks hnext
+    (fun i f' hp => prem_sound hg hi hcd (envRel_loop hσ hr) (LoopsRel.same F.invs) h hp) F.inv inext snext ks hnext
 
 /-- LOOP, in the upper check: any number of turns keeps the states related. -/
-theorem turns_rel [Modulus μ] {cd : Calldata} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
+theorem turns_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
     (hcd : ∀ o, cd o < W) {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
-    ∀ (r : Nat) (σi σs : List Nat), StateRel μ F.inv σi σs →
+    ∀ (r : Nat) (σi σs : List Nat), r < W → StateRel μ F.inv σi σs →
       StateRel μ F.inv (turns μ cd ib inext inext.length r σi) (turns μ cd sb snext snext.length r σs)
-  | 0, _, _, hσ => hσ
-  | r + 1, _, _, hσ => by
+  | 0, _, _, _, hσ => hσ
+  | r + 1, _, _, hr, hσ => by
       simp only [turns]
-      exact turns_rel hg hi hcd h hb r _ _ (turn_rel hg hi hcd h hb (r + 1) hσ)
+      exact turns_rel hg hi hcd h hb r _ _ (by omega) (turn_rel hg hi hcd h hb hr hσ)
 
 /-- What a checked body gives: its loop in the lowered kernel against the
     source's. -/
-def BodyRel (μ : Nat) (cd : Calldata) (inv : List Nat) (BI BS : Body) : Prop :=
-  ∀ r σi σs, StateRel μ inv σi σs →
+def BodyRel (μ : Nat) (cd : Call) (inv : List Nat) (BI BS : Body) : Prop :=
+  ∀ r σi σs, r < W → StateRel μ inv σi σs →
     StateRel μ inv (turns μ cd BI.nodes BI.next BI.next.length r σi) (turns μ cd BS.nodes BS.next BS.next.length r σs)
 
-theorem body_rel [Modulus μ] {cd : Calldata} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
+theorem body_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
     (hcd : ∀ o, cd o < W) {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
     BodyRel μ cd F.inv ⟨ib, inext⟩ ⟨sb, snext⟩ :=
-  fun r σi σs hσ => turns_rel hg hi hcd h hb r σi σs hσ
+  fun r σi σs hr hσ => turns_rel hg hi hcd h hb r σi σs hr hσ
 
 /-- Every body of the kernel of words is checked against the body of the
     source, among `Bs`, that the bounds name for it. -/
-def BodiesRel (μ : Nat) (cd : Calldata) (Bs : List Body) : List (List Nat × Nat) → List Body → Prop
+def BodiesRel (μ : Nat) (cd : Call) (Bs : List Body) : List (List Nat × Nat) → List Body → Prop
   | [], _ => True
   | (inv, sb) :: invs, BI :: Bi => (∃ BS, bodyAt Bs sb = some BS ∧ BodyRel μ cd inv BI BS) ∧ BodiesRel μ cd Bs invs Bi
   | _ :: _, [] => False
 
-theorem loops_rel {cd : Calldata} {Bs : List Body} :
+theorem loops_rel {cd : Call} {Bs : List Body} :
     ∀ (invs : List (List Nat × Nat)) (Bi : List Body), BodiesRel μ cd Bs invs Bi →
       LoopsRel μ invs (loopsOf μ cd Bi) (loopsOf μ cd Bs)
   | [], _, _ => LoopsRel.nil _ _
   | (inv, sb) :: invs, BI :: Bi, h => by
       obtain ⟨⟨BS, hBS, h1⟩, h2⟩ := h
-      intro b inv' sb' hb r σi σs hσ
+      intro b inv' sb' hb r σi σs hr hσ
       cases b with
       | zero =>
         have hpair : inv = inv' ∧ sb = sb' := by simpa [nth?] using hb
         obtain ⟨rfl, rfl⟩ := hpair
         rw [loopsOf_at μ cd hBS]
-        simpa [loopsOf, bodyAt] using h1 r σi σs hσ
+        simpa [loopsOf, bodyAt] using h1 r σi σs hr hσ
       | succ b =>
         have hb' : nth? invs b = some (inv', sb') := by simpa [nth?] using hb
-        simpa [loopsOf, bodyAt] using loops_rel invs Bi h2 b inv' sb' hb' r σi σs hσ
+        simpa [loopsOf, bodyAt] using loops_rel invs Bi h2 b inv' sb' hb' r σi σs hr hσ
   | _ :: _, [], h => by cases h
 
-theorem BodiesRel.nil (μ : Nat) (cd : Calldata) (Bs Bi : List Body) : BodiesRel μ cd Bs [] Bi := trivial
+theorem BodiesRel.nil (μ : Nat) (cd : Call) (Bs Bi : List Body) : BodiesRel μ cd Bs [] Bi := trivial
 
-theorem BodiesRel.cons {cd : Calldata} {inv : List Nat} {sb : Nat} {invs : List (List Nat × Nat)} {BI BS : Body}
+theorem BodiesRel.cons {cd : Call} {inv : List Nat} {sb : Nat} {invs : List (List Nat × Nat)} {BI BS : Body}
     {Bi Bs : List Body} (hs : bodyAt Bs sb = some BS) (h1 : BodyRel μ cd inv BI BS) (h2 : BodiesRel μ cd Bs invs Bi) :
     BodiesRel μ cd Bs ((inv, sb) :: invs) (BI :: Bi) := ⟨⟨BS, hs, h1⟩, h2⟩
 
@@ -1613,7 +1724,7 @@ def outsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) : List Nat → List
 /-- REFINEMENT, for a kernel in a straight line: with every fact checked and
     the outputs paired, the lowered kernel returns what the source kernel
     returns. -/
-theorem refine_outs [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+theorem refine_outs [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) :
@@ -1652,7 +1763,7 @@ def reqsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) :
 
 /-- REFINEMENT, with requirements: the lowered kernel reverts where the source
     does, with the same data, and returns what it returns where it does not. -/
-theorem refine_outcome [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+theorem refine_outcome [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) {outs irOuts ks : List Nat} (ho : outsOk μ src T n outs irOuts ks = true) :

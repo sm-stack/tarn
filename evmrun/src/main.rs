@@ -1,7 +1,7 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
-//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
+//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>]
 //!                                                             same output on <count> inputs, or both
 //!                                                             reverting with the same data, and mean gas;
 //!                                                             cap:<word>:<n> keeps input <word> below <n>;
@@ -10,7 +10,8 @@
 //!                                                             in:<file> runs its inputs first, one a line
 //!                                                             as hex, each with what both must do if a
 //!                                                             second word follows: the output as hex,
-//!                                                             or `revert` for a revert with no data
+//!                                                             or `revert` for a revert with no data;
+//!                                                             value:<n> sends that much with every call
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!
@@ -119,10 +120,15 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
     let (sized, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("bits:"));
     let sized: Vec<usize> = sized.iter().map(|arg| arg[5..].parse().expect("word")).collect();
     let (given, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("in:"));
+    let (sent, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("value:"));
+    let sent = sent.first().map_or(U256::ZERO, |arg| U256::from(arg[6..].parse::<u64>().expect("value")));
     let (others, selector): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.contains('='));
     let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
     let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
-    let (a, b) = (world(code_a, &others), world(code_b, &others));
+    let (mut a, mut b) = (world(code_a, &others), world(code_b, &others));
+    if !sent.is_zero() {
+        (a, b) = (a.sending(sent), b.sending(sent));
+    }
     // Each input's body, and what both sides must do when that is stated:
     // return these bytes, or (`None`) revert with no data.
     let mut cases: Vec<(Vec<u8>, Option<Option<Vec<u8>>>)> = Vec::new();

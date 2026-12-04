@@ -93,12 +93,12 @@ theorem choose0f : chooseOk μ ctx 5 false s8 s10 = true := by decide +kernel
 
 theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
-theorem join0 (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem join0 (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last11 h Held.nil)
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -137,7 +137,7 @@ theorem reqs_ok : reqsOk μ src factT 11 (compile Control.pick).requires reqs []
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile Control.pick).modulus cd (loopsOf (compile Control.pick).modulus cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes (compile Control.pick).outs (compile Control.pick).requires) := by
   rw [modulus_ok]
   have h := run cd hcd
@@ -146,7 +146,7 @@ theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile Control.pick).outs.map (den (compile Control.pick).modulus cd (loopsOf (compile Control.pick).modulus cd (compile Control.pick).bodies) noEnv (compile Control.pick).nodes)) := by
   have h := runs cd hcd
   rw [show (compile Control.pick).requires = [] from by decide +kernel] at h

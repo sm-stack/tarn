@@ -98,6 +98,9 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::WExp(a, b) => ("wexp", vec![a, b]),
         LOp::WAddMod(a, b, m) => ("waddmod", vec![a, b, m]),
         LOp::WMulMod(a, b, m) => ("wmulmod", vec![a, b, m]),
+        LOp::Read(a) => ("read", vec![a]),
+        LOp::Size => ("size", vec![]),
+        LOp::Value => ("value", vec![]),
         _ => return None,
     })
 }
@@ -105,7 +108,8 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
 /// The nodes a source node on exact words takes, in its instruction's order.
 fn exact_args(node: &FNode) -> Vec<u32> {
     match *node {
-        FNode::IsZero(a) | FNode::Not(a) => vec![a],
+        FNode::IsZero(a) | FNode::Not(a) | FNode::Read(a) => vec![a],
+        FNode::Size | FNode::Value => vec![],
         FNode::Eq(a, b)
         | FNode::Lt(a, b)
         | FNode::And(a, b)
@@ -169,6 +173,8 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
                 let table: Vec<String> = low.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
                 format!("K {mask} {size} {}", table.join(" "))
             }
+            // The turns left: the parameter after the state.
+            LOp::Turns => format!("WV {size}"),
             LOp::Input(o) | LOp::Word(o) => format!("W {o}"),
             LOp::Const(c) | LOp::Num(c) => format!("U {c:x}"),
             LOp::Add(a, b) => format!("wadd {} {}", n(a), n(b)),
@@ -200,8 +206,10 @@ struct Side<'a> {
     low: &'a Lowered,
     /// The node of each lowered operation.
     node: &'a [u32],
-    /// The bounds of the state, if this is a loop body.
+    /// The bounds of the state, if this is a loop body, and which of its
+    /// components are kept as words.
     head: &'a [U256],
+    words: &'a [bool],
 }
 
 /// The entries about one node list, numbered from 0, and the entry that
@@ -303,6 +311,7 @@ impl Side<'_> {
             // A parameter of the body, whether or not anything reads it.
             let parameter = match *source {
                 FNode::Var(j) => Some(cert.emit(format!("{j} val {s} {:x} |", self.head[j as usize]))),
+                FNode::WVar(j) if self.words.get(j as usize) == Some(&true) => Some(cert.emit(format!("{j} is {s} |"))),
                 _ => None,
             };
             let Some(ops) = ops_of.get(&self.to[s as usize]) else { continue };
@@ -332,6 +341,7 @@ impl Side<'_> {
                             cert.entry(x, a)
                         }
                         LOp::Var(_) => parameter.expect("a parameter"),
+                        LOp::Turns => cert.emit(format!("{w} is {s} |")),
                         LOp::Input(o) | LOp::Word(o) => *leaf.entry(i).or_insert_with(|| cert.emit(format!("{w} word {o} |"))),
                         LOp::Const(c) | LOp::Num(c) => {
                             let literal = *leaf.entry(i).or_insert_with(|| cert.emit(format!("{w} lit {c:x} |")));
@@ -384,13 +394,14 @@ impl Side<'_> {
                             cert.emit(format!("{w} {tag} | {reads}"))
                         }
                         LOp::LoopOut(l, _) => {
-                            let FNode::Loop(from, _) = *source else { panic!("node {s} is not a loop's result") };
+                            let (FNode::Loop(from, _) | FNode::WLoop(from, _)) = *source else { panic!("node {s} is not a loop's result") };
                             let (spec, lowered) = (&self.source.loops[from as usize], &low.loops[l as usize]);
                             // The count first, then where the loop starts from.
                             let count = cert.entry(spec.count, lowered.count).to_string();
                             let starts = spec.init.iter().zip(&lowered.init);
                             let reads: Vec<String> = [count].into_iter().chain(starts.map(|(&x, &a)| cert.entry(x, a).to_string())).collect();
-                            cert.emit(format!("{w} val {s} {bound:x} | {}", reads.join(" ")))
+                            let tag = if matches!(source, FNode::WLoop(..)) { format!("is {s}") } else { format!("val {s} {bound:x}") };
+                            cert.emit(format!("{w} {tag} | {}", reads.join(" ")))
                         }
                         LOp::Pick(..) => cert.emit(format!("{w} val {s} {:x} |", low.modulus - U256::from(1))),
                         ref other => {
@@ -416,16 +427,17 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
     for lp in &low.loops {
         let number = lp.number as usize;
         let (text, node) = nodes(&lp.body, lp.head.len() as u32);
-        let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head };
+        let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
         let cert = side.certify();
         graph += &format!("B\n{text}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
-        let bounds: Vec<String> = lp.head.iter().map(|bound| format!("{bound:x}")).collect();
+        // A component kept as a word has 2^256 for its bound: the mark of one.
+        let bounds: Vec<String> = lp.head.iter().zip(&lp.words).map(|(bound, &word)| if word { format!("1{}", "0".repeat(64)) } else { format!("{bound:x}") }).collect();
         let next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
         facts += &format!("B {number}\nI {}\n{}\nN {next}\n", bounds.join(" "), cert.lines.join("\n"));
         inside.push(node);
     }
     let (text, node) = nodes(low, 0);
-    let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[] }.certify();
+    let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify();
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
     facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o))));

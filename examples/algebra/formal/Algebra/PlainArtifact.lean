@@ -65,7 +65,7 @@ def w0 : List Nat := [
 theorem seg0 : lastOk μ ctx 23 s0 w0 = true := by decide +kernel
 
 /-- The code returns the outputs of the kernel of words. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=
   have h0 := start_ok μ cd noLoops noEnv lowNodes
   last_sound ctx_ok hcd seg0 h0
@@ -96,7 +96,7 @@ theorem outs_ok : outsOk μ src factT 22 (compile Algebra.plain).outs ctx.outs [
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
-theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile Algebra.plain).outs.map (den (compile Algebra.plain).modulus cd (loopsOf (compile Algebra.plain).modulus cd (compile Algebra.plain).bodies) noEnv (compile Algebra.plain).nodes)) := by
   rw [modulus_ok]
   have h := run cd hcd

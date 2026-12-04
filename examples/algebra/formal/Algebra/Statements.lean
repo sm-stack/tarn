@@ -9,7 +9,7 @@ generated artifact file need no review: Lean's kernel checks them.
 `both_bytecode` states an ordinary Lean function. To read it takes the
 function (`Algebra/Both.lean`), the arithmetic it is written with
 (`formal/Adder/Plain.lean`, and `P` in `Lang.lean`), and `Evm.lean` with
-`Calldata` and `W`: nothing of the kernel language.
+`Call` and `W`: nothing of the kernel language.
 
 `gold_bytecode` states an ordinary Lean function too, of arithmetic modulo
 another number: the Goldilocks prime, which the function names in each
@@ -49,7 +49,7 @@ def plainCode : List Nat := PlainArtifact.code
 
 /-- On every calldata the code returns what `plain` denotes: the kernel as it
     is written, though the code takes `x + y` once and adds no zero. -/
-theorem plain_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) : Returns cd plainCode (denote plain cd) :=
+theorem plain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd plainCode (denote plain cd) :=
   PlainArtifact.returns cd hcd
 
 /-- info: 'Algebra.plain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -61,7 +61,7 @@ def bothCode : List Nat := BothArtifact.code
 
 /-- On every calldata the code returns the two numbers `both` gives for the
     two argument words. -/
-theorem both_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem both_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd bothCode (both (cd 4) (cd 36)) := by
   have h : Returns cd bothCode (denote both.kernel cd) := BothArtifact.returns cd hcd
   rwa [both.denote] at h
@@ -75,7 +75,7 @@ def goldCode : List Nat := GoldArtifact.code
 
 /-- On every calldata the code returns the three numbers `goldRound` gives
     for the three argument words: arithmetic modulo the Goldilocks prime. -/
-theorem gold_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem gold_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd goldCode (goldRound (cd 4) (cd 36) (cd 68)) := by
   have h : Returns cd goldCode (denote goldRound.kernel cd) := GoldArtifact.returns cd hcd
   rwa [goldRound.denote] at h
@@ -91,7 +91,7 @@ def mixedCode : List Nat := MixedArtifact.code
     selector of `both(uint256,uint256)` gets what that kernel returns, modulo
     `P`; one with the selector of `goldRound(uint256,uint256,uint256)` what
     that kernel returns, modulo `gold`; any other call reverts. -/
-theorem mixed_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem mixed_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd mixedCode (dispatch mixed cd) :=
   MixedArtifact.runs cd hcd
 

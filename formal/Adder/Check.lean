@@ -12,8 +12,8 @@ The checker reads the kernel's nodes and the code's instructions from tries. It
 does not trust them: `graphOk` and `tableOk` tie each to the list it stands for.
 
 This is the lower check. The kernel is a kernel of words, where a node is a
-calldata word, a number or what an instruction leaves, and the code must
-compute each exactly. Field arithmetic is not here: `Refine.lean` says how
+calldata word, a number, what the call brings or what an instruction
+leaves, and the code must compute each exactly. Field arithmetic is not here: `Refine.lean` says how
 such a kernel stands for a source kernel.
 -/
 import Adder.Evm
@@ -95,6 +95,15 @@ def exactIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
     | some (.num k') => k' == k && decide (k < W)
     -- A field constant below p is its own residue.
     | some (.const k') => k' == k && decide (k < μ)
+    | _ => false
+  -- A parameter of the region that is an exact word, read as the word it is.
+  | .exact k =>
+    match c.node x with
+    | some (.wvar k') => k' == k
+    | _ => false
+  | .pos k =>
+    match c.node x with
+    | some (.wvar k') => k' == k
     | _ => false
   | _ => false
 
@@ -208,6 +217,28 @@ def cword (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
       else none
     | _ => none
 
+/-- The instructions that read the call. The witness names the node made:
+    CALLDATASIZE and CALLVALUE make a `size` and a `value` node, and
+    CALLDATALOAD of a word that is exactly node `x` makes a `read` of `x`.
+    Nothing where the witness names no such node: a CALLDATALOAD of a
+    literal offset is a calldata word, which `cexec` knows. -/
+def ccall (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match i, w with
+  | .cdsize, r :: w' =>
+    match c.node r with
+    | some .size => some (⟨next, .is r :: s.tags, s.mem⟩, w')
+    | _ => none
+  | .callvalue, r :: w' =>
+    match c.node r with
+    | some .value => some (⟨next, .is r :: s.tags, s.mem⟩, w')
+    | _ => none
+  | .cdload, r :: w' =>
+    match s.tags, c.node r with
+    | t :: ts, some (.read x) =>
+      if x < r ∧ exactIs μ c t x = true then some (⟨next, .is r :: ts, s.mem⟩, w') else none
+    | _, _ => none
+  | _, _ => none
+
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
   match i with
@@ -234,6 +265,9 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
     | .pos k :: .lit a :: t => if a = W - 1 then .next ⟨next, .pred k :: t, s.mem⟩ w else .fail
     | .lit a :: .pos k :: t => if a = W - 1 then .next ⟨next, .pred k :: t, s.mem⟩ w else .fail
     | _ => .fail
+  -- Of a node the witness names: `ccall` knows these.
+  | .cdsize => .fail
+  | .callvalue => .fail
   -- On words only: `cword` knows these.
   | .sub => .fail
   | .mod => .fail
@@ -315,7 +349,10 @@ def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
     | none =>
       match cword μ c i (s.pc + len) s w with
       | some (s', w') => .next s' w'
-      | none => cexec μ c i (s.pc + len) s w
+      | none =>
+        match ccall μ c i (s.pc + len) s w with
+        | some (s', w') => .next s' w'
+        | none => cexec μ c i (s.pc + len) s w
   | none => .fail
 
 inductive CRun where

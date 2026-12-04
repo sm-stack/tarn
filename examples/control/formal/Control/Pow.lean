@@ -33,7 +33,7 @@ def powNext : List Nat := [2, 1]
 theorem pow_bodies : (compile pow).bodies = [⟨powBody, powNext⟩] := by decide +kernel
 
 /-- One turn multiplies `acc` by `x`. -/
-theorem pow_turn (cd : Calldata) (r a x : Nat) :
+theorem pow_turn (cd : Call) (r a x : Nat) :
     turn P cd powBody powNext 2 r [a, x] = [(a % P * (x % P)) % P, x % P] := by
   have h0 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 0 = a % P := den_var P cd _ _ powBody (r := 0) (j := 0) rfl
   have h1 : den P cd noLoops (loopEnv 2 [a, x] r) powBody 1 = x % P := den_var P cd _ _ powBody (r := 1) (j := 1) rfl
@@ -45,7 +45,7 @@ theorem mul_mod_left (u v : Nat) : (u % P * v) % P = (u * v) % P := by
   rw [Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
 
 /-- After `r` turns from (`a`, `x`), `acc` is `a * x ^ r`. -/
-theorem pow_turns (cd : Calldata) :
+theorem pow_turns (cd : Call) :
     ∀ (r a x : Nat), nth (turns P cd powBody powNext 2 r [a, x]) 0 % P = (a * x ^ r) % P
   | 0, a, x => by simp [turns, nth]
   | r + 1, a, x => by
@@ -53,7 +53,7 @@ theorem pow_turns (cd : Calldata) :
         Nat.mul_mod, ← Nat.pow_mod, ← Nat.mul_mod]
 
 /-- `pow` denotes `x ^ n mod p`, where `x` and `n` are the two argument words. -/
-theorem denote_pow (cd : Calldata) : denote pow cd = [cd 4 ^ cd 36 % P] := by
+theorem denote_pow (cd : Call) : denote pow cd = [cd 4 ^ cd 36 % P] := by
   have hn0 : nodeAt (compile pow).nodes 0 = some (.input 4) := by decide +kernel
   have hn1 : nodeAt (compile pow).nodes 1 = some (.const 1) := by decide +kernel
   have hn2 : nodeAt (compile pow).nodes 2 = some (.word 36) := by decide +kernel

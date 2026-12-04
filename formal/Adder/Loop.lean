@@ -33,7 +33,7 @@ theorem nth_map (f : Nat → Nat) : ∀ (l : List Nat) (j o : Nat), nth? l j = s
       simpa [nth] using nth_map f l j o h'
 
 /-- An empty tagged memory says the same under any parameters. -/
-theorem memOk_nil {cd : Calldata} {L L' : Loops} {env env' : Env} {g g' : List Node} {mem : List (Nat × Nat)}
+theorem memOk_nil {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node} {mem : List (Nat × Nat)}
     {μ' : Nat} (h : MemOk μ cd L env g [] mem) : MemOk μ' cd L' env' g' [] mem := by
   cases mem with
   | nil => simp [MemOk, Rel]
@@ -46,7 +46,7 @@ def memLits : List (Nat × Tag) → Bool
   | _ => false
 
 /-- Memory of literals says the same under any parameters. -/
-theorem memOk_lits {cd : Calldata} {L L' : Loops} {env env' : Env} {g g' : List Node} :
+theorem memOk_lits {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node} :
     ∀ (mt : List (Nat × Tag)) (mem : List (Nat × Nat)), memLits mt = true →
       MemOk μ cd L env g mt mem → MemOk μ cd L' env' g' mt mem
   | [], mem, _, h => memOk_nil h
@@ -83,7 +83,7 @@ def stepOk (c : Ctx) (next : List Nat) (size : Nat) (head back : CState) : Bool 
   decide (back.pc = head.pc) && all2 (slotStep c next size) head.tags back.tags &&
     decide (back.mem = head.mem) && memLits head.mem
 
-theorem slotStep_sound {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {next : List Nat} {size r : Nat} {σ : List Nat} (f b : Tag) (v : Nat)
     (h : slotStep c next size f b = true) (hb : TagOk μ cd noLoops (loopEnv size σ (r + 1)) body b v) :
     TagOk μ cd noLoops (loopEnv size (turn μ cd body next size (r + 1) σ) r) body f v := by
@@ -121,7 +121,7 @@ theorem slotStep_sound {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk 
     omega
   · cases h
 
-theorem step_transfer {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+theorem step_transfer {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {next : List Nat} {size r : Nat} {σ : List Nat} {head back : CState} {m : Machine}
     (h : stepOk c next size head back = true) (hb : StateOk μ cd noLoops (loopEnv size σ (r + 1)) body back m) :
     StateOk μ cd noLoops (loopEnv size (turn μ cd body next size (r + 1) σ) r) body head m := by
@@ -136,7 +136,7 @@ theorem step_transfer {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk b
     counter, the taken side comes back to the head, and what it brings back is
     the head's state one turn later. Then from the head with `r` turns left
     the machine reaches the exit with the state `r` turns produce. -/
-theorem loop_sound [Modulus μ] {cd : Calldata} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+theorem loop_sound [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     (hcd : ∀ o, cd o < W) {next : List Nat} {size nF nB : Nat} {head taken exit back : CState}
     {wF wB : List Nat}
     (hfork : forkOk μ c nF head size taken exit wF = true)
@@ -186,7 +186,7 @@ def entryOk (μ : Nat) (cg c : Ctx) (init : List Nat) (size count : Nat) (before
   decide (head.pc = before.pc) && all2 (slotEntry μ cg c init size count) head.tags before.tags &&
     decide (before.mem = head.mem) && memLits head.mem
 
-theorem slotEntry_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+theorem slotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) (hcd : ∀ o, cd o < W)
     {init : List Nat} {size count : Nat} (f a : Tag) (v : Nat)
     (h : slotEntry μ cg c init size count f a = true) (ha : TagOk μ cd L env g a v) :
@@ -235,7 +235,7 @@ theorem slotEntry_sound [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g 
 
 /-- ENTRY. The state before the loop is the loop-head state for the initial
     values, with as many turns left as node `count` says. -/
-theorem entry_transfer [Modulus μ] {cd : Calldata} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+theorem entry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) (hcd : ∀ o, cd o < W)
     {init : List Nat} {size count : Nat} {before head : CState} {m : Machine}
     (h : entryOk μ cg c init size count before head = true) (hm : StateOk μ cd L env g before m) :
@@ -268,7 +268,7 @@ def exitOk (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (done aft
   decide (after.pc = done.pc) && all2 (slotExit cg c b count init size) after.tags done.tags &&
     decide (done.mem = after.mem) && memLits after.mem
 
-theorem slotExit_sound {cd : Calldata} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+theorem slotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {next init : List Nat} {b count size : Nat}
     (hL : ∀ r σ, L b r σ = turns μ cd body next size r σ) (a e : Tag) (v : Nat)
     (h : slotExit cg c b count init size a e = true)
@@ -305,7 +305,7 @@ theorem slotExit_sound {cd : Calldata} {L : Loops} {env : Env} {g body : List No
 
 /-- EXIT. The body's state when no turns are left is the kernel's state after
     the loop: the slots that held the loop's state hold its `loop` nodes. -/
-theorem exit_transfer {cd : Calldata} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+theorem exit_transfer {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {next init : List Nat} {b count size : Nat}
     (hL : ∀ r σ, L b r σ = turns μ cd body next size r σ) {done after : CState} {m : Machine}
     (h : exitOk cg c b count init size done after = true)

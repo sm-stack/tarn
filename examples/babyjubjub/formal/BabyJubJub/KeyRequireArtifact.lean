@@ -152,7 +152,7 @@ theorem revert4 : revertOk μ ctx 2 s6 [] [] = true := by decide +kernel
 theorem last8 : lastOk μ ctx 4 s5 w9 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -191,7 +191,7 @@ theorem reqs_ok : reqsOk μ src factT 73 (compile BabyJubJub.requireValidPublicK
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile BabyJubJub.requireValidPublicKey).modulus cd (loopsOf (compile BabyJubJub.requireValidPublicKey).modulus cd (compile BabyJubJub.requireValidPublicKey).bodies) noEnv (compile BabyJubJub.requireValidPublicKey).nodes (compile BabyJubJub.requireValidPublicKey).outs (compile BabyJubJub.requireValidPublicKey).requires) := by
   rw [modulus_ok]
   have h := run cd hcd

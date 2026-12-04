@@ -167,34 +167,69 @@ Decisions already made; do not reopen them without being asked:
   known as it reads (a `match` or a recursion on one), and a number of
   2^256 or more, which `wsub` and `wnot` would not treat as the EVM does;
   `ReadTest.lean` holds a case of each.
-- A loop of such a function is `iterate n init step` (`Plain.lean`) on an
-  argument `n`: `step` applied `n` times, each told how many are left, the
-  first `n` and the last 1, as `turns` counts. The state is a number or an
-  ordinary tuple of numbers, and `entryAt table r` is a table's entry for
-  the turns left: `table[r - 1]`, the `pick` node `Build` writes. In
-  `Expr.lean` a loop of a body means the same `iterate`, on the tuple type
-  `Tup k` that unfolds to the function's, so `f.link` stays `rfl`; no user
-  writes `Tup`. `turns_ok` joins `iterate` to the kernel's `turns`: where
-  one turn of the body's nodes is one step, every count is, by induction.
-  The kernel keeps the state as residues and its body sees nothing else, so
-  three things are asked, by the reader with a reason and again by a check
-  Lean's kernel computes (`Prog.checked`, which `denote_plain` takes): the
-  loop starts from nodes of field arithmetic and each turn leaves such
-  nodes (`residues`; with no turn `iterate` returns the start as it is,
-  and the kernel its residue); what the step reads from outside the loop,
-  which the reader lists and the kernel carries in its state as a residue,
-  is only an operand of `fadd`, `fmul`, `fneg` or `felt` (`strict`); and
-  the body has no loop and no requirement (`simple`). `felt x` is a word
-  read as a field element, the way to start from an argument. The count is
-  an argument and nothing else. On a count that is known `iterate` is
-  written out like any recursion. A table can be read from the front only
-  as `entryAt table.reverse r`, which is the table's last `n` entries in
-  order: the first `n` need `n - r` in the body, and `pick` is read by the
-  turns left alone. `entryAt_of_le` (`PlainProps.lean`) says it is
+- A loop of such a function is `iterate n init step` (`Plain.lean`): `step`
+  applied `n` times, each told how many are left, the first `n` and the
+  last 1, as `turns` counts. `n` is any word not known as the function is
+  read; on one that is known `iterate` is written out like any recursion.
+  The state is a number or an ordinary tuple of numbers, and `entryAt
+  table r` is a table's entry for the turns left: `table[r - 1]`, the
+  `pick` node `Build` writes. In `Expr.lean` a loop of a body means the
+  same `iterate`, on the tuple type `Tup k` that unfolds to the
+  function's, so `f.link` stays `rfl`; no user writes `Tup`. The state is
+  a tuple of expressions there (`denTup`, `Prog.tupOf`) and not a
+  component taken out of a list of values: where the kernel compares the
+  two sides it then unfolds an expression's meaning first, where from a
+  lookup it unfolded the function's arithmetic first, 2^256 steps of a
+  `wsub`. `turns_ok` joins `iterate` to the kernel's `turns`: where one
+  turn of the body's nodes is one step, every count is, by induction.
+  The kernel keeps each component of the state as a residue or as the
+  word it is (`Prog.loop`'s `ws`; `var` and `loop`, or `wvar` and `wloop`).
+  A word asks nothing. A residue is kept only where the component starts
+  from a node of field arithmetic and each turn leaves one, which the
+  reader decides and a check Lean's kernel computes confirms
+  (`Prog.checked`: `residues`, and `readsB` for where a `loop` node starts
+  from); a turn that leaves another component as it is leaves what that
+  one is. What the step reads from outside the loop the kernel carries in
+  its state: as a residue where the step gives it to `fadd`, `fmul`,
+  `fneg` or `felt` alone (`cr`, `strict`), and as the word it is anywhere
+  else (`cw`). The turns left are a word (`E.turns`). Still refused: a
+  loop in a loop's body, a requirement there, a state that is a list, and
+  a table read by anything but the turns left. A table can be read from
+  the front only as `entryAt table.reverse r`, which is the table's last
+  `n` entries in order. `entryAt_of_le` (`PlainProps.lean`) says it is
   `table[r - 1]` while `r` is at most the table's length. What a body
-  reads from outside is read through `ofWord` where it starts the loop:
-  no instruction, though measured once at two `SWAP1`s before the loop
-  (6 gas, 2 B) with two such values, and at nothing with one.
+  reads from outside as a residue is read through `ofWord` where it starts
+  the loop: no instruction, though measured once at two `SWAP1`s before
+  the loop (6 gas, 2 B) with two such values, and at nothing with one.
+- A call brings its data, the length of that data and a value (`Call`, in
+  `Lang.lean`; `cd o` is the data's word at offset `o`). A kernel reads a
+  calldata word at an offset that is a node (`read`), the length (`size`)
+  and the value (`value`); `Evm.lean` has CALLDATASIZE and CALLVALUE, each
+  leaving its number as a word (`% W`, so no theorem gains a hypothesis).
+  A read is total, as the EVM's is: nothing says which offsets are within
+  the data, a real call finds zeros past the end, and a kernel that must
+  not read there requires so once, before its loop (a requirement cannot
+  sit in a body). A function takes the call first, `(cd : Call)`, and
+  writes `cd (wadd base (wmul 32 i))`, `dataSize cd`, `callValue cd`;
+  `Build` has `read`, `calldataSize` and `sentValue`. The lower check
+  takes the node of each of these from the witness (`ccall`), with the
+  offset exactly the node read. `examples/calldata` reads an array as
+  Solidity's ABI lays it out, with Solidity's checks (`sumChecked`,
+  `hornerChecked`: the length and offset below 2^64, the data long enough,
+  no value sent) and without them.
+- A loop's count is a node (`loop b count init j`: as many turns as node
+  `count`'s value), not a calldata offset: an array's length is read at an
+  offset that is computed. The lower check enters a loop with the counter
+  exactly that node, and the upper rule for a loop's result names a fact
+  about the count first. The optimizer loads a count that is a calldata
+  word where the loop starts, as before; one that is computed it moves
+  there (`enter`, scheduled so that no dead copy stays under the state).
+- In the upper check a component of a loop's state has a bound, or 2^256,
+  which no word reaches, for one kept as a word (`CompRel`): there the
+  kernel of words and the source have the same word, and the facts about
+  it are `is` facts. The turns left are a word both sides agree on. A
+  `Build` kernel marks its words by where it puts them (`loopOf n init
+  winit`: residues, then words; `Turn.left` is the turns left).
 
 - A kernel's field arithmetic is modulo one number, its modulus
   (`Compiled.modulus`, in `Lang.lean`): the BN254 scalar field's order `P`
@@ -239,8 +274,9 @@ Decisions already made; do not reopen them without being asked:
 
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` modulo the kernel's modulus, the word operations above, `ite`, `loop`
-with `pick`, and `require`. A loop's count is a node of the kernel, a word
-(`loop`'s `count` names it: a calldata word for an argument), its body sees
+with `pick`, `require`, and what a call brings: a calldata word at a
+computed offset, the data's length, the value sent. A loop's count is a
+node of the kernel, its state is residues, words or both, its body sees
 only its state and the turns left, and loops do not nest. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, hashing and precompiles
 are goals, not features.
@@ -315,7 +351,10 @@ the Rust check (`lift.rs`) runs first.
   an ordinary function, and one-line library functions), `algebra`
   (field arithmetic written plainly, for what sharing and folding save,
   and as an ordinary function; a round over the Goldilocks prime, and a
-  contract of that and a BN254 function) and `poseidon` (the Poseidon of circom's
+  contract of that and a BN254 function), `calldata` (an array read from
+  calldata: its sum, a state of words, and a polynomial by Horner's rule, a
+  residue and a word, each with Solidity's checks and without; inputs laid
+  out as the ABI does come from its crate) and `poseidon` (the Poseidon of circom's
   library, T3 and T4, as ordinary functions; its baseline is the code
   deployed for poseidon-solidity's libraries, not a build of ours: solc
   0.7.6, which they are built with, does not run on this machine, and
@@ -340,7 +379,7 @@ that text; it does not add a subcommand.
 A bytecode theorem rests on exactly three things a person must read: the
 kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way. For a
 kernel read from an ordinary function the three are the function,
-`Plain.lean` and `Evm.lean` (with `Calldata`, `W`, `P`, `Outcome`, the
+`Plain.lean` and `Evm.lean` (with `Call`, `W`, `P`, `Outcome`, the
 bytes of an error and `maskFor` from `Lang.lean`): the kernel language is
 not among them. Say in each
 `Statements.lean` which it is.

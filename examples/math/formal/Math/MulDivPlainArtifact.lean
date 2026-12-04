@@ -150,12 +150,12 @@ theorem choose4f : chooseOk μ ctx 50 false s12 s14 = true := by decide +kernel
 
 theorem last15 : lastOk μ ctx 6 s14 w16 = true := by decide +kernel
 
-theorem join4 (cd : Calldata) (hcd : ∀ o, cd o < W) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (m : Machine)
+theorem join4 (cd : Call) (hcd : ∀ o, cd o < W) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s14 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last15 h (Held.cons c0 Held.nil))
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -196,7 +196,7 @@ theorem reqs_ok : reqsOk μ src factT 52 (compile Math.mulDivPlain.kernel).requi
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile Math.mulDivPlain.kernel).modulus cd (loopsOf (compile Math.mulDivPlain.kernel).modulus cd (compile Math.mulDivPlain.kernel).bodies) noEnv (compile Math.mulDivPlain.kernel).nodes (compile Math.mulDivPlain.kernel).outs (compile Math.mulDivPlain.kernel).requires) := by
   rw [modulus_ok]
   have h := run cd hcd

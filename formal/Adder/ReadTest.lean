@@ -257,7 +257,8 @@ def table : List Nat := [3, 5, 7]
 
 /-- A state of two written as a pair, a field element from before the loop
     in both the start and the step, and an argument in the step: the two
-    from outside are what the kernel carries, after the state. -/
+    from outside are what the kernel carries, after the state. Both are
+    given to field arithmetic alone, so they are carried as residues. -/
 def carries (a b n : Nat) : List Nat :=
   let s := fadd a b
   let (x, y) := iterate n (s, 1) fun _ (u, v) => (fmul u s, fadd v (fneg b))
@@ -267,7 +268,7 @@ plain_kernel carries
 
 example : carries.expr =
     .let_ (.fadd true true (.arg 4) (.arg 36))
-      (.loop (.arg 68) [.var 0, .felt (.num 1)] [.var 0, .arg 36]
+      (.loop (.arg 68) [.var 0, .felt (.num 1)] [false, false] [] [.var 0, .arg 36]
         (.ret [.fmul false false (.var 0) (.var 2), .fadd false false (.var 1) (.fneg false (.var 3))])
         (.ret [.var 1, .var 2])) := rfl
 
@@ -281,7 +282,7 @@ def reads (x n : Nat) : Nat :=
 plain_kernel reads
 
 example : reads.expr =
-    .loop (.arg 36) [.felt (.arg 4)] []
+    .loop (.arg 36) [.felt (.arg 4)] [false] [] []
       (.let_ (.fadd false false (.var 0) (.pick [3, 5, 7])) (.ret [.fmul false false (.var 1) (.var 1)]))
       (.ret [.var 0]) := rfl
 
@@ -297,38 +298,170 @@ example : fixed.expr =
         (.let_ (.fadd false true (.fmul false false (.var 1) (.var 1)) (.num 5))
           (.let_ (.fadd false true (.fmul false false (.var 2) (.var 2)) (.num 3)) (.ret [.var 3])))) := rfl
 
-/-! ### Loops, refused: a state that is not field elements all along
+/-- A count that is computed. -/
+def countComputed (x n : Nat) : Nat := iterate (wadd n 1) (felt x) fun _ acc => fmul acc acc
 
-The kernel keeps the state as residues. With no turn `iterate` returns the
-start as it is, so a start that is a word is not what the kernel returns. -/
+plain_kernel countComputed
 
+example : countComputed.expr =
+    .loop (.op2 .add (.arg 36) (.num 1)) [.felt (.arg 4)] [false] [] []
+      (.ret [.fmul false false (.var 0) (.var 0)]) (.ret [.var 0]) := rfl
+
+/-! ### Loops, read: a state that is not field elements all along
+
+With no turn `iterate` returns the start as it is, and after a turn what
+the step leaves. The kernel keeps a component as a residue only where both
+are field arithmetic; anywhere else it keeps the word, and field arithmetic
+on it reads its residue (the `true` of `fmul true true`). -/
+
+/-- It starts from a word. -/
 def wordStart (x n : Nat) : Nat := iterate n x fun _ acc => fmul acc acc
 
-/-- error: the reader cannot read a loop: it starts from a number that is not field arithmetic; `felt x` is the word `x` read as a field element -/
-#guard_msgs in
 plain_kernel wordStart
 
+example : wordStart.expr =
+    .loop (.arg 36) [.arg 4] [true] [] [] (.ret [.fmul true true (.var 0) (.var 0)]) (.ret [.var 0]) := rfl
+
+/-- It starts from a number that is not below the modulus: a word, and what
+    is taken from outside still a residue. -/
 def bigStart (x n : Nat) : Nat := iterate n (2 ^ 255) fun _ acc => fmul acc x
 
-/-- error: the reader cannot read a loop: its state holds the number 57896044618658097711785492504343953926634992332820282019728792003956564819968, which is not below the modulus 21888242871839275222246405745257275088548364400416034343698204186575808495617 -/
-#guard_msgs in
 plain_kernel bigStart
 
+example : bigStart.expr =
+    .loop (.arg 36) [.num (2 ^ 255)] [true] [] [.arg 4]
+      (.ret [.fmul true false (.var 0) (.var 1)]) (.ret [.var 0]) := rfl
+
 /-- A choice between field elements is a field element, but no node of
-    field arithmetic: the check would not pass it. -/
+    field arithmetic: kept as a word. -/
 def chosenStart (x n : Nat) : Nat :=
   let s := choose x (felt x) (felt n)
   iterate n s fun _ acc => fmul acc acc
 
-/-- error: the reader cannot read a loop: it starts from a number that is not field arithmetic; `felt x` is the word `x` read as a field element -/
-#guard_msgs in
 plain_kernel chosenStart
 
+example : chosenStart.expr =
+    .let_ (.ite (.arg 4) (.felt (.arg 4)) (.felt (.arg 36)))
+      (.loop (.arg 36) [.var 0] [true] [] [] (.ret [.fmul true true (.var 0) (.var 0)]) (.ret [.var 1])) := rfl
+
+/-- A turn leaves a word. -/
 def wordNext (x n : Nat) : Nat := iterate n (felt x) fun _ acc => wadd acc 1
 
-/-- error: the reader cannot read a loop: a turn leaves a number that is not field arithmetic; `felt x` is the word `x` read as a field element -/
-#guard_msgs in
 plain_kernel wordNext
+
+example : wordNext.expr =
+    .loop (.arg 36) [.felt (.arg 4)] [true] [] [] (.ret [.op2 .add (.var 0) (.num 1)]) (.ret [.var 0]) := rfl
+
+/-- The body of a word's loop has `wvar` for its parameter, and the kernel
+    `wloop` for its result. -/
+example : (compile wordNext.kernel).bodies.map (·.nodes.take 1) = [[.wvar 0]] := rfl
+
+example : (compile wordNext.kernel).nodes = [.word 36, .input 4, .wloop 0 0 [1] 0] := rfl
+
+/-- Two components of two kinds: a word that counts and a residue. -/
+def mixed (x n : Nat) : Nat :=
+  let (acc, _) := iterate n (felt x, 0) fun _ (acc, i) => (fadd (fmul acc acc) i, wadd i 1)
+  acc
+
+plain_kernel mixed
+
+example : mixed.expr =
+    .loop (.arg 36) [.felt (.arg 4), .num 0] [false, true] [] []
+      (.ret [.fadd false true (.fmul false false (.var 0) (.var 0)) (.var 1), .op2 .add (.var 1) (.num 1)])
+      (.ret [.var 0]) := rfl
+
+/-- A turn that leaves another component as it is leaves what that one is:
+    the first is a word because the second is. -/
+def follows (x n : Nat) : Nat :=
+  let (a, _) := iterate n (felt x, felt n) fun _ (_, b) => (b, wadd b 1)
+  a
+
+plain_kernel follows
+
+example : follows.expr =
+    .loop (.arg 36) [.felt (.arg 4), .felt (.arg 36)] [true, true] [] []
+      (.ret [.var 1, .op2 .add (.var 1) (.num 1)]) (.ret [.var 0]) := rfl
+
+/-- A word that counts down: `wsub` and `wnot` hold 2^256, and the link
+    between the body and the function still ends at once. -/
+def down (x n : Nat) : Nat := iterate n (wnot x) fun r acc => wsub (wnot acc) r
+
+plain_kernel down
+
+example : down.expr =
+    .loop (.arg 36) [.op1 .not (.arg 4)] [true] [] []
+      (.ret [.op2 .sub (.op1 .not (.var 0)) .turns]) (.ret [.var 0]) := rfl
+
+/-! ### Loops, read: what is from outside, and the turns left
+
+What the step gives to field arithmetic alone the kernel carries as a
+residue. What it reads any other way the kernel carries as the word it is,
+before the residues. -/
+
+def outerWord (x n : Nat) : Nat := iterate n 0 fun _ acc => fadd acc (wlt x 5)
+
+plain_kernel outerWord
+
+example : outerWord.expr =
+    .loop (.arg 36) [.felt (.num 0)] [false] [.arg 4] []
+      (.ret [.fadd false true (.var 0) (.op2 .lt (.var 1) (.num 5))]) (.ret [.var 0]) := rfl
+
+/-- A turn that leaves what is from outside: the word, in a state of words. -/
+def outerNext (x n : Nat) : Nat := iterate n (felt x) fun _ _ => x
+
+plain_kernel outerNext
+
+example : outerNext.expr =
+    .loop (.arg 36) [.felt (.arg 4)] [true] [.arg 4] [] (.ret [.var 1]) (.ret [.var 0]) := rfl
+
+/-- One from outside read both ways is carried once, as a word. -/
+def outerBoth (x n : Nat) : Nat := iterate n (felt x) fun _ acc => fadd (fmul acc x) (wlt x 5)
+
+plain_kernel outerBoth
+
+example : outerBoth.expr =
+    .loop (.arg 36) [.felt (.arg 4)] [false] [.arg 4] []
+      (.ret [.fadd false true (.fmul false true (.var 0) (.var 1)) (.op2 .lt (.var 1) (.num 5))])
+      (.ret [.var 0]) := rfl
+
+/-- The turns left are a word. -/
+def turnsUsed (x n : Nat) : Nat := iterate n (felt x) fun r acc => fadd acc r
+
+plain_kernel turnsUsed
+
+example : turnsUsed.expr =
+    .loop (.arg 36) [.felt (.arg 4)] [false] [] [] (.ret [.fadd false true (.var 0) .turns]) (.ret [.var 0]) := rfl
+
+/-! ### The call
+
+A function that takes the call first reads its data at an offset it
+computes, and the call's two numbers. -/
+
+/-- The sum of an array as Solidity's ABI lays it out: a count that is
+    read, and a state of two words, the sum and where the next element is. -/
+def sum (cd : Call) (off : Nat) : Nat :=
+  let start := wadd off 4
+  let (acc, _) := iterate (cd start) (0, wadd start 32) fun _ (acc, at_) => (wadd acc (cd at_), wadd at_ 32)
+  acc
+
+plain_kernel sum
+
+example : sum.expr =
+    .let_ (.op2 .add (.arg 4) (.num 4))
+      (.loop (.read (.var 0)) [.num 0, .op2 .add (.var 0) (.num 32)] [true, true] [] []
+        (.ret [.op2 .add (.var 0) (.read (.var 1)), .op2 .add (.var 1) (.num 32)]) (.ret [.var 1])) := rfl
+
+/-- What `sum.denote` says: the call first, then the argument words. -/
+example (cd : Call) : denote sum.kernel cd = [sum cd (cd 4)] := sum.denote cd
+
+/-- At an offset that is known the read is a calldata word like any argument. -/
+def sized (cd : Call) (x : Nat) : Nat := wadd (wadd (wadd x (cd 36)) (dataSize cd)) (callValue cd)
+
+plain_kernel sized
+
+example : sized.expr = .ret [.op2 .add (.op2 .add (.op2 .add (.arg 4) (.arg 36)) .size) .value] := rfl
+
+/-! ### Loops, refused: what the kernel's loop is not -/
 
 def listState (x n : Nat) : List Nat := iterate n [felt x] fun _ s => s
 
@@ -336,50 +469,26 @@ def listState (x n : Nat) : List Nat := iterate n [felt x] fun _ s => s
 #guard_msgs in
 plain_kernel listState
 
-/-! ### Loops, refused: what is from outside, read as more than its residue
-
-The body's `x` is the residue of the word outside. `fmul acc x` is the same
-for both; `wlt x 5` is not. -/
-
-def outerWord (x n : Nat) : Nat := iterate n 0 fun _ acc => fadd acc (wlt x 5)
-
-/--
-error: the reader cannot read wlt _
-  5: the loop's body knows what is from outside by its residue alone, an operand of `fadd`, `fmul`, `fneg` or `felt`
--/
-#guard_msgs in
-plain_kernel outerWord
-
-def outerNext (x n : Nat) : Nat := iterate n (felt x) fun _ _ => x
-
-/-- error: the reader cannot read a loop: a turn leaves a number that is not field arithmetic; `felt x` is the word `x` read as a field element -/
-#guard_msgs in
-plain_kernel outerNext
-
-/-! ### Loops, refused: what the kernel's loop is not -/
-
-def countComputed (x n : Nat) : Nat := iterate (wadd n 1) (felt x) fun _ acc => fmul acc acc
-
-/-- error: the reader cannot read a loop: its number of turns is not an argument of the function -/
-#guard_msgs in
-plain_kernel countComputed
-
 def nested (x n : Nat) : Nat := iterate n (felt x) fun _ acc => iterate n acc fun _ b => fmul b b
 
 /-- error: the reader cannot read a loop: it is inside a loop's body -/
 #guard_msgs in
 plain_kernel nested
 
-def turnsUsed (x n : Nat) : Nat := iterate n (felt x) fun r acc => fadd acc r
-
-/-- error: the reader cannot read fadd _ _: the turns a loop has left are read only by `entryAt` -/
-#guard_msgs in
-plain_kernel turnsUsed
-
 def tableByState (x n : Nat) : Nat := iterate n (felt x) fun _ acc => fadd acc (entryAt table acc)
 
 /-- error: the reader cannot read entryAt table _: a table is read by the turns a loop has left -/
 #guard_msgs in
 plain_kernel tableByState
+
+/-- A call that is not the one the function is given. -/
+def otherCall (cd : Call) (x : Nat) : Nat := wadd x ((⟨cd.data, 0, 0⟩ : Call) 4)
+
+/--
+error: the reader cannot read Call.data { data := Call.data _, size := 0, value := 0 }
+  4: it is not the call the function is given
+-/
+#guard_msgs in
+plain_kernel otherCall
 
 end Adder.ReadTest

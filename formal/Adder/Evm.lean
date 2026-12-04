@@ -12,7 +12,8 @@ not follow the EVM):
 - memory is a list of words keyed by byte offset. MSTORE, MLOAD, CODECOPY and
   RETURN fail unless offsets and lengths are multiples of 32, so no two words
   overlap, and reading a word nothing wrote fails;
-- calldata is the word at each byte offset;
+- calldata is the word at each byte offset; CALLDATASIZE and CALLVALUE leave
+  the call's two numbers, each as a word (`Call`, in `Lang.lean`);
 - SUB, NOT and the signed instructions assume their operands are words
   (below 2^256), as every word the model itself produces is; the signed
   ones are `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`;
@@ -106,7 +107,7 @@ def wordsBytes : List Nat → List Nat
 inductive Instr where
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
   | sdiv | smod | slt | sar | exp
-  | cdload | pop | mload | mstore | codecopy
+  | cdload | cdsize | callvalue | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
   | dup (j : Nat)
@@ -136,7 +137,9 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x19 then some .not
   else if op = 0x1b then some .shl
   else if op = 0x1c then some .shr
+  else if op = 0x34 then some .callvalue
   else if op = 0x35 then some .cdload
+  else if op = 0x36 then some .cdsize
   else if op = 0x39 then some .codecopy
   else if op = 0x50 then some .pop
   else if op = 0x51 then some .mload
@@ -191,7 +194,7 @@ inductive Step where
   | fail
 
 /-- Run instruction `i`, where `next` is the offset of the instruction after it. -/
-def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) : Step :=
+def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) : Step :=
   match i with
   | .push v => .next ⟨next, v :: m.stack, m.mem⟩
   | .dup j =>
@@ -210,6 +213,8 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     match m.stack with
     | o :: s => .next ⟨next, cd o :: s, m.mem⟩
     | _ => .fail
+  | .cdsize => .next ⟨next, cd.size % W :: m.stack, m.mem⟩
+  | .callvalue => .next ⟨next, cd.value % W :: m.stack, m.mem⟩
   | .add =>
     match m.stack with
     | a :: b :: s => .next ⟨next, (a + b) % W :: s, m.mem⟩
@@ -347,12 +352,12 @@ def execI (cd : Calldata) (code : List Nat) (i : Instr) (next : Nat) (m : Machin
     | _ => .fail
 
 /-- One step: decode at the program counter and run. -/
-def step (cd : Calldata) (code : List Nat) (m : Machine) : Step :=
+def step (cd : Call) (code : List Nat) (m : Machine) : Step :=
   match decode (drop m.pc code) with
   | some (i, len) => execI cd code i (m.pc + len) m
   | none => .fail
 
-def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option Outcome
+def exec (cd : Call) (code : List Nat) : Nat → Machine → Option Outcome
   | 0, _ => none
   | fuel + 1, m =>
     match step cd code m with
@@ -362,15 +367,15 @@ def exec (cd : Calldata) (code : List Nat) : Nat → Machine → Option Outcome
 
 /-- From machine state `m`, the code ends this way: RETURN with these words,
     or REVERT with these bytes. -/
-def Reaches (cd : Calldata) (code : List Nat) (m : Machine) (out : Outcome) : Prop :=
+def Reaches (cd : Call) (code : List Nat) (m : Machine) (out : Outcome) : Prop :=
   ∃ fuel, exec cd code fuel m = some out
 
 /-- Called with this calldata, the code ends this way. -/
-def Runs (cd : Calldata) (code : List Nat) (out : Outcome) : Prop :=
+def Runs (cd : Call) (code : List Nat) (out : Outcome) : Prop :=
   Reaches cd code ⟨0, [], []⟩ out
 
 /-- Called with this calldata, the code returns these words. -/
-def Returns (cd : Calldata) (code : List Nat) (out : List Nat) : Prop :=
+def Returns (cd : Call) (code : List Nat) (out : List Nat) : Prop :=
   Runs cd code (.returns out)
 
 end Adder

@@ -18,20 +18,20 @@ namespace Adder
 
 variable {μ : Nat}
 
-theorem dispatch_skip {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Calldata} (h : selector cd ≠ sel) :
+theorem dispatch_skip {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Call} (h : selector cd ≠ sel) :
     dispatch ((sel, k) :: rest) cd = dispatch rest cd := by
   simp [dispatch, h]
 
-theorem dispatch_hit {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Calldata} (h : selector cd = sel) :
+theorem dispatch_hit {sel : Nat} {k : K (List V)} {rest : Contract} {cd : Call} (h : selector cd = sel) :
     dispatch ((sel, k) :: rest) cd = outcome k cd := by
   simp [dispatch, h]
 
-theorem dispatch_none (cd : Calldata) : dispatch [] cd = .reverts [] := rfl
+theorem dispatch_none (cd : Call) : dispatch [] cd = .reverts [] := rfl
 
 /-- Node `r` of a dispatcher's list is 1 where the call's selector is `s`:
     node 0 is the first word, node 2 its top four bytes (shifted right by
     node 1, the number 224), and node `n` is `s`. -/
-theorem selector_test (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) {g : List Node} {r n s : Nat}
+theorem selector_test (μ : Nat) (cd : Call) (L : Loops) (env : Env) {g : List Node} {r n s : Nat}
     (h0 : nodeAt g 0 = some (.word 0)) (h1 : nodeAt g 1 = some (.num 224))
     (h2 : nodeAt g 2 = some (.op .shr [1, 0])) (hn : nodeAt g n = some (.num s))
     (hr : nodeAt g r = some (.op .eq [n, 2])) (h2r : 2 < r) (hnr : n < r) :
@@ -48,7 +48,7 @@ theorem selector_test (μ : Nat) (cd : Calldata) (L : Loops) (env : Env) {g : Li
   · rw [if_neg h, if_neg (fun e => h e.symm)]
 
 /-- The branch taken on a dispatcher's comparison: the call has that selector. -/
-theorem selector_hit {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}
+theorem selector_hit {cd : Call} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}
     (h0 : nodeAt g 0 = some (.word 0)) (h1 : nodeAt g 1 = some (.num 224))
     (h2 : nodeAt g 2 = some (.op .shr [1, 0])) (hn : nodeAt g n = some (.num s))
     (hr : nodeAt g r = some (.op .eq [n, 2])) (h2r : 2 < r) (hnr : n < r)
@@ -59,7 +59,7 @@ theorem selector_hit {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r 
   · simp [Chosen, h] at c
 
 /-- The branch not taken: the call has another selector. -/
-theorem selector_miss {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}
+theorem selector_miss {cd : Call} {L : Loops} {env : Env} {g : List Node} {r n s : Nat}
     (h0 : nodeAt g 0 = some (.word 0)) (h1 : nodeAt g 1 = some (.num 224))
     (h2 : nodeAt g 2 = some (.op .shr [1, 0])) (hn : nodeAt g n = some (.num s))
     (hr : nodeAt g r = some (.op .eq [n, 2])) (h2r : 2 < r) (hnr : n < r)
@@ -71,7 +71,7 @@ theorem selector_miss {cd : Calldata} {L : Loops} {env : Env} {g : List Node} {r
 /-- A state with nothing on the stack and nothing in memory says the same
     about any kernel, of any modulus: where the dispatcher's check ends, a
     function's starts, and each function has its own modulus. -/
-theorem empty_transfer {cd : Calldata} {L L' : Loops} {env env' : Env} {g g' : List Node} {pc : Nat}
+theorem empty_transfer {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node} {pc : Nat}
     {m : Machine} {μ' : Nat} (h : StateOk μ cd L env g ⟨pc, [], []⟩ m) : StateOk μ' cd L' env' g' ⟨pc, [], []⟩ m := by
   obtain ⟨mpc, st, mem⟩ := m
   obtain ⟨hpc, hst, hmem⟩ := h

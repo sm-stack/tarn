@@ -162,12 +162,12 @@ theorem choose0f : chooseOk μ ctx 19 false s8 s10 = true := by decide +kernel
 
 theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
-theorem join0 (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem join0 (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last11 h Held.nil)
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok hcd fork0 h
@@ -206,7 +206,7 @@ theorem reqs_ok : reqsOk μ src factT 74 (compile BabyJubJub.isValidPublicKeyEar
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (outcomeOf (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (loopsOf (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) noEnv (compile BabyJubJub.isValidPublicKeyEarly).nodes (compile BabyJubJub.isValidPublicKeyEarly).outs (compile BabyJubJub.isValidPublicKeyEarly).requires) := by
   rw [modulus_ok]
   have h := run cd hcd
@@ -215,7 +215,7 @@ theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd code ((compile BabyJubJub.isValidPublicKeyEarly).outs.map (den (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (loopsOf (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) noEnv (compile BabyJubJub.isValidPublicKeyEarly).nodes)) := by
   have h := runs cd hcd
   rw [show (compile BabyJubJub.isValidPublicKeyEarly).requires = [] from by decide +kernel] at h

@@ -32,7 +32,7 @@ example : (compile requireValidPublicKey).modulus = P := rfl
 def keyCode : List Nat := KeyArtifact.code
 
 /-- On every calldata the code returns what `isValidPublicKey` denotes. -/
-theorem key_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem key_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd keyCode (denote isValidPublicKey cd) :=
   KeyArtifact.returns cd hcd
 
@@ -45,7 +45,7 @@ def keyEarlyCode : List Nat := KeyEarlyArtifact.code
 
 /-- On every calldata the code returns what `isValidPublicKeyEarly` denotes,
     whether or not it goes on to multiply by 8. -/
-theorem key_early_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem key_early_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Returns cd keyEarlyCode (denote isValidPublicKeyEarly cd) :=
   KeyEarlyArtifact.returns cd hcd
 
@@ -59,7 +59,7 @@ def keyRequireCode : List Nat := KeyRequireArtifact.code
 /-- On every calldata the code does what `requireValidPublicKey` says: it
     reverts where one of its two requirements fails, and returns nothing
     where both hold. -/
-theorem key_require_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem key_require_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd keyRequireCode (outcome requireValidPublicKey cd) :=
   KeyRequireArtifact.runs cd hcd
 
@@ -75,7 +75,7 @@ def contractCode : List Nat := ContractArtifact.code
     what `isValidPublicKeyEarly` returns; one with the selector of
     `requireValidPublicKey(uint256,uint256)` returns nothing, or reverts as
     that kernel does; any other call reverts. -/
-theorem contract_bytecode (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem contract_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd contractCode (dispatch contract cd) :=
   ContractArtifact.runs cd hcd
 

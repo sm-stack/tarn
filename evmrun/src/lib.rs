@@ -12,7 +12,7 @@ use revm::interpreter::interpreter::EthInterpreter;
 use revm::interpreter::interpreter_types::Jumps;
 use revm::interpreter::Interpreter;
 use revm::primitives::hardfork::SpecId;
-use revm::primitives::{address, Address, Bytes, TxKind};
+use revm::primitives::{address, Address, Bytes, TxKind, U256};
 use revm::state::AccountInfo;
 use revm::{ExecuteEvm, InspectEvm, Inspector, MainBuilder, MainContext};
 use std::collections::BTreeMap;
@@ -65,6 +65,8 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
 /// The chain state a call runs against: the contract under test and any others.
 pub struct World {
     db: CacheDB<EmptyDB>,
+    /// What every call sends: nothing, unless `sending` said otherwise.
+    value: U256,
 }
 
 /// What every transaction pays before its first opcode.
@@ -85,9 +87,16 @@ fn outcome(result: ExecutionResult, calldata: &[u8]) -> Outcome {
 
 impl World {
     pub fn new(code: &[u8]) -> Self {
-        let mut world = World { db: CacheDB::new(EmptyDB::new()) };
+        let mut world = World { db: CacheDB::new(EmptyDB::new()), value: U256::ZERO };
         world.deploy(TARGET, code);
         world
+    }
+
+    /// The same world, where every call sends `value`: the caller has it.
+    pub fn sending(mut self, value: U256) -> Self {
+        self.db.insert_account_info(CALLER, AccountInfo::default().with_balance(U256::MAX >> 1));
+        self.value = value;
+        self
     }
 
     pub fn deploy(&mut self, at: Address, code: &[u8]) {
@@ -95,9 +104,10 @@ impl World {
         self.db.insert_account_info(at, AccountInfo::default().with_code(bytecode));
     }
 
-    fn tx(calldata: &[u8]) -> TxEnv {
+    fn tx(&self, calldata: &[u8]) -> TxEnv {
         TxEnv::builder()
             .caller(CALLER)
+            .value(self.value)
             .kind(TxKind::Call(TARGET))
             .data(Bytes::copy_from_slice(calldata))
             .gas_limit(GAS_LIMIT)
@@ -109,7 +119,7 @@ impl World {
     pub fn call(&self, calldata: &[u8]) -> Outcome {
         let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
         let mut evm = context.build_mainnet();
-        let result = evm.transact_one(Self::tx(calldata)).expect("transaction is valid");
+        let result = evm.transact_one(self.tx(calldata)).expect("transaction is valid");
         outcome(result, calldata)
     }
 
@@ -117,7 +127,7 @@ impl World {
     pub fn profile(&self, calldata: &[u8]) -> (Outcome, Profile) {
         let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
         let mut evm = context.build_mainnet_with_inspector(Tracer::default());
-        let result = evm.inspect_one_tx(Self::tx(calldata)).expect("transaction is valid");
+        let result = evm.inspect_one_tx(self.tx(calldata)).expect("transaction is valid");
         (outcome(result, calldata), std::mem::take(&mut evm.inspector.profile))
     }
 }
@@ -144,7 +154,6 @@ pub fn load_code(path: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use revm::primitives::U256;
 
     /// PUSH1 42, PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
     const RETURN_42: &str = "602a5f5260205ff3";

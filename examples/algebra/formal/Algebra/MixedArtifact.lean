@@ -55,12 +55,12 @@ theorem test0 : forkValOk μ ctxD 4 d0 4 t0 d1 [4] = true := by decide +kernel
 
 theorem enter0 : segOk μ ctxD 2 t0 e0 [] = true := by decide +kernel
 
-theorem hit0 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 4) true) : selector cd = 0x56d0b49d :=
+theorem hit0 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 4) true) : selector cd = 0x56d0b49d :=
   selector_hit (g := dnodes) (r := 4) (n := 3) (s := 0x56d0b49d)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem miss0 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 4) false) : selector cd ≠ 0x56d0b49d :=
+theorem miss0 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 4) false) : selector cd ≠ 0x56d0b49d :=
   selector_miss (g := dnodes) (r := 4) (n := 3) (s := 0x56d0b49d)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
@@ -75,12 +75,12 @@ theorem test1 : forkValOk μ ctxD 4 d1 6 t1 d2 [6] = true := by decide +kernel
 
 theorem enter1 : segOk μ ctxD 2 t1 e1 [] = true := by decide +kernel
 
-theorem hit1 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 6) true) : selector cd = 0x8f991d8f :=
+theorem hit1 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 6) true) : selector cd = 0x8f991d8f :=
   selector_hit (g := dnodes) (r := 6) (n := 5) (s := 0x8f991d8f)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
 
-theorem miss1 (cd : Calldata) (c : Chosen (den μ cd noLoops noEnv dnodes 6) false) : selector cd ≠ 0x8f991d8f :=
+theorem miss1 (cd : Call) (c : Chosen (den μ cd noLoops noEnv dnodes 6) false) : selector cd ≠ 0x8f991d8f :=
   selector_miss (g := dnodes) (r := 6) (n := 5) (s := 0x8f991d8f)
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by decide) (by decide) c
@@ -133,7 +133,7 @@ def w1 : List Nat := [
 theorem last0 : lastOk μ ctx 32 s w1 = true := by decide +kernel
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last0 h Held.nil)
@@ -168,7 +168,7 @@ theorem reqs_ok : reqsOk μ src factT 12 (compile Algebra.both.kernel).requires 
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e : selector cd = 0x56d0b49d)
+theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e : selector cd = 0x56d0b49d)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x56d0b49d, Algebra.both.kernel), (0x8f991d8f, Algebra.goldRound.kernel)] cd) := by
   have h' := fn cd hcd m h
@@ -246,7 +246,7 @@ def w1 : List Nat := [
 theorem last0 : lastOk μ ctx 87 s w1 = true := by decide +kernel
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Calldata) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   (last_held ctx_ok hcd last0 h Held.nil)
@@ -281,7 +281,7 @@ theorem reqs_ok : reqsOk μ src factT 30 (compile Algebra.goldRound.kernel).requ
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x56d0b49d) (e : selector cd = 0x8f991d8f)
+theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x56d0b49d) (e : selector cd = 0x8f991d8f)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x56d0b49d, Algebra.both.kernel), (0x8f991d8f, Algebra.goldRound.kernel)] cd) := by
   have h' := fn cd hcd m h
@@ -294,13 +294,13 @@ theorem entry (cd : Calldata) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x56
 
 end F1
 
-theorem none (cd : Calldata) (e0 : selector cd ≠ 0x56d0b49d) (e1 : selector cd ≠ 0x8f991d8f) (m : Machine)
+theorem none (cd : Call) (e0 : selector cd ≠ 0x56d0b49d) (e1 : selector cd ≠ 0x8f991d8f) (m : Machine)
     (h : Reaches cd code m (.reverts [])) : Reaches cd code m (dispatch [(0x56d0b49d, Algebra.both.kernel), (0x8f991d8f, Algebra.goldRound.kernel)] cd) := by
   rw [dispatch_skip e0, dispatch_skip e1, dispatch_none]
   exact h
 
 /-- The dispatcher and the functions, put together. -/
-theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd ctxD.code (dispatch [(0x56d0b49d, Algebra.both.kernel), (0x8f991d8f, Algebra.goldRound.kernel)] cd) :=
   have h := start_ok μ cd noLoops noEnv dnodes
   (seg_sound ctxD_ok hcd pro h fun _ g0 =>
@@ -316,7 +316,7 @@ theorem run (cd : Calldata) (hcd : ∀ o, cd o < W) :
 
 /-- On every calldata the code does what the contract says: what the function
     with the call's selector does, and a revert if there is none. -/
-theorem runs (cd : Calldata) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
     Runs cd code (dispatch [(0x56d0b49d, Algebra.both.kernel), (0x8f991d8f, Algebra.goldRound.kernel)] cd) :=
   run cd hcd
 

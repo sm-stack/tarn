@@ -34,7 +34,7 @@ def emit (n : Node) : K V := fun s => (⟨s.count⟩, { s with rev := n :: s.rev
     and neither the exporter nor the generator takes one. -/
 def modulo (m : Nat) : K Unit := fun s => ((), { s with modulus := if s.count == 0 then m else 0 })
 
-/-- Calldata word `k` of a call with no selector. -/
+/-- Call word `k` of a call with no selector. -/
 def input (k : Nat) : K V := emit (.input (32 * k))
 
 /-- Argument `k` of a Solidity call: the words start after the four selector bytes. -/
@@ -58,6 +58,18 @@ def argWord (k : Nat) : K Word := emitWord (.word (4 + 32 * k))
 
 /-- The calldata word at byte offset `off`, as it is. -/
 def wordAt (off : Nat) : K Word := emitWord (.word off)
+
+/-- The calldata word at the byte offset the word `x` is. The read is the
+    EVM's: past the end of the data it finds what the call's data function
+    has there, zeros in a real call. A kernel that must not read past the
+    end requires so, with `calldataSize`. -/
+def read (x : Word) : K Word := emitWord (.read x.id)
+
+/-- The length of the call's data, in bytes. -/
+def calldataSize : K Word := emitWord .size
+
+/-- The value sent with the call. -/
+def sentValue : K Word := emitWord .value
 
 /-- This number as a word. -/
 def num (c : Nat) : K Word := emitWord (.num c)
@@ -211,29 +223,44 @@ structure Turn where
 def Turn.entry (t : Turn) (xs : List Nat) : K V := fun s =>
   emit (.pick (0 :: xs.map (· % s.modulus)) (maskFor xs.length) t.param) s
 
-/-- A loop: start from `init` and apply `body` to the state as many times as
-    the word `n` says; the result is the final state. The body is built on its own, and sees nothing
-    but the state it is given and which turn it is in: whatever else it needs
-    must be a component of the state. It must return as many values as it
-    receives. -/
-def loopWith (n : Word) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := fun s =>
-  let size := init.length
-  -- The body's first nodes are its parameters.
-  let start : Build := ⟨((List.range size).map Node.var).reverse, size, s.bodies, [], s.modulus⟩
-  let (next, inner) := body ⟨size⟩ ((List.range size).map V.mk) start
+/-- The turns left, as a word: the first turn of `n` reads `n`, the last 1. -/
+def Turn.left (t : Turn) : K Word := emitWord (.wvar t.param)
+
+/-- A loop: start from a state and apply `body` to it as many times as the
+    word `n` says; the result is the final state. The state is the field
+    elements `init`, kept as residues, and after them the words `winit`,
+    kept as they are. The body is built on its own, and sees nothing but
+    the state it is given and which turn it is in: whatever else it needs
+    must be a component of the state. It must return as many values of each
+    kind as it receives. -/
+def loopOf (n : Word) (init : List V) (winit : List Word)
+    (body : Turn → List V → List Word → K (List V × List Word)) : K (List V × List Word) := fun s =>
+  let k := init.length
+  let size := k + winit.length
+  -- The body's first nodes are its parameters: residues, then words.
+  let params := (List.range k).map Node.var ++ (List.range' k winit.length).map Node.wvar
+  let start : Build := ⟨params.reverse, size, s.bodies, [], s.modulus⟩
+  let (next, inner) := body ⟨size⟩ ((List.range k).map V.mk) ((List.range' k winit.length).map Word.mk) start
   let b := inner.bodies.length
-  let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.map (·.id)⟩]
+  let bodies := inner.bodies ++ [⟨inner.rev.reverse, next.1.map (·.id) ++ next.2.map (·.id)⟩]
   -- One node of the kernel for each component of the final state.
-  let nodes := (List.range size).map fun j => Node.loop b n.id (init.map (·.id)) j
+  let from_ := init.map (·.id) ++ winit.map (·.id)
+  let nodes := ((List.range k).map fun j => Node.loop b n.id from_ j) ++
+    ((List.range' k winit.length).map fun j => Node.wloop b n.id from_ j)
   -- A requirement made inside the body becomes one that never holds.
   let (nodes, requires) :=
     if inner.requires.isEmpty then (nodes, s.requires)
     else (nodes ++ [Node.num 0], (s.count + size, []) :: s.requires)
   -- A body has the kernel's modulus: `modulo` inside one leaves the kernel 0.
   let modulus := if inner.modulus == s.modulus then s.modulus else 0
-  ((List.range size).map fun j => ⟨s.count + j⟩,
+  (((List.range k).map fun j => ⟨s.count + j⟩, (List.range' k winit.length).map fun j => ⟨s.count + j⟩),
     { rev := nodes.reverse ++ s.rev, count := s.count + nodes.length, bodies := bodies, requires := requires,
       modulus := modulus })
+
+/-- A loop whose state is field elements alone. -/
+def loopWith (n : Word) (init : List V) (body : Turn → List V → K (List V)) : K (List V) := do
+  let out ← loopOf n init [] fun turn s _ => do return (← body turn s, [])
+  return out.1
 
 /-- A loop whose body does not ask which turn it is in. -/
 def loop (n : Word) (init : List V) (body : List V → K (List V)) : K (List V) :=
@@ -248,13 +275,13 @@ def compile (k : K (List V)) : Compiled :=
 
 /-- What a kernel computes: its output values on the given calldata, which a
     call returns unless a requirement fails. -/
-def denote (k : K (List V)) (cd : Calldata) : List Nat :=
+def denote (k : K (List V)) (cd : Call) : List Nat :=
   (compile k).outs.map
     (den (compile k).modulus cd (loopsOf (compile k).modulus cd (compile k).bodies) noEnv (compile k).nodes)
 
 /-- What a call of a kernel does: it reverts if a requirement fails, with the
     data of the first that does, and returns the outputs if none does. -/
-def outcome (k : K (List V)) (cd : Calldata) : Outcome :=
+def outcome (k : K (List V)) (cd : Call) : Outcome :=
   outcomeOf (compile k).modulus cd (loopsOf (compile k).modulus cd (compile k).bodies) noEnv (compile k).nodes
     (compile k).outs (compile k).requires
 
@@ -262,11 +289,11 @@ def outcome (k : K (List V)) (cd : Calldata) : Outcome :=
 abbrev Contract := List (Nat × K (List V))
 
 /-- The selector of a call: the first four bytes of its calldata. -/
-def selector (cd : Calldata) : Nat := cd 0 / 2 ^ 224
+def selector (cd : Call) : Nat := cd 0 / 2 ^ 224
 
 /-- What a call of a contract does: what the first function with the call's
     selector does, and a revert with no data if no function has it. -/
-def dispatch : Contract → Calldata → Outcome
+def dispatch : Contract → Call → Outcome
   | [], _ => .reverts []
   | (sel, k) :: rest, cd => if selector cd = sel then outcome k cd else dispatch rest cd
 
