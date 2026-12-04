@@ -476,6 +476,37 @@ def hashThree (cd : Call) (x : Nat) : Nat := keccak cd [x, x, x]
 #guard_msgs in
 plain_kernel hashThree
 
+/-- The hash of bytes of words: the last 24 of one, the first 8 of
+    another and the first 16 of a third. A fourth part of no byte fills
+    the node, and a byte of a word is an instruction. -/
+def someBytes (cd : Call) (x y : Nat) : Nat := keccakOf cd [(x, 8, 24), (y, 0, 8), (wbyte 3 x, 0, 16)]
+
+plain_kernel someBytes
+
+example : someBytes.expr =
+    .ret [.hashOf (.arg 4) (.arg 36) (.op2 .byte (.num 3) (.arg 4)) (.num 0) [(8, 24), (0, 8), (0, 16), (0, 0)]] := rfl
+
+/-- Bytes of more than four words are not read yet. -/
+def fiveParts (cd : Call) (x : Nat) : Nat := keccakOf cd [(x, 0, 1), (x, 1, 1), (x, 2, 1), (x, 3, 1), (x, 4, 1)]
+
+/-- error: the reader cannot read keccakOf _
+  [(_, 0, 1), (_, 1, 1), (_, 2, 1), (_, 3, 1), (_, 4, 1)]: a hash takes bytes of at most four words -/
+#guard_msgs in
+plain_kernel fiveParts
+
+/-- Which bytes is known as the function is read, and they are bytes of the word. -/
+def bytesByInput (cd : Call) (x n : Nat) : Nat := keccakOf cd [(x, 0, n)]
+
+/-- error: the reader cannot read (_, 0, _): which bytes of a word a hash takes is not known as the function is read -/
+#guard_msgs in
+plain_kernel bytesByInput
+
+def pastTheWord (cd : Call) (x : Nat) : Nat := keccakOf cd [(x, 20, 16)]
+
+/-- error: the reader cannot read (_, 20, 16): a word has 32 bytes -/
+#guard_msgs in
+plain_kernel pastTheWord
+
 /-! ### Loops, refused: what the kernel's loop is not -/
 
 def listState (x n : Nat) : List Nat := iterate n [felt x] fun _ s => s

@@ -7,6 +7,7 @@ def main (args : List String) : IO UInt32 :=
   | "climb" :: rest => Adder.Gen.main Sphincs.climb.kernel "Sphincs.climb.kernel" ["Sphincs.Pieces"] rest
   | "climb8" :: rest => Adder.Gen.main Sphincs.climb8.kernel "Sphincs.climb8.kernel" ["Sphincs.Pieces"] rest
   | "chain" :: rest => Adder.Gen.main Sphincs.chain.kernel "Sphincs.chain.kernel" ["Sphincs.Pieces"] rest
+  | "chain3" :: rest => Adder.Gen.main Sphincs.chain3.kernel "Sphincs.chain3.kernel" ["Sphincs.Pieces"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb, climb8, chain"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb, climb8, chain, chain3"
     return 1

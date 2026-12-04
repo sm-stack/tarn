@@ -13,15 +13,14 @@ INPUTS  := $(ROOT)/target/release/sphincs-rs
 OUT     := baseline/out-r200/Pieces.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
-KERNELS := climb climb8 chain
+KERNELS := climb climb8 chain chain3
 # climb8(bytes32,bytes32,uint256,bytes32,bytes), climb4 likewise
 CLIMB8  := 92d3d58d
 CLIMB4  := a24e7abf
 # climb(bytes32,bytes32,uint256,bytes32,uint256,bytes)
 CLIMB   := fa08470a
-# chain(bytes32,bytes32,uint256,uint256), and the verifier's chain(uint256,bytes32,uint256)
-CHAIN   := e6e780e4
-THEIRS  := e0ec66a8
+# chain(uint256,bytes32,uint256)
+CHAIN   := e0ec66a8
 # verify(bytes32,bytes32,bytes32,bytes)
 VERIFY  := 2bf6eda8
 VERIFIER := baseline/out-r200/LeanSphincsLayeredAsm.sol/LeanSphincsLayeredAsm.json
@@ -43,27 +42,44 @@ lean:
 	cd formal && lake build
 
 # Each corrupted copy must be refused: of the code written out, by the lower
-# check; of the facts about each kernel of words, by the upper one.
+# check; of the facts about each kernel of words, by the upper one. The
+# climb written out has a store at a bit's place, a copy of calldata and a
+# hash of bytes a bit places; the three steps in a line have a byte stored
+# and a hash of 48 bytes. Among the corruptions of each are those only the
+# rules on bytes of memory refuse (`Gen.byteMutants`): a copy of half its
+# bytes, which leaves in the hash half of the word stored there before; a
+# byte or a hash one place off; a word that is no bit in the bit's place.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) climb8 tamper Sphincs.Climb8Tamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
+	cd formal && $(GEN) chain3 tamper Sphincs.Chain3Tamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.plan Chain3Tamper.lean
+	grep -q "half of the word stored there before stays" formal/Climb8Tamper.lean
+	grep -q "a store at a place chosen by a word that is no bit" formal/Climb8Tamper.lean
+	grep -q "a hash of words a bit places, checked as if none did" formal/Climb8Tamper.lean
+	grep -q "a byte of a hash stored one place off" formal/Chain3Tamper.lean
+	grep -q "a hash of bytes from one byte later" formal/Chain3Tamper.lean
 	cd formal && $(GEN) climb8 tamper-facts Sphincs.Climb8FactsTamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.facts Climb8FactsTamper.lean
 	cd formal && $(GEN) climb tamper-facts Sphincs.ClimbFactsTamper Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
-	cd formal && $(GEN) chain tamper-facts Sphincs.ChainFactsTamper Sphincs.ChainArtifact ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.facts ../artifacts/chain.plan ChainFactsTamper.lean
-	cd formal && for m in Climb8 Climb8Facts ClimbFacts ChainFacts; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && $(GEN) chain tamper-facts Sphincs.ChainFactsTamper Sphincs.ChainArtifact ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.facts ChainFactsTamper.lean
+	cd formal && $(GEN) chain3 tamper-facts Sphincs.Chain3FactsTamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.facts Chain3FactsTamper.lean
+	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts ChainFacts Chain3Facts; do lake env lean $${m}Tamper.lean || exit 1; done
 
-# The climbs against the verifier's own statements, on calls laid out as
-# the ABI lays out a path: written out for eight levels, and in a loop for
-# heights 0 to 24. The chain against Solidity on whole words, which is not
-# the verifier's chain: on any words, then with a shift that reaches the word.
+# Each piece against the verifier's own statements for it. The climbs on
+# calls laid out as the ABI lays out a path: written out for eight levels,
+# and in a loop for heights 0 to 24. The chain on a prefix word whose last
+# byte is 1, as a chain's at step 0 is, with 0 to 4 steps left or any
+# count; its three steps in a line on the same calls, where the count the
+# verifier's statements are given is 3: any word, three of them a call.
 diff: tools harness
 	mkdir -p out
 	$(INPUTS) climb8 5000 > out/climb8.txt
 	$(INPUTS) climb 5000 > out/climb.txt
+	$(INPUTS) chain 5000 > out/chain.txt
+	cut -c1-128 out/chain.txt | sed 's/$$/0000000000000000000000000000000000000000000000000000000000000003/' > out/chain3.txt
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/climb8.hex 10 0 $(CLIMB8) in:out/climb8.txt
 	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
-	$(EVMRUN) diff $(OUT)/Aligned.json artifacts/chain.hex 4 5000 $(CHAIN)
-	$(EVMRUN) diff $(OUT)/Aligned.json artifacts/chain.hex 4 5000 $(CHAIN) cap:3:200
+	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain.hex 3 0 $(CHAIN) in:out/chain.txt
+	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
 
 # `baseline/kat.txt` holds the verifier's six known answers, a line each:
 # the public key (root, then P), the message and the signature. The
@@ -107,7 +123,7 @@ model: tools
 	cd spec && lake build EthLib.Cryptography.Hash.Keccak
 	mkdir -p out
 	cd model && lake env lean --run Cases.lean > ../out/model.txt
-	[ $$(wc -l < out/model.txt) -ge 20 ]
+	[ $$(wc -l < out/model.txt) -ge 25 ]
 	while read name code data said; do \
 	  echo $$code > out/model.hex; \
 	  ran=$$($(EVMRUN) call out/model.hex $$data | sed 's/ gas=[0-9]*//'); \
@@ -115,14 +131,17 @@ model: tools
 	  else echo "$$name: the model says $$said, revm $$ran"; exit 1; fi; \
 	done < out/model.txt
 
-# A chain of 0 to 3 steps; eight levels written out, and four of the
-# verifier's for what one costs; the loop at heights 0, 8 and 16.
+# A chain with 0 to 3 steps left, and its three steps in a line; eight
+# levels written out, and four of the verifier's (a call of the four goes
+# through one more test of the selector than a call of the eight, so the
+# difference of the two is not four levels'); the loop at heights 0, 8
+# and 16.
 gas: tools harness
 	@mkdir -p out; $(INPUTS) climb8 1 > out/one8.txt; \
-	  a=1111111111111111111111111111111100000000000000000000000000000000; \
-	  v=abcdefabcdefabcdefabcdefabcdefab00000000000000000000000000000000; \
+	  a=abcdefabcdefabcdefabcdefabcdefab112233445566778899aabbccddeeff01; \
+	  v=1111111111111111111111111111111122222222222222222222222222222222; \
 	  w() { printf "%064x" $$1; }; \
-	  echo "chain, 0 to 3 steps: verifier $$(for n in 0 1 2 3; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Theirs.json $(THEIRS)$$(w 1)$$v$$(w $$n)); done), ours $$(for d in 3 2 1 0; do printf '%s ' $$($(EVMRUN) gas artifacts/chain.hex $(CHAIN)$$a$$v$$(w $$d)$$(w 0)); done)"; \
+	  echo "chain, 0 to 3 steps left: verifier $$(for n in 0 1 2 3; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Theirs.json $(CHAIN)$$a$$v$$(w $$n)); done), ours $$(for n in 0 1 2 3; do printf '%s ' $$($(EVMRUN) gas artifacts/chain.hex $(CHAIN)$$a$$v$$(w $$n)); done), three in a line $$($(EVMRUN) gas artifacts/chain3.hex $(CHAIN)$$a$$v$$(w 3))"; \
 	  echo "levels written out: verifier 8 $$($(EVMRUN) gas $(OUT)/Theirs.json $(CLIMB8)$$(cat out/one8.txt)), 4 $$($(EVMRUN) gas $(OUT)/Theirs.json $(CLIMB4)$$(cat out/one8.txt)); ours 8 $$($(EVMRUN) gas artifacts/climb8.hex $(CLIMB8)$$(cat out/one8.txt))"; \
 	  echo "loop, heights 0 8 16: verifier's statements $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Looped.json $(CLIMB)$$($(INPUTS) one $$h)); done), ours $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas artifacts/climb.hex $(CLIMB)$$($(INPUTS) one $$h)); done)"
 
@@ -137,6 +156,6 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Sphincs.Pieces
-	cd formal && for pair in climb:Climb climb8:Climb8 chain:Chain; do \
+	cd formal && for pair in climb:Climb climb8:Climb8 chain:Chain chain3:Chain3; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Sphincs.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Sphincs/$${m}Artifact.lean || exit 1; done

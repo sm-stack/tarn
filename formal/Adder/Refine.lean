@@ -352,6 +352,10 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
     match src.node r with
     | some (.keccak sargs) => exactArgs μ src T k args sargs pre && allBelowB r sargs
     | _ => false
+  | .hash args cuts, .is r, pre =>
+    match src.node r with
+    | some (.hash sargs scuts) => decide (scuts = cuts) && exactArgs μ src T k args sargs pre && allBelowB r sargs
+    | _ => false
   | _, _, _ => false
 
 /-! ### Sums of source nodes
@@ -547,6 +551,7 @@ def readsOk (w : Nat) : Node → Bool
   | .wloop _ count init _ => decide (count < w) && allBelowB w init
   | .read x => decide (x < w)
   | .keccak args => allBelowB w args
+  | .hash args _ => allBelowB w args
   | _ => true
 
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
@@ -1078,6 +1083,17 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       obtain ⟨hmap, _⟩ := exactArgs_sound hg hpre args sargs pre hargs
       rw [den_keccak μ cd Li envi ir hnd (allBelowB_sound _ hreads), hmap]
       exact ⟨(den_keccak μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)).symm, Nat.mod_lt _ (by decide)⟩
+    · cases h
+  -- The hash of bytes of exact words.
+  · rename_i _ args cuts r
+    split at h
+    · rename_i sargs scuts hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨hcuts, hargs⟩, hbelow⟩ := h
+      subst hcuts
+      obtain ⟨hmap, _⟩ := exactArgs_sound hg hpre args sargs pre hargs
+      rw [den_hash μ cd Li envi ir hnd (allBelowB_sound _ hreads), hmap]
+      exact ⟨(den_hash μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)).symm, Nat.mod_lt _ (by decide)⟩
     · cases h
   · cases h
 

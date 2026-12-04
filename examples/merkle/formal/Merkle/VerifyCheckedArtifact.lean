@@ -149,7 +149,7 @@ def s28 : CState := ⟨110, [.is 0, .pos 2, .is 1], []⟩
 
 def s29 : CState := ⟨175, [.is 0, .lit 0x0, .is 1], []⟩
 
-def s30 : CState := ⟨169, [.is 9, .pred 2, .is 11], [(0, .is 5), (32, .is 6), (32, .is 3), (0, .is 3)]⟩
+def s30 : CState := ⟨169, [.is 9, .pred 2, .is 11], [⟨.lit 0, 32, .is 5, 0⟩, ⟨.lit 32, 32, .is 6, 0⟩, ⟨.lit 32, 32, .is 3, 0⟩, ⟨.lit 0, 32, .is 3, 0⟩]⟩
 
 def s31 : CState := ⟨175, [.is 24, .lit 0x0, .is 25], []⟩
 

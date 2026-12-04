@@ -17,7 +17,7 @@ def opName : Op → String
   | .add => "wadd" | .mul => "wmul" | .sub => "wsub" | .div => "wdiv" | .sdiv => "sdiv"
   | .mod => "wmod" | .smod => "smod" | .addmod => "waddmod" | .mulmod => "wmulmod" | .exp => "wexp"
   | .lt => "S" | .slt => "slt" | .eq => "E" | .iszero => "Z" | .and => "D" | .or => "or"
-  | .xor => "xor" | .not => "not" | .shl => "shlby" | .shr => "shrby" | .sar => "sar"
+  | .xor => "xor" | .not => "not" | .shl => "shlby" | .shr => "shrby" | .sar => "sar" | .byte => "byte"
 
 def exportNode : Node → String
   | .input off => s!"I {off}"
@@ -32,6 +32,8 @@ def exportNode : Node → String
   | .size => "size"
   | .value => "value"
   | .keccak args => s!"keccak {" ".intercalate (args.map toString)}"
+  | .hash args cuts =>
+    s!"hash {" ".intercalate ((args.zip cuts).map fun (x, start, len) => s!"{x}:{start}:{len}")}"
   | .num c => s!"U {hexDigits c}"
   | .ofWord x => s!"F {x}"
   | .op o args => s!"{opName o} {" ".intercalate (args.map toString)}"

@@ -9,8 +9,8 @@ another. Nothing here asks that it be prime; the checker asks that it be
 above 0 and below 2^256. Some are words, kept as they are: a calldata word,
 at an offset that is fixed (`word`) or is itself a node (`read`), the two
 other numbers a call brings (`size`, `value`: `Call`), the hash of some
-words (`keccak`), or what one of the EVM's pure instructions (`Op`) leaves
-from other words. What tells them
+words (`keccak`) or of some bytes of each of some words (`hash`), or what
+one of the EVM's pure instructions (`Op`) leaves from other words. What tells them
 apart is only what a node's operation does; a word used in field
 arithmetic is first read as its residue with `ofWord`, and a field element
 is already a word below p.
@@ -82,7 +82,7 @@ def sarW (s x : Nat) : Nat :=
     with nothing else read or changed. -/
 inductive Op where
   | add | mul | sub | div | sdiv | mod | smod | addmod | mulmod | exp
-  | lt | slt | eq | iszero | and | or | xor | not | shl | shr | sar
+  | lt | slt | eq | iszero | and | or | xor | not | shl | shr | sar | byte
   deriving DecidableEq, Repr
 
 /-- How many words the instruction takes. -/
@@ -96,7 +96,9 @@ def Op.arity : Op → Nat
 /-- The word the instruction leaves, from the words it takes, the top of the
     stack first. Sums, differences, products and powers wrap at 2^256; a
     division or a remainder by zero is 0; a shift takes its amount first and
-    gives 0 from 256 bits on. Zero if the words are not as many as it takes. -/
+    gives 0 from 256 bits on; BYTE takes first which byte, the most
+    significant being byte 0, and gives 0 from byte 32 on. Zero if the words
+    are not as many as it takes. -/
 def Op.eval : Op → List Nat → Nat
   | .add, [a, b] => (a + b) % W
   | .mul, [a, b] => (a * b) % W
@@ -119,6 +121,7 @@ def Op.eval : Op → List Nat → Nat
   | .shl, [shift, a] => if shift < 256 then (a * 2 ^ shift) % W else 0
   | .shr, [shift, a] => if shift < 256 then a / 2 ^ shift else 0
   | .sar, [shift, a] => sarW shift a
+  | .byte, [i, a] => if i < 32 then a / 256 ^ (31 - i) % 256 else 0
   | _, _ => 0
 
 inductive Node where
@@ -141,6 +144,11 @@ inductive Node where
   | value
   /-- The hash of the words `args`, one after another. -/
   | keccak (args : List Nat)
+  /-- The hash of bytes of the words `args`, one word's after another's: of
+      each word the bytes its entry of `cuts` names, as many as the entry's
+      second number from the byte that is its first, byte 0 being the most
+      significant. -/
+  | hash (args : List Nat) (cuts : List (Nat × Nat))
   /-- This number, as it is. -/
   | num (c : Nat)
   /-- A word read as a field element: its residue. -/
@@ -211,7 +219,20 @@ def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31
     their bytes, thirty-two a word and one word after another, as a word. -/
 def Call.hashWords (cd : Call) (words : List Nat) : Nat := cd.chain.hash (words.flatMap wordBytes) % W
 
+/-- The bytes of some words that a list of cuts names: of each word, in
+    order, `len` bytes from its byte `start` on. A cut that runs past byte
+    31 gives the bytes there are; words and cuts are taken in pairs, and
+    what is left of the longer list is ignored. -/
+def cutBytes : List Nat → List (Nat × Nat) → List Nat
+  | w :: ws, (start, len) :: cuts => ((wordBytes w).drop start).take len ++ cutBytes ws cuts
+  | _, _ => []
+
+/-- The hash of such bytes, as KECCAK256 leaves it. -/
+def Call.hashParts (cd : Call) (words : List Nat) (cuts : List (Nat × Nat)) : Nat :=
+  cd.chain.hash (cutBytes words cuts) % W
+
 /-- The values of a region's parameters. -/
+
 abbrev Env := Nat → Nat
 
 /-- For a node list with no parameters. -/
@@ -247,6 +268,7 @@ def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) : 
   | .size => cd.size % W
   | .value => cd.value % W
   | .keccak args => cd.hashWords (args.map (nth vals))
+  | .hash args cuts => cd.hashParts (args.map (nth vals)) cuts
   | .num c => c
   | .ofWord x => nth vals x % μ
   | .op o args => o.eval (args.map (nth vals))
@@ -346,6 +368,7 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .size => True
   | .value => True
   | .keccak args => allBelow k args
+  | .hash args _ => allBelow k args
   | .num _ => True
   | .ofWord x => x < k
   | .op _ args => allBelow k args
@@ -395,6 +418,7 @@ theorem evalNode_congr (μ : Nat) (cd : Call) (L : Loops) (env : Env) {l l' : Li
   | .size, _ => rfl
   | .value, _ => rfl
   | .keccak args, hr => by simp [evalNode, map_nth_congr h args hr]
+  | .hash args _, hr => by simp [evalNode, map_nth_congr h args hr]
   | .num _, _ => rfl
   | .ofWord x, hx => by simp [evalNode, h x hx]
   | .add x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
@@ -477,7 +501,13 @@ theorem den_keccak (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node
     den μ cd L env g r = cd.hashWords (args.map (den μ cd L env g)) := by
   rw [den_eq μ cd L env g r _ h ha]; rfl
 
+theorem den_hash (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r : Nat} {args : List Nat}
+    {cuts : List (Nat × Nat)} (h : nodeAt g r = some (.hash args cuts)) (ha : allBelow r args) :
+    den μ cd L env g r = cd.hashParts (args.map (den μ cd L env g)) cuts := by
+  rw [den_eq μ cd L env g r _ h ha]; rfl
+
 theorem den_num (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
+
     (h : nodeAt g r = some (.num c)) : den μ cd L env g r = c := by
   rw [den_eq μ cd L env g r _ h trivial]; rfl
 

@@ -98,7 +98,9 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::WExp(a, b) => ("wexp", vec![a, b]),
         LOp::WAddMod(a, b, m) => ("waddmod", vec![a, b, m]),
         LOp::WMulMod(a, b, m) => ("wmulmod", vec![a, b, m]),
-        LOp::Read(a) => ("read", vec![a]),
+        LOp::Read(a) | LOp::Data(a) => ("read", vec![a]),
+        LOp::Byte(i, a) => ("byte", vec![i, a]),
+        LOp::HashOf(count, words, _) | LOp::HashPair(count, words, ..) => ("hash", hashed(count, &words).to_vec()),
         LOp::Hash(count, words) => ("keccak", hashed(count, &words).to_vec()),
         LOp::HashAt([_, _, _, _, m0, m1]) => ("keccak", vec![m0, m1]),
         LOp::Size => ("size", vec![]),
@@ -112,7 +114,7 @@ fn exact_args(node: &FNode) -> Vec<u32> {
     match *node {
         FNode::IsZero(a) | FNode::Not(a) | FNode::Read(a) => vec![a],
         FNode::Size | FNode::Value => vec![],
-        FNode::Hash(count, words) => hashed(count, &words).to_vec(),
+        FNode::Hash(count, words) | FNode::HashOf(count, words, _) => hashed(count, &words).to_vec(),
         FNode::Eq(a, b)
         | FNode::Lt(a, b)
         | FNode::And(a, b)
@@ -126,6 +128,7 @@ fn exact_args(node: &FNode) -> Vec<u32> {
         | FNode::ShlBy(a, b)
         | FNode::ShrBy(a, b)
         | FNode::Sar(a, b)
+        | FNode::Byte(a, b)
         | FNode::SDiv(a, b)
         | FNode::SMod(a, b)
         | FNode::SLt(a, b)
@@ -188,6 +191,10 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
             LOp::Mod(a) => format!("wmod {} {size}", n(a)),
             LOp::Neg(a) => format!("wsub {size} {}", n(a)),
             LOp::Ite(c, x, y) | LOp::Sel(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
+            LOp::HashOf(count, words, cuts) | LOp::HashPair(count, words, cuts, ..) => {
+                let parts: Vec<String> = (0..count as usize).map(|i| format!("{}:{}:{}", n(words[i]), cuts[i].0, cuts[i].1)).collect();
+                format!("hash {}", parts.join(" "))
+            }
             ref other => {
                 let (name, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
                 let args: Vec<String> = args.iter().map(|&x| n(x).to_string()).collect();

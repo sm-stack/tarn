@@ -56,6 +56,7 @@ def bin : Op → Nat → Nat → Nat
   | .smod, a, b => smodW a b
   | .slt, a, b => sltW a b
   | .sar, a, b => sarW a b
+  | .byte, a, b => wbyte a b
   | _, _, _ => 0
 
 def ter : Op → Nat → Nat → Nat → Nat
@@ -266,6 +267,8 @@ inductive E where
   /-- The hash of one word, and of two, one after the other. -/
   | hash1 (a : E)
   | hash2 (a b : E)
+  /-- The hash of bytes of four words: of each the bytes its cut names. -/
+  | hashOf (a b c d : E) (cuts : List (Nat × Nat))
 
 /-- A function's body: bindings, requirements and loops, then the values it
     returns. A requirement reverts with `data` where `c` is zero. A loop
@@ -308,6 +311,8 @@ def E.den (μ : Nat) (cd : Call) : E → Trie Nat → Nat → Nat
   | .turns, _, r => r
   | .hash1 a, ctx, r => keccak cd [a.den μ cd ctx r]
   | .hash2 a b, ctx, r => keccak cd [a.den μ cd ctx r, b.den μ cd ctx r]
+  | .hashOf a b c d cuts, ctx, r =>
+    cd.hashParts [a.den μ cd ctx r, b.den μ cd ctx r, c.den μ cd ctx r, d.den μ cd ctx r] cuts
 
 def denOuts (μ : Nat) (cd : Call) : List E → Trie Nat → Nat → List Nat
   | [], _, _ => []
@@ -445,6 +450,13 @@ def comp (μ : Nat) : E → Trie Nat → Nat → Nat → Nat × List Node
     let ra := comp μ a ctx sz n
     let rb := comp μ b ctx sz (n + ra.2.length)
     (n + ra.2.length + rb.2.length, ra.2 ++ (rb.2 ++ [.keccak [ra.1, rb.1]]))
+  | .hashOf a b c d cuts, ctx, sz, n =>
+    let ra := comp μ a ctx sz n
+    let rb := comp μ b ctx sz (n + ra.2.length)
+    let rc := comp μ c ctx sz (n + ra.2.length + rb.2.length)
+    let rd := comp μ d ctx sz (n + ra.2.length + rb.2.length + rc.2.length)
+    (n + ra.2.length + rb.2.length + rc.2.length + rd.2.length,
+      ra.2 ++ (rb.2 ++ (rc.2 ++ (rd.2 ++ [.hash [ra.1, rb.1, rc.1, rd.1] cuts]))))
 
 /-- Expressions as nodes, one after another: each as it is, or with `w`
     each read as a field element. -/
@@ -553,6 +565,7 @@ def readsB (g : List Node) (k : Nat) : Node → Bool
   | .value => true
   | .read x => decide (x < k)
   | .keccak args => belowB k args
+  | .hash args _ => belowB k args
   | .pick .. => true
   | .add x y => decide (x < k) && decide (y < k)
   | .mul x y => decide (x < k) && decide (y < k)
@@ -586,6 +599,7 @@ def strict (lo hi : Nat) : E → Bool
   | .op1 _ a | .read a | .hash1 a => strict lo hi a
   | .op2 _ a b | .hash2 a b => strict lo hi a && strict lo hi b
   | .op3 _ a b c => strict lo hi a && strict lo hi b && strict lo hi c
+  | .hashOf a b c d _ => strict lo hi a && strict lo hi b && strict lo hi c && strict lo hi d
   | .fadd _ _ a b | .fmul _ _ a b => loose a (strict lo hi a) && loose b (strict lo hi b)
   | .fneg _ a | .felt a => loose a (strict lo hi a)
   | .ite c x y => strict lo hi c && strict lo hi x && strict lo hi y
@@ -665,7 +679,17 @@ theorem node_at3 {G pre m1 m2 m3 rest : List Node} {n : Node} (hs : inOrder G 0 
   have := node_at2 (pre := pre) (m1 := m1 ++ m2) (m2 := m3) hs (by rw [List.append_assoc]; exact hG)
   rwa [List.length_append, ← Nat.add_assoc] at this
 
+/-- The same after four. -/
+theorem node_at4 {G pre m1 m2 m3 m4 rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
+    (hG : G = pre ++ (m1 ++ (m2 ++ (m3 ++ (m4 ++ n :: rest))))) :
+    nodeAt G (pre.length + m1.length + m2.length + m3.length + m4.length) = some n ∧
+      readsB G (pre.length + m1.length + m2.length + m3.length + m4.length) n = true ∧
+      pre.length + m1.length + m2.length + m3.length + m4.length < G.length := by
+  have := node_at3 (pre := pre) (m1 := m1 ++ m2) (m2 := m3) (m3 := m4) hs (by rw [List.append_assoc]; exact hG)
+  rwa [List.length_append, ← Nat.add_assoc] at this
+
 /-! ### The nodes compute the expression -/
+
 
 section
 variable {μ : Nat} {cd : Call} {L : Loops} {env : Env} {G : List Node} {lo hi sz r : Nat}
@@ -944,6 +968,30 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       refine ⟨hlt, ?_⟩
       rw [den_keccak μ cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, vb, keccak]
+  | .hashOf a b c d cuts, cv, ci, ht, hst, pre, rest, hG => by
+      simp only [strict, Bool.and_eq_true] at hst
+      simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
+      obtain ⟨_, va⟩ := comp_ok hs hr a cv ci ht hst.1.1.1 pre _ hG
+      obtain ⟨_, vb⟩ := comp_ok hs hr b cv ci ht hst.1.1.2 (pre ++ (comp μ a ci sz pre.length).2) _
+        (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at vb
+      obtain ⟨_, vc⟩ := comp_ok hs hr c cv ci ht hst.1.2
+        (pre ++ ((comp μ a ci sz pre.length).2 ++ (comp μ b ci sz (pre.length + (comp μ a ci sz pre.length).2.length)).2)) _
+        (by rw [List.length_append, List.length_append, ← Nat.add_assoc]; simp only [List.append_assoc]; exact hG)
+      rw [List.length_append, List.length_append, ← Nat.add_assoc] at vc
+      obtain ⟨_, vd⟩ := comp_ok hs hr d cv ci ht hst.2
+        (pre ++ ((comp μ a ci sz pre.length).2 ++ ((comp μ b ci sz (pre.length + (comp μ a ci sz pre.length).2.length)).2 ++
+          (comp μ c ci sz (pre.length + (comp μ a ci sz pre.length).2.length +
+            (comp μ b ci sz (pre.length + (comp μ a ci sz pre.length).2.length)).2.length)).2))) _
+        (by
+          rw [List.length_append, List.length_append, List.length_append, ← Nat.add_assoc, ← Nat.add_assoc]
+          simp only [List.append_assoc]
+          exact hG)
+      rw [List.length_append, List.length_append, List.length_append, ← Nat.add_assoc, ← Nat.add_assoc] at vd
+      obtain ⟨hat, hr', hlt⟩ := node_at4 hs hG
+      refine ⟨hlt, ?_⟩
+      rw [den_hash μ cd L env G hat (belowB_sound _ hr')]
+      simp only [List.map, E.den, va, vb, vc, vd]
 
 /-- Expressions one after another, each as it is: their nodes have their values. -/
 theorem compOuts_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}

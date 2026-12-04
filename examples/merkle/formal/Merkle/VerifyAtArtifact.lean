@@ -93,7 +93,7 @@ def s4 : CState := ⟨22, [.pos 3, .is 2, .is 1, .is 0], []⟩
 
 def s5 : CState := ⟨92, [.lit 0x0, .is 2, .is 1, .is 0], []⟩
 
-def s6 : CState := ⟨86, [.pred 3, .is 14, .is 12, .is 11], [(0, .is 7), (32, .is 8), (32, .is 5), (0, .is 5)]⟩
+def s6 : CState := ⟨86, [.pred 3, .is 14, .is 12, .is 11], [⟨.lit 0, 32, .is 7, 0⟩, ⟨.lit 32, 32, .is 8, 0⟩, ⟨.lit 32, 32, .is 5, 0⟩, ⟨.lit 0, 32, .is 5, 0⟩]⟩
 
 def s7 : CState := ⟨92, [.lit 0x0, .is 11, .is 10, .is 9], []⟩
 

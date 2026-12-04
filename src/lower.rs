@@ -85,6 +85,35 @@ pub enum LOp {
     /// at 32, then `x` at `s`: memory then holds `m0` and `m1`, with no
     /// branch.
     HashAt([u32; 6]),
+    /// Byte `i` of a word: `(i, word)`.
+    Byte(u32, u32),
+    /// As `Read`, but never on the stack: its bytes are copied from the
+    /// call's data to where a `HashPair` takes them.
+    Data(u32),
+    /// The hash of bytes of that many of these words: of each, as many bytes
+    /// as its cut's second number from the byte that is its first. The
+    /// bytes lie in memory one part after another from `window` on, each
+    /// word stored so that its bytes come there; what is there already is
+    /// not stored again (`Builder::hash_of`).
+    HashOf(u8, [u32; 4], [(u8, u8); 4]),
+    /// A `HashOf` whose parts `at` and `at + 1` are two `Sel` on a bit that
+    /// puts a word and a calldata word in order. The last five are `[p, q,
+    /// y, data, bit]`: `y` is stored at `p`, the place the bit gives it,
+    /// and the bytes of `data`, a `Data`, are copied to `q`, the other.
+    HashPair(u8, [u32; 4], [(u8, u8); 4], u8, [u32; 5]),
+}
+
+/// Where in memory the bytes a hash of parts takes begin, so that every
+/// word can be stored with its bytes in place, and where each part's lie.
+pub fn window(count: u8, cuts: &[(u8, u8); 4]) -> (usize, Vec<usize>) {
+    let mut at = Vec::new();
+    let mut total = 0usize;
+    for &(_, len) in &cuts[..count as usize] {
+        at.push(total);
+        total += len as usize;
+    }
+    let start = (0..count as usize).map(|i| (cuts[i].0 as usize).saturating_sub(at[i])).max().unwrap_or(0);
+    (start, at.iter().map(|&a| start + a).collect())
 }
 
 impl LOp {
@@ -104,7 +133,10 @@ impl LOp {
             LOp::ShlBy(a, b) | LOp::ShrBy(a, b) | LOp::Sar(a, b) => vec![(a, true), (b, true)],
             LOp::SDiv(a, b) | LOp::SMod(a, b) | LOp::SLt(a, b) | LOp::WExp(a, b) => vec![(a, true), (b, true)],
             LOp::WAddMod(a, b, n) | LOp::WMulMod(a, b, n) => vec![(a, true), (b, true), (n, true)],
-            LOp::Read(a) => vec![(a, true)],
+            LOp::Read(a) | LOp::Data(a) => vec![(a, true)],
+            LOp::Byte(a, b) => vec![(a, true), (b, true)],
+            LOp::HashOf(count, words, _) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
+            LOp::HashPair(count, words, _, _, place) => hashed(count, &words).iter().chain(&place).map(|&word| (word, true)).collect(),
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
             LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
             LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
@@ -149,6 +181,19 @@ impl LOp {
             LOp::SLt(..) => LOp::SLt(to[0], to[1]),
             LOp::WExp(..) => LOp::WExp(to[0], to[1]),
             LOp::Read(_) => LOp::Read(to[0]),
+            LOp::Data(_) => LOp::Data(to[0]),
+            LOp::Byte(..) => LOp::Byte(to[0], to[1]),
+            LOp::HashOf(count, _, cuts) => {
+                let mut words = [0u32; 4];
+                words[..count as usize].copy_from_slice(&to[..count as usize]);
+                LOp::HashOf(count, words, cuts)
+            }
+            LOp::HashPair(count, _, cuts, at, _) => {
+                let (mut words, mut place) = ([0u32; 4], [0u32; 5]);
+                words[..count as usize].copy_from_slice(&to[..count as usize]);
+                place.copy_from_slice(&to[count as usize..count as usize + 5]);
+                LOp::HashPair(count, words, cuts, at, place)
+            }
             LOp::Hash(count, _) => {
                 let mut words = [0u32; 4];
                 words[..count as usize].copy_from_slice(&to[..count as usize]);
@@ -219,6 +264,13 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Ite(..) => 25,
         LOp::Var(_) | LOp::LoopOut(..) | LOp::OfWord(_) | LOp::Num(_) | LOp::Turns => 0,
         LOp::Read(_) => 3,
+        LOp::Data(_) => 0,
+        LOp::Byte(..) => 3,
+        // A store a part, the length and the offset, and 30 with 6 a word.
+        LOp::HashOf(count, _, cuts) | LOp::HashPair(count, _, cuts, ..) => {
+            let bytes: u64 = cuts[..*count as usize].iter().map(|&(_, len)| len as u64).sum();
+            36 + 6 * *count as u64 + 6 * bytes.div_ceil(32)
+        }
         // A PUSH and an MSTORE a word, the length and the offset, and 30 with 6 a word.
         LOp::Hash(count, _) => 35 + 12 * *count as u64,
         LOp::Sel(..) => 0,
@@ -312,6 +364,8 @@ fn lower_graph(
             FNode::Read(a) => (LOp::Read(a), U256::MAX, true),
             FNode::Size => (LOp::Size, U256::MAX, true),
             FNode::Hash(count, words) => (LOp::Hash(count, words), U256::MAX, true),
+            FNode::HashOf(count, words, cuts) => (LOp::HashOf(count, words, cuts), U256::MAX, true),
+            FNode::Byte(i, a) => (LOp::Byte(i, a), U256::from(255), true),
             FNode::Value => (LOp::Value, U256::MAX, true),
             // The checker wants every entry below p.
             FNode::Pick(t, mask, _) => (LOp::Pick(t, mask), reduced, false),
@@ -505,6 +559,41 @@ fn lower_graph(
             chosen.extend([m0 as usize, m1 as usize]);
         }
     }
+    // A hash of bytes two of whose parts a bit puts in order, one a calldata
+    // word and each read by nothing else: see `LOp::HashPair`. The part and,
+    // of the two words the bit orders, the one stored and the one copied,
+    // with whether the copied one comes first where the bit is set.
+    let mut paired: HashMap<usize, (u8, u32, u32, u32, bool)> = HashMap::new();
+    let mut copied: HashSet<usize> = HashSet::new();
+    for id in (0..n).filter(|&id| live[id]) {
+        let LOp::HashOf(count, words, cuts) = ops[id] else { continue };
+        let (_, at) = window(count, &cuts);
+        for i in 0..(count as usize).saturating_sub(1) {
+            let ((m0, m1), (len, same)) = ((words[i], words[i + 1]), (cuts[i].1 as usize, cuts[i] == cuts[i + 1] && cuts[i].0 == 0));
+            let (LOp::Ite(b, x, y), LOp::Ite(b1, y1, x1)) = (ops[m0 as usize], ops[m1 as usize]) else { continue };
+            let alone = m0 != m1 && readers[m0 as usize] == 1 && readers[m1 as usize] == 1;
+            // The other place is the first with one bit changed.
+            let fits = same && len.is_power_of_two() && len <= 32 && at[i] & len == 0;
+            if !(alone && fits && b == b1 && x == x1 && y == y1 && bit(b) && word[m0 as usize] && word[m1 as usize]) {
+                continue;
+            }
+            // A calldata word at an offset that is computed, read by the two alone.
+            let data = |d: u32| matches!(ops[d as usize], LOp::Read(a) if !matches!(ops[a as usize], LOp::Num(_) | LOp::Const(_))) && readers[d as usize] == 2;
+            let found = if data(x) && !copied.contains(&(x as usize)) {
+                Some((y, x, true))
+            } else if data(y) && !copied.contains(&(y as usize)) {
+                Some((x, y, false))
+            } else {
+                None
+            };
+            if let Some((stored, from, first)) = found {
+                paired.insert(id, (i as u8, b, stored, from, first));
+                chosen.extend([m0 as usize, m1 as usize]);
+                copied.insert(from as usize);
+                break;
+            }
+        }
+    }
     let mut renumber = vec![u32::MAX; n];
     let mut renumber_reduced = vec![u32::MAX; n];
     let (mut dense, mut dense_bound, mut dense_word, mut origin) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -520,6 +609,34 @@ fn lower_graph(
         let exact_copy = |x: u32, renumber: &[u32], renumber_reduced: &[u32]| if reduce[x as usize] { renumber_reduced[x as usize] } else { renumber[x as usize] };
         let op = match (ops[id], placed.get(&id)) {
             (LOp::Ite(..), _) if chosen.contains(&id) => LOp::Sel(to[0], to[1], to[2]),
+            (LOp::Read(_), _) if copied.contains(&id) => LOp::Data(to[0]),
+            (LOp::HashOf(count, _, cuts), _) if paired.contains_key(&id) => {
+                let (i, b, stored, from, first) = paired[&id];
+                let (len, place) = (cuts[i as usize].1 as u64, window(count, &cuts).1[i as usize] as u64);
+                // The place of the word that comes first where the bit is
+                // clear, and the other place. None is a node of the source.
+                let base = dense.len() as u32;
+                let copy = |x: u32| exact_copy(x, &renumber, &renumber_reduced);
+                dense.push(LOp::Num(U256::from(len.trailing_zeros())));
+                dense.push(LOp::ShlBy(base, copy(b)));
+                dense.push(LOp::Num(U256::from(place)));
+                dense.push(LOp::WAdd(base + 2, base + 1));
+                dense.push(LOp::Num(U256::from(len)));
+                dense.push(LOp::Xor(base + 3, base + 4));
+                for at_most in [len.trailing_zeros() as u64, len, place, place + len, len, place + len] {
+                    dense_bound.push(U256::from(at_most));
+                    dense_word.push(true);
+                    origin.push(u32::MAX);
+                }
+                cost += 9;
+                // `Sel(b, x, y)` first: `x` is first where the bit is set, so
+                // `y` is at the place the bit adds to, and `x` at the other.
+                let (clear, set) = (base + 3, base + 5);
+                let (p, q) = if first { (clear, set) } else { (set, clear) };
+                let mut words = [0u32; 4];
+                words[..count as usize].copy_from_slice(&to[..count as usize]);
+                LOp::HashPair(count, words, cuts, i, [p, q, copy(stored), copy(from), copy(b)])
+            }
             (_, Some(&[b, x, o0, o1])) => {
                 // The place: the bit times 32. Neither is a node of the source.
                 let five = dense.len() as u32;
@@ -767,6 +884,13 @@ impl Lowered {
         let own = self.ops.iter().filter_map(|op| match op {
             LOp::Hash(count, _) => Some(*count as usize),
             LOp::HashAt(_) => Some(2),
+            // Each word is stored whole: the last may reach 32 bytes past
+            // its part, and the word a bit places as far past the other.
+            LOp::HashOf(count, _, cuts) | LOp::HashPair(count, _, cuts, ..) => {
+                let (_, at) = window(*count, cuts);
+                let reach = (0..*count as usize).map(|i| at[i] + 2 * cuts[i].1 as usize + 32).max().unwrap_or(0);
+                Some(reach.div_ceil(32))
+            }
             _ => None,
         });
         own.chain(self.loops.iter().map(|l| l.body.scratch())).max().unwrap_or(0)

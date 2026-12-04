@@ -195,7 +195,81 @@ theorem flatMap_wordBytes : ∀ (ws : List Nat), ws.flatMap wordBytes = wordsByt
   | [] => rfl
   | w :: ws => by simp [wordsBytes, wordBytes_eq, flatMap_wordBytes ws]
 
+theorem getD_of_lt (l : List Nat) {i : Nat} (h : i < l.length) : l.getD i 0 = l[i] := by
+  simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h]
+
+theorem getD_of_ge (l : List Nat) {i : Nat} (h : l.length ≤ i) : l.getD i 0 = 0 := by
+  simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none h]
+
+theorem bytesAt_getD (f : Nat → Nat)
+ : ∀ (n o j : Nat), j < n → (bytesAt f o n).getD j 0 = f (o + j) % 256
+  | 0, _, _, h => by omega
+  | n + 1, o, 0, _ => by simp [bytesAt]
+  | n + 1, o, j + 1, h => by
+      simp only [bytesAt, List.getD_cons_succ]
+      rw [bytesAt_getD f n (o + 1) j (by omega), show o + 1 + j = o + (j + 1) by omega]
+
+/-- Bytes read are a stretch of a list where each is the list's byte there. -/
+theorem bytesAt_cut (f : Nat → Nat) (l : List Nat) : ∀ (n o s : Nat), s + n ≤ l.length →
+    (∀ j, j < n → f (o + j) % 256 = l.getD (s + j) 0) → bytesAt f o n = (l.drop s).take n
+  | 0, _, _, _, _ => by simp [bytesAt]
+  | n + 1, o, s, hl, h => by
+      have h0 := h 0 (by omega)
+      simp only [Nat.add_zero] at h0
+      have ih := bytesAt_cut f l n (o + 1) (s + 1) (by omega) (fun j hj => by
+        have := h (j + 1) (by omega)
+        rwa [show o + (j + 1) = o + 1 + j by omega, show s + (j + 1) = s + 1 + j by omega] at this)
+      have hs : s < l.length := by omega
+      rw [List.drop_eq_getElem_cons hs, List.take_succ_cons]
+      simp only [bytesAt, h0, ih]
+      rw [getD_of_lt l hs]
+
+/-- A byte of a word's 32 is a byte. -/
+theorem getD_bytesOf_mod (v j : Nat) : (bytesOf 32 v).getD j 0 % 256 = (bytesOf 32 v).getD j 0 := by
+  by_cases hj : j < (bytesOf 32 v).length
+  · rw [getD_of_lt _ hj]
+    exact Nat.mod_eq_of_lt (bytesOf_lt 32 v _ (List.getElem_mem hj))
+  · rw [getD_of_ge _ (by omega)]
+
+/-- The word read where each byte is the byte of a word's 32. -/
+theorem loadWord_of_bytes (f : Nat → Nat) (o : Nat) {v : Nat} (hv : v < W)
+    (h : ∀ j, j < 32 → f (o + j) % 256 = (bytesOf 32 v).getD j 0) : loadWord f o = v := by
+  have hb := bytesAt_cut f (bytesOf 32 v) 32 o 0 (by simp [bytesOf_length]) (fun j hj => by simpa using h j hj)
+  have e : 256 ^ 32 = W := by decide
+  rw [List.drop_zero, List.take_of_length_le (by simp [bytesOf_length])] at hb
+  rw [loadWord, hb, beNat_bytesOf, e, Nat.mod_eq_of_lt hv]
+
+/-- A byte of the word read at an offset is the byte there. -/
+theorem getD_loadWord (f : Nat → Nat) (o : Nat) {j : Nat} (hj : j < 32) :
+    (bytesOf 32 (loadWord f o)).getD j 0 = f (o + j) % 256 := by
+  rw [← bytesAt_word, bytesAt_getD f 32 o j hj]
+
+/-- The last byte of a word's 32 is its low byte. -/
+theorem getD_bytesOf_last (v : Nat) : (bytesOf 32 v).getD 31 0 = v % 256 := by
+  have h : (31 : Nat) < (bytesOf 32 v).length := by simp [bytesOf_length]
+  rw [getD_of_lt _ h]
+  simp only [bytesOf, List.getElem_reverse]
+  rw [bytesRev_getElem]
+  simp [bytesRev_length]
+
+theorem storeWord_in (mem : Nat → Nat) (o v : Nat) {k : Nat} (h1 : o ≤ k) (h2 : k < o + 32) :
+    storeWord mem o v k = (bytesOf 32 v).getD (k - o) 0 := by
+  simp only [storeWord]
+  rw [if_pos ⟨h1, h2⟩]
+
+theorem storeWord_out (mem : Nat → Nat) (o v : Nat) {k : Nat} (h : k < o ∨ o + 32 ≤ k) :
+    storeWord mem o v k = mem k := by
+  simp only [storeWord]
+  rw [if_neg (by omega)]
+
+/-- Words read are the same where the bytes read are. -/
+theorem loadWord_congr {f g : Nat → Nat} {o : Nat} (h : ∀ j, j < 32 → f (o + j) = g (o + j)) :
+    loadWord f o = loadWord g o := by
+  unfold loadWord
+  rw [bytesAt_congr 32 o o (fun i hi => by rw [h i hi])]
+
 /-- A word stored is the word read there, within 32 bytes. -/
+
 theorem loadWord_store_same (mem : Nat → Nat) (o v : Nat) : loadWord (storeWord mem o v) o = v % W := by
   have hb := bytesAt_list (storeWord mem o v) (bytesOf 32 v) o (fun i hi => by
     rw [bytesOf_length] at hi
@@ -339,19 +413,136 @@ theorem rel_swapN {α β : Type} {R : α → β → Prop} {j : Nat} {ts ts' : Li
         exact ⟨v :: setN sl (j - 1) b, by simp [swapN, hv], hR, rel_setN hr.1 tl sl _ hr.2⟩
       · simp at h
 
-/-- What tagged memory promises: a tag is found only at a multiple of 32, and
-    the word the machine's memory holds there, its 32 bytes, is what the tag
-    says. Bytes that no tag is found for are forgotten: the checker lets no
-    instruction read them. So a state may drop tags, as a loop's head does
-    with what a turn wrote. -/
-def MemOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (mt : List (Nat × Tag))
+/-- The value given for a bit node is its value. -/
+def AsmOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : Option (Nat × Nat) → Prop
+  | none => True
+  | some (b, v) => den μ cd L env g b = v
+
+/-- What the writes remembered promise of memory, read with `asm`: the word
+    found at an offset is what its tag says, and the byte found at an offset
+    is that byte of some word its tag says. -/
+def Holds (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (asm : Option (Nat × Nat))
+    (ws : List Seg) (mem : Nat → Nat) : Prop :=
+  (∀ o t, wordTag asm ws o = some t → TagOk μ cd L env g t (loadWord mem o)) ∧
+    ∀ k t i, byteTag asm ws k = some (t, i) →
+      ∃ v, TagOk μ cd L env g t v ∧ mem k % 256 = (bytesOf 32 v).getD i 0
+
+/-- What tagged memory promises: that, read with no bit's value given and
+    with any bit's value that is the bit's. Bytes that no read finds are
+    forgotten: the checker lets no instruction read them. So a state may
+    drop writes, as a loop's head does with what a turn wrote. -/
+def MemOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (ws : List Seg)
     (mem : Nat → Nat) : Prop :=
-  ∀ k t, lookup mt k = some t → k % 32 = 0 ∧ TagOk μ cd L env g t (loadWord mem k)
+  ∀ asm, AsmOk μ cd L env g asm → Holds μ cd L env g asm ws mem
 
 theorem mem_lookup {cd : Call} {L : Loops} {env : Env} {g : List Node} :
-    ∀ (mt : List (Nat × Tag)) (mem : Nat → Nat) (k : Nat) (t : Tag),
-      MemOk μ cd L env g mt mem → lookup mt k = some t → TagOk μ cd L env g t (loadWord mem k) :=
-  fun _ _ k t h hl => (h k t hl).2
+    ∀ (mt : List Seg) (mem : Nat → Nat) (k : Nat) (t : Tag),
+      MemOk μ cd L env g mt mem → lookupWord mt k = some t → TagOk μ cd L env g t (loadWord mem k) :=
+  fun _ _ k t h hl => (h none trivial).1 k t hl
+
+theorem memOk_nil' {cd : Call} {L : Loops} {env : Env} {g : List Node} (mem : Nat → Nat) :
+    MemOk μ cd L env g [] mem :=
+  fun _ _ => ⟨fun _ _ h => by simp [wordTag] at h, fun _ _ _ h => by simp [byteTag] at h⟩
+
+/-- Outside a stretch, by cases and not by `omega`, which would prove it
+    from the negation with `Classical.choice`. -/
+theorem outside {a n k : Nat} (h : ¬(a ≤ k ∧ k < a + n)) : k < a ∨ a + n ≤ k := by
+  rcases Nat.lt_or_ge k a with h1 | h1
+  · exact Or.inl h1
+  · rcases Nat.lt_or_ge k (a + n) with h2 | h2
+    · exact absurd ⟨h1, h2⟩ h
+    · exact Or.inr h2
+
+/-- A write that was made where it is known to lie:
+ the bytes there are the
+    word's, and the rest of memory is as it was. -/
+theorem holds_here {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option (Nat × Nat)}
+    {ws : List Seg} {mem mem' : Nat → Nat} {w : Seg} {a v : Nat}
+    (hr : w.place.reach asm = .here a) (hv : TagOk μ cd L env g w.tag v)
+    (hin : ∀ k, a ≤ k → k < a + w.len → mem' k % 256 = (bytesOf 32 v).getD (w.start + (k - a)) 0)
+    (hout : ∀ k, (k < a ∨ a + w.len ≤ k) → mem' k = mem k)
+    (hw : w.len = 32 → w.start = 0 → v < W)
+    (h : Holds μ cd L env g asm ws mem) : Holds μ cd L env g asm (w :: ws) mem' := by
+  constructor
+  · intro o t ht
+    simp only [wordTag, hr] at ht
+    split at ht
+    · rename_i hc
+      obtain ⟨rfl, hl, hs⟩ := hc
+      cases ht
+      have : loadWord mem' a = v := loadWord_of_bytes mem' a (hw hl hs) (fun j hj => by
+        have := hin (a + j) (by omega) (by omega)
+        rwa [hs, show a + j - a = j by omega, Nat.zero_add] at this)
+      rw [this]
+      exact hv
+    · rename_i hne
+      clear hne
+      split at ht
+      · rename_i hd
+        have := h.1 o t ht
+        rwa [loadWord_congr (f := mem') (g := mem) (fun j hj => hout (o + j) (by omega))]
+      · cases ht
+  · intro k t i ht
+    simp only [byteTag, hr] at ht
+    split at ht
+    · rename_i hk
+      cases ht
+      exact ⟨v, hv, hin k hk.1 hk.2⟩
+    · rename_i hk
+      obtain ⟨v', hv', hb⟩ := h.2 k t i ht
+      exact ⟨v', hv', by rw [hout k (outside hk)]; exact hb⟩
+
+/-- A write that may have been made at a place: nothing is read there, and
+    the rest of memory is as it was. -/
+theorem holds_maybe {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option (Nat × Nat)}
+    {ws : List Seg} {mem mem' : Nat → Nat} {w : Seg} {a : Nat}
+    (hr : w.place.reach asm = .maybe a) (hout : ∀ k, (k < a ∨ a + w.len ≤ k) → mem' k = mem k)
+    (h : Holds μ cd L env g asm ws mem) : Holds μ cd L env g asm (w :: ws) mem' := by
+  constructor
+  · intro o t ht
+    simp only [wordTag, hr] at ht
+    split at ht
+    · have := h.1 o t ht
+      rwa [loadWord_congr (f := mem') (g := mem) (fun j hj => hout (o + j) (by omega))]
+    · cases ht
+  · intro k t i ht
+    simp only [byteTag, hr] at ht
+    split at ht
+    · cases ht
+    · rename_i hk
+      obtain ⟨v', hv', hb⟩ := h.2 k t i ht
+      exact ⟨v', hv', by rw [hout k (outside hk)]; exact hb⟩
+
+/-- A write that was not made. -/
+theorem holds_absent {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option (Nat × Nat)}
+    {ws : List Seg} {mem : Nat → Nat} {w : Seg} (hr : w.place.reach asm = .absent)
+    (h : Holds μ cd L env g asm ws mem) : Holds μ cd L env g asm (w :: ws) mem := by
+  constructor
+  · intro o t ht
+    simp only [wordTag, hr] at ht
+    exact h.1 o t ht
+  · intro k t i ht
+    simp only [byteTag, hr] at ht
+    exact h.2 k t i ht
+
+/-- A word that memory holds at an offset, remembered as a write there. -/
+theorem holds_same {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option (Nat × Nat)}
+    {ws : List Seg} {mem : Nat → Nat} {a : Nat} {t : Tag} (hv : TagOk μ cd L env g t (loadWord mem a))
+    (h : Holds μ cd L env g asm ws mem) : Holds μ cd L env g asm (Seg.word a t :: ws) mem :=
+  holds_here (w := Seg.word a t) (a := a) rfl hv
+    (fun k h1 h2 => by
+      have h2' : k < a + 32 := h2
+      rw [Nat.zero_add, getD_loadWord mem a (by omega : k - a < 32), show a + (k - a) = k by omega])
+    (fun _ _ => rfl) (fun _ _ => loadWord_lt mem a) h
+
+/-- A word stored, remembered as a write. -/
+theorem holds_store {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option (Nat × Nat)}
+    {ws : List Seg} {mem : Nat → Nat} {o : Nat} {t : Tag} {v : Nat} (hlt : v < W)
+    (hv : TagOk μ cd L env g t v) (h : Holds μ cd L env g asm ws mem) :
+    Holds μ cd L env g asm (Seg.word o t :: ws) (storeWord mem o v) :=
+  holds_here (w := Seg.word o t) (a := o) rfl hv
+    (fun k h1 h2 => by rw [storeWord_in mem o v h1 h2, Nat.zero_add, getD_bytesOf_mod])
+    (fun k hk => storeWord_out mem o v hk) (fun _ _ => hlt) h
 
 /-- A tagged word fits in 32 bytes where its tag's bound does. -/
 theorem tagOk_lt {cd : Call} {L : Loops} {env : Env} {g : List Node} {t : Tag} {v : Nat}
@@ -370,24 +561,12 @@ theorem tagOk_lt {cd : Call} {L : Loops} {env : Env} {g : List Node} {t : Tag} {
     have : scale * Nat.land (env k) mask ≤ scale * mask := Nat.mul_le_mul_left _ hle
     omega
 
-/-- A word stored at a multiple of 32, with its tag. -/
-theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
-    {mem : Nat → Nat} {o : Nat} {t : Tag} {v : Nat} (ho : o % 32 = 0) (hlt : v < W)
+/-- A word stored at an offset, with its tag. -/
+theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List Seg}
+    {mem : Nat → Nat} {o : Nat} {t : Tag} {v : Nat} (hlt : v < W)
     (hv : TagOk μ cd L env g t v) (h : MemOk μ cd L env g mt mem) :
-    MemOk μ cd L env g ((o, t) :: mt) (storeWord mem o v) := by
-  intro k t' hl
-  by_cases hk : o = k
-  · have : t = t' := by simpa [lookup, hk] using hl
-    subst this
-    subst hk
-    refine ⟨ho, ?_⟩
-    rw [loadWord_store_same, Nat.mod_eq_of_lt hlt]
-    exact hv
-  · have hl' : lookup mt k = some t' := by simpa [lookup, hk] using hl
-    obtain ⟨hk32, ht'⟩ := h k t' hl'
-    refine ⟨hk32, ?_⟩
-    rw [loadWord_store_other mem v ho hk32 (fun e => hk e.symm)]
-    exact ht'
+    MemOk μ cd L env g (Seg.word o t :: mt) (storeWord mem o v) :=
+  fun asm ha => holds_store hlt hv (h asm ha)
 
 /-- The checker's tries stand for this kernel and for the checker's code. -/
 structure CtxOk (g : List Node) (c : Ctx) : Prop where
@@ -496,7 +675,7 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   | slot k mask scale base => simp [exactIs] at h
 
 theorem checkOuts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {mt : List (Nat × Tag)} {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
+    {mt : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
     ∀ (outs : List Nat) (off : Nat), checkOuts μ c mt off outs = true →
       readWords mem off outs.length = outs.map (den μ cd L env g)
   | [], _, _ => rfl
@@ -556,39 +735,38 @@ theorem pred_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k v a : Nat
   rw [hmod, ← hv]
   exact ⟨by omega, hlt⟩
 
-/-- One word of code copied to a multiple of 32, with its literal. -/
-theorem memOk_copy {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
-    {mem : Nat → Nat} (code : List Nat) (off : Nat) {dest : Nat} (hd : dest % 32 = 0)
-    (h : MemOk μ cd L env g mt mem) :
-    MemOk μ cd L env g ((dest, .lit (loadWord (fun k => (drop off code).getD k 0) 0)) :: mt)
+/-- One word of code copied, with its literal. -/
+theorem memOk_copy {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List Seg}
+    {mem : Nat → Nat} (code : List Nat) (off dest : Nat) (h : MemOk μ cd L env g mt mem) :
+    MemOk μ cd L env g (Seg.word dest (.lit (loadWord (fun k => (drop off code).getD k 0) 0)) :: mt)
       (copyCode code off dest 32 mem) := by
-  intro k t hl
-  by_cases hk : dest = k
-  · have : Tag.lit (loadWord (fun k => (drop off code).getD k 0) 0) = t := by simpa [lookup, hk] using hl
-    subst this
-    subst hk
-    exact ⟨hd, loadWord_copy_same code off dest mem⟩
-  · have hl' : lookup mt k = some t := by simpa [lookup, hk] using hl
-    obtain ⟨hk32, ht⟩ := h k t hl'
-    refine ⟨hk32, ?_⟩
-    rw [loadWord_copy_other code off mem (by omega)]
-    exact ht
+  intro asm ha
+  refine holds_here (w := Seg.word dest _) (a := dest) rfl rfl (fun k h1 h2 => ?_) (fun k hk => ?_)
+    (fun _ _ => loadWord_lt _ _) (h asm ha)
+  · have h2' : k < dest + 32 := h2
+    rw [Nat.zero_add, getD_loadWord _ 0 (by omega : k - dest < 32)]
+    simp only [copyCode]
+    rw [if_pos ⟨h1, h2'⟩, getD_drop, Nat.mod_mod, Nat.zero_add]
+  · have hk' : k < dest ∨ dest + 32 ≤ k := hk
+    simp only [copyCode]
+    rw [if_neg (by omega)]
 
 theorem copy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} (code : List Nat) :
-    ∀ (n off dest : Nat) (mt : List (Nat × Tag)) (mem : Nat → Nat), dest % 32 = 0 →
+    ∀ (n off dest : Nat) (mt : List Seg) (mem : Nat → Nat),
       MemOk μ cd L env g mt mem →
       MemOk μ cd L env g (copyTags (drop off code) dest n mt) (copyCode code off dest (32 * n) mem)
-  | 0, off, dest, mt, mem, _, h => by
-      intro k t hl
-      obtain ⟨hk32, ht⟩ := h k t hl
-      refine ⟨hk32, ?_⟩
-      rw [loadWord_copy_other code off mem (by omega)]
-      exact ht
-  | n + 1, off, dest, mt, mem, hd, h => by
+  | 0, off, dest, mt, mem, h => by
+      have e : copyCode code off dest (32 * 0) mem = mem := by
+        funext k
+        simp only [copyCode]
+        rw [if_neg (by omega)]
+      rw [e]
+      exact h
+  | n + 1, off, dest, mt, mem, h => by
       rw [show 32 * (n + 1) = 32 + 32 * n by omega, copyCode_split]
       simp only [copyTags]
       rw [drop_drop]
-      exact copy_ok code n (off + 32) (dest + 32) _ _ (by omega) (memOk_copy code off hd h)
+      exact copy_ok code n (off + 32) (dest + 32) _ _ (memOk_copy code off dest h)
 
 /-! ### The instruction table -/
 
@@ -723,6 +901,9 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
   | slt => simp [cexec] at h
   | sar => simp [cexec] at h
   | exp => simp [cexec] at h
+  | byte => simp [cexec] at h
+  | mstore8 => simp [cexec] at h
+  | cdcopy => simp [cexec] at h
   | shl =>
     simp only [cexec] at h
     split at h
@@ -834,7 +1015,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
         obtain ⟨vv, sl', rfl, hv, ht⟩ := rel_cons hs'
         exact ⟨⟨nxt, sl', storeWord mem o vv⟩, by simp [execI], rfl, ht,
-          memOk_cons ho.1 (tagOk_lt hv ho.2) hv hm⟩
+          memOk_cons (tagOk_lt hv ho) hv hm⟩
       · cases h
     · cases h
   | codecopy =>
@@ -847,7 +1028,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, hs2⟩ := rel_lit hs1
         obtain ⟨sl2, rfl, ht⟩ := rel_lit hs2
-        have hcp := copy_ok (μ := μ) c.code (len / 32) off dest mt mem hal.1 hm
+        have hcp := copy_ok (μ := μ) c.code (len / 32) off dest mt mem hm
         rw [Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero hal.2)] at hcp
         exact ⟨⟨nxt, sl2, copyCode c.code off dest len mem⟩, by simp [execI], rfl, ht, hcp⟩
       · cases h
@@ -930,6 +1111,9 @@ theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   | slt => simp [cexec] at h
   | sar => simp [cexec] at h
   | exp => simp [cexec] at h
+  | byte => simp [cexec] at h
+  | mstore8 => simp [cexec] at h
+  | cdcopy => simp [cexec] at h
   | shl => simp only [cexec] at h; split at h <;> cases h
   | dup j => simp only [cexec] at h; split at h <;> cases h
   | swap j => simp only [cexec] at h; split at h <;> cases h
@@ -983,7 +1167,7 @@ theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
 
 /-! ### Reading a table by a region parameter -/
 
-theorem holdsTable_get {mem : List (Nat × Tag)} {base : Nat} {table : List Nat} :
+theorem holdsTable_get {mem : List Seg} {base : Nat} {table : List Nat} :
     ∀ (n i : Nat), holdsTable μ mem base table n = true → i ≤ n → holdsEntry μ mem base table i = true
   | 0, i, h, hi => by
       have : i = 0 := by omega
@@ -1221,6 +1405,11 @@ theorem Op.eval_lt (o : Op) {vals : List Nat} (h : vals.length = o.arity) (hv : 
     · exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hb
     · exact hW
   case sar => exact sarW_lt _ hb
+  case byte =>
+    show (if a < 32 then b / 256 ^ (31 - a) % 256 else 0) < W
+    split
+    · exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide)
+    · exact hW
 
 /-- An `Op` that commutes gives the same word with its first two exchanged. -/
 theorem Op.eval_comm (o : Op) (hc : o.comm = true) {vals : List Nat} (h : vals.length = o.arity) :
@@ -1438,8 +1627,8 @@ theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         obtain ⟨hko, hbo, hk5, hbit, hbe0, hb0, hx0, hy0, het0, hev0, hbe1, hb1, hx1, hy1, hev1, het1⟩ := hcond
         obtain ⟨vo, sl0, rfl, ho, hs1⟩ := rel_cons hs
         obtain ⟨vv, sl, rfl, hv, hrest⟩ := rel_cons hs1
-        have htu0 := (hm 0 t0 hl0).2
-        have htu1 := (hm 32 t1 hl1).2
+        have htu0 := mem_lookup _ _ 0 t0 hm hl0
+        have htu1 := mem_lookup _ _ 32 t1 hm hl1
         obtain ⟨e0, hw0⟩ := exactIs_sound hc htu0 het0
         obtain ⟨e1, hw1⟩ := exactIs_sound hc htu1 het1
         obtain ⟨ev0, hwv⟩ := exactIs_sound hc hv hev0
@@ -1455,57 +1644,491 @@ theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         · have hvo : vo = 0 := by rw [hoff, hz]; simp [Op.eval]
           subst hvo
           refine ⟨⟨nxt, sl, storeWord mem 0 vv⟩, by simp [execI], rfl, hrest, ?_⟩
-          intro q t hq
-          by_cases q0 : 0 = q
-          · subst q0
-            have : t = .is m0 := by simpa [lookup] using hq.symm
-            subst this
-            refine ⟨rfl, ?_⟩
-            rw [loadWord_store_same, Nat.mod_eq_of_lt hwv]
-            exact ⟨by rw [d0, hz]; simpa using ev0, hwv⟩
-          · by_cases q1 : 32 = q
-            · subst q1
-              have : t = .is m1 := by simpa [lookup] using hq.symm
-              subst this
-              refine ⟨rfl, ?_⟩
-              rw [loadWord_store_other mem vv rfl rfl (by decide)]
-              exact ⟨by rw [d1, hz]; simpa using e1, hw1⟩
-            · have hq' : lookup mt q = some t := by simpa [lookup, q0, q1] using hq
-              obtain ⟨hq32, htu⟩ := hm q t hq'
-              refine ⟨hq32, ?_⟩
-              rw [loadWord_store_other mem vv rfl hq32 (fun e => q0 e.symm)]
-              exact htu
+          intro asm ha
+          have h1 : Holds μ cd L env g asm (Seg.word 32 (.is m1) :: mt) mem :=
+            holds_same (t := .is m1) ⟨by rw [d1, hz]; simpa using e1, hw1⟩ (hm asm ha)
+          exact holds_store (t := .is m0) hwv ⟨by rw [d0, hz]; simpa using ev0, hwv⟩ h1
         · have h32 : (1 * 2 ^ 5) % W = 32 := by decide
           have hvo : vo = 32 := by rw [hoff, hone]; simpa [Op.eval] using h32
           subst hvo
           refine ⟨⟨nxt, sl, storeWord mem 32 vv⟩, by simp [execI], rfl, hrest, ?_⟩
-          intro q t hq
-          by_cases q0 : 0 = q
-          · subst q0
-            have : t = .is m0 := by simpa [lookup] using hq.symm
-            subst this
-            refine ⟨rfl, ?_⟩
-            rw [loadWord_store_other mem vv rfl rfl (by decide)]
-            exact ⟨by rw [d0, hone]; simpa using e0, hw0⟩
-          · by_cases q1 : 32 = q
-            · subst q1
-              have : t = .is m1 := by simpa [lookup, q0] using hq.symm
-              subst this
-              refine ⟨rfl, ?_⟩
-              rw [loadWord_store_same, Nat.mod_eq_of_lt hwv]
-              exact ⟨by rw [d1, hone]; simpa using ev1, hwv⟩
-            · have hq' : lookup mt q = some t := by simpa [lookup, q0, q1] using hq
-              obtain ⟨hq32, htu⟩ := hm q t hq'
-              refine ⟨hq32, ?_⟩
-              rw [loadWord_store_other mem vv rfl hq32 (fun e => q1 e.symm)]
-              exact htu
+          intro asm ha
+          have h1 : Holds μ cd L env g asm (Seg.word 32 (.is m1) :: mt) (storeWord mem 32 vv) :=
+            holds_store (t := .is m1) hwv ⟨by rw [d1, hone]; simpa using ev1, hwv⟩ (hm asm ha)
+          refine holds_same (t := .is m0) ?_ h1
+          rw [loadWord_store_other mem vv rfl rfl (by decide)]
+          exact ⟨by rw [d0, hone]; simpa using e0, hw0⟩
       · cases h
     · cases h
   · cases h
 
 /-! ### Steps, segments, whole runs -/
 
-theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+/-! ### Remembering less -/
+
+/-- Read with no bit's value given, a word found is a write at that offset. -/
+theorem wordTag_mem : ∀ (ws : List Seg) (o : Nat) (t : Tag), wordTag none ws o = some t →
+    ∃ w, w ∈ ws ∧ w.place = .lit o ∧ w.tag = t
+  | [], _, _, h => by simp [wordTag] at h
+  | w :: ws, o, t, h => by
+      have next : wordTag none ws o = some t → ∃ w', w' ∈ w :: ws ∧ w'.place = .lit o ∧ w'.tag = t := fun h' => by
+        obtain ⟨w', hw, hp, ht⟩ := wordTag_mem ws o t h'
+        exact ⟨w', List.mem_cons_of_mem _ hw, hp, ht⟩
+      cases hp : w.place with
+      | lit off =>
+        simp only [wordTag, hp, Place.reach] at h
+        split at h
+        · rename_i hc
+          cases h
+          exact ⟨w, List.mem_cons_self, by rw [hp, hc.1], rfl⟩
+        · split at h
+          · exact next h
+          · cases h
+      | past n off => simp [wordTag, hp, Place.reach] at h
+      | when b v off =>
+        simp only [wordTag, hp, Place.reach] at h
+        split at h
+        · exact next h
+        · cases h
+
+/-- And a byte found lies in a write at a literal offset. -/
+theorem byteTag_mem : ∀ (ws : List Seg) (k : Nat) (x : Tag × Nat), byteTag none ws k = some x →
+    ∃ w, w ∈ ws ∧ ∃ off, w.place = .lit off ∧ off ≤ k ∧ k < off + w.len
+  | [], _, _, h => by simp [byteTag] at h
+  | w :: ws, k, x, h => by
+      have next : byteTag none ws k = some x →
+          ∃ w', w' ∈ w :: ws ∧ ∃ off, w'.place = .lit off ∧ off ≤ k ∧ k < off + w'.len := fun h' => by
+        obtain ⟨w', hw, hrest⟩ := byteTag_mem ws k x h'
+        exact ⟨w', List.mem_cons_of_mem _ hw, hrest⟩
+      cases hp : w.place with
+      | lit off =>
+        simp only [byteTag, hp, Place.reach] at h
+        split at h
+        · rename_i hc
+          exact ⟨w, List.mem_cons_self, off, hp, hc.1, hc.2⟩
+        · exact next h
+      | past n off => simp [byteTag, hp, Place.reach] at h
+      | when b v off =>
+        simp only [byteTag, hp, Place.reach] at h
+        split at h
+        · cases h
+        · exact next h
+
+/-- Where a word is found, each of its bytes is found as that word's. -/
+theorem wordTag_bytes (asm : Option (Nat × Nat)) : ∀ (ws : List Seg) (o : Nat) (t : Tag),
+    wordTag asm ws o = some t → ∀ j, j < 32 → byteTag asm ws (o + j) = some (t, j)
+  | [], _, _, h, _, _ => by simp [wordTag] at h
+  | w :: ws, o, t, h, j, hj => by
+      simp only [wordTag] at h
+      simp only [byteTag]
+      split at h
+      · rename_i off hr
+        split at h
+        · rename_i hc
+          obtain ⟨rfl, hl, hs⟩ := hc
+          cases h
+          rw [if_pos ⟨by omega, by omega⟩, hs, Nat.zero_add, show off + j - off = j by omega]
+        · split at h
+          · rename_i hd
+            rw [if_neg (by omega)]
+            exact wordTag_bytes asm ws o t h j hj
+          · cases h
+      · rename_i off hr
+        split at h
+        · rename_i hd
+          rw [if_neg (by omega)]
+          exact wordTag_bytes asm ws o t h j hj
+        · cases h
+      · exact wordTag_bytes asm ws o t h j hj
+      · cases h
+
+/-- Writes at literal offsets are found the same whatever bit's value is given. -/
+theorem tags_at (asm : Option (Nat × Nat)) : ∀ (ws : List Seg), (∀ w, w ∈ ws → ∃ off, w.place = .lit off) →
+    (∀ o, wordTag asm ws o = wordTag none ws o) ∧ ∀ k, byteTag asm ws k = byteTag none ws k
+  | [], _ => ⟨fun _ => rfl, fun _ => rfl⟩
+  | w :: ws, h => by
+      obtain ⟨off, hp⟩ := h w List.mem_cons_self
+      obtain ⟨ihw, ihb⟩ := tags_at asm ws (fun w' hw' => h w' (List.mem_cons_of_mem _ hw'))
+      constructor
+      · intro o
+        simp only [wordTag, hp, Place.reach, ihw]
+      · intro k
+        simp only [byteTag, hp, Place.reach, ihb]
+
+theorem bytesSub_get {small big : List Seg} : ∀ (n off : Nat), bytesSub small big off n = true →
+    ∀ j, j < n → ∀ x, byteTag none small (off + j) = some x → byteTag none big (off + j) = some x
+  | 0, _, _, _, hj, _, _ => by omega
+  | n + 1, off, h, j, hj, x, hx => by
+      simp only [bytesSub, Bool.and_eq_true] at h
+      cases j with
+      | zero =>
+        rw [Nat.add_zero] at hx ⊢
+        rw [hx] at h
+        simpa using h.1
+      | succ j =>
+        have := bytesSub_get n (off + 1) h.2 j (by omega) x (by rwa [show off + 1 + j = off + (j + 1) by omega])
+        rwa [show off + 1 + j = off + (j + 1) by omega] at this
+
+theorem allSub_mem {small big : List Seg} : ∀ (ws : List Seg), allSub small big ws = true →
+    ∀ w, w ∈ ws → segSub small big w = true
+  | [], _, _, hw => by simp at hw
+  | w0 :: ws, h, w, hw => by
+      simp only [allSub, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · exact h.1
+      · exact allSub_mem ws h.2 w hw'
+
+/-- Writes may be dropped: the bytes they were about are forgotten. -/
+theorem memOk_sub {cd : Call} {L : Loops} {env : Env} {g : List Node} {small big : List Seg}
+    {mem : Nat → Nat} (hs : memSub small big = true) (h : MemOk μ cd L env g big mem) :
+    MemOk μ cd L env g small mem := by
+  have hall := allSub_mem small hs
+  have hat : ∀ w, w ∈ small → ∃ off, w.place = .lit off := fun w hw => by
+    have := hall w hw
+    unfold segSub at this
+    split at this
+    · rename_i off hp
+      exact ⟨off, hp⟩
+    · cases this
+  intro asm _
+  obtain ⟨ew, eb⟩ := tags_at asm small hat
+  obtain ⟨bigW, bigB⟩ := h none trivial
+  constructor
+  · intro o t ht
+    rw [ew] at ht
+    obtain ⟨w, hw, hp, _⟩ := wordTag_mem small o t ht
+    have := hall w hw
+    simp only [segSub, hp, ht, Bool.and_eq_true, decide_eq_true_eq] at this
+    exact bigW o t this.1
+  · intro k t i ht
+    rw [eb] at ht
+    obtain ⟨w, hw, off, hp, h1, h2⟩ := byteTag_mem small k _ ht
+    have hsub := hall w hw
+    have hbytes : bytesSub small big off w.len = true → byteTag none big k = some (t, i) := fun hb => by
+      have := bytesSub_get w.len off hb (k - off) (by omega) (t, i) (by rwa [show off + (k - off) = k by omega])
+      rwa [show off + (k - off) = k by omega] at this
+    have hfound : byteTag none big k = some (t, i) := by
+      simp only [segSub, hp] at hsub
+      split at hsub
+      · rename_i t' hword
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true] at hsub
+        rcases hsub.2 with hlen | hb
+        · have hsmall := wordTag_bytes none small off t' hword (k - off) (by omega)
+          rw [show off + (k - off) = k by omega, ht] at hsmall
+          have hbig := wordTag_bytes none big off t' hsub.1 (k - off) (by omega)
+          rw [show off + (k - off) = k by omega] at hbig
+          rw [hbig, ← hsmall]
+        · exact hbytes hb
+      · exact hbytes hsub
+    exact bigB k t i hfound
+
+/-! ### Bytes of memory -/
+
+theorem mapOpt_sound {f : Nat → Option Nat} {d : Nat → Nat} : ∀ (xs ys : List Nat),
+    (∀ x y, f x = some y → d x = y) → mapOpt f xs = some ys → xs.map d = ys
+  | [], ys, _, h => by simpa [mapOpt] using h
+  | x :: xs, ys, hf, h => by
+      simp only [mapOpt] at h
+      split at h
+      · rename_i y ys' hx hxs
+        cases h
+        simp [hf x y hx, mapOpt_sound xs ys' hf hxs]
+      · cases h
+
+/-- Where the bit has the value given, the node has the value found. -/
+theorem evalAt_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {b v : Nat}
+    (hb : den μ cd L env g b = v) : ∀ (fuel p k : Nat), evalAt c b v fuel p = some k → den μ cd L env g p = k
+  | 0, _, _, h => by simp [evalAt] at h
+  | fuel + 1, p, k, h => by
+      simp only [evalAt] at h
+      split at h
+      · rename_i hp
+        cases h
+        rw [hp]
+        exact hb
+      · split at h
+        · rename_i k' hn
+          cases h
+          exact den_num μ cd L env g (ctx_node hc hn)
+        · rename_i o args hn
+          split at h
+          · rename_i hcond
+            split at h
+            · rename_i vals hm
+              cases h
+              rw [den_op μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hcond.2),
+                mapOpt_sound args vals (fun x y hx => evalAt_sound hc hb fuel x y hx) hm]
+            · cases h
+          · cases h
+        · cases h
+
+/-- What is known of one of a bit's two places, the bit's value given or not. -/
+theorem reach_when {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option (Nat × Nat)}
+    (ha : AsmOk μ cd L env g asm) (b v off : Nat) :
+    (den μ cd L env g b = v →
+      (Place.when b v off).reach asm = .here off ∨ (Place.when b v off).reach asm = .maybe off) ∧
+    (den μ cd L env g b ≠ v →
+      (Place.when b v off).reach asm = .absent ∨ (Place.when b v off).reach asm = .maybe off) := by
+  cases asm with
+  | none => simp [Place.reach]
+  | some p =>
+    obtain ⟨b', v'⟩ := p
+    have ha' : den μ cd L env g b' = v' := ha
+    by_cases hb : b' = b
+    · subst hb
+      by_cases hv : v' = v
+      · subst hv
+        exact ⟨fun _ => Or.inl (by simp [Place.reach]), fun h => absurd ha' h⟩
+      · exact ⟨fun h => absurd (ha'.symm.trans h) hv, fun _ => Or.inl (by simp [Place.reach, hv])⟩
+    · exact ⟨fun _ => Or.inr (by simp [Place.reach, hb]), fun _ => Or.inr (by simp [Place.reach, hb])⟩
+
+/-- A write made at the offset tagged `d`, remembered at the places
+    `placesOf` gives: the bytes there are the word's, and the rest of memory
+    is as it was. -/
+theorem memOk_places {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {d : Tag}
+    {a : Nat} (hd : TagOk μ cd L env g d a) {w w' : List Nat} {ps : List Place}
+    (hp : placesOf c d w = some (ps, w')) {n : Nat} {t : Tag} {s v : Nat} (hv : TagOk μ cd L env g t v)
+    {ws : List Seg} {mem mem' : Nat → Nat}
+    (hin : ∀ k, a ≤ k → k < a + n → mem' k % 256 = (bytesOf 32 v).getD (s + (k - a)) 0)
+    (hout : ∀ k, (k < a ∨ a + n ≤ k) → mem' k = mem k) (hw : n = 32 → s = 0 → v < W)
+    (hm : MemOk μ cd L env g ws mem) : MemOk μ cd L env g (segsAt n t s ps ++ ws) mem' := by
+  unfold placesOf at hp
+  split at hp
+  · rename_i w0 o
+    cases hp
+    have ha : a = o := hd
+    subst ha
+    intro asm hasm
+    exact holds_here (w := ⟨.lit a, n, t, s⟩) rfl hv hin hout hw (hm asm hasm)
+  · rename_i p b w1
+    split at hp
+    · rename_i c0 c1 h0 h1
+      split at hp
+      · rename_i hbit
+        cases hp
+        have ha : a = den μ cd L env g p := hd.1
+        intro asm hasm
+        simp only [segsAt, List.cons_append, List.nil_append]
+        obtain ⟨hyes0, hno0⟩ := reach_when hasm b 0 c0
+        obtain ⟨hyes1, hno1⟩ := reach_when hasm b 1 c1
+        rcases isBit_sound (cd := cd) (L := L) (env := env) hc hbit with hz | hone
+        · have e : a = c0 := ha.trans (evalAt_sound hc hz _ _ _ h0)
+          subst e
+          have hidle : Holds μ cd L env g asm (⟨.when b 1 c1, n, t, s⟩ :: ws) mem := by
+            rcases hno1 (by omega) with r | r
+            · exact holds_absent r (hm asm hasm)
+            · exact holds_maybe r (fun _ _ => rfl) (hm asm hasm)
+          rcases hyes0 hz with r | r
+          · exact holds_here (w := ⟨.when b 0 a, n, t, s⟩) r hv hin hout hw hidle
+          · exact holds_maybe (w := ⟨.when b 0 a, n, t, s⟩) r hout hidle
+        · have e : a = c1 := ha.trans (evalAt_sound hc hone _ _ _ h1)
+          subst e
+          have hreal : Holds μ cd L env g asm (⟨.when b 1 a, n, t, s⟩ :: ws) mem' := by
+            rcases hyes1 hone with r | r
+            · exact holds_here (w := ⟨.when b 1 a, n, t, s⟩) r hv hin hout hw (hm asm hasm)
+            · exact holds_maybe (w := ⟨.when b 1 a, n, t, s⟩) r hout (hm asm hasm)
+          rcases hno0 (by omega) with r | r
+          · exact holds_absent r hreal
+          · exact holds_maybe r (fun _ _ => rfl) hreal
+      · cases hp
+    · cases hp
+  · cases hp
+
+theorem dataTag_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {o t : Tag} {ov : Nat} {w w' : List Nat} (ho : TagOk μ cd L env g o ov)
+    (h : dataTag μ c o w = some (t, w')) : TagOk μ cd L env g t (cd ov) := by
+  unfold dataTag at h
+  split at h
+  · rename_i w0 off
+    cases h
+    have : ov = off := ho
+    subst this
+    rfl
+  · rename_i r w1 _
+    split at h
+    · rename_i x hn
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨ev, _⟩ := exactIs_sound hc ho hcond.2
+        exact ⟨by rw [den_read μ cd L env g (ctx_node hc hn) hcond.1, ev], Call.word_lt cd ov⟩
+      · cases h
+    · cases h
+  · cases h
+
+/-- Where a bit's value is given, an `ite` on the bit is its arm. -/
+theorem armOf_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {asm : Option (Nat × Nat)} (ha : AsmOk μ cd L env g asm) (x : Nat) :
+    den μ cd L env g (armOf c asm x) = den μ cd L env g x := by
+  unfold armOf
+  split
+  · rename_i b v b' y z hn
+    have hb : den μ cd L env g b = v := ha
+    split
+    · rename_i hcond
+      obtain ⟨rfl, hbx, hy, hz⟩ := hcond
+      rw [den_ite μ cd L env g (ctx_node hc hn) hbx hy hz, hb]
+      split <;> rfl
+    · rfl
+  · rfl
+
+theorem checkBytes_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {asm : Option (Nat × Nat)} {ws : List Seg} {mem : Nat → Nat} (hh : Holds μ cd L env g asm ws mem) {x : Nat} :
+    ∀ (n o f : Nat), checkBytes μ c asm ws x o f n = true →
+      ∀ j, j < n → mem (o + j) % 256 = (bytesOf 32 (den μ cd L env g x)).getD (f + j) 0
+  | 0, _, _, _, _, hj => by omega
+  | n + 1, o, f, h, j, hj => by
+      simp only [checkBytes, Bool.and_eq_true] at h
+      obtain ⟨h0, hrest⟩ := h
+      cases j with
+      | zero =>
+        split at h0
+        · rename_i t i hbt
+          simp only [Bool.and_eq_true, beq_iff_eq] at h0
+          obtain ⟨hi, hex⟩ := h0
+          subst hi
+          obtain ⟨v, hv, hb⟩ := hh.2 o t i hbt
+          rw [← (exactIs_sound hc hv hex).1]
+          simpa using hb
+        · cases h0
+      | succ j =>
+        have := checkBytes_sound hc hh n (o + 1) (f + 1) hrest j (by omega)
+        rwa [show o + 1 + j = o + (j + 1) by omega, show f + 1 + j = f + (j + 1) by omega] at this
+
+theorem checkParts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {asm : Option (Nat × Nat)} (ha : AsmOk μ cd L env g asm) {ws : List Seg} {mem : Nat → Nat}
+    (hh : Holds μ cd L env g asm ws mem) :
+    ∀ (xs : List Nat) (cuts : List (Nat × Nat)) (o : Nat), checkParts μ c asm ws o xs cuts = true →
+      bytesAt mem o (cutsLen cuts) = cutBytes (xs.map (den μ cd L env g)) cuts
+  | [], [], _, _ => rfl
+  | x :: xs, (f, n) :: cuts, o, h => by
+      simp only [checkParts, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨hfit, hb⟩, hrest⟩ := h
+      have hfirst := bytesAt_cut mem (bytesOf 32 (den μ cd L env g x)) n o f (by rw [bytesOf_length]; exact hfit)
+        (fun j hj => by
+          have := checkBytes_sound hc hh n o f hb j hj
+          rwa [armOf_sound hc ha] at this)
+      simp only [cutsLen, List.map, cutBytes]
+      rw [bytesAt_add, hfirst, checkParts_sound hc ha hh xs cuts (o + n) hrest, wordBytes_eq]
+  | [], _ :: _, _, h => by simp [checkParts] at h
+  | _ :: _, [], _, h => by simp [checkParts] at h
+
+theorem hashOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {ws : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g ws mem) {o : Nat} {xs : List Nat}
+    {cuts : List (Nat × Nat)} {bw : Nat} (h : hashOk μ c ws o xs cuts bw = true) :
+    bytesAt mem o (cutsLen cuts) = cutBytes (xs.map (den μ cd L env g)) cuts := by
+  cases bw with
+  | zero => exact checkParts_sound hc (asm := none) trivial (hm none trivial) xs cuts o h
+  | succ b =>
+    simp only [hashOk, Bool.and_eq_true] at h
+    obtain ⟨⟨hbit, h0⟩, h1⟩ := h
+    rcases isBit_sound (cd := cd) (L := L) (env := env) hc hbit with hz | hone
+    · exact checkParts_sound hc (asm := some (b, 0)) hz (hm _ hz) xs cuts o h0
+    · exact checkParts_sound hc (asm := some (b, 1)) hone (hm _ hone) xs cuts o h1
+
+/-- The steps `cbytes` accepts: the machine writes what the state then
+    remembers, or hashes the bytes the `hash` node names. -/
+theorem cbytes_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
+    (h : cbytes μ c i nxt s w = some (s', w')) :
+    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk μ cd L env g s' m' := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  simp only at hs hm
+  unfold cbytes at h
+  split at h
+  · rename_i p v ts htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i ps w1 hp
+      split at h
+      · rename_i hb
+        cases h
+        obtain ⟨a, sl0, rfl, ha, hs1⟩ := rel_cons hs
+        obtain ⟨vv, sl, rfl, hv, hrest⟩ := rel_cons hs1
+        refine ⟨⟨nxt, sl, storeWord mem a vv⟩, by simp [execI], rfl, hrest, ?_⟩
+        show MemOk μ cd L env g _ (storeWord mem a vv)
+        exact memOk_places hc ha hp hv
+          (fun k h1 h2 => by rw [storeWord_in mem a vv h1 h2, Nat.zero_add, getD_bytesOf_mod])
+          (fun k hk => storeWord_out mem a vv hk) (fun _ _ => tagOk_lt hv hb) hm
+      · cases h
+    · cases h
+  · rename_i d v ts htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i ps w1 hp
+      cases h
+      obtain ⟨a, sl0, rfl, ha, hs1⟩ := rel_cons hs
+      obtain ⟨vv, sl, rfl, hv, hrest⟩ := rel_cons hs1
+      refine ⟨⟨nxt, sl, storeByte mem a vv⟩, by simp [execI], rfl, hrest, ?_⟩
+      show MemOk μ cd L env g _ (storeByte mem a vv)
+      exact memOk_places hc ha hp hv
+        (fun k h1 h2 => by
+          have : k = a := by omega
+          rw [this, Nat.sub_self, Nat.add_zero, getD_bytesOf_last]
+          simp [storeByte])
+        (fun k hk => by
+          simp only [storeByte]
+          rw [if_neg (by omega)])
+        (fun h _ => by omega) hm
+    · cases h
+  · rename_i d o n ts htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i t w1 hdt
+      split at h
+      · rename_i ps w2 hp
+        split at h
+        · rename_i hn
+          cases h
+          obtain ⟨a, sl0, rfl, ha, hs1⟩ := rel_cons hs
+          obtain ⟨ov, sl1, rfl, ho, hs2⟩ := rel_cons hs1
+          obtain ⟨sl, rfl, hrest⟩ := rel_lit hs2
+          refine ⟨⟨nxt, sl, copyData cd.data ov a n mem⟩, by simp [execI], rfl, hrest, ?_⟩
+          show MemOk μ cd L env g _ (copyData cd.data ov a n mem)
+          exact memOk_places hc ha hp (dataTag_sound hc ho hdt)
+            (fun k h1 h2 => by
+              simp only [copyData]
+              rw [if_pos ⟨h1, h2⟩, Nat.zero_add, Nat.mod_mod]
+              exact (getD_loadWord cd.data ov (by omega)).symm)
+            (fun k hk => by
+              simp only [copyData]
+              rw [if_neg (by omega)])
+            (fun _ _ => Call.word_lt cd ov) hm
+        · cases h
+      · cases h
+    · cases h
+  · rename_i o len ts htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i r bw w1
+      split at h
+      · rename_i args cuts hn
+        split at h
+        · rename_i hcond
+          cases h
+          obtain ⟨hlen, hbelow, hok⟩ := hcond
+          obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+          obtain ⟨sl1, rfl, hrest⟩ := rel_lit hs1
+          have hbytes := hashOk_sound hc hm hok
+          refine ⟨⟨nxt, cd.hashParts (args.map (den μ cd L env g)) cuts :: sl1, mem⟩, ?_, rfl, ⟨⟨?_, ?_⟩, hrest⟩, hm⟩
+          · simp only [execI]
+            rw [hlen, hbytes]
+            rfl
+          · exact (den_hash μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hbelow)).symm
+          · exact Nat.mod_lt _ (by decide)
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+theorem cstep_next [Modulus μ]
+ {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s s' : CState} {w w' : List Nat} {m : Machine}
     (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .next s' w') :
     ∃ m', step cd c.code m = .next m' ∧ StateOk μ cd L env g s' m' := by
@@ -1530,7 +2153,11 @@ theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
             · rename_i s1 w1 hstore
               cases h
               exact cstore_next hc hst hmem hstore
-            · exact cexec_next hc hst hmem h
+            · split at h
+              · rename_i s1 w1 hbytes
+                cases h
+                exact cbytes_next hc hst hmem hbytes
+              · exact cexec_next hc hst hmem h
     obtain ⟨m', hm', hok⟩ := hgoal
     refine ⟨m', ?_, hok⟩
     unfold step
@@ -1556,7 +2183,9 @@ theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         · cases h
         · split at h
           · cases h
-          · exact cexec_done hc hst hmem h
+          · split at h
+            · cases h
+            · exact cexec_done hc hst hmem h
   · cases h
 
 theorem reaches_next {cd : Call} {code : List Nat} {m m' : Machine} {out : Outcome}
@@ -1847,8 +2476,10 @@ theorem choose_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List 
   obtain ⟨⟨hpc, hslots⟩, hmem⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hm
   refine ⟨by rw [mpc, hpc], all2_rel (slotChoose_sound hc hfact) _ _ _ hslots mst, ?_⟩
-  rw [hmem]
-  exact mmem
+  rcases Bool.or_eq_true _ _ |>.mp hmem with he | hsub
+  · rw [of_decide_eq_true he]
+    exact mmem
+  · exact memOk_sub hsub mmem
 
 /-- SEGMENT. An accepted segment carries any machine its first state describes
     to one its last state describes; what holds from there holds from here. -/
@@ -1930,7 +2561,7 @@ theorem last_held [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
   rw [outcomeOf_held hr]
   exact last_sound hc h hm
 
-theorem readLits_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
+theorem readLits_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List Seg}
     {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
     ∀ (n off : Nat) (ws : List Nat), readLits mt off n = some ws → readWords mem off n = ws
   | 0, _, ws, h => by simpa [readLits, readWords] using h
@@ -1998,6 +2629,6 @@ theorem revert_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data
 
 /-- The machine starts as the first checker state says: at offset 0, empty. -/
 theorem start_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : StateOk μ cd L env g ⟨0, [], []⟩ ⟨0, [], fun _ => 0⟩ :=
-  ⟨rfl, by simp [Rel], fun k t h => by simp [lookup] at h⟩
+  ⟨rfl, by simp [Rel], memOk_nil' _⟩
 
 end Adder

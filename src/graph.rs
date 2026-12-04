@@ -80,6 +80,12 @@ pub enum FNode {
     Value,
     /// The hash of that many of these words, one after another: up to four.
     Hash(u8, [u32; 4]),
+    /// The hash of bytes of that many of these words: of each, as many bytes
+    /// as its cut's second number from the byte that is its first, byte 0
+    /// being the most significant.
+    HashOf(u8, [u32; 4], [(u8, u8); 4]),
+    /// Byte `i` of a word, the first the most significant: `(i, word)`.
+    Byte(u32, u32),
 }
 
 /// The words a hash takes.
@@ -113,6 +119,14 @@ impl FNode {
                 }
                 Hash(count, read)
             }
+            HashOf(count, words, cuts) => {
+                let mut read = words;
+                for word in &mut read[..count as usize] {
+                    *word = to(*word);
+                }
+                HashOf(count, read, cuts)
+            }
+            Byte(a, b) => Byte(to(a), to(b)),
             Add(a, b) => Add(to(a), to(b)),
             Mul(a, b) => Mul(to(a), to(b)),
             Ite(c, x, y) => Ite(to(c), to(x), to(y)),
@@ -323,7 +337,8 @@ impl FGraph {
                     out.loop_out(spec, j, matches!(node, FNode::WLoop(..)))
                 }
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
-                hash @ FNode::Hash(..) => out.node(hash.reading(t)),
+                hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
+                FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
                 FNode::Ite(c, x, y) => out.node(FNode::Ite(t(c), t(x), t(y))),
                 FNode::Neg(a) => out.node(FNode::Neg(t(a))),
                 FNode::OfWord(a) => out.node(FNode::OfWord(t(a))),
@@ -504,7 +519,11 @@ impl FGraph {
                 FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
-                FNode::Hash(..) => panic!("a hash is not evaluated here"),
+                FNode::Hash(..) | FNode::HashOf(..) => panic!("a hash is not evaluated here"),
+                FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
+                    Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
+                    _ => U256::ZERO,
+                },
                 FNode::Neg(a) => (p - v[a as usize] % p) % p,
                 FNode::Word(offset) => word(offset),
                 FNode::Num(c) => c,
@@ -696,6 +715,17 @@ pub fn parse(text: &str) -> Parsed {
                 }
                 graph.node(FNode::Hash(args.len() as u8, words))
             }
+            "hash" => {
+                assert!(args.len() <= 4, "a hash of bytes of more than four words");
+                let (mut words, mut cuts) = ([0u32; 4], [(0u8, 0u8); 4]);
+                for (i, part) in args.iter().enumerate() {
+                    let fields: Vec<u32> = part.split(':').map(|field| field.parse().expect("number")).collect();
+                    words[i] = here[fields[0] as usize];
+                    cuts[i] = (fields[1] as u8, fields[2] as u8);
+                }
+                graph.node(FNode::HashOf(args.len() as u8, words, cuts))
+            }
+            "byte" => graph.node(FNode::Byte(at(0), at(1))),
             "value" => graph.node(FNode::Value),
             "O" => {
                 outputs = (0..args.len()).map(at).collect();
@@ -779,6 +809,11 @@ impl FGraph {
                     let words: Vec<String> = hashed(count, &words).iter().map(|word| word.to_string()).collect();
                     format!("keccak {}\n", words.join(" "))
                 }
+                FNode::HashOf(count, words, cuts) => {
+                    let parts: Vec<String> = (0..count as usize).map(|i| format!("{}:{}:{}", words[i], cuts[i].0, cuts[i].1)).collect();
+                    format!("hash {}\n", parts.join(" "))
+                }
+                FNode::Byte(i, a) => format!("byte {i} {a}\n"),
                 FNode::Value => "value\n".to_string(),
             };
         }

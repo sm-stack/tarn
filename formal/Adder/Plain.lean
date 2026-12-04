@@ -20,7 +20,7 @@ may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`. A
 loop is `iterate`, whose state is a number or a tuple of numbers of any
 kind. A function may take the call itself and read its data at an offset it
 computes, its length and the value sent (`dataSize`, `callValue`), and
-hash words (`keccak`).
+hash words (`keccak`) or bytes of words (`keccakOf`).
 Not here: signed arithmetic.
 -/
 import Adder.Lang
@@ -74,7 +74,11 @@ def wshl (shift a : Nat) : Nat := if shift < 256 then (a * 2 ^ shift) % 2 ^ 256 
 /-- `a` shifted right by `shift` bits; 0 from 256 bits on. -/
 def wshr (shift a : Nat) : Nat := if shift < 256 then a / 2 ^ shift else 0
 
+/-- Byte `i` of `a`, byte 0 being the most significant; 0 from byte 32 on. -/
+def wbyte (i a : Nat) : Nat := if i < 32 then a / 256 ^ (31 - i) % 256 else 0
+
 /-! ### Arithmetic modulo `m`
+
 
 An operand may be any word: it is read as its residue. `m` is the same
 number wherever one function uses these. -/
@@ -159,6 +163,14 @@ def callValue (cd : Call) : Nat := cd.value % 2 ^ 256
     big end first, one word after another. Nothing is assumed of that hash;
     on the EVM it is Keccak-256. -/
 def keccak (cd : Call) (words : List Nat) : Nat := cd.hashWords words
+
+/-- The hash of bytes of some words: of each part `(word, start, len)`, the
+    `len` bytes of the word from its byte `start` on, byte 0 being the most
+    significant, one part's after another's (`cutBytes`, in `Lang.lean`).
+    `keccak cd [a, b]` hashes what `keccakOf cd [(a, 0, 32), (b, 0, 32)]`
+    does. -/
+def keccakOf (cd : Call) (parts : List (Nat × Nat × Nat)) : Nat :=
+  cd.hashParts (parts.map (·.1)) (parts.map (·.2))
 
 /-! ### A loop
 

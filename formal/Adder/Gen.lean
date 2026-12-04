@@ -82,7 +82,7 @@ def op : Op → String
   | .add => ".add" | .mul => ".mul" | .sub => ".sub" | .div => ".div" | .sdiv => ".sdiv"
   | .mod => ".mod" | .smod => ".smod" | .addmod => ".addmod" | .mulmod => ".mulmod" | .exp => ".exp"
   | .lt => ".lt" | .slt => ".slt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .or => ".or"
-  | .xor => ".xor" | .not => ".not" | .shl => ".shl" | .shr => ".shr" | .sar => ".sar"
+  | .xor => ".xor" | .not => ".not" | .shl => ".shl" | .shr => ".shr" | .sar => ".sar" | .byte => ".byte"
 
 def node : Node → String
   | .input off => s!".input {off}"
@@ -97,6 +97,8 @@ def node : Node → String
   | .size => ".size"
   | .value => ".value"
   | .keccak args => s!".keccak [{", ".intercalate (args.map toString)}]"
+  | .hash args cuts =>
+    s!".hash [{", ".intercalate (args.map toString)}] [{", ".intercalate (cuts.map fun (start, len) => s!"({start}, {len})")}]"
   | .num c => s!".num {hex c}"
   | .ofWord x => s!".ofWord {x}"
   | .op o args => s!".op {op o} [{", ".intercalate (args.map toString)}]"
@@ -114,6 +116,7 @@ def instr : Instr → String
   | .cdsize => ".cdsize"
   | .callvalue => ".callvalue"
   | .keccak => ".keccak" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
+  | .byte => ".byte" | .mstore8 => ".mstore8" | .cdcopy => ".cdcopy"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret" | .revert => ".revert"
   | .push v => s!".push {hex v}"
@@ -140,8 +143,13 @@ def tag : Tag → String
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
+def place : Place → String
+  | .lit off => s!".lit {off}"
+  | .past n off => s!".past {n} {off}"
+  | .when b v off => s!".when {b} {v} {off}"
+
 def state (s : CState) : String :=
-  let mem := s.mem.map fun (off, t) => s!"({off}, {tag t})"
+  let mem := s.mem.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
   s!"⟨{s.pc}, {list (s.tags.map tag)}, {list mem}⟩"
 
 /-- Numbers, a few per line. -/
@@ -230,6 +238,7 @@ def opNamed : String → Option Op
   | "wmulmod" => some .mulmod | "wexp" => some .exp | "S" => some .lt | "slt" => some .slt
   | "E" => some .eq | "Z" => some .iszero | "D" => some .and | "or" => some .or | "xor" => some .xor
   | "not" => some .not | "shlby" => some .shl | "shrby" => some .shr | "sar" => some .sar
+  | "byte" => some .byte
   | _ => none
 
 /-- A node of a kernel of words from its line of graph text. -/
@@ -242,6 +251,11 @@ def parseNode (line : String) : Option Node :=
   | ["size"] => some .size
   | ["value"] => some .value
   | "keccak" :: args => (args.mapM String.toNat?).map .keccak
+  | "hash" :: parts => do
+    let cut ← parts.mapM fun part => match part.splitOn ":" with
+      | [x, start, len] => do return ((← x.toNat?), (← start.toNat?), (← len.toNat?))
+      | _ => none
+    return .hash (cut.map (·.1)) (cut.map (·.2))
   | ["WV", j] => j.toNat?.map .wvar
   | "WL" :: b :: count :: j :: init => do
     return .wloop (← b.toNat?) (← count.toNat?) (← init.mapM String.toNat?) (← j.toNat?)
@@ -614,7 +628,7 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
   let isLoop (f : Fact) : Bool := match nodeOf f with | some (.wloop _ _ _ _) => true | _ => false
   let isRead (f : Fact) : Bool := match nodeOf f with | some (.read _) => true | _ => false
   let isCall (f : Fact) : Bool := match nodeOf f with | some .size | some .value => true | _ => false
-  let isHash (f : Fact) : Bool := match nodeOf f with | some (.keccak _) => true | _ => false
+  let isHash (f : Fact) : Bool := match nodeOf f with | some (.keccak _) | some (.hash ..) => true | _ => false
   let isSum (f : Fact) : Bool := match f.pre.head?.bind (entries[·]?) with
     | some (.lin _) => true
     | _ => false
@@ -881,8 +895,9 @@ structure Written where
   defs : String := ""
   /-- One `decide` each. -/
   checks : String := ""
-  /-- What holds from each join, in the order Lean must read them. -/
-  joins : String := ""
+  /-- What holds from each join, each after those it uses: the order Lean
+      must read them in. -/
+  joins : List String := []
   /-- Where the sides of the branch being followed ended. -/
   ends : List (String × CState) := []
 
@@ -969,9 +984,10 @@ def loopNode (nodes : List Node) (b count : Nat) (init : List Nat) (j : Nat) : O
 def headState (arrive : CState) (size : Nat) (order : List Nat) : CState :=
   let order := if order.isEmpty then size :: List.range size else order
   let slot (s : Nat) : Tag := if s = size then .exact size else .is s
-  -- Of memory the head keeps the literals: a table. What else was written is forgotten.
+  -- Of memory the head keeps the literal words that are still read as
+  -- written: a table. What else was written is forgotten.
   let lits := arrive.mem.filter fun
-    | (_, .lit _) => true
+    | ⟨.lit off, 32, .lit c, 0⟩ => wordTag none arrive.mem off == some (.lit c)
     | _ => false
   ⟨arrive.pc, order.map slot ++ arrive.tags.drop (size + 1), lits⟩
 
@@ -1137,6 +1153,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         modify fun w => { w with ends := (nameEnd, e) :: w.ends }
         return s!"(join{i} cd {known} _ (choose_sound ctx_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
       let fact (nz : Bool) : Fact := ⟨s!"c{i}", cond, nz⟩
+      let before := (← get).joins.length
       let termT ← follow μ c r (facts ++ [fact true]) (side true) taken sT nameT s!"h{i}"
       let termE ← follow μ c r (facts ++ [fact false]) (side false) other sE nameE s!"h{i}"
       let (nameEendE, endE, nameEndT, endT) ← match (← get).ends with
@@ -1144,17 +1161,24 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           modify fun w => { w with ends := older }
           pure (ne, e, nt, t)
         | _ => throw "a side of a branch does not reach its join"
-      if endT.pc ≠ endE.pc ∨ endT.tags.length ≠ endE.tags.length ∨ endT.mem ≠ endE.mem then
+      if endT.pc ≠ endE.pc ∨ endT.tags.length ≠ endE.tags.length then
         throw s!"the sides of the branch on node {cond} do not meet"
-      let joined : CState := ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags, endT.mem⟩
+      -- Where the sides wrote memory differently, the join remembers none of it.
+      let joined : CState :=
+        ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags, if endT.mem = endE.mem then endT.mem else []⟩
       let nameJ ← addState joined
       addCheck s!"choose{i}t" s!"chooseOk μ ctx {cond} true {nameEndT} {nameJ}"
       addCheck s!"choose{i}f" s!"chooseOk μ ctx {cond} false {nameEendE} {nameJ}"
+      let sides := (← get).joins.length - before
       let restTerm ← follow μ c r facts atJoin rest joined nameJ "h"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
-      modify fun w => { w with joins := w.joins ++
-        s!"theorem join{i} (cd : Call){binders} (m : Machine)\n" ++
-        s!"    (h : StateOk μ cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n" }
+      -- After what follows the join, which it uses, and before the joins
+      -- inside its sides, which use it.
+      let text := s!"theorem join{i} (cd : Call){binders} (m : Machine)\n" ++
+        s!"    (h : StateOk μ cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n"
+      modify fun w =>
+        let inside := (w.joins.drop before).take sides
+        { w with joins := w.joins.take before ++ w.joins.drop (before + sides) ++ [text] ++ inside }
       return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
@@ -1176,7 +1200,7 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   let mut out := header t ["Adder.Refine"] ++ modulusDefs μ source ++ lowerDefs l codeHex
   out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
   out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
-  out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ written.joins
+  out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ String.join written.joins
   out := out ++ "/-- The code does what the kernel of words says. -/\n"
   out := out ++ "theorem run (cd : Call) :\n"
   out := out ++ s!"    Runs cd ctx.code {reading.goal} :=\n"
@@ -1359,7 +1383,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     out := out ++ "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
     out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
     out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
-    out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
+    out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ String.join written.joins
     out := out ++ "/-- From the function's entry the code does what the kernel of words says. -/\n"
     out := out ++ "theorem fn (cd : Call) (m : Machine)\n"
     out := out ++ s!"    (h : StateOk μ cd {low} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
@@ -1526,9 +1550,10 @@ def mutants (μ : Nat) (c : Ctx) (code witness : List Nat) : List Mutant :=
   (match findInstr code (· == .mload) with
     | some (pc, _, _) => [⟨"a word read from another place in memory", flip (pc - 1) (· ^^^ 0x20), witness⟩]
     | none => []) ++
-  -- The length, a PUSH0 for the offset, then KECCAK256: one word more.
+  -- The length, a PUSH0 or a PUSH1 for the offset, then KECCAK256: one word more.
   (match findInstr code (· == .keccak) with
-    | some (pc, _, _) => [⟨"a hash over another length of memory", flip (pc - 2) (· + 0x20), witness⟩]
+    | some (pc, _, _) =>
+      [⟨"a hash over another length of memory", flip (if code.getD (pc - 1) 0 == 0x5f then pc - 2 else pc - 3) (· + 0x20), witness⟩]
     | none => []) ++
   -- The place of the second word hashed, pushed before its MSTORE: a word further.
   (match findInstr code (· == .keccak), findInstr code (· == .mstore) 1 with
@@ -1646,7 +1671,102 @@ def storeMutants (μ : Nat) (a : Against) (code witness : List Nat) : List (Muta
             | _ => []
           shifted ++ unbit
       | _ => []
-    (⟨"the two words a store at a chosen place leaves, exchanged", code, exchanged⟩, none) :: rest
+    -- Only the store that leaves two `ite` nodes names them: `byteMutants`
+    -- has the cases of a store at one of a bit's two places.
+    match c.node o with
+    | some (.op .shl _) => (⟨"the two words a store at a chosen place leaves, exchanged", code, exchanged⟩, none) :: rest
+    | _ => []
+
+/-- The states the checker goes through on the honest code, each with the
+    witness it has left. -/
+def trail (μ : Nat) (c : Ctx) (witness : List Nat) : List (CState × List Nat) :=
+  go 100000 ⟨0, [], []⟩ witness []
+where
+  go : Nat → CState → List Nat → List (CState × List Nat) → List (CState × List Nat)
+    | 0, _, _, acc => acc.reverse
+    | fuel + 1, s, w, acc =>
+      match cstep μ c s w with
+      | .next s' w' => go fuel s' w' ((s, w) :: acc)
+      | _ => ((s, w) :: acc).reverse
+
+/-- Corruptions that only the rules on bytes of memory refuse (`cbytes`),
+    each at the first instruction of its kind.
+    A store at one of a bit's two places: the witness naming the place
+    itself for the bit; and a word that is no bit in the bit's place, the
+    code and the kernel of words agreeing up to the store.
+    A copy of calldata: half as many bytes, so that half of the word stored
+    there before stays in what the hash takes; and the witness naming
+    another node for the calldata word.
+    A byte stored one place off.
+    A hash of bytes: from one byte later, of one byte fewer, and one whose
+    words a bit places checked as if none did. -/
+def byteMutants (μ : Nat) (a : Against) (code witness : List Nat) : List (Mutant × Option (List Node)) :=
+  let c := a.context code
+  let run := trail μ c witness
+  let taken (w : List Nat) : Nat := witness.length - w.length
+  let first (p : Instr → CState → List Nat → Bool) : Option (CState × List Nat) :=
+    run.find? fun (s, w) => match c.instr s.pc with
+      | some (i, _) => p i s w
+      | none => false
+  let pushed (pc v : Nat) : Bool := 2 ≤ pc && code.getD (pc - 2) 0 == 0x60 && code.getD (pc - 1) 0 == v
+  let placed : List (Mutant × Option (List Node)) :=
+    match first fun i s w => i == .mstore && (match s.tags with
+      | .is p :: _ => (placesOf c (.is p) w).isSome
+      | _ => false) with
+    | some (⟨_, .is p :: _, _⟩, w@(b :: _)) =>
+      let turned (byte : Nat) (now : Node) : List (Mutant × Option (List Node)) :=
+        -- The instruction that makes the bit: the first that takes it from the witness.
+        match (run.zip (run.drop 1)).find? fun ((_, before), (_, after)) =>
+          before.head? == some b && after.length < before.length with
+        | some ((made, _), _) =>
+          [(⟨"a store at a place chosen by a word that is no bit", code.set made.pc byte, witness⟩,
+            some (a.nodes.set b now))]
+        | none => []
+      (⟨"a store at a place said to rest on a word that is no bit", code, witness.set (taken w) p⟩, none) ::
+        (match c.node b with
+          | some (.op .and args) => turned 0x17 (.op .or args)
+          | some (.op .lt args) => turned 0x18 (.op .xor args)
+          | some (.op .slt args) => turned 0x18 (.op .xor args)
+          | some (.op .eq args) => turned 0x18 (.op .xor args)
+          | some (.op .iszero args) => turned 0x19 (.op .not args)
+          | _ => [])
+    | _ => []
+  let copied : List (Mutant × Option (List Node)) :=
+    match first fun i _ _ => i == .cdcopy with
+    | some (⟨pc, _ :: _ :: .lit n :: _, _⟩, w) =>
+      (match lastBefore code (· == .push n) pc with
+        | some at_ =>
+          if code.getD at_ 0 == 0x60 && n % 2 == 0 && 0 < n then
+            [(⟨"a copy of half its bytes into what a hash takes: half of the word stored there before stays",
+              code.set (at_ + 1) (n / 2), witness⟩, none)]
+          else []
+        | none => []) ++
+      (if w.isEmpty then [] else
+        [(⟨"a copy of a calldata word said to be another node", code, witness.set (taken w) 0⟩, none)])
+    | _ => []
+  let byte : List (Mutant × Option (List Node)) :=
+    match first fun i _ _ => i == .mstore8 with
+    | some (⟨pc, .lit o :: _, _⟩, _) =>
+      if pushed pc o then [(⟨"a byte of a hash stored one place off", code.set (pc - 1) (o ^^^ 1), witness⟩, none)] else []
+    | _ => []
+  let hashed : List (Mutant × Option (List Node)) :=
+    match first fun i _ w => i == .keccak && (match w with
+      | r :: _ => (match c.node r with
+        | some (.hash ..) => true
+        | _ => false)
+      | [] => false) with
+    | some (⟨pc, .lit o :: .lit len :: _, _⟩, w@(r :: bw :: _)) =>
+      (if pushed pc o then
+        [(⟨"a hash of bytes from one byte later", code.set (pc - 1) (o + 1), witness⟩, none)] ++
+          (if pushed (pc - 2) len && 0 < len then
+            [(⟨"a hash of one byte fewer", code.set (pc - 3) (len - 1), witness⟩, none)]
+          else [])
+      else []) ++
+      (if bw != r then
+        [(⟨"a hash of words a bit places, checked as if none did", code, witness.set (taken w + 1) r⟩, none)]
+      else [])
+    | _ => []
+  placed ++ copied ++ byte ++ hashed
 
 /-- A file stating that the checker refuses each mutant. Each gets an honest
     instruction table, checked as far as the run goes, so that the refusal is
@@ -1657,7 +1777,8 @@ def tamper (μ : Nat) (a : Against) (t : Target) (artifact : String) (codeHex : 
   let code := fromHex codeHex
   let mut out := header t [] ++ modulusDef μ
   let mut j := 0
-  for (m, nodes) in (mutants μ (a.context code) code witness).map (·, none) ++ storeMutants μ a code witness do
+  for (m, nodes) in (mutants μ (a.context code) code witness).map (·, none) ++ storeMutants μ a code witness ++
+      byteMutants μ a code witness do
     let told : Against := match nodes with
       | some nodes => { a with nodes := nodes }
       | none => a

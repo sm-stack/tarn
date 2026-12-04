@@ -4,64 +4,58 @@ WV 1
 WV 2
 WV 3
 WV 4
+WV 5
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 U 1
-U ffffffffffffffffffffffffffffffff00000000000000000000000000000000
-D 1 6
-U 7
-shlby 9 8
-shrby 6 1
+D 1 7
+shrby 7 1
 read 2
-D 12 7
-shrby 10 0
-U 80
-wsub 15 10
-shrby 16 13
-or 14 17
 U ff
-D 11 19
+D 9 11
 U 38
-shlby 21 20
+shlby 13 12
 U 8
-shrby 23 11
+shrby 15 9
 U 30
-shlby 25 24
-or 22 26
+shlby 17 16
+or 14 18
 U 18
-shlby 28 3
-U 3
-or 29 30
-or 27 31
-U 40
-shlby 33 32
-or 4 34
-keccak 35 18
-D 36 7
+shlby 20 3
+or 19 21
+or 4 22
+T 8 10 0
+T 8 0 10
+U 4
+shlby 26 8
+U 28
+wadd 28 27
 U 10
-wadd 2 38
-wadd 3 6
-N 37 11 39 40 4
+xor 29 30
+hash 23:8:24 5:0:8 24:0:16 25:0:16
+U 10
+wadd 2 33
+wadd 3 7
+N 32 9 34 35 4 5
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 U 40
 W 4
 shrby 1 2
-shlby 1 3
-U c0
-W 36
-shrby 5 6
-or 4 7
-W 100
-U ffffffffffffffffffffffffffffffff00000000000000000000000000000000
-D 9 10
+U 3
+or 3 4
 W 164
 U 24
-wadd 12 13
+wadd 6 7
+W 100
 W 68
 U 1
+W 36
 W 132
-WL 0 17 0 11 15 14 16 8
-WL 0 17 1 11 15 14 16 8
-WL 0 17 2 11 15 14 16 8
-WL 0 17 3 11 15 14 16 8
-WL 0 17 4 11 15 14 16 8
-O 18
+WL 0 13 0 9 10 8 11 5 12
+WL 0 13 1 9 10 8 11 5 12
+WL 0 13 2 9 10 8 11 5 12
+WL 0 13 3 9 10 8 11 5 12
+WL 0 13 4 9 10 8 11 5 12
+WL 0 13 5 9 10 8 11 5 12
+U ffffffffffffffffffffffffffffffff00000000000000000000000000000000
+D 14 20
+O 21

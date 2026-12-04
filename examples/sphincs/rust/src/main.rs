@@ -6,6 +6,10 @@
 //!   sphincs-rs climb <count>    climb(pkSeed, treeWord, leaf, cur, height,
 //!                               path), heights 0 to 24
 //!   sphincs-rs one <height>     one call of `climb`, for its gas
+//!   sphincs-rs chain <count>    chain(a, sigma, n): a prefix word whose
+//!                               last byte is 1, as a chain's at step 0 is,
+//!                               any word, and a count that is 0 to 4 or,
+//!                               one time in eight, any word
 //!   sphincs-rs forged <file>    the first known answer of `kat.txt` eight
 //!                               times over, each with one hex digit of its
 //!                               signature changed, from its first bytes
@@ -101,6 +105,14 @@ fn main() {
             words.extend(path(&mut rng, height));
             println!("{}", hex(&words));
         }
+        (Some("chain"), Some(count)) => {
+            for _ in 0..count {
+                let mut prefix = rng.word();
+                prefix[31] = 1;
+                let steps = if rng.next() % 8 == 0 { rng.word() } else { number(rng.next() % 5) };
+                println!("{}", hex(&[prefix, rng.word(), steps]));
+            }
+        }
         (Some("forged"), _) => {
             let text = std::fs::read_to_string(&args[2]).expect("the known answers");
             let fields: Vec<&str> = text.lines().next().expect("a known answer").split(' ').collect();
@@ -113,7 +125,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: sphincs-rs climb8 <count> | climb <count> | one <height> | forged <file>");
+            eprintln!("usage: sphincs-rs climb8 <count> | climb <count> | one <height> | chain <count> | forged <file>");
             std::process::exit(1);
         }
     }

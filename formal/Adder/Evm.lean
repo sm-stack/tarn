@@ -18,6 +18,11 @@ not follow the EVM):
   numbers, each as a word (`Call`, in `Lang.lean`);
 - KECCAK256 hashes bytes of memory; the hash is the chain's (`Chain`), a
   function nothing is assumed of;
+- MSTORE8 writes the low byte of a word. CALLDATACOPY writes bytes of the
+  call's data: the byte `Call.data` gives at the offset plus the byte's
+  place, the two added as numbers. As for CALLDATALOAD, nothing here says
+  which offsets are within the data, where a real call finds zeros past
+  its end;
 - SUB, NOT and the signed instructions assume their operands are words
   (below 2^256), as every word the model itself produces is; the signed
   ones are `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`;
@@ -100,10 +105,19 @@ def storeWord (mem : Nat → Nat) (o v : Nat) : Nat → Nat :=
 def copyCode (code : List Nat) (off dest len : Nat) (mem : Nat → Nat) : Nat → Nat :=
   fun k => if dest ≤ k ∧ k < dest + len then code.getD (off + (k - dest)) 0 % 256 else mem k
 
+/-- MSTORE8: memory with the low byte of `v` at offset `o`. -/
+def storeByte (mem : Nat → Nat) (o v : Nat) : Nat → Nat :=
+  fun k => if k = o then v % 256 else mem k
+
+/-- CALLDATACOPY: memory with `len` bytes of the call's data from offset
+    `off` on put from `dest` on. -/
+def copyData (data : Nat → Nat) (off dest len : Nat) (mem : Nat → Nat) : Nat → Nat :=
+  fun k => if dest ≤ k ∧ k < dest + len then data (off + (k - dest)) % 256 else mem k
+
 inductive Instr where
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
-  | sdiv | smod | slt | sar | exp
-  | cdload | cdsize | callvalue | keccak | pop | mload | mstore | codecopy
+  | sdiv | smod | slt | sar | exp | byte
+  | cdload | cdsize | callvalue | keccak | pop | mload | mstore | mstore8 | codecopy | cdcopy
   | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
   | dup (j : Nat)
@@ -121,6 +135,7 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x0a then some .exp
   else if op = 0x12 then some .slt
   else if op = 0x1d then some .sar
+  else if op = 0x1a then some .byte
   else if op = 0x06 then some .mod
   else if op = 0x08 then some .addmod
   else if op = 0x09 then some .mulmod
@@ -137,10 +152,12 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x34 then some .callvalue
   else if op = 0x35 then some .cdload
   else if op = 0x36 then some .cdsize
+  else if op = 0x37 then some .cdcopy
   else if op = 0x39 then some .codecopy
   else if op = 0x50 then some .pop
   else if op = 0x51 then some .mload
   else if op = 0x52 then some .mstore
+  else if op = 0x53 then some .mstore8
   else if op = 0x56 then some .jump
   else if op = 0x57 then some .jumpi
   else if op = 0x5b then some .jumpdest
@@ -253,6 +270,10 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
     match m.stack with
     | a :: b :: s => .next ⟨next, (a ^ b) % W :: s, m.mem⟩
     | _ => .fail
+  | .byte =>
+    match m.stack with
+    | i :: a :: s => .next ⟨next, (if i < 32 then a / 256 ^ (31 - i) % 256 else 0) :: s, m.mem⟩
+    | _ => .fail
   | .or =>
     match m.stack with
     | a :: b :: s => .next ⟨next, Nat.lor a b :: s, m.mem⟩
@@ -312,6 +333,14 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
   | .codecopy =>
     match m.stack with
     | dest :: off :: len :: s => .next ⟨next, s, copyCode code off dest len m.mem⟩
+    | _ => .fail
+  | .mstore8 =>
+    match m.stack with
+    | o :: v :: s => .next ⟨next, s, storeByte m.mem o v⟩
+    | _ => .fail
+  | .cdcopy =>
+    match m.stack with
+    | dest :: off :: len :: s => .next ⟨next, s, copyData cd.data off dest len m.mem⟩
     | _ => .fail
   | .jump =>
     match m.stack with

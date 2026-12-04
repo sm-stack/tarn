@@ -160,21 +160,62 @@ Decisions already made; do not reopen them without being asked:
   them as a word (`loadWord`), MSTORE writes a word's 32 (`storeWord`),
   CODECOPY the code's (`copyCode`), at any offset. RETURN gives whole
   words and fails on a length that is not a multiple of 32; REVERT gives
-  bytes. The checker's tags are still about words at offsets that are
-  multiples of 32, and it passes a store, a load and a copy only there,
-  and a store only of a tag whose bound is below 2^256, since only 32
-  bytes of the word are written. Tags over a stretch of bytes are later
-  work. What the model does at places and lengths that are no multiples
-  of 32, which no artifact reaches yet, is run beside revm on codes
+  bytes. MSTORE8 writes a word's low byte (`storeByte`) and CALLDATACOPY
+  bytes of the call's data (`copyData`). What the model does at places
+  and lengths that are no multiples of 32 is run beside revm on codes
   assembled by hand (`examples/sphincs/model`, in `make check`): a new
   way through memory in `Evm.lean` gets a case there.
-- Tagged memory promises only what a lookup finds (`MemOk`): a tag is
-  found only at a multiple of 32, and the word memory holds there is what
-  it says. A word no tag names is forgotten, and no instruction the
-  checker passes reads it. So a state may drop tags (`memSub`,
-  `memOk_sub`), and a loop's head does: it keeps the literals, a table,
-  and forgets what a turn or the code before the loop wrote. A turn may
-  therefore write memory of its own.
+- The checker follows memory as the writes made, the latest first
+  (`Seg`, in `Check.lean`): from a place on lie `len` bytes of a tagged
+  word, from its byte `start` on. A read finds the latest write that
+  reaches its bytes (`byteTag`, and `wordTag` for a whole word), so a
+  word stored over part of another hides that part and leaves the rest:
+  nothing is cut, and a store only adds a write. A place is a literal
+  offset; or one of the two offsets a bit chooses (`Place.when`), a
+  write at an offset that is a node being remembered as two, one for
+  each value of the bit; or a node plus a number (`Place.past`), which
+  has a shape and no rule yet: nothing makes one, and nothing under one
+  would be read.
+  A read is made with a bit's value given or with none (`Place.reach`):
+  with none, a write a bit places hides what it may reach, and is found
+  nowhere. A store takes only a tag whose bound is below 2^256, since 32
+  bytes of the word are written.
+- Tagged memory promises only what a read finds (`MemOk`, with `Holds`
+  and `AsmOk`, in `Sound.lean`): the word found at an offset is what its
+  tag says, and the byte found at an offset is that byte of a word its
+  tag says, read with no bit's value given and with any that is the
+  bit's. Bytes no read finds are forgotten, and no instruction the
+  checker passes reads them. So a state may drop writes (`memSub`,
+  `memOk_sub`: what the smaller list finds, the larger finds the same,
+  and the smaller has only literal places), and a loop's head does: it
+  keeps the literal words still read as written, a table, and forgets
+  what a turn or the code before the loop wrote. A turn may therefore
+  write memory of its own. The join of a branch drops writes the same
+  way where its sides wrote differently (`chooseOk`); the generator then
+  keeps none.
+- The rules on bytes of memory are one function (`cbytes`, with
+  `cbytes_next`). MSTORE at an offset a bit chooses, MSTORE8 and
+  CALLDATACOPY of at most 32 bytes add a write at the place or the two
+  places `placesOf` gives: for an offset that is exactly a node, the
+  witness names a bit node (`isBit`) and the node must come to a number
+  for each of the bit's values, by instructions on the bit and numbers
+  alone (`evalAt`). A copy's bytes are the first of a calldata word: at
+  a literal offset that word, at a node's the `read` the witness names
+  (`dataTag`). KECCAK256 of a `hash` node the witness names is checked
+  byte by byte: each byte of the stretch must be the byte the node's
+  cuts name of a word that is exactly the node's argument
+  (`checkParts`). The witness then names the node again, or a bit: with
+  a bit the check is made once for each of its values, each write the
+  bit places lying at its place for that value and each argument that is
+  an `ite` on the bit read as its arm (`armOf`, `hashOk`). So a word
+  stored at the place a bit gives it and a copy at the other are two
+  parts in the order the bit says, with no branch and no rule of their
+  own; `cstore` and the hash of whole words (`ccall`) stay as they were,
+  on the same memory. `Gen.byteMutants` writes what only these rules
+  refuse: a copy of half its bytes, which leaves in the hash half of the
+  word stored there before; a byte or a hash one place off; a word that
+  is no bit in the bit's place, and a place said to rest on one; a hash
+  a bit places checked as if none did.
 - A call of the model ends one way (`Runs.unique`, with `exec_more`, in
   `Sound.lean`), so two bytecode theorems about the same bytes are about
   one outcome. `Poseidon2/Agree.lean` uses that for `permute_is_plain`:
@@ -279,7 +320,28 @@ Decisions already made; do not reopen them without being asked:
   words at offset 0 and hashes them there each time (`LOp::Hash`); what
   else it keeps in memory starts after the words returned or the widest
   hash, whichever is more (`Lowered::scratch`). The reader takes a hash
-  of one word or of two (`E.hash1`, `E.hash2`). `examples/merkle` checks
+  of one word or of two (`E.hash1`, `E.hash2`). A hash may also take
+  bytes of words: the node `hash args cuts`, where each cut is a first
+  byte and how many (`cutBytes` and `Call.hashParts`, in `Lang.lean`),
+  and the function `keccakOf cd [(word, start, len), ...]` of
+  `Plain.lean`, of up to four parts (`E.hashOf`; the reader fills the
+  node with parts of no byte). A value of 16 bytes is then the first 16
+  of a word, whatever the rest is, so a hash is kept as the word
+  KECCAK256 leaves and nothing is masked. The upper rule is the one for
+  whole words, with the cuts the same. The optimizer lays the bytes out
+  from `window` on, each word stored so that its bytes come in place
+  (`Builder::hash_of`): it keeps what the bytes of that stretch hold, by
+  region, and does not store again a part that is there (a region
+  forgets at a branch, a loop or a hash of whole words; a loop's body
+  starts with nothing); a part of one byte, the last of its word, is an
+  MSTORE8; a word stored whole runs over what lies beside its part, so
+  the stores go in an order where each part is written after every
+  store that runs over it. Two parts that are a `choose` on a bit and
+  its mirror, of a word and a calldata word each read by nothing else,
+  take no branch (`LOp::HashPair`, with `LOp::Sel` and `LOp::Data`): the
+  word is stored at `place + (bit << k)` and the calldata word's bytes
+  are copied to that place XOR the length, which the store may have run
+  over. `examples/merkle` checks
   a Merkle path, its depth an input, beside Solady's and OpenZeppelin's
   libraries; each `Statements.lean` with a hash says that the theorems
   hold for every hash function.
@@ -417,7 +479,7 @@ Decisions already made; do not reopen them without being asked:
   the same; the signed ones share their definitions, so only a run against
   revm on the edges of the signed range checks those. `ofWord` reads a word
   as a field element. One rule and one proof cover every `op` (`cword`): a
-  new instruction is a line in `Op`, `Op.arity`, `Op.eval`, `instrOf` and
+  new instruction (BYTE was the last) is a line in `Op`, `Op.arity`, `Op.eval`, `instrOf` and
   `Evm.lean`, and a case in `execI_op`, `Op.eval_lt` and, if it commutes,
   `Op.eval_comm`. Whether an ADD is a field sum is the upper check's
   matter: the fact about its node says so, with a bound. The lower check
@@ -428,11 +490,12 @@ The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` modulo the kernel's modulus, the word operations above, `ite`, `loop`
 with `pick`, `require`, and what a call brings: a calldata word at a
 computed offset, the data's length, the value sent, and the hash of whole
-words. A loop's count is a
+words or of bytes of up to four words. A loop's count is a
 node of the kernel, its state is residues, words or both, its body sees
 only its state and the turns left, and loops do not nest. A revert carries
-bytes fixed in the kernel. Memory a kernel writes, a hash of bytes that are
-not whole words and precompiles are goals, not features.
+bytes fixed in the kernel. Memory a kernel writes, memory kept from one
+turn of a loop to the next, a hash of more than four parts and precompiles
+are goals, not features.
 
 ## Commands
 
@@ -529,11 +592,11 @@ the Rust check (`lift.rs`) runs first.
   code at the column's address on mainnet, and its crate reads the
   coefficients from the Solidity source; also as a contract that reverts
   where the one deployed does) and `sphincs` (two pieces of the
-  leanSPHINCS verifier on whole words, with what the language has: a
-  tree's climb, whose node hash is the scheme's own, written out and as a
-  loop, and one WOTS chain, whose hash is not the scheme's since that
-  takes 48 bytes; beside the verifier's own statements for the same
-  pieces, built with its settings; and, in `spec/` and `baseline/`, the
+  leanSPHINCS verifier with the scheme's own hashes, of 64 and of 48
+  bytes: a tree's climb, written out and as a loop, and one WOTS chain,
+  its steps written out for each count and three in a line; beside the
+  verifier's own statements for the same pieces, built with its
+  settings, which they agree with on 5,000 calls each; and, in `spec/` and `baseline/`, the
   definition and the verifier themselves with the verifier's six known
   answers, which `make spec` runs through both, and eight signatures with
   one digit changed, which both must refuse; and, in `model/`, the model
@@ -568,7 +631,8 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
   function gives (`bytesAt`), so a word of it is a word by proof. Do not
   bring back a hypothesis on the call to make a proof pass.
 
-- The hash is a parameter: `Chain` in `Lang.lean`. A theorem about a kernel
+- The hash is a parameter: `Chain` in `Lang.lean`. Which bytes a hash of
+  parts takes is `cutBytes` there, and `keccakOf` in `Plain.lean`. A theorem about a kernel
   that hashes says nothing of Keccak-256 itself, and that KECCAK256 on a
   real chain is the model's (the bytes of memory, in order, and the
   digest as a word, big end first) is checked only by runs in revm: of

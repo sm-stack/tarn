@@ -428,24 +428,46 @@ selector, a value sent, data shorter than 36 bytes: run on each).
 
 `examples/sphincs` is two pieces of the leanSPHINCS verifier
 (`LeanSphincsLayeredAsm.sol`: 12,395 B, 74,381 gas on a signature of its
-known answers, 466 hashes), with what the language has today, a hash of
-whole words. A level of a tree hashes 64 bytes, so `climb` is the scheme's
-own, and gives the verifier's words on 5,000 inputs; a chain step hashes
-48, which is no whole number of words, so `chain` is not the scheme's and
-is there for what a step costs. Beside the verifier's own statements for
-the same pieces, built with its settings (`make -C examples/sphincs gas`):
+known answers, 466 hashes), written as the scheme has them. Its hash is
+`keccak256(P ‖ A ‖ M)[0:16]`: a tree's level hashes 64 bytes and a chain's
+step 48. A function says which bytes of which words a hash takes:
+
+    keccakOf cd [(wor base fields, 8, 24), (treeWord, 0, 8),
+                 (choose bit sibling cur, 0, 16), (choose bit cur sibling, 0, 16)]
+
+A value of 16 bytes is the first 16 of a word, whatever the rest is, so a
+hash stays the word KECCAK256 leaves and nothing is masked. The code
+stores each word so that its bytes come where the hash takes them, a word
+running over what lies beside its part and the next store covering that;
+the checker follows memory by the byte and refuses a code where a byte of
+the hash is not the byte the function names. The two parts a bit orders
+take no branch: the word is stored at `0x28 + 16 * bit` and the sibling's
+16 bytes are copied from calldata to the other place. A chain's later
+steps store one byte of the address, the value, and hash.
+
+Each piece gives the verifier's own statements' words on 5,000 calls
+(`make -C examples/sphincs diff`). In gas, by the instructions between
+one KECCAK256 and the next, the hash included:
 
 | a hash of | the verifier's statements | Adder |
 |---|---:|---:|
-| a tree's level, written out | 154 gas | 192 gas |
-| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 gas | 240 gas |
-| a chain's step | about 70 gas | 110 gas |
+| a tree's level, written out | 165 (159 to 168) | 176 (174 to 176) |
+| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 230 |
+| a chain's step after the first | 63 | 63 |
 
-The verifier stores a 32-byte word across two 16-byte fields and lets the
-next store cover the half that does not belong, with no mask and no
-shift; on whole words each value is masked and each pair put together
-with shifts. That is what memory by the byte and a hash of a range of
-bytes would take away.
+A call of eight levels is 1,690 gas with its statements and 1,470 here;
+of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 61, 178,
+267 and 331 (`make -C examples/sphincs gas`). The 11 gas a level that
+remain are arithmetic: solc folds the shifts and masks of the address
+into fewer instructions (`and(shl(3, leaf), 0x10)` for the place), where
+the code here computes in the order the source does. An earlier figure
+here of 154 for the verifier's level was the difference of a call of
+eight levels and one of four, divided by four; the call of four goes
+through one more test of the selector, so that difference is less than
+four levels.
+
+A loop's turn writes the tree's word again, 9 gas: what memory holds is
+not kept from one turn to the next.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -468,7 +490,7 @@ in Lean, so the bytes hashed and their order are compared too
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: thirty-seven instruction kinds, a program counter
+      Evm.lean         EVM semantics: forty instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Refine.lean      the upper check: a kernel of words stands for the source
@@ -503,8 +525,8 @@ in Lean, so the bytes hashed and their order are compared too
                        by Horner's rule, with Solidity's checks and without
     examples/starknet/ a periodic column of the STARK verifier for Cairo, against
                        the code deployed on mainnet
-    examples/sphincs/  two pieces of the leanSPHINCS verifier on whole words,
-                       against the verifier's own statements
+    examples/sphincs/  two pieces of the leanSPHINCS verifier, its hashes of 64 and
+                       48 bytes, against the verifier's own statements
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
@@ -613,11 +635,14 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   list of facts the optimizer writes, each by one local rule: a rewrite it
   has no rule for cannot be used, however sound.
 - The language has no memory and no precompiles yet: memory is the
-  optimizer's. A hash is of one word or of two in a function read by
-  `plain_kernel`, and of any number of whole words in `Build`; nothing
-  hashes bytes that are not whole words. The words go to memory at offset
-  0 each time; a word is stored where a bit says only for a hash of two
-  words, 0 or 32. Words have no BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
+  optimizer's. A hash is of one word or of two, or of bytes of up to four
+  words, in a function read by `plain_kernel`, and of any number of whole
+  words in `Build`, which has no hash of bytes. The bytes a hash of parts
+  takes stay in memory only in a straight line: a branch, a loop and each
+  turn of one start with nothing there. Two parts are placed by a bit
+  only where one is a calldata word at a computed offset, and a `choose`
+  in a loop's body that is not such a pair, or the pair of a hash of two
+  words, is refused. Words have no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
   add the requirement Solidity adds.
 - The dispatcher tests the selectors in the order the contract lists them,
   22 gas each. A kernel that does not ask accepts a call that sends value,
@@ -649,9 +674,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   and its step holds no requirement and no loop.
 - `Evm.lean` is a small model written here: no gas and no stack limit.
   Its memory is bytes, zero where nothing was written, with no cost for
-  its size; RETURN gives whole words only. The checker still follows
-  memory a word at a time, at offsets that are multiples of 32, so the
-  code it accepts keeps to those. KECCAK256 is the hash of a chain that is a
+  its size; RETURN gives whole words only. The checker follows memory by
+  the byte, at literal offsets and at the two a bit chooses; a write at
+  any other computed offset is refused. KECCAK256 is the hash of a chain that is a
   parameter: nothing says it is Keccak-256, and nothing that follows from
   its being so (that two inputs do not collide, say) is proved. Its
   agreement with a real EVM rests on runs in revm: each artifact against

@@ -42,7 +42,8 @@ number of turns that is known, `iterate` is written out like any recursion.
 
 A function may take the call first, `cd : Call`: then `cd o` is a calldata
 word at an offset that may be computed, `dataSize cd` and `callValue cd`
-are the call's two numbers, and `keccak cd [a, b]` is the hash of two words
+are the call's two numbers, `keccakOf cd [(a, start, len), ...]` is the hash
+of bytes of up to four words, and `keccak cd [a, b]` is the hash of two words
 (or of one).
 
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
@@ -63,7 +64,7 @@ def words : List (Name × Name) := [
   (``wadd, ``Op.add), (``wmul, ``Op.mul), (``wsub, ``Op.sub), (``wdiv, ``Op.div), (``wmod, ``Op.mod),
   (``waddmod, ``Op.addmod), (``wmulmod, ``Op.mulmod), (``wexp, ``Op.exp), (``wlt, ``Op.lt), (``weq, ``Op.eq),
   (``wiszero, ``Op.iszero), (``wand, ``Op.and), (``wor, ``Op.or), (``wxor, ``Op.xor), (``wnot, ``Op.not),
-  (``wshl, ``Op.shl), (``wshr, ``Op.shr)]
+  (``wshl, ``Op.shl), (``wshr, ``Op.shr), (``wbyte, ``Op.byte)]
 
 /-- The operations modulo a number they name first, each with the one of the
     same meaning modulo p. -/
@@ -74,6 +75,7 @@ def modular : List (Name × Name) :=
 def isOperation (name : Name) : Bool :=
   name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
     || name == ``Call.word || name == ``dataSize || name == ``callValue || name == ``keccak
+    || name == ``keccakOf
     || words.any (·.1 == name) || modular.any (·.1 == name)
 
 /-- One step of a body. -/
@@ -395,6 +397,20 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     | [a] => return (mkApp (mkConst ``E.hash1) a, false)
     | [a, b] => return (mkApp2 (mkConst ``E.hash2) a b, false)
     | _ => refuse v "a hash is of one word or of two"
+  if v.isAppOfArity ``keccakOf 2 then
+    unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    let given ← hashParts (← head #[] v.appArg!)
+    if given.length > 4 then refuse v "a hash takes bytes of at most four words"
+    -- A part of no byte adds nothing to what is hashed.
+    let all := given ++ List.replicate (4 - given.length) (mkApp (mkConst ``E.num) (mkRawNatLit 0), 0, 0)
+    let pair := mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``Nat) (mkConst ``Nat)
+    let cuts := all.foldr (fun (_, start, len) rest =>
+        mkApp3 (mkConst ``List.cons [0]) pair
+          (mkApp4 (mkConst ``Prod.mk [0, 0]) (mkConst ``Nat) (mkConst ``Nat) (mkRawNatLit start) (mkRawNatLit len)) rest)
+      (mkApp (mkConst ``List.nil [0]) pair)
+    match all with
+    | [(a, _), (b, _), (c, _), (d, _)] => return (mkApp5 (mkConst ``E.hashOf) a b c d cuts, false)
+    | _ => refuse v "a hash takes bytes of at most four words"
   unless v.hasExprMVar do
     -- A number known as the function is read: Lean computes it. Where it
     -- is an operation, what the operation takes must be words too.
@@ -551,6 +567,22 @@ where
       value := mkApp4 (Lean.mkConst ``Prod.mk [.zero, .zero]) nat type x value
       type := mkApp2 (Lean.mkConst ``Prod [.zero, .zero]) nat type
     return value
+
+/-- The parts of a hash: of each, the word as an `E`, and its first byte
+    and how many, which are numbers known as the function is read. -/
+partial def hashParts (v : Expr) : ReadM (List (Expr × Nat × Nat)) := do
+  let (info, v) ← constructed v
+  if info.name == ``List.nil then return []
+  unless info.name == ``List.cons do refuse v "it is not a list of the parts of a hash"
+  let (_, part) ← constructed (← head #[] v.appFn!.appArg!)
+  let (word, _) ← nat #[] part.appFn!.appArg!
+  let (_, cut) ← constructed (← head #[] part.appArg!)
+  let (start, _) ← nat #[] cut.appFn!.appArg!
+  let (len, _) ← nat #[] cut.appArg!
+  let (some start, some len) := (num? start, num? len)
+    | refuse part "which bytes of a word a hash takes is not known as the function is read"
+  if start + len > 32 then refuse part "a word has 32 bytes"
+  return (word, start, len) :: (← hashParts (← head #[] v.appArg!))
 
 /-- The numbers of a list, each as an `E`. -/
 partial def items (v : Expr) : ReadM (List Expr) := do

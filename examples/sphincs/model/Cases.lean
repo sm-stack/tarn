@@ -4,7 +4,8 @@ revm: the ways through memory that no artifact takes yet. A store that is
 not at a multiple of 32 and overlaps another, a load of what was never
 written, a hash that starts inside a word and has a length that is no
 multiple of 32, a copy of code at such a place and past the code's end, a
-revert of such a length, and a calldata word that runs past the data.
+revert of such a length, a calldata word that runs past the data, a byte
+stored, bytes of the data copied, and a byte taken from a word.
 
   lake env lean --run Cases.lean
 
@@ -33,6 +34,9 @@ def keccakChain : Chain where
 def push (n v : Nat) : List Nat := (0x5f + n) :: bytesOf n v
 
 def MSTORE := [0x52]
+def MSTORE8 := [0x53]
+def CALLDATACOPY := [0x37]
+def BYTE := [0x1a]
 def MLOAD := [0x51]
 def KECCAK256 := [0x20]
 def CODECOPY := [0x39]
@@ -94,6 +98,22 @@ def cases : List (String × List Nat × List Nat) := [
   -- Five bytes never written, and none.
   ("revert-unwritten", push 1 5 ++ push 1 100 ++ REVERT, [0]),
   ("revert-none", store 0 A ++ push 1 0 ++ push 1 3 ++ REVERT, [0]),
+  -- The low byte of a word over the last byte of another, and one in memory never written.
+  ("byte-stored", store 0 A ++ push 2 0x1ab ++ push 1 31 ++ MSTORE8 ++ push 1 0x77 ++ push 1 40 ++ MSTORE8 ++ give 0 64, [0]),
+  -- 16 bytes of the data from its fourth, put at the sixth of memory over a word.
+  ("data-copied", store 0 A ++ push 1 16 ++ push 1 3 ++ push 1 5 ++ CALLDATACOPY ++ give 0 32,
+    (List.range 40).map (0xc0 + ·)),
+  -- 20 bytes from 10 before the data's end: zeros after it. Then no byte at all.
+  ("data-copied-past", store 0 A ++ store 32 B ++ push 1 20 ++ push 1 30 ++ push 1 40 ++ CALLDATACOPY ++
+    push 1 0 ++ push 1 2 ++ push 1 7 ++ CALLDATACOPY ++ give 0 64, (List.range 40).map (0xc0 + ·)),
+  -- The first byte of a word, its last, and none from byte 32 on.
+  ("byte-of", push 32 A ++ push 1 0 ++ BYTE ++ push 1 0 ++ MSTORE ++ push 32 A ++ push 1 31 ++ BYTE ++ push 1 32 ++ MSTORE ++
+    push 32 A ++ push 1 32 ++ BYTE ++ push 1 64 ++ MSTORE ++ push 32 A ++ push 32 B ++ BYTE ++ push 1 96 ++ MSTORE ++
+    give 0 128, [0]),
+  -- A step of a chain as the verifier lays it out: a word, one byte over its last, a
+  -- word of zeros, a word whose second half lies past what is hashed, and 48 bytes.
+  ("hash-step", store 0 A ++ push 1 0x41 ++ push 1 31 ++ MSTORE8 ++ store 32 0 ++ store 40 B ++
+    push 1 48 ++ push 1 8 ++ KECCAK256 ++ push 1 128 ++ MSTORE ++ give 128 32, [0]),
   -- A calldata word that starts inside the data and runs past its end, and the data's length.
   ("data-past", push 1 3 ++ CALLDATALOAD ++ push 1 0 ++ MSTORE ++ CALLDATASIZE ++ push 1 32 ++ MSTORE ++
     push 1 200 ++ CALLDATALOAD ++ push 1 64 ++ MSTORE ++ give 0 96,

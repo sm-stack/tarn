@@ -6,7 +6,7 @@
 //! emitted once, with its per-iteration constants in a table after the code.
 //! Nothing here is trusted: `lift` checks the emitted bytes against the source.
 
-use crate::lower::{LOp, Lowered};
+use crate::lower::{LOp, Lowered, window};
 use crate::period::Period;
 use ruint::aliases::U256;
 use std::cell::Cell;
@@ -215,6 +215,15 @@ struct Builder<'a> {
     /// two fixed stores then come before the bit is computed, which may
     /// take a word they read for the last time.
     ahead: HashMap<u32, u32>,
+    /// What the bytes of memory that hashes of parts use are known to
+    /// hold, by region: for each offset the value and which of its bytes.
+    /// What a region knows it forgets at a branch or a loop.
+    held: HashMap<usize, Vec<Option<(u32, u8)>>>,
+    /// The region of each operation, where the kernel branches.
+    pub(crate) regions: Vec<usize>,
+    /// Nothing is taken to be in memory already: where an operation may run
+    /// more than once.
+    forgetful: bool,
     runs: u64,
 }
 
@@ -254,6 +263,9 @@ impl<'a> Builder<'a> {
             spilled: HashMap::new(),
             pairs: HashMap::new(),
             ahead,
+            held: HashMap::new(),
+            regions: Vec::new(),
+            forgetful: false,
             runs: opt.runs,
         }
     }
@@ -382,8 +394,118 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The words of a hash of parts, each stored so that its bytes come
+    /// where the hash takes them, from `window` on; then the length, the
+    /// offset and KECCAK256. A part whose bytes memory is known to hold is
+    /// not stored again, and one byte, the last of its word, is stored
+    /// with MSTORE8. A word stored whole runs over what lies beside its
+    /// part, so the stores go in an order where each part is written after
+    /// every store that runs over it. Of two parts a bit puts in order,
+    /// the word is stored at the place the bit gives it and the calldata
+    /// word's bytes are copied to the other, which the store may have run
+    /// over: `pair` is which part, and `[p, q, y, data, bit]`.
+    fn hash_of(&mut self, id: usize, count: u8, words: [u32; 4], cuts: [(u8, u8); 4], pair: Option<(u8, [u32; 5])>, ops: &mut Vec<Op>) {
+        let (start, at) = window(count, &cuts);
+        let total: usize = cuts[..count as usize].iter().map(|&(_, len)| len as usize).sum();
+        let region = self.regions.get(id).copied().unwrap_or(0);
+        let mut held = if self.forgetful { Vec::new() } else { self.held.remove(&region).unwrap_or_default() };
+        held.resize(held.len().max(start + total + 64), None);
+        // What each part writes: (the part or the pair, the bytes its store
+        // runs over, the bytes it is to hold).
+        #[derive(Clone, Copy, PartialEq)]
+        enum Write {
+            Word(usize),
+            Byte(usize),
+            Pair(usize),
+        }
+        let span = |w: Write| match w {
+            Write::Word(i) => (at[i] - cuts[i].0 as usize, at[i] - cuts[i].0 as usize + 32, at[i], at[i] + cuts[i].1 as usize),
+            Write::Byte(i) => (at[i], at[i] + 1, at[i], at[i] + 1),
+            Write::Pair(i) => (at[i], at[i] + cuts[i].1 as usize + 32, at[i], at[i] + 2 * cuts[i].1 as usize),
+        };
+        let all: Vec<Write> = (0..count as usize)
+            .filter(|&i| cuts[i].1 > 0 && pair.is_none_or(|(p, _)| i != p as usize + 1))
+            .map(|i| match pair {
+                Some((p, _)) if i == p as usize => Write::Pair(i),
+                _ if cuts[i] == (31, 1) => Write::Byte(i),
+                _ => Write::Word(i),
+            })
+            .collect();
+        let there = |w: Write, held: &[Option<(u32, u8)>]| match w {
+            Write::Pair(_) => false,
+            Write::Word(i) | Write::Byte(i) => (0..cuts[i].1 as usize).all(|j| held[at[i] + j] == Some((words[i], cuts[i].0 + j as u8))),
+        };
+        let meet = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
+        let mut due: Vec<Write> = all.iter().copied().filter(|&w| !there(w, &held)).collect();
+        // A store that runs over a part in place: that part is stored again.
+        loop {
+            let more: Vec<Write> = all
+                .iter()
+                .copied()
+                .filter(|w| !due.contains(w))
+                .filter(|&w| due.iter().any(|&d| meet((span(d).0, span(d).1), (span(w).2, span(w).3))))
+                .collect();
+            if more.is_empty() {
+                break;
+            }
+            due.extend(more);
+        }
+        // Each after every other that runs over what it is to hold.
+        let mut order: Vec<Write> = Vec::new();
+        while order.len() < due.len() {
+            let next = due.iter().copied().filter(|w| !order.contains(w)).find(|&w| {
+                due.iter().all(|&d| d == w || order.contains(&d) || !meet((span(d).0, span(d).1), (span(w).2, span(w).3)))
+            });
+            let Some(next) = next else { panic!("the parts of the hash at operation {id} run over each other whatever the order they are stored in") };
+            order.push(next);
+        }
+        for w in order {
+            match w {
+                Write::Word(i) => {
+                    let to = span(w).0;
+                    self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(to)));
+                    (0..32).for_each(|j| held[to + j] = Some((words[i], j as u8)));
+                }
+                Write::Byte(i) => {
+                    self.emit(ops, &[words[i]], false, false, None, 0x53, 3, Some(U256::from(at[i])));
+                    held[at[i]] = Some((words[i], 31));
+                }
+                Write::Pair(i) => {
+                    let (_, [p, q, y, data, bit]) = pair.expect("a pair");
+                    let LOp::Data(from) = self.low.ops[data as usize] else { panic!("operation {data} is not copied calldata") };
+                    self.emit(ops, &[y, p], false, false, None, 0x52, 3, None);
+                    ops.last_mut().expect("just pushed").wit = Some(bit);
+                    // The length under the offset under the place.
+                    self.emit(ops, &[from, q], false, false, None, 0x37, 6, None);
+                    let copy = ops.last_mut().expect("just pushed");
+                    copy.req.insert(0, IMM | copy.imms.len() as u32);
+                    copy.imms.push(U256::from(cuts[i].1));
+                    copy.wit = Some(data);
+                    self.pairs.insert(data, bit);
+                    (span(w).0..span(w).1).for_each(|j| held[j] = None);
+                }
+            }
+        }
+        if !self.forgetful {
+            self.held.insert(region, held);
+        }
+        let mut tail = push_bytes(U256::from(total));
+        tail.extend(push_bytes(U256::from(start)));
+        tail.push(0x20);
+        let gas = 36 + 6 * total.div_ceil(32) as u32 - if start == 0 { 1 } else { 0 };
+        ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![] });
+        // The checker takes the hash, then the bit that places a pair, or
+        // the hash again where none does.
+        self.pairs.insert(id as u32, pair.map_or(id as u32, |(_, place)| place[4]));
+    }
+
     fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
         let r = Some(id as u32);
+        // A branch, a loop or a hash of whole words may write where the
+        // hashes of parts keep theirs.
+        if matches!(self.low.ops[id], LOp::Ite(..) | LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_)) {
+            self.held.remove(&self.regions.get(id).copied().unwrap_or(0));
+        }
         if let Some(&hash) = self.ahead.get(&(id as u32)) {
             self.old_words(hash as usize, ops);
         }
@@ -411,7 +533,11 @@ impl<'a> Builder<'a> {
                 ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![] });
             }
             // No instruction: memory comes to hold it, where its hash stores.
-            LOp::Sel(..) => {}
+            LOp::Sel(..) | LOp::Data(_) => {}
+            LOp::HashOf(count, words, cuts) => self.hash_of(id, count, words, cuts, None, ops),
+            LOp::HashPair(count, words, cuts, at, place) => self.hash_of(id, count, words, cuts, Some((at, place)), ops),
+            // Which byte on top of the word.
+            LOp::Byte(i, a) => self.emit(ops, &[a, i], false, false, r, 0x1a, 3, None),
             // The two words that stay where the bit does not say otherwise, at 0
             // and at 32; then the word the bit places, at the bit times 32:
             // the checker takes the two nodes memory then holds. Then the hash.
@@ -492,7 +618,7 @@ impl<'a> Builder<'a> {
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
-            LOp::Mod(_) => true,
+            LOp::Mod(_) | LOp::Byte(..) => true,
             _ => false,
         };
         if asks && ops.len() > before {
@@ -929,6 +1055,8 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let dest = 32 * low.outputs.len();
     let (first, step, limit) = if columns.is_empty() { (0, 1, lp.reps) } else { (dest, 32 * columns.len(), dest + table.len()) };
 
+    // The body's operations run once a turn.
+    b.forgetful = true;
     let mut prefix = b.pins(start..end);
     for id in 0..start {
         b.node(id, &mut prefix);

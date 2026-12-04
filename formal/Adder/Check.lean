@@ -11,6 +11,13 @@ the next after a fixed number of steps, so that no single evaluation is large.
 The checker reads the kernel's nodes and the code's instructions from tries. It
 does not trust them: `graphOk` and `tableOk` tie each to the list it stands for.
 
+Memory is followed as the writes made, the latest first (`Seg`): which
+bytes of which tagged word lie where. A read finds the latest write that
+reaches its bytes, so a word stored over part of another hides that part
+and leaves the rest. A write at an offset that a bit chooses is remembered
+as two, one for each value of the bit, and what reads such memory is
+checked once for each value.
+
 This is the lower check. The kernel is a kernel of words, where a node is a
 calldata word, a number, what the call brings or what an instruction
 leaves, and the code must compute each exactly. Field arithmetic is not here: `Refine.lean` says how
@@ -107,10 +114,86 @@ def exactIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
     | _ => false
   | _ => false
 
+/-- Where a write the checker remembers lies. -/
+inductive Place where
+  /-- At this offset. -/
+  | lit (off : Nat)
+  /-- `off` past the value of node `node`. No rule writes at such a place
+      yet, and nothing under one is read: it is here so that a write at a
+      place that is a node plus a number has a shape. -/
+  | past (node off : Nat)
+  /-- At this offset, and only where bit node `bit` has the value `value`:
+      one of the two places of a write whose offset the bit chooses. -/
+  | when (bit value off : Nat)
+  deriving DecidableEq
+
+/-- A write the checker remembers: from `place` on lie `len` bytes of the
+    word tagged `tag`, from its byte `start` on, byte 0 being the most
+    significant. -/
+structure Seg where
+  place : Place
+  len : Nat
+  tag : Tag
+  start : Nat
+  deriving DecidableEq
+
+/-- A whole word at an offset. -/
+abbrev Seg.word (off : Nat) (t : Tag) : Seg := ⟨.lit off, 32, t, 0⟩
+
+/-- What is known of where a write lies. -/
+inductive Reach where
+  /-- At this offset. -/
+  | here (off : Nat)
+  /-- At this offset, or not made. -/
+  | maybe (off : Nat)
+  /-- Not made. -/
+  | absent
+  /-- Anywhere. -/
+  | unknown
+
+/-- What is known of a place, where a bit node's value may be given: `asm`
+    is the node and the value. -/
+def Place.reach (asm : Option (Nat × Nat)) : Place → Reach
+  | .lit off => .here off
+  | .past _ _ => .unknown
+  | .when b v off =>
+    match asm with
+    | some (b', v') => if b' = b then (if v' = v then .here off else .absent) else .maybe off
+    | none => .maybe off
+
+/-- The tag of the word whose byte lies at offset `k`, and which byte of it:
+    from the latest write that reaches `k`. Nothing where that write may
+    not have been made, or none is known to reach there. -/
+def byteTag (asm : Option (Nat × Nat)) : List Seg → Nat → Option (Tag × Nat)
+  | [], _ => none
+  | w :: ws, k =>
+    match w.place.reach asm with
+    | .here off => if off ≤ k ∧ k < off + w.len then some (w.tag, w.start + (k - off)) else byteTag asm ws k
+    | .maybe off => if off ≤ k ∧ k < off + w.len then none else byteTag asm ws k
+    | .absent => byteTag asm ws k
+    | .unknown => none
+
+/-- The tag of the word at offset `o`: the latest write that reaches any of
+    its 32 bytes is a whole word written there. -/
+def wordTag (asm : Option (Nat × Nat)) : List Seg → Nat → Option Tag
+  | [], _ => none
+  | w :: ws, o =>
+    match w.place.reach asm with
+    | .here off =>
+      if off = o ∧ w.len = 32 ∧ w.start = 0 then some w.tag
+      else if o + 32 ≤ off ∨ off + w.len ≤ o then wordTag asm ws o
+      else none
+    | .maybe off => if o + 32 ≤ off ∨ off + w.len ≤ o then wordTag asm ws o else none
+    | .absent => wordTag asm ws o
+    | .unknown => none
+
+/-- The same with no bit's value given: as the old list of words was read. -/
+abbrev lookupWord (mem : List Seg) (o : Nat) : Option Tag := wordTag none mem o
+
 structure CState where
   pc : Nat
   tags : List Tag
-  mem : List (Nat × Tag)
+  mem : List Seg
   deriving DecidableEq
 
 inductive CStep where
@@ -120,18 +203,18 @@ inductive CStep where
   | fail
 
 /-- The words from `off` on are exactly the output nodes. -/
-def checkOuts (μ : Nat) (c : Ctx) (mem : List (Nat × Tag)) : Nat → List Nat → Bool
+def checkOuts (μ : Nat) (c : Ctx) (mem : List Seg) : Nat → List Nat → Bool
   | _, [] => true
   | off, o :: os =>
-    match lookup mem off with
+    match lookupWord mem off with
     | some t => exactIs μ c t o && checkOuts μ c mem (off + 32) os
     | none => false
 
 /-- CODECOPY on tags: each word of the code is a literal, its bytes read as
     memory reads them. -/
-def copyTags (src : List Nat) (dest : Nat) : Nat → List (Nat × Tag) → List (Nat × Tag)
+def copyTags (src : List Nat) (dest : Nat) : Nat → List Seg → List Seg
   | 0, mem => mem
-  | n + 1, mem => copyTags (drop 32 src) (dest + 32) n ((dest, .lit (loadWord (fun k => src.getD k 0) 0)) :: mem)
+  | n + 1, mem => copyTags (drop 32 src) (dest + 32) n (Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0)) :: mem)
 
 /-- A jump to `d` lands on a JUMPDEST. -/
 def Ctx.dest (c : Ctx) (d : Nat) : Bool :=
@@ -141,11 +224,11 @@ def Ctx.dest (c : Ctx) (d : Nat) : Bool :=
 
 /-- Memory holds entry `i` of `table` as a literal at `base + 32 * i`, and the
     entry is below p. -/
-def holdsEntry (μ : Nat) (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) (i : Nat) : Bool :=
-  decide (lookup mem (base + 32 * i) = some (.lit (nth table i))) && decide (nth table i < μ)
+def holdsEntry (μ : Nat) (mem : List Seg) (base : Nat) (table : List Nat) (i : Nat) : Bool :=
+  decide (lookupWord mem (base + 32 * i) = some (.lit (nth table i))) && decide (nth table i < μ)
 
 /-- The same for every entry from 0 to `n`. -/
-def holdsTable (μ : Nat) (mem : List (Nat × Tag)) (base : Nat) (table : List Nat) : Nat → Bool
+def holdsTable (μ : Nat) (mem : List Seg) (base : Nat) (table : List Nat) : Nat → Bool
   | 0 => holdsEntry μ mem base table 0
   | n + 1 => holdsEntry μ mem base table (n + 1) && holdsTable μ mem base table n
 
@@ -178,7 +261,7 @@ def instrOf : Op → Instr
   | .add => .add | .mul => .mul | .sub => .sub | .div => .div | .sdiv => .sdiv
   | .mod => .mod | .smod => .smod | .addmod => .addmod | .mulmod => .mulmod | .exp => .exp
   | .lt => .lt | .slt => .slt | .eq => .eq | .iszero => .iszero | .and => .and | .or => .or
-  | .xor => .xor | .not => .not | .shl => .shl | .shr => .shr | .sar => .sar
+  | .xor => .xor | .not => .not | .shl => .shl | .shr => .shr | .sar => .sar | .byte => .byte
 
 /-- Whether the instruction gives the same word with its first two taken in
     the other order. -/
@@ -280,15 +363,151 @@ def isBit (c : Ctx) (r : Nat) : Bool :=
 def cstore (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
   match i, s.tags, w with
   | .mstore, .is o :: v :: ts, m0 :: m1 :: w' =>
-    match c.node o, lookup s.mem 0, lookup s.mem 32, c.node m0, c.node m1 with
+    match c.node o, lookupWord s.mem 0, lookupWord s.mem 32, c.node m0, c.node m1 with
     | some (.op .shl [k, b]), some t0, some t1, some (.ite b0 x0 y0), some (.ite b1 x1 y1) =>
       if k < o ∧ b < o ∧ isNum c k 5 = true ∧ isBit c b = true ∧
           b0 = b ∧ b < m0 ∧ x0 < m0 ∧ y0 < m0 ∧ exactIs μ c t0 x0 = true ∧ exactIs μ c v y0 = true ∧
           b1 = b ∧ b < m1 ∧ x1 < m1 ∧ y1 < m1 ∧ exactIs μ c v x1 = true ∧ exactIs μ c t1 y1 = true then
-        some (⟨next, ts, (0, .is m0) :: (32, .is m1) :: s.mem⟩, w')
+        some (⟨next, ts, Seg.word 0 (.is m0) :: Seg.word 32 (.is m1) :: s.mem⟩, w')
       else none
     | _, _, _, _, _ => none
   | _, _, _ => none
+
+def mapOpt (f : Nat → Option Nat) : List Nat → Option (List Nat)
+  | [] => some []
+  | x :: xs =>
+    match f x, mapOpt f xs with
+    | some y, some ys => some (y :: ys)
+    | _, _ => none
+
+/-- The value of node `p` where node `b` has the value `v`, if `p` is made
+    of `b` and numbers by instructions alone. `fuel` bounds the depth. -/
+def evalAt (c : Ctx) (b v : Nat) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | fuel + 1, p =>
+    if p = b then some v
+    else
+      match c.node p with
+      | some (.num k) => some k
+      | some (.op o args) =>
+        if args.length = o.arity ∧ allBelowB p args = true then
+          match mapOpt (evalAt c b v fuel) args with
+          | some vals => some (o.eval vals)
+          | none => none
+        else none
+      | _ => none
+
+/-- Where a write at the offset tagged `t` lies: at a literal, or at one of
+    two offsets that a bit chooses. For the second the witness names the
+    bit node, and the offset must be exactly a node that comes to a number
+    for each value of the bit. -/
+def placesOf (c : Ctx) (t : Tag) (w : List Nat) : Option (List Place × List Nat) :=
+  match t, w with
+  | .lit o, _ => some ([.lit o], w)
+  | .is p, b :: w' =>
+    match evalAt c b 0 (p + 1) p, evalAt c b 1 (p + 1) p with
+    | some c0, some c1 => if isBit c b = true then some ([.when b 0 c0, .when b 1 c1], w') else none
+    | _, _ => none
+  | _, _ => none
+
+/-- The same write at each place it may lie. -/
+def segsAt (len : Nat) (t : Tag) (start : Nat) : List Place → List Seg
+  | [] => []
+  | p :: ps => ⟨p, len, t, start⟩ :: segsAt len t start ps
+
+/-- The tag of the calldata word at the offset tagged `t`: a literal offset
+    names it, and for an offset that is exactly node `x` the witness names
+    the `read` of `x`. -/
+def dataTag (μ : Nat) (c : Ctx) (t : Tag) (w : List Nat) : Option (Tag × List Nat) :=
+  match t, w with
+  | .lit off, _ => some (.word off, w)
+  | _, r :: w' =>
+    match c.node r with
+    | some (.read x) => if x < r ∧ exactIs μ c t x = true then some (.is r, w') else none
+    | _ => none
+  | _, [] => none
+
+/-- Node `x` where a bit's value is given: the arm an `ite` on that bit takes. -/
+def armOf (c : Ctx) (asm : Option (Nat × Nat)) (x : Nat) : Nat :=
+  match asm, c.node x with
+  | some (b, v), some (.ite b' y z) => if b' = b ∧ b < x ∧ y < x ∧ z < x then (if v = 0 then z else y) else x
+  | _, _ => x
+
+/-- The `n` bytes of memory from `o` on are bytes `f` and on of a word that
+    is exactly node `x`. -/
+def checkBytes (μ : Nat) (c : Ctx) (asm : Option (Nat × Nat)) (mem : List Seg) (x : Nat) : Nat → Nat → Nat → Bool
+  | _, _, 0 => true
+  | o, f, n + 1 =>
+    (match byteTag asm mem o with
+      | some (t, i) => i == f && exactIs μ c t x
+      | none => false) && checkBytes μ c asm mem x (o + 1) (f + 1) n
+
+/-- Memory from `o` on holds the bytes the cuts name of the nodes `xs`, one
+    node's after another's. -/
+def checkParts (μ : Nat) (c : Ctx) (asm : Option (Nat × Nat)) (mem : List Seg) : Nat → List Nat → List (Nat × Nat) → Bool
+  | _, [], [] => true
+  | o, x :: xs, (f, n) :: cuts =>
+    decide (f + n ≤ 32) && checkBytes μ c asm mem (armOf c asm x) o f n && checkParts μ c asm mem (o + n) xs cuts
+  | _, _, _ => false
+
+def cutsLen : List (Nat × Nat) → Nat
+  | [] => 0
+  | (_, n) :: cuts => n + cutsLen cuts
+
+/-- `checkParts` with no bit's value given, where `bw` is 0, or for each
+    value of bit node `bw - 1`. -/
+def hashOk (μ : Nat) (c : Ctx) (mem : List Seg) (o : Nat) (args : List Nat) (cuts : List (Nat × Nat)) : Nat → Bool
+  | 0 => checkParts μ c none mem o args cuts
+  | b + 1 =>
+    isBit c b && checkParts μ c (some (b, 0)) mem o args cuts && checkParts μ c (some (b, 1)) mem o args cuts
+
+/-- What the witness gives after a `hash` node `r`, as `hashOk` takes it: no
+    bit where it names `r` again, else that bit node. -/
+def bitOf (r bw : Nat) : Nat := if bw = r then 0 else bw + 1
+
+/-- The instructions on bytes of memory.
+    MSTORE at an offset that a bit chooses, MSTORE8 and CALLDATACOPY of at
+    most 32 bytes: each adds what it writes to the writes remembered, at
+    the place or the two places `placesOf` gives. For a copy the witness
+    names the calldata word first (`dataTag`), then the bit. A word stored must fit
+    in 32 bytes, as at a literal offset.
+    KECCAK256 of a `hash` node the witness names, over a literal stretch
+    of memory: each byte there must be the byte the node's cuts name of a
+    word that is exactly the node's argument. After the node the witness
+    names the node again, or a bit node: then the check is made for each
+    value of the bit, with every write that the bit places at its place for that
+    value and every argument that is an `ite` on the bit read as its arm.
+    Nothing for other instructions, nor for an MSTORE at a literal offset,
+    which `cexec` knows. -/
+def cbytes (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match i, s.tags with
+  | .mstore, .is p :: v :: ts =>
+    match placesOf c (.is p) w with
+    | some (ps, w') => if bnd v < W then some (⟨next, ts, segsAt 32 v 0 ps ++ s.mem⟩, w') else none
+    | none => none
+  | .mstore8, d :: v :: ts =>
+    match placesOf c d w with
+    | some (ps, w') => some (⟨next, ts, segsAt 1 v 31 ps ++ s.mem⟩, w')
+    | none => none
+  | .cdcopy, d :: o :: .lit n :: ts =>
+    match dataTag μ c o w with
+    | some (t, w') =>
+      match placesOf c d w' with
+      | some (ps, w'') => if n ≤ 32 then some (⟨next, ts, segsAt n t 0 ps ++ s.mem⟩, w'') else none
+      | none => none
+    | none => none
+  | .keccak, .lit o :: .lit len :: ts =>
+    match w with
+    | r :: bw :: w' =>
+      match c.node r with
+      | some (.hash args cuts) =>
+        if len = cutsLen cuts ∧ allBelowB r args = true ∧
+            hashOk μ c s.mem o args cuts (bitOf r bw) = true then
+          some (⟨next, .is r :: ts, s.mem⟩, w')
+        else none
+      | _ => none
+    | _ => none
+  | _, _ => none
 
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
@@ -343,7 +562,7 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
     match s.tags with
     | .lit o :: t =>
       if o % 32 = 0 then
-        match lookup s.mem o with
+        match lookupWord s.mem o with
         | some v => .next ⟨next, v :: t, s.mem⟩ w
         | none => .fail
       else .fail
@@ -351,8 +570,11 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
   | .mstore =>
     match s.tags with
     -- The word is 32 bytes: one that might not fit would not be what memory then holds.
-    | .lit o :: v :: t => if o % 32 = 0 ∧ bnd v < W then .next ⟨next, t, (o, v) :: s.mem⟩ w else .fail
+    | .lit o :: v :: t => if bnd v < W then .next ⟨next, t, Seg.word o v :: s.mem⟩ w else .fail
     | _ => .fail
+  -- On bytes of memory: `cbytes` knows these.
+  | .mstore8 => .fail
+  | .cdcopy => .fail
   | .codecopy =>
     match s.tags with
     | .lit dest :: .lit off :: .lit len :: t =>
@@ -388,6 +610,7 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
   | .slt => .fail
   | .sar => .fail
   | .exp => .fail
+  | .byte => .fail
   | .ret =>
     match s.tags with
     | .lit o :: .lit len :: _ =>
@@ -408,7 +631,10 @@ def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
         | none =>
           match cstore μ c i (s.pc + len) s w with
           | some (s', w') => .next s' w'
-          | none => cexec μ c i (s.pc + len) s w
+          | none =>
+            match cbytes μ c i (s.pc + len) s w with
+            | some (s', w') => .next s' w'
+            | none => cexec μ c i (s.pc + len) s w
   | none => .fail
 
 inductive CRun where
@@ -438,10 +664,10 @@ def lastOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   | _ => false
 
 /-- The literal words of memory from `off` on, `n` of them. -/
-def readLits (mem : List (Nat × Tag)) : Nat → Nat → Option (List Nat)
+def readLits (mem : List Seg) : Nat → Nat → Option (List Nat)
   | _, 0 => some []
   | off, n + 1 =>
-    match lookup mem off, readLits mem (off + 32) n with
+    match lookupWord mem off, readLits mem (off + 32) n with
     | some (.lit w), some ws => some (w :: ws)
     | _, _ => none
 
@@ -522,7 +748,34 @@ def forkValOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall 
     | none => false
   | _ => false
 
-def all2 {α β : Type} (p : α → β → Bool) : List α → List β → Bool
+/-- Each of the `n` bytes from `off` on that `small` finds, `big` finds the same. -/
+def bytesSub (small big : List Seg) : Nat → Nat → Bool
+  | _, 0 => true
+  | off, n + 1 =>
+    (match byteTag none small off with
+      | some x => decide (byteTag none big off = some x)
+      | none => true) && bytesSub small big (off + 1) n
+
+/-- What `small` finds where its write `w` lies, `big` finds the same: the
+    word at its offset, and each of its bytes unless the word is all of them. -/
+def segSub (small big : List Seg) (w : Seg) : Bool :=
+  match w.place with
+  | .lit off =>
+    match wordTag none small off with
+    | some t => decide (wordTag none big off = some t) && (decide (w.len ≤ 32) || bytesSub small big off w.len)
+    | none => bytesSub small big off w.len
+  | _ => false
+
+def allSub (small big : List Seg) : List Seg → Bool
+  | [] => true
+  | w :: ws => segSub small big w && allSub small big ws
+
+/-- Every write of `small` is at a literal offset, and what `small` finds in
+    memory `big` finds too: what `big` promises, `small` promises less of. -/
+def memSub (small big : List Seg) : Bool := allSub small big small
+
+def all2 {α β : Type} (p : α → β → Bool)
+ : List α → List β → Bool
   | [], [] => true
   | a :: as, b :: bs => p a b && all2 p as bs
   | _, _ => false
@@ -540,9 +793,10 @@ def slotChoose (μ : Nat) (c : Ctx) (x : Nat) (nz : Bool) (b a : Tag) : Bool :=
       | _ => false
     | _ => false
 
-/-- State `a`, read as state `b` on such a path. -/
+/-- State `a`, read as state `b` on such a path. The joined state may
+    remember less of memory: the two sides need not have written the same. -/
 def chooseOk (μ : Nat) (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=
-  decide (b.pc = a.pc) && all2 (slotChoose μ c x nz) b.tags a.tags && decide (b.mem = a.mem)
+  decide (b.pc = a.pc) && all2 (slotChoose μ c x nz) b.tags a.tags && (decide (b.mem = a.mem) || memSub b.mem a.mem)
 
 /-- Within `n` steps from state `a` the checker meets an instruction it refuses. -/
 def refused (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=

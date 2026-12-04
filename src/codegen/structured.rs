@@ -841,6 +841,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         b.load(id, &mut prologue);
     }
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
+    b.regions = region.clone();
     let ops: Vec<Vec<Op>> = (0..n).map(|id| {
         let mut ops = Vec::new();
         b.node(id, &mut ops);

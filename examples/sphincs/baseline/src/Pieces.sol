@@ -187,16 +187,3 @@ contract Looped {
         }
     }
 }
-
-/// The chain as `Pieces.lean` has it, on whole words: what the kernel is run against. Not the
-/// scheme's chain, whose hash takes 48 bytes.
-contract Aligned {
-    function chain(bytes32 adrs, bytes32 sigma, uint256 h, uint256 shift) external pure returns (bytes32 value) {
-        bytes32 high = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000000000000000000000000000;
-        uint256 digit = shift < 256 ? (h >> shift) & 3 : 0;
-        value = sigma & high;
-        for (uint256 step = digit; step < 3; step++) {
-            value = keccak256(abi.encodePacked(adrs | bytes32(step << 69), value)) & high;
-        }
-    }
-}

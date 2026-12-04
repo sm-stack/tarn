@@ -37,58 +37,57 @@ theorem nth_map (f : Nat → Nat) : ∀ (l : List Nat) (j o : Nat), nth? l j = s
 /-- An empty tagged memory says the same under any parameters. -/
 theorem memOk_nil {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node} {mem : Nat → Nat}
     {μ' : Nat} (_ : MemOk μ cd L env g [] mem) : MemOk μ' cd L' env' g' [] mem :=
-  fun k t h => by simp [lookup] at h
+  memOk_nil' mem
 
-/-- Every tagged word of memory is a literal. -/
-def memLits : List (Nat × Tag) → Bool
+/-- Every write remembered is of a literal, at a literal offset. -/
+def memLits : List Seg → Bool
   | [] => true
-  | (_, .lit _) :: l => memLits l
+  | ⟨.lit _, _, .lit _, _⟩ :: l => memLits l
   | _ => false
 
-theorem lits_lookup : ∀ (mt : List (Nat × Tag)), memLits mt = true → ∀ k t, lookup mt k = some t → ∃ x, t = .lit x
-  | [], _, _, _, h => by simp [lookup] at h
-  | (o, .lit x) :: mt, hl, k, t, h => by
-      by_cases hk : o = k
-      · exact ⟨x, by simpa [lookup, hk] using h.symm⟩
-      · exact lits_lookup mt (by simpa [memLits] using hl) k t (by simpa [lookup, hk] using h)
-  | (_, .val _ _) :: _, hl, _, _, _ => by simp [memLits] at hl
-  | (_, .is _) :: _, hl, _, _, _ => by simp [memLits] at hl
-  | (_, .word _) :: _, hl, _, _, _ => by simp [memLits] at hl
-  | (_, .exact _) :: _, hl, _, _, _ => by simp [memLits] at hl
-  | (_, .pos _) :: _, hl, _, _, _ => by simp [memLits] at hl
-  | (_, .pred _) :: _, hl, _, _, _ => by simp [memLits] at hl
-  | (_, .slot _ _ _ _) :: _, hl, _, _, _ => by simp [memLits] at hl
+theorem memLits_mem : ∀ (mt : List Seg), memLits mt = true →
+    ∀ w, w ∈ mt → (∃ off, w.place = .lit off) ∧ ∃ x, w.tag = .lit x
+  | [], _, _, hw => by simp at hw
+  | ⟨place, len, tag, start⟩ :: mt, hl, w, hw => by
+      cases place <;> cases tag <;> simp only [memLits] at hl <;> try cases hl
+      rename_i off x
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · exact ⟨⟨off, rfl⟩, ⟨x, rfl⟩⟩
+      · exact memLits_mem mt hl w hw'
+
+theorem byteTag_lit : ∀ (mt : List Seg), memLits mt = true →
+    ∀ k t i, byteTag none mt k = some (t, i) → ∃ x, t = .lit x
+  | [], _, _, _, _, h => by simp [byteTag] at h
+  | ⟨place, len, tag, start⟩ :: mt, hl, k, t, i, h => by
+      cases place <;> cases tag <;> simp only [memLits] at hl <;> try cases hl
+      rename_i off x
+      simp only [byteTag, Place.reach] at h
+      split at h
+      · cases h
+        exact ⟨x, rfl⟩
+      · exact byteTag_lit mt hl k t i h
 
 /-- Memory of literals says the same under any parameters. -/
 theorem memOk_lits {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
-    (mt : List (Nat × Tag)) (mem : Nat → Nat) (hl : memLits mt = true)
+    (mt : List Seg) (mem : Nat → Nat) (hl : memLits mt = true)
     (h : MemOk μ cd L env g mt mem) : MemOk μ cd L' env' g' mt mem := by
-  intro k t hk
-  obtain ⟨x, rfl⟩ := lits_lookup mt hl k t hk
-  exact h k _ hk
-
-/-- Every tagged word of `small` is found in `big`, with the same tag: what
-    `big` promises of memory, `small` promises less of. -/
-def memSub : List (Nat × Tag) → List (Nat × Tag) → Bool
-  | [], _ => true
-  | (o, t) :: l, big => decide (lookup big o = some t) && memSub l big
-
-theorem memSub_lookup : ∀ (small big : List (Nat × Tag)), memSub small big = true →
-    ∀ k t, lookup small k = some t → lookup big k = some t
-  | [], _, _, _, _, h => by simp [lookup] at h
-  | (o, t0) :: l, big, hs, k, t, h => by
-      simp only [memSub, Bool.and_eq_true, decide_eq_true_eq] at hs
-      by_cases hk : o = k
-      · have : t0 = t := by simpa [lookup, hk] using h
-        rw [← this, ← hk]
-        exact hs.1
-      · exact memSub_lookup l big hs.2 k t (by simpa [lookup, hk] using h)
-
-/-- Tags may be dropped: the words they were about are forgotten. -/
-theorem memOk_sub {cd : Call} {L : Loops} {env : Env} {g : List Node} {small big : List (Nat × Tag)}
-    {mem : Nat → Nat} (hs : memSub small big = true) (h : MemOk μ cd L env g big mem) :
-    MemOk μ cd L env g small mem :=
-  fun k t hk => h k t (memSub_lookup small big hs k t hk)
+  have hmem := memLits_mem mt hl
+  intro asm _
+  obtain ⟨ew, eb⟩ := tags_at asm mt (fun w hw => (hmem w hw).1)
+  obtain ⟨hW, hB⟩ := h none trivial
+  constructor
+  · intro o t ht
+    rw [ew] at ht
+    obtain ⟨w, hw, _, htag⟩ := wordTag_mem mt o t ht
+    obtain ⟨x, hx⟩ := (hmem w hw).2
+    have := hW o t ht
+    rw [← htag, hx] at this ⊢
+    exact this
+  · intro k t i ht
+    rw [eb] at ht
+    obtain ⟨v, hv, hb⟩ := hB k t i ht
+    obtain ⟨x, rfl⟩ := byteTag_lit mt hl k t i ht
+    exact ⟨v, hv, hb⟩
 
 /-! ### From one turn to the next -/
 
