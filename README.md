@@ -126,8 +126,8 @@ with both functions:
 | Adder, no branch | 308 B | 747 | 747 | `key_bytecode` |
 | Adder, stops when the point is off the curve | 329 B | 769 | 214 | `key_early_bytecode` |
 | `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
-| Adder, two requirements | 321 B | 765 | 185, reverting | `key_require_bytecode` |
-| Adder, both in one contract | 684 B | 805 and 823 | 250, and 243 reverting | `contract_bytecode` |
+| Adder, two requirements | 322 B | 768 | 176, reverting | `key_require_bytecode` |
+| Adder, both in one contract | 685 B | 805 and 826 | 250, and 234 reverting | `contract_bytecode` |
 
 The builds of one function do not examine the selector, which the Solidity
 does; the contract of both does, and reverts on any other selector as the
@@ -244,7 +244,9 @@ all the gain; a wider beam besides (`--beam 400`) gives 1,275 gas in 44 s.
 Neither depth is better everywhere: deeper swaps took the quintic product
 of `examples/algebra` from 856 gas to 726 and would take the quartic from
 472 to 480. So each build is made at both, the second within a limit on
-its work, and the cheaper kept; a kernel whose search at the first depth
+its work, and the second kept only where it is cheaper and no way
+through the code costs more, a revert or a side of a branch included; a
+kernel whose search at the first depth
 is already long (the permutations, `gf128MulBits`, Horner's rule with its
 layouts) keeps the first. `--swap N` asks for one depth alone.
 

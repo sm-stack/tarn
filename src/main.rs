@@ -161,32 +161,64 @@ impl Kernel {
     }
 
     /// The cheapest layout among the copies of a kernel that branches, loops
-    /// or requires, placed at code offset `base`.
+    /// or requires, placed at code offset `base`: first with the search as
+    /// given, over the calls expected. Then each copy with swaps to any
+    /// depth, which is taken only where it is cheaper than that one and no
+    /// way through the code is dearer: not the costlier path, a turn of a
+    /// loop, the way to a revert or a side of a branch. Cheaper on the
+    /// costlier path alone, it made a revert of the key check 9 gas dearer.
     fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
-        let mut best: Option<(codegen::Structured, adder::words::Words)> = None;
-        for (how, shared) in &self.copies {
+        let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
+        let mut lowered = Vec::new();
+        let mut best: Option<(codegen::Structured, usize)> = None;
+        for (at, (how, shared)) in self.copies.iter().enumerate() {
             let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
-            let lowered = self.words(shared, &low);
-            let tell = |what: &str| println!("  [{label}, {how}] {what}");
-            let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
-            match codegen::wider(opt, |opt| codegen::emit_structured(&low, &lowered.node, opt, base, &lowered.bodies), price, tell) {
+            let words = self.words(shared, &low);
+            let (built, spent) = codegen::worked(|| codegen::emit_structured(&low, &words.node, opt, base, &words.bodies));
+            match built {
                 Ok(built) => {
                     // With its tables, as it would be alone.
-                    let bytes = built.linked().len();
                     println!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
-                    println!("  [{label}, {how}] {bytes} B, modelled gas {} on the costlier path, one turn of each loop", built.gas);
-                    let cheaper = best.as_ref().is_none_or(|(kept, _)| cost(built.gas, bytes, opt.runs) < cost(kept.gas, kept.linked().len(), opt.runs));
-                    if cheaper {
-                        best = Some((built, lowered));
+                    println!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop", built.linked().len(), built.gas);
+                    // Where two copies cost the same, the one whose other
+                    // ways through cost less: its reverts, its branches.
+                    let ways = |built: &codegen::Structured| built.paths.iter().chain(&built.turns).sum::<u32>();
+                    if best.as_ref().is_none_or(|(kept, _)| (price(&built), ways(&built)) < (price(kept), ways(kept))) {
+                        best = Some((built, at));
                     }
                 }
                 Err(why) => println!("  [{label}, {how}] not emitted: {why}"),
             }
+            lowered.push((low, words, spent));
         }
-        best.unwrap_or_else(|| {
+        for (at, (how, _)) in self.copies.iter().enumerate() {
+            let (low, words, spent) = &lowered[at];
+            let wide = match codegen::deeper(opt, *spent) {
+                Ok(wide) => wide,
+                Err(why) => {
+                    why.into_iter().for_each(|why| println!("  [{label}, {how}] {why}"));
+                    continue;
+                }
+            };
+            let no_dearer = |new: &[u32], old: &[u32]| new.len() == old.len() && new.iter().zip(old).all(|(new, old)| new <= old);
+            let better = |new: &codegen::Structured| match &best {
+                Some((kept, _)) => price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns),
+                None => true,
+            };
+            match codegen::worked(|| codegen::emit_structured(low, &words.node, &wide, base, &words.bodies)).0 {
+                Ok(built) if better(&built) => {
+                    println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no way through dearer: kept", built.linked().len(), built.gas);
+                    best = Some((built, at));
+                }
+                Ok(built) => println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
+                Err(why) => println!("  [{label}, {how}] swaps to any depth: {why}"),
+            }
+        }
+        let Some((built, at)) = best else {
             eprintln!("{label}: no copy of the kernel could be laid out");
             std::process::exit(1)
-        })
+        };
+        (built, lowered.swap_remove(at).1)
     }
 }
 
@@ -256,7 +288,8 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
         }
         let tell = |what: &str| println!("  [{tag}, {how}] {what}");
         let price = |emitted: &codegen::Emitted| cost(emitted.gas, emitted.code.len(), opt.runs);
-        let emitted = match codegen::wider(opt, |opt| codegen::emit(&low, period.as_ref(), opt), price, tell) {
+        let better = |new: &codegen::Emitted, old: &codegen::Emitted| price(new) < price(old) && new.gas <= old.gas;
+        let emitted = match codegen::wider(opt, |opt| codegen::emit(&low, period.as_ref(), opt), better, tell) {
             Ok(emitted) => emitted,
             Err(why) => {
                 println!("  [{tag}, {how}] not emitted: {why}");

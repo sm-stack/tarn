@@ -297,12 +297,19 @@ Decisions already made; do not reopen them without being asked:
   with it, where Solady's is 125 (`examples/merkle`; `verifyAt` there
   takes the bit from the leaf's index). Any other `choose` in a loop's
   body is refused with a message: a branch there has no rule.
-- Every build is made at two depths of swap, six slots and all sixteen,
-  and the cheaper kept by gas over `--runs` calls plus 200 a byte
-  (`codegen::wider`). Neither is better everywhere: deeper swaps find
+- Every build is made at two depths of swap, six slots and all sixteen
+  (`codegen::deeper`). The deeper one is kept only where it is cheaper by
+  gas over `--runs` calls plus 200 a byte than the build kept without it,
+  and no way through the code costs more in the model: the costlier path,
+  a turn of a loop, the way to each revert, each side of each branch
+  (`Structured::paths`). Where two copies of a kernel, shared and as
+  written, cost the same, the one whose other ways cost less is kept:
+  taking the first made a revert of the key check 9 gas dearer, from the
+  commit that began to share until this rule. Neither is better everywhere: deeper swaps find
   layouts the other misses and crowd others out of the beam (measured:
   the quintic product 856 gas to 726, the product in GF(2^128) 1,364 to
-  1,291, the key check 750 to 747; the quartic product would go from 472
+  1,291, the key check 750 to 747, and with its requirements 768 to 765
+  at 9 gas more on a revert, which is not taken; the quartic product would go from 472
   to 480, and keeps the first). The second search has a limit on its
   work, eight times what the first did, and is not tried where the first
   did more than `WIDE_UP_TO`; work is the stack layouts looked at

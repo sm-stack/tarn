@@ -52,6 +52,10 @@ pub struct Structured {
     /// it may take.
     pub turns: Vec<u32>,
     pub places: Vec<Vec<(usize, usize)>>,
+    /// Modelled gas of each way through the code besides the costlier one:
+    /// up to the REVERT of each requirement, and through each side of each
+    /// branch to where the two meet.
+    pub paths: Vec<u32>,
 }
 
 impl Structured {
@@ -225,6 +229,8 @@ struct Emitter<'a> {
     pins: HashSet<u32>,
     /// The second node of a witness of two, by the first.
     pairs: HashMap<u32, u32>,
+    /// See `Structured::paths`.
+    paths: Vec<u32>,
     /// The operations whose word must be nonzero, each with the data to revert
     /// with, in the order they are to be tested; and how many are tested.
     required: Vec<(usize, Vec<u8>)>,
@@ -428,6 +434,8 @@ impl<'a> Emitter<'a> {
         self.push_label(holds);
         self.cut(&format!("REQUIRE {}", self.position[id]));
         self.code.push(0x57);
+        // PUSH2 and the JUMPI not taken; what the revert itself costs is the data's.
+        self.paths.push(at.cost + 13);
         let before = self.code.len();
         // The data into memory from 0, a word at a time: each word's bytes
         // up to its last that is not zero, pushed as a number and shifted to
@@ -661,6 +669,7 @@ impl<'a> Emitter<'a> {
             self.plan.push(format!("JOIN {}", self.position[id]));
             self.place(join);
             // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
+            self.paths.extend([at.cost + 13 + fell.cost + 11 + 1, at.cost + 13 + took.cost + 1 + 1]);
             at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
             *need = after;
             if region == 0 {
@@ -974,6 +983,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         tested: 0,
         turns: vec![0; loops.len()],
         pairs,
+        paths: Vec::new(),
         shapes: shapes.to_vec(),
         loops,
         first,
@@ -1007,5 +1017,5 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         e.code[at] = (target >> 8) as u8;
         e.code[at + 1] = target as u8;
     }
-    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas((kept_from + spill.len()) as u64), plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect() })
+    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas((kept_from + spill.len()) as u64), plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths })
 }

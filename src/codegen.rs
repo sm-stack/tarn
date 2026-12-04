@@ -60,27 +60,43 @@ const WIDE_SWAP: usize = 16;
 const WIDE_TIMES: u64 = 8;
 const WIDE_UP_TO: u64 = 16_000_000;
 
-/// `build` with the search as given and, unless that was heavy or the depth
-/// of a swap was asked for, once more with swaps to any depth, within a
-/// limit on its work: the cheaper by `cost`, and the first where the second
-/// fails, runs past its limit or costs the same. Deeper swaps find layouts
-/// the default misses and lose others the beam then crowds out, so neither
-/// depth is better everywhere. `note` is told what became of the second.
-pub fn wider<T>(opt: &Options, build: impl Fn(&Options) -> Result<T, String>, cost: impl Fn(&T) -> u128, note: impl Fn(&str)) -> Result<T, String> {
+/// What `build` gives, and the work the search did for it.
+pub fn worked<T>(build: impl FnOnce() -> T) -> (T, u64) {
     WORK.with(|work| work.set(0));
-    let first = build(opt);
-    let spent = WORK.with(|work| work.get());
+    let built = build();
+    (built, WORK.with(|work| work.get()))
+}
+
+/// The search with swaps to any depth, to follow one as given that did
+/// `spent` work: its options, with a limit on its own work; or why it is
+/// not tried, which is nothing to tell where a depth was asked for. Deeper
+/// swaps find layouts the default misses and lose others the beam then
+/// crowds out, so neither depth is better everywhere, and the caller keeps
+/// the better build.
+pub fn deeper(opt: &Options, spent: u64) -> Result<Options, Option<&'static str>> {
     if !opt.wide || opt.max_swap >= WIDE_SWAP {
-        return first;
+        return Err(None);
     }
     if spent > WIDE_UP_TO {
-        note("swaps to any depth not tried: the search as given was past the limit for trying");
-        return first;
+        return Err(Some("swaps to any depth not tried: the search as given was past the limit for trying"));
     }
-    WORK.with(|work| work.set(0));
-    let second = build(&Options { max_swap: WIDE_SWAP, wide: false, limit: WIDE_TIMES * spent.max(100_000), ..*opt });
-    match (first, second) {
-        (Ok(a), Ok(b)) if cost(&b) < cost(&a) => {
+    Ok(Options { max_swap: WIDE_SWAP, wide: false, limit: WIDE_TIMES * spent.max(100_000), ..*opt })
+}
+
+/// `build` at both depths: the second where `better` says so of it against
+/// the first; else the first, as where the second fails or runs past its
+/// limit. `note` is told what became of the second.
+pub fn wider<T>(opt: &Options, build: impl Fn(&Options) -> Result<T, String>, better: impl Fn(&T, &T) -> bool, note: impl Fn(&str)) -> Result<T, String> {
+    let (first, spent) = worked(|| build(opt));
+    let wide = match deeper(opt, spent) {
+        Ok(wide) => wide,
+        Err(why) => {
+            why.into_iter().for_each(&note);
+            return first;
+        }
+    };
+    match (first, worked(|| build(&wide)).0) {
+        (Ok(a), Ok(b)) if better(&b, &a) => {
             note("swaps to any depth: cheaper, kept");
             Ok(b)
         }
