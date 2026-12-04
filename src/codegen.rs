@@ -126,6 +126,9 @@ struct Builder<'a> {
     /// Wide constants read more than once that are kept in memory, where the
     /// stack has no room for them all, each with its offset.
     stored: HashMap<u32, usize>,
+    /// Computed values kept in memory, each with its offset: stored once
+    /// where it is computed, and loaded at each read.
+    spilled: HashMap<u32, usize>,
     runs: u64,
 }
 
@@ -153,6 +156,7 @@ impl<'a> Builder<'a> {
             fetched: HashSet::new(),
             table_base: Vec::new(),
             stored: HashMap::new(),
+            spilled: HashMap::new(),
             runs: opt.runs,
         }
     }
@@ -233,6 +237,13 @@ impl<'a> Builder<'a> {
         }
         for &a in args {
             self.load(a, ops);
+            // A value kept in memory is loaded from there, like a constant kept there.
+            if let Some(&at) = self.spilled.get(&a) {
+                req.push(IMM | imms.len() as u32);
+                imms.push(U256::ZERO);
+                places.push(Some(at));
+                continue;
+            }
             match self.low.ops[a as usize] {
                 LOp::Const(_) if self.columns.contains_key(&a) => {
                     if self.fetched.insert(a) {
@@ -341,6 +352,12 @@ impl<'a> Builder<'a> {
         };
         if asks && ops.len() > before {
             ops.last_mut().expect("just pushed").wit = r;
+        }
+        // A value kept in memory goes there as soon as it is computed.
+        if let Some(&at) = self.spilled.get(&(id as u32)) {
+            let mut tail = push_bytes(U256::from(at));
+            tail.push(0x52);
+            ops.push(Op { req: vec![id as u32], imms: vec![], commutes: false, result: None, tail, gas: 6, wit: None, places: vec![] });
         }
     }
 

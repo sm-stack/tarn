@@ -23,6 +23,11 @@
 //! their step counts and the nodes their instructions compute. The Lean
 //! generator follows it to cut the check; nothing in it is trusted.
 //!
+//! Where the values do not all fit on the stack, a kernel with no branch and
+//! no loop keeps the most read of what it computes in memory, after the
+//! words it returns: stored once, loaded with a PUSH and an MLOAD at each
+//! read. The checkers follow both already.
+//!
 //! Not done: an input read on both sides of a branch is loaded before it,
 //! even if one side could do without; a loop may not sit inside a branch; the
 //! loop tests its counter at the head, which costs two jumps a turn.
@@ -519,8 +524,40 @@ impl<'a> Emitter<'a> {
 /// node of operation `i` of loop `l`'s body in its body there. `base` is the
 /// offset the code is placed at: 0 for a contract of one function.
 pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>]) -> Result<Structured, String> {
+    let first = emit_with(low, position, opt, base, bodies, &[]);
+    let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
+    if first.is_ok() || !straight {
+        return first;
+    }
+    // The stack cannot hold it all: the most read of the computed values go
+    // to memory, as few as make a build.
+    let uses = Builder::new(low, opt).uses;
+    let required: HashSet<u32> = low.requires.iter().map(|(node, _)| *node).collect();
+    let mut wanted: Vec<u32> = (0..low.ops.len() as u32)
+        .filter(|&id| {
+            let leaf = matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_) | LOp::OfWord(_));
+            !leaf && uses[id as usize] >= 2 && !required.contains(&id)
+        })
+        .collect();
+    wanted.sort_by_key(|&id| (std::cmp::Reverse(uses[id as usize]), id));
+    // Each one more costs a PUSH and an MLOAD a read where a DUP did: the
+    // fewest that make a build are the cheapest.
+    for count in 1..=wanted.len().min(16) {
+        if let Ok(built) = emit_with(low, position, opt, base, bodies, &wanted[..count]) {
+            return Ok(built);
+        }
+    }
+    first
+}
+
+/// The same, with the values `spill` kept in memory.
+fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>], spill: &[u32]) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
+    // After the words returned; a kernel with a table has no such value.
+    for (i, &id) in spill.iter().enumerate() {
+        b.spilled.insert(id, 32 * (low.outputs.len() + i));
+    }
 
     // An arm is what the outputs reach only through one edge of an `Ite`.
     // A node in several arms belongs to the smallest, the innermost.
@@ -738,5 +775,5 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         e.code[at] = (target >> 8) as u8;
         e.code[at + 1] = target as u8;
     }
-    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas(low.outputs.len() as u64), plan: e.plan, data: e.data, refs: e.refs })
+    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas((low.outputs.len() + spill.len()) as u64), plan: e.plan, data: e.data, refs: e.refs })
 }

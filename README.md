@@ -148,13 +148,14 @@ order is 2^31 - 2^24 + 1, as the definition reads (`ext4Mul`, `ext5Mul`):
 | product | Adder | solc, a `mulmod` a product | solc, reduced once a coefficient |
 |---|---:|---:|---:|
 | quartic, x^4 = 3 | 150 B, 472 gas | 1,310 gas | 1,060 gas |
-| quintic, x^5 = 1 - x^2 | 304 B, 870 gas | 1,833 gas | 1,354 gas |
+| quintic, x^5 = 1 - x^2 | 307 B, 856 gas | 1,833 gas | 1,354 gas |
 
 A product of two 31-bit numbers fits a word, so the quartic's 19 products
 are plain MULs, after a MOD of each argument word (531 gas with a MULMOD
-each). The quintic gains nothing yet: its ten arguments and nine sums do
-not fit the stack at once, so each product loads its arguments again,
-unreduced, and stays a MULMOD. A value computed is never put in memory.
+each). The quintic's ten arguments and nine sums do not fit the stack at
+once: five of the reduced arguments are kept in memory, stored once and
+loaded at each read, which makes 856 gas of the 870 that a MULMOD a
+product and an argument loaded anew at each read took.
 
 A kernel's modulus is its own. `goldRound` in the same example is one round
 of a permutation over the Goldilocks prime, 2^64 - 2^32 + 1, written with

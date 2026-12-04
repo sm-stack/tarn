@@ -81,26 +81,32 @@ theorem rel_swapN {α β : Type} {R : α → β → Prop} {j : Nat} {ts ts' : Li
         exact ⟨v :: setN sl (j - 1) b, by simp [swapN, hv], hR, rel_setN hr.1 tl sl _ hr.2⟩
       · simp at h
 
-/-- Tagged memory and real memory hold the same offsets, each word as its tag says. -/
-def MemOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : List (Nat × Tag) → List (Nat × Nat) → Prop :=
-  Rel (fun p q => p.1 = q.1 ∧ TagOk μ cd L env g p.2 q.2)
+/-- What tagged memory promises: a word a tag is found for is in the
+    machine's memory at that offset, and is what its tag says. A word the
+    machine holds that no tag is found for is forgotten: the checker lets
+    no instruction read it. So a state may drop tags, as a loop's head does
+    with what a turn wrote. -/
+def MemOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (mt : List (Nat × Tag))
+    (mem : List (Nat × Nat)) : Prop :=
+  ∀ k t, lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk μ cd L env g t v
 
 theorem mem_lookup {cd : Call} {L : Loops} {env : Env} {g : List Node} :
     ∀ (mt : List (Nat × Tag)) (mem : List (Nat × Nat)) (k : Nat) (t : Tag),
-      MemOk μ cd L env g mt mem → lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk μ cd L env g t v
-  | [], _, _, _, _, h => by simp [lookup] at h
-  | _ :: _, [], _, _, hr, _ => by simp [MemOk, Rel] at hr
-  | (o, t0) :: mt, (o', v0) :: mem, k, t, hr, h => by
-      have hr' : (o = o' ∧ TagOk μ cd L env g t0 v0) ∧ MemOk μ cd L env g mt mem := hr
-      obtain ⟨⟨ho, h0⟩, hrest⟩ := hr'
-      subst ho
-      by_cases hk : o = k
-      · have : t0 = t := by simpa [lookup, hk] using h
-        subst this
-        exact ⟨v0, by simp [lookup, hk], h0⟩
-      · have h' : lookup mt k = some t := by simpa [lookup, hk] using h
-        obtain ⟨v, hv, hR⟩ := mem_lookup mt mem k t hrest h'
-        exact ⟨v, by simpa [lookup, hk] using hv, hR⟩
+      MemOk μ cd L env g mt mem → lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk μ cd L env g t v :=
+  fun _ _ k t h hl => h k t hl
+
+/-- A word stored, with its tag. -/
+theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
+    {mem : List (Nat × Nat)} {o : Nat} {t : Tag} {v : Nat} (hv : TagOk μ cd L env g t v)
+    (h : MemOk μ cd L env g mt mem) : MemOk μ cd L env g ((o, t) :: mt) ((o, v) :: mem) := by
+  intro k t' hl
+  by_cases hk : o = k
+  · have : t = t' := by simpa [lookup, hk] using hl
+    subst this
+    exact ⟨v, by simp [lookup, hk], hv⟩
+  · have hl' : lookup mt k = some t' := by simpa [lookup, hk] using hl
+    obtain ⟨v', hv', ht'⟩ := h k t' hl'
+    exact ⟨v', by simpa [lookup, hk] using hv', ht'⟩
 
 /-- The checker's tries stand for this kernel and for the checker's code. -/
 structure CtxOk (g : List Node) (c : Ctx) : Prop where
@@ -275,7 +281,7 @@ theorem copy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} :
   | 0, _, _, _, _, h => h
   | n + 1, src, dest, mt, mem, h => by
       simp only [copyTags, copyWords]
-      exact copy_ok n (drop 32 src) (dest + 32) _ _ ⟨⟨rfl, rfl⟩, h⟩
+      exact copy_ok n (drop 32 src) (dest + 32) _ _ (memOk_cons rfl h)
 
 /-! ### The instruction table -/
 
@@ -519,7 +525,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         cases h
         obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
         obtain ⟨vv, sl', rfl, hv, ht⟩ := rel_cons hs'
-        exact ⟨⟨nxt, sl', (o, vv) :: mem⟩, by simp [execI, ho], rfl, ht, ⟨⟨rfl, hv⟩, hm⟩⟩
+        exact ⟨⟨nxt, sl', (o, vv) :: mem⟩, by simp [execI, ho], rfl, ht, memOk_cons hv hm⟩
       · cases h
     · cases h
   | codecopy =>
@@ -1525,6 +1531,6 @@ theorem revert_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data
 
 /-- The machine starts as the first checker state says: at offset 0, empty. -/
 theorem start_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : StateOk μ cd L env g ⟨0, [], []⟩ ⟨0, [], []⟩ :=
-  ⟨rfl, by simp [Rel], by simp [MemOk, Rel]⟩
+  ⟨rfl, by simp [Rel], fun k t h => by simp [lookup] at h⟩
 
 end Adder

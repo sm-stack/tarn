@@ -14,7 +14,9 @@ comes back out, where the state is the kernel's `loop` nodes.
 Besides the loop's state, the stack may hold literals and calldata words
 across the loop; they mean the same in every view. So does memory that holds
 only literals: the body may read it (a table of constants, by the turns
-left) and must leave it as it found it.
+left) and must leave it as it found it. What else a turn writes to memory
+is its own: the loop's head forgets it (`memSub`), and so does the head
+with what was written before the loop that is no literal.
 -/
 import Adder.Sound
 
@@ -34,10 +36,8 @@ theorem nth_map (f : Nat → Nat) : ∀ (l : List Nat) (j o : Nat), nth? l j = s
 
 /-- An empty tagged memory says the same under any parameters. -/
 theorem memOk_nil {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node} {mem : List (Nat × Nat)}
-    {μ' : Nat} (h : MemOk μ cd L env g [] mem) : MemOk μ' cd L' env' g' [] mem := by
-  cases mem with
-  | nil => simp [MemOk, Rel]
-  | cons _ _ => simp [MemOk, Rel] at h
+    {μ' : Nat} (_ : MemOk μ cd L env g [] mem) : MemOk μ' cd L' env' g' [] mem :=
+  fun k t h => by simp [lookup] at h
 
 /-- Every tagged word of memory is a literal. -/
 def memLits : List (Nat × Tag) → Bool
@@ -45,22 +45,51 @@ def memLits : List (Nat × Tag) → Bool
   | (_, .lit _) :: l => memLits l
   | _ => false
 
+theorem lits_lookup : ∀ (mt : List (Nat × Tag)), memLits mt = true → ∀ k t, lookup mt k = some t → ∃ x, t = .lit x
+  | [], _, _, _, h => by simp [lookup] at h
+  | (o, .lit x) :: mt, hl, k, t, h => by
+      by_cases hk : o = k
+      · exact ⟨x, by simpa [lookup, hk] using h.symm⟩
+      · exact lits_lookup mt (by simpa [memLits] using hl) k t (by simpa [lookup, hk] using h)
+  | (_, .val _ _) :: _, hl, _, _, _ => by simp [memLits] at hl
+  | (_, .is _) :: _, hl, _, _, _ => by simp [memLits] at hl
+  | (_, .word _) :: _, hl, _, _, _ => by simp [memLits] at hl
+  | (_, .exact _) :: _, hl, _, _, _ => by simp [memLits] at hl
+  | (_, .pos _) :: _, hl, _, _, _ => by simp [memLits] at hl
+  | (_, .pred _) :: _, hl, _, _, _ => by simp [memLits] at hl
+  | (_, .slot _ _ _ _) :: _, hl, _, _, _ => by simp [memLits] at hl
+
 /-- Memory of literals says the same under any parameters. -/
-theorem memOk_lits {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node} :
-    ∀ (mt : List (Nat × Tag)) (mem : List (Nat × Nat)), memLits mt = true →
-      MemOk μ cd L env g mt mem → MemOk μ cd L' env' g' mt mem
-  | [], mem, _, h => memOk_nil h
-  | (_, .lit _) :: _, [], _, h => by simp [MemOk, Rel] at h
-  | (o, .lit x) :: mt, (o', v) :: mem, hl, h => by
-      have h' : (o = o' ∧ v = x) ∧ MemOk μ cd L env g mt mem := h
-      exact ⟨h'.1, memOk_lits mt mem (by simpa [memLits] using hl) h'.2⟩
-  | (_, .val _ _) :: _, _, hl, _ => by simp [memLits] at hl
-  | (_, .is _) :: _, _, hl, _ => by simp [memLits] at hl
-  | (_, .word _) :: _, _, hl, _ => by simp [memLits] at hl
-  | (_, .exact _) :: _, _, hl, _ => by simp [memLits] at hl
-  | (_, .pos _) :: _, _, hl, _ => by simp [memLits] at hl
-  | (_, .pred _) :: _, _, hl, _ => by simp [memLits] at hl
-  | (_, .slot _ _ _ _) :: _, _, hl, _ => by simp [memLits] at hl
+theorem memOk_lits {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
+    (mt : List (Nat × Tag)) (mem : List (Nat × Nat)) (hl : memLits mt = true)
+    (h : MemOk μ cd L env g mt mem) : MemOk μ cd L' env' g' mt mem := by
+  intro k t hk
+  obtain ⟨x, rfl⟩ := lits_lookup mt hl k t hk
+  obtain ⟨v, hv, ht⟩ := h k _ hk
+  exact ⟨v, hv, ht⟩
+
+/-- Every tagged word of `small` is found in `big`, with the same tag: what
+    `big` promises of memory, `small` promises less of. -/
+def memSub : List (Nat × Tag) → List (Nat × Tag) → Bool
+  | [], _ => true
+  | (o, t) :: l, big => decide (lookup big o = some t) && memSub l big
+
+theorem memSub_lookup : ∀ (small big : List (Nat × Tag)), memSub small big = true →
+    ∀ k t, lookup small k = some t → lookup big k = some t
+  | [], _, _, _, _, h => by simp [lookup] at h
+  | (o, t0) :: l, big, hs, k, t, h => by
+      simp only [memSub, Bool.and_eq_true, decide_eq_true_eq] at hs
+      by_cases hk : o = k
+      · have : t0 = t := by simpa [lookup, hk] using h
+        rw [← this, ← hk]
+        exact hs.1
+      · exact memSub_lookup l big hs.2 k t (by simpa [lookup, hk] using h)
+
+/-- Tags may be dropped: the words they were about are forgotten. -/
+theorem memOk_sub {cd : Call} {L : Loops} {env : Env} {g : List Node} {small big : List (Nat × Tag)}
+    {mem : List (Nat × Nat)} (hs : memSub small big = true) (h : MemOk μ cd L env g big mem) :
+    MemOk μ cd L env g small mem :=
+  fun k t hk => h k t (memSub_lookup small big hs k t hk)
 
 /-! ### From one turn to the next -/
 
@@ -81,7 +110,7 @@ def slotStep (c : Ctx) (next : List Nat) (size : Nat) (f b : Tag) : Bool :=
 /-- The body's end state is the loop-head state, one turn later. -/
 def stepOk (c : Ctx) (next : List Nat) (size : Nat) (head back : CState) : Bool :=
   decide (back.pc = head.pc) && all2 (slotStep c next size) head.tags back.tags &&
-    decide (back.mem = head.mem) && memLits head.mem
+    memSub head.mem back.mem && memLits head.mem
 
 theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {next : List Nat} {size r : Nat} {σ : List Nat} (f b : Tag) (v : Nat)
@@ -129,8 +158,7 @@ theorem step_transfer {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body 
   obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hb
   refine ⟨by rw [mpc, hpc], all2_rel (slotStep_sound hc) _ _ _ hslots mst, ?_⟩
-  rw [hsame] at mmem
-  exact memOk_lits _ _ hlits mmem
+  exact memOk_lits _ _ hlits (memOk_sub hsame mmem)
 
 /-- LOOP. Three checks of the body, each done once: the head forks on the
     counter, the taken side comes back to the head, and what it brings back is
@@ -184,7 +212,7 @@ def slotEntry (μ : Nat) (cg c : Ctx) (init : List Nat) (size count : Nat) (f a 
 
 def entryOk (μ : Nat) (cg c : Ctx) (init : List Nat) (size count : Nat) (before head : CState) : Bool :=
   decide (head.pc = before.pc) && all2 (slotEntry μ cg c init size count) head.tags before.tags &&
-    decide (before.mem = head.mem) && memLits head.mem
+    memSub head.mem before.mem && memLits head.mem
 
 theorem slotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) (hcd : ∀ o, cd o < W)
@@ -244,8 +272,7 @@ theorem entry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body 
   obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hm
   refine ⟨by rw [mpc, hpc], all2_rel (slotEntry_sound hg hc hcd) _ _ _ hslots mst, ?_⟩
-  rw [hsame] at mmem
-  exact memOk_lits _ _ hlits mmem
+  exact memOk_lits _ _ hlits (memOk_sub hsame mmem)
 
 /-! ### Out of the loop -/
 
@@ -266,7 +293,7 @@ def slotExit (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (a e : 
 
 def exitOk (cg c : Ctx) (b count : Nat) (init : List Nat) (size : Nat) (done after : CState) : Bool :=
   decide (after.pc = done.pc) && all2 (slotExit cg c b count init size) after.tags done.tags &&
-    decide (done.mem = after.mem) && memLits after.mem
+    memSub after.mem done.mem && memLits after.mem
 
 theorem slotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {next init : List Nat} {b count size : Nat}
@@ -316,7 +343,6 @@ theorem exit_transfer {cd : Call} {L : Loops} {env : Env} {g body : List Node} {
   obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hm
   refine ⟨by rw [mpc, hpc], all2_rel (slotExit_sound hg hc hL) _ _ _ hslots mst, ?_⟩
-  rw [hsame] at mmem
-  exact memOk_lits _ _ hlits mmem
+  exact memOk_lits _ _ hlits (memOk_sub hsame mmem)
 
 end Adder

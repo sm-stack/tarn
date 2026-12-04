@@ -131,8 +131,18 @@ Decisions already made; do not reopen them without being asked:
   the build with all of them on the stack fails, with 0, 2, … 12 kept
   there, and keeps the cheapest by gas and size, so no build that worked
   before changes. The checkers needed nothing: both already follow an
-  MSTORE and an MLOAD at a literal offset. A branch or a loop does not get
-  this yet, and a computed value is never put in memory.
+  MSTORE and an MLOAD at a literal offset. A kernel with no branch and no
+  loop that is not field arithmetic alone (`emit_structured`) does the
+  same with what it computes: where the build fails, the most read of
+  the computed values go to memory where each is computed, as few as
+  make a build (`Builder::spilled`; the quintic product, five). Memory
+  is the optimizer's: a source never reads or writes it.
+- Tagged memory promises only what a lookup finds (`MemOk`): a word the
+  machine holds and no tag names is forgotten, and no instruction the
+  checker passes reads it. So a state may drop tags (`memSub`,
+  `memOk_sub`), and a loop's head does: it keeps the literals, a table,
+  and forgets what a turn or the code before the loop wrote. A turn may
+  therefore write memory of its own.
 - A call of the model ends one way (`Runs.unique`, with `exec_more`, in
   `Sound.lean`), so two bytecode theorems about the same bytes are about
   one outcome. `Poseidon2/Agree.lean` uses that for `permute_is_plain`:

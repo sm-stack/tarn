@@ -951,7 +951,11 @@ def loopNode (nodes : List Node) (b count : Nat) (init : List Nat) (j : Nat) : O
 /-- The loop-head state: turns left, the state as the body's parameters, and
     whatever sits under it. -/
 def headState (arrive : CState) (size : Nat) : CState :=
-  ⟨arrive.pc, .exact size :: (List.range size).map Tag.is ++ arrive.tags.drop (size + 1), arrive.mem⟩
+  -- Of memory the head keeps the literals: a table. What else was written is forgotten.
+  let lits := arrive.mem.filter fun
+    | (_, .lit _) => true
+    | _ => false
+  ⟨arrive.pc, .exact size :: (List.range size).map Tag.is ++ arrive.tags.drop (size + 1), lits⟩
 
 /-- One turn from the head: the states where the turn starts, where the loop
     is left, and where the turn ends. -/
@@ -1499,6 +1503,10 @@ def mutants (μ : Nat) (c : Ctx) (code witness : List Nat) : List Mutant :=
     | none => []) ++
   (match findInstr code (· == .exp) with
     | some (pc, _, _) => [⟨"an EXP turned into MUL", flip pc (fun _ => 0x02), witness⟩]
+    | none => []) ++
+  -- A PUSH of the place, then the MLOAD: the place one word further.
+  (match findInstr code (· == .mload) with
+    | some (pc, _, _) => [⟨"a word read from another place in memory", flip (pc - 1) (· ^^^ 0x20), witness⟩]
     | none => []) ++
   (match findInstr code (· == .cdsize) with
     | some (pc, _, _) => [⟨"a CALLDATASIZE turned into CALLVALUE", flip pc (fun _ => 0x34), witness⟩]

@@ -1,109 +1,79 @@
 U 7f000001
 W 4
-W 164
-wmulmod 1 2 0
-W 4
-W 196
-wmulmod 4 5 0
+wmod 1 0
 W 36
+wmod 3 0
+W 68
+wmod 5 0
+W 100
+wmod 7 0
+W 132
+wmod 9 0
 W 164
-wmulmod 7 8 0
-wadd 6 9
-W 4
-W 228
-wmulmod 11 12 0
-W 36
+wmod 11 0
 W 196
-wmulmod 14 15 0
-wadd 13 16
-W 68
-W 164
-wmulmod 18 19 0
-wadd 17 20
-W 4
-W 260
-wmulmod 22 23 0
-W 36
+wmod 13 0
 W 228
-wmulmod 25 26 0
-wadd 24 27
-W 68
-W 196
-wmulmod 29 30 0
-wadd 28 31
-W 100
-W 164
-wmulmod 33 34 0
-wadd 32 35
-W 4
-W 292
-wmulmod 37 38 0
-W 36
+wmod 15 0
 W 260
-wmulmod 40 41 0
-wadd 39 42
-W 68
-W 228
-wmulmod 44 45 0
-wadd 43 46
-W 100
-W 196
-wmulmod 48 49 0
-wadd 47 50
-W 132
-W 164
-wmulmod 52 53 0
-wadd 51 54
-W 36
+wmod 17 0
 W 292
-wmulmod 56 57 0
-W 68
-W 260
-wmulmod 59 60 0
-wadd 58 61
-W 100
-W 228
-wmulmod 63 64 0
-wadd 62 65
-W 132
-W 196
-wmulmod 67 68 0
-wadd 66 69
-wmod 70 0
-W 68
-W 292
-wmulmod 72 73 0
-W 100
-W 260
-wmulmod 75 76 0
-wadd 74 77
-W 132
-W 228
-wmulmod 79 80 0
-wadd 78 81
-wmod 82 0
-W 100
-W 292
-wmulmod 84 85 0
-W 132
-W 260
-wmulmod 87 88 0
-wadd 86 89
-wmod 90 0
-W 132
-W 292
-wmulmod 92 93 0
-wadd 3 70
-wsub 0 71
-wadd 21 96
-wadd 90 97
-wsub 0 83
-wadd 36 99
-wsub 0 94
-waddmod 95 101 0
-waddmod 10 82 0
-waddmod 94 98 0
-waddmod 94 100 0
-wsub 0 91
-waddmod 55 106 0
-O 102 103 104 105 107
+wmod 19 0
+wmul 2 12
+wmul 2 14
+wmul 4 12
+wadd 22 23
+wmul 2 16
+wmul 4 14
+wadd 25 26
+wmul 6 12
+wadd 27 28
+wmul 2 18
+wmul 4 16
+wadd 30 31
+wmul 6 14
+wadd 32 33
+wmul 8 12
+wadd 34 35
+wmul 2 20
+wmul 4 18
+wadd 37 38
+wmul 6 16
+wadd 39 40
+wmul 8 14
+wadd 41 42
+wmul 10 12
+wadd 43 44
+wmul 4 20
+wmul 6 18
+wadd 46 47
+wmul 8 16
+wadd 48 49
+wmul 10 14
+wadd 50 51
+wmod 52 0
+wmul 6 20
+wmul 8 18
+wadd 54 55
+wmul 10 16
+wadd 56 57
+wmod 58 0
+wmul 8 20
+wmul 10 18
+wadd 60 61
+wmod 62 0
+wmulmod 10 20 0
+wadd 21 52
+wsub 0 53
+wadd 29 66
+wadd 62 67
+wsub 0 59
+wadd 36 69
+wsub 0 64
+waddmod 65 71 0
+waddmod 24 58 0
+waddmod 64 68 0
+waddmod 64 70 0
+wsub 0 63
+waddmod 45 76 0
+O 72 73 74 75 77
