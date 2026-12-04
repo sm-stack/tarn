@@ -297,6 +297,23 @@ Decisions already made; do not reopen them without being asked:
   with it, where Solady's is 125 (`examples/merkle`; `verifyAt` there
   takes the bit from the leaf's index). Any other `choose` in a loop's
   body is refused with a message: a branch there has no rule.
+- Every build is made at two depths of swap, six slots and all sixteen,
+  and the cheaper kept by gas over `--runs` calls plus 200 a byte
+  (`codegen::wider`). Neither is better everywhere: deeper swaps find
+  layouts the other misses and crowd others out of the beam (measured:
+  the quintic product 856 gas to 726, the product in GF(2^128) 1,364 to
+  1,291, the key check 750 to 747; the quartic product would go from 472
+  to 480, and keeps the first). The second search has a limit on its
+  work, eight times what the first did, and is not tried where the first
+  did more than `WIDE_UP_TO`; work is the stack layouts looked at
+  (`WORK`), not time, so that a build is the same on any machine. Past
+  the limit the first build stands: the permutations, the Poseidon
+  hashes, `gf128MulBits` and Horner's rule, whose search is long with its
+  layouts. `--swap N` asks for one depth alone. With this no artifact
+  keeps a computed value in memory any more: the quintic product and
+  `gf128Mul` fit the stack with the deeper swaps. `Builder::spilled`
+  stays for a build that fails at both depths, and `--spill` to measure
+  it: on `gf128Mul` each value there adds about 22 gas.
 - A loop's count is a node (`loop b count init j`: as many turns as node
   `count`'s value), not a calldata offset: an array's length is read at an
   offset that is computed. The lower check enters a loop with the counter

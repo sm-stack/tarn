@@ -167,7 +167,9 @@ impl Kernel {
         for (how, shared) in &self.copies {
             let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
             let lowered = self.words(shared, &low);
-            match codegen::emit_structured(&low, &lowered.node, opt, base, &lowered.bodies) {
+            let tell = |what: &str| println!("  [{label}, {how}] {what}");
+            let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
+            match codegen::wider(opt, |opt| codegen::emit_structured(&low, &lowered.node, opt, base, &lowered.bodies), price, tell) {
                 Ok(built) => {
                     // With its tables, as it would be alone.
                     let bytes = built.linked().len();
@@ -252,7 +254,9 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
             println!("  [loop, {how}] iterations lowered differently; skipped");
             continue;
         }
-        let emitted = match codegen::emit(&low, period.as_ref(), opt) {
+        let tell = |what: &str| println!("  [{tag}, {how}] {what}");
+        let price = |emitted: &codegen::Emitted| cost(emitted.gas, emitted.code.len(), opt.runs);
+        let emitted = match codegen::wider(opt, |opt| codegen::emit(&low, period.as_ref(), opt), price, tell) {
             Ok(emitted) => emitted,
             Err(why) => {
                 println!("  [{tag}, {how}] not emitted: {why}");
@@ -447,7 +451,8 @@ fn options(args: &[String]) -> codegen::Options {
             "--share" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
-            "--swap" => opt.max_swap = value,
+            // A depth that is asked for is the only one tried.
+            "--swap" => (opt.max_swap, opt.wide) = (value, false),
             "--lookahead" => opt.lookahead = value,
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,

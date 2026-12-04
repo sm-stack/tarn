@@ -123,11 +123,11 @@ with both functions:
 | | size | gas, usable key | gas, random words | proof |
 |---|---:|---:|---:|---|
 | `isValidPublicKey`, solc 0.8.34 | | 2,598 | 537 | none |
-| Adder, no branch | 309 B | 750 | 750 | `key_bytecode` |
+| Adder, no branch | 308 B | 747 | 747 | `key_bytecode` |
 | Adder, stops when the point is off the curve | 329 B | 769 | 214 | `key_early_bytecode` |
 | `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
-| Adder, two requirements | 322 B | 768 | 176, reverting | `key_require_bytecode` |
-| Adder, both in one contract | 685 B | 805 and 826 | 250, and 234 reverting | `contract_bytecode` |
+| Adder, two requirements | 321 B | 765 | 185, reverting | `key_require_bytecode` |
+| Adder, both in one contract | 684 B | 805 and 823 | 250, and 243 reverting | `contract_bytecode` |
 
 The builds of one function do not examine the selector, which the Solidity
 does; the contract of both does, and reverts on any other selector as the
@@ -149,14 +149,14 @@ order is 2^31 - 2^24 + 1, as the definition reads (`ext4Mul`, `ext5Mul`):
 | product | Adder | solc, a `mulmod` a product | solc, reduced once a coefficient |
 |---|---:|---:|---:|
 | quartic, x^4 = 3 | 150 B, 472 gas | 1,310 gas | 1,060 gas |
-| quintic, x^5 = 1 - x^2 | 307 B, 856 gas | 1,833 gas | 1,354 gas |
+| quintic, x^5 = 1 - x^2 | 225 B, 726 gas | 1,833 gas | 1,354 gas |
 
 A product of two 31-bit numbers fits a word, so the quartic's 19 products
 are plain MULs, after a MOD of each argument word (531 gas with a MULMOD
-each). The quintic's ten arguments and nine sums do not fit the stack at
-once: five of the reduced arguments are kept in memory, stored once and
-loaded at each read, which makes 856 gas of the 870 that a MULMOD a
-product and an argument loaded anew at each read took.
+each). The quintic's ten arguments and nine sums fit the stack only with
+swaps deeper than six slots: with those it is 726 gas, where five of the
+reduced arguments kept in memory made 856, and a MULMOD a product with an
+argument loaded anew at each read 870.
 
 The same two products as sol-whir-p3 computes them, an element packed in
 one word with a coefficient in each 32 bits (`packed4Mul`, `packed5Mul`,
@@ -167,15 +167,15 @@ agree on 5,000 inputs):
 
 | product of packed elements | Adder | sol-whir-p3, solc 0.8.34 |
 |---|---:|---:|
-| quartic: sixteen products of coefficients | 196 B, 458 gas | 227 B, 573 gas |
-| quintic: five integer products of several coefficients each | 240 B, 501 gas | 420 B, 610 gas |
+| quartic: sixteen products of coefficients | 196 B, 457 gas | 227 B, 573 gas |
+| quintic: five integer products of several coefficients each | 240 B, 499 gas | 420 B, 610 gas |
 
 Most of the difference is the call and not the arithmetic: a Solidity
 external function that only returns `a ^ b` takes 155 gas, and the same
-as a kernel 28. Without those, the arithmetic is about 430 and 473 gas
+as a kernel 28. Without those, the arithmetic is about 429 and 471 gas
 here and 418 and 455 from solc, which that library pays where it calls
 the product inside a verifier. The quintic written as its definition
-reads (`ext5Mul`, 856 gas) costs nearly twice the packed one: multiplying
+reads (`ext5Mul`, 726 gas) costs half as much again as the packed one: multiplying
 several coefficients in one integer product is a choice of the source,
 which the compiler does not make.
 
@@ -232,17 +232,21 @@ vectors and 5,000 inputs, and against each other:
 |---|---:|---:|---|
 | Solidity, a loop over the bits, solc 0.8.34 | 322 B | 22,892 | none |
 | Adder, a bit at a time | 2,010 B | 4,531 | `gf128Bits_bytecode` |
-| Adder, integer products | 642 B | 1,364 | `gf128_bytecode` |
+| Adder, integer products | 608 B | 1,291 | `gf128_bytecode` |
 
-Of the 1,364 gas, 250 is the fifty MULs and about 640 is moving operands
-on the stack (152 DUP, 52 SWAP, 12 POP). Compiled as written, with nothing
-shared, it is 1,519 B and 1,298 gas (`--share 0`).
-Keeping more of what it computes in memory does not help: each value
-there adds about 22 gas (`--spill 4`, 1,416; `--spill 8`, 1,496). A wider
-search does: with swaps as deep as the EVM has (`--swap 16`) it is 608 B
-and 1,291 gas in 2 s, and with `--beam 400` besides, 1,275 in 44 s. That
-is not the default: the same option takes the quintic product of
-`examples/algebra` from 856 gas to 726 and the quartic from 472 to 480.
+Of that, 250 gas is the fifty MULs and most of the rest is moving operands
+on the stack. With swaps no deeper than six slots, the search's own depth,
+it was 642 B and 1,364 gas, one value kept in memory for want of room.
+Keeping more there does not help: each value adds about 22 gas (`--spill
+4`, 1,416; `--spill 8`, 1,496). Swaps to any depth do, and here that is
+all the gain; a wider beam besides (`--beam 400`) gives 1,275 gas in 44 s.
+
+Neither depth is better everywhere: deeper swaps took the quintic product
+of `examples/algebra` from 856 gas to 726 and would take the quartic from
+472 to 480. So each build is made at both, the second within a limit on
+its work, and the cheaper kept; a kernel whose search at the first depth
+is already long (the permutations, `gf128MulBits`, Horner's rule with its
+layouts) keeps the first. `--swap N` asks for one depth alone.
 
 `log2` is compared on words of every size, and `ints` on every pair of the
 edges of the signed range before any random word: what the signed

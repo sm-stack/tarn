@@ -57,14 +57,13 @@ tamper: lean
 	cd formal && $(GEN) ext4 tamper Algebra.Ext4Tamper Algebra.Ext4Artifact ../artifacts/ext4.hex ../artifacts/ext4.ir ../artifacts/ext4.wit Ext4Tamper.lean
 	cd formal && $(GEN) ext4 tamper-facts Algebra.Ext4FactsTamper Algebra.Ext4Artifact ../artifacts/ext4.hex ../artifacts/ext4.ir ../artifacts/ext4.facts Ext4FactsTamper.lean
 	cd formal && $(GEN) ext5 tamper-facts Algebra.Ext5FactsTamper Algebra.Ext5Artifact ../artifacts/ext5.hex ../artifacts/ext5.ir ../artifacts/ext5.facts Ext5FactsTamper.lean
-	# The quintic keeps five values in memory: a read of another place is refused.
+	# The quintic's code: with swaps to any depth it keeps nothing in memory.
 	cd formal && $(GEN) ext5 tamper Algebra.Ext5Tamper Algebra.Ext5Artifact ../artifacts/ext5.hex ../artifacts/ext5.ir ../artifacts/ext5.plan Ext5Tamper.lean
 	cd formal && lake env lean Ext4Tamper.lean && lake env lean Ext4FactsTamper.lean && lake env lean Ext5FactsTamper.lean
 	cd formal && lake env lean Ext5Tamper.lean
 	# The same products on packed words: no modulus, word instructions alone.
 	cd formal && $(GEN) packed4 tamper Algebra.Packed4Tamper Algebra.Packed4Artifact ../artifacts/packed4.hex ../artifacts/packed4.ir ../artifacts/packed4.plan Packed4Tamper.lean
 	cd formal && lake env lean Packed4Tamper.lean
-	grep -q "a word read from another place in memory" formal/Ext5Tamper.lean
 	grep -q "one bit of the modulus" formal/Tamper.lean
 	grep -q "one bit of the modulus" formal/GoldTamper.lean
 

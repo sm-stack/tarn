@@ -9,6 +9,7 @@
 use crate::lower::{LOp, Lowered};
 use crate::period::Period;
 use ruint::aliases::U256;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,11 +33,70 @@ pub struct Options {
     /// Computed values a straight-line kernel keeps in memory: 0 for as few
     /// as make a build, none where it builds without.
     pub spill: usize,
+    /// Whether a build is made once more with swaps to any depth, and the
+    /// cheaper of the two kept (`wider`).
+    pub wide: bool,
+    /// The work past which a search gives up: see `WORK`.
+    pub limit: u64,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX }
+    }
+}
+
+thread_local! {
+    /// What the search has done since it was last set to zero: the stack
+    /// layouts it has looked at while arranging operands. A limit on this
+    /// stands for a limit on time, and gives the same build on any machine.
+    static WORK: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Swaps as deep as the EVM has.
+const WIDE_SWAP: usize = 16;
+/// The wider search may do this many times the work the search as given
+/// did, and is not tried where that work was more than `WIDE_UP_TO`.
+const WIDE_TIMES: u64 = 8;
+const WIDE_UP_TO: u64 = 16_000_000;
+
+/// `build` with the search as given and, unless that was heavy or the depth
+/// of a swap was asked for, once more with swaps to any depth, within a
+/// limit on its work: the cheaper by `cost`, and the first where the second
+/// fails, runs past its limit or costs the same. Deeper swaps find layouts
+/// the default misses and lose others the beam then crowds out, so neither
+/// depth is better everywhere. `note` is told what became of the second.
+pub fn wider<T>(opt: &Options, build: impl Fn(&Options) -> Result<T, String>, cost: impl Fn(&T) -> u128, note: impl Fn(&str)) -> Result<T, String> {
+    WORK.with(|work| work.set(0));
+    let first = build(opt);
+    let spent = WORK.with(|work| work.get());
+    if !opt.wide || opt.max_swap >= WIDE_SWAP {
+        return first;
+    }
+    if spent > WIDE_UP_TO {
+        note("swaps to any depth not tried: the search as given was past the limit for trying");
+        return first;
+    }
+    WORK.with(|work| work.set(0));
+    let second = build(&Options { max_swap: WIDE_SWAP, wide: false, limit: WIDE_TIMES * spent.max(100_000), ..*opt });
+    match (first, second) {
+        (Ok(a), Ok(b)) if cost(&b) < cost(&a) => {
+            note("swaps to any depth: cheaper, kept");
+            Ok(b)
+        }
+        (Ok(a), Ok(_)) => {
+            note("swaps to any depth: not cheaper");
+            Ok(a)
+        }
+        (Ok(a), Err(why)) => {
+            note(&format!("swaps to any depth: {why}"));
+            Ok(a)
+        }
+        (Err(_), Ok(b)) => {
+            note("swaps to any depth: the only build");
+            Ok(b)
+        }
+        (Err(why), Err(_)) => Err(why),
     }
 }
 
@@ -595,6 +655,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
         }
         frontier = next;
     }
+    WORK.with(|work| work.set(work.get() + nodes.len() as u64));
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
 }
 
@@ -694,6 +755,9 @@ fn run(ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options)
 /// left under the operands cannot be popped later.
 fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool) -> Result<Vec<State>, String> {
     for (i, op) in ops.iter().enumerate() {
+        if WORK.with(|work| work.get()) > opt.limit {
+            return Err("past the limit on its work".into());
+        }
         // Operands of this operation may be copied; p may also be placed ahead of time.
         let mut dup_ok = vec![false; need.len()];
         for v in op.values() {
