@@ -142,6 +142,17 @@ and 177 gas; with equal nodes shared and constants folded, 60 B and 87 gas
 (`plain_bytecode`, about the source as written); the Solidity with the sum
 taken once and the constants worked out is 116 B and 222 gas.
 
+The same example multiplies in two extensions of the KoalaBear field, whose
+order is 2^31 - 2^24 + 1, as the definition reads (`ext4Mul`, `ext5Mul`):
+
+| product | Adder | solc, a `mulmod` a product | solc, reduced once a coefficient |
+|---|---:|---:|---:|
+| quartic, x^4 = 3 | 156 B, 531 gas | 1,310 gas | 1,060 gas |
+| quintic, x^5 = 1 - x^2 | 304 B, 870 gas | 1,833 gas | 1,354 gas |
+
+Every product is a MULMOD here, 19 and 25 of them: a product of two 31-bit
+numbers is not yet left unreduced.
+
 A kernel's modulus is its own. `goldRound` in the same example is one round
 of a permutation over the Goldilocks prime, 2^64 - 2^32 + 1, written with
 `Mod.add gold a b`, `Mod.mul` and `Mod.neg`: 125 B and 354 gas, against 274 B
@@ -368,7 +379,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
 - A loop's count is a word of the kernel, a calldata word or one computed.
   It tests its counter at the head and counts down with a 33-byte ADD: a
-  turn of the array sum is 68 gas where solc's is 73. Its body sees only its state and the
+  turn of the array sum is 68 gas where solc's is 73. Open: a loop that
+  tests at its tail, one jump a turn. Its body sees only its state and the
   turns left; loops do not nest, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.
@@ -405,7 +417,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   22 gas each. A kernel that does not ask accepts a call that sends value,
   which a Solidity `pure` function refuses, and reads calldata past its end
   as zeros, where Solidity reverts: the checks are requirements the kernel
-  writes (`dataSize`, `callValue`), 173 gas for the six of an array.
+  writes (`dataSize`, `callValue`), 173 gas for the six of an array. Open:
+  those six as one library function, said once for any array argument.
 - A revert carries bytes the kernel fixes: a custom error without arguments
   or a `Panic`, but no error whose arguments are computed. Two requirements
   with the same data each get their own copy of the revert. A requirement

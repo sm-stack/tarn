@@ -15,6 +15,13 @@ BOTH    := 56d0b49d
 PLAIN   := 6c4e4217
 # goldRound(uint256,uint256,uint256)
 GOLD    := 8f991d8f
+# ext4Mul(uint256[4],uint256[4])
+EXT4    := f889299e
+# ext5Mul(uint256[5],uint256[5])
+EXT5    := c7d37cad
+# Every argument word of a product below the KoalaBear modulus.
+BELOW4  := cap:0:2130706433 cap:1:2130706433 cap:2:2130706433 cap:3:2130706433 cap:4:2130706433 cap:5:2130706433 cap:6:2130706433 cap:7:2130706433
+BELOW5  := $(BELOW4) cap:8:2130706433 cap:9:2130706433
 
 .PHONY: check lean tamper diff gas regen proofs tools harness
 
@@ -43,6 +50,11 @@ tamper: lean
 	cd formal && lake env lean Tamper.lean && lake env lean FactsTamper.lean && lake env lean BothFactsTamper.lean
 	cd formal && $(GEN) mixed tamper Algebra.MixedTamper Algebra.MixedArtifact ../artifacts/mixed.hex ../artifacts/mixed.plan MixedTamper.lean
 	cd formal && lake env lean GoldTamper.lean && lake env lean GoldFactsTamper.lean && lake env lean MixedTamper.lean
+	# The products in two extensions of a 31-bit field.
+	cd formal && $(GEN) ext4 tamper Algebra.Ext4Tamper Algebra.Ext4Artifact ../artifacts/ext4.hex ../artifacts/ext4.ir ../artifacts/ext4.wit Ext4Tamper.lean
+	cd formal && $(GEN) ext4 tamper-facts Algebra.Ext4FactsTamper Algebra.Ext4Artifact ../artifacts/ext4.hex ../artifacts/ext4.ir ../artifacts/ext4.facts Ext4FactsTamper.lean
+	cd formal && $(GEN) ext5 tamper-facts Algebra.Ext5FactsTamper Algebra.Ext5Artifact ../artifacts/ext5.hex ../artifacts/ext5.ir ../artifacts/ext5.facts Ext5FactsTamper.lean
+	cd formal && lake env lean Ext4Tamper.lean && lake env lean Ext4FactsTamper.lean && lake env lean Ext5FactsTamper.lean
 	grep -q "one bit of the modulus" formal/Tamper.lean
 	grep -q "one bit of the modulus" formal/GoldTamper.lean
 
@@ -50,6 +62,13 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Plain.json artifacts/plain.hex 2 5000 $(PLAIN)
 	$(EVMRUN) diff $(OUT)/Both.json artifacts/both.hex 2 5000 $(BOTH)
 	$(EVMRUN) diff $(OUT)/Gold.json artifacts/gold.hex 3 5000 $(GOLD)
+	# The products: against Solidity that reduces at each step, on any words,
+	# and against Solidity that reduces once a coefficient, on words below
+	# the modulus, which that one asks for.
+	$(EVMRUN) diff $(OUT)/Koala.json artifacts/ext4.hex 8 5000 $(EXT4)
+	$(EVMRUN) diff $(OUT)/Koala.json artifacts/ext5.hex 10 5000 $(EXT5)
+	$(EVMRUN) diff $(OUT)/KoalaLazy.json artifacts/ext4.hex 8 5000 $(EXT4) $(BELOW4)
+	$(EVMRUN) diff $(OUT)/KoalaLazy.json artifacts/ext5.hex 10 5000 $(EXT5) $(BELOW5)
 	# The contract of two moduli, under each selector and under one neither has.
 	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 2 5000 $(BOTH)
 	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 3 5000 $(GOLD)
@@ -65,18 +84,23 @@ gas: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed
+	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed Algebra.Koala
 	cd formal && $(EXPORT) plain > ../out/plain.graph && $(EXPORT) both > ../out/both.graph
+	cd formal && $(EXPORT) ext4 > ../out/ext4.graph && $(EXPORT) ext5 > ../out/ext5.graph
 	cd formal && $(EXPORT) gold > ../out/gold.graph && $(EXPORT) mixed > ../out/mixed.graph
 	$(ADDER) lean out/plain.graph artifacts plain
 	$(ADDER) lean out/both.graph artifacts both
 	$(ADDER) lean out/gold.graph artifacts gold
 	$(ADDER) lean out/mixed.graph artifacts mixed
+	$(ADDER) lean out/ext4.graph artifacts ext4
+	$(ADDER) lean out/ext5.graph artifacts ext5
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed
+	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed Algebra.Koala
+	cd formal && $(GEN) ext4 artifact Algebra.Ext4Artifact ../artifacts/ext4.hex ../artifacts/ext4.ir ../artifacts/ext4.facts ../artifacts/ext4.wit Algebra/Ext4Artifact.lean
+	cd formal && $(GEN) ext5 structured Algebra.Ext5Artifact ../artifacts/ext5.hex ../artifacts/ext5.ir ../artifacts/ext5.facts ../artifacts/ext5.plan Algebra/Ext5Artifact.lean
 	# Each function of the contract against its own kernel of words and modulus.
 	cd formal && $(GEN) mixed contract Algebra.MixedArtifact ../artifacts/mixed.hex ../artifacts/mixed.ir ../artifacts/mixed.facts ../artifacts/mixed.plan Algebra/MixedArtifact.lean
 	cd formal && $(GEN) gold structured Algebra.GoldArtifact ../artifacts/gold.hex ../artifacts/gold.ir ../artifacts/gold.facts ../artifacts/gold.plan Algebra/GoldArtifact.lean

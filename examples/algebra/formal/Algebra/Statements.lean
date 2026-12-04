@@ -16,6 +16,10 @@ another number: the Goldilocks prime, which the function names in each
 `Mod.add`, `Mod.mul` and `Mod.neg` (`Algebra/Gold.lean`, with those three in
 `formal/Adder/Plain.lean`). Each kernel here has one modulus, pinned below.
 
+`ext4_bytecode` and `ext5_bytecode` state two more such functions, the
+products in the quartic and the quintic extension of the KoalaBear field
+(`Algebra/Koala.lean`), modulo that field's order.
+
 `mixed_bytecode` is about one contract of `both` and `goldRound`: two
 functions with different moduli. Its meaning is `dispatch` (`Dispatch.lean`),
 which gives each call to the kernel its selector names.
@@ -29,6 +33,9 @@ import Algebra.Gold
 import Algebra.GoldArtifact
 import Algebra.Mixed
 import Algebra.MixedArtifact
+import Algebra.Koala
+import Algebra.Ext4Artifact
+import Algebra.Ext5Artifact
 
 open Adder
 
@@ -43,6 +50,10 @@ example : (compile both.kernel).modulus = P := rfl
 
 /-- The modulus of `goldRound`'s kernel is the Goldilocks prime. -/
 example : (compile goldRound.kernel).modulus = gold := rfl
+
+/-- The modulus of the two products' kernels is the KoalaBear field's order. -/
+example : (compile ext4Mul.kernel).modulus = koala := rfl
+example : (compile ext5Mul.kernel).modulus = koala := rfl
 
 /-- The bytes compiled from `plain`. -/
 def plainCode : List Nat := PlainArtifact.code
@@ -83,6 +94,35 @@ theorem gold_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
 /-- info: 'Algebra.gold_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms gold_bytecode
+
+/-- The bytes compiled from the function `ext4Mul`. -/
+def ext4Code : List Nat := Ext4Artifact.code
+
+/-- On every call the code returns the four coefficients `ext4Mul` gives for
+    the eight argument words. -/
+theorem ext4_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd ext4Code (ext4Mul (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164) (cd 196) (cd 228)) := by
+  have h : Returns cd ext4Code (denote ext4Mul.kernel cd) := Ext4Artifact.returns cd hcd
+  rwa [ext4Mul.denote] at h
+
+/-- info: 'Algebra.ext4_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms ext4_bytecode
+
+/-- The bytes compiled from the function `ext5Mul`. -/
+def ext5Code : List Nat := Ext5Artifact.code
+
+/-- On every call the code returns the five coefficients `ext5Mul` gives for
+    the ten argument words. -/
+theorem ext5_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd ext5Code
+      (ext5Mul (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164) (cd 196) (cd 228) (cd 260) (cd 292)) := by
+  have h : Returns cd ext5Code (denote ext5Mul.kernel cd) := Ext5Artifact.returns cd hcd
+  rwa [ext5Mul.denote] at h
+
+/-- info: 'Algebra.ext5_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms ext5_bytecode
 
 /-- The bytes compiled from `mixed`. -/
 def mixedCode : List Nat := MixedArtifact.code

@@ -1,0 +1,42 @@
+U 7f000001
+W 4
+W 36
+W 68
+W 100
+W 132
+W 164
+W 196
+W 228
+U 3
+wmulmod 2 8 0
+wmulmod 3 7 0
+wadd 10 11
+wmulmod 4 6 0
+wadd 12 13
+wmulmod 3 8 0
+wmulmod 4 7 0
+wadd 15 16
+wmulmod 4 8 0
+wmulmod 1 5 0
+wmulmod 9 14 0
+wmulmod 1 6 0
+wmulmod 2 5 0
+wadd 21 22
+wmulmod 9 17 0
+wmulmod 1 7 0
+wmulmod 2 6 0
+wadd 25 26
+wmulmod 3 5 0
+wadd 27 28
+wmulmod 9 18 0
+wmulmod 1 8 0
+wmulmod 2 7 0
+wadd 31 32
+wmulmod 3 6 0
+wadd 33 34
+wmulmod 4 5 0
+waddmod 19 20 0
+waddmod 23 24 0
+waddmod 29 30 0
+waddmod 35 36 0
+O 37 38 39 40
