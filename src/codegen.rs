@@ -132,6 +132,13 @@ struct Builder<'a> {
     /// Computed values kept in memory, each with its offset: stored once
     /// where it is computed, and loaded at each read.
     spilled: HashMap<u32, usize>,
+    /// The second node the checker takes at an instruction that takes two,
+    /// by the first: both are named in the witness, one after the other.
+    pairs: HashMap<u32, u32>,
+    /// For a bit that a `HashAt` right after it is placed by: that hash. Its
+    /// two fixed stores then come before the bit is computed, which may
+    /// take a word they read for the last time.
+    ahead: HashMap<u32, u32>,
     runs: u64,
 }
 
@@ -147,6 +154,15 @@ impl<'a> Builder<'a> {
         for &o in &low.outputs {
             uses[o as usize] += 1;
         }
+        let mut ahead = HashMap::new();
+        for (h, op) in low.ops.iter().enumerate() {
+            let LOp::HashAt([s, _, o0, o1, ..]) = *op else { continue };
+            let LOp::ShlBy(_, bit) = low.ops[s as usize] else { continue };
+            let between = (bit as usize + 1..h).all(|i| matches!(low.ops[i], LOp::Sel(..) | LOp::Num(_) | LOp::ShlBy(..)));
+            if o0 < bit && o1 < bit && between {
+                ahead.insert(bit, h as u32);
+            }
+        }
         Builder {
             low,
             uses,
@@ -160,6 +176,8 @@ impl<'a> Builder<'a> {
             table_base: Vec::new(),
             stored: HashMap::new(),
             spilled: HashMap::new(),
+            pairs: HashMap::new(),
+            ahead,
             runs: opt.runs,
         }
     }
@@ -275,8 +293,24 @@ impl<'a> Builder<'a> {
         ops.push(Op { req, imms, commutes, result, tail: vec![tail], gas, wit: None, places });
     }
 
+    /// The two words of a `HashAt` that stay where the bit does not say
+    /// otherwise, stored at 0 and at 32.
+    fn old_words(&mut self, hash: usize, ops: &mut Vec<Op>) {
+        let LOp::HashAt([_, _, o0, o1, ..]) = self.low.ops[hash] else { return };
+        if o0 == o1 {
+            self.emit(ops, &[o0], false, false, None, 0x52, 14, None);
+            ops.last_mut().expect("just pushed").tail = vec![0x80, 0x5f, 0x52, 0x60, 0x20, 0x52];
+        } else {
+            self.emit(ops, &[o1, o0], false, false, None, 0x52, 11, None);
+            ops.last_mut().expect("just pushed").tail = vec![0x5f, 0x52, 0x60, 0x20, 0x52];
+        }
+    }
+
     fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
         let r = Some(id as u32);
+        if let Some(&hash) = self.ahead.get(&(id as u32)) {
+            self.old_words(hash as usize, ops);
+        }
         let before = ops.len();
         match self.low.ops[id] {
             // A branch or a loop is not one instruction: `structured` lays it out.
@@ -299,6 +333,20 @@ impl<'a> Builder<'a> {
                 let mut tail = push_bytes(U256::from(32 * count as usize));
                 tail.extend([0x5f, 0x20]);
                 ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![] });
+            }
+            // No instruction: memory comes to hold it, where its hash stores.
+            LOp::Sel(..) => {}
+            // The two words that stay where the bit does not say otherwise, at 0
+            // and at 32; then the word the bit places, at the bit times 32:
+            // the checker takes the two nodes memory then holds. Then the hash.
+            LOp::HashAt([s, x, _, _, m0, m1]) => {
+                if !self.ahead.values().any(|&hash| hash as usize == id) {
+                    self.old_words(id, ops);
+                }
+                self.emit(ops, &[x, s], false, false, None, 0x52, 3, None);
+                ops.last_mut().expect("just pushed").wit = Some(m0);
+                self.pairs.insert(m0, m1);
+                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x60, 0x40, 0x5f, 0x20], gas: 47, wit: None, places: vec![] });
             }
             LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![] }),
             LOp::Value => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x34], gas: 2, wit: None, places: vec![] }),
@@ -364,7 +412,7 @@ impl<'a> Builder<'a> {
         let asks = match self.low.ops[id] {
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mul(..) | LOp::Shl(1, _) => true,
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
-            LOp::Read(_) | LOp::Size | LOp::Value | LOp::Hash(..) => true,
+            LOp::Read(_) | LOp::Size | LOp::Value | LOp::Hash(..) | LOp::HashAt(_) => true,
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,

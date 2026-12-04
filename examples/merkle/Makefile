@@ -10,11 +10,15 @@ PATHS   := $(ROOT)/target/release/merkle-rs
 OUT     := baseline/out-r500/Merkle.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
-KERNELS := verify verify-checked pair
+KERNELS := verify verify-checked pair verify-at step-at
 # verify(bytes32[],bytes32,bytes32)
 VERIFY  := 5a9a49c7
 # pair(bytes32,bytes32)
 PAIR    := ed528d1b
+# verifyAt(bytes32[],bytes32,bytes32,uint256)
+AT      := 68b03208
+# stepAt(bytes32,bytes32,uint256)
+STEP    := 812a40ec
 
 .PHONY: check lean tamper diff gas regen proofs tools harness
 
@@ -32,13 +36,21 @@ lean:
 # Each corrupted copy must be refused: of the straight-line code that
 # hashes, by the lower check; of the facts about the loop, its reads and its
 # hash, by the upper one; and of the loop's entry, turn and exit, by the lower.
+# A store at a place a bit chooses has cases only its rule refuses, the code
+# and the kernel of words agreeing up to it: with a comparison for the bit
+# (`pair`) and with the lowest bit of an index (`step-at`).
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) pair tamper Merkle.PairTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.plan PairTamper.lean
 	cd formal && $(GEN) pair tamper-facts Merkle.PairFactsTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts PairFactsTamper.lean
 	cd formal && $(GEN) verify tamper-facts Merkle.VerifyFactsTamper Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan VerifyFactsTamper.lean
 	cd formal && $(GEN) verify-checked tamper-facts Merkle.VerifyCheckedFactsTamper Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan VerifyCheckedFactsTamper.lean
-	cd formal && for m in Pair PairFacts VerifyFacts VerifyCheckedFacts; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && $(GEN) step-at tamper Merkle.StepAtTamper Merkle.StepAtArtifact ../artifacts/step-at.hex ../artifacts/step-at.ir ../artifacts/step-at.plan StepAtTamper.lean
+	cd formal && $(GEN) verify-at tamper-facts Merkle.VerifyAtFactsTamper Merkle.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan VerifyAtFactsTamper.lean
+	cd formal && for m in Pair PairFacts VerifyFacts VerifyCheckedFacts StepAt VerifyAtFacts; do lake env lean $${m}Tamper.lean || exit 1; done
+	for f in Pair StepAt; do for what in "a store at a place a bit shifted by another number chooses" \
+	  "a store at a place chosen by a word that is no bit" "the two words a store at a chosen place leaves, exchanged"; do \
+	  grep -q "$$what" formal/$${f}Tamper.lean || exit 1; done; done
 	grep -q "a hash over another length of memory" formal/PairTamper.lean
 	grep -q "a word of a hash stored in another place" formal/PairTamper.lean
 	grep -q "a hash said to be another source node" formal/VerifyFactsTamper.lean
@@ -61,12 +73,21 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Solady.json artifacts/verify-checked.hex 3 0 $(VERIFY) in:out/paths-calls.txt value:1
 	# One step, on any two words: the hash is Keccak-256 of the smaller, then the larger.
 	$(EVMRUN) diff $(OUT)/Pair.json artifacts/pair.hex 2 5000 $(PAIR)
+	# By the place of the leaf: paths with an index of every size, a quarter
+	# of them not leading to the root; and one level on any three words.
+	$(PATHS) paths-at 5000 > out/paths-at.txt
+	$(EVMRUN) diff $(OUT)/Indexed.json artifacts/verify-at.hex 4 0 $(AT) in:out/paths-at.txt
+	$(EVMRUN) diff $(OUT)/Indexed.json artifacts/step-at.hex 3 5000 $(STEP)
+	$(EVMRUN) diff $(OUT)/Indexed.json artifacts/step-at.hex 3 5000 $(STEP) cap:2:4
 
 # One path of each depth, on all four.
 gas: tools harness
 	@echo "depth solady openzeppelin verify verify-checked"
 	@for d in 0 1 8 16 32; do c=$(VERIFY)$$($(PATHS) path $$d); \
 	  echo "$$d $$($(EVMRUN) gas $(OUT)/Solady.json $$c) $$($(EVMRUN) gas $(OUT)/OpenZeppelin.json $$c) $$($(EVMRUN) gas artifacts/verify.hex $$c) $$($(EVMRUN) gas artifacts/verify-checked.hex $$c)"; done
+	@echo "depth solidity verify-at"
+	@for d in 0 1 8 16 32; do c=$(AT)$$($(PATHS) path-at $$d); \
+	  echo "$$d $$($(EVMRUN) gas $(OUT)/Indexed.json $$c) $$($(EVMRUN) gas artifacts/verify-at.hex $$c)"; done
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
@@ -82,3 +103,5 @@ proofs:
 	cd formal && $(GEN) verify structured Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Merkle/VerifyArtifact.lean
 	cd formal && $(GEN) verify-checked structured Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan Merkle/VerifyCheckedArtifact.lean
 	cd formal && $(GEN) pair structured Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts ../artifacts/pair.plan Merkle/PairArtifact.lean
+	cd formal && $(GEN) verify-at structured Merkle.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan Merkle/VerifyAtArtifact.lean
+	cd formal && $(GEN) step-at structured Merkle.StepAtArtifact ../artifacts/step-at.hex ../artifacts/step-at.ir ../artifacts/step-at.facts ../artifacts/step-at.plan Merkle/StepAtArtifact.lean

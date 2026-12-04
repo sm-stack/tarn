@@ -181,7 +181,10 @@ impl Kernel {
                 Err(why) => println!("  [{label}, {how}] not emitted: {why}"),
             }
         }
-        best.expect("codegen")
+        best.unwrap_or_else(|| {
+            eprintln!("{label}: no copy of the kernel could be laid out");
+            std::process::exit(1)
+        })
     }
 }
 

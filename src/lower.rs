@@ -9,7 +9,7 @@
 use crate::graph::{hashed, Body, FGraph, FNode};
 use crate::period::{self, Period, Shape};
 use ruint::aliases::U256;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LOp {
@@ -76,6 +76,15 @@ pub enum LOp {
     /// The hash of that many of these words: stored from offset 0 on, then
     /// KECCAK256.
     Hash(u8, [u32; 4]),
+    /// As `Ite`, but never on the stack: one of the two words of a `HashAt`,
+    /// which memory comes to hold.
+    Sel(u32, u32, u32),
+    /// The hash of two words that a bit `b` puts in order, `[s, x, o0, o1,
+    /// m0, m1]`: `m0` is `Sel(b, o0, x)`, `m1` is `Sel(b, x, o1)`, and `s` is
+    /// `b` shifted left by 5, which is 0 or 32. `o0` is stored at 0 and `o1`
+    /// at 32, then `x` at `s`: memory then holds `m0` and `m1`, with no
+    /// branch.
+    HashAt([u32; 6]),
 }
 
 impl LOp {
@@ -97,6 +106,8 @@ impl LOp {
             LOp::WAddMod(a, b, n) | LOp::WMulMod(a, b, n) => vec![(a, true), (b, true), (n, true)],
             LOp::Read(a) => vec![(a, true)],
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
+            LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
+            LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
             LOp::Size | LOp::Value | LOp::Turns => vec![],
         }
@@ -142,6 +153,12 @@ impl LOp {
                 let mut words = [0u32; 4];
                 words[..count as usize].copy_from_slice(&to[..count as usize]);
                 LOp::Hash(count, words)
+            }
+            LOp::Sel(..) => LOp::Sel(to[0], to[1], to[2]),
+            LOp::HashAt(_) => {
+                let mut all = [0u32; 6];
+                all.copy_from_slice(&to[..6]);
+                LOp::HashAt(all)
             }
             leaf => leaf,
         }
@@ -204,6 +221,9 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Read(_) => 3,
         // A PUSH and an MSTORE a word, the length and the offset, and 30 with 6 a word.
         LOp::Hash(count, _) => 35 + 12 * *count as u64,
+        LOp::Sel(..) => 0,
+        // Two words stored at fixed places, a third where the bit says, and the hash of both.
+        LOp::HashAt(_) => 14 + 3 + 47,
         LOp::Size | LOp::Value => 2,
         LOp::Word(_) => 6,
         LOp::Neg(_) => 6,
@@ -451,6 +471,40 @@ fn lower_graph(
             live_reduced[spec.count as usize] |= reduce[spec.count as usize];
         }
     }
+    // A hash of two words that a bit puts in order, each read by nothing
+    // else, takes them from memory: see `LOp::HashAt`. The bit is a
+    // comparison, an ISZERO or an AND with 1, which the checker can see is
+    // 0 or 1.
+    let bit = |c: u32| match ops[c as usize] {
+        LOp::Lt(..) | LOp::Eq(..) | LOp::IsZero(_) | LOp::SLt(..) => true,
+        LOp::And(a, b) => [a, b].iter().any(|&k| matches!(ops[k as usize], LOp::Num(one) | LOp::Const(one) if one == U256::from(1))),
+        _ => false,
+    };
+    let mut readers = vec![0u32; n];
+    for id in (0..n).filter(|&id| live[id]) {
+        for (x, _) in ops[id].reads(word[id]) {
+            readers[x as usize] += 1;
+        }
+    }
+    for &o in outputs.iter().chain(requires) {
+        readers[o as usize] += 1;
+    }
+    for l in loops.iter().flatten() {
+        for &i in l.init.iter().chain([&l.count]) {
+            readers[i as usize] += 1;
+        }
+    }
+    let mut placed: HashMap<usize, [u32; 4]> = HashMap::new();
+    let mut chosen: HashSet<usize> = HashSet::new();
+    for id in (0..n).filter(|&id| live[id]) {
+        let LOp::Hash(2, [m0, m1, ..]) = ops[id] else { continue };
+        let (LOp::Ite(b, o0, x), LOp::Ite(b1, x1, o1)) = (ops[m0 as usize], ops[m1 as usize]) else { continue };
+        let alone = m0 != m1 && readers[m0 as usize] == 1 && readers[m1 as usize] == 1;
+        if alone && b == b1 && x == x1 && bit(b) && word[m0 as usize] && word[m1 as usize] {
+            placed.insert(id, [b, x, o0, o1]);
+            chosen.extend([m0 as usize, m1 as usize]);
+        }
+    }
     let mut renumber = vec![u32::MAX; n];
     let mut renumber_reduced = vec![u32::MAX; n];
     let (mut dense, mut dense_bound, mut dense_word, mut origin) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -463,7 +517,25 @@ fn lower_graph(
             .into_iter()
             .map(|(x, from_reduced)| if from_reduced { renumber_reduced[x as usize] } else { renumber[x as usize] })
             .collect();
-        let op = ops[id].reading(&to);
+        let exact_copy = |x: u32, renumber: &[u32], renumber_reduced: &[u32]| if reduce[x as usize] { renumber_reduced[x as usize] } else { renumber[x as usize] };
+        let op = match (ops[id], placed.get(&id)) {
+            (LOp::Ite(..), _) if chosen.contains(&id) => LOp::Sel(to[0], to[1], to[2]),
+            (_, Some(&[b, x, o0, o1])) => {
+                // The place: the bit times 32. Neither is a node of the source.
+                let five = dense.len() as u32;
+                dense.push(LOp::Num(U256::from(5)));
+                dense.push(LOp::ShlBy(five, exact_copy(b, &renumber, &renumber_reduced)));
+                for at_most in [U256::from(5), U256::from(32)] {
+                    dense_bound.push(at_most);
+                    dense_word.push(true);
+                    origin.push(u32::MAX);
+                }
+                cost += 6;
+                let copy = |x: u32| exact_copy(x, &renumber, &renumber_reduced);
+                LOp::HashAt([five + 1, copy(x), copy(o0), copy(o1), to[0], to[1]])
+            }
+            _ => ops[id].reading(&to),
+        };
         cost += model_cost(&op);
         renumber[id] = dense.len() as u32;
         dense.push(op);
@@ -694,6 +766,7 @@ impl Lowered {
     pub fn scratch(&self) -> usize {
         let own = self.ops.iter().filter_map(|op| match op {
             LOp::Hash(count, _) => Some(*count as usize),
+            LOp::HashAt(_) => Some(2),
             _ => None,
         });
         own.chain(self.loops.iter().map(|l| l.body.scratch())).max().unwrap_or(0)

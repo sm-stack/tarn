@@ -1,4 +1,4 @@
 LOOP 0 3 2 8 : 
 HEAD 3 : 2 0 1
-BODY 11 : 3
+BODY 9 : 3
 END 6 : 

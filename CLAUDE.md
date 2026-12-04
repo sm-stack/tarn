@@ -252,6 +252,51 @@ Decisions already made; do not reopen them without being asked:
   bring it there (`run_to`), the cheapest before them kept on a tie.
   Taking the cheapest before and then settling cost Horner's rule 6 gas a
   turn.
+- A loop tests its counter below its body and is entered by a jump to the
+  test: one jump a turn where a test at the top took two (11 gas a turn),
+  and nothing more for a call with no turn. The checker's head is the
+  test, and no rule changed: `loop_sound` asks only that the head forks
+  on the counter and the taken side comes back to it.
+- How a turn is laid out is searched (`Shape`, in `structured.rs`): which
+  stack slot each component of the state and the counter take at the test
+  (every order of up to three components and the counter; for more, the
+  counter at each depth over the state in either direction), and where in
+  the turn run the operations that only make what the next turn starts
+  from, which are the decrement and any next value that one instruction
+  makes and nothing else in the turn reads (`LoopIds::moved`). These are
+  tried together where that is at most 2,000 layouts. A layout is taken
+  only if neither a turn nor the call with one turn costs more than with
+  the state in its order under the counter and each operation where it
+  was written. This is the one place the optimizer moves a computing
+  step of the source: the order of the others is still the source's.
+  A next value takes its name where it lies on the stack (`named`), with
+  no instruction; bringing each to the top to name it cost two swaps a
+  turn. A hash is two operations, its stores and its KECCAK256, so that
+  a turn may count down between them. The plan's `HEAD` line names the
+  slots for `Gen` (`headState`). Measured, a turn: `pow` 69 gas to 46,
+  the array sum 68 to 48, Horner's rule 100 to 73, `rounds` 129 to 110.
+- `choose` on a bit takes no branch where its two results are the two
+  words of a hash, each read by nothing else: `keccak [choose b o0 x,
+  choose b x o1]` (`LOp::HashAt`, with `LOp::Sel` for the two, found in
+  `lower_graph`). `o0` is stored at 0 and `o1` at 32, then `x` at
+  `32 * b`, an MSTORE at a place that is a node. The lower check has one
+  rule for it (`cstore`, in `Check.lean`; `cstore_next`): the offset is
+  exactly a node that shifts a bit node left by the number 5, memory
+  holds exact words at 0 and 32, and the witness names the two `ite`
+  nodes that memory holds afterwards. A bit is what `isBit` accepts, a
+  node that is 0 or 1 whatever it is computed from: `lt`, `slt`, `eq`,
+  `iszero`, or `and` with the number 1 (`isBit_sound`). The shift and its
+  5 are nodes of the kernel of words that stand for no source node and
+  have no entry. The two fixed stores go before the bit is computed where
+  the hash follows it at once (`Builder::ahead`), which lets a
+  comparison take the word they read last. `Gen.storeMutants` writes the
+  cases only this rule refuses, with the kernel of words told to agree
+  with the code up to the store: the bit shifted by 6, a word that is no
+  bit (an XOR for a comparison, a mask of 3 for the mask of 1), and the
+  two nodes exchanged. A level of a Merkle path went from 146 gas to 121
+  with it, where Solady's is 125 (`examples/merkle`; `verifyAt` there
+  takes the bit from the leaf's index). Any other `choose` in a loop's
+  body is refused with a message: a branch there has no rule.
 - A loop's count is a node (`loop b count init j`: as many turns as node
   `count`'s value), not a calldata offset: an array's length is read at an
   offset that is computed. The lower check enters a loop with the counter
@@ -411,7 +456,8 @@ the Rust check (`lift.rs`) runs first.
   read from calldata, its depth an input, with Solidity's checks and
   without, and one hash of two words; its baselines are Solady's
   `MerkleProofLib` and OpenZeppelin's `MerkleProof`, each behind one
-  external function; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
+  external function, and a Solidity loop written here for the path by the
+  place of its leaf; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
   library, T3 and T4, as ordinary functions; its baseline is the code
   deployed for poseidon-solidity's libraries, not a build of ours: solc
   0.7.6, which they are built with, does not run on this machine, and

@@ -104,8 +104,8 @@ version on 5,000 inputs:
 | kernel | Adder | solc 0.8.34 | proof |
 |---|---:|---:|---|
 | `pick(c, x)`: `x * x` or `x + x`, by `c` | 61 B, 62 gas | 118 B, 197 gas | `pick_bytecode` |
-| `pow(x, n)`: a loop of `n` turns | 108 B, 69 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
-| `rounds(x, n)`: `n` turns, at most 16, each with its constant from a table | 696 B, 303 gas and 129 a turn | 945 B, 565 gas and 169 a turn | `rounds_bytecode` |
+| `pow(x, n)`: a loop of `n` turns | 99 B, 46 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
+| `rounds(x, n)`: `n` turns, at most 16, each with its constant from a table | 688 B, 302 gas and 110 a turn | 945 B, 565 gas and 169 a turn | `rounds_bytecode` |
 
 The table is data after the code (544 of the 696 bytes). The code copies it
 into memory once, and the body reads the entry for the turns left; the
@@ -327,8 +327,8 @@ reverts on 5,000 calls Solidity accepts or refuses):
 
 | kernel | Adder | with Solidity's checks | solc 0.8.34 |
 |---|---:|---:|---:|
-| `sum(uint256[])` | 83 B, 76 gas and 68 an element | 173 B, 249 gas and 68 an element | 154 B, 312 gas and 73 an element |
-| `horner(uint256,uint256[])` | 130 B, 96 gas and 100 an element | 218 B, 261 gas and 100 an element | 299 B, 317 gas and 196 an element |
+| `sum(uint256[])` | 73 B, 70 gas and 48 an element | 162 B, 240 gas and 48 an element | 154 B, 312 gas and 73 an element |
+| `horner(uint256,uint256[])` | 116 B, 87 gas and 73 an element | 203 B, 249 gas and 73 an element | 299 B, 317 gas and 196 an element |
 
 Without the checks a length that runs past the data adds the zeros the EVM
 reads there, where Solidity reverts.
@@ -340,8 +340,8 @@ holds for every hash function; on the EVM it is Keccak-256.
 calldata, two words hashed the smaller first:
 
     def hashPair (cd : Call) (a b : Nat) : Nat :=
-      let d := wmul (wxor a b) (wlt b a)
-      keccak cd [wxor a d, wxor b d]
+      let first := wlt b a
+      keccak cd [choose first b a, choose first a b]
 
     def rootFrom (cd : Call) (leaf first n : Nat) : Nat :=
       (iterate n (leaf, first) fun _ (node, at_) => (hashPair cd node (cd at_), wadd at_ 32)).1
@@ -357,17 +357,31 @@ gas`; all agree on 5,000 paths, and the build with Solidity's checks on
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Solady | 186 B | 318 | 478 | 1,346 | 2,338 | 4,322 | 125 |
 | OpenZeppelin | 195 B | 324 | 486 | 1,680 | 3,066 | 5,838 | 172 |
-| Adder, `verify_bytecode` | 112 B | 95 | 261 | 1,402 | 2,706 | 5,314 | 163 |
-| Adder, with Solidity's checks, `verifyChecked_bytecode` | 199 B | 259 | 425 | 1,566 | 2,870 | 5,478 | 163 |
+| Adder, `verify_bytecode` | 96 B | 89 | 213 | 1,060 | 2,028 | 3,964 | 121 |
+| Adder, with Solidity's checks, `verifyChecked_bytecode` | 185 B | 259 | 383 | 1,230 | 2,198 | 4,134 | 121 |
 
-A level costs more than Solady's: the two words are put in order by
-arithmetic and stored at fixed places, where Solady stores each at a place
-it computes; the loop tests at its head, two jumps a turn; and it counts
-down beside the offset it moves up, where Solady compares the offset with
-the end. One hash of two words alone (`pair`) is 34 B and 127 gas, and
-solc's 102 B and 246.
+`choose` on a word that is 0 or 1 takes no branch where its two results are
+the two words of a hash: the word read is stored at both places, 0 and 32,
+and the node at the place the bit says, `32 * first`, as Solady stores at a
+place it computes. The checker has one rule for that store. A level was
+163 gas with the two words put in order by arithmetic, the loop tested at
+its head and its state where the source's order left it. One hash of two
+words alone (`pair`) is 30 B and 110 gas, and solc's 102 B and 246.
+
+A verifier that draws its queries knows the place of each leaf, and the
+lowest bit of the index says which side a node is on (`verifyAt(bytes32[]
+proof, bytes32 root, bytes32 leaf, uint256 index)`, with `wand index 1`
+for the bit and `wshr 1 index` each level). Neither library has it; beside
+a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
+(all agree on 5,000 paths):
+
+| `verifyAt` | size | depth 0 | depth 16 | depth 32 | a level |
+|---|---:|---:|---:|---:|---:|
+| Solidity, solc 0.8.34 (a contract of this and one level) | 357 B | 350 | 4,246 | 8,106 | 241 |
+| Adder, `verifyAt_bytecode` | 103 B | 92 | 2,175 | 4,255 | 130 |
+
 `powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
-`pow` and `rounds`, 108 and 696 of them.
+`pow` and `rounds`, 99 and 688 of them.
 
 ## Layout
 
@@ -408,7 +422,8 @@ solc's 102 B and 246.
     examples/calldata/ an array read from calldata: its sum and a polynomial
                        by Horner's rule, with Solidity's checks and without
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
-                       against Solady's and OpenZeppelin's libraries
+                       against Solady's and OpenZeppelin's libraries, and
+                       one by the place of its leaf
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
@@ -469,9 +484,11 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 ## Limits
 
 - A loop's count is a word of the kernel, a calldata word or one computed.
-  It tests its counter at the head and counts down with a 33-byte ADD: a
-  turn of the array sum is 68 gas where solc's is 73. Open: a loop that
-  tests at its tail, one jump a turn. Its body sees only its state and the
+  It tests its counter below its body, one jump a turn, and counts down
+  with a 33-byte ADD: a turn of the array sum is 48 gas where solc's is
+  73. It still keeps a counter beside a pointer it moves: stopping where
+  the pointer reaches the end needs a bound on the count, which the lower
+  check does not keep. Its body sees only its state and the
   turns left; loops do not nest, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.
@@ -481,8 +498,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   table is padded to that size in memory. Its only other use of memory is
   the words of a hash, stored and hashed within the turn: no value is kept
   in memory from one turn to the next.
-- A loop tests its counter at the head, two jumps a turn, and a branch always
-  becomes a jump, never a branch-free select. An input read on both sides of
+- A branch becomes a jump, never a branch-free select, but for the two
+  words of a hash that a bit puts in order. A loop's body holds no branch
+  at all: a `choose` there is refused unless it is that. An input read on both sides of
   a branch, or by a branch and the code around it, is loaded before
   everything; any other where it is first read.
 - Equal nodes are computed once, but no code is shared between two runs of
@@ -514,8 +532,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   optimizer's. A hash is of one word or of two in a function read by
   `plain_kernel`, and of any number of whole words in `Build`; nothing
   hashes bytes that are not whole words. The words go to memory at offset
-  0 each time, at fixed places: a word is never stored where a comparison
-  says. Words have no BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
+  0 each time; a word is stored where a bit says only for a hash of two
+  words, 0 or 32. Words have no BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
   add the requirement Solidity adds.
 - The dispatcher tests the selectors in the order the contract lists them,
   22 gas each. A kernel that does not ask accepts a call that sends value,

@@ -248,6 +248,47 @@ def ccall (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
     | _, _ => none
   | _, _ => none
 
+/-- Node `r` is the number `k`. -/
+def isNum (c : Ctx) (r k : Nat) : Bool :=
+  match c.node r with
+  | some (.num k') => k' == k
+  | _ => false
+
+/-- Node `r` is 0 or 1 whatever it is computed from: a comparison, an ISZERO,
+    or an AND with the number 1. -/
+def isBit (c : Ctx) (r : Nat) : Bool :=
+  match c.node r with
+  | some (.op o args) =>
+    allBelowB r args &&
+      match o, args with
+      | .lt, [_, _] => true
+      | .slt, [_, _] => true
+      | .eq, [_, _] => true
+      | .iszero, [_] => true
+      | .and, [x, y] => isNum c x 1 || isNum c y 1
+      | _, _ => false
+  | _ => false
+
+/-- MSTORE at an offset that a bit chooses, 0 or 32: the offset is exactly a
+    node that shifts a bit node `b` left by the number 5, and memory holds an
+    exact word at 0 and one at 32. The word stored takes the place at 0 where
+    the bit is 0 and the place at 32 where it is 1, and the other place keeps
+    its word. The witness names the two `ite` nodes on `b` that say so: the
+    first is the word at 0 afterwards, the second the word at 32.
+    Nothing where the offset is a literal, which `cexec` knows. -/
+def cstore (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match i, s.tags, w with
+  | .mstore, .is o :: v :: ts, m0 :: m1 :: w' =>
+    match c.node o, lookup s.mem 0, lookup s.mem 32, c.node m0, c.node m1 with
+    | some (.op .shl [k, b]), some t0, some t1, some (.ite b0 x0 y0), some (.ite b1 x1 y1) =>
+      if k < o ∧ b < o ∧ isNum c k 5 = true ∧ isBit c b = true ∧
+          b0 = b ∧ b < m0 ∧ x0 < m0 ∧ y0 < m0 ∧ exactIs μ c t0 x0 = true ∧ exactIs μ c v y0 = true ∧
+          b1 = b ∧ b < m1 ∧ x1 < m1 ∧ y1 < m1 ∧ exactIs μ c v x1 = true ∧ exactIs μ c t1 y1 = true then
+        some (⟨next, ts, (0, .is m0) :: (32, .is m1) :: s.mem⟩, w')
+      else none
+    | _, _, _, _, _ => none
+  | _, _, _ => none
+
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
   match i with
@@ -362,7 +403,10 @@ def cstep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
       | none =>
         match ccall μ c i (s.pc + len) s w with
         | some (s', w') => .next s' w'
-        | none => cexec μ c i (s.pc + len) s w
+        | none =>
+          match cstore μ c i (s.pc + len) s w with
+          | some (s', w') => .next s' w'
+          | none => cexec μ c i (s.pc + len) s w
   | none => .fail
 
 inductive CRun where

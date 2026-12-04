@@ -100,6 +100,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::WMulMod(a, b, m) => ("wmulmod", vec![a, b, m]),
         LOp::Read(a) => ("read", vec![a]),
         LOp::Hash(count, words) => ("keccak", hashed(count, &words).to_vec()),
+        LOp::HashAt([_, _, _, _, m0, m1]) => ("keccak", vec![m0, m1]),
         LOp::Size => ("size", vec![]),
         LOp::Value => ("value", vec![]),
         _ => return None,
@@ -186,7 +187,7 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
             LOp::Mul(a, b) => format!("wmul {} {}", n(a), n(b)),
             LOp::Mod(a) => format!("wmod {} {size}", n(a)),
             LOp::Neg(a) => format!("wsub {size} {}", n(a)),
-            LOp::Ite(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
+            LOp::Ite(c, x, y) | LOp::Sel(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
             ref other => {
                 let (name, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
                 let args: Vec<String> = args.iter().map(|&x| n(x).to_string()).collect();
@@ -390,7 +391,7 @@ impl Side<'_> {
                             let from = cert.entry(x, a);
                             cert.emit(format!("{w} val {s} {bound:x} | {p} {from}"))
                         }
-                        LOp::Ite(c, x, y) => {
+                        LOp::Ite(c, x, y) | LOp::Sel(c, x, y) => {
                             let FNode::Ite(sc, sx, sy) = *source else { panic!("node {s} is not a branch") };
                             let reads = format!("{} {} {}", cert.entry(sc, c), cert.entry(sx, x), cert.entry(sy, y));
                             let tag = if low.word[i as usize] { format!("is {s}") } else { format!("val {s} {bound:x}") };

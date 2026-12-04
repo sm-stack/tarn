@@ -223,6 +223,8 @@ struct Emitter<'a> {
     arms: HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
+    /// The second node of a witness of two, by the first.
+    pairs: HashMap<u32, u32>,
     /// The operations whose word must be nonzero, each with the data to revert
     /// with, in the order they are to be tested; and how many are tested.
     required: Vec<(usize, Vec<u8>)>,
@@ -309,7 +311,13 @@ impl<'a> Emitter<'a> {
 
     /// End the piece being laid out, as plan line `head`.
     fn cut(&mut self, head: &str) {
-        let wit: Vec<String> = self.wit.drain(..).map(|id| self.position[id as usize].to_string()).collect();
+        let named: Vec<u32> = self.wit.drain(..).collect();
+        let wit: Vec<String> = named
+            .iter()
+            .flat_map(|id| [Some(id), self.pairs.get(id)])
+            .flatten()
+            .map(|&id| self.position[id as usize].to_string())
+            .collect();
         self.plan.push(format!("{head} {} : {}", self.steps, wit.join(" ")));
         self.steps = 0;
     }
@@ -542,7 +550,18 @@ impl<'a> Emitter<'a> {
         // address. Then the slots as they lie, from the top.
         let slots: Vec<String> = shape.order.iter().rev().map(|slot| slot.to_string()).collect();
         self.plan.push(format!("HEAD 3 : {}", slots.join(" ")));
-        let ops = ids.arranged(&shape);
+        // A next value that lies on the stack takes its name where it lies: no
+        // instruction, and nothing brought to the top for it. One that two
+        // components start from, or that is a number, is copied or pushed.
+        let mut named: HashMap<u32, u32> = HashMap::new();
+        let mut ops = ids.arranged(&shape);
+        ops.retain(|op| match (op.result, &op.req[..]) {
+            (Some(to), &[from]) if op.tail.is_empty() && ids.out.contains(&to) && from & IMM == 0 && !named.contains_key(&from) => {
+                named.insert(from, to);
+                false
+            }
+            _ => true,
+        });
 
         self.place(body);
         let mut reads = vec![0u32; need.len()];
@@ -550,12 +569,12 @@ impl<'a> Emitter<'a> {
             op.values().for_each(|v| reads[v as usize] += 1);
         }
         // What the next turn starts from must survive this one.
-        for &v in rest.iter().chain(&ids.out).chain([&ids.ctr2]) {
+        for &v in rest.iter().chain(&ids.out).chain([&ids.ctr2]).chain(named.keys()) {
             reads[v as usize] += 1;
         }
         self.in_body = true;
         let back = layout(&ids.out, ids.ctr2);
-        let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack == &back[..]);
+        let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()));
         self.in_body = false;
         let turned = turned?;
         self.cut("BODY");
@@ -672,17 +691,37 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
                 (*best, *shapes) = (built, tried);
             }
         };
-        // The order with the count taken first or last; then, in that order,
-        // each operation that may be moved at each place it may take.
-        for shape in Shape::all(low.loops[l].init.len()) {
-            consider(shape, &mut best, &mut shapes);
-        }
-        for (k, (from, to)) in best.places[l].clone().into_iter().enumerate() {
-            for place in from..=to {
-                let mut at = shapes[l].at.clone();
-                at.resize(at.len().max(k + 1), usize::MAX);
-                at[k] = place;
-                consider(Shape { order: shapes[l].order.clone(), at }, &mut best, &mut shapes);
+        // Every order with every place of every operation that may be moved,
+        // where that is not too many layouts: moving one alone may gain
+        // nothing where moving two does, and an order is only as good as
+        // the places it allows. Else every order with the count taken first
+        // or last, and then, in the best, each such operation at each place.
+        let all = Shape::all(low.loops[l].init.len());
+        let places = best.places[l].clone();
+        let together: usize = places.iter().map(|&(from, to)| to + 1 - from).product();
+        if all.len() / 2 * together <= 2000 {
+            for shape in all.iter().filter(|shape| shape.at.is_empty()) {
+                let mut at: Vec<usize> = places.iter().map(|&(from, _)| from).collect();
+                loop {
+                    consider(Shape { order: shape.order.clone(), at: at.clone() }, &mut best, &mut shapes);
+                    let Some(k) = (0..at.len()).find(|&k| at[k] < places[k].1) else { break };
+                    at[k] += 1;
+                    for j in 0..k {
+                        at[j] = places[j].0;
+                    }
+                }
+            }
+        } else {
+            for shape in all {
+                consider(shape, &mut best, &mut shapes);
+            }
+            for (k, (from, to)) in places.into_iter().enumerate() {
+                for place in from..=to {
+                    let mut at = shapes[l].at.clone();
+                    at.resize(at.len().max(k + 1), usize::MAX);
+                    at[k] = place;
+                    consider(Shape { order: shapes[l].order.clone(), at }, &mut best, &mut shapes);
+                }
             }
         }
         first = Ok(best);
@@ -815,6 +854,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
     let body_opt = Options { runs: u64::MAX, ..*opt };
     let mut position: Vec<u32> = position.to_vec();
     let mut loops = Vec::new();
+    let mut pairs = b.pairs.clone();
     let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut memory_top = 32 * kept_from;
     let mut first: HashMap<usize, usize> = HashMap::new();
@@ -825,6 +865,9 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
             continue;
         };
         first.insert(at, l);
+        if lp.body.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+            return Err("a branch inside a loop's body is not laid out: there a `choose` may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
+        }
         let (size, nb) = (lp.init.len(), lp.body.ops.len() as u32);
         let base = values;
         values += nb;
@@ -873,6 +916,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
                 base + v
             }
         };
+        pairs.extend(inner.pairs.iter().map(|(&first, &second)| (global(first), global(second))));
         for op in &mut ops {
             op.req = op.req.iter().map(|&v| global(v)).collect();
             op.result = op.result.map(global);
@@ -929,6 +973,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         required: low.requires.iter().map(|(node, data)| (*node as usize, data.clone())).collect(),
         tested: 0,
         turns: vec![0; loops.len()],
+        pairs,
         shapes: shapes.to_vec(),
         loops,
         first,

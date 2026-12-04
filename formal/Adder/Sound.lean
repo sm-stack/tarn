@@ -1063,6 +1063,124 @@ theorem ccall_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
     · cases h
   · cases h
 
+theorem isNum_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {r k : Nat}
+    (h : isNum c r k = true) : den μ cd L env g r = k := by
+  unfold isNum at h
+  split at h
+  · rename_i k' hn
+    have : k' = k := by simpa using h
+    subst this
+    exact den_num μ cd L env g (ctx_node hc hn)
+  · cases h
+
+/-- A node `isBit` accepts is 0 or 1. -/
+theorem isBit_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat}
+    (h : isBit c r = true) : den μ cd L env g r = 0 ∨ den μ cd L env g r = 1 := by
+  unfold isBit at h
+  split at h
+  · rename_i o args hn
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hb, hk⟩ := h
+    rw [den_op μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hb)]
+    split at hk
+    · simp only [List.map, Op.eval]
+      split <;> simp
+    · simp only [List.map, Op.eval, sltW]
+      repeat' split
+      all_goals simp
+    · simp only [List.map, Op.eval]
+      split <;> simp
+    · simp only [List.map, Op.eval]
+      split <;> simp
+    · rename_i x y
+      simp only [List.map, Op.eval]
+      simp only [Bool.or_eq_true] at hk
+      have hle : Nat.land (den μ cd L env g x) (den μ cd L env g y) ≤ 1 := by
+        rcases hk with hx | hy
+        · rw [isNum_sound hc hx]
+          exact Nat.and_le_left
+        · rw [isNum_sound hc hy]
+          exact Nat.and_le_right
+      omega
+    · cases hk
+  · cases h
+
+/-- The step `cstore` accepts: the machine stores the word at 0 or at 32,
+    and the two `ite` nodes are what memory holds there afterwards. -/
+theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
+    (h : cstore μ c i nxt s w = some (s', w')) :
+    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk μ cd L env g s' m' := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  simp only at hs hm
+  unfold cstore at h
+  split at h
+  · rename_i o v ts m0 m1 w0 htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i k b t0 t1 b0 x0 y0 b1 x1 y1 hno hl0 hl1 hn0 hn1
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨hko, hbo, hk5, hbit, hbe0, hb0, hx0, hy0, het0, hev0, hbe1, hb1, hx1, hy1, hev1, het1⟩ := hcond
+        obtain ⟨vo, sl0, rfl, ho, hs1⟩ := rel_cons hs
+        obtain ⟨vv, sl, rfl, hv, hrest⟩ := rel_cons hs1
+        obtain ⟨u0, hu0, htu0⟩ := hm 0 t0 hl0
+        obtain ⟨u1, hu1, htu1⟩ := hm 32 t1 hl1
+        obtain ⟨e0, hw0⟩ := exactIs_sound hc hcd htu0 het0
+        obtain ⟨e1, hw1⟩ := exactIs_sound hc hcd htu1 het1
+        obtain ⟨ev0, hwv⟩ := exactIs_sound hc hcd hv hev0
+        obtain ⟨ev1, _⟩ := exactIs_sound hc hcd hv hev1
+        have d0 := den_ite μ cd L env g (ctx_node hc hn0) (hbe0 ▸ hb0) hx0 hy0
+        have d1 := den_ite μ cd L env g (ctx_node hc hn1) (hbe1 ▸ hb1) hx1 hy1
+        rw [hbe0] at d0
+        rw [hbe1] at d1
+        have hoff : vo = Op.eval .shl [5, den μ cd L env g b] := by
+          rw [ho.1, den_op μ cd L env g (ctx_node hc hno) ⟨hko, hbo, trivial⟩]
+          simp only [List.map, isNum_sound hc hk5]
+        rcases isBit_sound (cd := cd) (L := L) (env := env) hc hbit with hz | hone
+        · have hvo : vo = 0 := by rw [hoff, hz]; simp [Op.eval]
+          subst hvo
+          refine ⟨⟨nxt, sl, (0, vv) :: mem⟩, by simp [execI], rfl, hrest, ?_⟩
+          intro q t hq
+          by_cases q0 : 0 = q
+          · subst q0
+            have : t = .is m0 := by simpa [lookup] using hq.symm
+            subst this
+            exact ⟨vv, by simp [lookup], by rw [d0, hz]; simpa using ev0, hwv⟩
+          · by_cases q1 : 32 = q
+            · subst q1
+              have : t = .is m1 := by simpa [lookup] using hq.symm
+              subst this
+              exact ⟨u1, by simpa [lookup] using hu1, by rw [d1, hz]; simpa using e1, hw1⟩
+            · have hq' : lookup mt q = some t := by simpa [lookup, q0, q1] using hq
+              obtain ⟨u, hu, htu⟩ := hm q t hq'
+              exact ⟨u, by simpa [lookup, q0] using hu, htu⟩
+        · have h32 : (1 * 2 ^ 5) % W = 32 := by decide
+          have hvo : vo = 32 := by rw [hoff, hone]; simpa [Op.eval] using h32
+          subst hvo
+          refine ⟨⟨nxt, sl, (32, vv) :: mem⟩, by simp [execI], rfl, hrest, ?_⟩
+          intro q t hq
+          by_cases q0 : 0 = q
+          · subst q0
+            have : t = .is m0 := by simpa [lookup] using hq.symm
+            subst this
+            exact ⟨u0, by simpa [lookup] using hu0, by rw [d0, hone]; simpa using e0, hw0⟩
+          · by_cases q1 : 32 = q
+            · subst q1
+              have : t = .is m1 := by simpa [lookup, q0] using hq.symm
+              subst this
+              exact ⟨vv, by simp [lookup], by rw [d1, hone]; simpa using ev1, hwv⟩
+            · have hq' : lookup mt q = some t := by simpa [lookup, q0, q1] using hq
+              obtain ⟨u, hu, htu⟩ := hm q t hq'
+              exact ⟨u, by simpa [lookup, q1] using hu, htu⟩
+      · cases h
+    · cases h
+  · cases h
+
 /-! ### Steps, segments, whole runs -/
 
 theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -1086,7 +1204,11 @@ theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
           · rename_i s1 w1 hcall
             cases h
             exact ccall_next hc hcd hst hmem hcall
-          · exact cexec_next hc hst hmem h
+          · split at h
+            · rename_i s1 w1 hstore
+              cases h
+              exact cstore_next hc hcd hst hmem hstore
+            · exact cexec_next hc hst hmem h
     obtain ⟨m', hm', hok⟩ := hgoal
     refine ⟨m', ?_, hok⟩
     unfold step
@@ -1110,7 +1232,9 @@ theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
       · cases h
       · split at h
         · cases h
-        · exact cexec_done hc hcd hst hmem h
+        · split at h
+          · cases h
+          · exact cexec_done hc hcd hst hmem h
   · cases h
 
 theorem reaches_next {cd : Call} {code : List Nat} {m m' : Machine} {out : Outcome}

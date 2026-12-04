@@ -8,9 +8,14 @@
 //!   merkle-rs paths <count> bad  one call in three is one Solidity refuses,
 //!                                and must revert with no data
 //!   merkle-rs path <depth>       one path that leads to the root, as hex
+//!   merkle-rs paths-at <count>   the same for `verifyAt(bytes32[] proof,
+//!                                bytes32 root, bytes32 leaf, uint256 index)`,
+//!                                with an index of any size
+//!   merkle-rs path-at <depth>    one such path that leads to the root
 //!
 //! Each line is the call's data after the selector, as hex, then the word
-//! returned, or `revert`. Two words are hashed the smaller first.
+//! returned, or `revert`. Two words are hashed the smaller first; with an
+//! index, the node first where the bit of the index for its level is 0.
 
 use evmrun::keccak;
 
@@ -55,6 +60,24 @@ fn root_of(leaf: [u8; 32], path: &[[u8; 32]]) -> [u8; 32] {
     })
 }
 
+/// What a leaf at place `index` and a path hash up to: the lowest bit of the
+/// index orders a level's two words, and a level halves it.
+fn root_at(leaf: [u8; 32], index: [u8; 32], path: &[[u8; 32]]) -> [u8; 32] {
+    let bit = |level: usize| level < 256 && index[31 - level / 8] >> (level % 8) & 1 == 1;
+    path.iter().enumerate().fold(leaf, |node, (level, sibling)| {
+        let (left, right) = if bit(level) { (*sibling, node) } else { (node, *sibling) };
+        keccak(&[left, right].concat())
+    })
+}
+
+/// The words of a call with an index: where the path starts, the root, the
+/// leaf, the index, the path's length and the path.
+fn call_at(root: [u8; 32], leaf: [u8; 32], index: [u8; 32], path: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    let mut words = vec![number(32 * 4), root, leaf, index, number(path.len() as u64)];
+    words.extend(path);
+    words
+}
+
 /// A call's words: where the path starts, the root, the leaf, then `skip`
 /// other words, the path's length and the path.
 fn call(rng: &mut Rng, skip: usize, root: [u8; 32], leaf: [u8; 32], length: u64, path: &[[u8; 32]]) -> Vec<[u8; 32]> {
@@ -73,8 +96,39 @@ fn main() {
         println!("{}", hex(&call(&mut rng, 0, root_of(leaf, &path), leaf, depth, &path)));
         return;
     }
+    if let (Some("path-at"), Some(depth)) = (args.get(1).map(String::as_str), args.get(2).and_then(|n| n.parse::<u64>().ok())) {
+        let (leaf, index, path): ([u8; 32], [u8; 32], Vec<[u8; 32]>) = (rng.word(), rng.word(), (0..depth).map(|_| rng.word()).collect());
+        println!("{}", hex(&call_at(root_at(leaf, index, &path), leaf, index, &path)));
+        return;
+    }
+    if let (Some("paths-at"), Some(count)) = (args.get(1).map(String::as_str), args.get(2).and_then(|n| n.parse::<u64>().ok())) {
+        for _ in 0..count {
+            let (leaf, mut index) = (rng.word(), rng.word());
+            // An index of every size: a small one has only zeros past its bits.
+            let keep = rng.below(33) as usize;
+            index[..32 - keep].fill(0);
+            let mut path: Vec<[u8; 32]> = (0..rng.below(41)).map(|_| rng.word()).collect();
+            let mut root = root_at(leaf, index, &path);
+            // One in four does not lead to the root: a word of the path, the
+            // root, or a bit of the index within the depth is another.
+            let mut leads = true;
+            if rng.below(4) == 0 {
+                leads = false;
+                match (path.len() as u64, rng.below(3)) {
+                    (0, _) | (_, 0) => root[rng.below(32) as usize] ^= 1,
+                    (depth, 1) => path[rng.below(depth) as usize][rng.below(32) as usize] ^= 1,
+                    (depth, _) => {
+                        let level = rng.below(depth) as usize;
+                        index[31 - level / 8] ^= 1 << (level % 8);
+                    }
+                }
+            }
+            println!("{} {}", hex(&call_at(root, leaf, index, &path)), hex(&[number(leads as u64)]));
+        }
+        return;
+    }
     let (Some("paths"), Some(count)) = (args.get(1).map(String::as_str), args.get(2).and_then(|n| n.parse::<u64>().ok())) else {
-        eprintln!("usage: merkle-rs paths <count> [bad] | path <depth>");
+        eprintln!("usage: merkle-rs paths <count> [bad] | path <depth> | paths-at <count> | path-at <depth>");
         std::process::exit(1);
     };
     let bad = args.get(3).map(String::as_str) == Some("bad");

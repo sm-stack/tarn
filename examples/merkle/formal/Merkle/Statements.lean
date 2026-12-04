@@ -1,10 +1,10 @@
 /-
 STATEMENTS for the check of a Merkle path.
 
-What to read. The three theorems state ordinary Lean functions: the
+What to read. The five theorems state ordinary Lean functions: the
 functions (`Merkle/Verify.lean`), what they are written with
-(`formal/Adder/Plain.lean`: the arithmetic on words, `iterate`, `keccak`,
-`dataSize`, `callValue` and `Outcome.require`; `Call`, `Chain` and `Outcome`
+(`formal/Adder/Plain.lean`: the arithmetic on words, `choose`, `iterate`,
+`keccak`, `dataSize`, `callValue` and `Outcome.require`; `Call`, `Chain` and `Outcome`
 in `Lang.lean`), and `Evm.lean` with `W`. Nothing of the kernel language.
 The checker, its soundness proof and the generated artifact files need no
 review: Lean's kernel checks them.
@@ -29,6 +29,8 @@ import Merkle.Verify
 import Merkle.VerifyArtifact
 import Merkle.VerifyCheckedArtifact
 import Merkle.PairArtifact
+import Merkle.VerifyAtArtifact
+import Merkle.StepAtArtifact
 
 open Adder
 
@@ -40,6 +42,8 @@ namespace Merkle
 example : (compile verify.kernel).modulus = P := rfl
 example : (compile verifyChecked.kernel).modulus = P := rfl
 example : (compile pair.kernel).modulus = P := rfl
+example : (compile verifyAt.kernel).modulus = P := rfl
+example : (compile stepAt.kernel).modulus = P := rfl
 
 /-- The bytes compiled from the function `verify`. -/
 def verifyCode : List Nat := VerifyArtifact.code
@@ -83,5 +87,34 @@ theorem pair_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd pairCode 
 /-- info: 'Merkle.pair_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pair_bytecode
+
+/-- The bytes compiled from the function `verifyAt`. -/
+def verifyAtCode : List Nat := VerifyAtArtifact.code
+
+/-- On every call, whatever the chain's hash, the code returns `verifyAt` of
+    the call and its four argument words: 1 where the leaf at that place and
+    the path read from the call hash up to the root, and 0 where not. -/
+theorem verifyAt_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd verifyAtCode [verifyAt cd (cd 4) (cd 36) (cd 68) (cd 100)] := by
+  have h : Returns cd verifyAtCode (denote verifyAt.kernel cd) := VerifyAtArtifact.returns cd hcd
+  rwa [verifyAt.denote] at h
+
+/-- info: 'Merkle.verifyAt_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms verifyAt_bytecode
+
+/-- The bytes compiled from the function `stepAt`. -/
+def stepAtCode : List Nat := StepAtArtifact.code
+
+/-- On every call the code returns the hash of the two argument words in the
+    order the lowest bit of the third gives. -/
+theorem stepAt_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd stepAtCode [stepAt cd (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd stepAtCode (denote stepAt.kernel cd) := StepAtArtifact.returns cd hcd
+  rwa [stepAt.denote] at h
+
+/-- info: 'Merkle.stepAt_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms stepAt_bytecode
 
 end Merkle

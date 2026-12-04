@@ -26,3 +26,21 @@ contract Pair {
         return Hashes.commutativeKeccak256(a, b);
     }
 }
+
+/// A path by the place of its leaf, as a verifier that draws its queries
+/// walks it: at each level the lowest bit of the index says which side the
+/// node is on. Written here: neither library has it.
+contract Indexed {
+    function verifyAt(bytes32[] calldata proof, bytes32 root, bytes32 leaf, uint256 index) external pure returns (bool) {
+        bytes32 node = leaf;
+        for (uint256 i = 0; i < proof.length; i++) {
+            node = index & 1 == 0 ? Hashes.efficientKeccak256(node, proof[i]) : Hashes.efficientKeccak256(proof[i], node);
+            index >>= 1;
+        }
+        return node == root;
+    }
+
+    function stepAt(bytes32 node, bytes32 sibling, uint256 index) external pure returns (bytes32) {
+        return index & 1 == 0 ? Hashes.efficientKeccak256(node, sibling) : Hashes.efficientKeccak256(sibling, node);
+    }
+}

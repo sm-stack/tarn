@@ -1574,6 +1574,80 @@ def Against.context (a : Against) (code : List Nat) : Ctx :=
   let (table, stop) := tableOf code
   ⟨ofList a.nodes, a.nodes.length, table, stop, code, a.outs⟩
 
+/-- The first MSTORE at a place that is a node and no literal: its offset,
+    the node, and how many witness entries are taken before it. -/
+def chosenStore (μ : Nat) (c : Ctx) (witness : List Nat) : Option (Nat × Nat × Nat) :=
+  go 100000 ⟨0, [], []⟩ witness
+where
+  go : Nat → CState → List Nat → Option (Nat × Nat × Nat)
+    | 0, _, _ => none
+    | fuel + 1, s, w =>
+      match c.instr s.pc, s.tags with
+      | some (.mstore, _), .is o :: _ => some (s.pc, o, witness.length - w.length)
+      | _, _ =>
+        match cstep μ c s w with
+        | .next s' w' => go fuel s' w'
+        | _ => none
+
+/-- Offset of the last instruction `p` picks before `pc`. -/
+def lastBefore (code : List Nat) (p : Instr → Bool) (pc : Nat) : Option Nat :=
+  go code.length 0 none
+where
+  go : Nat → Nat → Option Nat → Option Nat
+    | 0, _, best => best
+    | fuel + 1, at_, best =>
+      if pc ≤ at_ then best
+      else match decode (drop at_ code) with
+        | some (i, len) => go fuel (at_ + len) (if p i then some at_ else best)
+        | none => best
+
+/-- Corruptions of a store at a place a bit chooses, which only the rule
+    for it refuses: the code and the kernel of words agree up to the store.
+    The two nodes it leaves, exchanged; the bit shifted by 6 and not by 5,
+    which makes the places 0 and 64; and a word that is no bit in the bit's
+    place: an XOR for a comparison, a NOT for an ISZERO, a mask of 3 for the
+    mask of 1. -/
+def storeMutants (μ : Nat) (a : Against) (code witness : List Nat) : List (Mutant × Option (List Node)) :=
+  let c := a.context code
+  match chosenStore μ c witness with
+  | none => []
+  | some (pc, o, taken) =>
+    let exchanged := (witness.set taken (witness.getD (taken + 1) 0)).set (taken + 1) (witness.getD taken 0)
+    let pushes (at_ v : Nat) : Bool := 2 ≤ at_ && code.getD (at_ - 2) 0 == 0x60 && code.getD (at_ - 1) 0 == v
+    let rest : List (Mutant × Option (List Node)) := match c.node o with
+      | some (.op .shl [k, b]) =>
+        match lastBefore code (· == .shl) pc with
+        | none => []
+        | some shl =>
+          let shifted : List (Mutant × Option (List Node)) :=
+            if pushes shl 5 then
+              [(⟨"a store at a place a bit shifted by another number chooses", code.set (shl - 1) 6, witness⟩,
+                some (a.nodes.set k (.num 6)))]
+            else []
+          let turned (was : Instr) (byte : Nat) (now : Node) : List (Mutant × Option (List Node)) :=
+            match lastBefore code (· == was) shl with
+            | some at_ =>
+              [(⟨"a store at a place chosen by a word that is no bit", code.set at_ byte, witness⟩, some (a.nodes.set b now))]
+            | none => []
+          let unbit : List (Mutant × Option (List Node)) := match c.node b with
+            | some (.op .lt args) => turned .lt 0x18 (.op .xor args)
+            | some (.op .slt args) => turned .slt 0x18 (.op .xor args)
+            | some (.op .eq args) => turned .eq 0x18 (.op .xor args)
+            | some (.op .iszero args) => turned .iszero 0x19 (.op .not args)
+            | some (.op .and [x, y]) =>
+              let one := if isNum c x 1 then x else y
+              match lastBefore code (· == .and) shl with
+              | some at_ =>
+                if pushes at_ 1 then
+                  [(⟨"a store at a place chosen by a word that is no bit", code.set (at_ - 1) 3, witness⟩,
+                    some (a.nodes.set one (.num 3)))]
+                else []
+              | none => []
+            | _ => []
+          shifted ++ unbit
+      | _ => []
+    (⟨"the two words a store at a chosen place leaves, exchanged", code, exchanged⟩, none) :: rest
+
 /-- A file stating that the checker refuses each mutant. Each gets an honest
     instruction table, checked as far as the run goes, so that the refusal is
     the checker's and not a bad table's. `artifact` is the namespace of the
@@ -1583,8 +1657,11 @@ def tamper (μ : Nat) (a : Against) (t : Target) (artifact : String) (codeHex : 
   let code := fromHex codeHex
   let mut out := header t [] ++ modulusDef μ
   let mut j := 0
-  for m in mutants μ (a.context code) code witness do
-    let full := a.context m.code
+  for (m, nodes) in (mutants μ (a.context code) code witness).map (·, none) ++ storeMutants μ a code witness do
+    let told : Against := match nodes with
+      | some nodes => { a with nodes := nodes }
+      | none => a
+    let full := told.context m.code
     let some (steps, top) := refusal μ full m.witness
       | throw s!"the checker accepts a corrupted artifact: {m.what}"
     let (table, stop) := tableOf m.code (top + 34)
@@ -1592,7 +1669,12 @@ def tamper (μ : Nat) (a : Against) (t : Target) (artifact : String) (codeHex : 
     out := out ++ s!"/-! Refused: {m.what}. -/\n\n"
     out := out ++ s!"@[irreducible] def code{j} : List Nat := bytesOf {m.code.length} 0x{toHex m.code}\n\n"
     out := out ++ s!"def table{j} : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table}\n\n"
-    out := out ++ s!"abbrev ctx{j} : Ctx := ⟨{artifact}.ctx.graph, {artifact}.ctx.nodes, table{j}, {stop}, code{j}, {artifact}.ctx.outs⟩\n\n"
+    let graph ← match nodes with
+      | some nodes => do
+        out := out ++ s!"def graph{j} : Trie Node :=\n  {trie node (ofList nodes)}\n\n"
+        pure s!"graph{j}"
+      | none => pure s!"{artifact}.ctx.graph"
+    out := out ++ s!"abbrev ctx{j} : Ctx := ⟨{graph}, {artifact}.ctx.nodes, table{j}, {stop}, code{j}, {artifact}.ctx.outs⟩\n\n"
     out := out ++ s!"example : tableOk ctx{j}.table ctx{j}.stop ctx{j}.code 0 0 = true := by decide +kernel\n\n"
     out := out ++ s!"example : refused μ ctx{j} {steps} ⟨0, [], []⟩ {wit} = true := by decide +kernel\n\n"
     j := j + 1
