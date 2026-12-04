@@ -29,11 +29,14 @@ pub struct Options {
     /// How many calls the contract is expected to get, as solc's
     /// `optimizer_runs`: what a byte of code is worth against a unit of gas.
     pub runs: u64,
+    /// Computed values a straight-line kernel keeps in memory: 0 for as few
+    /// as make a build, none where it builds without.
+    pub spill: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0 }
     }
 }
 

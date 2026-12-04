@@ -448,6 +448,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--lookahead" => opt.lookahead = value,
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
+            "--spill" => opt.spill = value,
             other => panic!("unknown option {other}"),
         }
     }

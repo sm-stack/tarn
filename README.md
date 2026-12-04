@@ -237,6 +237,12 @@ vectors and 5,000 inputs, and against each other:
 Of the 1,364 gas, 250 is the fifty MULs and about 640 is moving operands
 on the stack (152 DUP, 52 SWAP, 12 POP). Compiled as written, with nothing
 shared, it is 1,519 B and 1,298 gas (`--share 0`).
+Keeping more of what it computes in memory does not help: each value
+there adds about 22 gas (`--spill 4`, 1,416; `--spill 8`, 1,496). A wider
+search does: with swaps as deep as the EVM has (`--swap 16`) it is 608 B
+and 1,291 gas in 2 s, and with `--beam 400` besides, 1,275 in 44 s. That
+is not the default: the same option takes the quintic product of
+`examples/algebra` from 856 gas to 726 and the quartic from 472 to 480.
 
 `log2` is compared on words of every size, and `ints` on every pair of the
 edges of the signed range before any random word: what the signed
@@ -432,6 +438,8 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 
     adder lean <graph> <outdir> <name>       bytecode Lean can check, straight-line and looped, with witnesses;
                                              --runs N for the calls expected, as solc's optimizer_runs (500)
+                                             --beam, --moves, --swap, --lookahead, --slack widen the search;
+                                             --spill N keeps N computed values in memory, --share 0 lowers as written
     adder evm <graph> <outdir> <name>        cheapest bytecode, straight-line and looped
     adder fragment <graph> <outdir> <name>   body of a Yul `verbatim`, and a wrapper object
     adder mutants <graph> <hexfile> <count> <outdir>
@@ -477,23 +485,31 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   becomes a jump, never a branch-free select. An input read on both sides of
   a branch, or by a branch and the code around it, is loaded before
   everything; any other where it is first read.
-- Nothing is shared between two uses of the same subcomputation: the sponge
-  holds the permutation twice. There are no internal calls.
+- Equal nodes are computed once, but no code is shared between two runs of
+  one computation on different values: the sponge holds the permutation
+  twice. There are no internal calls.
 - Kernels that branch, loop on an input, use words or require anything are
   checked by Lean only: the Rust check (`lift.rs`, `adder mutants`, `adder
-  inject`) knows field arithmetic alone. Tamper cases exist for a kernel
-  with none of these, for a kernel's first requirement, for a dispatcher's
-  first selector and for a loop that reads a table.
+  inject`) knows field arithmetic alone. Tamper cases for Lean's checks
+  are made from an artifact: of its code (each kind of instruction, a
+  requirement, a selector, a table, a word kept in memory, a hash) and of
+  the facts about its kernel of words. A kernel has only the cases its
+  code gives rise to.
 - The checker keeps no bound for a computed word. A shifted word read as a
   field element is reduced again even where it cannot reach p.
 - `--runs` weighs a byte of code against gas only in how a constant is
   pushed (all ones as the NOT of zero, a power of two as a shift), and not
   inside a loop body, which a call runs many times. Everywhere else the
   optimizer minimizes gas alone.
-- The optimizer keeps a Lean graph node for node: it neither folds constants
-  nor shares equal nodes. The upper check has no rule for either yet, and
-  covers only field arithmetic in a straight line: branches, requirements
-  and loops still go through the one-layer check.
+- The optimizer lowers a copy of the graph with equal nodes shared and
+  constants folded, and the kernel as written too, and keeps the cheaper.
+  It does not regroup sums or multiply a sum through by a constant, though
+  the upper check has rules for both. Every kernel goes through both
+  checks, branches, requirements, loops, words and hashes included; only a
+  contract's dispatcher is checked by the lower one alone, against nodes
+  the generator writes for the selectors. What the upper check takes is a
+  list of facts the optimizer writes, each by one local rule: a rewrite it
+  has no rule for cannot be used, however sound.
 - The language has no memory and no precompiles yet: memory is the
   optimizer's. A hash is of one word or of two in a function read by
   `plain_kernel`, and of any number of whole words in `Build`; nothing
@@ -525,9 +541,10 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   wrote a constant or an argument, and which operand of a sum it wrote
   first, no longer matter; the order of the computing steps still does,
   and a better one is not searched for.
-- A loop of a function read by `plain_kernel` counts on an argument, keeps
-  field elements, and reads a table by the turns left: its first `n`
-  entries cannot be read in order.
+- A loop of a function read by `plain_kernel` reads a table only by the
+  turns left: its first `n` entries in order only as the last `n` of the
+  table reversed. Its state is a number or a tuple of numbers, not a list,
+  and its step holds no requirement and no loop.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
   only in aligned whole words. KECCAK256 is the hash of a chain that is a
   parameter: nothing says it is Keccak-256, and nothing that follows from
@@ -540,7 +557,7 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   a straight-line build only.
 - Checking the instruction table is one evaluation over the whole code, and
   takes about 2.4 GB for 6 KB of bytecode. The file that proves the 12.8 KB
-  sponge takes 33 s and 5 GB.
+  sponge takes 42 s and 6.1 GB.
 
 `examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
 `examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from

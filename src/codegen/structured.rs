@@ -549,7 +549,7 @@ impl<'a> Emitter<'a> {
 pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>]) -> Result<Structured, String> {
     let first = emit_with(low, position, opt, base, bodies, &[]);
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
-    if first.is_ok() || !straight {
+    if (first.is_ok() && opt.spill == 0) || !straight {
         return first;
     }
     // The stack cannot hold it all: the most read of the computed values go
@@ -563,6 +563,9 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
         })
         .collect();
     wanted.sort_by_key(|&id| (std::cmp::Reverse(uses[id as usize]), id));
+    if opt.spill > 0 {
+        return emit_with(low, position, opt, base, bodies, &wanted[..opt.spill.min(wanted.len())]);
+    }
     // Each one more costs a PUSH and an MLOAD a read where a DUP did: the
     // fewest that make a build are the cheapest.
     for count in 1..=wanted.len().min(16) {
