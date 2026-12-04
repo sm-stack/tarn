@@ -1,4 +1,4 @@
-LOOP 0 4 3 17 : 3 4 6 7
-HEAD 3
-BODY 24 : 4 5 6 8
-END 9 : 
+LOOP 0 4 3 18 : 3 4 6 7
+HEAD 3 : 3 1 0 2
+BODY 20 : 8 4 5 6
+END 6 : 

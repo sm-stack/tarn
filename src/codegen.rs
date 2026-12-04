@@ -282,19 +282,23 @@ impl<'a> Builder<'a> {
             // A branch or a loop is not one instruction: `structured` lays it out.
             LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
-            // The first word on top: each is stored in its turn from offset 0,
-            // then the length and the offset, and KECCAK256.
+            // The first word on top: each is stored in its turn from offset 0.
+            // Then the length and the offset, and KECCAK256: an operation of
+            // its own, which takes nothing from the stack, so that a loop may
+            // do between the two what it does best on a stack without the
+            // words.
             LOp::Hash(count, words) => {
                 let order: Vec<u32> = words[..count as usize].iter().rev().copied().collect();
-                self.emit(ops, &order, false, false, r, 0x20, 35 + 12 * count as u32, None);
+                self.emit(ops, &order, false, false, None, 0x52, 6 * count as u32, None);
                 let mut tail = Vec::new();
                 for i in 0..count as usize {
                     tail.extend(push_bytes(U256::from(32 * i)));
                     tail.push(0x52);
                 }
-                tail.extend(push_bytes(U256::from(32 * count as usize)));
-                tail.extend([0x5f, 0x20]);
                 ops.last_mut().expect("just pushed").tail = tail;
+                let mut tail = push_bytes(U256::from(32 * count as usize));
+                tail.extend([0x5f, 0x20]);
+                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![] });
             }
             LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![] }),
             LOp::Value => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x34], gas: 2, wit: None, places: vec![] }),

@@ -795,7 +795,10 @@ The optimizer writes a plan of the pieces its code falls into:
     REVERT <steps>                       from the JUMPI not taken to the REVERT
     LOOP <body> <count> <size> <steps> : <witness>
                                          steps up to the head of a loop
-    HEAD <steps>                         from the head to the JUMPI on its counter
+    HEAD <steps> : <slots>               from the head to the JUMPI on its counter;
+                                         what each stack slot there holds, from
+                                         the top: a component of the state, or
+                                         with the number <size> the counter
     BODY <steps> : <witness>             one turn, back to the head
     END <steps> : <witness>              the piece that returns
 
@@ -804,7 +807,8 @@ The generator follows it with the checker to find each state. -/
 inductive Plan where
   | seg (steps : Nat) (wit : List Nat) (rest : Plan)
   | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ite : Nat) (rest : Plan)
-  | loop (body count size steps : Nat) (wit : List Nat) (head turn : Nat) (turnWit : List Nat) (rest : Plan)
+  | loop (body count size steps : Nat) (wit : List Nat) (head : Nat) (order : List Nat) (turn : Nat)
+      (turnWit : List Nat) (rest : Plan)
   | require (cond steps : Nat) (wit : List Nat) (revert : Nat) (rest : Plan)
   /-- The end of a side of a branch. -/
   | join
@@ -842,7 +846,10 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
             | [h, w] => ((nats h).getD 0 0, nats w)
             | _ => ((nats l2).getD 0 0, [])
           let (rest, after) ← parsePlan μ after
-          return (.loop (head.getD 0 0) (head.getD 1 0) (head.getD 2 0) (head.getD 3 0) wit ((nats l1).getD 0 0)
+          let (headSteps, order) := match l1.splitOn ":" with
+            | [h, o] => ((nats h).getD 0 0, nats o)
+            | _ => ((nats l1).getD 0 0, [])
+          return (.loop (head.getD 0 0) (head.getD 1 0) (head.getD 2 0) (head.getD 3 0) wit headSteps order
             turn turnWit rest, after)
         else throw "LOOP without HEAD and BODY"
       | _ => throw "LOOP without HEAD and BODY"
@@ -955,14 +962,18 @@ def loopNode (nodes : List Node) (b count : Nat) (init : List Nat) (j : Nat) : O
     | n :: rest, i => if n = .wloop b count init j then some i else go rest (i + 1)
   go nodes 0
 
-/-- The loop-head state: turns left, the state as the body's parameters, and
-    whatever sits under it. -/
-def headState (arrive : CState) (size : Nat) : CState :=
+/-- The loop-head state: turns left and the state as the body's parameters,
+    each in the slot `order` gives it from the top (the counter on top and
+    the state in its order where it gives none), and whatever sits under
+    them. -/
+def headState (arrive : CState) (size : Nat) (order : List Nat) : CState :=
+  let order := if order.isEmpty then size :: List.range size else order
+  let slot (s : Nat) : Tag := if s = size then .exact size else .is s
   -- Of memory the head keeps the literals: a table. What else was written is forgotten.
   let lits := arrive.mem.filter fun
     | (_, .lit _) => true
     | _ => false
-  ⟨arrive.pc, .exact size :: (List.range size).map Tag.is ++ arrive.tags.drop (size + 1), lits⟩
+  ⟨arrive.pc, order.map slot ++ arrive.tags.drop (size + 1), lits⟩
 
 /-- One turn from the head: the states where the turn starts, where the loop
     is left, and where the turn ends. -/
@@ -1060,17 +1071,17 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"  (fun c{i} _ h{i} => revert_at {failing} (revert_sound ctx_ok hcd revert{i} h{i})))"
     | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
     | .fail n bad => throw s!"the checker refuses step {n} before a requirement, at code offset {bad.pc}"
-  | .loop b count size steps wit head turn turnWit rest, s, name, h => do
+  | .loop b count size steps wit head order turn turnWit rest, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c s name h wit fun s' name' h' wit' =>
-        follow μ c r facts atJoin (.loop b count size (steps - 400) wit' head turn turnWit rest) s' name' h'
+        follow μ c r facts atJoin (.loop b count size (steps - 400) wit' head order turn turnWit rest) s' name' h'
     let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
     let some init := loopInit r.kernel.nodes b count | throw s!"the kernel has no loop on body {b}"
     match advance μ c steps 0 s wit with
     | .at n arrive _ =>
       let i ← fresh
       let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
-      let atHead := headState arrive size
+      let atHead := headState arrive size order
       let (taken, exit, back) ← turnFrom μ cb size head turn turnWit atHead
       -- After the loop the state is the kernel's `wloop` nodes.
       let mut afterTags : List Tag := []
@@ -1688,7 +1699,7 @@ def tamperRequire (μ : Nat) (a : Against) (t : Target) (artifact : String) (cod
     body, size, steps and witness up to the head, steps from the head to its
     JUMPI, and one turn's steps and witness. -/
 def firstLoop (μ : Nat) (c : Ctx) : Plan → CState →
-    Except String (CState × Nat × Nat × Nat × List Nat × Nat × Nat × List Nat)
+    Except String (CState × Nat × Nat × Nat × List Nat × (Nat × List Nat) × Nat × List Nat)
   | .seg steps wit rest, s =>
     match advance μ c steps 0 s wit with
     | .at _ s' _ => firstLoop μ c rest s'
@@ -1700,7 +1711,7 @@ def firstLoop (μ : Nat) (c : Ctx) : Plan → CState →
       | some (holds, _) => firstLoop μ c rest holds
       | none => .error s!"no branch on node {cond} at code offset {atJumpi.pc}"
     | _ => .error "the checker does not follow the plan to its first loop"
-  | .loop b _ size steps wit head turn turnWit _, s => .ok (s, b, size, steps, wit, head, turn, turnWit)
+  | .loop b _ size steps wit head order turn turnWit _, s => .ok (s, b, size, steps, wit, (head, order), turn, turnWit)
   | _, _ => .error "tamper cases need a kernel with no branch on an input before its first loop"
 
 /-- Cases stating that the lower check refuses a loop of a kernel of words
@@ -1712,7 +1723,7 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
   let l ← lowered μ k (fromHex codeHex) irText factsText
   let (parsed, _) ← parsePlan μ (plan.splitOn "\n")
   let c := l.low
-  let (start, b, size, steps, wit, head, turn, turnWit) ← firstLoop μ c parsed ⟨0, [], []⟩
+  let (start, b, size, steps, wit, (head, order), turn, turnWit) ← firstLoop μ c parsed ⟨0, [], []⟩
   let some body := bodyAt l.bodies b | throw s!"the kernel of words has no loop body {b}"
   let some (count, init) := l.nodes.findSome? fun
       | .wloop b' count init _ => if b' = b then some (count, init) else none
@@ -1722,7 +1733,7 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
     | .at _ s _ => pure s
     | _ => throw "the checker does not reach the loop"
   let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
-  let atHead := headState arrive size
+  let atHead := headState arrive size order
   let (_, exit, back) ← turnFrom μ cb size head turn turnWit atHead
   let result (shift : Nat) : Except String CState := do
     let tags ← exit.tags.mapM fun
@@ -1757,7 +1768,7 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
 def tamperLoop (μ : Nat) (a : Against) (t : Target) (codeHex : String) (plan : Plan) : Except String String := do
   let code := fromHex codeHex
   let honest := a.context code
-  let (start, b, size, steps, wit, head, turn, turnWit) ← firstLoop μ honest plan ⟨0, [], []⟩
+  let (start, b, size, steps, wit, (head, order), turn, turnWit) ← firstLoop μ honest plan ⟨0, [], []⟩
   let some body := bodyAt a.bodies b | throw s!"the kernel has no loop body {b}"
   let inside (code : List Nat) : Ctx :=
     let (table, stop) := tableOf code
@@ -1769,7 +1780,7 @@ def tamperLoop (μ : Nat) (a : Against) (t : Target) (codeHex : String) (plan : 
     | _ => .error "the checker does not reach the loop"
   let reached ← arrive code
   let turnStart (code : List Nat) : Except String CState := do
-    let atHead := headState (← arrive code) size
+    let atHead := headState (← arrive code) size order
     match advance μ (inside code) head 0 atHead [] with
     | .at _ atJumpi _ =>
       match cfork (inside code) size atJumpi with
