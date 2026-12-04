@@ -1,42 +1,50 @@
 U 7f000001
 W 4
+wmod 1 0
 W 36
+wmod 3 0
 W 68
+wmod 5 0
 W 100
+wmod 7 0
 W 132
+wmod 9 0
 W 164
+wmod 11 0
 W 196
+wmod 13 0
 W 228
+wmod 15 0
 U 3
-wmulmod 2 8 0
-wmulmod 3 7 0
-wadd 10 11
-wmulmod 4 6 0
-wadd 12 13
-wmulmod 3 8 0
-wmulmod 4 7 0
-wadd 15 16
-wmulmod 4 8 0
-wmulmod 1 5 0
-wmulmod 9 14 0
-wmulmod 1 6 0
-wmulmod 2 5 0
-wadd 21 22
-wmulmod 9 17 0
-wmulmod 1 7 0
-wmulmod 2 6 0
-wadd 25 26
-wmulmod 3 5 0
-wadd 27 28
-wmulmod 9 18 0
-wmulmod 1 8 0
-wmulmod 2 7 0
-wadd 31 32
-wmulmod 3 6 0
+wmul 4 16
+wmul 6 14
+wadd 18 19
+wmul 8 12
+wadd 20 21
+wmul 6 16
+wmul 8 14
+wadd 23 24
+wmul 8 16
+wmul 2 10
+wmul 17 22
+wmul 2 12
+wmul 4 10
+wadd 29 30
+wmul 17 25
+wmul 2 14
+wmul 4 12
 wadd 33 34
-wmulmod 4 5 0
-waddmod 19 20 0
-waddmod 23 24 0
-waddmod 29 30 0
-waddmod 35 36 0
-O 37 38 39 40
+wmul 6 10
+wadd 35 36
+wmul 17 26
+wmul 2 16
+wmul 4 14
+wadd 39 40
+wmul 6 12
+wadd 41 42
+wmul 8 10
+waddmod 27 28 0
+waddmod 31 32 0
+waddmod 37 38 0
+waddmod 43 44 0
+O 45 46 47 48

@@ -4,7 +4,7 @@ W 36
 waddmod 1 2 0
 wmulmod 3 3 0
 U 3
-wmulmod 3 5 0
+wmul 3 5
 wadd 4 6
 U 5
 waddmod 7 8 0

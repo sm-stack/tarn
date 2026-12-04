@@ -238,8 +238,9 @@ def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → Lis
 /-- The fact about lowered node `nd` follows from the facts it names. `src` is
     the context of the source kernel. A calldata word and a number are what
     they are. An ADD stands for a field sum if its operands stand for the
-    summands and their bounds leave room below 2^256; an ADDMOD or a MULMOD
-    by p stands for the sum or the product, reduced; a MOD by p stands for
+    summands and their bounds leave room below 2^256, and a MUL for a field
+    product in the same way, where the product of the bounds does; an
+    ADDMOD or a MULMOD by p stands for the sum or the product, reduced; a MOD by p stands for
     what its operand stands for, reduced; p minus a word that is at most p
     stands for a negation. An instruction on exact words stands for the same
     instruction of the source. An `ite` stands for an `ite` whose condition
@@ -339,6 +340,12 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
     | some (.wloop lb' count' sinit j'), some (inv, sb), some fc =>
       sb == lb' && fc.w == count && exactIs μ src fc.tag count' && decide (count' < r) && j == j' &&
         initsOk μ src T k inv init sinit pre && allBelowB r sinit && decide (nth? inv j = some W)
+    | _, _, _ => false
+  | .op .mul [x, y], .val r b, [i, j] =>
+    match prem T k i, prem T k j, src.node r with
+    | some fx, some fy, some (.mul sx sy) =>
+      fx.w == x && fy.w == y && okPair μ src fx.tag fy.tag sx sy && decide (sx < r ∧ sy < r) &&
+        decide (bnd fx.tag * bnd fy.tag < W) && b == bnd fx.tag * bnd fy.tag
     | _, _, _ => false
   | _, _, _ => false
 
@@ -1032,6 +1039,29 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       refine ⟨?_, (hw rfl).2⟩
       rw [den_wloop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]
       exact (hw rfl).1
+    · cases h
+  -- MUL: a product left unreduced.
+  · rename_i x y r b i j
+    split at h
+    · rename_i fx fy sx sy hfx hfy hn
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨hx, hy⟩, hok⟩, hlt⟩, hroom⟩, hb⟩ := h
+      have hax := hpre i fx hfx
+      have hay := hpre j fy hfy
+      simp only [Fact.Holds] at hax hay
+      rw [hx] at hax
+      rw [hy] at hay
+      obtain ⟨la, lb, hor⟩ := okPair_sound hg hcd hax hay hok
+      have hv : den μ cd Li envi ir w =
+          (den μ cd Li envi ir x * den μ cd Li envi ir y) % W := by
+        rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]; rfl
+      have hle : den μ cd Li envi ir x * den μ cd Li envi ir y ≤ bnd fx.tag * bnd fy.tag := Nat.mul_le_mul la lb
+      rw [hv, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt hle hroom), hb]
+      refine ⟨?_, hle⟩
+      rw [den_mul μ cd L env g (ctx_node hg hn) hlt.1 hlt.2, Nat.mul_mod]
+      rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
+      · rw [e1, e2]
+      · rw [e1, e2, Nat.mul_comm]
     · cases h
   · cases h
 

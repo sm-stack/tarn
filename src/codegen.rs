@@ -322,6 +322,7 @@ impl<'a> Builder<'a> {
             LOp::Add(a, b) => self.emit(ops, &[a, b], false, true, r, 0x01, 3, None),
             LOp::AddMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x08, 8, None),
             LOp::MulMod(a, b) => self.emit(ops, &[a, b], true, true, r, 0x09, 8, None),
+            LOp::Mul(a, b) => self.emit(ops, &[a, b], false, true, r, 0x02, 5, None),
             LOp::Shl(1, a) => self.emit(ops, &[a, a], false, true, r, 0x01, 3, None),
             LOp::Shl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
             LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
@@ -329,7 +330,7 @@ impl<'a> Builder<'a> {
         // The checker takes a node for each of these: an addition or a product,
         // and the reduction of a raw calldata word.
         let asks = match self.low.ops[id] {
-            LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Shl(1, _) => true,
+            LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mul(..) | LOp::Shl(1, _) => true,
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
             LOp::Read(_) | LOp::Size | LOp::Value => true,
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
@@ -767,7 +768,7 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
         b.node(id, &mut prefix);
     }
     for id in start..start + lp.len {
-        if let LOp::Add(x, y) | LOp::AddMod(x, y) | LOp::MulMod(x, y) = low.ops[id] {
+        if let LOp::Add(x, y) | LOp::AddMod(x, y) | LOp::MulMod(x, y) | LOp::Mul(x, y) = low.ops[id] {
             b.load(x, &mut prefix);
             b.load(y, &mut prefix);
         }

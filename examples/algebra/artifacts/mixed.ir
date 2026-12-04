@@ -5,7 +5,7 @@ W 36
 waddmod 1 2 0
 wmulmod 3 3 0
 U 3
-wmulmod 3 5 0
+wmul 3 5
 wadd 4 6
 U 5
 waddmod 7 8 0
@@ -17,24 +17,24 @@ U ffffffff00000001
 W 4
 U b585f766f2144405
 waddmod 1 2 0
-wmulmod 3 3 0
-wmulmod 4 4 0
+wmul 3 3
+wmul 4 4
 wmulmod 4 5 0
-wmulmod 3 6 0
+wmul 3 6
 W 36
 U 7746a55f43921ad7
 waddmod 8 9 0
-wmulmod 10 10 0
-wmulmod 11 11 0
+wmul 10 10
+wmul 11 11
 wmulmod 11 12 0
-wmulmod 10 13 0
+wmul 10 13
 W 68
 U b2fb0d31cee799b4
 waddmod 15 16 0
-wmulmod 17 17 0
-wmulmod 18 18 0
+wmul 17 17
+wmul 18 18
 wmulmod 18 19 0
-wmulmod 17 20 0
+wmul 17 20
 wadd 7 14
 wadd 21 22
 waddmod 7 23 0

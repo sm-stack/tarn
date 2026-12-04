@@ -4,8 +4,8 @@ I ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 0 val 0 ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff |
 2 val 1 ffffffff00000000 |
 3 val 2 ffffffff00000000 | 1 2 0
-4 val 3 ffffffff00000000 | 3 3 0
-5 val 4 ffffffff00000000 | 4 4 0
+4 val 3 fffffffe000000010000000000000000 | 3 3
+5 val 4 fffffffc00000005fffffffc0000000100000000000000000000000000000000 | 4 4
 6 val 5 ffffffff00000000 | 4 5 0
 7 val 6 ffffffff00000000 | 3 6 0
 N 7

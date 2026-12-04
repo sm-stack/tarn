@@ -626,6 +626,10 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     ("a sum said to stand for another source node", isOp .add, other),
     ("a sum resting on the fact about another node", isOp .add, fun f => { f with pre := 0 :: f.pre.drop 1 }),
     ("a product whose modulus is not p", isOp .mulmod, fun f => { f with pre := f.pre.take 2 ++ f.pre.take 1 }),
+    ("a product left unreduced with a bound below what its operands allow", isOp .mul, lower),
+    ("a product left unreduced said to stand for another source node", isOp .mul, other),
+    ("a product left unreduced resting on the fact about another node", isOp .mul,
+      fun f => { f with pre := 0 :: f.pre.drop 1 }),
     ("a negation taken from something other than p", isOp .sub, fun f => { f with pre := f.pre.drop 1 ++ f.pre.drop 1 }),
     ("a negation with a bound below p", isOp .sub, lower),
     ("a reduction said to stand for another source node", isOp .mod, other),
@@ -681,7 +685,8 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
 /-- A file stating that the upper check refuses corrupted facts, of each kind
     the kernel and its loop bodies have: a sum with a bound below what its
     operands allow, said to stand for another source node, or resting on a
-    fact about another node; a product whose modulus is not p; an
+    fact about another node; a product whose modulus is not p, or left
+    unreduced where its bound is not its operands'; an
     instruction on words said to be another source node; a branch with its
     arms exchanged; a loop's state or result within a smaller bound, or
     starting from another node or counting by one; a word of its state

@@ -65,7 +65,8 @@ fn read_total(path: &str) -> Parsed {
 fn op_counts(ops: &[LOp]) -> String {
     let count = |f: fn(&LOp) -> bool| ops.iter().filter(|op| f(op)).count();
     format!(
-        "MULMOD {} ADDMOD {} ADD {} SHL {} MOD {}",
+        "MUL {} MULMOD {} ADDMOD {} ADD {} SHL {} MOD {}",
+        count(|op| matches!(op, LOp::Mul(..))),
         count(|op| matches!(op, LOp::MulMod(..))),
         count(|op| matches!(op, LOp::AddMod(..))),
         count(|op| matches!(op, LOp::Add(..))),

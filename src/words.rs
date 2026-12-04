@@ -181,6 +181,7 @@ fn nodes(low: &Lowered, size: u32) -> (String, Vec<u32>) {
             LOp::Shl(1, a) => format!("wadd {} {}", n(a), n(a)),
             LOp::AddMod(a, b) => format!("waddmod {} {} {size}", n(a), n(b)),
             LOp::MulMod(a, b) => format!("wmulmod {} {} {size}", n(a), n(b)),
+            LOp::Mul(a, b) => format!("wmul {} {}", n(a), n(b)),
             LOp::Mod(a) => format!("wmod {} {size}", n(a)),
             LOp::Neg(a) => format!("wsub {size} {}", n(a)),
             LOp::Ite(c, x, y) => format!("T {} {} {}", n(c), n(x), n(y)),
@@ -360,7 +361,7 @@ impl Side<'_> {
                             let from = cert.entry(s, a);
                             cert.emit(format!("{w} val {s} {bound:x} | {from} {p}"))
                         }
-                        LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => {
+                        LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) | LOp::Mul(a, b) => {
                             let (x, y) = match *source {
                                 FNode::Add(x, y) | FNode::Mul(x, y) => (x, y),
                                 ref other => panic!("{other:?} lowered to a sum or a product"),
@@ -373,7 +374,7 @@ impl Side<'_> {
                             };
                             let (first, second) = (cert.entry(first, a), cert.entry(second, b));
                             match low.ops[i as usize] {
-                                LOp::Add(..) => cert.emit(format!("{w} val {s} {bound:x} | {first} {second}")),
+                                LOp::Add(..) | LOp::Mul(..) => cert.emit(format!("{w} val {s} {bound:x} | {first} {second}")),
                                 _ => cert.emit(format!("{w} val {s} {bound:x} | {first} {second} {p}")),
                             }
                         }

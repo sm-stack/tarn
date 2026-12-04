@@ -17,6 +17,8 @@ pub enum WNode {
     Add(u32, u32),
     AddMod(u32, u32),
     MulMod(u32, u32),
+    /// A plain MUL: exact only where the bounds of its operands allow.
+    Mul(u32, u32),
     Mod(u32),
     Shl(u32, u32),
 }
@@ -27,7 +29,7 @@ pub struct Lifted {
     index: HashMap<WNode, u32>,
     pub outputs: Vec<u32>,
     pub steps: usize,
-    /// Result node of each ADD, ADDMOD and MULMOD on calldata-derived words, in execution order.
+    /// Result node of each ADD, MUL, ADDMOD, MULMOD and MOD on calldata-derived words, in execution order.
     pub trace: Vec<u32>,
     /// The number every ADDMOD, MULMOD and MOD of the code reduces by.
     pub modulus: U256,
@@ -136,6 +138,18 @@ fn lift_from(code: &[u8], fragment: Option<&[u32]>, modulus: U256) -> Result<Lif
             0x50 => {
                 pop(&mut stack)?;
             }
+            0x02 => {
+                let (a, b) = (pop(&mut stack)?, pop(&mut stack)?);
+                stack.push(match (a, b) {
+                    (Word::Known(x), Word::Known(y)) => Word::Known(x.wrapping_mul(y)),
+                    _ => {
+                        let (x, y) = (out.node_of(a), out.node_of(b));
+                        let id = out.intern(WNode::Mul(x.min(y), x.max(y)));
+                        out.trace.push(id);
+                        Word::Sym(id)
+                    }
+                });
+            }
             0x01 | 0x03 | 0x10 | 0x11 | 0x14 => {
                 let (a, b) = (pop(&mut stack)?, pop(&mut stack)?);
                 stack.push(match (op, a, b) {
@@ -175,9 +189,7 @@ fn lift_from(code: &[u8], fragment: Option<&[u32]>, modulus: U256) -> Result<Lif
                     _ => unreachable!(),
                 };
                 let id = out.intern(node);
-                if op != 0x06 {
-                    out.trace.push(id);
-                }
+                out.trace.push(id);
                 stack.push(Word::Sym(id));
             }
             0x1b => {
@@ -288,7 +300,7 @@ pub fn witness(lifted: &Lifted, source: &FGraph) -> Result<Vec<u32>, String> {
             WNode::Input(i) => unified.input(i),
             WNode::Const(c) => unified.constant(c),
             WNode::Add(a, b) | WNode::AddMod(a, b) => unified.add(got[a as usize], got[b as usize]),
-            WNode::MulMod(a, b) => unified.mul(got[a as usize], got[b as usize]),
+            WNode::MulMod(a, b) | WNode::Mul(a, b) => unified.mul(got[a as usize], got[b as usize]),
             WNode::Mod(a) => got[a as usize],
             WNode::Shl(k, a) => (0..k).fold(got[a as usize], |x, _| unified.add(x, x)),
         });
@@ -316,6 +328,9 @@ pub fn check(lifted: &Lifted, source: &FGraph, outputs: &[u32]) -> Result<(), St
             WNode::Add(a, b) => bound[a as usize]
                 .checked_add(bound[b as usize])
                 .ok_or(format!("node {id}: ADD may overflow"))?,
+            WNode::Mul(a, b) => bound[a as usize]
+                .checked_mul(bound[b as usize])
+                .ok_or(format!("node {id}: MUL may overflow"))?,
             WNode::Shl(k, a) => bound[a as usize]
                 .checked_shl(k as usize)
                 .ok_or(format!("node {id}: SHL may overflow"))?,
@@ -351,7 +366,7 @@ pub fn check(lifted: &Lifted, source: &FGraph, outputs: &[u32]) -> Result<(), St
             WNode::Input(i) => unified.input(i),
             WNode::Const(c) => unified.constant(c),
             WNode::Add(a, b) | WNode::AddMod(a, b) => unified.add(got[a as usize], got[b as usize]),
-            WNode::MulMod(a, b) => unified.mul(got[a as usize], got[b as usize]),
+            WNode::MulMod(a, b) | WNode::Mul(a, b) => unified.mul(got[a as usize], got[b as usize]),
             WNode::Mod(a) => got[a as usize],
             WNode::Shl(k, a) => (0..k).fold(got[a as usize], |x, _| unified.add(x, x)),
         });

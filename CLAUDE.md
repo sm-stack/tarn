@@ -253,8 +253,20 @@ Decisions already made; do not reopen them without being asked:
   refuses a function with two moduli, a modulus of 0, and a loop that
   starts from a number not below the modulus (`ReadTest.lean`);
   `waddmod` and `wmulmod` on words take any. Each `Statements.lean` pins
-  its kernels' moduli with `rfl`. With a small modulus a product is still
-  reduced at once: only sums are left unreduced while they fit a word.
+  its kernels' moduli with `rfl`.
+- A product is left unreduced like a sum: a plain MUL where the bounds of
+  its operands multiply below 2^256 (`LOp::Mul`), and the upper check's
+  rule for a `mul` of words says it stands for the field product, within
+  the product of the bounds. The lower check needed nothing: MUL is a word
+  instruction (`cword`). With a modulus of 31 or 64 bits most products
+  fit; with BN254's only one with a constant up to 5 does. Where to reduce
+  is the search's choice, as for sums: a product at once (a MULMOD, as an
+  output, a branch's condition and what a loop carries always are), and,
+  where products of residues fit, each calldata word before anything reads
+  it (`early`), which is tried for all of them together first, since one
+  alone never pays. A product left unreduced that a MOD then reads is
+  made a MULMOD (`reduced_products`). The Rust check lifts a MUL with its
+  bound (`WNode::Mul`).
 
 - A value is a field element or a word. A field element is a residue: the
   bytecode may hold any word congruent to it, and reduces only where the

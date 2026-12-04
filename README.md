@@ -137,8 +137,8 @@ and `contract_bytecode` that each selector gets its function.
 
 `examples/algebra` is field arithmetic written as on paper: `(x + y)^2 +
 3 (x + y) + 5` with `x + y` written three times, the constants as sums of
-smaller ones and a zero and a one left in. Compiled as written it is 87 B
-and 177 gas; with equal nodes shared and constants folded, 60 B and 87 gas
+smaller ones and a zero and a one left in. Compiled as written it is 84 B
+and 158 gas; with equal nodes shared and constants folded, 59 B and 81 gas
 (`plain_bytecode`, about the source as written); the Solidity with the sum
 taken once and the constants worked out is 116 B and 222 gas.
 
@@ -147,23 +147,26 @@ order is 2^31 - 2^24 + 1, as the definition reads (`ext4Mul`, `ext5Mul`):
 
 | product | Adder | solc, a `mulmod` a product | solc, reduced once a coefficient |
 |---|---:|---:|---:|
-| quartic, x^4 = 3 | 156 B, 531 gas | 1,310 gas | 1,060 gas |
+| quartic, x^4 = 3 | 150 B, 472 gas | 1,310 gas | 1,060 gas |
 | quintic, x^5 = 1 - x^2 | 304 B, 870 gas | 1,833 gas | 1,354 gas |
 
-Every product is a MULMOD here, 19 and 25 of them: a product of two 31-bit
-numbers is not yet left unreduced.
+A product of two 31-bit numbers fits a word, so the quartic's 19 products
+are plain MULs, after a MOD of each argument word (531 gas with a MULMOD
+each). The quintic gains nothing yet: its ten arguments and nine sums do
+not fit the stack at once, so each product loads its arguments again,
+unreduced, and stays a MULMOD. A value computed is never put in memory.
 
 A kernel's modulus is its own. `goldRound` in the same example is one round
 of a permutation over the Goldilocks prime, 2^64 - 2^32 + 1, written with
-`Mod.add gold a b`, `Mod.mul` and `Mod.neg`: 125 B and 354 gas, against 274 B
+`Mod.add gold a b`, `Mod.mul` and `Mod.neg`: 113 B and 291 gas, against 274 B
 and 612 gas for the Solidity (`gold_bytecode`). `mixed` is one contract of
-`both` and `goldRound`, two functions with different moduli: 229 B against
-483 B, 155 and 412 gas a call against 291 and 642 (`mixed_bytecode`). The
+`both` and `goldRound`, two functions with different moduli: 216 B against
+483 B, 149 and 349 gas a call against 291 and 642 (`mixed_bytecode`). The
 modulus need not be prime: the proofs ask that it be above 0 and below
 2^256. A function that names two moduli is refused; `waddmod` and `wmulmod`
 on words take any. A kernel written with `Build` names its modulus with
 `modulo m` before any node: `goldRounds` in `examples/control` is a loop
-over a table of constants modulo the same prime, 419 B and 788 gas a call
+over a table of constants modulo the same prime, 417 B and 740 gas a call
 of one to eight turns against 372 B and 1,162 (`goldRounds_bytecode`).
 After a node `modulo` leaves the modulus 0, and nothing is exported,
 compiled or proved of such a kernel.
@@ -215,7 +218,7 @@ function, and the theorem about its bytecode states the function:
         Returns cd bothCode (both (cd 4) (cd 36))
 
 To read that takes the function, `Plain.lean` and `Evm.lean`; the kernel
-language is not in it. `both` is 70 B and 119 gas against 251 B and 285 for
+language is not in it. `both` is 69 B and 113 gas against 251 B and 285 for
 the Solidity.
 
 A function that may revert returns an `Outcome`, asks with `.require` and
@@ -430,9 +433,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
 - A field element is still doubled with ADD, not SHL.
-- A kernel has one modulus. With a small one a product is still a MULMOD
-  at once: the optimizer leaves sums unreduced while they fit a word, and
-  not yet products.
+- A kernel has one modulus. A product is left unreduced where its operands'
+  bounds allow, one at a time: nothing multiplies several coefficients
+  packed in one word, as a verifier written by hand does.
 - The code computes in the order the source does. Where the source first
   wrote a constant or an argument, and which operand of a sum it wrote
   first, no longer matter; the order of the computing steps still does,

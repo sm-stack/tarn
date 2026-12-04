@@ -1,7 +1,10 @@
 //! Field graph -> EVM word operations, choosing where additions reduce mod p.
 //!
 //! Every value carries an upper bound. An addition whose operand bounds sum below
-//! 2^256 is a plain ADD and stays unreduced; MULMOD and ADDMOD accept any word.
+//! 2^256 is a plain ADD and stays unreduced, and so is a product whose
+//! operand bounds multiply below it, a plain MUL; MULMOD and ADDMOD accept any
+//! word. With a modulus of 31 or 64 bits most products fit; with one of 254
+//! only a product with a small constant does.
 
 use crate::graph::{Body, FGraph, FNode};
 use crate::period::{self, Period, Shape};
@@ -15,6 +18,8 @@ pub enum LOp {
     Add(u32, u32),
     AddMod(u32, u32),
     MulMod(u32, u32),
+    /// A product left unreduced: its operands' bounds multiply below 2^256.
+    Mul(u32, u32),
     /// `a << k`, standing for k doublings.
     Shl(u32, u32),
     Mod(u32),
@@ -76,7 +81,7 @@ impl LOp {
     /// not merely as a field element.
     pub fn reads(&self, word: bool) -> Vec<(u32, bool)> {
         match *self {
-            LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) => vec![(a, false), (b, false)],
+            LOp::Add(a, b) | LOp::AddMod(a, b) | LOp::MulMod(a, b) | LOp::Mul(a, b) => vec![(a, false), (b, false)],
             LOp::Shl(_, a) | LOp::Mod(a) | LOp::Neg(a) | LOp::OfWord(a) => vec![(a, false)],
             // The arms of an `Ite` that is a word are words too.
             LOp::Ite(c, x, y) => vec![(c, true), (x, word), (y, word)],
@@ -99,6 +104,7 @@ impl LOp {
             LOp::Add(..) => LOp::Add(to[0], to[1]),
             LOp::AddMod(..) => LOp::AddMod(to[0], to[1]),
             LOp::MulMod(..) => LOp::MulMod(to[0], to[1]),
+            LOp::Mul(..) => LOp::Mul(to[0], to[1]),
             LOp::Shl(k, _) => LOp::Shl(k, to[0]),
             LOp::Mod(_) => LOp::Mod(to[0]),
             LOp::Neg(_) => LOp::Neg(to[0]),
@@ -178,6 +184,7 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Input(_) => 6,
         LOp::Const(_) => 0,
         LOp::Add(..) => 3,
+        LOp::Mul(..) => 5,
         LOp::Shl(..) => 6,
         // ADDMOD/MULMOD 8, MOD 5, plus the DUP that fetches p.
         LOp::AddMod(..) | LOp::MulMod(..) => 11,
@@ -213,10 +220,17 @@ fn lower_body(body: &Body, init: &[U256]) -> (Lowered, Vec<U256>) {
     // A component kept as a word leaves the turn as the exact word.
     let words = body.words();
     // What is carried to the next turn is reduced, so the bounds settle.
-    let forced: HashSet<u32> = body.next.iter().copied().filter(|&o| is_add(&body.graph, o)).collect();
+    let forced: HashSet<u32> = body.next.iter().copied().filter(|&o| is_sum_or_product(&body.graph, o)).collect();
+    let mut forced = forced;
     let mut head = init.to_vec();
     loop {
         let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, &[], &[], &words);
+        // A product left unreduced and then reduced is one MULMOD instead.
+        let again = low.reduced_products();
+        if !again.is_empty() {
+            forced.extend(again);
+            continue;
+        }
         let widened: Vec<U256> = head.iter().zip(&low.outputs).map(|(h, &o)| (*h).max(low.bound[o as usize])).collect();
         if widened == head {
             return (low, head);
@@ -252,6 +266,8 @@ fn lower_graph(
     let mut word: Vec<bool> = Vec::with_capacity(n);
     // The nodes some reader needs reduced.
     let mut reduce = vec![false; n];
+    // The nodes every reader takes the reduced copy of.
+    let mut early = vec![false; n];
     let p = g.modulus;
     let reduced = p - U256::from(1);
     let mut loops: Vec<Option<LoopLow>> = g.loops.iter().map(|_| None).collect();
@@ -291,9 +307,19 @@ fn lower_graph(
                     (LOp::LoopOut(l, j), lowered.head[j as usize], false)
                 }
             }
+            // A calldata word every reader takes reduced, where that was chosen:
+            // its products may then stay unreduced.
+            FNode::Input(i) if forced.contains(&(id as u32)) => {
+                reduce[id] = true;
+                early[id] = true;
+                (LOp::Input(i), reduced, false)
+            }
             FNode::Input(i) => (LOp::Input(i), U256::MAX, false),
             FNode::Const(c) => (LOp::Const(c), c, false),
-            FNode::Mul(a, b) => (LOp::MulMod(a, b), reduced, false),
+            FNode::Mul(a, b) => match bound[a as usize].checked_mul(bound[b as usize]) {
+                Some(product) if !forced.contains(&(id as u32)) => (LOp::Mul(a, b), product, false),
+                _ => (LOp::MulMod(a, b), reduced, false),
+            },
             FNode::Ite(c, x, y) => {
                 let is_word = word[x as usize] || word[y as usize];
                 let b = if is_word { U256::MAX } else { bound[x as usize].max(bound[y as usize]) };
@@ -379,14 +405,14 @@ fn lower_graph(
     // Which copy a reader takes: the reduced one where it reads the exact word
     // (or negates) and there is one.
     let takes_reduced = |op: &LOp, w: bool| -> Vec<(u32, bool)> {
-        op.reads(w).into_iter().map(|(x, as_word)| (x, reduce[x as usize] && (as_word || matches!(op, LOp::Neg(_))))).collect()
+        op.reads(w).into_iter().map(|(x, as_word)| (x, reduce[x as usize] && (as_word || early[x as usize] || matches!(op, LOp::Neg(_))))).collect()
     };
 
     // Keep what the outputs reach: each node, and separately its reduced copy.
     let (mut live, mut live_reduced) = (vec![false; n], vec![false; n]);
     for (i, &o) in outputs.iter().enumerate() {
         live[o as usize] = true;
-        live_reduced[o as usize] |= canon(i) && reduce[o as usize];
+        live_reduced[o as usize] |= (canon(i) || early[o as usize]) && reduce[o as usize];
     }
     for &r in requires {
         live[r as usize] = true;
@@ -407,7 +433,7 @@ fn lower_graph(
             let words = bodies[spec.body as usize].words();
             for (j, &i) in spec.init.iter().enumerate() {
                 live[i as usize] = true;
-                live_reduced[i as usize] |= words[j] && reduce[i as usize];
+                live_reduced[i as usize] |= (words[j] || early[i as usize]) && reduce[i as usize];
             }
             live[spec.count as usize] = true;
             live_reduced[spec.count as usize] |= reduce[spec.count as usize];
@@ -443,13 +469,13 @@ fn lower_graph(
         }
     }
     let output_of = |o: u32, reduced: bool| if reduced { renumber_reduced[o as usize] } else { renumber[o as usize] };
-    let output = |i: usize, o: u32| output_of(o, canon(i) && reduce[o as usize]);
+    let output = |i: usize, o: u32| output_of(o, (canon(i) || early[o as usize]) && reduce[o as usize]);
     // A loop nothing reads is gone, and so may be what it started from.
     let loops = loops
         .into_iter()
         .flatten()
         .map(|l| LoopLow {
-            init: l.init.iter().zip(&l.words).map(|(&i, &w)| output_of(i, w && reduce[i as usize])).collect(),
+            init: l.init.iter().zip(&l.words).map(|(&i, &w)| output_of(i, (w || early[i as usize]) && reduce[i as usize])).collect(),
             count: output_of(l.count, reduce[l.count as usize]),
             ..l
         })
@@ -474,6 +500,35 @@ fn is_add(g: &FGraph, id: u32) -> bool {
     matches!(g.nodes[id as usize], FNode::Add(..))
 }
 
+/// A node that may be left unreduced or not: where to reduce is a choice.
+fn is_sum_or_product(g: &FGraph, id: u32) -> bool {
+    matches!(g.nodes[id as usize], FNode::Add(..) | FNode::Mul(..))
+}
+
+/// The modulus is small enough for a product of two residues to fit a word.
+fn small(g: &FGraph) -> bool {
+    let reduced = g.modulus - U256::from(1);
+    reduced.checked_mul(reduced).is_some()
+}
+
+/// With every calldata word reduced first, if that lowers the cost: one
+/// such reduction alone never pays, since a product needs both operands
+/// small, so the search below would not find them one at a time.
+fn with_inputs<'a>(g: &FGraph, forced: &HashSet<u32>, run: &dyn Fn(&HashSet<u32>) -> Lowered) -> (HashSet<u32>, Lowered) {
+    let plain = run(forced);
+    if !small(g) {
+        return (forced.clone(), plain);
+    }
+    let mut all = forced.clone();
+    all.extend((0..g.nodes.len() as u32).filter(|&id| matches!(g.nodes[id as usize], FNode::Input(_))));
+    let reduced = run(&all);
+    if reduced.cost < plain.cost {
+        (all, reduced)
+    } else {
+        (forced.clone(), plain)
+    }
+}
+
 /// Lower `g`, then hill-climb: reduce one more addition whenever that lowers the
 /// modelled total (an early reduction can let several later additions stay lazy).
 ///
@@ -482,11 +537,11 @@ fn is_add(g: &FGraph, id: u32) -> bool {
 /// additions inside the loop are then tried one offset at a time, all iterations
 /// together.
 pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool) -> Lowered {
-    let mut forced: HashSet<u32> = outputs.iter().copied().filter(|&o| is_add(g, o)).collect();
+    let mut forced: HashSet<u32> = outputs.iter().copied().filter(|&o| is_sum_or_product(g, o)).collect();
     // A branch tests a reduced word: reduce in the addition rather than after it.
     for node in &g.nodes {
         if let FNode::Ite(c, ..) = *node {
-            if is_add(g, c) {
+            if is_sum_or_product(g, c) {
                 forced.insert(c);
             }
         }
@@ -496,7 +551,7 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
     if let Some(p) = looped {
         let orbit = |off: usize| (0..p.reps).map(move |k| (p.start + k * p.len + off) as u32);
         for &(entering, off) in &p.carried {
-            forced.extend(std::iter::once(entering).chain(orbit(off)).filter(|&id| is_add(g, id)));
+            forced.extend(std::iter::once(entering).chain(orbit(off)).filter(|&id| is_sum_or_product(g, id)));
         }
         for off in 0..p.len {
             grouped.extend(orbit(off));
@@ -508,22 +563,32 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
     groups.extend((0..g.nodes.len() as u32).filter(|id| is_add(g, *id) && !grouped.contains(id)).map(|id| vec![id]));
     groups.retain(|group| !group.iter().any(|id| forced.contains(id)));
 
-    let mut best = lower_with(g, outputs, &forced, shifts);
+    let run = |forced: &HashSet<u32>| lower_with(g, outputs, forced, shifts);
+    let (mut forced, mut best) = with_inputs(g, &forced, &run);
+    // The products left unreduced, each of which may be reduced at once
+    // instead, all turns of a repetition together; and each calldata word,
+    // reduced first or not.
+    let lazy = best.lazy_products();
+    if let Some(p) = looped {
+        let orbit = |off: usize| (0..p.reps).map(move |k| (p.start + k * p.len + off) as u32);
+        groups.extend((0..p.len).filter(|&off| lazy.contains(&((p.start + off) as u32))).map(|off| orbit(off).collect()));
+    }
+    groups.extend(lazy.iter().filter(|id| !grouped.contains(id)).map(|&id| vec![id]));
+    if small(g) {
+        groups.extend((0..g.nodes.len() as u32).filter(|&id| matches!(g.nodes[id as usize], FNode::Input(_))).map(|id| vec![id]));
+    }
     loop {
         let mut improved = false;
         for group in &groups {
-            if forced.contains(&group[0]) {
-                continue;
-            }
-            forced.extend(group);
-            let trial = lower_with(g, outputs, &forced, shifts);
+            // The other choice for this group: taken if it lowers the cost.
+            let was = forced.contains(&group[0]);
+            flip(&mut forced, group, !was);
+            let trial = run(&forced);
             if trial.cost < best.cost {
                 best = trial;
                 improved = true;
             } else {
-                for id in group {
-                    forced.remove(id);
-                }
+                flip(&mut forced, group, was);
             }
         }
         if !improved {
@@ -532,34 +597,49 @@ pub fn lower(g: &FGraph, outputs: &[u32], looped: Option<&Period>, shifts: bool)
     }
 }
 
+/// Puts the nodes of `group` in `forced`, or takes them out.
+fn flip(forced: &mut HashSet<u32>, group: &[u32], on: bool) {
+    for &id in group {
+        if on {
+            forced.insert(id);
+        } else {
+            forced.remove(&id);
+        }
+    }
+}
+
 /// A kernel that branches, loops on an input or requires something: the same
 /// hill-climb over its own additions; a loop body is lowered as it is.
 pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Lowered {
     let nodes: Vec<u32> = requires.iter().map(|(node, _)| *node).collect();
-    let mut forced: HashSet<u32> = outputs.iter().chain(&nodes).copied().filter(|&o| is_add(g, o)).collect();
+    let mut forced: HashSet<u32> = outputs.iter().chain(&nodes).copied().filter(|&o| is_sum_or_product(g, o)).collect();
     // A branch tests a reduced word: reduce in the addition rather than after it.
     for node in &g.nodes {
         if let FNode::Ite(c, ..) = *node {
-            if is_add(g, c) {
+            if is_sum_or_product(g, c) {
                 forced.insert(c);
             }
         }
     }
     let run = |forced: &HashSet<u32>| lower_graph(g, outputs, forced, false, &[], true, bodies, &nodes, &[]);
-    let candidates: Vec<u32> = (0..g.nodes.len() as u32).filter(|id| is_add(g, *id) && !forced.contains(id)).collect();
-    let mut best = run(&forced);
+    let mut candidates: Vec<u32> = (0..g.nodes.len() as u32).filter(|id| is_add(g, *id) && !forced.contains(id)).collect();
+    let (mut forced, mut best) = with_inputs(g, &forced, &run);
+    // And the products left unreduced, and each calldata word: see `lower`.
+    candidates.extend(best.lazy_products());
+    if small(g) {
+        candidates.extend((0..g.nodes.len() as u32).filter(|&id| matches!(g.nodes[id as usize], FNode::Input(_))));
+    }
     loop {
         let mut improved = false;
         for &id in &candidates {
-            if !forced.insert(id) {
-                continue;
-            }
+            let was = forced.contains(&id);
+            flip(&mut forced, &[id], !was);
             let trial = run(&forced);
             if trial.cost < best.cost {
                 best = trial;
                 improved = true;
             } else {
-                forced.remove(&id);
+                flip(&mut forced, &[id], was);
             }
         }
         if !improved {
@@ -597,6 +677,22 @@ pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
 }
 
 impl Lowered {
+    /// The recorded products that were left unreduced.
+    fn lazy_products(&self) -> Vec<u32> {
+        (0..self.ops.len()).filter(|&i| matches!(self.ops[i], LOp::Mul(..))).map(|i| self.origin[i]).collect()
+    }
+
+    /// Those of them that are reduced right after: a MOD reads them.
+    fn reduced_products(&self) -> Vec<u32> {
+        self.ops
+            .iter()
+            .filter_map(|op| match *op {
+                LOp::Mod(a) if matches!(self.ops[a as usize], LOp::Mul(..)) => Some(self.origin[a as usize]),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The loop `p` of the recorded graph in lowered ids, if every iteration
     /// lowered to the same operations.
     pub fn period(&self, p: &Period) -> Option<Period> {
