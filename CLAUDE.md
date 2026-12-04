@@ -164,7 +164,10 @@ Decisions already made; do not reopen them without being asked:
   multiples of 32, and it passes a store, a load and a copy only there,
   and a store only of a tag whose bound is below 2^256, since only 32
   bytes of the word are written. Tags over a stretch of bytes are later
-  work.
+  work. What the model does at places and lengths that are no multiples
+  of 32, which no artifact reaches yet, is run beside revm on codes
+  assembled by hand (`examples/sphincs/model`, in `make check`): a new
+  way through memory in `Evm.lean` gets a case there.
 - Tagged memory promises only what a lookup finds (`MemOk`): a tag is
   found only at a multiple of 32, and the word memory holds there is what
   it says. A word no tag names is forgotten, and no instruction the
@@ -533,7 +536,9 @@ the Rust check (`lift.rs`) runs first.
   pieces, built with its settings; and, in `spec/` and `baseline/`, the
   definition and the verifier themselves with the verifier's six known
   answers, which `make spec` runs through both, and eight signatures with
-  one digit changed, which both must refuse).
+  one digit changed, which both must refuse; and, in `model/`, the model
+  of `Evm.lean` itself beside revm on codes assembled by hand, with
+  EthLib's Keccak-256 for its hash: `make model`).
 
 ### Compiler and Examples
 
@@ -565,8 +570,10 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
 
 - The hash is a parameter: `Chain` in `Lang.lean`. A theorem about a kernel
   that hashes says nothing of Keccak-256 itself, and that KECCAK256 on a
-  real chain is the model's (the bytes of whole words, big end first) is
-  checked only by the revm run.
+  real chain is the model's (the bytes of memory, in order, and the
+  digest as a word, big end first) is checked only by runs in revm: of
+  each artifact against its baseline, and of the model itself with
+  EthLib's Keccak-256 as its hash (`examples/sphincs/model`).
 
 - A kernel's modulus is part of what is read: `Compiled.modulus` and its
   default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the

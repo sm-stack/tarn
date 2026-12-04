@@ -452,7 +452,16 @@ The definition the verifier follows is kept beside it, unchanged:
 verifier's bytes, where the hash is a parameter (`verifyWith H`). It
 builds on Lean 4.33 with no dependency, and says true of the verifier's
 six known answers, as the verifier's code does (`make -C examples/sphincs
-spec`). No theorem yet joins it to any code.
+spec`), and false of eight signatures with one digit changed, as the code
+does. No theorem yet joins it to any code.
+
+`examples/sphincs/model` runs the model of `Evm.lean` itself beside revm,
+on twenty codes assembled by hand that go through memory as no artifact
+does yet: stores that overlap, loads of what was never written, and
+hashes, copies of code and reverts at places and lengths that are no
+multiples of 32. The model's hash there is EthLib's Keccak-256, computed
+in Lean, so the bytes hashed and their order are compared too
+(`make -C examples/sphincs model`).
 
 ## Layout
 
@@ -645,7 +654,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   code it accepts keeps to those. KECCAK256 is the hash of a chain that is a
   parameter: nothing says it is Keccak-256, and nothing that follows from
   its being so (that two inputs do not collide, say) is proved. Its
-  agreement with a real EVM rests on the revm run.
+  agreement with a real EVM rests on runs in revm: each artifact against
+  its baseline, and the model itself on codes assembled by hand
+  (`examples/sphincs/model`).
 - The Lean source is not yet proved equal to a Poseidon2 specification.
 - A value deeper than 16 stack slots makes codegen fail. Constants read
   more than once go to memory where the stack cannot hold them all (T4's

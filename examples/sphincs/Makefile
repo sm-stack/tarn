@@ -4,6 +4,7 @@
 # gas     what a hash costs in each piece, beside the verifier's own statements.
 # spec    EthLib's definition, kept in `spec/`, and the verifier's bytecode on
 #         the verifier's known answers, and on eight signatures that are not.
+# model   the model of `Evm.lean` beside revm, on codes assembled by hand.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -25,9 +26,9 @@ THEIRS  := e0ec66a8
 VERIFY  := 2bf6eda8
 VERIFIER := baseline/out-r200/LeanSphincsLayeredAsm.sol/LeanSphincsLayeredAsm.json
 
-.PHONY: check lean tamper diff gas regen proofs tools harness spec
+.PHONY: check lean tamper diff gas regen proofs tools harness spec model
 
-check: lean tamper diff spec
+check: lean tamper diff spec model
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -94,6 +95,25 @@ spec: tools harness
 	  [ "$$said" = false ] || exit 1; \
 	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000000\ *) ;; *) exit 1;; esac; \
 	done < out/forged.txt
+
+# `model/Cases.lean` runs the model on short codes that take the ways
+# through memory no artifact takes: stores that overlap, loads of what was
+# never written, hashes, copies of code and reverts at places and lengths
+# that are no multiples of 32. The model's hash is EthLib's Keccak-256 in
+# Lean. Each code is then run in revm, which must return or revert with
+# the same bytes.
+model: tools
+	$(MAKE) -C $(ROOT) lean
+	cd spec && lake build EthLib.Cryptography.Hash.Keccak
+	mkdir -p out
+	cd model && lake env lean --run Cases.lean > ../out/model.txt
+	[ $$(wc -l < out/model.txt) -ge 20 ]
+	while read name code data said; do \
+	  echo $$code > out/model.hex; \
+	  ran=$$($(EVMRUN) call out/model.hex $$data | sed 's/ gas=[0-9]*//'); \
+	  if [ "$$ran" = "$$said" ]; then echo "$$name: the model and revm agree"; \
+	  else echo "$$name: the model says $$said, revm $$ran"; exit 1; fi; \
+	done < out/model.txt
 
 # A chain of 0 to 3 steps; eight levels written out, and four of the
 # verifier's for what one costs; the loop at heights 0, 8 and 16.

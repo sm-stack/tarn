@@ -1,0 +1,9 @@
+name = "model"
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[require]]
+name = "ethlibSphincs"
+path = "../spec"
