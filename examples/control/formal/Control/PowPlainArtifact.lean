@@ -118,13 +118,13 @@ theorem exit0 : exitOk ctx inside0 0 3 [1, 2] 2 s5 s7 = true := by decide +kerne
 theorem last9 : lastOk μ ctx 6 s7 w10 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
-  (seg_sound ctx_ok hcd seg0 h fun _ a0 =>
-  loop_sound inside0_ok hcd fork0 turn0 step0 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 3) _ _
-    (entry_transfer ctx_ok inside0_ok hcd entry0 a0) fun _ d0 =>
-  (last_held ctx_ok hcd last9 (exit_transfer ctx_ok inside0_ok (loop0 cd) exit0 d0) Held.nil))
+  (seg_sound ctx_ok seg0 h fun _ a0 =>
+  loop_sound inside0_ok fork0 turn0 step0 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 3) _ _
+    (entry_transfer ctx_ok inside0_ok entry0 a0) fun _ d0 =>
+  (last_held ctx_ok last9 (exit_transfer ctx_ok inside0_ok (loop0 cd) exit0 d0) Held.nil))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -172,9 +172,9 @@ theorem bnext0 : bodyOk μ srcB0 bfactT0 4 inv0 srcNext0 lowNext0 [3, 2] = true 
 abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
-theorem loops (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem loops (cd : Call) :
     LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.powPlain.kernel).bodies) :=
-  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok bfacts0__ok bnext0)
     (BodiesRel.nil μ cd _ _))
 
 def srcT : Trie Node :=
@@ -202,18 +202,18 @@ theorem reqs_ok : reqsOk μ src factT 5 (compile Control.powPlain.kernel).requir
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Control.powPlain.kernel).modulus cd (loopsOf (compile Control.powPlain.kernel).modulus cd (compile Control.powPlain.kernel).bodies) noEnv (compile Control.powPlain.kernel).nodes (compile Control.powPlain.kernel).outs (compile Control.powPlain.kernel).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.powPlain.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
-    EnvRel.none (loops cd hcd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.powPlain.kernel).bodies) (env := noEnv) src_ok ctx_ok
+    EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile Control.powPlain.kernel).outs.map (den (compile Control.powPlain.kernel).modulus cd (loopsOf (compile Control.powPlain.kernel).modulus cd (compile Control.powPlain.kernel).bodies) noEnv (compile Control.powPlain.kernel).nodes)) := by
-  have h := runs cd hcd
+  have h := runs cd
   rw [show (compile Control.powPlain.kernel).requires = [] from by decide +kernel] at h
   exact h
 

@@ -45,8 +45,8 @@ example : (compile roundsPlain.kernel).modulus = P := rfl
 def pickCode : List Nat := PickArtifact.code
 
 /-- On every calldata the code returns what `pick` denotes, whichever side it takes. -/
-theorem pick_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd pickCode (denote pick cd) :=
-  PickArtifact.returns cd hcd
+theorem pick_bytecode (cd : Call) : Returns cd pickCode (denote pick cd) :=
+  PickArtifact.returns cd
 
 /-- info: 'Control.pick_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -56,13 +56,13 @@ theorem pick_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd pickCode 
 def powCode : List Nat := PowArtifact.code
 
 /-- On every calldata, however many turns it asks for, the code returns what `pow` denotes. -/
-theorem pow_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd powCode (denote pow cd) :=
-  PowArtifact.returns cd hcd
+theorem pow_bytecode (cd : Call) : Returns cd powCode (denote pow cd) :=
+  PowArtifact.returns cd
 
 /-- `pow(x, n)`: the code returns `x ^ n mod p`, where `x` and `n` are the two
     argument words. It loops `n` times, whatever `n` is. -/
-theorem pow_spec (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd powCode [cd 4 ^ cd 36 % P] := by
-  have h := pow_bytecode cd hcd
+theorem pow_spec (cd : Call) : Returns cd powCode [cd 4 ^ cd 36 % P] := by
+  have h := pow_bytecode cd
   rw [denote_pow] at h
   exact h
 
@@ -76,9 +76,9 @@ def roundsCode : List Nat := RoundsArtifact.code
 /-- On every calldata the code does what `rounds` says: it reverts where the
     number of turns is 17 or more, and otherwise returns the state after that
     many turns, each reading its constant from the table. -/
-theorem rounds_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem rounds_bytecode (cd : Call) :
     Runs cd roundsCode (outcome rounds cd) :=
-  RoundsArtifact.runs cd hcd
+  RoundsArtifact.runs cd
 
 /-- info: 'Control.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -94,9 +94,9 @@ def goldRoundsCode : List Nat := GoldRoundsArtifact.code
     Goldilocks prime: it reverts where the number of turns is 9 or more, and
     otherwise returns the state after that many turns, each reading its
     constant from the table. -/
-theorem goldRounds_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem goldRounds_bytecode (cd : Call) :
     Runs cd goldRoundsCode (outcome goldRounds cd) :=
-  GoldRoundsArtifact.runs cd hcd
+  GoldRoundsArtifact.runs cd
 
 /-- info: 'Control.goldRounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -107,9 +107,9 @@ def powPlainCode : List Nat := PowPlainArtifact.code
 
 /-- On every calldata, however many turns it asks for, the code returns
     `powPlain` of the two argument words: the function as it is written. -/
-theorem powPlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem powPlain_bytecode (cd : Call) :
     Returns cd powPlainCode [powPlain (cd 4) (cd 36)] := by
-  have h : Returns cd powPlainCode (denote powPlain.kernel cd) := PowPlainArtifact.returns cd hcd
+  have h : Returns cd powPlainCode (denote powPlain.kernel cd) := PowPlainArtifact.returns cd
   rwa [powPlain.denote] at h
 
 /-- info: 'Control.powPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -121,9 +121,9 @@ def roundsPlainCode : List Nat := RoundsPlainArtifact.code
 
 /-- On every calldata the code does what `roundsPlain` of the two argument
     words is: a revert from 17 turns on, and else the state after them. -/
-theorem roundsPlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem roundsPlain_bytecode (cd : Call) :
     Runs cd roundsPlainCode (roundsPlain (cd 4) (cd 36)) := by
-  have h : Runs cd roundsPlainCode (outcome roundsPlain.kernel cd) := RoundsPlainArtifact.runs cd hcd
+  have h : Runs cd roundsPlainCode (outcome roundsPlain.kernel cd) := RoundsPlainArtifact.runs cd
   rwa [roundsPlain.outcome] at h
 
 /-- info: 'Control.roundsPlain_bytecode' depends on axioms: [propext, Quot.sound] -/

@@ -7,15 +7,16 @@ on the safe side of "returns the stated words" (the model fails where it does
 not follow the EVM):
 - any opcode outside `opInstr` fails, and so does a PUSH cut off by the end of
   the code;
-- REVERT returns the first bytes of whole words of memory, from an aligned
-  offset, and fails if one of the words was never written;
-- memory is a list of words keyed by byte offset. MSTORE, MLOAD, CODECOPY and
-  RETURN fail unless offsets and lengths are multiples of 32, so no two words
-  overlap, and reading a word nothing wrote fails;
-- calldata is the word at each byte offset; CALLDATASIZE and CALLVALUE leave
-  the call's two numbers, each as a word (`Call`, in `Lang.lean`);
-- KECCAK256 hashes whole words of memory from an aligned offset, and fails
-  if one of them was never written; the hash is the chain's (`Chain`), a
+- memory is a byte at each offset, 0 where nothing was written, as the EVM's
+  is. MSTORE writes the 32 bytes of a word and MLOAD reads 32 as a word,
+  big end first, at any offset; CODECOPY writes bytes of the code, and
+  zeros past its end; REVERT returns bytes of memory;
+- RETURN returns whole words: it fails unless its length is a multiple of
+  32, since what a call returns is words here (`Outcome`, in `Lang.lean`);
+- calldata is a byte at each offset, and CALLDATALOAD reads 32 of them as a
+  word (`Call.word`); CALLDATASIZE and CALLVALUE leave the call's two
+  numbers, each as a word (`Call`, in `Lang.lean`);
+- KECCAK256 hashes bytes of memory; the hash is the chain's (`Chain`), a
   function nothing is assumed of;
 - SUB, NOT and the signed instructions assume their operands are words
   (below 2^256), as every word the model itself produces is; the signed
@@ -26,11 +27,6 @@ not follow the EVM):
 import Adder.Lang
 
 namespace Adder
-
-/-- Big-endian bytes as a number. -/
-def beNat : List Nat → Nat → Nat
-  | [], acc => acc
-  | b :: bs, acc => beNat bs (acc * 256 + b)
 
 /-- The first `n` elements and the rest, or nothing if the list is shorter. -/
 def splitN {α : Type} : Nat → List α → Option (List α × List α)
@@ -76,23 +72,10 @@ def lookup {α : Type} : List (Nat × α) → Nat → Option α
   | [], _ => none
   | (k, v) :: l, q => if k = q then some v else lookup l q
 
-def readWords (mem : List (Nat × Nat)) : Nat → Nat → Option (List Nat)
-  | _, 0 => some []
-  | off, n + 1 =>
-    match lookup mem off, readWords mem (off + 32) n with
-    | some v, some vs => some (v :: vs)
-    | _, _ => none
-
-/-- The next `n` bytes as one big-endian number, reading zeros past the end. -/
-def takeWord : Nat → List Nat → Nat → Nat
-  | 0, _, acc => acc
-  | n + 1, [], acc => takeWord n [] (acc * 256)
-  | n + 1, b :: bs, acc => takeWord n bs (acc * 256 + b)
-
-/-- CODECOPY of `n` words: word `i` of `src` lands at `dest + 32 * i`. -/
-def copyWords (src : List Nat) (dest : Nat) : Nat → List (Nat × Nat) → List (Nat × Nat)
-  | 0, mem => mem
-  | n + 1, mem => copyWords (drop 32 src) (dest + 32) n ((dest, takeWord 32 src 0) :: mem)
+/-- `n` words of memory from offset `off` on. -/
+def readWords (mem : Nat → Nat) : Nat → Nat → List Nat
+  | _, 0 => []
+  | off, n + 1 => loadWord mem off :: readWords mem (off + 32) n
 
 /-- `len` bytes of `n`, least significant first. -/
 def bytesRev : Nat → Nat → List Nat
@@ -106,6 +89,16 @@ def bytesOf (len n : Nat) : List Nat := (bytesRev len n).reverse
 def wordsBytes : List Nat → List Nat
   | [] => []
   | w :: ws => bytesOf 32 w ++ wordsBytes ws
+
+/-- Memory with the 32 bytes of the word `v` from offset `o` on, big end
+    first; of a number of more than 32 bytes, its low 32. -/
+def storeWord (mem : Nat → Nat) (o v : Nat) : Nat → Nat :=
+  fun k => if o ≤ k ∧ k < o + 32 then (bytesOf 32 v).getD (k - o) 0 else mem k
+
+/-- CODECOPY: memory with `len` bytes of the code from offset `off` on put
+    from `dest` on, zeros where the code has ended. -/
+def copyCode (code : List Nat) (off dest len : Nat) (mem : Nat → Nat) : Nat → Nat :=
+  fun k => if dest ≤ k ∧ k < dest + len then code.getD (off + (k - dest)) 0 % 256 else mem k
 
 inductive Instr where
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
@@ -190,7 +183,8 @@ def isDest (code : List Nat) (d : Nat) : Bool := elem d (jumpdests code 0 0)
 structure Machine where
   pc : Nat
   stack : List Nat
-  mem : List (Nat × Nat)
+  /-- The byte at each offset of memory. -/
+  mem : Nat → Nat
 
 inductive Step where
   | next (m : Machine)
@@ -219,12 +213,7 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
     | _ => .fail
   | .keccak =>
     match m.stack with
-    | o :: len :: s =>
-      if o % 32 = 0 ∧ len % 32 = 0 then
-        match readWords m.mem o (len / 32) with
-        | some words => .next ⟨next, cd.hashWords words :: s, m.mem⟩
-        | none => .fail
-      else .fail
+    | o :: len :: s => .next ⟨next, cd.chain.hash (bytesAt m.mem o len) % W :: s, m.mem⟩
     | _ => .fail
   | .cdsize => .next ⟨next, cd.size % W :: m.stack, m.mem⟩
   | .callvalue => .next ⟨next, cd.value % W :: m.stack, m.mem⟩
@@ -314,23 +303,15 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
     | _ => .fail
   | .mload =>
     match m.stack with
-    | o :: s =>
-      if o % 32 = 0 then
-        match lookup m.mem o with
-        | some v => .next ⟨next, v :: s, m.mem⟩
-        | none => .fail
-      else .fail
+    | o :: s => .next ⟨next, loadWord m.mem o :: s, m.mem⟩
     | _ => .fail
   | .mstore =>
     match m.stack with
-    | o :: v :: s => if o % 32 = 0 then .next ⟨next, s, (o, v) :: m.mem⟩ else .fail
+    | o :: v :: s => .next ⟨next, s, storeWord m.mem o v⟩
     | _ => .fail
   | .codecopy =>
     match m.stack with
-    | dest :: off :: len :: s =>
-      if dest % 32 = 0 ∧ len % 32 = 0 then
-        .next ⟨next, s, copyWords (drop off code) dest (len / 32) m.mem⟩
-      else .fail
+    | dest :: off :: len :: s => .next ⟨next, s, copyCode code off dest len m.mem⟩
     | _ => .fail
   | .jump =>
     match m.stack with
@@ -346,22 +327,11 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
   | .jumpdest => .next ⟨next, m.stack, m.mem⟩
   | .ret =>
     match m.stack with
-    | o :: len :: _ =>
-      if o % 32 = 0 ∧ len % 32 = 0 then
-        match readWords m.mem o (len / 32) with
-        | some out => .done (.returns out)
-        | none => .fail
-      else .fail
+    | o :: len :: _ => if len % 32 = 0 then .done (.returns (readWords m.mem o (len / 32))) else .fail
     | _ => .fail
   | .revert =>
     match m.stack with
-    | o :: len :: _ =>
-      if len = 0 then .done (.reverts [])
-      else if o % 32 = 0 then
-        match readWords m.mem o ((len + 31) / 32) with
-        | some ws => .done (.reverts ((wordsBytes ws).take len))
-        | none => .fail
-      else .fail
+    | o :: len :: _ => .done (.reverts (bytesAt m.mem o len))
     | _ => .fail
 
 /-- One step: decode at the program counter and run. -/
@@ -385,7 +355,7 @@ def Reaches (cd : Call) (code : List Nat) (m : Machine) (out : Outcome) : Prop :
 
 /-- Called with this calldata, the code ends this way. -/
 def Runs (cd : Call) (code : List Nat) (out : Outcome) : Prop :=
-  Reaches cd code ⟨0, [], []⟩ out
+  Reaches cd code ⟨0, [], fun _ => 0⟩ out
 
 /-- Called with this calldata, the code returns these words. -/
 def Returns (cd : Call) (code : List Nat) (out : List Nat) : Prop :=

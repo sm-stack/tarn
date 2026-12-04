@@ -1755,20 +1755,20 @@ theorem seg23 : segOk μ ctx 400 s21 s24 w25 = true := by decide +kernel
 theorem last26 : lastOk μ ctx 333 s24 w27 = true := by decide +kernel
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
-  (fun c4 _ h4 => (seg_sound ctx_ok hcd seg8 h4 fun _ h8 =>
-  (seg_sound ctx_ok hcd seg11 h8 fun _ h11 =>
-  (seg_sound ctx_ok hcd seg14 h11 fun _ h14 =>
-  (seg_sound ctx_ok hcd seg17 h14 fun _ h17 =>
-  (seg_sound ctx_ok hcd seg20 h17 fun _ h20 =>
-  (seg_sound ctx_ok hcd seg23 h20 fun _ h23 =>
-  (last_held ctx_ok hcd last26 h23 (Held.cons c0 (Held.cons c4 Held.nil))))))))))
-  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok hcd revert4 h4))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
+  (fun c4 _ h4 => (seg_sound ctx_ok seg8 h4 fun _ h8 =>
+  (seg_sound ctx_ok seg11 h8 fun _ h11 =>
+  (seg_sound ctx_ok seg14 h11 fun _ h14 =>
+  (seg_sound ctx_ok seg17 h14 fun _ h17 =>
+  (seg_sound ctx_ok seg20 h17 fun _ h20 =>
+  (seg_sound ctx_ok seg23 h20 fun _ h23 =>
+  (last_held ctx_ok last26 h23 (Held.cons c0 (Held.cons c4 Held.nil))))))))))
+  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok revert4 h4))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -1809,11 +1809,11 @@ theorem reqs_ok : reqsOk μ src factT 1542 (compile Starknet.pedersenPointsXChec
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e : selector cd = 0x5ed86d5c)
+theorem entry (cd : Call) (e : selector cd = 0x5ed86d5c)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) := by
-  have h' := fn cd hcd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Starknet.pedersenPointsXChecked.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h' := fn cd m h
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Starknet.pedersenPointsXChecked.kernel).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_hit e]
   unfold outcome
@@ -1828,21 +1828,21 @@ theorem none (cd : Call) (e0 : selector cd ≠ 0x5ed86d5c) (m : Machine)
   exact h
 
 /-- The dispatcher and the functions, put together. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctxD.code (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) :=
   have h := start_ok μ cd noLoops noEnv dnodes
-  (seg_sound ctxD_ok hcd pro h fun _ g0 =>
-  (forkVal_sound ctxD_ok hcd test0 g0
-  (fun c0 _ a => seg_sound ctxD_ok hcd enter0 a fun m b =>
-    F0.entry cd hcd (hit0 cd c0) m (empty_transfer b))
+  (seg_sound ctxD_ok pro h fun _ g0 =>
+  (forkVal_sound ctxD_ok test0 g0
+  (fun c0 _ a => seg_sound ctxD_ok enter0 a fun m b =>
+    F0.entry cd (hit0 cd c0) m (empty_transfer b))
   (fun c0 _ g1 =>
-  (none cd (miss0 cd c0) _ (revert_sound ctxD_ok hcd none_reverts g1)))))
+  (none cd (miss0 cd c0) _ (revert_sound ctxD_ok none_reverts g1)))))
 
 /-- On every calldata the code does what the contract says: what the function
     with the call's selector does, and a revert if there is none. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) :=
-  run cd hcd
+  run cd
 
 end
 

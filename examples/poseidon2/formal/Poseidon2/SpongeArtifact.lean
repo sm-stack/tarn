@@ -2703,37 +2703,37 @@ theorem choose28f : chooseOk μ ctx 1203 false s60 s62 = true := by decide +kern
 
 theorem last63 : lastOk μ ctx 6 s62 w64 = true := by decide +kernel
 
-theorem join28 (cd : Call) (hcd : ∀ o, cd o < W) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (m : Machine)
+theorem join28 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s62 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (last_held ctx_ok hcd last63 h (Held.cons c0 Held.nil))
+  (last_held ctx_ok last63 h (Held.cons c0 Held.nil))
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (seg_sound ctx_ok hcd seg4 h0 fun _ h4 =>
-  (seg_sound ctx_ok hcd seg7 h4 fun _ h7 =>
-  (seg_sound ctx_ok hcd seg10 h7 fun _ h10 =>
-  (seg_sound ctx_ok hcd seg13 h10 fun _ h13 =>
-  (seg_sound ctx_ok hcd seg16 h13 fun _ h16 =>
-  (seg_sound ctx_ok hcd seg19 h16 fun _ h19 =>
-  (seg_sound ctx_ok hcd seg22 h19 fun _ h22 =>
-  (seg_sound ctx_ok hcd seg25 h22 fun _ h25 =>
-  (forkVal_sound ctx_ok hcd fork28 h25
-  (fun c28 _ h28 => (seg_sound ctx_ok hcd seg32 h28 fun _ h32 =>
-  (join28 cd hcd c0 _ (choose_sound ctx_ok hcd c28 choose28t h32))))
-  (fun c28 _ h28 => (seg_sound ctx_ok hcd seg35 h28 fun _ h35 =>
-  (seg_sound ctx_ok hcd seg38 h35 fun _ h38 =>
-  (seg_sound ctx_ok hcd seg41 h38 fun _ h41 =>
-  (seg_sound ctx_ok hcd seg44 h41 fun _ h44 =>
-  (seg_sound ctx_ok hcd seg47 h44 fun _ h47 =>
-  (seg_sound ctx_ok hcd seg50 h47 fun _ h50 =>
-  (seg_sound ctx_ok hcd seg53 h50 fun _ h53 =>
-  (seg_sound ctx_ok hcd seg56 h53 fun _ h56 =>
-  (seg_sound ctx_ok hcd seg59 h56 fun _ h59 =>
-  (join28 cd hcd c0 _ (choose_sound ctx_ok hcd c28 choose28f h59))))))))))))))))))))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ h4 =>
+  (seg_sound ctx_ok seg7 h4 fun _ h7 =>
+  (seg_sound ctx_ok seg10 h7 fun _ h10 =>
+  (seg_sound ctx_ok seg13 h10 fun _ h13 =>
+  (seg_sound ctx_ok seg16 h13 fun _ h16 =>
+  (seg_sound ctx_ok seg19 h16 fun _ h19 =>
+  (seg_sound ctx_ok seg22 h19 fun _ h22 =>
+  (seg_sound ctx_ok seg25 h22 fun _ h25 =>
+  (forkVal_sound ctx_ok fork28 h25
+  (fun c28 _ h28 => (seg_sound ctx_ok seg32 h28 fun _ h32 =>
+  (join28 cd c0 _ (choose_sound ctx_ok c28 choose28t h32))))
+  (fun c28 _ h28 => (seg_sound ctx_ok seg35 h28 fun _ h35 =>
+  (seg_sound ctx_ok seg38 h35 fun _ h38 =>
+  (seg_sound ctx_ok seg41 h38 fun _ h41 =>
+  (seg_sound ctx_ok seg44 h41 fun _ h44 =>
+  (seg_sound ctx_ok seg47 h44 fun _ h47 =>
+  (seg_sound ctx_ok seg50 h47 fun _ h50 =>
+  (seg_sound ctx_ok seg53 h50 fun _ h53 =>
+  (seg_sound ctx_ok seg56 h53 fun _ h56 =>
+  (seg_sound ctx_ok seg59 h56 fun _ h59 =>
+  (join28 cd c0 _ (choose_sound ctx_ok c28 choose28f h59))))))))))))))))))))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -2780,11 +2780,11 @@ theorem reqs_ok : reqsOk μ src factT 2391 (compile Poseidon2.hashUpTo5).require
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Poseidon2.hashUpTo5).modulus cd (loopsOf (compile Poseidon2.hashUpTo5).modulus cd (compile Poseidon2.hashUpTo5).bodies) noEnv (compile Poseidon2.hashUpTo5).nodes (compile Poseidon2.hashUpTo5).outs (compile Poseidon2.hashUpTo5).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Poseidon2.hashUpTo5).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Poseidon2.hashUpTo5).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 

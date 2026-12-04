@@ -1258,13 +1258,13 @@ theorem seg6 : segOk μ ctx 400 s4 s7 w8 = true := by decide +kernel
 theorem last9 : lastOk μ ctx 228 s7 w10 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (seg_sound ctx_ok hcd seg0 h fun _ h0 =>
-  (seg_sound ctx_ok hcd seg3 h0 fun _ h3 =>
-  (seg_sound ctx_ok hcd seg6 h3 fun _ h6 =>
-  (last_held ctx_ok hcd last9 h6 Held.nil))))
+  (seg_sound ctx_ok seg0 h fun _ h0 =>
+  (seg_sound ctx_ok seg3 h0 fun _ h3 =>
+  (seg_sound ctx_ok seg6 h3 fun _ h6 =>
+  (last_held ctx_ok last9 h6 Held.nil))))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -1302,18 +1302,18 @@ theorem reqs_ok : reqsOk μ src factT 1148 (compile Math.gf128MulBits.kernel).re
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Math.gf128MulBits.kernel).modulus cd (loopsOf (compile Math.gf128MulBits.kernel).modulus cd (compile Math.gf128MulBits.kernel).bodies) noEnv (compile Math.gf128MulBits.kernel).nodes (compile Math.gf128MulBits.kernel).outs (compile Math.gf128MulBits.kernel).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.gf128MulBits.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.gf128MulBits.kernel).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile Math.gf128MulBits.kernel).outs.map (den (compile Math.gf128MulBits.kernel).modulus cd (loopsOf (compile Math.gf128MulBits.kernel).modulus cd (compile Math.gf128MulBits.kernel).bodies) noEnv (compile Math.gf128MulBits.kernel).nodes)) := by
-  have h := runs cd hcd
+  have h := runs cd
   rw [show (compile Math.gf128MulBits.kernel).requires = [] from by decide +kernel] at h
   exact h
 

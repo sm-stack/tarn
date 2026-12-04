@@ -68,9 +68,9 @@ def mulDivCode : List Nat := MulDivArtifact.code
     data where the high word of the product is not below the divisor, and
     otherwise returns the word the kernel computes, by one division or by the
     long way. -/
-theorem mulDiv_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem mulDiv_bytecode (cd : Call) :
     Runs cd mulDivCode (outcome mulDiv cd) :=
-  MulDivArtifact.runs cd hcd
+  MulDivArtifact.runs cd
 
 /-- info: 'Math.mulDiv_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -80,9 +80,9 @@ theorem mulDiv_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
 def wordsCode : List Nat := WordsArtifact.code
 
 /-- On every calldata the code returns the seven words `words` denotes. -/
-theorem words_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem words_bytecode (cd : Call) :
     Returns cd wordsCode (denote words cd) :=
-  WordsArtifact.returns cd hcd
+  WordsArtifact.returns cd
 
 /-- info: 'Math.words_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -92,9 +92,9 @@ theorem words_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
 def log2Code : List Nat := Log2Artifact.code
 
 /-- On every calldata the code returns the word `log2` denotes. -/
-theorem log2_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem log2_bytecode (cd : Call) :
     Returns cd log2Code (denote log2 cd) :=
-  Log2Artifact.returns cd hcd
+  Log2Artifact.returns cd
 
 /-- info: 'Math.log2_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -106,9 +106,9 @@ def intsCode : List Nat := IntsArtifact.code
 /-- On every calldata the code returns the seven words `ints` denotes. What
     the signed operations are is `sdivW`, `smodW`, `sltW` and `sarW` in
     `Lang.lean`, which `Evm.lean` takes as the instructions' meaning too. -/
-theorem ints_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem ints_bytecode (cd : Call) :
     Returns cd intsCode (denote ints cd) :=
-  IntsArtifact.returns cd hcd
+  IntsArtifact.returns cd
 
 /-- info: 'Math.ints_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -121,9 +121,9 @@ def checkedCode : List Nat := CheckedArtifact.code
     36 bytes of `Panic(0x11)` where the product or the sum does not fit, with
     those of `Panic(0x12)` where the divisor is zero, the first of these in
     that order, and otherwise returns the quotient. -/
-theorem checked_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem checked_bytecode (cd : Call) :
     Runs cd checkedCode (outcome checked cd) :=
-  CheckedArtifact.runs cd hcd
+  CheckedArtifact.runs cd
 
 /-- info: 'Math.checked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -134,9 +134,9 @@ def mulDivPlainCode : List Nat := MulDivPlainArtifact.code
 
 /-- On every calldata the code does what `mulDivPlain` of the three argument
     words is: the function as it is written, with no kernel between. -/
-theorem mulDivPlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem mulDivPlain_bytecode (cd : Call) :
     Runs cd mulDivPlainCode (mulDivPlain (cd 4) (cd 36) (cd 68)) := by
-  have h : Runs cd mulDivPlainCode (outcome mulDivPlain.kernel cd) := MulDivPlainArtifact.runs cd hcd
+  have h : Runs cd mulDivPlainCode (outcome mulDivPlain.kernel cd) := MulDivPlainArtifact.runs cd
   rwa [mulDivPlain.outcome] at h
 
 /-- info: 'Math.mulDivPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -148,8 +148,8 @@ def gf128Code : List Nat := Gf128Artifact.code
 
 /-- On every call the code returns the word `gf128Mul` gives for the two
     argument words. -/
-theorem gf128_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd gf128Code [gf128Mul (cd 4) (cd 36)] := by
-  have h : Returns cd gf128Code (denote gf128Mul.kernel cd) := Gf128Artifact.returns cd hcd
+theorem gf128_bytecode (cd : Call) : Returns cd gf128Code [gf128Mul (cd 4) (cd 36)] := by
+  have h : Returns cd gf128Code (denote gf128Mul.kernel cd) := Gf128Artifact.returns cd
   rwa [gf128Mul.denote] at h
 
 /-- info: 'Math.gf128_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -161,9 +161,9 @@ def gf128BitsCode : List Nat := Gf128BitsArtifact.code
 
 /-- On every call the code returns the word `gf128MulBits` gives for the two
     argument words. -/
-theorem gf128Bits_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem gf128Bits_bytecode (cd : Call) :
     Returns cd gf128BitsCode [gf128MulBits (cd 4) (cd 36)] := by
-  have h : Returns cd gf128BitsCode (denote gf128MulBits.kernel cd) := Gf128BitsArtifact.returns cd hcd
+  have h : Returns cd gf128BitsCode (denote gf128MulBits.kernel cd) := Gf128BitsArtifact.returns cd
   rwa [gf128MulBits.denote] at h
 
 /-- info: 'Math.gf128Bits_bytecode' depends on axioms: [propext, Quot.sound] -/

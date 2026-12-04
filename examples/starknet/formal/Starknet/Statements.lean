@@ -44,9 +44,9 @@ kernel_rfl pedersenXChecked_modulus : (compile pedersenPointsXChecked.kernel).mo
 def pedersenXCode : List Nat := PedersenXArtifact.code
 
 /-- On every call the code returns `pedersenPointsX` of the argument word. -/
-theorem pedersenX_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem pedersenX_bytecode (cd : Call) :
     Returns cd pedersenXCode [pedersenPointsX (cd 4)] := by
-  have h : Returns cd pedersenXCode (denote pedersenPointsX.kernel cd) := PedersenXArtifact.returns cd hcd
+  have h : Returns cd pedersenXCode (denote pedersenPointsX.kernel cd) := PedersenXArtifact.returns cd
   rwa [pedersenPointsX.denote] at h
 
 /-- info: 'Starknet.pedersenX_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -57,9 +57,9 @@ theorem pedersenX_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
     polynomial whose coefficient of `x ^ i` is the `i`-th from the end of
     `pedersenX`, modulo the Stark prime: the sum of 512 terms, for any word,
     below the prime or not. -/
-theorem pedersenX_polynomial (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem pedersenX_polynomial (cd : Call) :
     Returns cd pedersenXCode [polyAt pedersenX.reverse (cd 4) % stark] := by
-  have h := pedersenX_bytecode cd hcd
+  have h := pedersenX_bytecode cd
   rwa [pedersenPointsX, horner_spec] at h
 
 /-- info: 'Starknet.pedersenX_polynomial' depends on axioms: [propext, Quot.sound] -/
@@ -75,8 +75,8 @@ def columnCode : List Nat := ColumnArtifact.code
     is sent or the data is shorter than 36 bytes and else returns the
     polynomial's value (`pedersenPointsXChecked.outcome`); under any other
     selector it reverts with no data. -/
-theorem column_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Runs cd columnCode (dispatch column cd) :=
-  ColumnArtifact.runs cd hcd
+theorem column_bytecode (cd : Call) : Runs cd columnCode (dispatch column cd) :=
+  ColumnArtifact.runs cd
 
 /-- info: 'Starknet.column_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

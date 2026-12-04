@@ -1363,20 +1363,20 @@ theorem seg9 : segOk μ ctx 400 s9 s10 w9 = true := by decide +kernel
 theorem seg10 : lastOk μ ctx 365 s10 w10 = true := by decide +kernel
 
 /-- The code returns the outputs of the kernel of words. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=
   have h0 := start_ok μ cd noLoops noEnv lowNodes
-  seg_sound ctx_ok hcd seg0 h0 fun _ h1 =>
-  seg_sound ctx_ok hcd seg1 h1 fun _ h2 =>
-  seg_sound ctx_ok hcd seg2 h2 fun _ h3 =>
-  seg_sound ctx_ok hcd seg3 h3 fun _ h4 =>
-  seg_sound ctx_ok hcd seg4 h4 fun _ h5 =>
-  seg_sound ctx_ok hcd seg5 h5 fun _ h6 =>
-  seg_sound ctx_ok hcd seg6 h6 fun _ h7 =>
-  seg_sound ctx_ok hcd seg7 h7 fun _ h8 =>
-  seg_sound ctx_ok hcd seg8 h8 fun _ h9 =>
-  seg_sound ctx_ok hcd seg9 h9 fun _ h10 =>
-  last_sound ctx_ok hcd seg10 h10
+  seg_sound ctx_ok seg0 h0 fun _ h1 =>
+  seg_sound ctx_ok seg1 h1 fun _ h2 =>
+  seg_sound ctx_ok seg2 h2 fun _ h3 =>
+  seg_sound ctx_ok seg3 h3 fun _ h4 =>
+  seg_sound ctx_ok seg4 h4 fun _ h5 =>
+  seg_sound ctx_ok seg5 h5 fun _ h6 =>
+  seg_sound ctx_ok seg6 h6 fun _ h7 =>
+  seg_sound ctx_ok seg7 h7 fun _ h8 =>
+  seg_sound ctx_ok seg8 h8 fun _ h9 =>
+  seg_sound ctx_ok seg9 h9 fun _ h10 =>
+  last_sound ctx_ok seg10 h10
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -1410,11 +1410,11 @@ theorem outs_ok : outsOk μ src factT 1191 (compile Poseidon2.permute).outs ctx.
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile Poseidon2.permute).outs.map (den (compile Poseidon2.permute).modulus cd (loopsOf (compile Poseidon2.permute).modulus cd (compile Poseidon2.permute).bodies) noEnv (compile Poseidon2.permute).nodes)) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Poseidon2.permute).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Poseidon2.permute).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
   exact h

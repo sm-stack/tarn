@@ -32,9 +32,11 @@ a residue; `wvar` and `wloop` read the same parameter or component as the
 word it is, so a loop's state may be words, residues or both: the state
 itself is whatever the body's nodes leave.
 
-A read of calldata is total, as the EVM's is: `Call.data` has a word at
-every offset, and nothing here says which offsets are within the data. A
-kernel that must not read past the end requires so, with `size`.
+A call's data is bytes: `Call.data` has one at every offset, and a word of
+it is the 32 from an offset on, big end first (`Call.word`, which `cd o`
+is). A read is total, as the EVM's is: nothing here says which offsets are
+within the data. A kernel that must not read past the end requires so,
+with `size`.
 
 The hash is no function defined here. A call runs on a chain (`Chain`),
 which gives the hash of any bytes, and a kernel's meaning takes whatever
@@ -174,16 +176,33 @@ where
 structure Chain where
   hash : List Nat → Nat
 
-/-- What a call brings: its data, as the 32-byte word found at each byte
-    offset, the length of that data in bytes, and the value sent with it;
-    and the chain it runs on. `cd o` is the word of the data at offset `o`. -/
+/-- Big-endian bytes as a number. -/
+def beNat : List Nat → Nat → Nat
+  | [], acc => acc
+  | b :: bs, acc => beNat bs (acc * 256 + b)
+
+/-- The `n` bytes from offset `o` on, where `bytes` gives what lies at each
+    offset: each is read as a byte, whatever number it is. -/
+def bytesAt (bytes : Nat → Nat) : Nat → Nat → List Nat
+  | _, 0 => []
+  | o, n + 1 => bytes o % 256 :: bytesAt bytes (o + 1) n
+
+/-- The word that the 32 bytes from offset `o` on make, big end first. -/
+def loadWord (bytes : Nat → Nat) (o : Nat) : Nat := beNat (bytesAt bytes o 32) 0
+
+/-- What a call brings: its data, a byte at each offset, the length of that
+    data in bytes, and the value sent with it; and the chain it runs on.
+    `cd o` is the word of the data at offset `o`: the 32 bytes from there. -/
 structure Call where
   data : Nat → Nat
   size : Nat
   value : Nat
   chain : Chain
 
-instance : CoeFun Call (fun _ => Nat → Nat) := ⟨Call.data⟩
+/-- The word of a call's data at an offset, as CALLDATALOAD reads it. -/
+def Call.word (cd : Call) (o : Nat) : Nat := loadWord cd.data o
+
+instance : CoeFun Call (fun _ => Nat → Nat) := ⟨Call.word⟩
 
 /-- The thirty-two bytes of a word, as the ABI writes it. -/
 def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31 - i) % 256

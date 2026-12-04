@@ -32,9 +32,12 @@ Decisions already made; do not reopen them without being asked:
   with the verifier's bytes, where the hash is a parameter
   (`verifyWith H`): `examples/sphincs/spec` keeps its 18 modules
   unchanged, a package of its own with no dependency, which builds on
-  Lean 4.33. EthLib has since changed the layout to FIPS 205's and removed
-  the module. That an implementation here is that definition is not yet
-  begun. StarkWare's verifier for Cairo is set aside after one
+  Lean 4.33. That specification is no longer kept upstream: EthLib changed
+  the layout to FIPS 205's and then removed the module, the version that
+  lives is leanVM's, in that layout, and no EVM verifier follows it. So
+  this verifier is the benchmark problem, taken for the features it draws
+  out of the language. That an implementation here is that definition is
+  not yet begun. StarkWare's verifier for Cairo is set aside after one
   periodic column (`examples/starknet`); leanVM's WHIR verifier and the
   SNARK verifiers are not targets.
 
@@ -152,8 +155,19 @@ Decisions already made; do not reopen them without being asked:
   the computed values go to memory where each is computed, as few as
   make a build (`Builder::spilled`; the quintic product, five). Memory
   is the optimizer's: a source never reads or writes it.
-- Tagged memory promises only what a lookup finds (`MemOk`): a word the
-  machine holds and no tag names is forgotten, and no instruction the
+- The model's memory is bytes, a byte at each offset and zero where
+  nothing was written (`Machine.mem`, in `Evm.lean`): MLOAD reads 32 of
+  them as a word (`loadWord`), MSTORE writes a word's 32 (`storeWord`),
+  CODECOPY the code's (`copyCode`), at any offset. RETURN gives whole
+  words and fails on a length that is not a multiple of 32; REVERT gives
+  bytes. The checker's tags are still about words at offsets that are
+  multiples of 32, and it passes a store, a load and a copy only there,
+  and a store only of a tag whose bound is below 2^256, since only 32
+  bytes of the word are written. Tags over a stretch of bytes are later
+  work.
+- Tagged memory promises only what a lookup finds (`MemOk`): a tag is
+  found only at a multiple of 32, and the word memory holds there is what
+  it says. A word no tag names is forgotten, and no instruction the
   checker passes reads it. So a state may drop tags (`memSub`,
   `memOk_sub`), and a loop's head does: it keeps the literals, a table,
   and forgets what a turn or the code before the loop wrote. A turn may
@@ -227,7 +241,10 @@ Decisions already made; do not reopen them without being asked:
   the loop: no instruction, though measured once at two `SWAP1`s before
   the loop (6 gas, 2 B) with two such values, and at nothing with one.
 - A call brings its data, the length of that data and a value (`Call`, in
-  `Lang.lean`; `cd o` is the data's word at offset `o`). A kernel reads a
+  `Lang.lean`). The data is bytes, a byte at each offset, and `cd o` is
+  the word its 32 bytes from offset `o` make, big end first (`Call.word`,
+  with `bytesAt` and `loadWord`), so that a word of the data is below
+  2^256 by `Call.word_lt` and no theorem asks it of the call. A kernel reads a
   calldata word at an offset that is a node (`read`), the length (`size`)
   and the value (`value`); `Evm.lean` has CALLDATASIZE and CALLVALUE, each
   leaving its number as a word (`% W`, so no theorem gains a hypothesis).
@@ -249,9 +266,10 @@ Decisions already made; do not reopen them without being asked:
   computes goes into `Chain` the same way, later. `Call.hashWords` is the
   chain's hash of some words' bytes, as a word; the node `keccak args`, the
   function `keccak cd [a, b]` of `Plain.lean` and KECCAK256 in `Evm.lean`
-  are all that (`Build` has `hashWords`). The model's KECCAK256 takes
-  whole words of memory from an aligned offset and fails on a word never
-  written. The lower check follows it at a literal offset and length over
+  are all that (`Build` has `hashWords`). The model's KECCAK256 hashes
+  the bytes of memory from an offset on, any offset and any length
+  (`bytesAt`); `wordBytes_eq` and `bytesAt_words` say the bytes of whole
+  words there are the words' bytes. The lower check follows it at a literal offset and length over
   words whose tags are the node's arguments, in order (`ccall`, with
   `checkOuts`); the upper rule says a hash is the source's where each
   argument is exactly the source's (`exactArgs`). The optimizer stores the
@@ -514,7 +532,8 @@ the Rust check (`lift.rs`) runs first.
   takes 48 bytes; beside the verifier's own statements for the same
   pieces, built with its settings; and, in `spec/` and `baseline/`, the
   definition and the verifier themselves with the verifier's six known
-  answers, which `make spec` runs through both).
+  answers, which `make spec` runs through both, and eight signatures with
+  one digit changed, which both must refuse).
 
 ### Compiler and Examples
 
@@ -534,10 +553,15 @@ that text; it does not add a subcommand.
 A bytecode theorem rests on exactly three things a person must read: the
 kernel's Lean source, `Lang.lean` and `Evm.lean`. Keep it that way. For a
 kernel read from an ordinary function the three are the function,
-`Plain.lean` and `Evm.lean` (with `Call`, `W`, `P`, `Outcome`, the
-bytes of an error and `maskFor` from `Lang.lean`): the kernel language is
-not among them. Say in each
+`Plain.lean` and `Evm.lean` (with `Call` and how a word of its data is
+read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
+`Lang.lean`): the kernel language is not among them. Say in each
 `Statements.lean` which it is.
+
+- A final theorem is about every call: it takes `cd : Call` and no
+  hypothesis. The data is bytes, each read `% 256` whatever number the
+  function gives (`bytesAt`), so a word of it is a word by proof. Do not
+  bring back a hypothesis on the call to make a proof pass.
 
 - The hash is a parameter: `Chain` in `Lang.lean`. A theorem about a kernel
   that hashes says nothing of Keccak-256 itself, and that KECCAK256 on a

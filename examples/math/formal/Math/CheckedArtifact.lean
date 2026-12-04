@@ -105,16 +105,16 @@ theorem revert8 : revertOk μ ctx 12 s10 [] [0x4e, 0x48, 0x7b, 0x71, 0x0, 0x0, 0
 theorem last12 : lastOk μ ctx 9 s9 w13 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
-  (fun c4 _ h4 => (forkVal_sound ctx_ok hcd fork8 h4
-  (fun c8 _ h8 => (last_held ctx_ok hcd last12 h8 (Held.cons c0 (Held.cons c4 (Held.cons c8 Held.nil)))))
-  (fun c8 _ h8 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.here c8))) (revert_sound ctx_ok hcd revert8 h8))))
-  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok hcd revert4 h4))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
+  (fun c4 _ h4 => (forkVal_sound ctx_ok fork8 h4
+  (fun c8 _ h8 => (last_held ctx_ok last12 h8 (Held.cons c0 (Held.cons c4 (Held.cons c8 Held.nil)))))
+  (fun c8 _ h8 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.here c8))) (revert_sound ctx_ok revert8 h8))))
+  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok revert4 h4))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -146,11 +146,11 @@ theorem reqs_ok : reqsOk μ src factT 14 (compile Math.checked).requires reqs [9
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Math.checked).modulus cd (loopsOf (compile Math.checked).modulus cd (compile Math.checked).bodies) noEnv (compile Math.checked).nodes (compile Math.checked).outs (compile Math.checked).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.checked).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.checked).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 

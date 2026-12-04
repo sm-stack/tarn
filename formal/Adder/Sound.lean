@@ -14,6 +14,264 @@ class Modulus (μ : Nat) : Prop where
 
 variable {μ : Nat}
 
+/-! ### Bytes and words
+
+Memory and a call's data are bytes; the checker's tags are about words at
+offsets that are multiples of 32. These say what a word read is after a
+word or a stretch of code is written, and that the bytes of whole words
+are the words' bytes. -/
+
+theorem beNat_append (l : List Nat) (b : Nat) : ∀ acc, beNat (l ++ [b]) acc = beNat l acc * 256 + b := by
+  induction l with
+  | nil => intro acc; rfl
+  | cons a l ih => intro acc; simp [beNat, ih]
+
+theorem beNat_lt : ∀ (l : List Nat) (acc k : Nat), (∀ b ∈ l, b < 256) → acc < 256 ^ k →
+    beNat l acc < 256 ^ (k + l.length)
+  | [], acc, k, _, h => by simpa [beNat] using h
+  | b :: l, acc, k, hb, h => by
+      have hb0 : b < 256 := hb b (by simp)
+      have hstep : acc * 256 + b < 256 ^ (k + 1) := by
+        rw [Nat.pow_succ]
+        generalize 256 ^ k = X at h
+        omega
+      have ih := beNat_lt l (acc * 256 + b) (k + 1) (fun x hx => hb x (by simp [hx])) hstep
+      have e : k + 1 + l.length = k + (b :: l).length := by simp; omega
+      rw [← e]
+      exact ih
+
+theorem bytesAt_length (f : Nat → Nat) : ∀ (n o : Nat), (bytesAt f o n).length = n
+  | 0, _ => rfl
+  | n + 1, o => by simp [bytesAt, bytesAt_length f n (o + 1)]
+
+theorem bytesAt_lt (f : Nat → Nat) : ∀ (n o b : Nat), b ∈ bytesAt f o n → b < 256
+  | 0, _, _, h => by simp [bytesAt] at h
+  | n + 1, o, b, h => by
+      simp only [bytesAt, List.mem_cons] at h
+      rcases h with rfl | h
+      · exact Nat.mod_lt _ (by decide)
+      · exact bytesAt_lt f n (o + 1) b h
+
+/-- A word read from bytes is a word. -/
+theorem loadWord_lt (f : Nat → Nat) (o : Nat) : loadWord f o < W := by
+  have h := beNat_lt (bytesAt f o 32) 0 0 (fun b hb => bytesAt_lt f 32 o b hb) (by decide)
+  rw [bytesAt_length] at h
+  have e : 256 ^ (0 + 32) = W := by decide
+  rw [← e]
+  exact h
+
+/-- A word of a call's data is a word: what the theorems here once took as
+    a hypothesis of the call. -/
+theorem Call.word_lt (cd : Call) (o : Nat) : cd o < W := loadWord_lt cd.data o
+
+/-- Bytes read are the same where what is read there is the same byte. -/
+theorem bytesAt_congr {f g : Nat → Nat} : ∀ (n o o' : Nat), (∀ i, i < n → f (o + i) % 256 = g (o' + i) % 256) →
+    bytesAt f o n = bytesAt g o' n
+  | 0, _, _, _ => rfl
+  | n + 1, o, o', h => by
+      have h0 := h 0 (by omega)
+      simp only [Nat.add_zero] at h0
+      have ih := bytesAt_congr n (o + 1) (o' + 1) (fun i hi => by
+        have := h (i + 1) (by omega)
+        rwa [show o + (i + 1) = o + 1 + i by omega, show o' + (i + 1) = o' + 1 + i by omega] at this)
+      simp only [bytesAt, h0, ih]
+
+theorem bytesAt_add (f : Nat → Nat) : ∀ (a b o : Nat), bytesAt f o (a + b) = bytesAt f o a ++ bytesAt f (o + a) b
+  | 0, b, o => by simp [bytesAt]
+  | a + 1, b, o => by
+      rw [show a + 1 + b = (a + b) + 1 by omega]
+      simp only [bytesAt, List.cons_append]
+      rw [bytesAt_add f a b (o + 1), show o + 1 + a = o + (a + 1) by omega]
+
+/-- The first bytes of a longer read. -/
+theorem bytesAt_take (f : Nat → Nat) (o : Nat) {len m : Nat} (h : len ≤ m) :
+    (bytesAt f o m).take len = bytesAt f o len := by
+  obtain ⟨d, rfl⟩ : ∃ d, m = len + d := ⟨m - len, by omega⟩
+  rw [bytesAt_add]
+  exact List.take_left' (bytesAt_length f len o)
+
+/-- Bytes read where the bytes of a list lie are the list's. -/
+theorem bytesAt_list (f : Nat → Nat) : ∀ (l : List Nat) (o : Nat), (∀ i, i < l.length → f (o + i) = l.getD i 0) →
+    bytesAt f o l.length = l.map (· % 256)
+  | [], _, _ => rfl
+  | a :: l, o, h => by
+      have h0 : f o = a := by simpa using h 0 (by simp)
+      have ih := bytesAt_list f l (o + 1) (fun i hi => by
+        have := h (i + 1) (by simp; omega)
+        rw [show o + (i + 1) = o + 1 + i by omega] at this
+        simpa using this)
+      simp only [List.length_cons, bytesAt, h0, ih, List.map_cons]
+
+theorem bytesRev_length : ∀ (n v : Nat), (bytesRev n v).length = n
+  | 0, _ => rfl
+  | n + 1, v => by simp [bytesRev, bytesRev_length n (v / 256)]
+
+theorem bytesRev_lt : ∀ (n v b : Nat), b ∈ bytesRev n v → b < 256
+  | 0, _, _, h => by simp [bytesRev] at h
+  | n + 1, v, b, h => by
+      simp only [bytesRev, List.mem_cons] at h
+      rcases h with rfl | h
+      · exact Nat.mod_lt _ (by decide)
+      · exact bytesRev_lt n (v / 256) b h
+
+theorem bytesOf_length (n v : Nat) : (bytesOf n v).length = n := by simp [bytesOf, bytesRev_length]
+
+theorem bytesOf_lt (n v b : Nat) (h : b ∈ bytesOf n v) : b < 256 :=
+  bytesRev_lt n v b (by simpa [bytesOf] using h)
+
+/-- A number within one more byte: its last byte under the rest. Proved by
+    hand: core's `Nat.mod_mul` rests on `Classical.choice`. -/
+theorem mod_byte (v n : Nat) : (v / 256) % 256 ^ n * 256 + v % 256 = v % 256 ^ (n + 1) := by
+  have hX : 0 < 256 ^ n := Nat.pow_pos (by decide)
+  rw [Nat.pow_succ, Nat.mul_comm (256 ^ n) 256]
+  generalize 256 ^ n = X at *
+  have hlt : (v / 256) % X < X := Nat.mod_lt _ hX
+  have e2 := Nat.div_add_mod (v / 256) X
+  have hv : v = ((v / 256) % X * 256 + v % 256) + 256 * X * (v / 256 / X) := by
+    have : 256 * X * (v / 256 / X) = 256 * (X * (v / 256 / X)) := Nat.mul_assoc _ _ _
+    omega
+  have hA : (v / 256) % X * 256 + v % 256 < 256 * X := by omega
+  have key := Nat.add_mul_mod_self_left ((v / 256) % X * 256 + v % 256) (256 * X) (v / 256 / X)
+  rw [← hv, Nat.mod_eq_of_lt hA] at key
+  exact key.symm
+
+/-- The bytes of a number, read back, are the number within that many bytes. -/
+theorem beNat_bytesOf : ∀ (n v : Nat), beNat (bytesOf n v) 0 = v % 256 ^ n
+  | 0, v => by simp [bytesOf, bytesRev, beNat, Nat.mod_one]
+  | n + 1, v => by
+      have ih := beNat_bytesOf n (v / 256)
+      simp only [bytesOf] at ih
+      simp only [bytesOf, bytesRev, List.reverse_cons]
+      rw [beNat_append, ih, mod_byte]
+
+/-- The number some bytes make, written out again, is the bytes. -/
+theorem bytesRev_beNat : ∀ (l : List Nat), (∀ b ∈ l, b < 256) → bytesRev l.length (beNat l.reverse 0) = l
+  | [], _ => rfl
+  | a :: l, h => by
+      have ha : a < 256 := h a (by simp)
+      have ih := bytesRev_beNat l (fun b hb => h b (by simp [hb]))
+      simp only [List.reverse_cons, List.length_cons, beNat_append, bytesRev]
+      rw [show (beNat l.reverse 0 * 256 + a) % 256 = a by omega,
+        show (beNat l.reverse 0 * 256 + a) / 256 = beNat l.reverse 0 by omega, ih]
+
+theorem bytesOf_beNat (l : List Nat) (h : ∀ b ∈ l, b < 256) : bytesOf l.length (beNat l 0) = l := by
+  have := bytesRev_beNat l.reverse (fun b hb => h b (by simpa using hb))
+  simp only [List.length_reverse, List.reverse_reverse] at this
+  simp [bytesOf, this]
+
+/-- The 32 bytes at an offset are the bytes of the word read there. -/
+theorem bytesAt_word (f : Nat → Nat) (o : Nat) : bytesAt f o 32 = bytesOf 32 (loadWord f o) := by
+  have := bytesOf_beNat (bytesAt f o 32) (fun b hb => bytesAt_lt f 32 o b hb)
+  rw [bytesAt_length] at this
+  exact this.symm
+
+/-- The bytes of whole words of memory are the words' bytes. -/
+theorem bytesAt_words (mem : Nat → Nat) : ∀ (n o : Nat), bytesAt mem o (32 * n) = wordsBytes (readWords mem o n)
+  | 0, _ => rfl
+  | n + 1, o => by
+      rw [show 32 * (n + 1) = 32 + 32 * n by omega, bytesAt_add, bytesAt_words mem n (o + 32), bytesAt_word]
+      rfl
+
+theorem bytesRev_getElem : ∀ (len n i : Nat) (h : i < (bytesRev len n).length),
+    (bytesRev len n)[i] = n / 256 ^ i % 256
+  | 0, _, _, h => by simp [bytesRev] at h
+  | len + 1, n, 0, _ => by simp [bytesRev]
+  | len + 1, n, i + 1, h => by
+      simp only [bytesRev, List.getElem_cons_succ]
+      rw [bytesRev_getElem len (n / 256) i, Nat.div_div_eq_div_mul, Nat.pow_succ, Nat.mul_comm]
+
+/-- The bytes of a word as the kernel's hash takes them are the bytes the
+    machine stores. -/
+theorem wordBytes_eq (n : Nat) : wordBytes n = bytesOf 32 n := by
+  apply List.ext_getElem
+  · simp [wordBytes, bytesOf_length]
+  · intro i h1 h2
+    simp only [wordBytes, List.length_map, List.length_range] at h1
+    simp only [wordBytes, bytesOf, List.getElem_map, List.getElem_range, List.getElem_reverse]
+    rw [bytesRev_getElem]
+    simp only [bytesRev_length]
+
+theorem flatMap_wordBytes : ∀ (ws : List Nat), ws.flatMap wordBytes = wordsBytes ws
+  | [] => rfl
+  | w :: ws => by simp [wordsBytes, wordBytes_eq, flatMap_wordBytes ws]
+
+/-- A word stored is the word read there, within 32 bytes. -/
+theorem loadWord_store_same (mem : Nat → Nat) (o v : Nat) : loadWord (storeWord mem o v) o = v % W := by
+  have hb := bytesAt_list (storeWord mem o v) (bytesOf 32 v) o (fun i hi => by
+    rw [bytesOf_length] at hi
+    simp only [storeWord]
+    rw [if_pos ⟨by omega, by omega⟩, show o + i - o = i by omega])
+  rw [bytesOf_length] at hb
+  have hid : (bytesOf 32 v).map (· % 256) = bytesOf 32 v := by
+    have := List.map_congr_left (l := bytesOf 32 v) (f := (· % 256)) (g := id)
+      (fun b hb => Nat.mod_eq_of_lt (bytesOf_lt 32 v b hb))
+    simpa using this
+  have e : 256 ^ 32 = W := by decide
+  rw [loadWord, hb, hid, beNat_bytesOf, e]
+
+/-- A word stored at one multiple of 32 leaves the word at another. -/
+theorem loadWord_store_other (mem : Nat → Nat) {o k : Nat} (v : Nat) (ho : o % 32 = 0) (hk : k % 32 = 0)
+    (hne : k ≠ o) : loadWord (storeWord mem o v) k = loadWord mem k := by
+  unfold loadWord
+  rw [bytesAt_congr 32 k k]
+  intro i hi
+  simp only [storeWord]
+  rw [if_neg (by omega)]
+
+/-- Code copied leaves the words outside where it lands. -/
+theorem loadWord_copy_other (code : List Nat) (off : Nat) {dest len k : Nat} (mem : Nat → Nat)
+    (h : k + 32 ≤ dest ∨ dest + len ≤ k) : loadWord (copyCode code off dest len mem) k = loadWord mem k := by
+  unfold loadWord
+  rw [bytesAt_congr 32 k k]
+  intro i hi
+  simp only [copyCode]
+  rw [if_neg (by omega)]
+
+theorem getD_drop : ∀ (n : Nat) (l : List Nat) (i : Nat), (drop n l).getD i 0 = l.getD (n + i) 0
+  | 0, l, i => by simp [drop]
+  | n + 1, [], i => by simp [drop]
+  | n + 1, a :: l, i => by
+      simp only [drop]
+      rw [getD_drop n l i, show n + 1 + i = (n + i) + 1 by omega]
+      simp
+
+theorem drop_drop : ∀ (a b : Nat) (l : List Nat), drop a (drop b l) = drop (b + a) l
+  | a, 0, l => by simp [drop]
+  | a, b + 1, [] => by cases a <;> simp [drop]
+  | a, b + 1, x :: l => by
+      rw [show b + 1 + a = (b + a) + 1 by omega]
+      simp only [drop]
+      exact drop_drop a b l
+
+/-- A word of code copied is the word the checker reads from the code. -/
+theorem loadWord_copy_same (code : List Nat) (off dest : Nat) (mem : Nat → Nat) :
+    loadWord (copyCode code off dest 32 mem) dest = loadWord (fun k => (drop off code).getD k 0) 0 := by
+  unfold loadWord
+  rw [bytesAt_congr 32 dest 0]
+  intro i hi
+  simp only [copyCode]
+  rw [if_pos ⟨by omega, by omega⟩, getD_drop, Nat.mod_mod]
+  congr 2
+  omega
+
+/-- Code copied is its first word copied, then the rest. -/
+theorem copyCode_split (code : List Nat) (off dest m : Nat) (mem : Nat → Nat) :
+    copyCode code off dest (32 + m) mem = copyCode code (off + 32) (dest + 32) m (copyCode code off dest 32 mem) := by
+  funext k
+  simp only [copyCode]
+  -- By where `k` lies, and not by the conditions: `omega` on the negation
+  -- of a conjunction rests on `Classical.choice`.
+  rcases Nat.lt_or_ge k dest with h | h
+  · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+  · rcases Nat.lt_or_ge k (dest + 32) with h' | h'
+    · rw [if_pos ⟨by omega, by omega⟩, if_neg (by omega), if_pos ⟨by omega, by omega⟩]
+    · rcases Nat.lt_or_ge k (dest + 32 + m) with h'' | h''
+      · rw [if_pos ⟨by omega, by omega⟩, if_pos ⟨by omega, by omega⟩]
+        congr 2
+        omega
+      · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+
+
 /-- What a tag promises about the word it labels. -/
 def TagOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : Tag → Nat → Prop
   | .lit c, v => v = c
@@ -81,32 +339,55 @@ theorem rel_swapN {α β : Type} {R : α → β → Prop} {j : Nat} {ts ts' : Li
         exact ⟨v :: setN sl (j - 1) b, by simp [swapN, hv], hR, rel_setN hr.1 tl sl _ hr.2⟩
       · simp at h
 
-/-- What tagged memory promises: a word a tag is found for is in the
-    machine's memory at that offset, and is what its tag says. A word the
-    machine holds that no tag is found for is forgotten: the checker lets
-    no instruction read it. So a state may drop tags, as a loop's head does
+/-- What tagged memory promises: a tag is found only at a multiple of 32, and
+    the word the machine's memory holds there, its 32 bytes, is what the tag
+    says. Bytes that no tag is found for are forgotten: the checker lets no
+    instruction read them. So a state may drop tags, as a loop's head does
     with what a turn wrote. -/
 def MemOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (mt : List (Nat × Tag))
-    (mem : List (Nat × Nat)) : Prop :=
-  ∀ k t, lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk μ cd L env g t v
+    (mem : Nat → Nat) : Prop :=
+  ∀ k t, lookup mt k = some t → k % 32 = 0 ∧ TagOk μ cd L env g t (loadWord mem k)
 
 theorem mem_lookup {cd : Call} {L : Loops} {env : Env} {g : List Node} :
-    ∀ (mt : List (Nat × Tag)) (mem : List (Nat × Nat)) (k : Nat) (t : Tag),
-      MemOk μ cd L env g mt mem → lookup mt k = some t → ∃ v, lookup mem k = some v ∧ TagOk μ cd L env g t v :=
-  fun _ _ k t h hl => h k t hl
+    ∀ (mt : List (Nat × Tag)) (mem : Nat → Nat) (k : Nat) (t : Tag),
+      MemOk μ cd L env g mt mem → lookup mt k = some t → TagOk μ cd L env g t (loadWord mem k) :=
+  fun _ _ k t h hl => (h k t hl).2
 
-/-- A word stored, with its tag. -/
+/-- A tagged word fits in 32 bytes where its tag's bound does. -/
+theorem tagOk_lt {cd : Call} {L : Loops} {env : Env} {g : List Node} {t : Tag} {v : Nat}
+    (ht : TagOk μ cd L env g t v) (hb : bnd t < W) : v < W := by
+  cases t with
+  | lit c => have : v = c := ht; simpa [bnd, this] using hb
+  | val i b => exact Nat.lt_of_le_of_lt ht.2 (by simpa [bnd] using hb)
+  | is i => exact ht.2
+  | word o => have : v = cd o := ht; rw [this]; exact Call.word_lt cd o
+  | exact k => exact ht.2
+  | pos k => exact ht.2.1
+  | pred k => have := ht.1; have := ht.2; omega
+  | slot k mask scale base =>
+    obtain ⟨hv, hlt⟩ := ht
+    have hle : Nat.land (env k) mask ≤ mask := Nat.and_le_right
+    have : scale * Nat.land (env k) mask ≤ scale * mask := Nat.mul_le_mul_left _ hle
+    omega
+
+/-- A word stored at a multiple of 32, with its tag. -/
 theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
-    {mem : List (Nat × Nat)} {o : Nat} {t : Tag} {v : Nat} (hv : TagOk μ cd L env g t v)
-    (h : MemOk μ cd L env g mt mem) : MemOk μ cd L env g ((o, t) :: mt) ((o, v) :: mem) := by
+    {mem : Nat → Nat} {o : Nat} {t : Tag} {v : Nat} (ho : o % 32 = 0) (hlt : v < W)
+    (hv : TagOk μ cd L env g t v) (h : MemOk μ cd L env g mt mem) :
+    MemOk μ cd L env g ((o, t) :: mt) (storeWord mem o v) := by
   intro k t' hl
   by_cases hk : o = k
   · have : t = t' := by simpa [lookup, hk] using hl
     subst this
-    exact ⟨v, by simp [lookup, hk], hv⟩
+    subst hk
+    refine ⟨ho, ?_⟩
+    rw [loadWord_store_same, Nat.mod_eq_of_lt hlt]
+    exact hv
   · have hl' : lookup mt k = some t' := by simpa [lookup, hk] using hl
-    obtain ⟨v', hv', ht'⟩ := h k t' hl'
-    exact ⟨v', by simpa [lookup, hk] using hv', ht'⟩
+    obtain ⟨hk32, ht'⟩ := h k t' hl'
+    refine ⟨hk32, ?_⟩
+    rw [loadWord_store_other mem v ho hk32 (fun e => hk e.symm)]
+    exact ht'
 
 /-- The checker's tries stand for this kernel and for the checker's code. -/
 structure CtxOk (g : List Node) (c : Ctx) : Prop where
@@ -122,7 +403,7 @@ theorem ctx_node {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat} {nd : Node
   · cases h
 
 /-- No tagged word is above the bound its tag gives. -/
-theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} (hcd : ∀ o, cd o < W)
+theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node}
     {t : Tag} {v : Nat} (ht : TagOk μ cd L env g t v) : v ≤ bnd t := by
   cases t with
   | lit k => exact Nat.le_of_eq ht
@@ -133,7 +414,7 @@ theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} (hcd : ∀
     omega
   | word o =>
     have hv : v = cd o := ht
-    have := hcd o
+    have := Call.word_lt cd o
     simp only [bnd]
     omega
   | exact k =>
@@ -158,7 +439,7 @@ theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node} (hcd : ∀
 
 /-- A word tagged as exactly a node is that node's value, and below 2^256. -/
 theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : exactIs μ c t x = true) :
+    {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : exactIs μ c t x = true) :
     v = den μ cd L env g x ∧ v < W := by
   cases t with
   | is i =>
@@ -179,7 +460,7 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
     · rename_i o' hn
       have : o' = o := by simpa using h
       subst this
-      exact ⟨by rw [den_word μ cd L env g (ctx_node hc hn), hv], by rw [hv]; exact hcd o'⟩
+      exact ⟨by rw [den_word μ cd L env g (ctx_node hc hn), hv], by rw [hv]; exact Call.word_lt cd o'⟩
     · cases h
   | lit k =>
     have hv : v = k := ht
@@ -215,9 +496,9 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   | slot k mask scale base => simp [exactIs] at h
 
 theorem checkOuts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {mt : List (Nat × Tag)} {mem : List (Nat × Nat)} (hm : MemOk μ cd L env g mt mem) :
+    {mt : List (Nat × Tag)} {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
     ∀ (outs : List Nat) (off : Nat), checkOuts μ c mt off outs = true →
-      readWords mem off outs.length = some (outs.map (den μ cd L env g))
+      readWords mem off outs.length = outs.map (den μ cd L env g)
   | [], _, _ => rfl
   | o :: os, off, h => by
       simp only [checkOuts] at h
@@ -225,10 +506,10 @@ theorem checkOuts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Li
       · rename_i t hl
         simp only [Bool.and_eq_true] at h
         obtain ⟨hex, hrest⟩ := h
-        obtain ⟨v, hv, htag⟩ := mem_lookup mt mem off _ hm hl
-        have hval := (exactIs_sound hc hcd htag hex).1
-        have ih := checkOuts_sound hc hcd hm os (off + 32) hrest
-        simp [readWords, hv, ih, hval]
+        have htag := mem_lookup mt mem off _ hm hl
+        have hval := (exactIs_sound hc htag hex).1
+        have ih := checkOuts_sound hc hm os (off + 32) hrest
+        simp [readWords, ih, hval]
       · cases h
 
 /-- A comparison's result is a word. -/
@@ -275,13 +556,39 @@ theorem pred_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k v a : Nat
   rw [hmod, ← hv]
   exact ⟨by omega, hlt⟩
 
-theorem copy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} :
-    ∀ (n : Nat) (src : List Nat) (dest : Nat) (mt : List (Nat × Tag)) (mem : List (Nat × Nat)),
-      MemOk μ cd L env g mt mem → MemOk μ cd L env g (copyTags src dest n mt) (copyWords src dest n mem)
-  | 0, _, _, _, _, h => h
-  | n + 1, src, dest, mt, mem, h => by
-      simp only [copyTags, copyWords]
-      exact copy_ok n (drop 32 src) (dest + 32) _ _ (memOk_cons rfl h)
+/-- One word of code copied to a multiple of 32, with its literal. -/
+theorem memOk_copy {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
+    {mem : Nat → Nat} (code : List Nat) (off : Nat) {dest : Nat} (hd : dest % 32 = 0)
+    (h : MemOk μ cd L env g mt mem) :
+    MemOk μ cd L env g ((dest, .lit (loadWord (fun k => (drop off code).getD k 0) 0)) :: mt)
+      (copyCode code off dest 32 mem) := by
+  intro k t hl
+  by_cases hk : dest = k
+  · have : Tag.lit (loadWord (fun k => (drop off code).getD k 0) 0) = t := by simpa [lookup, hk] using hl
+    subst this
+    subst hk
+    exact ⟨hd, loadWord_copy_same code off dest mem⟩
+  · have hl' : lookup mt k = some t := by simpa [lookup, hk] using hl
+    obtain ⟨hk32, ht⟩ := h k t hl'
+    refine ⟨hk32, ?_⟩
+    rw [loadWord_copy_other code off mem (by omega)]
+    exact ht
+
+theorem copy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} (code : List Nat) :
+    ∀ (n off dest : Nat) (mt : List (Nat × Tag)) (mem : Nat → Nat), dest % 32 = 0 →
+      MemOk μ cd L env g mt mem →
+      MemOk μ cd L env g (copyTags (drop off code) dest n mt) (copyCode code off dest (32 * n) mem)
+  | 0, off, dest, mt, mem, _, h => by
+      intro k t hl
+      obtain ⟨hk32, ht⟩ := h k t hl
+      refine ⟨hk32, ?_⟩
+      rw [loadWord_copy_other code off mem (by omega)]
+      exact ht
+  | n + 1, off, dest, mt, mem, hd, h => by
+      rw [show 32 * (n + 1) = 32 + 32 * n by omega, copyCode_split]
+      simp only [copyTags]
+      rw [drop_drop]
+      exact copy_ok code n (off + 32) (dest + 32) _ _ (by omega) (memOk_copy code off hd h)
 
 /-! ### The instruction table -/
 
@@ -512,8 +819,8 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         · rename_i v hv
           cases h
           obtain ⟨sl, rfl, ht⟩ := rel_lit hs
-          obtain ⟨val, hval, hok⟩ := mem_lookup mt mem o v hm hv
-          exact ⟨⟨nxt, val :: sl, mem⟩, by simp [execI, ho, hval], rfl, ⟨hok, ht⟩, hm⟩
+          have hok := mem_lookup mt mem o v hm hv
+          exact ⟨⟨nxt, loadWord mem o :: sl, mem⟩, by simp [execI], rfl, ⟨hok, ht⟩, hm⟩
         · cases h
       · cases h
     · cases h
@@ -526,7 +833,8 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         cases h
         obtain ⟨sl, rfl, hs'⟩ := rel_lit hs
         obtain ⟨vv, sl', rfl, hv, ht⟩ := rel_cons hs'
-        exact ⟨⟨nxt, sl', (o, vv) :: mem⟩, by simp [execI, ho], rfl, ht, memOk_cons hv hm⟩
+        exact ⟨⟨nxt, sl', storeWord mem o vv⟩, by simp [execI], rfl, ht,
+          memOk_cons ho.1 (tagOk_lt hv ho.2) hv hm⟩
       · cases h
     · cases h
   | codecopy =>
@@ -539,8 +847,9 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, hs2⟩ := rel_lit hs1
         obtain ⟨sl2, rfl, ht⟩ := rel_lit hs2
-        exact ⟨⟨nxt, sl2, copyWords (drop off c.code) dest (len / 32) mem⟩, by simp [execI, hal], rfl, ht,
-          copy_ok _ _ _ _ _ hm⟩
+        have hcp := copy_ok (μ := μ) c.code (len / 32) off dest mt mem hal.1 hm
+        rw [Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero hal.2)] at hcp
+        exact ⟨⟨nxt, sl2, copyCode c.code off dest len mem⟩, by simp [execI], rfl, ht, hcp⟩
       · cases h
     · cases h
   | jump =>
@@ -583,7 +892,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
 
 /-- Only RETURN ends the check, and then the machine returns the output nodes' values. -/
 theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
+    {i : Instr} {nxt : Nat} {s : CState} {w : List Nat} {m : Machine}
     (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
     (h : cexec μ c i nxt s w = .done) :
     execI cd c.code i nxt m = .done (.returns (c.outs.map (den μ cd L env g))) := by
@@ -601,8 +910,8 @@ theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, _⟩ := rel_lit hs1
         subst hlen
-        have hw := checkOuts_sound hc hcd hm c.outs o hout
-        simp [execI, ho, Nat.mul_mod_right, hw]
+        have hw := checkOuts_sound hc hm c.outs o hout
+        simp [execI, Nat.mul_mod_right, hw]
       · cases h
     · cases h
   | push v => simp [cexec] at h
@@ -752,12 +1061,11 @@ theorem cslot_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         have hentry := holdsTable_get mask (Nat.land (env j) mask) hholds Nat.and_le_right
         simp only [holdsEntry, Bool.and_eq_true, decide_eq_true_eq] at hentry
         obtain ⟨hlook, hlt⟩ := hentry
-        obtain ⟨val, hval, hok⟩ := mem_lookup mt mem _ _ hm hlook
-        have hval' : val = nth table (Nat.land (env j) mask) := hok
-        have hval2 : lookup mem (base + 32 * (env j &&& mask)) = some val := hval
-        refine ⟨⟨nxt, val :: sl, mem⟩, ?_, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
+        have hok := mem_lookup mt mem _ _ hm hlook
+        have hval' : loadWord mem (base + 32 * (env j &&& mask)) = nth table (Nat.land (env j) mask) := hok
+        refine ⟨⟨nxt, loadWord mem (base + 32 * (env j &&& mask)) :: sl, mem⟩, ?_, rfl, ⟨⟨?_, ?_⟩, ht⟩, hm⟩
         · rw [hv]
-          simp [execI, hbase, hval2]
+          simp [execI]
         · rw [den_pick μ cd L env g (ctx_node hc hn), hval']
         · rw [hval']
           omega
@@ -838,7 +1146,7 @@ theorem map_swap2 {α β : Type} (f : α → β) : ∀ (l : List α), (swap2 l).
 /-- The machine's step for an `Op`: its words leave the stack and its word
     takes their place. -/
 theorem execI_op (cd : Call) (code : List Nat) (o : Op) (nxt pc : Nat) (vals rest : List Nat)
-    (mem : List (Nat × Nat)) (h : vals.length = o.arity) :
+    (mem : Nat → Nat) (h : vals.length = o.arity) :
     execI cd code (instrOf o) nxt ⟨pc, vals ++ rest, mem⟩ = .next ⟨nxt, o.eval vals :: rest, mem⟩ := by
   cases o
   all_goals first
@@ -941,7 +1249,7 @@ theorem Op.eval_comm (o : Op) (hc : o.comm = true) {vals : List Nat} (h : vals.l
 /-- Tags that are exactly some nodes: the stack starts with those nodes'
     values, each a word, and the tags after them describe the rest. -/
 theorem exactAll_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) :
+    :
     ∀ (tags : List Tag) (xs : List Nat) (st : List Nat),
       exactAll μ c tags xs = true → Rel (TagOk μ cd L env g) tags st →
       ∃ rest, st = xs.map (den μ cd L env g) ++ rest ∧ (∀ v, v ∈ xs.map (den μ cd L env g) → v < W) ∧
@@ -951,8 +1259,8 @@ theorem exactAll_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
   | t :: ts, x :: xs, st, h, hr => by
       simp only [exactAll, Bool.and_eq_true] at h
       obtain ⟨v, sl, rfl, hv, hrest⟩ := rel_cons hr
-      obtain ⟨ev, lv⟩ := exactIs_sound hc hcd hv h.1
-      obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc hcd ts xs sl h.2 hrest
+      obtain ⟨ev, lv⟩ := exactIs_sound hc hv h.1
+      obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc ts xs sl h.2 hrest
       refine ⟨rest, by simp [ev], ?_, hdrop⟩
       intro u hu
       simp only [List.map, List.mem_cons] at hu
@@ -963,7 +1271,7 @@ theorem exactAll_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
 /-- The step `cword` accepts: the machine takes the same step and the tags
     still describe it. One proof for every `Op`. -/
 theorem cword_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
     (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
     (h : cword μ c i nxt s w = some (s', w')) :
     ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk μ cd L env g s' m' := by
@@ -987,9 +1295,9 @@ theorem cword_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         have key : ∃ vals rest, st = vals ++ rest ∧ vals.length = o.arity ∧ (∀ v, v ∈ vals → v < W) ∧
             o.eval vals = den μ cd L env g r ∧ Rel (TagOk μ cd L env g) (drop o.arity tags) rest := by
           rcases hexact with he | ⟨hcomm, he⟩
-          · obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc hcd tags args st he hs
+          · obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc tags args st he hs
             exact ⟨_, rest, rfl, by simp [hlen], hlt, hden.symm, by rw [← hlen]; exact hdrop⟩
-          · obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc hcd tags (swap2 args) st he hs
+          · obtain ⟨rest, rfl, hlt, hdrop⟩ := exactAll_sound hc tags (swap2 args) st he hs
             refine ⟨_, rest, rfl, by simp [swap2_length, hlen], hlt, ?_,
               by rw [← hlen, ← swap2_length args]; exact hdrop⟩
             rw [hden, map_swap2, Op.eval_comm o hcomm (by simp [hlen])]
@@ -1002,7 +1310,7 @@ theorem cword_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
 /-- The step `ccall` accepts: the machine takes the same step and the tags
     still describe it. -/
 theorem ccall_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
     (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
     (h : ccall μ c i nxt s w = some (s', w')) :
     ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk μ cd L env g s' m' := by
@@ -1036,8 +1344,8 @@ theorem ccall_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         cases h
         obtain ⟨hx, hex⟩ := hcond
         obtain ⟨v, sl, rfl, hv, hrest⟩ := rel_cons hs
-        obtain ⟨ev, _⟩ := exactIs_sound hc hcd hv hex
-        refine ⟨⟨nxt, cd v :: sl, mem⟩, rfl, rfl, ⟨⟨?_, hcd v⟩, hrest⟩, hm⟩
+        obtain ⟨ev, _⟩ := exactIs_sound hc hv hex
+        refine ⟨⟨nxt, cd v :: sl, mem⟩, rfl, rfl, ⟨⟨?_, Call.word_lt cd v⟩, hrest⟩, hm⟩
         rw [den_read μ cd L env g (ctx_node hc hn) hx, ev]
       · cases h
     · cases h
@@ -1052,11 +1360,13 @@ theorem ccall_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         obtain ⟨ho, hlen, hbelow, hmem⟩ := hcond
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, hrest⟩ := rel_lit hs1
-        have hread := checkOuts_sound hc hcd hm args o hmem
+        have hread := checkOuts_sound hc hm args o hmem
         have hl : len % 32 = 0 := by rw [hlen]; exact Nat.mul_mod_right 32 _
         have hd : len / 32 = args.length := by rw [hlen]; exact Nat.mul_div_cancel_left _ (by decide)
         refine ⟨⟨nxt, cd.hashWords (args.map (den μ cd L env g)) :: sl1, mem⟩, ?_, rfl, ⟨⟨?_, ?_⟩, hrest⟩, hm⟩
-        · simp [execI, ho, hl, hd, hread]
+        · simp only [execI]
+          rw [hlen, bytesAt_words, hread, ← flatMap_wordBytes]
+          rfl
         · exact (den_keccak μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hbelow)).symm
         · exact Nat.mod_lt _ hW
       · cases h
@@ -1108,7 +1418,7 @@ theorem isBit_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
 /-- The step `cstore` accepts: the machine stores the word at 0 or at 32,
     and the two `ite` nodes are what memory holds there afterwards. -/
 theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
     (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
     (h : cstore μ c i nxt s w = some (s', w')) :
     ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk μ cd L env g s' m' := by
@@ -1128,12 +1438,12 @@ theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         obtain ⟨hko, hbo, hk5, hbit, hbe0, hb0, hx0, hy0, het0, hev0, hbe1, hb1, hx1, hy1, hev1, het1⟩ := hcond
         obtain ⟨vo, sl0, rfl, ho, hs1⟩ := rel_cons hs
         obtain ⟨vv, sl, rfl, hv, hrest⟩ := rel_cons hs1
-        obtain ⟨u0, hu0, htu0⟩ := hm 0 t0 hl0
-        obtain ⟨u1, hu1, htu1⟩ := hm 32 t1 hl1
-        obtain ⟨e0, hw0⟩ := exactIs_sound hc hcd htu0 het0
-        obtain ⟨e1, hw1⟩ := exactIs_sound hc hcd htu1 het1
-        obtain ⟨ev0, hwv⟩ := exactIs_sound hc hcd hv hev0
-        obtain ⟨ev1, _⟩ := exactIs_sound hc hcd hv hev1
+        have htu0 := (hm 0 t0 hl0).2
+        have htu1 := (hm 32 t1 hl1).2
+        obtain ⟨e0, hw0⟩ := exactIs_sound hc htu0 het0
+        obtain ⟨e1, hw1⟩ := exactIs_sound hc htu1 het1
+        obtain ⟨ev0, hwv⟩ := exactIs_sound hc hv hev0
+        obtain ⟨ev1, _⟩ := exactIs_sound hc hv hev1
         have d0 := den_ite μ cd L env g (ctx_node hc hn0) (hbe0 ▸ hb0) hx0 hy0
         have d1 := den_ite μ cd L env g (ctx_node hc hn1) (hbe1 ▸ hb1) hx1 hy1
         rw [hbe0] at d0
@@ -1144,39 +1454,51 @@ theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         rcases isBit_sound (cd := cd) (L := L) (env := env) hc hbit with hz | hone
         · have hvo : vo = 0 := by rw [hoff, hz]; simp [Op.eval]
           subst hvo
-          refine ⟨⟨nxt, sl, (0, vv) :: mem⟩, by simp [execI], rfl, hrest, ?_⟩
+          refine ⟨⟨nxt, sl, storeWord mem 0 vv⟩, by simp [execI], rfl, hrest, ?_⟩
           intro q t hq
           by_cases q0 : 0 = q
           · subst q0
             have : t = .is m0 := by simpa [lookup] using hq.symm
             subst this
-            exact ⟨vv, by simp [lookup], by rw [d0, hz]; simpa using ev0, hwv⟩
+            refine ⟨rfl, ?_⟩
+            rw [loadWord_store_same, Nat.mod_eq_of_lt hwv]
+            exact ⟨by rw [d0, hz]; simpa using ev0, hwv⟩
           · by_cases q1 : 32 = q
             · subst q1
               have : t = .is m1 := by simpa [lookup] using hq.symm
               subst this
-              exact ⟨u1, by simpa [lookup] using hu1, by rw [d1, hz]; simpa using e1, hw1⟩
+              refine ⟨rfl, ?_⟩
+              rw [loadWord_store_other mem vv rfl rfl (by decide)]
+              exact ⟨by rw [d1, hz]; simpa using e1, hw1⟩
             · have hq' : lookup mt q = some t := by simpa [lookup, q0, q1] using hq
-              obtain ⟨u, hu, htu⟩ := hm q t hq'
-              exact ⟨u, by simpa [lookup, q0] using hu, htu⟩
+              obtain ⟨hq32, htu⟩ := hm q t hq'
+              refine ⟨hq32, ?_⟩
+              rw [loadWord_store_other mem vv rfl hq32 (fun e => q0 e.symm)]
+              exact htu
         · have h32 : (1 * 2 ^ 5) % W = 32 := by decide
           have hvo : vo = 32 := by rw [hoff, hone]; simpa [Op.eval] using h32
           subst hvo
-          refine ⟨⟨nxt, sl, (32, vv) :: mem⟩, by simp [execI], rfl, hrest, ?_⟩
+          refine ⟨⟨nxt, sl, storeWord mem 32 vv⟩, by simp [execI], rfl, hrest, ?_⟩
           intro q t hq
           by_cases q0 : 0 = q
           · subst q0
             have : t = .is m0 := by simpa [lookup] using hq.symm
             subst this
-            exact ⟨u0, by simpa [lookup] using hu0, by rw [d0, hone]; simpa using e0, hw0⟩
+            refine ⟨rfl, ?_⟩
+            rw [loadWord_store_other mem vv rfl rfl (by decide)]
+            exact ⟨by rw [d0, hone]; simpa using e0, hw0⟩
           · by_cases q1 : 32 = q
             · subst q1
               have : t = .is m1 := by simpa [lookup, q0] using hq.symm
               subst this
-              exact ⟨vv, by simp [lookup], by rw [d1, hone]; simpa using ev1, hwv⟩
+              refine ⟨rfl, ?_⟩
+              rw [loadWord_store_same, Nat.mod_eq_of_lt hwv]
+              exact ⟨by rw [d1, hone]; simpa using ev1, hwv⟩
             · have hq' : lookup mt q = some t := by simpa [lookup, q0, q1] using hq
-              obtain ⟨u, hu, htu⟩ := hm q t hq'
-              exact ⟨u, by simpa [lookup, q1] using hu, htu⟩
+              obtain ⟨hq32, htu⟩ := hm q t hq'
+              refine ⟨hq32, ?_⟩
+              rw [loadWord_store_other mem vv rfl hq32 (fun e => q1 e.symm)]
+              exact htu
       · cases h
     · cases h
   · cases h
@@ -1184,7 +1506,7 @@ theorem cstore_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
 /-! ### Steps, segments, whole runs -/
 
 theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {s s' : CState} {w w' : List Nat} {m : Machine}
+    {s s' : CState} {w w' : List Nat} {m : Machine}
     (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .next s' w') :
     ∃ m', step cd c.code m = .next m' ∧ StateOk μ cd L env g s' m' := by
   unfold cstep at h
@@ -1199,15 +1521,15 @@ theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
       · split at h
         · rename_i s1 w1 hword
           cases h
-          exact cword_next hc hcd hst hmem hword
+          exact cword_next hc hst hmem hword
         · split at h
           · rename_i s1 w1 hcall
             cases h
-            exact ccall_next hc hcd hst hmem hcall
+            exact ccall_next hc hst hmem hcall
           · split at h
             · rename_i s1 w1 hstore
               cases h
-              exact cstore_next hc hcd hst hmem hstore
+              exact cstore_next hc hst hmem hstore
             · exact cexec_next hc hst hmem h
     obtain ⟨m', hm', hok⟩ := hgoal
     refine ⟨m', ?_, hok⟩
@@ -1217,7 +1539,7 @@ theorem cstep_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   · cases h
 
 theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {s : CState} {w : List Nat} {m : Machine}
+    {s : CState} {w : List Nat} {m : Machine}
     (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .done) :
     step cd c.code m = .done (.returns (c.outs.map (den μ cd L env g))) := by
   unfold cstep at h
@@ -1234,7 +1556,7 @@ theorem cstep_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         · cases h
         · split at h
           · cases h
-          · exact cexec_done hc hcd hst hmem h
+          · exact cexec_done hc hst hmem h
   · cases h
 
 theorem reaches_next {cd : Call} {code : List Nat} {m m' : Machine} {out : Outcome}
@@ -1271,7 +1593,7 @@ theorem Runs.unique {cd : Call} {code : List Nat} {a b : Outcome} (ha : Runs cd 
 
 /-- Checked steps that stop at a state: the machine gets to a state it describes. -/
 theorem crun_at [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {b : CState} {out : Outcome}
+    {b : CState} {out : Outcome}
     (k : ∀ m', StateOk μ cd L env g b m' → Reaches cd c.code m' out) :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk μ cd L env g s m → crun μ c n s w = .at b → Reaches cd c.code m out
@@ -1283,14 +1605,14 @@ theorem crun_at [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
       simp only [crun] at h
       split at h
       · rename_i s' w' hstep
-        obtain ⟨m', hm', hs'⟩ := cstep_next hc hcd hs hstep
-        exact reaches_next hm' (crun_at hc hcd k n s' w' m' hs' h)
+        obtain ⟨m', hm', hs'⟩ := cstep_next hc hs hstep
+        exact reaches_next hm' (crun_at hc k n s' w' m' hs' h)
       · cases h
       · cases h
 
 /-- Checked steps that end in RETURN: the machine returns the kernel's outputs. -/
 theorem crun_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) :
+    :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk μ cd L env g s m → crun μ c n s w = .done →
         Reaches cd c.code m (.returns (c.outs.map (den μ cd L env g)))
@@ -1299,10 +1621,10 @@ theorem crun_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
       simp only [crun] at h
       split at h
       · rename_i s' w' hstep
-        obtain ⟨m', hm', hs'⟩ := cstep_next hc hcd hs hstep
-        exact reaches_next hm' (crun_done hc hcd n s' w' m' hs' h)
+        obtain ⟨m', hm', hs'⟩ := cstep_next hc hs hstep
+        exact reaches_next hm' (crun_done hc n s' w' m' hs' h)
       · rename_i hstep
-        exact reaches_done (cstep_done hc hcd hs hstep)
+        exact reaches_done (cstep_done hc hs hstep)
       · cases h
 
 /-! ### A branch on a region parameter -/
@@ -1390,7 +1712,7 @@ theorem cfork_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
 /-- FORK. Checked steps up to a JUMPI on parameter `k`: what holds from the
     taken state when `k` is not zero and from the other when it is, holds from here. -/
 theorem fork_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n k : Nat} {a taken fall : CState} {w : List Nat}
+    {n k : Nat} {a taken fall : CState} {w : List Nat}
     (h : forkOk μ c n a k taken fall w = true) {m : Machine} (hm : StateOk μ cd L env g a m) {out : Outcome}
     (kT : env k ≠ 0 → ∀ m', StateOk μ cd L env g taken m' → Reaches cd c.code m' out)
     (kF : env k = 0 → ∀ m', StateOk μ cd L env g fall m' → Reaches cd c.code m' out) :
@@ -1402,7 +1724,7 @@ theorem fork_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
     · rename_i t f hf
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine crun_at hc hcd (b := s) (fun m' hs' => ?_) n a w m hm hrun
+      refine crun_at hc (b := s) (fun m' hs' => ?_) n a w m hm hrun
       obtain ⟨m'', hstep, hcase⟩ := cfork_sound hc hs' hf
       rcases hcase with ⟨hk, ht⟩ | ⟨hk, hf'⟩
       · exact reaches_next hstep (kT hk m'' ht)
@@ -1430,7 +1752,7 @@ def Chosen (v : Nat) : Bool → Prop
   | false => v = 0
 
 theorem cforkVal_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {x : Nat} {s t f : CState} {m : Machine} (hs : StateOk μ cd L env g s m)
+    {x : Nat} {s t f : CState} {m : Machine} (hs : StateOk μ cd L env g s m)
     (h : cforkVal μ c x s = some (t, f)) :
     ∃ m', step cd c.code m = .next m' ∧
       ((Chosen (den μ cd L env g x) true ∧ StateOk μ cd L env g t m') ∨
@@ -1452,7 +1774,7 @@ theorem cforkVal_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
         cases h
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hst
         obtain ⟨vc, sl1, rfl, hvc, ht⟩ := rel_cons hs1
-        have hv : vc = den μ cd L env g x := (exactIs_sound hc hcd hvc hex).1
+        have hv : vc = den μ cd L env g x := (exactIs_sound hc hvc hex).1
         have hdec := instr_decode hc hi
         by_cases hz : vc = 0
         · exact ⟨⟨mpc + len, sl1, mem⟩, by simp [step, hdec, execI, hz], Or.inr ⟨by rw [← hv]; exact hz, rfl, ht, hmem⟩⟩
@@ -1466,7 +1788,7 @@ theorem cforkVal_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
     state when `x` is not zero and from the other when it is, holds from here.
     Two branches join by ending in the same state and sharing what follows. -/
 theorem forkVal_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n x : Nat} {a taken fall : CState} {w : List Nat}
+    {n x : Nat} {a taken fall : CState} {w : List Nat}
     (h : forkValOk μ c n a x taken fall w = true) {m : Machine} (hm : StateOk μ cd L env g a m) {out : Outcome}
     (kT : Chosen (den μ cd L env g x) true → ∀ m', StateOk μ cd L env g taken m' → Reaches cd c.code m' out)
     (kF : Chosen (den μ cd L env g x) false → ∀ m', StateOk μ cd L env g fall m' → Reaches cd c.code m' out) :
@@ -1478,8 +1800,8 @@ theorem forkVal_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
     · rename_i t f hf
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine crun_at hc hcd (b := s) (fun m' hs' => ?_) n a w m hm hrun
-      obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hcd hs' hf
+      refine crun_at hc (b := s) (fun m' hs' => ?_) n a w m hm hrun
+      obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hs' hf
       rcases hcase with ⟨hk, ht⟩ | ⟨hk, hf'⟩
       · exact reaches_next hstep (kT hk m'' ht)
       · exact reaches_next hstep (kF hk m'' hf')
@@ -1487,7 +1809,7 @@ theorem forkVal_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   · cases h
 
 theorem slotChoose_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {x : Nat} {nz : Bool} (hfact : Chosen (den μ cd L env g x) nz) (b a : Tag) (v : Nat)
+    {x : Nat} {nz : Bool} (hfact : Chosen (den μ cd L env g x) nz) (b a : Tag) (v : Nat)
     (h : slotChoose μ c x nz b a = true) (ha : TagOk μ cd L env g a v) : TagOk μ cd L env g b v := by
   simp only [slotChoose, Bool.or_eq_true, decide_eq_true_eq] at h
   rcases h with rfl | h
@@ -1499,7 +1821,7 @@ theorem slotChoose_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : L
         simp only [Bool.and_eq_true, decide_eq_true_eq] at h
         obtain ⟨⟨hx, hlt⟩, harm⟩ := h
         subst hx
-        obtain ⟨hval, hw⟩ := exactIs_sound hc hcd ha harm
+        obtain ⟨hval, hw⟩ := exactIs_sound hc ha harm
         refine ⟨?_, hw⟩
         rw [den_ite μ cd L env g (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2]
         cases nz with
@@ -1519,19 +1841,19 @@ theorem slotChoose_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : L
 /-- CHOOSE. On a path that knows which way the condition went, the arm it
     computed is the `ite` node. -/
 theorem choose_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {x : Nat} {nz : Bool} (hfact : Chosen (den μ cd L env g x) nz) {a b : CState}
+    {x : Nat} {nz : Bool} (hfact : Chosen (den μ cd L env g x) nz) {a b : CState}
     {m : Machine} (h : chooseOk μ c x nz a b = true) (hm : StateOk μ cd L env g a m) : StateOk μ cd L env g b m := by
   simp only [chooseOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, hslots⟩, hmem⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hm
-  refine ⟨by rw [mpc, hpc], all2_rel (slotChoose_sound hc hcd hfact) _ _ _ hslots mst, ?_⟩
+  refine ⟨by rw [mpc, hpc], all2_rel (slotChoose_sound hc hfact) _ _ _ hslots mst, ?_⟩
   rw [hmem]
   exact mmem
 
 /-- SEGMENT. An accepted segment carries any machine its first state describes
     to one its last state describes; what holds from there holds from here. -/
 theorem seg_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n : Nat} {a b : CState} {w : List Nat} (h : segOk μ c n a b w = true)
+    {n : Nat} {a b : CState} {w : List Nat} (h : segOk μ c n a b w = true)
     {m : Machine} (hm : StateOk μ cd L env g a m) {out : Outcome}
     (k : ∀ m', StateOk μ cd L env g b m' → Reaches cd c.code m' out) : Reaches cd c.code m out := by
   unfold segOk at h
@@ -1539,18 +1861,18 @@ theorem seg_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
   · rename_i s hrun
     have : s = b := by simpa using h
     subst this
-    exact crun_at hc hcd k n a w m hm hrun
+    exact crun_at hc k n a w m hm hrun
   · cases h
 
 /-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
 theorem last_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
+    {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
     {m : Machine} (hm : StateOk μ cd L env g a m) :
     Reaches cd c.code m (.returns (c.outs.map (den μ cd L env g))) := by
   unfold lastOk at h
   split at h
   · rename_i hrun
-    exact crun_done hc hcd n a w m hm hrun
+    exact crun_done hc n a w m hm hrun
   · cases h
 
 /-! ### Requirements -/
@@ -1602,25 +1924,23 @@ theorem outcomeOf_failsAt {cd : Call} {L : Loops} {env : Env} {g : List Node} {o
 /-- LAST SEGMENT of a kernel with requirements, each known to hold on this
     path: returning the outputs is the kernel's outcome. -/
 theorem last_held [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
+    {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
     {m : Machine} (hm : StateOk μ cd L env g a m) {reqs : List (Nat × List Nat)} (hr : Held μ cd L env g reqs) :
     Reaches cd c.code m (outcomeOf μ cd L env g c.outs reqs) := by
   rw [outcomeOf_held hr]
-  exact last_sound hc hcd h hm
+  exact last_sound hc h hm
 
 theorem readLits_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List (Nat × Tag)}
-    {mem : List (Nat × Nat)} (hm : MemOk μ cd L env g mt mem) :
-    ∀ (n off : Nat) (ws : List Nat), readLits mt off n = some ws → readWords mem off n = some ws
+    {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
+    ∀ (n off : Nat) (ws : List Nat), readLits mt off n = some ws → readWords mem off n = ws
   | 0, _, ws, h => by simpa [readLits, readWords] using h
   | n + 1, off, ws, h => by
       simp only [readLits] at h
       split at h
       · rename_i w ws' hl hr
         cases h
-        obtain ⟨val, hval, hok⟩ := mem_lookup mt mem off _ hm hl
-        have hv : val = w := hok
-        subst hv
-        simp [readWords, hval, readLits_sound hm n (off + 32) ws' hr]
+        have hv : loadWord mem off = w := mem_lookup mt mem off _ hm hl
+        simp [readWords, hv, readLits_sound hm n (off + 32) ws' hr]
       · cases h
 
 theorem crevert_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -1642,14 +1962,15 @@ theorem crevert_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : C
       split at h
       · rename_i hk
         cases h
-        simp [step, instr_decode hc hi, execI, hk]
+        simp [step, instr_decode hc hi, execI, hk, bytesAt]
       · rename_i hk
         split at h
         · rename_i ho
           split at h
           · rename_i ws hread
             cases h
-            simp [step, instr_decode hc hi, execI, hk, ho, readLits_sound hmem _ _ _ hread]
+            rw [← readLits_sound hmem _ _ _ hread, ← bytesAt_words, bytesAt_take mem o (by omega)]
+            simp [step, instr_decode hc hi, execI]
           · cases h
         · cases h
     · cases h
@@ -1658,13 +1979,13 @@ theorem crevert_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : C
 /-- REVERT. Checked steps up to a REVERT: the machine reverts with the data
     the checker read there. -/
 theorem revert_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {n : Nat} {a : CState} {w data : List Nat} (h : revertOk μ c n a w data = true)
+    {n : Nat} {a : CState} {w data : List Nat} (h : revertOk μ c n a w data = true)
     {m : Machine} (hm : StateOk μ cd L env g a m) : Reaches cd c.code m (.reverts data) := by
   unfold revertOk at h
   split at h
   · rename_i s hrun
     have hdata : crevert c s = some data := by simpa using h
-    exact crun_at hc hcd (b := s) (fun m' hs' => reaches_done (crevert_sound hc hs' hdata)) n a w m hm hrun
+    exact crun_at hc (b := s) (fun m' hs' => reaches_done (crevert_sound hc hs' hdata)) n a w m hm hrun
   · cases h
 
 /-- On a path where the first requirement to fail has this data, reverting
@@ -1676,7 +1997,7 @@ theorem revert_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data
   exact h
 
 /-- The machine starts as the first checker state says: at offset 0, empty. -/
-theorem start_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : StateOk μ cd L env g ⟨0, [], []⟩ ⟨0, [], []⟩ :=
+theorem start_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : StateOk μ cd L env g ⟨0, [], []⟩ ⟨0, [], fun _ => 0⟩ :=
   ⟨rfl, by simp [Rel], fun k t h => by simp [lookup] at h⟩
 
 end Adder

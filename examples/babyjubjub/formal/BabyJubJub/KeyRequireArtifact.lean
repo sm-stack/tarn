@@ -154,14 +154,14 @@ theorem revert4 : revertOk μ ctx 2 s6 [] [] = true := by decide +kernel
 theorem last8 : lastOk μ ctx 4 s5 w9 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
-  (fun c4 _ h4 => (last_held ctx_ok hcd last8 h4 (Held.cons c0 (Held.cons c4 Held.nil))))
-  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok hcd revert4 h4))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
+  (fun c4 _ h4 => (last_held ctx_ok last8 h4 (Held.cons c0 (Held.cons c4 Held.nil))))
+  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok revert4 h4))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -193,11 +193,11 @@ theorem reqs_ok : reqsOk μ src factT 72 (compile BabyJubJub.requireValidPublicK
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile BabyJubJub.requireValidPublicKey).modulus cd (loopsOf (compile BabyJubJub.requireValidPublicKey).modulus cd (compile BabyJubJub.requireValidPublicKey).bodies) noEnv (compile BabyJubJub.requireValidPublicKey).nodes (compile BabyJubJub.requireValidPublicKey).outs (compile BabyJubJub.requireValidPublicKey).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 

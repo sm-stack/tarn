@@ -73,7 +73,7 @@ def modular : List (Name × Name) :=
 /-- An operation of `Plain.lean` that becomes a node. -/
 def isOperation (name : Name) : Bool :=
   name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
-    || name == ``Call.data || name == ``dataSize || name == ``callValue || name == ``keccak
+    || name == ``Call.word || name == ``dataSize || name == ``callValue || name == ``keccak
     || words.any (·.1 == name) || modular.any (·.1 == name)
 
 /-- One step of a body. -/
@@ -380,7 +380,7 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   let v ← head env e
   -- What is read of the call the function is given.
-  if v.isAppOfArity ``Call.data 2 then
+  if v.isAppOfArity ``Call.word 2 then
     unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
     let (o, _) ← nat #[] v.appArg!
     -- At an offset that is known, a calldata word like an argument.

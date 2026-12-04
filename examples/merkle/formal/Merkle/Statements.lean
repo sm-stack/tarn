@@ -51,9 +51,9 @@ def verifyCode : List Nat := VerifyArtifact.code
 /-- On every call, whatever the chain's hash, the code returns `verify` of
     the call and its three argument words: 1 where the leaf and the path
     read from the call hash up to the root, and 0 where they do not. -/
-theorem verify_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem verify_bytecode (cd : Call) :
     Returns cd verifyCode [verify cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd verifyCode (denote verify.kernel cd) := VerifyArtifact.returns cd hcd
+  have h : Returns cd verifyCode (denote verify.kernel cd) := VerifyArtifact.returns cd
   rwa [verify.denote] at h
 
 /-- info: 'Merkle.verify_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -66,9 +66,9 @@ def verifyCheckedCode : List Nat := VerifyCheckedArtifact.code
 /-- On every call the code does what `verifyChecked` says: it reverts with no
     data where one of the function's requirements fails, and returns the
     answer where none does. -/
-theorem verifyChecked_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem verifyChecked_bytecode (cd : Call) :
     Runs cd verifyCheckedCode (verifyChecked cd (cd 4) (cd 36) (cd 68)) := by
-  have h : Runs cd verifyCheckedCode (outcome verifyChecked.kernel cd) := VerifyCheckedArtifact.runs cd hcd
+  have h : Runs cd verifyCheckedCode (outcome verifyChecked.kernel cd) := VerifyCheckedArtifact.runs cd
   rwa [verifyChecked.outcome] at h
 
 /-- info: 'Merkle.verifyChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -80,8 +80,8 @@ def pairCode : List Nat := PairArtifact.code
 
 /-- On every call the code returns the hash of the two argument words, the
     smaller first. -/
-theorem pair_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd pairCode [pair cd (cd 4) (cd 36)] := by
-  have h : Returns cd pairCode (denote pair.kernel cd) := PairArtifact.returns cd hcd
+theorem pair_bytecode (cd : Call) : Returns cd pairCode [pair cd (cd 4) (cd 36)] := by
+  have h : Returns cd pairCode (denote pair.kernel cd) := PairArtifact.returns cd
   rwa [pair.denote] at h
 
 /-- info: 'Merkle.pair_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -94,9 +94,9 @@ def verifyAtCode : List Nat := VerifyAtArtifact.code
 /-- On every call, whatever the chain's hash, the code returns `verifyAt` of
     the call and its four argument words: 1 where the leaf at that place and
     the path read from the call hash up to the root, and 0 where not. -/
-theorem verifyAt_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem verifyAt_bytecode (cd : Call) :
     Returns cd verifyAtCode [verifyAt cd (cd 4) (cd 36) (cd 68) (cd 100)] := by
-  have h : Returns cd verifyAtCode (denote verifyAt.kernel cd) := VerifyAtArtifact.returns cd hcd
+  have h : Returns cd verifyAtCode (denote verifyAt.kernel cd) := VerifyAtArtifact.returns cd
   rwa [verifyAt.denote] at h
 
 /-- info: 'Merkle.verifyAt_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -108,9 +108,9 @@ def stepAtCode : List Nat := StepAtArtifact.code
 
 /-- On every call the code returns the hash of the two argument words in the
     order the lowest bit of the third gives. -/
-theorem stepAt_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem stepAt_bytecode (cd : Call) :
     Returns cd stepAtCode [stepAt cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd stepAtCode (denote stepAt.kernel cd) := StepAtArtifact.returns cd hcd
+  have h : Returns cd stepAtCode (denote stepAt.kernel cd) := StepAtArtifact.returns cd
   rwa [stepAt.denote] at h
 
 /-- info: 'Merkle.stepAt_bytecode' depends on axioms: [propext, Quot.sound] -/

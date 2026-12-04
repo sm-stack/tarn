@@ -46,14 +46,14 @@ def permuteLoopCode : List Nat := LoopArtifact.code
 
 /-- On every calldata, the straight-line bytecode returns exactly what `permute`
     denotes: the four output lanes, as canonical field elements. -/
-theorem permute_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem permute_bytecode (cd : Call) :
     Returns cd permuteCode (denote permute cd) :=
-  Artifact.returns cd hcd
+  Artifact.returns cd
 
 /-- The same for the loop build. -/
-theorem permute_loop_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem permute_loop_bytecode (cd : Call) :
     Returns cd permuteLoopCode (denote permute cd) :=
-  LoopArtifact.returns cd hcd
+  LoopArtifact.returns cd
 
 /-- info: 'Poseidon2.permute_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -70,9 +70,9 @@ def spongeCode : List Nat := SpongeArtifact.code
     outside two to five it reverts with the four bytes of
     `InvalidHashLength()`, and otherwise it returns the hash, after one
     permutation or two. -/
-theorem sponge_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem sponge_bytecode (cd : Call) :
     Runs cd spongeCode (outcome hashUpTo5 cd) :=
-  SpongeArtifact.runs cd hcd
+  SpongeArtifact.runs cd
 
 /-- info: 'Poseidon2.sponge_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -83,9 +83,9 @@ def permutePlainCode : List Nat := PlainArtifact.code
 
 /-- On every calldata the code returns the four numbers `permutePlain` gives
     for the four argument words. -/
-theorem permutePlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem permutePlain_bytecode (cd : Call) :
     Returns cd permutePlainCode (permutePlain (cd 4) (cd 36) (cd 68) (cd 100)) := by
-  have h : Returns cd permutePlainCode (denote permutePlain.kernel cd) := PlainArtifact.returns cd hcd
+  have h : Returns cd permutePlainCode (denote permutePlain.kernel cd) := PlainArtifact.returns cd
   rwa [permutePlain.denote] at h
 
 /-- info: 'Poseidon2.permutePlain_bytecode' depends on axioms: [propext, Quot.sound] -/

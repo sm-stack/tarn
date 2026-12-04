@@ -32,9 +32,9 @@ example : (compile requireValidPublicKey).modulus = P := rfl
 def keyCode : List Nat := KeyArtifact.code
 
 /-- On every calldata the code returns what `isValidPublicKey` denotes. -/
-theorem key_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem key_bytecode (cd : Call) :
     Returns cd keyCode (denote isValidPublicKey cd) :=
-  KeyArtifact.returns cd hcd
+  KeyArtifact.returns cd
 
 /-- info: 'BabyJubJub.key_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -45,9 +45,9 @@ def keyEarlyCode : List Nat := KeyEarlyArtifact.code
 
 /-- On every calldata the code returns what `isValidPublicKeyEarly` denotes,
     whether or not it goes on to multiply by 8. -/
-theorem key_early_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem key_early_bytecode (cd : Call) :
     Returns cd keyEarlyCode (denote isValidPublicKeyEarly cd) :=
-  KeyEarlyArtifact.returns cd hcd
+  KeyEarlyArtifact.returns cd
 
 /-- info: 'BabyJubJub.key_early_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -59,9 +59,9 @@ def keyRequireCode : List Nat := KeyRequireArtifact.code
 /-- On every calldata the code does what `requireValidPublicKey` says: it
     reverts where one of its two requirements fails, and returns nothing
     where both hold. -/
-theorem key_require_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem key_require_bytecode (cd : Call) :
     Runs cd keyRequireCode (outcome requireValidPublicKey cd) :=
-  KeyRequireArtifact.runs cd hcd
+  KeyRequireArtifact.runs cd
 
 /-- info: 'BabyJubJub.key_require_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -75,9 +75,9 @@ def contractCode : List Nat := ContractArtifact.code
     what `isValidPublicKeyEarly` returns; one with the selector of
     `requireValidPublicKey(uint256,uint256)` returns nothing, or reverts as
     that kernel does; any other call reverts. -/
-theorem contract_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem contract_bytecode (cd : Call) :
     Runs cd contractCode (dispatch contract cd) :=
-  ContractArtifact.runs cd hcd
+  ContractArtifact.runs cd
 
 /-- info: 'BabyJubJub.contract_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

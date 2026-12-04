@@ -204,25 +204,25 @@ theorem exit24 : exitOk ctx inside24 0 16 [23, 18] 2 s29 s31 = true := by decide
 theorem last33 : lastOk μ ctx 5 s31 w34 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
-  (fun c4 _ h4 => (forkVal_sound ctx_ok hcd fork8 h4
-  (fun c8 _ h8 => (forkVal_sound ctx_ok hcd fork12 h8
-  (fun c12 _ h12 => (forkVal_sound ctx_ok hcd fork16 h12
-  (fun c16 _ h16 => (forkVal_sound ctx_ok hcd fork20 h16
-  (fun c20 _ h20 => (seg_sound ctx_ok hcd seg24 h20 fun _ a24 =>
-  loop_sound inside24_ok hcd fork24 turn24 step24 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 16) _ _
-    (entry_transfer ctx_ok inside24_ok hcd entry24 a24) fun _ d24 =>
-  (last_held ctx_ok hcd last33 (exit_transfer ctx_ok inside24_ok (loop24 cd) exit24 d24) (Held.cons c0 (Held.cons c4 (Held.cons c8 (Held.cons c12 (Held.cons c16 (Held.cons c20 Held.nil)))))))))
-  (fun c20 _ h20 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.skip c12 (FailsAt.skip c16 (FailsAt.here c20)))))) (revert_sound ctx_ok hcd revert20 h20))))
-  (fun c16 _ h16 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.skip c12 (FailsAt.here c16))))) (revert_sound ctx_ok hcd revert16 h16))))
-  (fun c12 _ h12 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.here c12)))) (revert_sound ctx_ok hcd revert12 h12))))
-  (fun c8 _ h8 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.here c8))) (revert_sound ctx_ok hcd revert8 h8))))
-  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok hcd revert4 h4))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
+  (fun c4 _ h4 => (forkVal_sound ctx_ok fork8 h4
+  (fun c8 _ h8 => (forkVal_sound ctx_ok fork12 h8
+  (fun c12 _ h12 => (forkVal_sound ctx_ok fork16 h12
+  (fun c16 _ h16 => (forkVal_sound ctx_ok fork20 h16
+  (fun c20 _ h20 => (seg_sound ctx_ok seg24 h20 fun _ a24 =>
+  loop_sound inside24_ok fork24 turn24 step24 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 16) _ _
+    (entry_transfer ctx_ok inside24_ok entry24 a24) fun _ d24 =>
+  (last_held ctx_ok last33 (exit_transfer ctx_ok inside24_ok (loop24 cd) exit24 d24) (Held.cons c0 (Held.cons c4 (Held.cons c8 (Held.cons c12 (Held.cons c16 (Held.cons c20 Held.nil)))))))))
+  (fun c20 _ h20 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.skip c12 (FailsAt.skip c16 (FailsAt.here c20)))))) (revert_sound ctx_ok revert20 h20))))
+  (fun c16 _ h16 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.skip c12 (FailsAt.here c16))))) (revert_sound ctx_ok revert16 h16))))
+  (fun c12 _ h12 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.skip c8 (FailsAt.here c12)))) (revert_sound ctx_ok revert12 h12))))
+  (fun c8 _ h8 => revert_at (FailsAt.skip c0 (FailsAt.skip c4 (FailsAt.here c8))) (revert_sound ctx_ok revert8 h8))))
+  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok revert4 h4))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -270,9 +270,9 @@ theorem bnext0 : bodyOk μ srcB0 bfactT0 7 inv0 srcNext0 lowNext0 [4, 6] = true 
 abbrev frame : Frame := ⟨[], [(inv0, 0)]⟩
 
 /-- Each loop of the kernel of words against the source's, for any number of turns. -/
-theorem loops (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem loops (cd : Call) :
     LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Calldata.sumChecked.kernel).bodies) :=
-  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok hcd bfacts0__ok bnext0)
+  loops_rel _ _ (BodiesRel.cons srcAt0 (body_rel (F := frame0) srcB0_ok lowB0_ok bfacts0__ok bnext0)
     (BodiesRel.nil μ cd _ _))
 
 def srcT : Trie Node :=
@@ -300,12 +300,12 @@ theorem reqs_ok : reqsOk μ src factT 25 (compile Calldata.sumChecked.kernel).re
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Calldata.sumChecked.kernel).modulus cd (loopsOf (compile Calldata.sumChecked.kernel).modulus cd (compile Calldata.sumChecked.kernel).bodies) noEnv (compile Calldata.sumChecked.kernel).nodes (compile Calldata.sumChecked.kernel).outs (compile Calldata.sumChecked.kernel).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Calldata.sumChecked.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
-    EnvRel.none (loops cd hcd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Calldata.sumChecked.kernel).bodies) (env := noEnv) src_ok ctx_ok
+    EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 end

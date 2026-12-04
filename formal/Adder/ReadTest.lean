@@ -500,7 +500,7 @@ plain_kernel tableByState
 def otherCall (cd : Call) (x : Nat) : Nat := wadd x (({ cd with size := 0 } : Call) 4)
 
 /--
-error: the reader cannot read Call.data { data := Call.data _, size := 0, value := Call.value _, chain := Call.chain _ }
+error: the reader cannot read Call.word { data := Call.data _, size := 0, value := Call.value _, chain := Call.chain _ }
   4: it is not the call the function is given
 -/
 #guard_msgs in

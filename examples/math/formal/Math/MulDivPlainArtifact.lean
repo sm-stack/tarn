@@ -150,21 +150,21 @@ theorem choose4f : chooseOk μ ctx 50 false s12 s14 = true := by decide +kernel
 
 theorem last15 : lastOk μ ctx 6 s14 w16 = true := by decide +kernel
 
-theorem join4 (cd : Call) (hcd : ∀ o, cd o < W) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (m : Machine)
+theorem join4 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s14 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (last_held ctx_ok hcd last15 h (Held.cons c0 Held.nil))
+  (last_held ctx_ok last15 h (Held.cons c0 Held.nil))
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
-  (fun c4 _ h4 => (seg_sound ctx_ok hcd seg8 h4 fun _ h8 =>
-  (join4 cd hcd c0 _ (choose_sound ctx_ok hcd c4 choose4t h8))))
-  (fun c4 _ h4 => (seg_sound ctx_ok hcd seg11 h4 fun _ h11 =>
-  (join4 cd hcd c0 _ (choose_sound ctx_ok hcd c4 choose4f h11))))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
+  (fun c4 _ h4 => (seg_sound ctx_ok seg8 h4 fun _ h8 =>
+  (join4 cd c0 _ (choose_sound ctx_ok c4 choose4t h8))))
+  (fun c4 _ h4 => (seg_sound ctx_ok seg11 h4 fun _ h11 =>
+  (join4 cd c0 _ (choose_sound ctx_ok c4 choose4f h11))))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -196,11 +196,11 @@ theorem reqs_ok : reqsOk μ src factT 52 (compile Math.mulDivPlain.kernel).requi
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Math.mulDivPlain.kernel).modulus cd (loopsOf (compile Math.mulDivPlain.kernel).modulus cd (compile Math.mulDivPlain.kernel).bodies) noEnv (compile Math.mulDivPlain.kernel).nodes (compile Math.mulDivPlain.kernel).outs (compile Math.mulDivPlain.kernel).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.mulDivPlain.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Math.mulDivPlain.kernel).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 

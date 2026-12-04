@@ -30,11 +30,11 @@ theorem same_code : permutePlainCode = permuteCode := by
 
 /-- On every calldata of words, `permute` denotes what `permutePlain` gives
     for the four argument words. -/
-theorem permute_is_plain (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem permute_is_plain (cd : Call) :
     denote permute cd = permutePlain (cd 4) (cd 36) (cd 68) (cd 100) := by
-  have h := permutePlain_bytecode cd hcd
+  have h := permutePlain_bytecode cd
   rw [same_code] at h
-  exact Outcome.returns.inj (Runs.unique (permute_bytecode cd hcd) h)
+  exact Outcome.returns.inj (Runs.unique (permute_bytecode cd) h)
 
 /-- info: 'Poseidon2.permute_is_plain' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

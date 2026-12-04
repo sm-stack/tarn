@@ -70,10 +70,10 @@ def w1 : List Nat := [
 theorem last0 : lastOk μ ctx 31 s w1 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (last_held ctx_ok hcd last0 h Held.nil)
+  (last_held ctx_ok last0 h Held.nil)
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -105,18 +105,18 @@ theorem reqs_ok : reqsOk μ src factT 12 (compile Algebra.both.kernel).requires 
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile Algebra.both.kernel).modulus cd (loopsOf (compile Algebra.both.kernel).modulus cd (compile Algebra.both.kernel).bodies) noEnv (compile Algebra.both.kernel).nodes (compile Algebra.both.kernel).outs (compile Algebra.both.kernel).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Algebra.both.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Algebra.both.kernel).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile Algebra.both.kernel).outs.map (den (compile Algebra.both.kernel).modulus cd (loopsOf (compile Algebra.both.kernel).modulus cd (compile Algebra.both.kernel).bodies) noEnv (compile Algebra.both.kernel).nodes)) := by
-  have h := runs cd hcd
+  have h := runs cd
   rw [show (compile Algebra.both.kernel).requires = [] from by decide +kernel] at h
   exact h
 

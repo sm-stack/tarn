@@ -105,10 +105,10 @@ def w0 : List Nat := [
 theorem seg0 : lastOk μ ctx 131 s0 w0 = true := by decide +kernel
 
 /-- The code returns the outputs of the kernel of words. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=
   have h0 := start_ok μ cd noLoops noEnv lowNodes
-  last_sound ctx_ok hcd seg0 h0
+  last_sound ctx_ok seg0 h0
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -136,11 +136,11 @@ theorem outs_ok : outsOk μ src factT 73 (compile Algebra.ext4Mul.kernel).outs c
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile Algebra.ext4Mul.kernel).outs.map (den (compile Algebra.ext4Mul.kernel).modulus cd (loopsOf (compile Algebra.ext4Mul.kernel).modulus cd (compile Algebra.ext4Mul.kernel).bodies) noEnv (compile Algebra.ext4Mul.kernel).nodes)) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Algebra.ext4Mul.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Algebra.ext4Mul.kernel).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
   exact h

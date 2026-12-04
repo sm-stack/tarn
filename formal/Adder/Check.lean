@@ -127,10 +127,11 @@ def checkOuts (μ : Nat) (c : Ctx) (mem : List (Nat × Tag)) : Nat → List Nat 
     | some t => exactIs μ c t o && checkOuts μ c mem (off + 32) os
     | none => false
 
-/-- `copyWords` on tags: code bytes are literals. -/
+/-- CODECOPY on tags: each word of the code is a literal, its bytes read as
+    memory reads them. -/
 def copyTags (src : List Nat) (dest : Nat) : Nat → List (Nat × Tag) → List (Nat × Tag)
   | 0, mem => mem
-  | n + 1, mem => copyTags (drop 32 src) (dest + 32) n ((dest, .lit (takeWord 32 src 0)) :: mem)
+  | n + 1, mem => copyTags (drop 32 src) (dest + 32) n ((dest, .lit (loadWord (fun k => src.getD k 0) 0)) :: mem)
 
 /-- A jump to `d` lands on a JUMPDEST. -/
 def Ctx.dest (c : Ctx) (d : Nat) : Bool :=
@@ -349,7 +350,8 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
     | _ => .fail
   | .mstore =>
     match s.tags with
-    | .lit o :: v :: t => if o % 32 = 0 then .next ⟨next, t, (o, v) :: s.mem⟩ w else .fail
+    -- The word is 32 bytes: one that might not fit would not be what memory then holds.
+    | .lit o :: v :: t => if o % 32 = 0 ∧ bnd v < W then .next ⟨next, t, (o, v) :: s.mem⟩ w else .fail
     | _ => .fail
   | .codecopy =>
     match s.tags with

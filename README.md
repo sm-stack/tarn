@@ -269,8 +269,11 @@ function of numbers:
 the arithmetic it is (`fadd a b := (a + b) % P`). `plain_kernel` reads the
 function, and the theorem about its bytecode states the function:
 
-    theorem both_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    theorem both_bytecode (cd : Call) :
         Returns cd bothCode (both (cd 4) (cd 36))
+
+It holds for every call: the call's data is bytes, and `cd 4` is the word
+the 32 bytes from offset 4 make.
 
 To read that takes the function, `Plain.lean` and `Evm.lean`; the kernel
 language is not in it. `both` is 69 B and 113 gas against 251 B and 285 for
@@ -635,8 +638,11 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   turns left: its first `n` entries in order only as the last `n` of the
   table reversed. Its state is a number or a tuple of numbers, not a list,
   and its step holds no requirement and no loop.
-- `Evm.lean` is a small model written here: no gas, no stack limit, memory
-  only in aligned whole words. KECCAK256 is the hash of a chain that is a
+- `Evm.lean` is a small model written here: no gas and no stack limit.
+  Its memory is bytes, zero where nothing was written, with no cost for
+  its size; RETURN gives whole words only. The checker still follows
+  memory a word at a time, at offsets that are multiples of 32, so the
+  code it accepts keeps to those. KECCAK256 is the hash of a chain that is a
   parameter: nothing says it is Keccak-256, and nothing that follows from
   its being so (that two inputs do not collide, say) is proved. Its
   agreement with a real EVM rests on the revm run.

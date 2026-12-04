@@ -225,19 +225,19 @@ theorem choose0f : chooseOk μ ctx 19 false s8 s10 = true := by decide +kernel
 
 theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
-theorem join0 (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem join0 (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (last_held ctx_ok hcd last11 h Held.nil)
+  (last_held ctx_ok last11 h Held.nil)
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (seg_sound ctx_ok hcd seg4 h0 fun _ h4 =>
-  (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0t h4))))
-  (fun c0 _ h0 => (seg_sound ctx_ok hcd seg7 h0 fun _ h7 =>
-  (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0f h7)))))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ h4 =>
+  (join0 cd  _ (choose_sound ctx_ok c0 choose0t h4))))
+  (fun c0 _ h0 => (seg_sound ctx_ok seg7 h0 fun _ h7 =>
+  (join0 cd  _ (choose_sound ctx_ok c0 choose0f h7)))))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -269,11 +269,11 @@ theorem reqs_ok : reqsOk μ src factT 74 (compile BabyJubJub.isValidPublicKeyEar
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e : selector cd = 0x3e99c395)
+theorem entry (cd : Call) (e : selector cd = 0x3e99c395)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
-  have h' := fn cd hcd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h' := fn cd m h
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_hit e]
   unfold outcome
@@ -412,14 +412,14 @@ theorem revert4 : revertOk μ ctx 2 s6 [] [] = true := by decide +kernel
 theorem last8 : lastOk μ ctx 4 s5 w9 = true := by decide +kernel
 
 /-- From the function's entry the code does what the kernel of words says. -/
-theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem fn (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (forkVal_sound ctx_ok hcd fork4 h0
-  (fun c4 _ h4 => (last_held ctx_ok hcd last8 h4 (Held.cons c0 (Held.cons c4 Held.nil))))
-  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok hcd revert4 h4))))
-  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok hcd revert0 h0)))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
+  (fun c4 _ h4 => (last_held ctx_ok last8 h4 (Held.cons c0 (Held.cons c4 Held.nil))))
+  (fun c4 _ h4 => revert_at (FailsAt.skip c0 (FailsAt.here c4)) (revert_sound ctx_ok revert4 h4))))
+  (fun c0 _ h0 => revert_at (FailsAt.here c0) (revert_sound ctx_ok revert0 h0)))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -451,11 +451,11 @@ theorem reqs_ok : reqsOk μ src factT 72 (compile BabyJubJub.requireValidPublicK
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
-theorem entry (cd : Call) (hcd : ∀ o, cd o < W) (e0 : selector cd ≠ 0x3e99c395) (e : selector cd = 0xa91e37a2)
+theorem entry (cd : Call) (e0 : selector cd ≠ 0x3e99c395) (e : selector cd = 0xa91e37a2)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
-  have h' := fn cd hcd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h' := fn cd m h
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_skip e0, dispatch_hit e]
   unfold outcome
@@ -470,25 +470,25 @@ theorem none (cd : Call) (e0 : selector cd ≠ 0x3e99c395) (e1 : selector cd ≠
   exact h
 
 /-- The dispatcher and the functions, put together. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctxD.code (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) :=
   have h := start_ok μ cd noLoops noEnv dnodes
-  (seg_sound ctxD_ok hcd pro h fun _ g0 =>
-  (forkVal_sound ctxD_ok hcd test0 g0
-  (fun c0 _ a => seg_sound ctxD_ok hcd enter0 a fun m b =>
-    F0.entry cd hcd (hit0 cd c0) m (empty_transfer b))
+  (seg_sound ctxD_ok pro h fun _ g0 =>
+  (forkVal_sound ctxD_ok test0 g0
+  (fun c0 _ a => seg_sound ctxD_ok enter0 a fun m b =>
+    F0.entry cd (hit0 cd c0) m (empty_transfer b))
   (fun c0 _ g1 =>
-  (forkVal_sound ctxD_ok hcd test1 g1
-  (fun c1 _ a => seg_sound ctxD_ok hcd enter1 a fun m b =>
-    F1.entry cd hcd (miss0 cd c0) (hit1 cd c1) m (empty_transfer b))
+  (forkVal_sound ctxD_ok test1 g1
+  (fun c1 _ a => seg_sound ctxD_ok enter1 a fun m b =>
+    F1.entry cd (miss0 cd c0) (hit1 cd c1) m (empty_transfer b))
   (fun c1 _ g2 =>
-  (none cd (miss0 cd c0) (miss1 cd c1) _ (revert_sound ctxD_ok hcd none_reverts g2)))))))
+  (none cd (miss0 cd c0) (miss1 cd c1) _ (revert_sound ctxD_ok none_reverts g2)))))))
 
 /-- On every calldata the code does what the contract says: what the function
     with the call's selector does, and a revert if there is none. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) :=
-  run cd hcd
+  run cd
 
 end
 

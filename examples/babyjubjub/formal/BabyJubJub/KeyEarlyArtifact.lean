@@ -162,19 +162,19 @@ theorem choose0f : chooseOk μ ctx 19 false s8 s10 = true := by decide +kernel
 
 theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
-theorem join0 (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)
+theorem join0 (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (last_held ctx_ok hcd last11 h Held.nil)
+  (last_held ctx_ok last11 h Held.nil)
 
 /-- The code does what the kernel of words says. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (forkVal_sound ctx_ok hcd fork0 h
-  (fun c0 _ h0 => (seg_sound ctx_ok hcd seg4 h0 fun _ h4 =>
-  (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0t h4))))
-  (fun c0 _ h0 => (seg_sound ctx_ok hcd seg7 h0 fun _ h7 =>
-  (join0 cd hcd  _ (choose_sound ctx_ok hcd c0 choose0f h7)))))
+  (forkVal_sound ctx_ok fork0 h
+  (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ h4 =>
+  (join0 cd  _ (choose_sound ctx_ok c0 choose0t h4))))
+  (fun c0 _ h0 => (seg_sound ctx_ok seg7 h0 fun _ h7 =>
+  (join0 cd  _ (choose_sound ctx_ok c0 choose0f h7)))))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -206,18 +206,18 @@ theorem reqs_ok : reqsOk μ src factT 74 (compile BabyJubJub.isValidPublicKeyEar
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
-theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem runs (cd : Call) :
     Runs cd code (outcomeOf (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (loopsOf (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) noEnv (compile BabyJubJub.isValidPublicKeyEarly).nodes (compile BabyJubJub.isValidPublicKeyEarly).outs (compile BabyJubJub.isValidPublicKeyEarly).requires) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile BabyJubJub.isValidPublicKeyEarly).outs.map (den (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (loopsOf (compile BabyJubJub.isValidPublicKeyEarly).modulus cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) noEnv (compile BabyJubJub.isValidPublicKeyEarly).nodes)) := by
-  have h := runs cd hcd
+  have h := runs cd
   rw [show (compile BabyJubJub.isValidPublicKeyEarly).requires = [] from by decide +kernel] at h
   exact h
 

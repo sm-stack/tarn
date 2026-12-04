@@ -3,7 +3,7 @@
 # proofs  rewrite only the Lean files that prove them.
 # gas     what a hash costs in each piece, beside the verifier's own statements.
 # spec    EthLib's definition, kept in `spec/`, and the verifier's bytecode on
-#         the verifier's known answers.
+#         the verifier's known answers, and on eight signatures that are not.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -68,7 +68,10 @@ diff: tools harness
 # the public key (root, then P), the message and the signature. The
 # definition must say true of each, and the verifier's code return 1 for the
 # call Solidity would make: P and the root each in the high half of a word,
-# the message, then the signature as `bytes`.
+# the message, then the signature as `bytes`. Then the first of them with
+# one hex digit of its signature changed, at eight places from its first
+# bytes to its last (`sphincs-rs forged`): the definition must say false of
+# each, and the verifier's code return 0.
 spec: tools harness
 	cd spec && lake build EthLib.Cryptography.Sphincs.Verify EthLib.Cryptography.Sphincs.Serialization
 	while read key message sig; do \
@@ -80,6 +83,17 @@ spec: tools harness
 	  [ "$$said" = true ] || exit 1; \
 	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000001\ *) ;; *) exit 1;; esac; \
 	done < baseline/kat.txt
+	mkdir -p out
+	$(INPUTS) forged baseline/kat.txt > out/forged.txt
+	while read key message sig; do \
+	  said=$$(cd spec && lake env lean --run Run.lean $$key $$message $$sig); \
+	  zeros=00000000000000000000000000000000; root=$$(echo $$key | cut -c1-32); seed=$$(echo $$key | cut -c33-64); \
+	  call=$(VERIFY)$$seed$$zeros$$root$$zeros$$message$$(printf '%064x%064x' 128 7740)$${sig}00000000; \
+	  ran=$$($(EVMRUN) call $(VERIFIER) $$call); \
+	  echo "forged: definition $$said, verifier $${ran#ret=}" | cut -c1-110; \
+	  [ "$$said" = false ] || exit 1; \
+	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000000\ *) ;; *) exit 1;; esac; \
+	done < out/forged.txt
 
 # A chain of 0 to 3 steps; eight levels written out, and four of the
 # verifier's for what one costs; the loop at heights 0, 8 and 16.

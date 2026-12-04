@@ -55,8 +55,8 @@ example : (compile peek.kernel).modulus = P := rfl
 def sumBuildCode : List Nat := SumBuildArtifact.code
 
 /-- On every call the code returns what `sumBuild` denotes. -/
-theorem sumBuild_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd sumBuildCode (denote sumBuild cd) :=
-  SumBuildArtifact.returns cd hcd
+theorem sumBuild_bytecode (cd : Call) : Returns cd sumBuildCode (denote sumBuild cd) :=
+  SumBuildArtifact.returns cd
 
 /-- info: 'Calldata.sumBuild_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -67,8 +67,8 @@ def sumCode : List Nat := SumArtifact.code
 
 /-- On every call the code returns `sum` of the call and its first argument
     word: the words of the array that starts there, added up. -/
-theorem sum_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd sumCode [sum cd (cd 4)] := by
-  have h : Returns cd sumCode (denote sum.kernel cd) := SumArtifact.returns cd hcd
+theorem sum_bytecode (cd : Call) : Returns cd sumCode [sum cd (cd 4)] := by
+  have h : Returns cd sumCode (denote sum.kernel cd) := SumArtifact.returns cd
   rwa [sum.denote] at h
 
 /-- info: 'Calldata.sum_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -81,9 +81,9 @@ def sumCheckedCode : List Nat := SumCheckedArtifact.code
 /-- On every call the code does what `sumChecked` says: it reverts with no
     data where one of the function's requirements fails, and returns the
     sum where none does. -/
-theorem sumChecked_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem sumChecked_bytecode (cd : Call) :
     Runs cd sumCheckedCode (sumChecked cd (cd 4)) := by
-  have h : Runs cd sumCheckedCode (outcome sumChecked.kernel cd) := SumCheckedArtifact.runs cd hcd
+  have h : Runs cd sumCheckedCode (outcome sumChecked.kernel cd) := SumCheckedArtifact.runs cd
   rwa [sumChecked.outcome] at h
 
 /-- info: 'Calldata.sumChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -95,8 +95,8 @@ def hornerCode : List Nat := HornerArtifact.code
 
 /-- On every call the code returns `horner` of the call and its two argument
     words: the polynomial whose coefficients are the array, at the point. -/
-theorem horner_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd hornerCode [horner cd (cd 4) (cd 36)] := by
-  have h : Returns cd hornerCode (denote horner.kernel cd) := HornerArtifact.returns cd hcd
+theorem horner_bytecode (cd : Call) : Returns cd hornerCode [horner cd (cd 4) (cd 36)] := by
+  have h : Returns cd hornerCode (denote horner.kernel cd) := HornerArtifact.returns cd
   rwa [horner.denote] at h
 
 /-- info: 'Calldata.horner_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -107,9 +107,9 @@ theorem horner_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd hornerC
 def hornerCheckedCode : List Nat := HornerCheckedArtifact.code
 
 /-- On every call the code does what `hornerChecked` says. -/
-theorem hornerChecked_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem hornerChecked_bytecode (cd : Call) :
     Runs cd hornerCheckedCode (hornerChecked cd (cd 4) (cd 36)) := by
-  have h : Runs cd hornerCheckedCode (outcome hornerChecked.kernel cd) := HornerCheckedArtifact.runs cd hcd
+  have h : Runs cd hornerCheckedCode (outcome hornerChecked.kernel cd) := HornerCheckedArtifact.runs cd
   rwa [hornerChecked.outcome] at h
 
 /-- info: 'Calldata.hornerChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -122,8 +122,8 @@ def peekCode : List Nat := PeekArtifact.code
 /-- On every call the code returns the three numbers `peek` gives: a
     calldata word at an offset it computes, the length of the data, and the
     value sent. -/
-theorem peek_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd peekCode (peek cd (cd 4)) := by
-  have h : Returns cd peekCode (denote peek.kernel cd) := PeekArtifact.returns cd hcd
+theorem peek_bytecode (cd : Call) : Returns cd peekCode (peek cd (cd 4)) := by
+  have h : Returns cd peekCode (denote peek.kernel cd) := PeekArtifact.returns cd
   rwa [peek.denote] at h
 
 /-- info: 'Calldata.peek_bytecode' depends on axioms: [propext, Quot.sound] -/

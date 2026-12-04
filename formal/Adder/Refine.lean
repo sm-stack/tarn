@@ -66,26 +66,26 @@ def okPair (μ : Nat) (c : Ctx) (a b : Tag) (x y : Nat) : Bool :=
   (tagIs μ c a x && tagIs μ c b y) || (tagIs μ c a y && tagIs μ c b x)
 
 theorem viaWord_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    (hcd : ∀ o, cd o < W) {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : viaWord μ c t x = true) :
+    {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : viaWord μ c t x = true) :
     v % μ = den μ cd L env g x := by
   unfold viaWord at h
   split at h
   · rename_i y hn
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨hy, hex⟩ := h
-    rw [den_ofWord μ cd L env g (ctx_node hc hn) hy, (exactIs_sound hc hcd ht hex).1]
+    rw [den_ofWord μ cd L env g (ctx_node hc hn) hy, (exactIs_sound hc ht hex).1]
   · cases h
 
-theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (hcd : ∀ o, cd o < W)
+theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {t : Tag} {v x : Nat} (ht : TagOk μ cd L env g t v) (h : tagIs μ c t x = true) :
     v % μ = den μ cd L env g x ∧ v ≤ bnd t := by
-  refine ⟨?_, tag_bound hcd ht⟩
+  refine ⟨?_, tag_bound ht⟩
   cases t with
   | val i b =>
     simp only [tagIs, Bool.or_eq_true, beq_iff_eq] at h
     rcases h with rfl | h
     · exact ht.1
-    · exact viaWord_sound hc hcd ht h
+    · exact viaWord_sound hc ht h
   | lit k =>
     have hv : v = k := ht
     simp only [tagIs] at h
@@ -96,7 +96,7 @@ theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
       rw [den_const μ cd L env g (ctx_node hc hk), hv]
     · rename_i y hn
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      rw [den_ofWord μ cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc hcd ht h.2).1]
+      rw [den_ofWord μ cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc ht h.2).1]
     · cases h
   | word o =>
     have hv : v = cd o := ht
@@ -108,9 +108,9 @@ theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
       rw [den_input μ cd L env g (ctx_node hc ho), hv]
     · rename_i y hn
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      rw [den_ofWord μ cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc hcd ht h.2).1]
+      rw [den_ofWord μ cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc ht h.2).1]
     · cases h
-  | is i => exact viaWord_sound hc hcd ht (by simpa [tagIs] using h)
+  | is i => exact viaWord_sound hc ht (by simpa [tagIs] using h)
   | exact k => simp [tagIs] at h
   | pos k => simp [tagIs] at h
   | pred k => simp [tagIs] at h
@@ -119,17 +119,17 @@ theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
 /-- Both operands stand for the two nodes read, in one order or the other. -/
 theorem okPair_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {a b : Tag} {va vb x y : Nat}
-    (hcd : ∀ o, cd o < W)
+   
     (ha : TagOk μ cd L env g a va) (hb : TagOk μ cd L env g b vb) (h : okPair μ c a b x y = true) :
     va ≤ bnd a ∧ vb ≤ bnd b ∧
       ((va % μ = den μ cd L env g x ∧ vb % μ = den μ cd L env g y) ∨ (va % μ = den μ cd L env g y ∧ vb % μ = den μ cd L env g x)) := by
   simp only [okPair, Bool.or_eq_true, Bool.and_eq_true] at h
   rcases h with ⟨h1, h2⟩ | ⟨h1, h2⟩
-  · have ⟨e1, b1⟩ := tagIs_sound hc hcd ha h1
-    have ⟨e2, b2⟩ := tagIs_sound hc hcd hb h2
+  · have ⟨e1, b1⟩ := tagIs_sound hc ha h1
+    have ⟨e2, b2⟩ := tagIs_sound hc hb h2
     exact ⟨b1, b2, Or.inl ⟨e1, e2⟩⟩
-  · have ⟨e1, b1⟩ := tagIs_sound hc hcd ha h1
-    have ⟨e2, b2⟩ := tagIs_sound hc hcd hb h2
+  · have ⟨e1, b1⟩ := tagIs_sound hc ha h1
+    have ⟨e2, b2⟩ := tagIs_sound hc hb h2
     exact ⟨b1, b2, Or.inr ⟨e1, e2⟩⟩
 
 /-- p - y is the field element -y, while y is at most p. -/
@@ -659,7 +659,7 @@ theorem LoopsRel.same (invs : List (List Nat × Nat)) : LoopsRel μ invs noLoops
   fun _ _ _ _ _ _ _ _ h => h
 
 theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
-    (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat}
+    (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir) :
     ∀ (xs ss pre : List Nat), exactArgs μ src T k xs ss pre = true →
       xs.map (den μ cd Li envi ir) = ss.map (den μ cd L env g) ∧
@@ -668,14 +668,14 @@ theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir :
   | x :: xs, s :: ss, i :: pre, h => by
       simp only [exactArgs, Bool.and_eq_true] at h
       obtain ⟨hone, hrest⟩ := h
-      obtain ⟨ih, hlt⟩ := exactArgs_sound hg hcd hpre xs ss pre hrest
+      obtain ⟨ih, hlt⟩ := exactArgs_sound hg hpre xs ss pre hrest
       split at hone
       · rename_i f hf
         simp only [Bool.and_eq_true, beq_iff_eq] at hone
         have hh := hpre i f hf
         simp only [Fact.Holds] at hh
         rw [hone.1] at hh
-        obtain ⟨e, l⟩ := exactIs_sound hg hcd hh hone.2
+        obtain ⟨e, l⟩ := exactIs_sound hg hh hone.2
         refine ⟨by simp only [List.map, e, ih], ?_⟩
         intro v hv
         simp only [List.map, List.mem_cons] at hv
@@ -689,7 +689,7 @@ theorem exactArgs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir :
   | _ :: _, _ :: _, [], h => by simp [exactArgs] at h
 
 theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
-    {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat}
+    {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir) :
     ∀ (inv xs ss pre : List Nat), initsOk μ src T k inv xs ss pre = true →
       StateRel μ inv (xs.map (den μ cd Li envi ir)) (ss.map (den μ cd L env g))
@@ -697,7 +697,7 @@ theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
   | b0 :: inv, x :: xs, s :: ss, i :: pre, h => by
       simp only [initsOk, Bool.and_eq_true] at h
       obtain ⟨hone, hrest⟩ := h
-      have ih := initsOk_sound hg hcd hpre inv xs ss pre hrest
+      have ih := initsOk_sound hg hpre inv xs ss pre hrest
       split at hone
       · rename_i f hf
         simp only [Bool.and_eq_true, beq_iff_eq] at hone
@@ -713,11 +713,11 @@ theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
           simp only [List.map, nth]
           split at hstands
           · rename_i hW
-            obtain ⟨e, l⟩ := exactIs_sound hg hcd hh hstands
+            obtain ⟨e, l⟩ := exactIs_sound hg hh hstands
             exact ⟨by rw [e], by omega, fun _ => ⟨e, l⟩⟩
           · rename_i hW
             simp only [Bool.and_eq_true, decide_eq_true_eq] at hstands
-            obtain ⟨e, l⟩ := tagIs_sound hg hcd hh hstands.1
+            obtain ⟨e, l⟩ := tagIs_sound hg hh hstands.1
             exact ⟨by rw [← e, Nat.mod_mod], Nat.le_trans l hstands.2, fun h => absurd h hW⟩
         | succ j =>
           have hj' : nth? inv j = some b := by simpa [nth?] using hj
@@ -732,7 +732,7 @@ theorem initsOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
 
 /-- One rule: a fact that follows from facts that hold, holds. -/
 theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
-    (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hg : CtxOk g src) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {k : Nat} {f : Fact} {nd : Node}
     (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
     (hnd : nodeAt ir f.w = some nd) (hreads : readsOk f.w nd = true) (h : ruleOk μ F src T k f nd = true) :
@@ -765,7 +765,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       simp only [Fact.Holds] at hax hay
       rw [hx] at hax
       rw [hy] at hay
-      obtain ⟨la, lb, hor⟩ := okPair_sound hg hcd hax hay hok
+      obtain ⟨la, lb, hor⟩ := okPair_sound hg hax hay hok
       have hv : den μ cd Li envi ir w =
           (den μ cd Li envi ir x + den μ cd Li envi ir y) % W := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]; rfl
@@ -791,7 +791,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rw [hy] at hay
       rw [hp, hlit] at hap
       have hpv : den μ cd Li envi ir p = μ := hap
-      obtain ⟨_, _, hor⟩ := okPair_sound hg hcd hax hay hok
+      obtain ⟨_, _, hor⟩ := okPair_sound hg hax hay hok
       have hv : den μ cd Li envi ir w =
           (den μ cd Li envi ir x + den μ cd Li envi ir y) % μ := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
@@ -819,7 +819,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rw [hy] at hay
       rw [hp, hlit] at hap
       have hpv : den μ cd Li envi ir p = μ := hap
-      obtain ⟨_, _, hor⟩ := okPair_sound hg hcd hax hay hok
+      obtain ⟨_, _, hor⟩ := okPair_sound hg hax hay hok
       have hv : den μ cd Li envi ir w =
           (den μ cd Li envi ir x * den μ cd Li envi ir y) % μ := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
@@ -845,7 +845,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rw [hx] at hax
       rw [hp, hlit] at hap
       have hpv : den μ cd Li envi ir p = μ := hap
-      obtain ⟨hval, _⟩ := tagIs_sound hg hcd hax hstands
+      obtain ⟨hval, _⟩ := tagIs_sound hg hax hstands
       have hv : den μ cd Li envi ir w = den μ cd Li envi ir x % μ := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
         simp [Op.eval, hpv, hP]
@@ -866,7 +866,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rw [hx] at hax
       rw [hp, hlit] at hap
       have hpv : den μ cd Li envi ir p = μ := hap
-      obtain ⟨hval, hbound⟩ := tagIs_sound hg hcd hax hstands
+      obtain ⟨hval, hbound⟩ := tagIs_sound hg hax hstands
       have hv : den μ cd Li envi ir w = (μ + W - den μ cd Li envi ir x) % W := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]
         simp [Op.eval, hpv]
@@ -880,7 +880,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨⟨⟨ho, hargs⟩, hbelow⟩, hlen⟩ := h
       subst ho
-      obtain ⟨hmap, hlt⟩ := exactArgs_sound hg hcd hpre args sargs pre hargs
+      obtain ⟨hmap, hlt⟩ := exactArgs_sound hg hpre args sargs pre hargs
       have hv : den μ cd Li envi ir w = den μ cd L env g r := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads),
           den_op μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow), hmap]
@@ -901,9 +901,9 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rw [hc] at hac
       rw [hx] at hax
       rw [hy] at hay
-      obtain ⟨ec, _⟩ := exactIs_sound hg hcd hac hcond
-      obtain ⟨vx, lx⟩ := tagIs_sound hg hcd hax hsx
-      obtain ⟨vy, ly⟩ := tagIs_sound hg hcd hay hsy
+      obtain ⟨ec, _⟩ := exactIs_sound hg hac hcond
+      obtain ⟨vx, lx⟩ := tagIs_sound hg hax hsx
+      obtain ⟨vy, ly⟩ := tagIs_sound hg hay hsy
       simp only [readsOk, decide_eq_true_eq] at hreads
       have hs := den_ite μ cd L env g (ctx_node hg hn) hlt.1 hlt.2.1 hlt.2.2
       rw [den_ite μ cd Li envi ir hnd hreads.1 hreads.2.1 hreads.2.2, ec]
@@ -928,9 +928,9 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rw [hc] at hac
       rw [hx] at hax
       rw [hy] at hay
-      obtain ⟨ec, _⟩ := exactIs_sound hg hcd hac hcond
-      obtain ⟨ex, lx⟩ := exactIs_sound hg hcd hax hsx
-      obtain ⟨ey, ly⟩ := exactIs_sound hg hcd hay hsy
+      obtain ⟨ec, _⟩ := exactIs_sound hg hac hcond
+      obtain ⟨ex, lx⟩ := exactIs_sound hg hax hsx
+      obtain ⟨ey, ly⟩ := exactIs_sound hg hay hsy
       simp only [readsOk, decide_eq_true_eq] at hreads
       have hs := den_ite μ cd L env g (ctx_node hg hn) hlt.1 hlt.2.1 hlt.2.2
       rw [den_ite μ cd Li envi ir hnd hreads.1 hreads.2.1 hreads.2.2, ec]
@@ -976,8 +976,8 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       have hac := hpre ic fc hfc
       simp only [Fact.Holds] at hac
       rw [hc] at hac
-      obtain ⟨ec, lc⟩ := exactIs_sound hg hcd hac hcx
-      have hrel := initsOk_sound hg hcd (fun i f hf => hpre i f hf) inv init sinit pre hinit
+      obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
+      have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
       obtain ⟨e, l, _⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j b hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
@@ -1006,10 +1006,10 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       have hax := hpre i fx hfx
       simp only [Fact.Holds] at hax
       rw [hx] at hax
-      obtain ⟨e, _⟩ := exactIs_sound hg hcd hax hex
+      obtain ⟨e, _⟩ := exactIs_sound hg hax hex
       simp only [readsOk, decide_eq_true_eq] at hreads
       rw [den_read μ cd Li envi ir hnd hreads, e]
-      exact ⟨(den_read μ cd L env g (ctx_node hg hn) hlt).symm, hcd _⟩
+      exact ⟨(den_read μ cd L env g (ctx_node hg hn) hlt).symm, Call.word_lt cd _⟩
     · cases h
   -- A component kept as a word, or the turns left, in a loop's body.
   · rename_i j r
@@ -1037,8 +1037,8 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       have hac := hpre ic fc hfc
       simp only [Fact.Holds] at hac
       rw [hc] at hac
-      obtain ⟨ec, lc⟩ := exactIs_sound hg hcd hac hcx
-      have hrel := initsOk_sound hg hcd (fun i f hf => hpre i f hf) inv init sinit pre hinit
+      obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
+      have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
       obtain ⟨_, _, hw⟩ := hL lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j W hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
@@ -1057,7 +1057,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       simp only [Fact.Holds] at hax hay
       rw [hx] at hax
       rw [hy] at hay
-      obtain ⟨la, lb, hor⟩ := okPair_sound hg hcd hax hay hok
+      obtain ⟨la, lb, hor⟩ := okPair_sound hg hax hay hok
       have hv : den μ cd Li envi ir w =
           (den μ cd Li envi ir x * den μ cd Li envi ir y) % W := by
         rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]; rfl
@@ -1075,7 +1075,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
     · rename_i sargs hn
       simp only [Bool.and_eq_true] at h
       obtain ⟨hargs, hbelow⟩ := h
-      obtain ⟨hmap, _⟩ := exactArgs_sound hg hcd hpre args sargs pre hargs
+      obtain ⟨hmap, _⟩ := exactArgs_sound hg hpre args sargs pre hargs
       rw [den_keccak μ cd Li envi ir hnd (allBelowB_sound _ hreads), hmap]
       exact ⟨(den_keccak μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)).symm, Nat.mod_lt _ (by decide)⟩
     · cases h
@@ -1334,7 +1334,7 @@ theorem addEqs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List 
 
 /-- A premise read as a sum is that sum. -/
 theorem premForm_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
-    {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat}
+    {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     {i s x : Nat} {F : Form} {b : Nat} (h : premForm μ src T k i s = some (x, F, b)) :
     den μ cd Li envi ir x % μ = F.val μ cd L env g % μ ∧ den μ cd Li envi ir x ≤ b := by
@@ -1357,7 +1357,7 @@ theorem premForm_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : 
       · split at h
         · rename_i hstands
           cases h
-          obtain ⟨e, l⟩ := tagIs_sound hg hcd hh hstands
+          obtain ⟨e, l⟩ := tagIs_sound hg hh hstands
           exact ⟨by rw [Form.single_val, Nat.one_mul, ← e, Nat.mod_mod], l⟩
         · cases h
     · cases h
@@ -1378,7 +1378,7 @@ theorem isP_sound {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : L
 
 /-- What an instruction makes of sums is the sum the rule says. -/
 theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
-    {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat} {l : Lin} {nd : Node}
+    {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {k : Nat} {l : Lin} {nd : Node}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     (hprem : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
     (hnd : nodeAt ir l.w = some nd) (hreads : readsOk l.w nd = true)
@@ -1394,7 +1394,7 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
         split at h
         · rename_i hx
           cases h
-          have hh := premForm_sound hg hcd hent hp
+          have hh := premForm_sound hg hent hp
           rw [hx] at hh
           exact hh
         · cases h
@@ -1409,8 +1409,8 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
         · rename_i hc
           obtain ⟨hx, hy, hroom⟩ := hc
           cases h
-          obtain ⟨ex, lx⟩ := premForm_sound hg hcd hent hpx
-          obtain ⟨ey, ly⟩ := premForm_sound hg hcd hent hpy
+          obtain ⟨ex, lx⟩ := premForm_sound hg hent hpx
+          obtain ⟨ey, ly⟩ := premForm_sound hg hent hpy
           rw [hx] at ex lx
           rw [hy] at ey ly
           have hv : den μ cd Li envi ir l.w = (den μ cd Li envi ir x + den μ cd Li envi ir y) % W := by
@@ -1428,8 +1428,8 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
         · rename_i hc
           obtain ⟨hx, hy, hp⟩ := hc
           cases h
-          obtain ⟨ex, _⟩ := premForm_sound hg hcd hent hpx
-          obtain ⟨ey, _⟩ := premForm_sound hg hcd hent hpy
+          obtain ⟨ex, _⟩ := premForm_sound hg hent hpx
+          obtain ⟨ey, _⟩ := premForm_sound hg hent hpy
           rw [hx] at ex
           rw [hy] at ey
           have hpv := isP_sound hprem hp
@@ -1450,8 +1450,8 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
         · rename_i hc
           obtain ⟨hor, hp, hterms⟩ := hc
           cases h
-          obtain ⟨ex, _⟩ := premForm_sound hg hcd hent hpx
-          obtain ⟨ey, _⟩ := premForm_sound hg hcd hent hpy
+          obtain ⟨ex, _⟩ := premForm_sound hg hent hpx
+          obtain ⟨ey, _⟩ := premForm_sound hg hent hpy
           have hFx : Fx.val μ cd L env g = Fx.c0 := by simp [Form.val, hterms, termsVal]
           rw [hFx] at ex
           have hpv := isP_sound hprem hp
@@ -1481,7 +1481,7 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
         · rename_i hc
           obtain ⟨hx, hp⟩ := hc
           cases h
-          obtain ⟨ex, _⟩ := premForm_sound hg hcd hent hpx
+          obtain ⟨ex, _⟩ := premForm_sound hg hent hpx
           rw [hx] at ex
           have hpv := isP_sound hprem hp
           have hv : den μ cd Li envi ir l.w = den μ cd Li envi ir x % μ := by
@@ -1501,7 +1501,7 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
         · rename_i hc
           obtain ⟨hx, hp, hle⟩ := hc
           cases h
-          obtain ⟨ex, lx⟩ := premForm_sound hg hcd hent hpx
+          obtain ⟨ex, lx⟩ := premForm_sound hg hent hpx
           rw [hx] at ex lx
           have hpv := isP_sound hprem hp
           have hW := (Modulus.lt (μ := μ))
@@ -1524,7 +1524,7 @@ theorem linBase_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
 
 /-- SUM. An entry that says what its premises and equations give, holds. -/
 theorem lin_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
-    {src : Ctx} (hg : CtxOk g src) (hcd : ∀ o, cd o < W) {T : Trie Entry} {k : Nat} {l : Lin} {nd : Node}
+    {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {k : Nat} {l : Lin} {nd : Node}
     (hent : ∀ i e, i < k → T.get i = some e → e.Holds μ cd L env g Li envi ir)
     (hprem : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
     (hnd : nodeAt ir l.w = some nd) (hreads : readsOk l.w nd = true) (h : linOk μ src T k l nd = true) :
@@ -1548,7 +1548,7 @@ theorem lin_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List 
       have h' := Option.some.inj h
       have h1 : F' = l.form := congrArg Prod.fst h'
       have h2 : b = l.bound := congrArg Prod.snd h'
-      obtain ⟨e, le⟩ := linBase_sound hg hcd hent hprem hnd hreads hb
+      obtain ⟨e, le⟩ := linBase_sound hg hent hprem hnd hreads hb
       unfold Lin.Holds
       rw [← h1, ← h2]
       exact ⟨by rw [addEqs_sound hg _ _ _ hF']; exact e, le⟩
@@ -1604,7 +1604,7 @@ theorem conv_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
 
 /-- Checked entries hold: each by the rule it passed, from those before it. -/
 theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
-    (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) :
     ∀ (k : Nat), k < n → ∀ e, T.get k = some e → e.Holds μ cd L env g Li envi ir := by
@@ -1635,7 +1635,7 @@ theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
       · rename_i nd hnd
         simp only [Bool.and_eq_true, Bool.or_eq_true] at hok
         rcases hok.2 with hr | hc
-        · exact rule_sound hg hcd hE hL hprem (ctx_node hi hnd) hok.1 hr
+        · exact rule_sound hg hE hL hprem (ctx_node hi hnd) hok.1 hr
         · exact conv_sound hg hent hc
       · cases hok
     | lin l =>
@@ -1643,12 +1643,12 @@ theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
       split at hok
       · rename_i nd hnd
         simp only [Bool.and_eq_true] at hok
-        exact lin_sound hg hcd hent hprem (ctx_node hi hnd) hok.1 hok.2
+        exact lin_sound hg hent hprem (ctx_node hi hnd) hok.1 hok.2
       · cases hok
 
 /-- A fact among the checked entries holds. -/
 theorem prem_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
-    (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) {i : Nat} {f : Fact} (hp : prem T n i = some f) :
     f.Holds μ cd L env g Li envi ir := by
@@ -1658,7 +1658,7 @@ theorem prem_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
     split at hp
     · rename_i f' hf'
       cases hp
-      exact entries_sound hg hi hcd hE hL h i hin _ hf'
+      exact entries_sound hg hi hE hL h i hin _ hf'
     · cases hp
   · cases hp
 
@@ -1692,7 +1692,7 @@ theorem envRel_loop {inv σi σs : List Nat} (h : StateRel μ inv σi σs) {r : 
 
 /-- One turn keeps the states related. -/
 theorem turn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    (hcd : ∀ o, cd o < W) {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
+    {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) {r : Nat} (hr : r < W)
     {σi σs : List Nat} (hσ : StateRel μ F.inv σi σs) :
     StateRel μ F.inv (turn μ cd ib inext inext.length r σi) (turn μ cd sb snext snext.length r σs) := by
@@ -1700,19 +1700,19 @@ theorem turn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg
   obtain ⟨⟨hli, hls⟩, hnext⟩ := hb
   rw [hli, hls]
   unfold turn
-  exact initsOk_sound hg hcd
-    (fun i f' hp => prem_sound hg hi hcd (envRel_loop hσ hr) (LoopsRel.same F.invs) h hp) F.inv inext snext ks hnext
+  exact initsOk_sound hg
+    (fun i f' hp => prem_sound hg hi (envRel_loop hσ hr) (LoopsRel.same F.invs) h hp) F.inv inext snext ks hnext
 
 /-- LOOP, in the upper check: any number of turns keeps the states related. -/
 theorem turns_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    (hcd : ∀ o, cd o < W) {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
+    {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
     ∀ (r : Nat) (σi σs : List Nat), r < W → StateRel μ F.inv σi σs →
       StateRel μ F.inv (turns μ cd ib inext inext.length r σi) (turns μ cd sb snext snext.length r σs)
   | 0, _, _, _, hσ => hσ
   | r + 1, _, _, hr, hσ => by
       simp only [turns]
-      exact turns_rel hg hi hcd h hb r _ _ (by omega) (turn_rel hg hi hcd h hb hr hσ)
+      exact turns_rel hg hi h hb r _ _ (by omega) (turn_rel hg hi h hb hr hσ)
 
 /-- What a checked body gives: its loop in the lowered kernel against the
     source's. -/
@@ -1721,10 +1721,10 @@ def BodyRel (μ : Nat) (cd : Call) (inv : List Nat) (BI BS : Body) : Prop :=
     StateRel μ inv (turns μ cd BI.nodes BI.next BI.next.length r σi) (turns μ cd BS.nodes BS.next BS.next.length r σs)
 
 theorem body_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    (hcd : ∀ o, cd o < W) {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
+    {F : Frame} {T : Trie Entry} {n : Nat} (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
     BodyRel μ cd F.inv ⟨ib, inext⟩ ⟨sb, snext⟩ :=
-  fun r σi σs hr hσ => turns_rel hg hi hcd h hb r σi σs hr hσ
+  fun r σi σs hr hσ => turns_rel hg hi h hb r σi σs hr hσ
 
 /-- Every body of the kernel of words is checked against the body of the
     source, among `Bs`, that the bounds name for it. -/
@@ -1771,7 +1771,7 @@ def outsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) : List Nat → List
     the outputs paired, the lowered kernel returns what the source kernel
     returns. -/
 theorem refine_outs [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
-    (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) :
     ∀ (outs irOuts ks : List Nat), outsOk μ src T n outs irOuts ks = true →
@@ -1780,14 +1780,14 @@ theorem refine_outs [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : Lis
   | o :: os, w :: ws, k :: ks, ho => by
       simp only [outsOk, Bool.and_eq_true] at ho
       obtain ⟨hone, hrest⟩ := ho
-      have ih := refine_outs hg hi hcd hE hL h os ws ks hrest
+      have ih := refine_outs (cd := cd) hg hi hE hL h os ws ks hrest
       split at hone
       · rename_i f hf
         simp only [Bool.and_eq_true, beq_iff_eq] at hone
-        have hholds := prem_sound hg hi hcd hE hL h hf
+        have hholds := prem_sound (cd := cd) hg hi hE hL h hf
         simp only [Fact.Holds] at hholds
         rw [hone.1] at hholds
-        obtain ⟨e, _⟩ := exactIs_sound hg hcd hholds hone.2
+        obtain ⟨e, _⟩ := exactIs_sound hg hholds hone.2
         simp only [List.map, e, ih]
       · cases hone
   | [], _ :: _, _, ho => by simp [outsOk] at ho
@@ -1810,26 +1810,26 @@ def reqsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) :
 /-- REFINEMENT, with requirements: the lowered kernel reverts where the source
     does, with the same data, and returns what it returns where it does not. -/
 theorem refine_outcome [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
-    (hg : CtxOk g src) (hi : CtxOk ir ic) (hcd : ∀ o, cd o < W) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
     (hL : LoopsRel μ F.invs Li L) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n) {outs irOuts ks : List Nat} (ho : outsOk μ src T n outs irOuts ks = true) :
     ∀ (reqs irReqs : List (Nat × List Nat)) (js : List Nat), reqsOk μ src T n reqs irReqs js = true →
       outcomeOf μ cd Li envi ir irOuts irReqs = outcomeOf μ cd L env g outs reqs
   | [], [], [], _ => by
       simp only [outcomeOf]
-      rw [refine_outs hg hi hcd hE hL h outs irOuts ks ho]
+      rw [refine_outs hg hi hE hL h outs irOuts ks ho]
   | (r, d) :: rs, (w, d') :: ws, k :: js, hr => by
       simp only [reqsOk, Bool.and_eq_true, decide_eq_true_eq] at hr
       obtain ⟨⟨hd, hone⟩, hrest⟩ := hr
-      have ih := refine_outcome hg hi hcd hE hL h ho rs ws js hrest
+      have ih := refine_outcome (cd := cd) hg hi hE hL h ho rs ws js hrest
       subst hd
       split at hone
       · rename_i f hf
         simp only [Bool.and_eq_true, beq_iff_eq] at hone
-        have hholds := prem_sound hg hi hcd hE hL h hf
+        have hholds := prem_sound (cd := cd) hg hi hE hL h hf
         simp only [Fact.Holds] at hholds
         rw [hone.1] at hholds
-        obtain ⟨e, _⟩ := exactIs_sound hg hcd hholds hone.2
+        obtain ⟨e, _⟩ := exactIs_sound hg hholds hone.2
         simp only [outcomeOf, e, ih]
       · cases hone
   | [], _ :: _, _, hr => by simp [reqsOk] at hr

@@ -2841,27 +2841,27 @@ theorem seg16 : segOk μ ctx 400 s16 s17 w16 = true := by decide +kernel
 theorem seg17 : lastOk μ ctx 319 s17 w17 = true := by decide +kernel
 
 /-- The code returns the outputs of the kernel of words. -/
-theorem run (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem run (cd : Call) :
     Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=
   have h0 := start_ok μ cd noLoops noEnv lowNodes
-  seg_sound ctx_ok hcd seg0 h0 fun _ h1 =>
-  seg_sound ctx_ok hcd seg1 h1 fun _ h2 =>
-  seg_sound ctx_ok hcd seg2 h2 fun _ h3 =>
-  seg_sound ctx_ok hcd seg3 h3 fun _ h4 =>
-  seg_sound ctx_ok hcd seg4 h4 fun _ h5 =>
-  seg_sound ctx_ok hcd seg5 h5 fun _ h6 =>
-  seg_sound ctx_ok hcd seg6 h6 fun _ h7 =>
-  seg_sound ctx_ok hcd seg7 h7 fun _ h8 =>
-  seg_sound ctx_ok hcd seg8 h8 fun _ h9 =>
-  seg_sound ctx_ok hcd seg9 h9 fun _ h10 =>
-  seg_sound ctx_ok hcd seg10 h10 fun _ h11 =>
-  seg_sound ctx_ok hcd seg11 h11 fun _ h12 =>
-  seg_sound ctx_ok hcd seg12 h12 fun _ h13 =>
-  seg_sound ctx_ok hcd seg13 h13 fun _ h14 =>
-  seg_sound ctx_ok hcd seg14 h14 fun _ h15 =>
-  seg_sound ctx_ok hcd seg15 h15 fun _ h16 =>
-  seg_sound ctx_ok hcd seg16 h16 fun _ h17 =>
-  last_sound ctx_ok hcd seg17 h17
+  seg_sound ctx_ok seg0 h0 fun _ h1 =>
+  seg_sound ctx_ok seg1 h1 fun _ h2 =>
+  seg_sound ctx_ok seg2 h2 fun _ h3 =>
+  seg_sound ctx_ok seg3 h3 fun _ h4 =>
+  seg_sound ctx_ok seg4 h4 fun _ h5 =>
+  seg_sound ctx_ok seg5 h5 fun _ h6 =>
+  seg_sound ctx_ok seg6 h6 fun _ h7 =>
+  seg_sound ctx_ok seg7 h7 fun _ h8 =>
+  seg_sound ctx_ok seg8 h8 fun _ h9 =>
+  seg_sound ctx_ok seg9 h9 fun _ h10 =>
+  seg_sound ctx_ok seg10 h10 fun _ h11 =>
+  seg_sound ctx_ok seg11 h11 fun _ h12 =>
+  seg_sound ctx_ok seg12 h12 fun _ h13 =>
+  seg_sound ctx_ok seg13 h13 fun _ h14 =>
+  seg_sound ctx_ok seg14 h14 fun _ h15 =>
+  seg_sound ctx_ok seg15 h15 fun _ h16 =>
+  seg_sound ctx_ok seg16 h16 fun _ h17 =>
+  last_sound ctx_ok seg17 h17
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
@@ -2907,11 +2907,11 @@ theorem outs_ok : outsOk μ src factT 2562 (compile Poseidon.poseidonT4.kernel).
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
-theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem returns (cd : Call) :
     Returns cd code ((compile Poseidon.poseidonT4.kernel).outs.map (den (compile Poseidon.poseidonT4.kernel).modulus cd (loopsOf (compile Poseidon.poseidonT4.kernel).modulus cd (compile Poseidon.poseidonT4.kernel).bodies) noEnv (compile Poseidon.poseidonT4.kernel).nodes)) := by
   rw [modulus_ok]
-  have h := run cd hcd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Poseidon.poseidonT4.kernel).bodies) (env := noEnv) src_ok ctx_ok hcd
+  have h := run cd
+  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Poseidon.poseidonT4.kernel).bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
   exact h

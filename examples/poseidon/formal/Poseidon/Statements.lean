@@ -36,9 +36,9 @@ def t3Code : List Nat := T3Artifact.code
 /-- On every calldata the code returns `poseidonT3` of the two argument
     words. The selector is not examined, and nothing but the two words is
     read. -/
-theorem poseidonT3_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem poseidonT3_bytecode (cd : Call) :
     Returns cd t3Code [poseidonT3 (cd 4) (cd 36)] := by
-  have h : Returns cd t3Code (denote poseidonT3.kernel cd) := T3Artifact.returns cd hcd
+  have h : Returns cd t3Code (denote poseidonT3.kernel cd) := T3Artifact.returns cd
   rwa [poseidonT3.denote] at h
 
 /-- info: 'Poseidon.poseidonT3_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -51,9 +51,9 @@ def t4Code : List Nat := T4Artifact.code
 /-- On every calldata the code returns `poseidonT4` of the three argument
     words. The selector is not examined, and nothing but the three words is
     read. -/
-theorem poseidonT4_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+theorem poseidonT4_bytecode (cd : Call) :
     Returns cd t4Code [poseidonT4 (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd t4Code (denote poseidonT4.kernel cd) := T4Artifact.returns cd hcd
+  have h : Returns cd t4Code (denote poseidonT4.kernel cd) := T4Artifact.returns cd
   rwa [poseidonT4.denote] at h
 
 /-- info: 'Poseidon.poseidonT4_bytecode' depends on axioms: [propext, Quot.sound] -/

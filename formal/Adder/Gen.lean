@@ -486,9 +486,9 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
   out := out ++ s!"abbrev frame : Frame := ⟨[], {list (numbers.map fun b => s!"(inv{b}, {sources.getD b 0})")}⟩\n\n"
   if !l.bodies.isEmpty then
     let rel := numbers.foldr (init := "(BodiesRel.nil μ cd _ _)") fun b rest =>
-      s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok hcd bfacts{b}__ok bnext{b})\n    {rest})"
+      s!"(BodiesRel.cons srcAt{b} (body_rel (F := frame{b}) srcB{b}_ok lowB{b}_ok bfacts{b}__ok bnext{b})\n    {rest})"
     out := out ++ "/-- Each loop of the kernel of words against the source's, for any number of turns. -/\n"
-    out := out ++ "theorem loops (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+    out := out ++ "theorem loops (cd : Call) :\n"
     out := out ++ s!"    LoopsRel μ frame.invs (loopsOf μ cd lowBodies) (loopsOf μ cd {source}.bodies) :=\n"
     out := out ++ s!"  loops_rel _ _ {rel}\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
@@ -507,7 +507,7 @@ def Lowered.sem (l : Lowered) : String :=
   if l.bodies.isEmpty then "noLoops noEnv lowNodes" else "(loopsOf μ cd lowBodies) noEnv lowNodes"
 
 def Lowered.loops (l : Lowered) : String :=
-  if l.bodies.isEmpty then "(LoopsRel.nil _ _)" else "(loops cd hcd)"
+  if l.bodies.isEmpty then "(LoopsRel.nil _ _)" else "(loops cd)"
 
 /-- The kernel of words as definitions: its nodes, its loop bodies and the
     trie of its nodes. -/
@@ -562,24 +562,24 @@ def artifact (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsText 
     match seg.stop with
     | some _ =>
       proofs := proofs ++ s!"theorem seg{i} : segOk μ ctx {seg.steps} s{i} s{i + 1} w{i} = true := by decide +kernel\n\n"
-      chain := chain ++ s!"  seg_sound ctx_ok hcd seg{i} h{i} fun _ h{i + 1} =>\n"
+      chain := chain ++ s!"  seg_sound ctx_ok seg{i} h{i} fun _ h{i + 1} =>\n"
     | none =>
       proofs := proofs ++ s!"theorem seg{i} : lastOk μ ctx {seg.steps} s{i} w{i} = true := by decide +kernel\n\n"
-      close := s!"  last_sound ctx_ok hcd seg{i} h{i}\n"
+      close := s!"  last_sound ctx_ok seg{i} h{i}\n"
     i := i + 1
   out := out ++ defs ++ proofs
   out := out ++ "/-- The code returns the outputs of the kernel of words. -/\n"
-  out := out ++ "theorem run (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem run (cd : Call) :\n"
   out := out ++ "    Returns cd ctx.code (ctx.outs.map (den μ cd noLoops noEnv lowNodes)) :=\n"
   out := out ++ "  have h0 := start_ok μ cd noLoops noEnv lowNodes\n"
   out := out ++ chain ++ close ++ "\n"
   out := out ++ above
   let sem := s!"(loopsOf {source}.modulus cd {source}.bodies) noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code returns the source kernel's outputs. -/\n"
-  out := out ++ "theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem returns (cd : Call) :\n"
   out := out ++ s!"    Returns cd code ({source}.outs.map (den {source}.modulus cd {sem})) := by\n"
-  out := out ++ "  rw [modulus_ok]\n  have h := run cd hcd\n"
-  out := out ++ s!"  rw [refine_outs (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
+  out := out ++ "  rw [modulus_ok]\n  have h := run cd\n"
+  out := out ++ s!"  rw [refine_outs (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok\n"
   out := out ++ "    EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,\n"
   out := out ++ "    code_ok] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
@@ -1001,7 +1001,7 @@ def firstSteps (μ : Nat) (c : Ctx) (s : CState) (name h : String) (wit : List N
     let name' ← addState s'
     addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
     let rest ← next s' name' s!"h{i}" wit'
-    return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ h{i} =>\n  {rest})"
+    return s!"(seg_sound ctx_ok seg{i} {h} fun _ h{i} =>\n  {rest})"
   | .done n => throw s!"the code returns {n} steps into a piece that should go on"
   | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
 
@@ -1020,7 +1020,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let name' ← addState s'
         addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
         let rest ← follow μ c r facts atJoin (.last (steps - 400) wit') s' name' s!"h{i}"
-        return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ h{i} =>\n  {rest})"
+        return s!"(seg_sound ctx_ok seg{i} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns after {n} steps, sooner than its plan says"
       | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
     else
@@ -1028,7 +1028,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     | .done n =>
       let i ← fresh
       addCheck s!"last{i}" s!"lastOk μ ctx {n} {name} {← addWitness wit}"
-      return s!"(last_held ctx_ok hcd last{i} {h} {← r.held facts})"
+      return s!"(last_held ctx_ok last{i} {h} {← r.held facts})"
     | .at n bad _ => throw s!"the code does not return within {n} steps of offset {bad.pc}"
     | .fail n bad => throw s!"the checker refuses step {n} of the last piece, at code offset {bad.pc}"
   | .seg steps wit rest, s, name, h => do
@@ -1042,7 +1042,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let name' ← addState s'
         addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
         let rest ← follow μ c r facts atJoin (.seg (steps - size) wit' rest) s' name' s!"h{i}"
-        return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ h{i} =>\n  {rest})"
+        return s!"(seg_sound ctx_ok seg{i} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns {n} steps into a piece that should go on"
       | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
   | .require cond steps wit revert rest, s, name, h => do
@@ -1067,8 +1067,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       addCheck s!"revert{i}" s!"revertOk μ ctx {revert} {nameE} [] {bytes data}"
       let failing ← r.failsAt facts cond s!"c{i}"
       let restTerm ← follow μ c r (facts ++ [⟨s!"c{i}", cond, true⟩]) atJoin rest sT nameT s!"h{i}"
-      return s!"(forkVal_sound ctx_ok hcd fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
-        s!"  (fun c{i} _ h{i} => revert_at {failing} (revert_sound ctx_ok hcd revert{i} h{i})))"
+      return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
+        s!"  (fun c{i} _ h{i} => revert_at {failing} (revert_sound ctx_ok revert{i} h{i})))"
     | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
     | .fail n bad => throw s!"the checker refuses step {n} before a requirement, at code offset {bad.pc}"
   | .loop b count size steps wit head order turn turnWit rest, s, name, h => do
@@ -1114,9 +1114,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       addCheck s!"exit{i}" s!"exitOk ctx inside{i} {b} {count} {initText} {size} {nameE} {nameN}"
       let out := s!"(exit_transfer ctx_ok inside{i}_ok (loop{i} cd) exit{i} d{i})"
       let restTerm ← follow μ c r facts atJoin rest after nameN out
-      return s!"(seg_sound ctx_ok hcd seg{i} {h} fun _ a{i} =>\n" ++
-        s!"  loop_sound inside{i}_ok hcd fork{i} turn{i} step{i} (den μ cd {r.sem} {count}) _ _\n" ++
-        s!"    (entry_transfer ctx_ok inside{i}_ok hcd entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
+      return s!"(seg_sound ctx_ok seg{i} {h} fun _ a{i} =>\n" ++
+        s!"  loop_sound inside{i}_ok fork{i} turn{i} step{i} (den μ cd {r.sem} {count}) _ _\n" ++
+        s!"    (entry_transfer ctx_ok inside{i}_ok entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
   | .fork cond steps wit other taken ite rest, s, name, h => do
@@ -1135,7 +1135,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let known := " ".intercalate (facts.map (·.name))
       let side (nz : Bool) : CState → String → String → GenM String := fun e nameEnd hEnd => do
         modify fun w => { w with ends := (nameEnd, e) :: w.ends }
-        return s!"(join{i} cd hcd {known} _ (choose_sound ctx_ok hcd c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
+        return s!"(join{i} cd {known} _ (choose_sound ctx_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
       let fact (nz : Bool) : Fact := ⟨s!"c{i}", cond, nz⟩
       let termT ← follow μ c r (facts ++ [fact true]) (side true) taken sT nameT s!"h{i}"
       let termE ← follow μ c r (facts ++ [fact false]) (side false) other sE nameE s!"h{i}"
@@ -1153,9 +1153,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let restTerm ← follow μ c r facts atJoin rest joined nameJ "h"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       modify fun w => { w with joins := w.joins ++
-        s!"theorem join{i} (cd : Call) (hcd : ∀ o, cd o < W){binders} (m : Machine)\n" ++
+        s!"theorem join{i} (cd : Call){binders} (m : Machine)\n" ++
         s!"    (h : StateOk μ cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n" }
-      return s!"(forkVal_sound ctx_ok hcd fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
+      return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
 
@@ -1178,7 +1178,7 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks ++ written.joins
   out := out ++ "/-- The code does what the kernel of words says. -/\n"
-  out := out ++ "theorem run (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem run (cd : Call) :\n"
   out := out ++ s!"    Runs cd ctx.code {reading.goal} :=\n"
   out := out ++ s!"  have h := start_ok μ cd {low}\n  {term}\n\n"
   out := out ++ above
@@ -1187,16 +1187,16 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   let sem := s!"(loopsOf {source}.modulus cd {source}.bodies) noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code does what the source kernel says: it reverts\n"
   out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
-  out := out ++ "theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem runs (cd : Call) :\n"
   out := out ++ s!"    Runs cd code (outcomeOf {source}.modulus cd {sem} {source}.outs {source}.requires) := by\n"
-  out := out ++ "  rw [modulus_ok]\n  have h := run cd hcd\n"
-  out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
+  out := out ++ "  rw [modulus_ok]\n  have h := run cd\n"
+  out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok\n"
   out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h\n  exact h\n\n"
   if (compile k).requires.isEmpty then
     out := out ++ "/-- The kernel requires nothing: on every calldata the code returns its outputs. -/\n"
-    out := out ++ "theorem returns (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+    out := out ++ "theorem returns (cd : Call) :\n"
     out := out ++ s!"    Returns cd code ({source}.outs.map (den {source}.modulus cd {sem})) := by\n"
-    out := out ++ "  have h := runs cd hcd\n"
+    out := out ++ "  have h := runs cd\n"
     out := out ++ s!"  rw [show {source}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
@@ -1361,17 +1361,17 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
     out := out ++ s!"def s : CState := {state start}\n\n" ++ written.defs ++ written.checks ++ written.joins
     out := out ++ "/-- From the function's entry the code does what the kernel of words says. -/\n"
-    out := out ++ "theorem fn (cd : Call) (hcd : ∀ o, cd o < W) (m : Machine)\n"
+    out := out ++ "theorem fn (cd : Call) (m : Machine)\n"
     out := out ++ s!"    (h : StateOk μ cd {low} s m) :\n    Reaches cd ctx.code m {reading.goal} :=\n  {term}\n\n"
     out := out ++ above
     out := out ++ s!"theorem reqs_ok : reqsOk μ src factT {l.facts.length} {source}.requires reqs {list (l.reqFacts.map toString)} = true := by\n"
     out := out ++ "  decide +kernel\n\n"
     out := out ++ "/-- The same, as what a call with this selector does to the contract: the\n"
     out := out ++ "    kernel of words does what the source kernel does. -/\n"
-    out := out ++ s!"theorem entry (cd : Call) (hcd : ∀ o, cd o < W){passed i} (e : selector cd = {hex f.selector})\n"
+    out := out ++ s!"theorem entry (cd : Call){passed i} (e : selector cd = {hex f.selector})\n"
     out := out ++ s!"    (m : Machine) (h : StateOk μ cd {low} s m) :\n    Reaches cd code m {goal} := by\n"
-    out := out ++ "  have h' := fn cd hcd m h\n"
-    out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok hcd\n"
+    out := out ++ "  have h' := fn cd m h\n"
+    out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok\n"
     out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok] at h'\n"
     out := out ++ s!"  rw [{", ".intercalate (skips i ++ ["dispatch_hit e"])}]\n"
     out := out ++ "  unfold outcome\n  rw [modulus_ok]\n  exact h'\n\n"
@@ -1384,22 +1384,22 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
   out := out ++ s!"    (h : Reaches cd code m (.reverts [])) : Reaches cd code m {goal} := by\n"
   out := out ++ s!"  rw [{", ".intercalate (skips n ++ ["dispatch_none"])}]\n  exact h\n\n"
   let misses (k : Nat) : String := "".intercalate ((List.range k).map fun j => s!" (miss{j} cd c{j})")
-  let mut chain := s!"(none cd{misses n} _ (revert_sound ctxD_ok hcd none_reverts g{n}))"
+  let mut chain := s!"(none cd{misses n} _ (revert_sound ctxD_ok none_reverts g{n}))"
   for back in List.range n do
     let j := n - 1 - back
-    chain := s!"(forkVal_sound ctxD_ok hcd test{j} g{j}\n" ++
-      s!"  (fun c{j} _ a => seg_sound ctxD_ok hcd enter{j} a fun m b =>\n" ++
-      s!"    F{j}.entry cd hcd{misses j} (hit{j} cd c{j}) m (empty_transfer b))\n" ++
+    chain := s!"(forkVal_sound ctxD_ok test{j} g{j}\n" ++
+      s!"  (fun c{j} _ a => seg_sound ctxD_ok enter{j} a fun m b =>\n" ++
+      s!"    F{j}.entry cd{misses j} (hit{j} cd c{j}) m (empty_transfer b))\n" ++
       s!"  (fun c{j} _ g{j + 1} =>\n  {chain}))"
   out := out ++ "/-- The dispatcher and the functions, put together. -/\n"
-  out := out ++ "theorem run (cd : Call) (hcd : ∀ o, cd o < W) :\n"
+  out := out ++ "theorem run (cd : Call) :\n"
   out := out ++ s!"    Runs cd ctxD.code {goal} :=\n"
   out := out ++ s!"  have h := start_ok μ cd {semD}\n"
-  out := out ++ s!"  (seg_sound ctxD_ok hcd pro h fun _ g0 =>\n  {chain})\n\n"
+  out := out ++ s!"  (seg_sound ctxD_ok pro h fun _ g0 =>\n  {chain})\n\n"
   out := out ++ "/-- On every calldata the code does what the contract says: what the function\n"
   out := out ++ "    with the call's selector does, and a revert if there is none. -/\n"
-  out := out ++ "theorem runs (cd : Call) (hcd : ∀ o, cd o < W) :\n"
-  out := out ++ s!"    Runs cd code {goal} :=\n  run cd hcd\n\n"
+  out := out ++ "theorem runs (cd : Call) :\n"
+  out := out ++ s!"    Runs cd code {goal} :=\n  run cd\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-! ### Tampering -/

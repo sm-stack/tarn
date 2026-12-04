@@ -6,11 +6,15 @@
 //!   sphincs-rs climb <count>    climb(pkSeed, treeWord, leaf, cur, height,
 //!                               path), heights 0 to 24
 //!   sphincs-rs one <height>     one call of `climb`, for its gas
+//!   sphincs-rs forged <file>    the first known answer of `kat.txt` eight
+//!                               times over, each with one hex digit of its
+//!                               signature changed, from its first bytes
+//!                               to its last
 //!
-//! Each line is the call's data after the selector, as hex. No answer is
-//! given: the kernels are run against Solidity. Half the seeds are a valid
-//! key's (low 16 bytes zero) and half the leaves are below 2^10, as the
-//! verifier's are; the rest are any words.
+//! Each line of a climb is the call's data after the selector, as hex. No
+//! answer is given: the kernels are run against Solidity. Half the seeds are
+//! a valid key's (low 16 bytes zero) and half the leaves are below 2^10, as
+//! the verifier's are; the rest are any words.
 
 struct Rng(u64);
 
@@ -65,6 +69,10 @@ fn path(rng: &mut Rng, height: u64) -> Vec<[u8; 32]> {
     words
 }
 
+/// The hex digits of a signature (15,480 of them) that `forged` changes,
+/// one in each copy.
+const FORGED: [usize; 8] = [10, 40, 200, 8500, 8900, 11000, 13200, 15470];
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = args.get(2).and_then(|n| n.parse::<u64>().ok());
@@ -93,8 +101,19 @@ fn main() {
             words.extend(path(&mut rng, height));
             println!("{}", hex(&words));
         }
+        (Some("forged"), _) => {
+            let text = std::fs::read_to_string(&args[2]).expect("the known answers");
+            let fields: Vec<&str> = text.lines().next().expect("a known answer").split(' ').collect();
+            let (key, message, signature) = (fields[0], fields[1], fields[2]);
+            for at in FORGED {
+                let mut digits: Vec<char> = signature.chars().collect();
+                let digit = digits[at].to_digit(16).expect("a hex digit");
+                digits[at] = char::from_digit(digit ^ 1, 16).unwrap();
+                println!("{key} {message} {}", digits.iter().collect::<String>());
+            }
+        }
         _ => {
-            eprintln!("usage: sphincs-rs climb8 <count> | climb <count> | one <height>");
+            eprintln!("usage: sphincs-rs climb8 <count> | climb <count> | one <height> | forged <file>");
             std::process::exit(1);
         }
     }
