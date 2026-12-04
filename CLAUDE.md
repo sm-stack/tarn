@@ -23,6 +23,14 @@ Decisions already made; do not reopen them without being asked:
   `hash2`: about 430 gas per warm call, about 2,900 on the first call of a
   transaction).
 
+- The verifier the language grows toward is StarkWare's STARK verifier for
+  Cairo on Ethereum, which checks Starknet's proofs: its pure pieces, each
+  a contract of its own that the verifier calls (the periodic columns, the
+  constraint polynomial, the OODS check, and what FRI and the Merkle
+  statements compute). A piece is compared with the code deployed on
+  mainnet, under the same call. leanVM's WHIR verifier and the SNARK
+  verifiers are not targets.
+
 - The EVM model is our own, in Lean core. Proving it agrees with an existing
   Lean model is later work, in a separate package.
 - Control flow in the checker: segments between checker states, joined by
@@ -486,7 +494,12 @@ the Rust check (`lift.rs`) runs first.
   deployed for poseidon-solidity's libraries, not a build of ours: solc
   0.7.6, which they are built with, does not run on this machine, and
   solc 0.8.34 via-IR makes the T3 source 58,278 gas and too large to
-  deploy).
+  deploy), and `starknet` (a periodic column of the Cairo verifier,
+  `PedersenHashPointsXColumn`: a polynomial of 512 coefficients modulo the
+  Stark prime by Horner's rule, a fold over the table of coefficients,
+  with the theorem that it is the polynomial's value; its baseline is the
+  code at the column's address on mainnet, and its crate reads the
+  coefficients from the Solidity source).
 
 ### Compiler and Examples
 
@@ -566,6 +579,19 @@ decides whether it runs at all. Measured on Lean 4.33:
   `match` on its result. The kernel unfolds the taller definition first, so
   a lookup left at the head of a term waits while the arithmetic beside it
   is unfolded to nothing.
+- Lean's kernel, comparing two terms whose heads differ, unfolds the
+  taller definition first, and arithmetic is tall: `(a + c) % m` with a
+  literal `c` second is unfolded through `Nat.mod` into `Nat.ble m (a +
+  (c - 1))`, which takes `c` apart one successor at a time. So the check
+  that a function is its kernel (`f.link`) did not end for a `List.foldl`
+  whose step is `Mod.add m acc c` over constants of a billion or more,
+  where the same sums written out end at once: there the heads agree and
+  the operands are compared first. With the constant first, `Mod.add m c
+  acc`, the sum is stuck on `acc` at its first step and the fold of 512
+  coefficients of 252 bits is read in 3 s (`examples/starknet`). The
+  reader does not yet put the operands in that order itself.
+- The column's file is 693 KB for 19,077 bytes of code and takes 36 s and
+  6.6 GB.
 - Reading the permutation written with round functions and folds (634
   bindings, 1,414 nodes) takes 2.0 s and 1.8 GB beyond defining it: 0.16 s
   to read, 0.65 s for the link, 1.2 s to check the nodes' order. One
@@ -656,7 +682,9 @@ copy count and the contract size whenever a fragment has more than one caller.
   `examples/merkle/baseline/` holds `MerkleProofLib.sol` from Solady (MIT)
   and `MerkleProof.sol` and `Hashes.sol` from OpenZeppelin Contracts
   (MIT); `examples/algebra/baseline/src/whir/` holds three field
-  libraries from sol-whir-p3 (MIT). Ask before
+  libraries from sol-whir-p3 (MIT); `examples/starknet/baseline/` holds
+  `PedersenHashPointsXColumn.sol` (Apache-2.0, StarkWare) as verified at
+  its mainnet address, and the code deployed there. Ask before
   anything that would make them public.
 
 ## Code Style

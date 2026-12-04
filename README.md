@@ -389,6 +389,37 @@ a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
 `powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
 `pow` and `rounds`, 99 and 688 of them.
 
+`examples/starknet` is the first piece of a verifier in use: a periodic
+column of StarkWare's STARK verifier for Cairo, which checks Starknet's
+proofs on Ethereum. `PedersenHashPointsXColumn.compute(uint256 x)` is a
+polynomial of 512 coefficients modulo the Stark prime, 2^251 + 17 * 2^192
++ 1, by Horner's rule; here a fold over the table of coefficients:
+
+    def horner : List Nat → Nat → Nat
+      | [], _ => 0
+      | c :: rest, x => rest.foldl (fun acc c => Mod.add stark c (Mod.mul stark acc x)) (Mod.of stark c)
+
+    def pedersenPointsX (x : Nat) : Nat := horner pedersenX x
+
+The baseline is the code at the column's address on mainnet
+(`0xdc596b88...9e70`, fetched with `eth_getCode`), called as the verifier
+calls it. Both give the same word on 5,000 inputs, on the words about the
+prime and on the four values the contract gave on the chain:
+
+| `compute(x)` | size | gas | proof |
+|---|---:|---:|---|
+| deployed, solc 0.6.12 | 19,293 B | 11,090 | none |
+| Adder | 19,077 B | 10,757 | `pedersenX_polynomial` |
+
+`pedersenX_polynomial` says the code returns the sum of `coeffs[i] * x ^
+i` modulo the prime, for every word `x`: `horner_spec` proves Horner's
+rule is that sum, once for any coefficients. The 333 gas are the copies of
+the prime: the contract deployed takes one for each product, in batches
+of seven; the search here puts three under the sum at a time (`--slack
+2`). Putting thirteen at a time would be about 10,360 gas, which the
+search does not find. The kernel does not examine the selector, the
+length of the call's data or a value sent, as the contract deployed does.
+
 ## Layout
 
     formal/Adder/      the Lean library
@@ -427,6 +458,8 @@ a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
                        for it
     examples/calldata/ an array read from calldata: its sum and a polynomial
                        by Horner's rule, with Solidity's checks and without
+    examples/starknet/ a periodic column of the STARK verifier for Cairo, against
+                       the code deployed on mainnet
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
@@ -592,6 +625,9 @@ at its addresses on Ethereum mainnet.
 `examples/merkle/baseline/src/solady/MerkleProofLib.sol` is a copy from
 Solady (MIT), and `openzeppelin/MerkleProof.sol` and `Hashes.sol` are
 copies from OpenZeppelin Contracts (MIT).
+`examples/starknet/baseline/src/PedersenHashPointsXColumn.sol` is a copy
+from StarkWare (Apache-2.0), as verified at the contract's address on
+mainnet, and `baseline/deployed/` holds the code at that address.
 `examples/algebra/baseline/src/whir/` holds `KoalaBear.sol`,
 `KoalaBearExt4.sol` and `KoalaBearExt5.sol` from sol-whir-p3 (MIT, commit
 b82359ec), and `examples/math/baseline/gf128-vectors.txt` the products in
