@@ -158,6 +158,27 @@ once: five of the reduced arguments are kept in memory, stored once and
 loaded at each read, which makes 856 gas of the 870 that a MULMOD a
 product and an argument loaded anew at each read took.
 
+The same two products as sol-whir-p3 computes them, an element packed in
+one word with a coefficient in each 32 bits (`packed4Mul`, `packed5Mul`,
+functions of words alone, copied step for step from
+`KoalaBearExt4._mul_packed` and `KoalaBearExt5._mulPacked`), beside that
+library behind one external function (solc 0.8.34, via-IR, 500 runs; all
+agree on 5,000 inputs):
+
+| product of packed elements | Adder | sol-whir-p3, solc 0.8.34 |
+|---|---:|---:|
+| quartic: sixteen products of coefficients | 196 B, 458 gas | 227 B, 573 gas |
+| quintic: five integer products of several coefficients each | 240 B, 501 gas | 420 B, 610 gas |
+
+Most of the difference is the call and not the arithmetic: a Solidity
+external function that only returns `a ^ b` takes 155 gas, and the same
+as a kernel 28. Without those, the arithmetic is about 430 and 473 gas
+here and 418 and 455 from solc, which that library pays where it calls
+the product inside a verifier. The quintic written as its definition
+reads (`ext5Mul`, 856 gas) costs nearly twice the packed one: multiplying
+several coefficients in one integer product is a choice of the source,
+which the compiler does not make.
+
 A kernel's modulus is its own. `goldRound` in the same example is one round
 of a permutation over the Goldilocks prime, 2^64 - 2^32 + 1, written with
 `Mod.add gold a b`, `Mod.mul` and `Mod.neg`: 113 B and 291 gas, against 274 B
@@ -196,6 +217,26 @@ Three more kernels cover the rest of the word operations:
 arithmetic: the kernel makes the three requirements solc adds and reverts
 with the same 36 bytes of `Panic(0x11)` or `Panic(0x12)`. It takes 120 B and
 148 gas against 145 B and 278 (`checked_bytecode`).
+
+`gf128Mul` and `gf128MulBits` multiply in the binary field of 2^128
+elements as leanVM writes it: polynomials over GF(2) modulo
+x^64 + x^4 + x^3 + x + 1, and over those y^2 = x y + 1. The EVM has no
+product without carries, and the two differ in how they make one: a bit
+of an operand at a time, or by integer products of words that keep one
+bit in five (twenty-five for a product of two words, twice). No
+implementation of this field for the EVM is known, so they are run
+against a Solidity that follows the definition with a loop, on leanVM's
+vectors and 5,000 inputs, and against each other:
+
+| product in GF(2^128) | size | gas | proof |
+|---|---:|---:|---|
+| Solidity, a loop over the bits, solc 0.8.34 | 322 B | 22,892 | none |
+| Adder, a bit at a time | 2,010 B | 4,531 | `gf128Bits_bytecode` |
+| Adder, integer products | 642 B | 1,364 | `gf128_bytecode` |
+
+Of the 1,364 gas, 250 is the fifty MULs and about 640 is moving operands
+on the stack (152 DUP, 52 SWAP, 12 POP). Compiled as written, with nothing
+shared, it is 1,519 B and 1,298 gas (`--share 0`).
 
 `log2` is compared on words of every size, and `ints` on every pair of the
 edges of the signed range before any random word: what the signed
@@ -367,9 +408,10 @@ solc's 102 B and 246.
                        version
     examples/algebra/  field arithmetic written plainly, for what sharing and
                        folding save; another modulus, and a contract of two
-    examples/math/     word arithmetic only: the 512-bit mulDiv, log2, and
+    examples/math/     word arithmetic only: the 512-bit mulDiv, log2,
                        one-line functions of words and of signed numbers,
-                       against Solidity and hand-written Yul
+                       against Solidity and hand-written Yul, and the
+                       product in a binary field of 2^128 elements
     examples/babyjubjub/
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
@@ -509,3 +551,7 @@ at its addresses on Ethereum mainnet.
 `examples/merkle/baseline/src/solady/MerkleProofLib.sol` is a copy from
 Solady (MIT), and `openzeppelin/MerkleProof.sol` and `Hashes.sol` are
 copies from OpenZeppelin Contracts (MIT).
+`examples/algebra/baseline/src/whir/` holds `KoalaBear.sol`,
+`KoalaBearExt4.sol` and `KoalaBearExt5.sol` from sol-whir-p3 (MIT, commit
+b82359ec), and `examples/math/baseline/gf128-vectors.txt` the products in
+leanVM's tests (MIT or Apache-2.0, commit 93a082ff).

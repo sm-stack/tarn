@@ -396,10 +396,15 @@ the Rust check (`lift.rs`) runs first.
   written with `Build` over the Goldilocks prime), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
-  an ordinary function, and one-line library functions), `algebra`
+  an ordinary function, one-line library functions, and the product in the
+  binary field of 2^128 elements as leanVM writes it, a bit at a time and
+  by integer products, against a Solidity that follows the definition
+  and leanVM's vectors), `algebra`
   (field arithmetic written plainly, for what sharing and folding save,
   and as an ordinary function; a round over the Goldilocks prime, and a
-  contract of that and a BN254 function), `calldata` (an array read from
+  contract of that and a BN254 function; the products in two extensions
+  of the KoalaBear field, as their definitions read and, on elements
+  packed in one word, as sol-whir-p3 computes them, beside that library), `calldata` (an array read from
   calldata: its sum, a state of words, and a polynomial by Horner's rule, a
   residue and a word, each with Solidity's checks and without; inputs laid
   out as the ABI does come from its crate), `merkle` (a Merkle path of Keccak-256
@@ -580,7 +585,8 @@ copy count and the contract size whenever a fragment has more than one caller.
   from poseidon-solidity (MIT) and the code deployed from them;
   `examples/merkle/baseline/` holds `MerkleProofLib.sol` from Solady (MIT)
   and `MerkleProof.sol` and `Hashes.sol` from OpenZeppelin Contracts
-  (MIT). Ask before
+  (MIT); `examples/algebra/baseline/src/whir/` holds three field
+  libraries from sol-whir-p3 (MIT). Ask before
   anything that would make them public.
 
 ## Code Style

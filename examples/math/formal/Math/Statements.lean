@@ -16,6 +16,13 @@ with `Call`, `W` and `Outcome` from `Lang.lean`. It takes nothing else
 of `Lang.lean`, and nothing of `Build.lean`: no node, no `eval`, no
 `outcome`.
 
+`gf128_bytecode` and `gf128Bits_bytecode` state two more ordinary
+functions (`Math/Gf128.lean`), read the same way: each is a function of
+words. Neither says its function is the product of the binary field of
+2^128 elements its comment describes, nor that the two are one function:
+that is checked only by running them on leanVM's vectors, beside a
+Solidity that follows the definition, and one beside the other.
+
 Each theorem says the bytes compute the kernel. That `mulDiv` is `a * b / d`
 rounded down, or that a kernel of `words` is the function its comment names,
 is not proved here.
@@ -33,6 +40,9 @@ import Math.Checked
 import Math.CheckedArtifact
 import Math.MulDivPlain
 import Math.MulDivPlainArtifact
+import Math.Gf128
+import Math.Gf128Artifact
+import Math.Gf128BitsArtifact
 
 open Adder
 
@@ -48,6 +58,8 @@ example : (compile log2).modulus = P := rfl
 example : (compile ints).modulus = P := rfl
 example : (compile checked).modulus = P := rfl
 example : (compile mulDivPlain.kernel).modulus = P := rfl
+example : (compile gf128Mul.kernel).modulus = P := rfl
+example : (compile gf128MulBits.kernel).modulus = P := rfl
 
 /-- The bytes compiled from `mulDiv`. -/
 def mulDivCode : List Nat := MulDivArtifact.code
@@ -130,5 +142,32 @@ theorem mulDivPlain_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
 /-- info: 'Math.mulDivPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms mulDivPlain_bytecode
+
+/-- The bytes compiled from the function `gf128Mul`. -/
+def gf128Code : List Nat := Gf128Artifact.code
+
+/-- On every call the code returns the word `gf128Mul` gives for the two
+    argument words. -/
+theorem gf128_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Returns cd gf128Code [gf128Mul (cd 4) (cd 36)] := by
+  have h : Returns cd gf128Code (denote gf128Mul.kernel cd) := Gf128Artifact.returns cd hcd
+  rwa [gf128Mul.denote] at h
+
+/-- info: 'Math.gf128_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms gf128_bytecode
+
+/-- The bytes compiled from the function `gf128MulBits`. -/
+def gf128BitsCode : List Nat := Gf128BitsArtifact.code
+
+/-- On every call the code returns the word `gf128MulBits` gives for the two
+    argument words. -/
+theorem gf128Bits_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd gf128BitsCode [gf128MulBits (cd 4) (cd 36)] := by
+  have h : Returns cd gf128BitsCode (denote gf128MulBits.kernel cd) := Gf128BitsArtifact.returns cd hcd
+  rwa [gf128MulBits.denote] at h
+
+/-- info: 'Math.gf128Bits_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms gf128Bits_bytecode
 
 end Math

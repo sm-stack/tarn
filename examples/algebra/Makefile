@@ -7,6 +7,7 @@ ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
 EVMRUN  := $(ROOT)/target/release/evmrun
 OUT     := baseline/out-r500/Algebra.sol
+OUTP    := baseline/out-r500/Packed.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
 # both(uint256,uint256)
@@ -19,6 +20,8 @@ GOLD    := 8f991d8f
 EXT4    := f889299e
 # ext5Mul(uint256[5],uint256[5])
 EXT5    := c7d37cad
+# mul(uint256,uint256)
+PACKED  := c8a4ac9c
 # Every argument word of a product below the KoalaBear modulus.
 BELOW4  := cap:0:2130706433 cap:1:2130706433 cap:2:2130706433 cap:3:2130706433 cap:4:2130706433 cap:5:2130706433 cap:6:2130706433 cap:7:2130706433
 BELOW5  := $(BELOW4) cap:8:2130706433 cap:9:2130706433
@@ -58,6 +61,9 @@ tamper: lean
 	cd formal && $(GEN) ext5 tamper Algebra.Ext5Tamper Algebra.Ext5Artifact ../artifacts/ext5.hex ../artifacts/ext5.ir ../artifacts/ext5.plan Ext5Tamper.lean
 	cd formal && lake env lean Ext4Tamper.lean && lake env lean Ext4FactsTamper.lean && lake env lean Ext5FactsTamper.lean
 	cd formal && lake env lean Ext5Tamper.lean
+	# The same products on packed words: no modulus, word instructions alone.
+	cd formal && $(GEN) packed4 tamper Algebra.Packed4Tamper Algebra.Packed4Artifact ../artifacts/packed4.hex ../artifacts/packed4.ir ../artifacts/packed4.plan Packed4Tamper.lean
+	cd formal && lake env lean Packed4Tamper.lean
 	grep -q "a word read from another place in memory" formal/Ext5Tamper.lean
 	grep -q "one bit of the modulus" formal/Tamper.lean
 	grep -q "one bit of the modulus" formal/GoldTamper.lean
@@ -73,6 +79,10 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Koala.json artifacts/ext5.hex 10 5000 $(EXT5)
 	$(EVMRUN) diff $(OUT)/KoalaLazy.json artifacts/ext4.hex 8 5000 $(EXT4) $(BELOW4)
 	$(EVMRUN) diff $(OUT)/KoalaLazy.json artifacts/ext5.hex 10 5000 $(EXT5) $(BELOW5)
+	# The products on packed words, against sol-whir-p3's library: on any
+	# words, since both are the same arithmetic of words.
+	$(EVMRUN) diff $(OUTP)/Packed4.json artifacts/packed4.hex 2 5000 $(PACKED)
+	$(EVMRUN) diff $(OUTP)/Packed5.json artifacts/packed5.hex 2 5000 $(PACKED)
 	# The contract of two moduli, under each selector and under one neither has.
 	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 2 5000 $(BOTH)
 	$(EVMRUN) diff $(OUT)/Mixed.json artifacts/mixed.hex 3 5000 $(GOLD)
@@ -88,23 +98,28 @@ gas: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed Algebra.Koala
+	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed Algebra.Koala Algebra.Packed
 	cd formal && $(EXPORT) plain > ../out/plain.graph && $(EXPORT) both > ../out/both.graph
 	cd formal && $(EXPORT) ext4 > ../out/ext4.graph && $(EXPORT) ext5 > ../out/ext5.graph
 	cd formal && $(EXPORT) gold > ../out/gold.graph && $(EXPORT) mixed > ../out/mixed.graph
+	cd formal && $(EXPORT) packed4 > ../out/packed4.graph && $(EXPORT) packed5 > ../out/packed5.graph
 	$(ADDER) lean out/plain.graph artifacts plain
 	$(ADDER) lean out/both.graph artifacts both
 	$(ADDER) lean out/gold.graph artifacts gold
 	$(ADDER) lean out/mixed.graph artifacts mixed
 	$(ADDER) lean out/ext4.graph artifacts ext4
 	$(ADDER) lean out/ext5.graph artifacts ext5
+	$(ADDER) lean out/packed4.graph artifacts packed4
+	$(ADDER) lean out/packed5.graph artifacts packed5
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed Algebra.Koala
+	cd formal && lake build Algebra.Plain Algebra.Both Algebra.Gold Algebra.Mixed Algebra.Koala Algebra.Packed
 	cd formal && $(GEN) ext4 artifact Algebra.Ext4Artifact ../artifacts/ext4.hex ../artifacts/ext4.ir ../artifacts/ext4.facts ../artifacts/ext4.wit Algebra/Ext4Artifact.lean
 	cd formal && $(GEN) ext5 structured Algebra.Ext5Artifact ../artifacts/ext5.hex ../artifacts/ext5.ir ../artifacts/ext5.facts ../artifacts/ext5.plan Algebra/Ext5Artifact.lean
+	cd formal && $(GEN) packed4 structured Algebra.Packed4Artifact ../artifacts/packed4.hex ../artifacts/packed4.ir ../artifacts/packed4.facts ../artifacts/packed4.plan Algebra/Packed4Artifact.lean
+	cd formal && $(GEN) packed5 structured Algebra.Packed5Artifact ../artifacts/packed5.hex ../artifacts/packed5.ir ../artifacts/packed5.facts ../artifacts/packed5.plan Algebra/Packed5Artifact.lean
 	# Each function of the contract against its own kernel of words and modulus.
 	cd formal && $(GEN) mixed contract Algebra.MixedArtifact ../artifacts/mixed.hex ../artifacts/mixed.ir ../artifacts/mixed.facts ../artifacts/mixed.plan Algebra/MixedArtifact.lean
 	cd formal && $(GEN) gold structured Algebra.GoldArtifact ../artifacts/gold.hex ../artifacts/gold.ir ../artifacts/gold.facts ../artifacts/gold.plan Algebra/GoldArtifact.lean

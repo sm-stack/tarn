@@ -1,0 +1,67 @@
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 4
+W 36
+U 3
+U 80
+U a0
+U c0
+U e0
+U 7f000001
+U ffffffff
+shrby 7 1
+shrby 6 1
+D 11 9
+shrby 5 1
+D 13 9
+shrby 4 1
+D 15 9
+shrby 7 2
+shrby 6 2
+D 18 9
+shrby 5 2
+D 20 9
+shrby 4 2
+D 22 9
+wmul 10 17
+wmul 12 23
+wmul 14 21
+wadd 25 26
+wmul 16 19
+wadd 27 28
+wmul 3 29
+wadd 24 30
+wmul 10 19
+wmul 12 17
+wadd 32 33
+wmul 14 23
+wmul 16 21
+wadd 35 36
+wmul 3 37
+wadd 34 38
+wmul 10 21
+wmul 12 19
+wadd 40 41
+wmul 14 17
+wadd 42 43
+wmul 16 23
+wmul 3 45
+wadd 44 46
+wmul 10 23
+wmul 12 21
+wadd 48 49
+wmul 14 19
+wadd 50 51
+wmul 16 17
+wadd 52 53
+wmod 31 8
+shlby 7 55
+wmod 39 8
+shlby 6 57
+or 56 58
+wmod 47 8
+shlby 5 60
+or 59 61
+wmod 54 8
+shlby 4 63
+or 62 64
+O 65

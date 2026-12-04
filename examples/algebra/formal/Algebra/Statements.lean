@@ -20,6 +20,13 @@ another number: the Goldilocks prime, which the function names in each
 products in the quartic and the quintic extension of the KoalaBear field
 (`Algebra/Koala.lean`), modulo that field's order.
 
+`packed4_bytecode` and `packed5_bytecode` state the same two products as
+sol-whir-p3 computes them, on elements packed in one word
+(`Algebra/Packed.lean`): functions of words alone, read with the word
+arithmetic of `Plain.lean`. Neither says its function is the product of
+`ext4Mul` or `ext5Mul`: that is checked only by running the Solidity they
+follow.
+
 `mixed_bytecode` is about one contract of `both` and `goldRound`: two
 functions with different moduli. Its meaning is `dispatch` (`Dispatch.lean`),
 which gives each call to the kernel its selector names.
@@ -36,6 +43,9 @@ import Algebra.MixedArtifact
 import Algebra.Koala
 import Algebra.Ext4Artifact
 import Algebra.Ext5Artifact
+import Algebra.Packed
+import Algebra.Packed4Artifact
+import Algebra.Packed5Artifact
 
 open Adder
 
@@ -54,6 +64,11 @@ example : (compile goldRound.kernel).modulus = gold := rfl
 /-- The modulus of the two products' kernels is the KoalaBear field's order. -/
 example : (compile ext4Mul.kernel).modulus = koala := rfl
 example : (compile ext5Mul.kernel).modulus = koala := rfl
+
+/-- The products on packed words name no modulus and reduce by none: each
+    `%` there is a MOD of words. -/
+example : (compile packed4Mul.kernel).modulus = P := rfl
+example : (compile packed5Mul.kernel).modulus = P := rfl
 
 /-- The bytes compiled from `plain`. -/
 def plainCode : List Nat := PlainArtifact.code
@@ -123,6 +138,34 @@ theorem ext5_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
 /-- info: 'Algebra.ext5_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms ext5_bytecode
+
+/-- The bytes compiled from the function `packed4Mul`. -/
+def packed4Code : List Nat := Packed4Artifact.code
+
+/-- On every call the code returns the word `packed4Mul` gives for the two
+    argument words. -/
+theorem packed4_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd packed4Code [packed4Mul (cd 4) (cd 36)] := by
+  have h : Returns cd packed4Code (denote packed4Mul.kernel cd) := Packed4Artifact.returns cd hcd
+  rwa [packed4Mul.denote] at h
+
+/-- info: 'Algebra.packed4_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms packed4_bytecode
+
+/-- The bytes compiled from the function `packed5Mul`. -/
+def packed5Code : List Nat := Packed5Artifact.code
+
+/-- On every call the code returns the word `packed5Mul` gives for the two
+    argument words. -/
+theorem packed5_bytecode (cd : Call) (hcd : ∀ o, cd o < W) :
+    Returns cd packed5Code [packed5Mul (cd 4) (cd 36)] := by
+  have h : Returns cd packed5Code (denote packed5Mul.kernel cd) := Packed5Artifact.returns cd hcd
+  rwa [packed5Mul.denote] at h
+
+/-- info: 'Algebra.packed5_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms packed5_bytecode
 
 /-- The bytes compiled from `mixed`. -/
 def mixedCode : List Nat := MixedArtifact.code

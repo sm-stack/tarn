@@ -10,6 +10,7 @@ OUT     := baseline/out-r500/MulDiv.sol
 OUTW    := baseline/out-r500/Words.sol
 OUTB    := baseline/out-r500/Bits.sol
 OUTC    := baseline/out-r500/Checked.sol
+OUTG    := baseline/out-r500/Gf128.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
 # mulDiv(uint256,uint256,uint256)
@@ -22,6 +23,8 @@ LOG2    := 5456bf13
 INTS    := 678ef03f
 # checked(uint256,uint256,uint256,uint256)
 CHECKED := 1239168b
+# gf128Mul(uint256,uint256)
+GF128   := 0d05fdbe
 # 2^128, 2^128 - 1, 0, 1 and 2^256 - 1: products and sums at the edge of a word.
 HALF    := 0000000000000000000000000000000100000000000000000000000000000000
 BELOW   := 00000000000000000000000000000000ffffffffffffffffffffffffffffffff
@@ -59,7 +62,7 @@ lean:
 # mulDiv's kernel of words.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain; do \
+	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain gf128:Gf128; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k tamper Math.$${m}Tamper Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.plan $${m}Tamper.lean && \
 	  lake env lean $${m}Tamper.lean || exit 1; done
@@ -107,6 +110,13 @@ diff: tools harness
 	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) cap:0:4000000000 cap:1:4000000000
 	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) cap:0:4000000000 cap:1:4000000000 cap:3:3
 	$(EVMRUN) diff $(OUTC)/Checked.json artifacts/checked.hex 4 5000 $(CHECKED) bits:0 bits:1 bits:2
+	# The product in a binary field, by integer products and a bit at a time:
+	# leanVM's vectors with their answers first, then any words, against the
+	# Solidity that follows the definition; then one against the other on
+	# words of every size.
+	$(EVMRUN) diff $(OUTG)/Gf128.json artifacts/gf128.hex 2 5000 $(GF128) in:baseline/gf128-vectors.txt
+	$(EVMRUN) diff $(OUTG)/Gf128.json artifacts/gf128-bits.hex 2 5000 $(GF128) in:baseline/gf128-vectors.txt
+	$(EVMRUN) diff artifacts/gf128-bits.hex artifacts/gf128.hex 2 5000 $(GF128) bits:0 bits:1
 
 gas: tools harness
 	mkdir -p out
@@ -119,14 +129,14 @@ gas: tools harness
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain
-	cd formal && for k in muldiv words log2 ints checked muldiv-plain; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in muldiv words log2 ints checked muldiv-plain; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain Math.Gf128
+	cd formal && for k in muldiv words log2 ints checked muldiv-plain gf128 gf128-bits; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in muldiv words log2 ints checked muldiv-plain gf128 gf128-bits; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain
-	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain; do \
+	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain Math.Gf128
+	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain gf128:Gf128 gf128-bits:Gf128Bits; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Math.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Math/$${m}Artifact.lean || exit 1; done
