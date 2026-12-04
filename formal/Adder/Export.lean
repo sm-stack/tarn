@@ -31,6 +31,7 @@ def exportNode : Node → String
   | .read x => s!"read {x}"
   | .size => "size"
   | .value => "value"
+  | .keccak args => s!"keccak {" ".intercalate (args.map toString)}"
   | .num c => s!"U {hexDigits c}"
   | .ofWord x => s!"F {x}"
   | .op o args => s!"{opName o} {" ".intercalate (args.map toString)}"

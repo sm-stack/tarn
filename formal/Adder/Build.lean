@@ -71,6 +71,10 @@ def calldataSize : K Word := emitWord .size
 /-- The value sent with the call. -/
 def sentValue : K Word := emitWord .value
 
+/-- The hash of these words, one after another: the chain's, Keccak-256 on
+    the EVM. -/
+def hashWords (words : List Word) : K Word := emitWord (.keccak (words.map (·.id)))
+
 /-- This number as a word. -/
 def num (c : Nat) : K Word := emitWord (.num c)
 

@@ -10,7 +10,7 @@
 //!
 //! Nothing here is checked: the Lean checker reads what this writes.
 
-use crate::graph::{Body, FGraph, FNode};
+use crate::graph::{hashed, Body, FGraph, FNode};
 use crate::lower::{LOp, Lowered};
 use ruint::aliases::U256;
 use std::collections::HashMap;
@@ -99,6 +99,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::WAddMod(a, b, m) => ("waddmod", vec![a, b, m]),
         LOp::WMulMod(a, b, m) => ("wmulmod", vec![a, b, m]),
         LOp::Read(a) => ("read", vec![a]),
+        LOp::Hash(count, words) => ("keccak", hashed(count, &words).to_vec()),
         LOp::Size => ("size", vec![]),
         LOp::Value => ("value", vec![]),
         _ => return None,
@@ -110,6 +111,7 @@ fn exact_args(node: &FNode) -> Vec<u32> {
     match *node {
         FNode::IsZero(a) | FNode::Not(a) | FNode::Read(a) => vec![a],
         FNode::Size | FNode::Value => vec![],
+        FNode::Hash(count, words) => hashed(count, &words).to_vec(),
         FNode::Eq(a, b)
         | FNode::Lt(a, b)
         | FNode::And(a, b)

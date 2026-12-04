@@ -227,6 +227,31 @@ Decisions already made; do not reopen them without being asked:
   Solidity's ABI lays it out, with Solidity's checks (`sumChecked`,
   `hornerChecked`: the length and offset below 2^64, the data long enough,
   no value sent) and without them.
+- A hash is no function defined here. A call also carries the chain it
+  runs on (`Chain`, a field of `Call`, in `Lang.lean`), which gives the
+  hash of any bytes, and nothing is assumed of it: every theorem holds for
+  every hash function, and the EVM's is Keccak-256. What a precompile
+  computes goes into `Chain` the same way, later. `Call.hashWords` is the
+  chain's hash of some words' bytes, as a word; the node `keccak args`, the
+  function `keccak cd [a, b]` of `Plain.lean` and KECCAK256 in `Evm.lean`
+  are all that (`Build` has `hashWords`). The model's KECCAK256 takes
+  whole words of memory from an aligned offset and fails on a word never
+  written. The lower check follows it at a literal offset and length over
+  words whose tags are the node's arguments, in order (`ccall`, with
+  `checkOuts`); the upper rule says a hash is the source's where each
+  argument is exactly the source's (`exactArgs`). The optimizer stores the
+  words at offset 0 and hashes them there each time (`LOp::Hash`); what
+  else it keeps in memory starts after the words returned or the widest
+  hash, whichever is more (`Lowered::scratch`). The reader takes a hash
+  of one word or of two (`E.hash1`, `E.hash2`). `examples/merkle` checks
+  a Merkle path, its depth an input, beside Solady's and OpenZeppelin's
+  libraries; each `Statements.lean` with a hash says that the theorems
+  hold for every hash function.
+- A turn of a loop is scheduled to the layout its head expects: of the
+  schedules the search ends with, the one cheapest after the swaps that
+  bring it there (`run_to`), the cheapest before them kept on a tie.
+  Taking the cheapest before and then settling cost Horner's rule 6 gas a
+  turn.
 - A loop's count is a node (`loop b count init j`: as many turns as node
   `count`'s value), not a calldata offset: an array's length is read at an
   offset that is computed. The lower check enters a loop with the counter
@@ -297,11 +322,12 @@ Decisions already made; do not reopen them without being asked:
 The language today is part of the target: `input`, `const`, `add`, `mul` and
 `neg` modulo the kernel's modulus, the word operations above, `ite`, `loop`
 with `pick`, `require`, and what a call brings: a calldata word at a
-computed offset, the data's length, the value sent. A loop's count is a
+computed offset, the data's length, the value sent, and the hash of whole
+words. A loop's count is a
 node of the kernel, its state is residues, words or both, its body sees
 only its state and the turns left, and loops do not nest. A revert carries
-bytes fixed in the kernel. Memory a kernel writes, hashing and precompiles
-are goals, not features.
+bytes fixed in the kernel. Memory a kernel writes, a hash of bytes that are
+not whole words and precompiles are goals, not features.
 
 ## Commands
 
@@ -376,7 +402,11 @@ the Rust check (`lift.rs`) runs first.
   contract of that and a BN254 function), `calldata` (an array read from
   calldata: its sum, a state of words, and a polynomial by Horner's rule, a
   residue and a word, each with Solidity's checks and without; inputs laid
-  out as the ABI does come from its crate) and `poseidon` (the Poseidon of circom's
+  out as the ABI does come from its crate), `merkle` (a Merkle path of Keccak-256
+  read from calldata, its depth an input, with Solidity's checks and
+  without, and one hash of two words; its baselines are Solady's
+  `MerkleProofLib` and OpenZeppelin's `MerkleProof`, each behind one
+  external function; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
   library, T3 and T4, as ordinary functions; its baseline is the code
   deployed for poseidon-solidity's libraries, not a build of ours: solc
   0.7.6, which they are built with, does not run on this machine, and
@@ -405,6 +435,11 @@ kernel read from an ordinary function the three are the function,
 bytes of an error and `maskFor` from `Lang.lean`): the kernel language is
 not among them. Say in each
 `Statements.lean` which it is.
+
+- The hash is a parameter: `Chain` in `Lang.lean`. A theorem about a kernel
+  that hashes says nothing of Keccak-256 itself, and that KECCAK256 on a
+  real chain is the model's (the bytes of whole words, big end first) is
+  checked only by the revm run.
 
 - A kernel's modulus is part of what is read: `Compiled.modulus` and its
   default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the
@@ -542,7 +577,10 @@ copy count and the contract size whenever a fragment has more than one caller.
   of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
   Labs), as `examples/babyjubjub/baseline/` does of `LibBabyJubJub.sol`;
   `examples/poseidon/baseline/` holds `PoseidonT3.sol` and `PoseidonT4.sol`
-  from poseidon-solidity (MIT) and the code deployed from them. Ask before
+  from poseidon-solidity (MIT) and the code deployed from them;
+  `examples/merkle/baseline/` holds `MerkleProofLib.sol` from Solady (MIT)
+  and `MerkleProof.sol` and `Hashes.sol` from OpenZeppelin Contracts
+  (MIT). Ask before
   anything that would make them public.
 
 ## Code Style

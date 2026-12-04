@@ -78,6 +78,13 @@ pub enum FNode {
     /// The length of the call's data, and the value sent with the call.
     Size,
     Value,
+    /// The hash of that many of these words, one after another: up to four.
+    Hash(u8, [u32; 4]),
+}
+
+/// The words a hash takes.
+pub fn hashed(count: u8, words: &[u32; 4]) -> &[u32] {
+    &words[..count as usize]
 }
 
 impl FNode {
@@ -99,6 +106,13 @@ impl FNode {
             Input(_) | Const(_) | Var(_) | Loop(..) | Word(_) | Num(_) | Pick(..) => *self,
             WVar(_) | WLoop(..) | Size | Value => *self,
             Read(a) => Read(to(a)),
+            Hash(count, words) => {
+                let mut read = words;
+                for word in &mut read[..count as usize] {
+                    *word = to(*word);
+                }
+                Hash(count, read)
+            }
             Add(a, b) => Add(to(a), to(b)),
             Mul(a, b) => Mul(to(a), to(b)),
             Ite(c, x, y) => Ite(to(c), to(x), to(y)),
@@ -309,6 +323,7 @@ impl FGraph {
                     out.loop_out(spec, j, matches!(node, FNode::WLoop(..)))
                 }
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
+                hash @ FNode::Hash(..) => out.node(hash.reading(t)),
                 FNode::Ite(c, x, y) => out.node(FNode::Ite(t(c), t(x), t(y))),
                 FNode::Neg(a) => out.node(FNode::Neg(t(a))),
                 FNode::OfWord(a) => out.node(FNode::OfWord(t(a))),
@@ -489,6 +504,7 @@ impl FGraph {
                 FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
+                FNode::Hash(..) => panic!("a hash is not evaluated here"),
                 FNode::Neg(a) => (p - v[a as usize] % p) % p,
                 FNode::Word(offset) => word(offset),
                 FNode::Num(c) => c,
@@ -545,7 +561,7 @@ impl FGraph {
 /// `A x y`, `M x y`, `T c x y`, `L body count j init...`, `G x` for a negation,
 /// `W offset`, `U hex`, `F x`, `R bits x`, `E x y`, `S x y`, `Z x` and `D x y`
 /// for the words, `read x` for the calldata word at a computed offset,
-/// `size` and `value` for the call's, `WV j` and `WL body count j init...`
+/// `size` and `value` for the call's, `keccak x...` for a hash, `WV j` and `WL body count j init...`
 /// for a parameter and a loop's result kept as words, `wadd x y` and the like for their arithmetic, `K mask j
 /// entries...` for a table entry chosen by parameter `j`, naming earlier
 /// lines by position), then `O` and the outputs,
@@ -672,6 +688,14 @@ pub fn parse(text: &str) -> Parsed {
             "WV" => graph.node(FNode::WVar(number(0))),
             "read" => graph.node(FNode::Read(at(0))),
             "size" => graph.node(FNode::Size),
+            "keccak" => {
+                assert!(args.len() <= 4, "a hash of more than four words");
+                let mut words = [0u32; 4];
+                for (i, word) in words.iter_mut().enumerate().take(args.len()) {
+                    *word = at(i);
+                }
+                graph.node(FNode::Hash(args.len() as u8, words))
+            }
             "value" => graph.node(FNode::Value),
             "O" => {
                 outputs = (0..args.len()).map(at).collect();
@@ -751,6 +775,10 @@ impl FGraph {
                 FNode::WVar(j) => format!("WV {j}\n"),
                 FNode::Read(a) => format!("read {a}\n"),
                 FNode::Size => "size\n".to_string(),
+                FNode::Hash(count, words) => {
+                    let words: Vec<String> = hashed(count, &words).iter().map(|word| word.to_string()).collect();
+                    format!("keccak {}\n", words.join(" "))
+                }
                 FNode::Value => "value\n".to_string(),
             };
         }

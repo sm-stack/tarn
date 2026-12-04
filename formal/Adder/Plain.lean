@@ -19,7 +19,8 @@ here leaves them: `Read.lean` refuses a number that is not. A function that
 may revert returns an `Outcome` (`Lang.lean`) and asks with `.require`. A
 loop is `iterate`, whose state is a number or a tuple of numbers of any
 kind. A function may take the call itself and read its data at an offset it
-computes, its length and the value sent (`dataSize`, `callValue`).
+computes, its length and the value sent (`dataSize`, `callValue`), and
+hash words (`keccak`).
 Not here: signed arithmetic.
 -/
 import Adder.Lang
@@ -152,6 +153,12 @@ def dataSize (cd : Call) : Nat := cd.size % 2 ^ 256
 
 /-- The value sent with the call, as CALLVALUE leaves it. -/
 def callValue (cd : Call) : Nat := cd.value % 2 ^ 256
+
+/-- The hash of some words, as KECCAK256 leaves it: the hash the call's
+    chain gives (`Chain`, in `Lang.lean`) of their bytes, thirty-two a word,
+    big end first, one word after another. Nothing is assumed of that hash;
+    on the EVM it is Keccak-256. -/
+def keccak (cd : Call) (words : List Nat) : Nat := cd.hashWords words
 
 /-! ### A loop
 

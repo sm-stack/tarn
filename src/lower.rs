@@ -6,7 +6,7 @@
 //! word. With a modulus of 31 or 64 bits most products fit; with one of 254
 //! only a product with a small constant does.
 
-use crate::graph::{Body, FGraph, FNode};
+use crate::graph::{hashed, Body, FGraph, FNode};
 use crate::period::{self, Period, Shape};
 use ruint::aliases::U256;
 use std::collections::HashSet;
@@ -73,6 +73,9 @@ pub enum LOp {
     Value,
     /// The turns a loop's body has left, as a word: its counter.
     Turns,
+    /// The hash of that many of these words: stored from offset 0 on, then
+    /// KECCAK256.
+    Hash(u8, [u32; 4]),
 }
 
 impl LOp {
@@ -93,6 +96,7 @@ impl LOp {
             LOp::SDiv(a, b) | LOp::SMod(a, b) | LOp::SLt(a, b) | LOp::WExp(a, b) => vec![(a, true), (b, true)],
             LOp::WAddMod(a, b, n) | LOp::WMulMod(a, b, n) => vec![(a, true), (b, true), (n, true)],
             LOp::Read(a) => vec![(a, true)],
+            LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
             LOp::Size | LOp::Value | LOp::Turns => vec![],
         }
@@ -134,6 +138,11 @@ impl LOp {
             LOp::SLt(..) => LOp::SLt(to[0], to[1]),
             LOp::WExp(..) => LOp::WExp(to[0], to[1]),
             LOp::Read(_) => LOp::Read(to[0]),
+            LOp::Hash(count, _) => {
+                let mut words = [0u32; 4];
+                words[..count as usize].copy_from_slice(&to[..count as usize]);
+                LOp::Hash(count, words)
+            }
             leaf => leaf,
         }
     }
@@ -193,6 +202,8 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Ite(..) => 25,
         LOp::Var(_) | LOp::LoopOut(..) | LOp::OfWord(_) | LOp::Num(_) | LOp::Turns => 0,
         LOp::Read(_) => 3,
+        // A PUSH and an MSTORE a word, the length and the offset, and 30 with 6 a word.
+        LOp::Hash(count, _) => 35 + 12 * *count as u64,
         LOp::Size | LOp::Value => 2,
         LOp::Word(_) => 6,
         LOp::Neg(_) => 6,
@@ -280,6 +291,7 @@ fn lower_graph(
             FNode::WVar(_) => (LOp::Turns, U256::MAX, true),
             FNode::Read(a) => (LOp::Read(a), U256::MAX, true),
             FNode::Size => (LOp::Size, U256::MAX, true),
+            FNode::Hash(count, words) => (LOp::Hash(count, words), U256::MAX, true),
             FNode::Value => (LOp::Value, U256::MAX, true),
             // The checker wants every entry below p.
             FNode::Pick(t, mask, _) => (LOp::Pick(t, mask), reduced, false),
@@ -677,6 +689,16 @@ pub fn graph_shapes(g: &FGraph) -> Vec<Shape> {
 }
 
 impl Lowered {
+    /// The words of memory from offset 0 that hashing uses, here and in the
+    /// loop bodies: what else is kept in memory starts after them.
+    pub fn scratch(&self) -> usize {
+        let own = self.ops.iter().filter_map(|op| match op {
+            LOp::Hash(count, _) => Some(*count as usize),
+            _ => None,
+        });
+        own.chain(self.loops.iter().map(|l| l.body.scratch())).max().unwrap_or(0)
+    }
+
     /// The recorded products that were left unreduced.
     fn lazy_products(&self) -> Vec<u32> {
         (0..self.ops.len()).filter(|&i| matches!(self.ops[i], LOp::Mul(..))).map(|i| self.origin[i]).collect()

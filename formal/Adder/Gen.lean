@@ -96,6 +96,7 @@ def node : Node → String
   | .read x => s!".read {x}"
   | .size => ".size"
   | .value => ".value"
+  | .keccak args => s!".keccak [{", ".intercalate (args.map toString)}]"
   | .num c => s!".num {hex c}"
   | .ofWord x => s!".ofWord {x}"
   | .op o args => s!".op {op o} [{", ".intercalate (args.map toString)}]"
@@ -111,7 +112,8 @@ def instr : Instr → String
   | .lt => ".lt" | .eq => ".eq" | .iszero => ".iszero" | .and => ".and" | .shl => ".shl" | .shr => ".shr"
   | .cdload => ".cdload"
   | .cdsize => ".cdsize"
-  | .callvalue => ".callvalue" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
+  | .callvalue => ".callvalue"
+  | .keccak => ".keccak" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret" | .revert => ".revert"
   | .push v => s!".push {hex v}"
@@ -239,6 +241,7 @@ def parseNode (line : String) : Option Node :=
   | ["read", x] => x.toNat?.map .read
   | ["size"] => some .size
   | ["value"] => some .value
+  | "keccak" :: args => (args.mapM String.toNat?).map .keccak
   | ["WV", j] => j.toNat?.map .wvar
   | "WL" :: b :: count :: j :: init => do
     return .wloop (← b.toNat?) (← count.toNat?) (← init.mapM String.toNat?) (← j.toNat?)
@@ -611,6 +614,7 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
   let isLoop (f : Fact) : Bool := match nodeOf f with | some (.wloop _ _ _ _) => true | _ => false
   let isRead (f : Fact) : Bool := match nodeOf f with | some (.read _) => true | _ => false
   let isCall (f : Fact) : Bool := match nodeOf f with | some .size | some .value => true | _ => false
+  let isHash (f : Fact) : Bool := match nodeOf f with | some (.keccak _) => true | _ => false
   let isSum (f : Fact) : Bool := match f.pre.head?.bind (entries[·]?) with
     | some (.lin _) => true
     | _ => false
@@ -650,6 +654,9 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
       fun f => { f with pre := [0] }),
     ("a calldata word read said to be another source node", isRead, other),
     ("the call's size or value said to be another source node", isCall, other),
+    ("a hash said to be another source node", isHash, other),
+    ("a hash of a word that rests on the fact about another node", isHash,
+      fun f => { f with pre := 0 :: f.pre.drop 1 }),
     ("a word said to stand for a source node its sum is not", isSum, other),
     ("a word said to be within a bound below its sum's", isSum, lower)]
   let mut out := ""
@@ -1508,6 +1515,14 @@ def mutants (μ : Nat) (c : Ctx) (code witness : List Nat) : List Mutant :=
   (match findInstr code (· == .mload) with
     | some (pc, _, _) => [⟨"a word read from another place in memory", flip (pc - 1) (· ^^^ 0x20), witness⟩]
     | none => []) ++
+  -- The length, a PUSH0 for the offset, then KECCAK256: one word more.
+  (match findInstr code (· == .keccak) with
+    | some (pc, _, _) => [⟨"a hash over another length of memory", flip (pc - 2) (· + 0x20), witness⟩]
+    | none => []) ++
+  -- The place of the second word hashed, pushed before its MSTORE: a word further.
+  (match findInstr code (· == .keccak), findInstr code (· == .mstore) 1 with
+    | some _, some (pc, _, _) => [⟨"a word of a hash stored in another place", flip (pc - 1) (· + 0x20), witness⟩]
+    | _, _ => []) ++
   (match findInstr code (· == .cdsize) with
     | some (pc, _, _) => [⟨"a CALLDATASIZE turned into CALLVALUE", flip pc (fun _ => 0x34), witness⟩]
     | none => []) ++

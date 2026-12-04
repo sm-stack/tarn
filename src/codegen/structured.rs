@@ -231,6 +231,30 @@ impl<'a> Emitter<'a> {
         Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost })
     }
 
+    /// Schedule `ops` from `at`, then swaps and pops to a layout `done` accepts:
+    /// of the schedules the search ends with, the cheapest once it is there,
+    /// which need not be the cheapest before.
+    fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
+        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt, false)?;
+        // The cheapest before goes first and stays unless another is cheaper there.
+        let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
+        for state in std::iter::once(first).chain(&beam) {
+            let Some((stack, cost, bytes)) = settle(&state.stack, need, &done) else { continue };
+            if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
+                best = Some((state.cost + cost, state, stack, bytes));
+            }
+        }
+        let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
+        let bytes = state.bytes();
+        self.steps += instructions(&bytes) + instructions(&moves);
+        self.wit.extend(state.witness());
+        self.code.extend(bytes);
+        self.code.extend(moves);
+        Ok(At { stack, cost: at.cost + cost })
+    }
+
     /// Swaps and pops from `at` to a layout `done` accepts.
     fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
         let (stack, cost, bytes) = settle(&at.stack, need, done).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
@@ -423,11 +447,10 @@ impl<'a> Emitter<'a> {
             reads[v as usize] += 1;
         }
         self.in_body = true;
-        let turned = self.run(&ids.ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads);
+        let back = layout(&ids.out, ids.ctr2);
+        let turned = self.run_to(&ids.ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack == &back[..]);
         self.in_body = false;
         let turned = turned?;
-        let back = layout(&ids.out, ids.ctr2);
-        let turned = self.settle(turned, &reads, |stack| stack == &back[..])?;
         self.push_label(head);
         self.code.push(0x56);
         self.steps += 1;
@@ -554,9 +577,12 @@ pub fn emit_structured(low: &Lowered, position: &[u32], opt: &Options, base: usi
 fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies: &[Vec<u32>], spill: &[u32]) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
-    // After the words returned; a kernel with a table has no such value.
+    // What is kept in memory starts after the words returned, and after
+    // those a hash is taken from.
+    let kept_from = low.outputs.len().max(low.scratch());
+    // A kernel with a table has no such value.
     for (i, &id) in spill.iter().enumerate() {
-        b.spilled.insert(id, 32 * (low.outputs.len() + i));
+        b.spilled.insert(id, 32 * (kept_from + i));
     }
 
     // An arm is what the outputs reach only through one edge of an `Ite`.
@@ -648,7 +674,7 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
     let mut position: Vec<u32> = position.to_vec();
     let mut loops = Vec::new();
     let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut memory_top = 32 * low.outputs.len();
+    let mut memory_top = 32 * kept_from;
     let mut first: HashMap<usize, usize> = HashMap::new();
     for (l, lp) in low.loops.iter().enumerate() {
         let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
@@ -775,5 +801,5 @@ fn emit_with(low: &Lowered, position: &[u32], opt: &Options, base: usize, bodies
         e.code[at] = (target >> 8) as u8;
         e.code[at + 1] = target as u8;
     }
-    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas((low.outputs.len() + spill.len()) as u64), plan: e.plan, data: e.data, refs: e.refs })
+    Ok(Structured { code: e.code, gas: at.cost as u64 + 5 + memory_gas((kept_from + spill.len()) as u64), plan: e.plan, data: e.data, refs: e.refs })
 }

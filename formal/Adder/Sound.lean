@@ -398,6 +398,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
   | revert => simp [cexec] at h
   | cdsize => simp [cexec] at h
   | callvalue => simp [cexec] at h
+  | keccak => simp [cexec] at h
   | mul => simp [cexec] at h
   | div => simp [cexec] at h
   | or => simp [cexec] at h
@@ -609,6 +610,7 @@ theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   | revert => simp [cexec] at h
   | cdsize => simp [cexec] at h
   | callvalue => simp [cexec] at h
+  | keccak => simp [cexec] at h
   | mul => simp [cexec] at h
   | div => simp [cexec] at h
   | or => simp [cexec] at h
@@ -1037,6 +1039,26 @@ theorem ccall_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
         obtain ⟨ev, _⟩ := exactIs_sound hc hcd hv hex
         refine ⟨⟨nxt, cd v :: sl, mem⟩, rfl, rfl, ⟨⟨?_, hcd v⟩, hrest⟩, hm⟩
         rw [den_read μ cd L env g (ctx_node hc hn) hx, ev]
+      · cases h
+    · cases h
+  · rename_i r w0
+    split at h
+    · rename_i o len ts args htags hn
+      simp only at htags
+      subst htags
+      split at h
+      · rename_i hcond
+        cases h
+        obtain ⟨ho, hlen, hbelow, hmem⟩ := hcond
+        obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
+        obtain ⟨sl1, rfl, hrest⟩ := rel_lit hs1
+        have hread := checkOuts_sound hc hcd hm args o hmem
+        have hl : len % 32 = 0 := by rw [hlen]; exact Nat.mul_mod_right 32 _
+        have hd : len / 32 = args.length := by rw [hlen]; exact Nat.mul_div_cancel_left _ (by decide)
+        refine ⟨⟨nxt, cd.hashWords (args.map (den μ cd L env g)) :: sl1, mem⟩, ?_, rfl, ⟨⟨?_, ?_⟩, hrest⟩, hm⟩
+        · simp [execI, ho, hl, hd, hread]
+        · exact (den_keccak μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hbelow)).symm
+        · exact Nat.mod_lt _ hW
       · cases h
     · cases h
   · cases h

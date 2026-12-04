@@ -461,6 +461,21 @@ plain_kernel sized
 
 example : sized.expr = .ret [.op2 .add (.op2 .add (.op2 .add (.arg 4) (.arg 36)) .size) .value] := rfl
 
+/-- The hash of words: of two in a loop's step, and of one. -/
+def chain (cd : Call) (x n : Nat) : Nat := keccak cd [iterate n x fun r acc => keccak cd [acc, r]]
+
+plain_kernel chain
+
+example : chain.expr =
+    .loop (.arg 36) [.arg 4] [true] [] [] (.ret [.hash2 (.var 0) .turns]) (.ret [.hash1 (.var 0)]) := rfl
+
+/-- A hash of three words is not read yet. -/
+def hashThree (cd : Call) (x : Nat) : Nat := keccak cd [x, x, x]
+
+/-- error: the reader cannot read keccak _ [_, _, _]: a hash is of one word or of two -/
+#guard_msgs in
+plain_kernel hashThree
+
 /-! ### Loops, refused: what the kernel's loop is not -/
 
 def listState (x n : Nat) : List Nat := iterate n [felt x] fun _ s => s
@@ -482,10 +497,10 @@ def tableByState (x n : Nat) : Nat := iterate n (felt x) fun _ acc => fadd acc (
 plain_kernel tableByState
 
 /-- A call that is not the one the function is given. -/
-def otherCall (cd : Call) (x : Nat) : Nat := wadd x ((⟨cd.data, 0, 0⟩ : Call) 4)
+def otherCall (cd : Call) (x : Nat) : Nat := wadd x (({ cd with size := 0 } : Call) 4)
 
 /--
-error: the reader cannot read Call.data { data := Call.data _, size := 0, value := 0 }
+error: the reader cannot read Call.data { data := Call.data _, size := 0, value := Call.value _, chain := Call.chain _ }
   4: it is not the call the function is given
 -/
 #guard_msgs in

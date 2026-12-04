@@ -14,6 +14,9 @@ not follow the EVM):
   overlap, and reading a word nothing wrote fails;
 - calldata is the word at each byte offset; CALLDATASIZE and CALLVALUE leave
   the call's two numbers, each as a word (`Call`, in `Lang.lean`);
+- KECCAK256 hashes whole words of memory from an aligned offset, and fails
+  if one of them was never written; the hash is the chain's (`Chain`), a
+  function nothing is assumed of;
 - SUB, NOT and the signed instructions assume their operands are words
   (below 2^256), as every word the model itself produces is; the signed
   ones are `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`;
@@ -107,7 +110,7 @@ def wordsBytes : List Nat → List Nat
 inductive Instr where
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
   | sdiv | smod | slt | sar | exp
-  | cdload | cdsize | callvalue | pop | mload | mstore | codecopy
+  | cdload | cdsize | callvalue | keccak | pop | mload | mstore | codecopy
   | jump | jumpi | jumpdest | ret | revert
   | push (v : Nat)
   | dup (j : Nat)
@@ -137,6 +140,7 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x19 then some .not
   else if op = 0x1b then some .shl
   else if op = 0x1c then some .shr
+  else if op = 0x20 then some .keccak
   else if op = 0x34 then some .callvalue
   else if op = 0x35 then some .cdload
   else if op = 0x36 then some .cdsize
@@ -212,6 +216,15 @@ def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) :
   | .cdload =>
     match m.stack with
     | o :: s => .next ⟨next, cd o :: s, m.mem⟩
+    | _ => .fail
+  | .keccak =>
+    match m.stack with
+    | o :: len :: s =>
+      if o % 32 = 0 ∧ len % 32 = 0 then
+        match readWords m.mem o (len / 32) with
+        | some words => .next ⟨next, cd.hashWords words :: s, m.mem⟩
+        | none => .fail
+      else .fail
     | _ => .fail
   | .cdsize => .next ⟨next, cd.size % W :: m.stack, m.mem⟩
   | .callvalue => .next ⟨next, cd.value % W :: m.stack, m.mem⟩

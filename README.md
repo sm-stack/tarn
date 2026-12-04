@@ -11,7 +11,8 @@ instructions (`op`: arithmetic signed and unsigned, comparison, shifts,
 powers, bitwise operations), a conditional (`ite`), a
 loop whose number of turns is an input (`loop`), with a state of field
 elements, words or both, what a call brings (a calldata word at a computed
-offset, the data's length, the value sent) and requirements that make
+offset, the data's length, the value sent), the hash of words (`keccak`)
+and requirements that make
 the call revert, with a custom error or Solidity's `Panic` if wanted
 (`require`, `requireElse`, `requirePanic`), all compiled by the optimizer
 and proved. A
@@ -280,10 +281,44 @@ reverts on 5,000 calls Solidity accepts or refuses):
 | kernel | Adder | with Solidity's checks | solc 0.8.34 |
 |---|---:|---:|---:|
 | `sum(uint256[])` | 83 B, 76 gas and 68 an element | 173 B, 249 gas and 68 an element | 154 B, 312 gas and 73 an element |
-| `horner(uint256,uint256[])` | 132 B, 96 gas and 106 an element | 220 B, 261 gas and 106 an element | 299 B, 317 gas and 196 an element |
+| `horner(uint256,uint256[])` | 130 B, 96 gas and 100 an element | 218 B, 261 gas and 100 an element | 299 B, 317 gas and 196 an element |
 
 Without the checks a length that runs past the data adds the zeros the EVM
 reads there, where Solidity reverts.
+
+A function hashes words with `keccak cd [a, b]`: the hash the call's chain
+gives of their bytes. The theorems assume nothing of that hash, so each
+holds for every hash function; on the EVM it is Keccak-256.
+`examples/merkle` checks a Merkle path whose depth is an input, read from
+calldata, two words hashed the smaller first:
+
+    def hashPair (cd : Call) (a b : Nat) : Nat :=
+      let d := wmul (wxor a b) (wlt b a)
+      keccak cd [wxor a d, wxor b d]
+
+    def rootFrom (cd : Call) (leaf first n : Nat) : Nat :=
+      (iterate n (leaf, first) fun _ (node, at_) => (hashPair cd node (cd at_), wadd at_ 32)).1
+
+`verify(bytes32[] proof, bytes32 root, bytes32 leaf)` beside Solady's
+`MerkleProofLib.verifyCalldata` and OpenZeppelin's
+`MerkleProof.verifyCalldata`, each behind one external function (solc
+0.8.34, via-IR, 500 runs), on the same calls (`make -C examples/merkle
+gas`; all agree on 5,000 paths, and the build with Solidity's checks on
+10,000 calls of which 6,665 revert):
+
+| `verify` | size | depth 0 | depth 1 | depth 8 | depth 16 | depth 32 | a level |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Solady | 186 B | 318 | 478 | 1,346 | 2,338 | 4,322 | 125 |
+| OpenZeppelin | 195 B | 324 | 486 | 1,680 | 3,066 | 5,838 | 172 |
+| Adder, `verify_bytecode` | 112 B | 95 | 261 | 1,402 | 2,706 | 5,314 | 163 |
+| Adder, with Solidity's checks, `verifyChecked_bytecode` | 199 B | 259 | 425 | 1,566 | 2,870 | 5,478 | 163 |
+
+A level costs more than Solady's: the two words are put in order by
+arithmetic and stored at fixed places, where Solady stores each at a place
+it computes; the loop tests at its head, two jumps a turn; and it counts
+down beside the offset it moves up, where Solady compares the offset with
+the end. One hash of two words alone (`pair`) is 34 B and 127 gas, and
+solc's 102 B and 246.
 `powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
 `pow` and `rounds`, 108 and 696 of them.
 
@@ -292,7 +327,7 @@ reads there, where Solidity reverts.
     formal/Adder/      the Lean library
       Lang.lean        the language and its meaning
       Build.lean       writing a kernel with `do`
-      Evm.lean         EVM semantics: thirty-four instruction kinds, a program counter
+      Evm.lean         EVM semantics: thirty-seven instruction kinds, a program counter
       Check.lean       the checker
       Sound.lean       its soundness proof
       Refine.lean      the upper check: a kernel of words stands for the source
@@ -325,6 +360,8 @@ reads there, where Solidity reverts.
                        for it
     examples/calldata/ an array read from calldata: its sum and a polynomial
                        by Horner's rule, with Solidity's checks and without
+    examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
+                       against Solady's and OpenZeppelin's libraries
     examples/control/  a kernel that branches, one that loops on an input and
                        one whose loop reads a table, each against a Solidity
                        version
@@ -388,11 +425,12 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   turns left; loops do not nest, and none may sit inside a branch. Only
   constants and calldata words may be kept across a loop: a value computed
   before it and read after it must be carried in its state.
-- A loop body's only use of memory is reading a table of constants by the
-  turns left, so the last turn reads the first entry. The index is masked to
-  a power of two (6 gas a read) rather than proved in range from a bound on
-  the count, and the table is padded to that size in memory. Nothing else
-  is stored in or read from memory inside a loop.
+- A loop body reads a table of constants by the turns left, so the last
+  turn reads the first entry. The index is masked to a power of two (6 gas
+  a read) rather than proved in range from a bound on the count, and the
+  table is padded to that size in memory. Its only other use of memory is
+  the words of a hash, stored and hashed within the turn: no value is kept
+  in memory from one turn to the next.
 - A loop tests its counter at the head, two jumps a turn, and a branch always
   becomes a jump, never a branch-free select. An input read on both sides of
   a branch, or by a branch and the code around it, is loaded before
@@ -414,8 +452,12 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   nor shares equal nodes. The upper check has no rule for either yet, and
   covers only field arithmetic in a straight line: branches, requirements
   and loops still go through the one-layer check.
-- The language has no memory, hashing or precompiles yet. Words have no
-  BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
+- The language has no memory and no precompiles yet: memory is the
+  optimizer's. A hash is of one word or of two in a function read by
+  `plain_kernel`, and of any number of whole words in `Build`; nothing
+  hashes bytes that are not whole words. The words go to memory at offset
+  0 each time, at fixed places: a word is never stored where a comparison
+  says. Words have no BYTE and no SIGNEXTEND. Their arithmetic wraps; `checkedAdd` and the like
   add the requirement Solidity adds.
 - The dispatcher tests the selectors in the order the contract lists them,
   22 gas each. A kernel that does not ask accepts a call that sends value,
@@ -445,12 +487,15 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   field elements, and reads a table by the turns left: its first `n`
   entries cannot be read in order.
 - `Evm.lean` is a small model written here: no gas, no stack limit, memory
-  only in aligned whole words. Its agreement with a real EVM rests on the revm
-  run.
+  only in aligned whole words. KECCAK256 is the hash of a chain that is a
+  parameter: nothing says it is Keccak-256, and nothing that follows from
+  its being so (that two inputs do not collide, say) is proved. Its
+  agreement with a real EVM rests on the revm run.
 - The Lean source is not yet proved equal to a Poseidon2 specification.
 - A value deeper than 16 stack slots makes codegen fail. Constants read
   more than once go to memory where the stack cannot hold them all (T4's
-  matrix), in a straight-line build only; a computed value never does.
+  matrix), and so do computed values where a build fails without, both in
+  a straight-line build only.
 - Checking the instruction table is one evaluation over the whole code, and
   takes about 2.4 GB for 6 KB of bytecode. The file that proves the 12.8 KB
   sponge takes 33 s and 5 GB.
@@ -461,3 +506,6 @@ privacy-boost-backend (Apache-2.0, Sunnyside Labs).
 `examples/poseidon/baseline/src/PoseidonT3.sol` and `PoseidonT4.sol` are
 copies from poseidon-solidity (MIT), and `baseline/deployed/` holds the code
 at its addresses on Ethereum mainnet.
+`examples/merkle/baseline/src/solady/MerkleProofLib.sol` is a copy from
+Solady (MIT), and `openzeppelin/MerkleProof.sol` and `Hashes.sol` are
+copies from OpenZeppelin Contracts (MIT).

@@ -132,6 +132,12 @@ impl World {
     }
 }
 
+/// Keccak-256, as the EVM's KECCAK256 computes it: for inputs whose answer
+/// depends on it.
+pub fn keccak(bytes: &[u8]) -> [u8; 32] {
+    revm::primitives::keccak256(bytes).0
+}
+
 pub fn from_hex(text: &str) -> Vec<u8> {
     let text = text.trim().trim_start_matches("0x");
     (0..text.len() / 2).map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).expect("hex")).collect()

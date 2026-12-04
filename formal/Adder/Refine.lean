@@ -253,7 +253,8 @@ def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → Lis
     is exactly the source's: the first fact named is about the count. A
     component kept as a word, and the turns left, are exactly the source's.
     The call's size and value are what they are, and a calldata word read
-    at an offset that is exactly the source's is the source's. -/
+    at an offset that is exactly the source's is the source's; so is the
+    hash of words that are exactly the source's. -/
 def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fact) (nd : Node) : Bool :=
   match nd, f.tag, f.pre with
   | .word o, .word o', [] => o == o'
@@ -347,6 +348,10 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
       fx.w == x && fy.w == y && okPair μ src fx.tag fy.tag sx sy && decide (sx < r ∧ sy < r) &&
         decide (bnd fx.tag * bnd fy.tag < W) && b == bnd fx.tag * bnd fy.tag
     | _, _, _ => false
+  | .keccak args, .is r, pre =>
+    match src.node r with
+    | some (.keccak sargs) => exactArgs μ src T k args sargs pre && allBelowB r sargs
+    | _ => false
   | _, _, _ => false
 
 /-! ### Sums of source nodes
@@ -541,6 +546,7 @@ def readsOk (w : Nat) : Node → Bool
   | .ite c x y => decide (c < w ∧ x < w ∧ y < w)
   | .wloop _ count init _ => decide (count < w) && allBelowB w init
   | .read x => decide (x < w)
+  | .keccak args => allBelowB w args
   | _ => true
 
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
@@ -1062,6 +1068,16 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       rcases hor with ⟨e1, e2⟩ | ⟨e1, e2⟩
       · rw [e1, e2]
       · rw [e1, e2, Nat.mul_comm]
+    · cases h
+  -- The hash of exact words.
+  · rename_i _ args r
+    split at h
+    · rename_i sargs hn
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨hargs, hbelow⟩ := h
+      obtain ⟨hmap, _⟩ := exactArgs_sound hg hcd hpre args sargs pre hargs
+      rw [den_keccak μ cd Li envi ir hnd (allBelowB_sound _ hreads), hmap]
+      exact ⟨(den_keccak μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)).symm, Nat.mod_lt _ (by decide)⟩
     · cases h
   · cases h
 

@@ -8,8 +8,9 @@ residue of the kernel's modulus. That is one number for the whole kernel,
 another. Nothing here asks that it be prime; the checker asks that it be
 above 0 and below 2^256. Some are words, kept as they are: a calldata word,
 at an offset that is fixed (`word`) or is itself a node (`read`), the two
-other numbers a call brings (`size`, `value`: `Call`), or what one of the
-EVM's pure instructions (`Op`) leaves from other words. What tells them
+other numbers a call brings (`size`, `value`: `Call`), the hash of some
+words (`keccak`), or what one of the EVM's pure instructions (`Op`) leaves
+from other words. What tells them
 apart is only what a node's operation does; a word used in field
 arithmetic is first read as its residue with `ofWord`, and a field element
 is already a word below p.
@@ -34,6 +35,11 @@ itself is whatever the body's nodes leave.
 A read of calldata is total, as the EVM's is: `Call.data` has a word at
 every offset, and nothing here says which offsets are within the data. A
 kernel that must not read past the end requires so, with `size`.
+
+The hash is no function defined here. A call runs on a chain (`Chain`),
+which gives the hash of any bytes, and a kernel's meaning takes whatever
+function that is: every theorem holds for every hash function. On the EVM
+it is Keccak-256.
 -/
 
 namespace Adder
@@ -131,6 +137,8 @@ inductive Node where
   | size
   /-- The value sent with the call, the word CALLVALUE leaves. -/
   | value
+  /-- The hash of the words `args`, one after another. -/
+  | keccak (args : List Nat)
   /-- This number, as it is. -/
   | num (c : Nat)
   /-- A word read as a field element: its residue. -/
@@ -159,15 +167,30 @@ where
     | 0, m => m
     | fuel + 1, m => if n ≤ m then m else go fuel (2 * m + 1)
 
+/-- What the chain computes for a call, whoever makes it: the hash of some
+    bytes. Nothing is asked of the function, so what is proved holds for
+    any; the EVM's is Keccak-256. What a precompile computes belongs here
+    too. -/
+structure Chain where
+  hash : List Nat → Nat
+
 /-- What a call brings: its data, as the 32-byte word found at each byte
-    offset, the length of that data in bytes, and the value sent with it.
-    `cd o` is the word of the data at offset `o`. -/
+    offset, the length of that data in bytes, and the value sent with it;
+    and the chain it runs on. `cd o` is the word of the data at offset `o`. -/
 structure Call where
   data : Nat → Nat
   size : Nat
   value : Nat
+  chain : Chain
 
 instance : CoeFun Call (fun _ => Nat → Nat) := ⟨Call.data⟩
+
+/-- The thirty-two bytes of a word, as the ABI writes it. -/
+def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31 - i) % 256
+
+/-- The hash of some words, as KECCAK256 leaves it: the chain's hash of
+    their bytes, thirty-two a word and one word after another, as a word. -/
+def Call.hashWords (cd : Call) (words : List Nat) : Nat := cd.chain.hash (words.flatMap wordBytes) % W
 
 /-- The values of a region's parameters. -/
 abbrev Env := Nat → Nat
@@ -204,6 +227,7 @@ def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) : 
   | .read x => cd (nth vals x)
   | .size => cd.size % W
   | .value => cd.value % W
+  | .keccak args => cd.hashWords (args.map (nth vals))
   | .num c => c
   | .ofWord x => nth vals x % μ
   | .op o args => o.eval (args.map (nth vals))
@@ -263,9 +287,6 @@ inductive Outcome where
 /-- The four bytes of a selector. -/
 def selectorBytes (s : Nat) : List Nat := [s / 2 ^ 24 % 256, s / 2 ^ 16 % 256, s / 2 ^ 8 % 256, s % 256]
 
-/-- The thirty-two bytes of a word, as the ABI writes it. -/
-def wordBytes (n : Nat) : List Nat := (List.range 32).map fun i => n / 256 ^ (31 - i) % 256
-
 /-- A kernel with requirements, each a node and the data to revert with. It
     reverts with the data of the first whose node is zero, and returns the
     nodes `outs` if none is. -/
@@ -305,6 +326,7 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .read x => x < k
   | .size => True
   | .value => True
+  | .keccak args => allBelow k args
   | .num _ => True
   | .ofWord x => x < k
   | .op _ args => allBelow k args
@@ -353,6 +375,7 @@ theorem evalNode_congr (μ : Nat) (cd : Call) (L : Loops) (env : Env) {l l' : Li
   | .read x, hx => by simp [evalNode, h x hx]
   | .size, _ => rfl
   | .value, _ => rfl
+  | .keccak args, hr => by simp [evalNode, map_nth_congr h args hr]
   | .num _, _ => rfl
   | .ofWord x, hx => by simp [evalNode, h x hx]
   | .add x y, ⟨hx, hy⟩ => by simp [evalNode, h x hx, h y hy]
@@ -429,6 +452,11 @@ theorem den_size (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) 
 theorem den_value (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r : Nat}
     (h : nodeAt g r = some .value) : den μ cd L env g r = cd.value % W := by
   rw [den_eq μ cd L env g r _ h trivial]; rfl
+
+theorem den_keccak (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r : Nat} {args : List Nat}
+    (h : nodeAt g r = some (.keccak args)) (ha : allBelow r args) :
+    den μ cd L env g r = cd.hashWords (args.map (den μ cd L env g)) := by
+  rw [den_eq μ cd L env g r _ h ha]; rfl
 
 theorem den_num (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r c : Nat}
     (h : nodeAt g r = some (.num c)) : den μ cd L env g r = c := by

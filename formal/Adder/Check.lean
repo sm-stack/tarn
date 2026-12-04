@@ -217,9 +217,11 @@ def cword (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
       else none
     | _ => none
 
-/-- The instructions that read the call. The witness names the node made:
-    CALLDATASIZE and CALLVALUE make a `size` and a `value` node, and
-    CALLDATALOAD of a word that is exactly node `x` makes a `read` of `x`.
+/-- The instructions that read the call and its chain. The witness names
+    the node made: CALLDATASIZE and CALLVALUE make a `size` and a `value`
+    node, CALLDATALOAD of a word that is exactly node `x` makes a `read` of
+    `x`, and KECCAK256 of whole words of memory that are exactly the nodes
+    `args`, in order, makes their `keccak`.
     Nothing where the witness names no such node: a CALLDATALOAD of a
     literal offset is a calldata word, which `cexec` knows. -/
 def ccall (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
@@ -236,6 +238,13 @@ def ccall (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
     match s.tags, c.node r with
     | t :: ts, some (.read x) =>
       if x < r ∧ exactIs μ c t x = true then some (⟨next, .is r :: ts, s.mem⟩, w') else none
+    | _, _ => none
+  | .keccak, r :: w' =>
+    match s.tags, c.node r with
+    | .lit o :: .lit len :: ts, some (.keccak args) =>
+      if o % 32 = 0 ∧ len = 32 * args.length ∧ allBelowB r args = true ∧ checkOuts μ c s.mem o args = true then
+        some (⟨next, .is r :: ts, s.mem⟩, w')
+      else none
     | _, _ => none
   | _, _ => none
 
@@ -268,6 +277,7 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
   -- Of a node the witness names: `ccall` knows these.
   | .cdsize => .fail
   | .callvalue => .fail
+  | .keccak => .fail
   -- On words only: `cword` knows these.
   | .sub => .fail
   | .mod => .fail

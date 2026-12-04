@@ -1,0 +1,84 @@
+# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
+# regen   rebuild them from the Lean sources.
+# proofs  rewrite only the Lean files that prove them.
+# gas     gas by depth, beside Solady's and OpenZeppelin's.
+
+ROOT    := ../..
+ADDER   := $(ROOT)/target/release/adder
+EVMRUN  := $(ROOT)/target/release/evmrun
+PATHS   := $(ROOT)/target/release/merkle-rs
+OUT     := baseline/out-r500/Merkle.sol
+GEN     := lake env lean --run Gen.lean
+EXPORT  := lake env lean --run Export.lean
+KERNELS := verify verify-checked pair
+# verify(bytes32[],bytes32,bytes32)
+VERIFY  := 5a9a49c7
+# pair(bytes32,bytes32)
+PAIR    := ed528d1b
+
+.PHONY: check lean tamper diff gas regen proofs tools harness
+
+check: lean tamper diff
+
+tools:
+	$(MAKE) -C $(ROOT) build
+
+harness:
+	cd baseline && forge build
+
+lean:
+	cd formal && lake build
+
+# Each corrupted copy must be refused: of the straight-line code that
+# hashes, by the lower check; of the facts about the loop, its reads and its
+# hash, by the upper one; and of the loop's entry, turn and exit, by the lower.
+tamper: lean
+	$(MAKE) -C $(ROOT) lean
+	cd formal && $(GEN) pair tamper Merkle.PairTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.plan PairTamper.lean
+	cd formal && $(GEN) pair tamper-facts Merkle.PairFactsTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts PairFactsTamper.lean
+	cd formal && $(GEN) verify tamper-facts Merkle.VerifyFactsTamper Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan VerifyFactsTamper.lean
+	cd formal && $(GEN) verify-checked tamper-facts Merkle.VerifyCheckedFactsTamper Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan VerifyCheckedFactsTamper.lean
+	cd formal && for m in Pair PairFacts VerifyFacts VerifyCheckedFacts; do lake env lean $${m}Tamper.lean || exit 1; done
+	grep -q "a hash over another length of memory" formal/PairTamper.lean
+	grep -q "a word of a hash stored in another place" formal/PairTamper.lean
+	grep -q "a hash said to be another source node" formal/VerifyFactsTamper.lean
+
+# Random words are no path that leads anywhere, so paths of every depth up
+# to 40 go first, most of them leading to their root.
+diff: tools harness
+	mkdir -p out
+	$(PATHS) paths 5000 > out/paths.txt
+	$(PATHS) paths 5000 bad > out/paths-bad.txt
+	# Without Solidity's checks: on calls Solidity accepts.
+	$(EVMRUN) diff $(OUT)/Solady.json artifacts/verify.hex 3 0 $(VERIFY) in:out/paths.txt
+	$(EVMRUN) diff $(OUT)/OpenZeppelin.json artifacts/verify.hex 3 0 $(VERIFY) in:out/paths.txt
+	# With them: on those, on calls Solidity refuses, on random words, and
+	# where a value is sent.
+	$(EVMRUN) diff $(OUT)/Solady.json artifacts/verify-checked.hex 3 0 $(VERIFY) in:out/paths.txt
+	$(EVMRUN) diff $(OUT)/Solady.json artifacts/verify-checked.hex 3 5000 $(VERIFY) in:out/paths-bad.txt
+	$(EVMRUN) diff $(OUT)/OpenZeppelin.json artifacts/verify-checked.hex 3 5000 $(VERIFY) in:out/paths-bad.txt
+	cut -d' ' -f1 out/paths.txt > out/paths-calls.txt
+	$(EVMRUN) diff $(OUT)/Solady.json artifacts/verify-checked.hex 3 0 $(VERIFY) in:out/paths-calls.txt value:1
+	# One step, on any two words: the hash is Keccak-256 of the smaller, then the larger.
+	$(EVMRUN) diff $(OUT)/Pair.json artifacts/pair.hex 2 5000 $(PAIR)
+
+# One path of each depth, on all four.
+gas: tools harness
+	@echo "depth solady openzeppelin verify verify-checked"
+	@for d in 0 1 8 16 32; do c=$(VERIFY)$$($(PATHS) path $$d); \
+	  echo "$$d $$($(EVMRUN) gas $(OUT)/Solady.json $$c) $$($(EVMRUN) gas $(OUT)/OpenZeppelin.json $$c) $$($(EVMRUN) gas artifacts/verify.hex $$c) $$($(EVMRUN) gas artifacts/verify-checked.hex $$c)"; done
+
+regen: tools
+	$(MAKE) -C $(ROOT) lean
+	mkdir -p out
+	cd formal && lake build Merkle.Verify
+	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in $(KERNELS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	$(MAKE) proofs
+
+proofs:
+	$(MAKE) -C $(ROOT) lean
+	cd formal && lake build Merkle.Verify
+	cd formal && $(GEN) verify structured Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Merkle/VerifyArtifact.lean
+	cd formal && $(GEN) verify-checked structured Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan Merkle/VerifyCheckedArtifact.lean
+	cd formal && $(GEN) pair structured Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts ../artifacts/pair.plan Merkle/PairArtifact.lean

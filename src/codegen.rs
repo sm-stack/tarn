@@ -279,6 +279,20 @@ impl<'a> Builder<'a> {
             // A branch or a loop is not one instruction: `structured` lays it out.
             LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
+            // The first word on top: each is stored in its turn from offset 0,
+            // then the length and the offset, and KECCAK256.
+            LOp::Hash(count, words) => {
+                let order: Vec<u32> = words[..count as usize].iter().rev().copied().collect();
+                self.emit(ops, &order, false, false, r, 0x20, 35 + 12 * count as u32, None);
+                let mut tail = Vec::new();
+                for i in 0..count as usize {
+                    tail.extend(push_bytes(U256::from(32 * i)));
+                    tail.push(0x52);
+                }
+                tail.extend(push_bytes(U256::from(32 * count as usize)));
+                tail.extend([0x5f, 0x20]);
+                ops.last_mut().expect("just pushed").tail = tail;
+            }
             LOp::Size => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x36], gas: 2, wit: None, places: vec![] }),
             LOp::Value => ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: vec![0x34], gas: 2, wit: None, places: vec![] }),
             // The counter under another name: no instruction.
@@ -343,7 +357,7 @@ impl<'a> Builder<'a> {
         let asks = match self.low.ops[id] {
             LOp::Add(..) | LOp::AddMod(..) | LOp::MulMod(..) | LOp::Mul(..) | LOp::Shl(1, _) => true,
             LOp::Neg(_) | LOp::Shr(..) | LOp::Eq(..) | LOp::Lt(..) | LOp::IsZero(_) | LOp::And(..) | LOp::Pick(..) => true,
-            LOp::Read(_) | LOp::Size | LOp::Value => true,
+            LOp::Read(_) | LOp::Size | LOp::Value | LOp::Hash(..) => true,
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,

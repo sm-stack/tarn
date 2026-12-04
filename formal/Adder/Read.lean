@@ -41,8 +41,9 @@ the step gives it to field arithmetic alone, and else as a word. On a
 number of turns that is known, `iterate` is written out like any recursion.
 
 A function may take the call first, `cd : Call`: then `cd o` is a calldata
-word at an offset that may be computed, and `dataSize cd` and `callValue cd`
-are the call's two numbers.
+word at an offset that may be computed, `dataSize cd` and `callValue cd`
+are the call's two numbers, and `keccak cd [a, b]` is the hash of two words
+(or of one).
 
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
 `let`, a function and the arm of a `match` without substituting into them,
@@ -72,7 +73,7 @@ def modular : List (Name × Name) :=
 /-- An operation of `Plain.lean` that becomes a node. -/
 def isOperation (name : Name) : Bool :=
   name == ``choose || name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
-    || name == ``Call.data || name == ``dataSize || name == ``callValue
+    || name == ``Call.data || name == ``dataSize || name == ``callValue || name == ``keccak
     || words.any (·.1 == name) || modular.any (·.1 == name)
 
 /-- One step of a body. -/
@@ -388,6 +389,12 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   if v.isAppOfArity ``dataSize 1 || v.isAppOfArity ``callValue 1 then
     unless some v.appArg! == (← get).call do refuse v "it is not the call the function is given"
     return (mkConst (if v.isAppOfArity ``dataSize 1 then ``E.size else ``E.value), false)
+  if v.isAppOfArity ``keccak 2 then
+    unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+    match ← items (← head #[] v.appArg!) with
+    | [a] => return (mkApp (mkConst ``E.hash1) a, false)
+    | [a, b] => return (mkApp2 (mkConst ``E.hash2) a b, false)
+    | _ => refuse v "a hash is of one word or of two"
   unless v.hasExprMVar do
     -- A number known as the function is read: Lean computes it. Where it
     -- is an operation, what the operation takes must be words too.
@@ -545,8 +552,6 @@ where
       type := mkApp2 (Lean.mkConst ``Prod [.zero, .zero]) nat type
     return value
 
-end
-
 /-- The numbers of a list, each as an `E`. -/
 partial def items (v : Expr) : ReadM (List Expr) := do
   let (info, v) ← constructed v
@@ -554,6 +559,8 @@ partial def items (v : Expr) : ReadM (List Expr) := do
   unless info.name == ``List.cons do refuse v "it is not a list of numbers"
   let (item, _) ← nat #[] v.appFn!.appArg!
   return item :: (← items (← head #[] v.appArg!))
+
+end
 
 /-- What kind of function the reader is given. -/
 inductive Kind where
