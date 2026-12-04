@@ -409,7 +409,8 @@ prime and on the four values the contract gave on the chain:
 | `compute(x)` | size | gas | proof |
 |---|---:|---:|---|
 | deployed, solc 0.6.12 | 19,293 B | 11,090 | none |
-| Adder | 19,077 B | 10,757 | `pedersenX_polynomial` |
+| Adder, the function | 19,077 B | 10,757 | `pedersenX_polynomial` |
+| Adder, a contract that reverts as the deployed one does | 19,122 B | 10,840 | `column_bytecode` |
 
 `pedersenX_polynomial` says the code returns the sum of `coeffs[i] * x ^
 i` modulo the prime, for every word `x`: `horner_spec` proves Horner's
@@ -417,8 +418,31 @@ rule is that sum, once for any coefficients. The 333 gas are the copies of
 the prime: the contract deployed takes one for each product, in batches
 of seven; the search here puts three under the sum at a time (`--slack
 2`). Putting thirteen at a time would be about 10,360 gas, which the
-search does not find. The kernel does not examine the selector, the
-length of the call's data or a value sent, as the contract deployed does.
+search does not find. The function's code does not examine the selector,
+the length of the call's data or a value sent; the contract does, and
+reverts with no data on the calls the deployed one reverts on (another
+selector, a value sent, data shorter than 36 bytes: run on each).
+
+`examples/sphincs` is two pieces of the leanSPHINCS verifier
+(`LeanSphincsLayeredAsm.sol`: 12,395 B, 74,381 gas on a signature of its
+known answers, 466 hashes), with what the language has today, a hash of
+whole words. A level of a tree hashes 64 bytes, so `climb` is the scheme's
+own, and gives the verifier's words on 5,000 inputs; a chain step hashes
+48, which is no whole number of words, so `chain` is not the scheme's and
+is there for what a step costs. Beside the verifier's own statements for
+the same pieces, built with its settings (`make -C examples/sphincs gas`):
+
+| a hash of | the verifier's statements | Adder |
+|---|---:|---:|
+| a tree's level, written out | 154 gas | 192 gas |
+| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 gas | 240 gas |
+| a chain's step | about 70 gas | 110 gas |
+
+The verifier stores a 32-byte word across two 16-byte fields and lets the
+next store cover the half that does not belong, with no mask and no
+shift; on whole words each value is masked and each pair put together
+with shifts. That is what memory by the byte and a hash of a range of
+bytes would take away.
 
 ## Layout
 
@@ -460,6 +484,8 @@ length of the call's data or a value sent, as the contract deployed does.
                        by Horner's rule, with Solidity's checks and without
     examples/starknet/ a periodic column of the STARK verifier for Cairo, against
                        the code deployed on mainnet
+    examples/sphincs/  two pieces of the leanSPHINCS verifier on whole words,
+                       against the verifier's own statements
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
@@ -501,7 +527,7 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
     adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
     adder yul <in.yul> <out.hex>
 
-    evmrun prof <code> <nwords>
+    evmrun prof <code> <nwords>|cd:<calldata hex>
     evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
 
@@ -628,6 +654,8 @@ copies from OpenZeppelin Contracts (MIT).
 `examples/starknet/baseline/src/PedersenHashPointsXColumn.sol` is a copy
 from StarkWare (Apache-2.0), as verified at the contract's address on
 mainnet, and `baseline/deployed/` holds the code at that address.
+`examples/sphincs/baseline/src/Pieces.sol` holds statements of
+`LeanSphincsLayeredAsm.sol` from leanSPHINCS (MIT, Nicolas Consigny).
 `examples/algebra/baseline/src/whir/` holds `KoalaBear.sol`,
 `KoalaBearExt4.sol` and `KoalaBearExt5.sol` from sol-whir-p3 (MIT, commit
 b82359ec), and `examples/math/baseline/gf128-vectors.txt` the products in

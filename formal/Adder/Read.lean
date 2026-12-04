@@ -625,6 +625,42 @@ def readFunction (name : Name) : MetaM Expr := do
 elab "reify% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f)
 
+register_option adder.kernelSeconds : Nat := {
+  defValue := 120
+  descr := "how long Lean's kernel may take over one equation of `kernel_rfl` before it is given up"
+}
+
+/-- Adds a declaration for Lean's kernel to check, and gives up after
+    `adder.kernelSeconds`. The kernel, comparing two terms whose heads
+    differ, unfolds the taller definition first, and arithmetic is tall: a
+    sum `a + c` with a literal `c` second, under a `%`, it takes apart one
+    successor of `c` at a time. So the check that a function is the body
+    read from it does not end where the function is a fold whose step adds a
+    large constant second. That cannot be told from the function: what can
+    be done is to stop and say so. -/
+def addWithin (decl : Declaration) : CoreM Unit := do
+  let seconds := adder.kernelSeconds.get (← getOptions)
+  let late ← IO.CancelToken.new
+  let watch ← IO.asTask (prio := .dedicated) do
+    for _ in [0:10 * seconds] do
+      if ← IO.checkCanceled then return
+      IO.sleep 100
+    late.set
+  let check : CoreM Unit :=
+    withOptions (Elab.async.set · false) <| withReader (fun ctx => { ctx with cancelTk? := some late }) <| addDecl decl
+  try
+    -- An interruption is no error `try` catches in `CoreM`: it is caught one monad down.
+    let caught : CoreM (Option Exception) := fun ctx state =>
+      tryCatch (check ctx state *> pure none) (fun e => pure (some e))
+    if let some e ← caught then
+        unless ← late.isSet do throw e
+        throwError "Lean's kernel did not finish an equation in {seconds} s {""
+          }(`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has {""
+          }to unfold, a sum whose second operand is a large constant makes it count the constant down {""
+          }one at a time: write the constant first, as in `Mod.add m c x` or `fadd c x`."
+  finally
+    IO.cancel watch
+
 /-- `kernel_rfl name : ∀ xs, lhs = rhs`: the theorem, proved by `Eq.refl`
     and checked by Lean's kernel alone. The elaborator's own check of the
     same equation unfolds without sharing and does not end on a long body. -/
@@ -634,7 +670,7 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
     forallTelescope type fun xs body => do
       let some (α, lhs, _) := body.eq? | throwError "not an equation: {body}"
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs))
-  liftCoreM <| addDecl (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value })
+  liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value })
 
 /-- Declares what the module's header lists, for the function `f`. -/
 elab "plain_kernel " f:ident : command => do
@@ -664,6 +700,8 @@ elab "plain_kernel " f:ident : command => do
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
   elabCommand (← `(set_option maxRecDepth 1000000 in
     kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.Trie.nil 0 0 = $value))
+  -- Where the kernel did not finish, that is said once.
+  if (← get).messages.hasErrors then return
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))

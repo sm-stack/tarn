@@ -1,0 +1,9 @@
+name = "sphincs"
+defaultTargets = ["Sphincs"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Sphincs"

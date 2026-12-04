@@ -506,4 +506,23 @@ error: the reader cannot read Call.data { data := Call.data _, size := 0, value 
 #guard_msgs in
 plain_kernel otherCall
 
+/-! ### A check Lean's kernel does not finish -/
+
+/-- A fold whose step adds a large constant second: the kernel, checking that
+    the body read is the function, unfolds the sum and counts the constant
+    down. The reader gives up and says what to write. -/
+def constantSecond (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd (fmul acc x) c) 5
+
+/--
+error: Lean's kernel did not finish an equation in 2 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x` or `fadd c x`.
+-/
+#guard_msgs in
+set_option adder.kernelSeconds 2 in
+plain_kernel constantSecond
+
+/-- The same with the constant first is read at once. -/
+def constantFirst (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd c (fmul acc x)) 5
+
+plain_kernel constantFirst
+
 end Adder.ReadTest

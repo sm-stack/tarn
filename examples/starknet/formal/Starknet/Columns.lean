@@ -6,8 +6,9 @@ rule: the verifier calls it once a proof for a point it draws. The
 coefficients are those of the contract (`Consts.lean`, read from its
 source), in the order it takes them.
 
-This is the function only. That it is a polynomial's value is
-`Poly.lean`; that the polynomial is the one through the points of the
+`pedersenPointsX` is the function only; `column` is a contract of it that
+answers every call as the one deployed does. That the function is a
+polynomial's value is `Poly.lean`; that the polynomial is the one through the points of the
 Pedersen hash is nowhere here.
 -/
 import Adder.Read
@@ -35,5 +36,19 @@ def horner : List Nat → Nat → Nat
 def pedersenPointsX (x : Nat) : Nat := horner pedersenX x
 
 plain_kernel pedersenPointsX
+
+/-- The same as the contract deployed answers a call of `compute`: with
+    nothing sent and the argument's 32 bytes there, the value; else a revert
+    with no data. -/
+def pedersenPointsXChecked (cd : Call) (x : Nat) : Outcome :=
+  .require (wiszero (callValue cd)) [] <|
+  .require (wiszero (wlt (dataSize cd) 36)) [] <|
+  .returns [horner pedersenX x]
+
+plain_kernel pedersenPointsXChecked
+
+/-- The contract: that function under the selector of `compute(uint256)`,
+    and a revert under any other, as the contract deployed does. -/
+def column : Contract := [(0x5ed86d5c, pedersenPointsXChecked.kernel)]
 
 end Starknet

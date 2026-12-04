@@ -1,6 +1,7 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
+//!   evmrun prof <code> cd:<calldata hex>                      the same on this call
 //!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>]
 //!                                                             same output on <count> inputs, or both
 //!                                                             reverting with the same data, and mean gas;
@@ -83,9 +84,14 @@ fn describe(outcome: &Outcome) -> String {
     format!("ret={} gas={} err={}", to_hex(&outcome.output), outcome.gas, outcome.error.as_deref().unwrap_or("none"))
 }
 
-fn prof(code: &str, words: usize) {
+fn prof(code: &str, input: &str) {
     let bytes = load_code(code);
-    let (outcome, profile) = World::new(&bytes).profile(&inputs(&mut Rng(0x9e3779b97f4a7c15), words, 100));
+    // The call's data as given, or that many random words.
+    let calldata = match input.strip_prefix("cd:") {
+        Some(hex) => from_hex(hex),
+        None => inputs(&mut Rng(0x9e3779b97f4a7c15), input.parse().expect("number of words, or cd:<calldata hex>"), 100),
+    };
+    let (outcome, profile) = World::new(&bytes).profile(&calldata);
     if let Some(why) = &outcome.error {
         panic!("{why}");
     }
@@ -197,7 +203,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let number = |i: usize| args[i].parse::<usize>().expect("number");
     match args.get(1).map(String::as_str) {
-        Some("prof") => prof(&args[2], number(3)),
+        Some("prof") => prof(&args[2], &args[3]),
         Some("diff") => diff(&args[2], &args[3], number(4), number(5), &args[6..]),
         Some("gas") => {
             let outcome = world(&args[2], &args[4..]).call(&from_hex(&args[3]));
@@ -207,6 +213,6 @@ fn main() {
             println!("{}", outcome.gas);
         }
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
+        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
     }
 }

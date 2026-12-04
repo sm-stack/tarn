@@ -45,6 +45,9 @@ tamper: lean
 	cd formal && $(GEN) pedersen-x tamper Starknet.PedersenXTamper Starknet.PedersenXArtifact ../artifacts/pedersen-x.hex ../artifacts/pedersen-x.ir ../artifacts/pedersen-x.wit PedersenXTamper.lean
 	cd formal && $(GEN) pedersen-x tamper-facts Starknet.PedersenXFactsTamper Starknet.PedersenXArtifact ../artifacts/pedersen-x.hex ../artifacts/pedersen-x.ir ../artifacts/pedersen-x.facts PedersenXFactsTamper.lean
 	cd formal && lake env lean PedersenXTamper.lean && lake env lean PedersenXFactsTamper.lean
+	# The contract: its dispatcher's first selector, and its function's first requirement.
+	cd formal && $(GEN) column tamper Starknet.ColumnTamper Starknet.ColumnArtifact ../artifacts/column.hex ../artifacts/column.plan ColumnTamper.lean
+	cd formal && lake env lean ColumnTamper.lean
 
 # Against the code deployed, under the call the verifier makes: the values
 # the contract gave on the chain for 0, 1, 2 and 3 first (`eth_call`), then
@@ -54,10 +57,19 @@ diff: tools
 	for x in $(EDGES); do echo $$x; done > out/edges.txt
 	$(EVMRUN) diff $(DEPLOYED) artifacts/pedersen-x.hex 1 5000 $(COMPUTE) in:baseline/vectors.txt in:out/edges.txt
 	$(EVMRUN) diff $(DEPLOYED) artifacts/pedersen-x.hex 1 5000 $(COMPUTE) bits:0
+	# The contract, on every kind of call: the same values; then another
+	# selector, a value sent, and data that is too short, a cut selector
+	# included, where both revert with no data.
+	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 5000 $(COMPUTE) in:baseline/vectors.txt in:out/edges.txt
+	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 2000 deadbeef
+	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 2000 $(COMPUTE) value:1
+	{ echo 00; echo 00000000000000000000000000000000000000000000000000000000000003; } > out/short.txt
+	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 0 $(COMPUTE) in:out/short.txt
+	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 0 5ed86d in:out/short.txt
 
 gas: tools
 	@x=0000000000000000000000000000000000000000000000000000000000000003; \
-	  echo "deployed $$($(EVMRUN) gas $(DEPLOYED) $(COMPUTE)$$x), ours $$($(EVMRUN) gas artifacts/pedersen-x.hex $(COMPUTE)$$x)"
+	  echo "deployed $$($(EVMRUN) gas $(DEPLOYED) $(COMPUTE)$$x), ours $$($(EVMRUN) gas artifacts/pedersen-x.hex $(COMPUTE)$$x), as a contract $$($(EVMRUN) gas artifacts/column.hex $(COMPUTE)$$x)"
 
 # `--slack 2`: the search then puts three copies of the prime under the sum
 # at a time and not two, 252 gas less. More takes it minutes and gains none.
@@ -67,9 +79,12 @@ regen: tools
 	cd formal && lake build Starknet.Columns
 	cd formal && $(EXPORT) pedersen-x > ../out/pedersen-x.graph
 	$(ADDER) lean out/pedersen-x.graph artifacts pedersen-x --slack 2
+	cd formal && $(EXPORT) column > ../out/column.graph
+	$(ADDER) lean out/column.graph artifacts column --slack 2
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Starknet.Columns
 	cd formal && $(GEN) pedersen-x artifact Starknet.PedersenXArtifact ../artifacts/pedersen-x.hex ../artifacts/pedersen-x.ir ../artifacts/pedersen-x.facts ../artifacts/pedersen-x.wit Starknet/PedersenXArtifact.lean
+	cd formal && $(GEN) column contract Starknet.ColumnArtifact ../artifacts/column.hex ../artifacts/column.ir ../artifacts/column.facts ../artifacts/column.plan Starknet/ColumnArtifact.lean

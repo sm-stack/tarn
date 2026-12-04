@@ -1,0 +1,86 @@
+# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
+# regen   rebuild them from the Lean sources.
+# proofs  rewrite only the Lean files that prove them.
+# gas     what a hash costs in each piece, beside the verifier's own statements.
+
+ROOT    := ../..
+ADDER   := $(ROOT)/target/release/adder
+EVMRUN  := $(ROOT)/target/release/evmrun
+INPUTS  := $(ROOT)/target/release/sphincs-rs
+OUT     := baseline/out-r200/Pieces.sol
+GEN     := lake env lean --run Gen.lean
+EXPORT  := lake env lean --run Export.lean
+KERNELS := climb climb8 chain
+# climb8(bytes32,bytes32,uint256,bytes32,bytes), climb4 likewise
+CLIMB8  := 92d3d58d
+CLIMB4  := a24e7abf
+# climb(bytes32,bytes32,uint256,bytes32,uint256,bytes)
+CLIMB   := fa08470a
+# chain(bytes32,bytes32,uint256,uint256), and the verifier's chain(uint256,bytes32,uint256)
+CHAIN   := e6e780e4
+THEIRS  := e0ec66a8
+
+.PHONY: check lean tamper diff gas regen proofs tools harness
+
+check: lean tamper diff
+
+tools:
+	$(MAKE) -C $(ROOT) build
+
+# `baseline/src/Pieces.sol` holds the statements of LeanSphincsLayeredAsm.sol
+# for these pieces, built with that repository's settings: solc 0.8.33,
+# via-IR, 200 runs.
+harness:
+	cd baseline && forge build
+
+lean:
+	cd formal && lake build
+
+# Each corrupted copy must be refused: of the code written out, by the lower
+# check; of the facts about each kernel of words, by the upper one.
+tamper: lean
+	$(MAKE) -C $(ROOT) lean
+	cd formal && $(GEN) climb8 tamper Sphincs.Climb8Tamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
+	cd formal && $(GEN) climb8 tamper-facts Sphincs.Climb8FactsTamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.facts Climb8FactsTamper.lean
+	cd formal && $(GEN) climb tamper-facts Sphincs.ClimbFactsTamper Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
+	cd formal && $(GEN) chain tamper-facts Sphincs.ChainFactsTamper Sphincs.ChainArtifact ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.facts ../artifacts/chain.plan ChainFactsTamper.lean
+	cd formal && for m in Climb8 Climb8Facts ClimbFacts ChainFacts; do lake env lean $${m}Tamper.lean || exit 1; done
+
+# The climbs against the verifier's own statements, on calls laid out as
+# the ABI lays out a path: written out for eight levels, and in a loop for
+# heights 0 to 24. The chain against Solidity on whole words, which is not
+# the verifier's chain: on any words, then with a shift that reaches the word.
+diff: tools harness
+	mkdir -p out
+	$(INPUTS) climb8 5000 > out/climb8.txt
+	$(INPUTS) climb 5000 > out/climb.txt
+	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/climb8.hex 10 0 $(CLIMB8) in:out/climb8.txt
+	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
+	$(EVMRUN) diff $(OUT)/Aligned.json artifacts/chain.hex 4 5000 $(CHAIN)
+	$(EVMRUN) diff $(OUT)/Aligned.json artifacts/chain.hex 4 5000 $(CHAIN) cap:3:200
+
+# A chain of 0 to 3 steps; eight levels written out, and four of the
+# verifier's for what one costs; the loop at heights 0, 8 and 16.
+gas: tools harness
+	@mkdir -p out; $(INPUTS) climb8 1 > out/one8.txt; \
+	  a=1111111111111111111111111111111100000000000000000000000000000000; \
+	  v=abcdefabcdefabcdefabcdefabcdefab00000000000000000000000000000000; \
+	  w() { printf "%064x" $$1; }; \
+	  echo "chain, 0 to 3 steps: verifier $$(for n in 0 1 2 3; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Theirs.json $(THEIRS)$$(w 1)$$v$$(w $$n)); done), ours $$(for d in 3 2 1 0; do printf '%s ' $$($(EVMRUN) gas artifacts/chain.hex $(CHAIN)$$a$$v$$(w $$d)$$(w 0)); done)"; \
+	  echo "levels written out: verifier 8 $$($(EVMRUN) gas $(OUT)/Theirs.json $(CLIMB8)$$(cat out/one8.txt)), 4 $$($(EVMRUN) gas $(OUT)/Theirs.json $(CLIMB4)$$(cat out/one8.txt)); ours 8 $$($(EVMRUN) gas artifacts/climb8.hex $(CLIMB8)$$(cat out/one8.txt))"; \
+	  echo "loop, heights 0 8 16: verifier's statements $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Looped.json $(CLIMB)$$($(INPUTS) one $$h)); done), ours $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas artifacts/climb.hex $(CLIMB)$$($(INPUTS) one $$h)); done)"
+
+regen: tools
+	$(MAKE) -C $(ROOT) lean
+	mkdir -p out
+	cd formal && lake build Sphincs.Pieces
+	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in $(KERNELS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	$(MAKE) proofs
+
+proofs:
+	$(MAKE) -C $(ROOT) lean
+	cd formal && lake build Sphincs.Pieces
+	cd formal && for pair in climb:Climb climb8:Climb8 chain:Chain; do \
+	  k=$${pair%%:*}; m=$${pair##*:}; \
+	  $(GEN) $$k structured Sphincs.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Sphincs/$${m}Artifact.lean || exit 1; done

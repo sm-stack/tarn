@@ -16,14 +16,17 @@ Ethereum: `Consts.lean` is written from its Solidity source by a program,
 and what says so is the run against the code deployed, on 5,000 inputs and
 on the four values the contract gave on the chain. That the polynomial is
 the one through the points of the Pedersen hash on the trace's domain.
-That the code does all the contract does: it returns what `compute(x)`
-returns, and does not examine the selector, the length of the call's data
-or a value sent, as the contract does. The model has no gas.
+`pedersenX_bytecode` is about the function alone, whose code does not
+examine the selector, the length of the call's data or a value sent.
+`column_bytecode` is about the contract that does, as the one deployed
+does; that the two revert on the same calls is again what the run says,
+not a theorem. The model has no gas.
 -/
 import Adder.Sound
 import Starknet.Columns
 import Starknet.Poly
 import Starknet.PedersenXArtifact
+import Starknet.ColumnArtifact
 
 open Adder
 
@@ -35,6 +38,7 @@ namespace Starknet
     two thousand nodes without sharing. -/
 
 kernel_rfl pedersenX_modulus : (compile pedersenPointsX.kernel).modulus = stark
+kernel_rfl pedersenXChecked_modulus : (compile pedersenPointsXChecked.kernel).modulus = stark
 
 /-- The bytes compiled from the function `pedersenPointsX`. -/
 def pedersenXCode : List Nat := PedersenXArtifact.code
@@ -61,5 +65,21 @@ theorem pedersenX_polynomial (cd : Call) (hcd : ∀ o, cd o < W) :
 /-- info: 'Starknet.pedersenX_polynomial' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pedersenX_polynomial
+
+/-- The bytes compiled from the contract `column`. -/
+def columnCode : List Nat := ColumnArtifact.code
+
+/-- On every call the code does what `column` says (`dispatch`, in
+    `Dispatch.lean`): under the selector of `compute(uint256)` it does what
+    `pedersenPointsXChecked` does, which reverts with no data where a value
+    is sent or the data is shorter than 36 bytes and else returns the
+    polynomial's value (`pedersenPointsXChecked.outcome`); under any other
+    selector it reverts with no data. -/
+theorem column_bytecode (cd : Call) (hcd : ∀ o, cd o < W) : Runs cd columnCode (dispatch column cd) :=
+  ColumnArtifact.runs cd hcd
+
+/-- info: 'Starknet.column_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms column_bytecode
 
 end Starknet
