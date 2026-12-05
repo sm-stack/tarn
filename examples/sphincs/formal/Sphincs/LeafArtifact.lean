@@ -18,11 +18,11 @@ instance : Modulus μ := ⟨by decide, by decide⟩
 theorem modulus_ok : (compile Sphincs.otsLeaf.kernel).modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
-def codeLen : Nat := 965
+def codeLen : Nat := 1071
 
 /-- The bytecode as one big-endian number. -/
 def codeNat : Nat :=
-  0x60243560401c60443560ff811660381b9060081c60301b17600181178217919060021717608435602401906080526064358060a05260043560a85f84848785610046610170565b60e8604084848785610056610170565b610128608084848785610067610170565b61016860c084848785610078610170565b6101a86101008484878561008a610170565b6101e86101408484878561009c610170565b610228610180848487856100ae610170565b6102686101c0848487856100c0610170565b6102a8610200848487856100d2610170565b6102e8610240848487856100e4610170565b610328610280848487856100f6610170565b6103686102c084848785610108610170565b6103a86103008484878561011a610170565b6103e86103408484878561012c610170565b6104286103808484878561013e610170565b6104686103c084848785610150610170565b6104206088206fffffffffffffffffffffffffffffffff19165f5260205ff35b926020528460061c1a60ff189284019360141b178335600384165f811461030057600181146102ea576002146102c857815f5260285260306008206021601f5360285260306008206041601f5360285260306008205b60108501358460021c6003165f811461033c5763010000008417600182146103275790600214610306575f5260285260306008206021601f5360285260306008206041601f5360285260306008205b60208601358560041c6003165f81146103785763020000008517600182146103635790600214610342575f5260285260306008206021601f5360285260306008206041601f5360285260306008205b95603001359460061c5f81146103ba5792630300000017600184146103a1579260021461037e57915f529260285260306008206021601f5360285260306008206041601f5360285260306008205b9285526010850152916020840152909160300152565b815f526021601f5360285260306008206041601f5360285260306008206101c6565b50815f526041601f5360285260306008206101c6565b506101c6565b5f526021601f5360285260306008206041601f536028526030600820610215565b5f52506041601f536028526030600820610215565b50610215565b5f526021601f5360285260306008206041601f536028526030600820610264565b5f52506041601f536028526030600820610264565b50610264565b915f526021601f539260285260306008206041601f5360285260306008206102b2565b5f526041601f53936028526030600820909391506102b2565b9491945091506102b256
+  0x60243560401c60443560ff811660381b9060081c60301b17600181178217919060021717608435602401906080526064358060a05260043560a85f84848785610046610170565b60e8604084848785610056610170565b610128608084848785610067610170565b61016860c084848785610078610170565b6101a86101008484878561008a610170565b6101e86101408484878561009c610170565b610228610180848487856100ae610170565b6102686101c0848487856100c0610170565b6102a8610200848487856100d2610170565b6102e8610240848487856100e4610170565b610328610280848487856100f6610170565b6103686102c084848785610108610170565b6103a86103008484878561011a610170565b6103e86103408484878561012c610170565b6104286103808484878561013e610170565b6104686103c084848785610150610170565b6104206088206fffffffffffffffffffffffffffffffff19165f5260205ff35b926020528460061c1a60ff189284019360141b178335600384167f3c37220000000000000000000000000000000000000000000000000000000000901a6101ef03565b610215565b815f526041601f536028526030600820610215565b815f526021601f5360285260306008206041601f536028526030600820610215565b815f5260285260306008206021601f5360285260306008206041601f5360285260306008205b60108501358460021c6003167f4843280000000000000000000000000000000000000000000000000000000000901a61029203565b6102be565b630100000083175f526041601f5360285260306008206102be565b630100000083175f526021601f5360285260306008206041601f5360285260306008206102be565b630100000083175f5260285260306008206021601f5360285260306008206041601f5360285260306008205b60208601358560041c6003167f4843280000000000000000000000000000000000000000000000000000000000901a61033b03565b610367565b630200000084175f526041601f536028526030600820610367565b630200000084175f526021601f5360285260306008206041601f536028526030600820610367565b630200000084175f5260285260306008206021601f5360285260306008206041601f5360285260306008205b95603001359460061c7f51492b0000000000000000000000000000000000000000000000000000000000901a6103ea03565b939150610419565b916303000000175f526041601f539260285260306008209092610419565b916303000000175f526021601f539260285260306008206041601f5360285260306008209092610419565b916303000000175f529260285260306008206021601f5360285260306008206041601f53602852603060082090925b855291601085015291602084015290916030015256
 
 /-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/
 @[irreducible] def code : List Nat := bytesOf codeLen codeNat
@@ -150,15 +150,26 @@ def graphT : Trie Node :=
   (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.word 100)) (.node (some (.num 0xff)) (.node (some (.op .or [10, 14])) (.node (some (.wcall 0 [1, 18, 3, 24, 4] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 59] 3)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 94] 0)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 44] 2)) (.node (some (.num 0x2c0)) .nil .nil) .nil)) (.node (some (.num 0x24)) (.node (some (.num 0xc0)) (.node (some (.wcall 0 [1, 18, 3, 24, 69] 1)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 99] 3)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 54] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 84] 2)) .nil .nil) .nil))) (.node (some (.num 0x8)) (.node (some (.num 0x2)) (.node (some (.wcall 0 [1, 18, 3, 24, 34] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 64] 2)) .nil .nil) (.node (some (.num 0x3c0)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 49] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 79] 3)) .nil .nil) .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 25] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 39] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 74] 0)) .nil .nil) .nil) (.node (some (.num 0x1c0)) (.node (some (.wcall 0 [1, 18, 3, 24, 89] 1)) .nil .nil) .nil)))) (.node (some (.word 36)) (.node (some (.num 0x38)) (.node (some (.op .or [15, 16])) (.node (some (.wcall 0 [1, 18, 3, 24, 4] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 64] 0)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 94] 2)) .nil .nil)) (.node (some (.num 0x140)) (.node (some (.wcall 0 [1, 18, 3, 24, 79] 1)) .nil .nil) .nil)) (.node (some (.num 0x0)) (.node (some (.wcall 0 [1, 18, 3, 24, 39] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 69] 3)) .nil .nil) (.node (some (.num 0xffffffffffffffffffffffffffffffff00000000000000000000000000000000)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 54] 2)) (.node (some (.num 0x340)) .nil .nil) .nil))) (.node (some (.num 0x30)) (.node (some (.op .or [6, 20])) (.node (some (.wcall 0 [1, 18, 3, 24, 34] 2)) (.node (some (.num 0x240)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 99] 1)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 49] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 84] 0)) .nil .nil) .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 25] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 44] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 74] 2)) .nil .nil) .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 59] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 89] 3)) .nil .nil) .nil))))) (.node (some (.word 68)) (.node (some (.num 0x40)) (.node (some (.op .and [2, 7])) (.node (some (.num 0x1)) (.node (some (.wcall 0 [1, 18, 3, 24, 4] 2)) (.node (some (.num 0x200)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 94] 1)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 44] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 79] 0)) .nil .nil) .nil)) (.node (some (.op .add [22, 23])) (.node (some (.wcall 0 [1, 18, 3, 24, 39] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 69] 2)) .nil .nil) (.node (some (.hash [21, 3, 26, 27, 28, 29, 30, 31, 32, 33, 35, 36, 37, 38, 40, 41, 42, 43, 45, 46, 47, 48, 50, 51, 52, 53, 55, 56, 57, 58, 60, 61, 62, 63, 65, 66, 67, 68, 70, 71, 72, 73, 75, 76, 77, 78, 80, 81, 82, 83, 85, 86, 87, 88, 90, 91, 92, 93, 95, 96, 97, 98, 100, 101, 102, 103] [(8, 24), (0, 8), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16), (0, 16)])) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 54] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 84] 3)) .nil .nil) .nil))) (.node (some (.op .shr [11, 2])) (.node (some (.op .or [15, 19])) (.node (some (.wcall 0 [1, 18, 3, 24, 34] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 64] 3)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 99] 0)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 49] 2)) (.node (some (.num 0x300)) .nil .nil) .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 25] 2)) (.node (some (.num 0x100)) (.node (some (.wcall 0 [1, 18, 3, 24, 74] 1)) .nil .nil) .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 59] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 89] 2)) .nil .nil) .nil)))) (.node (some (.op .shr [4, 5])) (.node (some (.op .shl [9, 8])) (.node (some (.op .or [6, 17])) (.node (some (.num 0x80)) (.node (some (.wcall 0 [1, 18, 3, 24, 64] 1)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 94] 3)) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 49] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 79] 2)) .nil .nil) .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 25] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 39] 2)) (.node (some (.num 0x280)) .nil .nil) (.node (some (.op .and [104, 105])) .nil .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 54] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 89] 0)) .nil .nil) .nil))) (.node (some (.op .shl [13, 12])) (.node (some (.word 132)) (.node (some (.wcall 0 [1, 18, 3, 24, 34] 3)) (.node (some (.wcall 0 [1, 18, 3, 24, 69] 0)) .nil .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 99] 2)) .nil .nil)) (.node (some (.num 0x180)) (.node (some (.wcall 0 [1, 18, 3, 24, 84] 1)) .nil .nil) .nil)) (.node (some (.wcall 0 [1, 18, 3, 24, 4] 0)) (.node (some (.wcall 0 [1, 18, 3, 24, 44] 1)) (.node (some (.wcall 0 [1, 18, 3, 24, 74] 3)) .nil .nil) .nil) (.node (some (.wcall 0 [1, 18, 3, 24, 59] 2)) (.node (some (.num 0x380)) .nil .nil) .nil))))))
 
 def tableT : Trie (Instr × Nat) :=
-  (.node (some (.push 0x24, 2)) (.node none (.node (some (.push 0x40, 2)) (.node none (.node (some (.shl, 1)) (.node (some (.swap 1, 1)) (.node (some (.push 0x46, 3)) (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) (.node (some (.mstore8, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil)) (.node (some (.add, 1)) (.node (some (.eq, 1)) .nil .nil) (.node (some (.swap 2, 1)) .nil .nil))) (.node (some (.jump, 1)) (.node (some (.push 0x468, 3)) (.node (some (.jumpi, 1)) .nil .nil) .nil) (.node none (.node (some (.add, 1)) .nil .nil) (.node (some (.swap 2, 1)) .nil .nil)))) (.node (some (.dup 6, 1)) (.node none (.node none (.node (some (.push 0x3, 2)) .nil .nil) .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node none (.node none (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.push 0x264, 3)) .nil .nil)) (.node (some (.dup 5, 1)) .nil .nil)))) (.node none (.node (some (.push 0x56, 3)) (.node none (.node (some (.dup 5, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil) (.node none (.node (some (.swap 3, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node (some (.jump, 1)) (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil)) (.node (some (.shr, 1)) .nil .nil))) (.node (some (.dup 8, 1)) (.node (some (.push 0x268, 3)) (.node none (.node (some (.or, 1)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node none (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil))) (.node (some (.push 0xf6, 3)) (.node (some (.ret, 1)) (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node none (.node (some (.push 0x41, 2)) .nil .nil) .nil))))) (.node (some (.or, 1)) (.node (some (.push 0x24, 2)) (.node (some (.push 0xe8, 2)) (.node none (.node (some (.jump, 1)) (.node (some (.keccak, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.push 0x3, 2)) (.node (some (.eq, 1)) .nil .nil) (.node (some (.swap 3, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.push 0x10, 2)) (.node (some (.jump, 1)) .nil .nil) .nil))) (.node (some (.jumpdest, 1)) (.node (some (.push 0xae, 3)) (.node none .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.push 0x30, 2)) (.node (some (.push 0x1f, 2)) .nil .nil) .nil)) (.node none (.node none .nil (.node (some (.push 0x41, 2)) .nil .nil)) .nil))) (.node (some (.cdload, 1)) (.node (some (.push 0x128, 3)) (.node none .nil (.node none (.node (some (.keccak, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node (some (.push 0xffffffffffffffffffffffffffffffff, 17)) (.node (some (.push 0x41, 2)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil)) .nil)) (.node (some (.jump, 1)) (.node (some (.dup 8, 1)) (.node (some (.push 0x13e, 3)) (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) .nil) (.node (some (.push 0x368, 3)) (.node none .nil (.node (some (.jump, 1)) .nil .nil)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil)))))) (.node (some (.dup 2, 1)) (.node (some (.shr, 1)) (.node (some (.or, 1)) (.node none (.node (some (.push 0x8a, 3)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node (some (.shl, 1)) (.node (some (.jumpi, 1)) .nil .nil) .nil)) (.node none (.node none .nil (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.push 0x8, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil))) (.node (some (.push 0x170, 3)) (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) (.node (some (.dup 2, 1)) .nil .nil) (.node (some (.push 0x215, 3)) .nil .nil)) (.node (some (.mstore, 1)) .nil (.node (some (.mstore, 1)) .nil .nil))) (.node (some (.jump, 1)) (.node none (.node (some (.keccak, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.dup 3, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil)))) (.node none (.node none (.node (some (.dup 8, 1)) (.node (some (.push 0x11a, 3)) .nil (.node (some (.push 0x8, 2)) .nil .nil)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil)) (.node (some (.push 0x2e8, 3)) .nil (.node (some (.push 0x0, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.eq, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.mstore, 1)) (.node (some (.swap 3, 1)) .nil .nil) (.node (some (.swap 4, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.push 0x28, 2)) (.node (some (.mstore8, 1)) .nil .nil) .nil))))) (.node (some (.or, 1)) (.node (some (.push 0x80, 2)) (.node (some (.dup 5, 1)) (.node (some (.push 0x1e8, 3)) (.node none .nil (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.push 0x0, 1)) (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil))) (.node (some (.push 0xd2, 3)) .nil (.node (some (.cdload, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil))) (.node (some (.push 0xc0, 2)) (.node none (.node (some (.jump, 1)) .nil (.node (some (.push 0x41, 2)) .nil .nil)) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.dup 5, 1)) (.node (some (.mstore, 1)) (.node (some (.push 0x6, 2)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node none (.node (some (.pop, 1)) .nil .nil) .nil)))) (.node (some (.dup 5, 1)) (.node none (.node (some (.jump, 1)) (.node (some (.push 0x3e8, 3)) (.node (some (.dup 6, 1)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil)) .nil) (.node (some (.dup 8, 1)) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil))) (.node none (.node none (.node none (.node (some (.eq, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil)) (.node (some (.push 0x1f, 2)) (.node (some (.swap 2, 1)) .nil .nil) (.node (some (.swap 5, 1)) .nil .nil))) (.node none (.node none (.node (some (.or, 1)) .nil .nil) .nil) (.node (some (.push 0x21, 2)) (.node (some (.keccak, 1)) .nil .nil) .nil))))))) (.node (some (.shr, 1)) (.node (some (.push 0xff, 2)) (.node (some (.push 0x8, 2)) (.node none (.node none (.node (some (.dup 8, 1)) (.node (some (.push 0x108, 3)) .nil (.node (some (.pop, 1)) .nil .nil)) (.node (some (.push 0x14, 2)) .nil (.node (some (.mstore, 1)) .nil .nil))) (.node (some (.push 0x2a8, 3)) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil)) (.node (some (.push 0x30, 2)) (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.push 0x2b2, 3)) .nil .nil)))) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.and, 1)) .nil .nil) .nil) (.node (some (.dup 2, 1)) .nil (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node (some (.push 0x1, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil)))) (.node (some (.dup 1, 1)) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) .nil (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.jumpi, 1)) .nil .nil)) (.node (some (.jump, 1)) (.node (some (.push 0x420, 3)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) .nil))) (.node (some (.push 0x78, 3)) (.node none .nil (.node (some (.push 0x28, 2)) (.node (some (.keccak, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node (some (.swap 3, 1)) (.node (some (.push 0x3ba, 3)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil)) (.node (some (.push 0x0, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) .nil))))) (.node none (.node (some (.add, 1)) (.node (some (.push 0x40, 2)) (.node (some (.jump, 1)) (.node (some (.push 0x3a8, 3)) .nil (.node (some (.push 0x21, 2)) .nil .nil)) (.node (some (.dup 5, 1)) .nil .nil)) (.node (some (.dup 8, 1)) (.node (some (.push 0x150, 3)) (.node (some (.keccak, 1)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.dup 6, 1)) (.node (some (.dup 2, 1)) .nil .nil) .nil))) (.node none (.node none (.node none (.node (some (.push 0x2000000, 5)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.push 0x8, 2)) (.node (some (.mstore8, 1)) .nil .nil) (.node (some (.swap 4, 1)) .nil .nil))) (.node none (.node (some (.and, 1)) (.node (some (.cdload, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.swap 1, 1)) (.node (some (.jump, 1)) .nil .nil) .nil)))) (.node none (.node none (.node none (.node (some (.jump, 1)) (.node (some (.add, 1)) .nil .nil) .nil) (.node (some (.jumpi, 1)) .nil .nil)) (.node (some (.dup 5, 1)) (.node none (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.jumpi, 1)) (.node (some (.push 0x41, 2)) .nil .nil) .nil))) (.node (some (.push 0x1a8, 3)) (.node (some (.push 0xc0, 3)) (.node none (.node (some (.push 0x2, 2)) .nil .nil) .nil) (.node (some (.push 0x41, 2)) (.node (some (.add, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil))) (.node none (.node (some (.byte, 1)) .nil (.node (some (.pop, 1)) .nil .nil)) (.node none (.node (some (.push 0x8, 2)) .nil .nil) .nil)))))) (.node (some (.push 0x38, 2)) (.node none (.node none (.node (some (.jump, 1)) (.node none (.node none (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.jump, 1)) .nil .nil)) (.node (some (.dup 4, 1)) (.node (some (.push 0x2, 2)) .nil .nil) .nil)) (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.push 0x21, 2)) .nil .nil)) (.node (some (.keccak, 1)) (.node (some (.add, 1)) .nil .nil) .nil))) (.node none (.node (some (.dup 8, 1)) (.node (some (.push 0x12c, 3)) (.node (some (.push 0x378, 3)) .nil .nil) .nil) (.node none (.node (some (.push 0x41, 2)) .nil .nil) .nil)) (.node (some (.push 0x328, 3)) (.node none (.node (some (.swap 6, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.push 0x327, 3)) (.node (some (.keccak, 1)) .nil .nil) .nil)))) (.node (some (.push 0x4, 2)) (.node (some (.jump, 1)) (.node (some (.push 0x9c, 3)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.eq, 1)) (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil))) (.node none .nil (.node (some (.eq, 1)) .nil .nil))) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) .nil (.node (some (.push 0x8, 2)) .nil .nil)) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.jump, 1)) (.node (some (.dup 5, 1)) (.node (some (.swap 3, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil))))) (.node (some (.or, 1)) (.node (some (.mstore, 1)) (.node (some (.dup 8, 1)) (.node none (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.eq, 1)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil))) (.node none (.node none .nil (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.push 0x2, 2)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.jump, 1)) (.node (some (.push 0x428, 3)) .nil (.node (some (.push 0x1f, 2)) .nil .nil)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil))) (.node (some (.dup 8, 1)) (.node none (.node (some (.shr, 1)) .nil .nil) .nil) (.node (some (.push 0x306, 3)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)))) (.node (some (.dup 8, 1)) (.node (some (.dup 5, 1)) (.node (some (.push 0x228, 3)) (.node none .nil (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.push 0x2c8, 3)) (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x2b2, 3)) .nil .nil))) (.node (some (.push 0xe4, 3)) .nil (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.jump, 1)) .nil (.node (some (.pop, 1)) .nil .nil)) (.node (some (.mstore8, 1)) .nil (.node (some (.swap 5, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.swap 3, 1)) .nil (.node (some (.jump, 1)) .nil .nil)) (.node (some (.push 0x1f, 2)) .nil .nil)))))))) (.node (some (.cdload, 1)) (.node none (.node (some (.cdload, 1)) (.node (some (.swap 1, 1)) (.node (some (.push 0x2, 2)) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.swap 4, 1)) (.node (some (.push 0x3a1, 3)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x0, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.pop, 1)) .nil .nil)))) (.node (some (.push 0x67, 3)) (.node (some (.push 0x180, 3)) (.node none .nil (.node (some (.push 0x8, 2)) .nil .nil)) (.node (some (.jumpi, 1)) (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.jump, 1)) .nil .nil))) (.node (some (.push 0x170, 3)) .nil (.node (some (.or, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil)))) (.node (some (.cdload, 1)) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x41, 2)) .nil .nil))) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x3, 2)) (.node (some (.mstore8, 1)) .nil .nil) .nil))) (.node (some (.dup 6, 1)) (.node none (.node (some (.push 0x380, 3)) (.node (some (.push 0x1, 2)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node (some (.mstore8, 1)) .nil .nil)) (.node none (.node (some (.jumpdest, 1)) (.node (some (.eq, 1)) .nil .nil) .nil) (.node (some (.jumpi, 1)) .nil .nil))))) (.node (some (.push 0x1, 2)) (.node none (.node none (.node none (.node (some (.jumpdest, 1)) (.node (some (.push 0x41, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.push 0x37e, 3)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) .nil .nil) (.node none (.node (some (.jumpdest, 1)) .nil .nil) .nil))) (.node (some (.push 0x168, 3)) (.node none (.node (some (.push 0x170, 3)) (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node none .nil (.node (some (.mstore8, 1)) .nil .nil))) (.node (some (.push 0x280, 3)) (.node (some (.not, 1)) (.node (some (.add, 1)) .nil .nil) .nil) (.node (some (.jumpi, 1)) .nil .nil)))) (.node (some (.push 0xa8, 2)) (.node none (.node (some (.push 0x170, 3)) (.node none (.node (some (.dup 7, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node none (.node (some (.push 0x21, 2)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil))) (.node none .nil (.node none (.node (some (.keccak, 1)) .nil .nil) .nil))) (.node (some (.jumpdest, 1)) (.node (some (.dup 6, 1)) (.node none (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.push 0x215, 3)) .nil .nil)) (.node (some (.keccak, 1)) (.node (some (.dup 6, 1)) .nil .nil) .nil)) (.node none (.node (some (.shr, 1)) .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.push 0x8, 2)) .nil .nil)))))) (.node (some (.and, 1)) (.node (some (.push 0x30, 2)) (.node (some (.push 0x84, 2)) (.node none (.node none (.node (some (.push 0x170, 3)) .nil .nil) (.node (some (.or, 1)) (.node (some (.swap 3, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil))) (.node (some (.push 0x200, 3)) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none .nil (.node (some (.jump, 1)) .nil .nil)))) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) (.node (some (.eq, 1)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) (.node (some (.keccak, 1)) .nil .nil) (.node (some (.push 0x41, 2)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.eq, 1)) .nil .nil)))) (.node (some (.mstore, 1)) (.node none (.node (some (.dup 6, 1)) (.node none (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.dup 2, 1)) .nil (.node (some (.mstore8, 1)) .nil .nil))) (.node none (.node (some (.push 0x88, 2)) (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.dup 2, 1)) (.node (some (.push 0x30, 2)) .nil .nil) .nil))) (.node (some (.push 0x170, 3)) (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x363, 3)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) (.node (some (.dup 6, 1)) .nil .nil) (.node (some (.swap 2, 1)) .nil .nil))) (.node none (.node (some (.mstore, 1)) (.node (some (.jumpi, 1)) .nil .nil) (.node (some (.push 0x264, 3)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) .nil))))) (.node (some (.dup 3, 1)) (.node none (.node (some (.dup 5, 1)) (.node none (.node (some (.push 0x300, 3)) (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.dup 2, 1)) (.node (some (.swap 2, 1)) .nil .nil) .nil)) (.node none (.node (some (.push 0x170, 3)) (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.dup 5, 1)) (.node (some (.push 0x21, 2)) .nil .nil) .nil))) (.node none (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x21, 2)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.push 0x20, 2)) .nil (.node (some (.push 0x28, 2)) .nil .nil)) (.node (some (.eq, 1)) (.node (some (.dup 2, 1)) .nil .nil) .nil)))) (.node (some (.dup 5, 1)) (.node (some (.dup 5, 1)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x4, 2)) .nil .nil) .nil) (.node (some (.eq, 1)) (.node (some (.mstore8, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node (some (.dup 6, 1)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil)) .nil)) (.node (some (.push 0x100, 3)) (.node (some (.push 0x170, 3)) (.node none (.node (some (.push 0x342, 3)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) (.node none (.node (some (.push 0x20, 2)) .nil .nil) (.node (some (.swap 2, 1)) .nil .nil))) (.node none (.node (some (.xor, 1)) (.node (some (.push 0x1, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x1c6, 3)) .nil .nil) .nil))))))) (.node (some (.push 0x44, 2)) (.node none (.node none (.node (some (.or, 1)) (.node (some (.push 0x170, 3)) (.node (some (.dup 6, 1)) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.push 0x1c6, 3)) .nil .nil)) (.node none .nil (.node (some (.push 0x21, 2)) .nil .nil))) (.node none (.node (some (.push 0x3c0, 3)) (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) (.node none (.node (some (.swap 2, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.push 0x0, 1)) (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.jump, 1)) .nil .nil)) .nil))) (.node (some (.push 0xa0, 2)) (.node (some (.push 0x170, 3)) (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node (some (.push 0x1, 2)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.push 0x41, 2)) .nil .nil)) (.node (some (.and, 1)) .nil .nil))) (.node none (.node (some (.push 0x1c0, 3)) (.node none (.node (some (.dup 3, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.swap 1, 1)) .nil .nil))) (.node (some (.push 0x170, 3)) (.node (some (.push 0x20, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))))) (.node (some (.dup 2, 1)) (.node (some (.swap 1, 1)) (.node none (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil) (.node (some (.and, 1)) .nil (.node (some (.mstore, 1)) .nil .nil))) (.node (some (.dup 6, 1)) (.node none (.node (some (.push 0x21, 2)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node (some (.add, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil))) (.node none (.node (some (.push 0x170, 3)) (.node none .nil (.node (some (.pop, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil))) (.node none (.node (some (.push 0x0, 1)) (.node (some (.swap 5, 1)) .nil .nil) .nil) (.node (some (.push 0x2, 2)) (.node (some (.jumpdest, 1)) .nil .nil) .nil)))) (.node (some (.push 0x0, 1)) (.node (some (.push 0x80, 2)) (.node none (.node (some (.jumpdest, 1)) (.node (some (.cdload, 1)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x2, 2)) (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil))) (.node (some (.dup 5, 1)) (.node none .nil (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.push 0x1000000, 5)) .nil .nil))) (.node none (.node none (.node (some (.push 0x170, 3)) .nil .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node (some (.push 0x2c0, 3)) (.node (some (.push 0xff, 2)) .nil (.node (some (.push 0x264, 3)) .nil .nil)) (.node (some (.keccak, 1)) .nil .nil)))))) (.node none (.node (some (.shl, 1)) (.node (some (.cdload, 1)) (.node (some (.jumpdest, 1)) (.node (some (.push 0x170, 3)) (.node none .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.cdload, 1)) .nil (.node (some (.mstore8, 1)) .nil .nil))) (.node none (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.jumpdest, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil))) (.node (some (.jump, 1)) (.node (some (.dup 6, 1)) (.node none .nil (.node (some (.jump, 1)) .nil .nil)) (.node (some (.mstore, 1)) .nil (.node (some (.push 0x1f, 2)) .nil .nil))) (.node none (.node none (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.pop, 1)) .nil .nil)) (.node none (.node (some (.push 0x1c6, 3)) .nil .nil) .nil)))) (.node none (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x170, 3)) (.node (some (.push 0x20, 2)) .nil .nil) (.node (some (.push 0x41, 2)) .nil .nil)) (.node (some (.push 0x2ea, 3)) .nil .nil)) (.node (some (.push 0x240, 3)) (.node (some (.keccak, 1)) (.node (some (.keccak, 1)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x33c, 3)) (.node (some (.push 0x8, 2)) .nil .nil) .nil))) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) .nil .nil) (.node (some (.push 0x8, 2)) (.node (some (.push 0x10, 2)) .nil .nil) (.node (some (.push 0x2b2, 3)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node (some (.push 0x6, 2)) (.node (some (.push 0x3000000, 5)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) (.node (some (.mstore, 1)) .nil .nil) .nil))))) (.node (some (.swap 2, 1)) (.node (some (.push 0x64, 2)) (.node (some (.dup 6, 1)) (.node (some (.push 0x140, 3)) (.node none .nil (.node (some (.push 0x28, 2)) .nil .nil)) (.node (some (.push 0x300, 3)) (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node (some (.push 0x170, 3)) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil))) (.node (some (.dup 5, 1)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.dup 6, 1)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.dup 6, 1)) (.node (some (.push 0x0, 1)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil)))) (.node (some (.dup 6, 1)) (.node (some (.dup 8, 1)) (.node none (.node (some (.push 0x340, 3)) (.node (some (.shr, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil)) .nil) (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) .nil))) (.node none (.node none (.node (some (.jumpdest, 1)) .nil (.node (some (.push 0x215, 3)) .nil .nil)) (.node (some (.push 0x28, 2)) (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.dup 5, 1)) (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)) .nil))))))))
+  (.node (some (.push 0x24, 2)) (.node none (.node (some (.push 0x40, 2)) (.node none (.node (some (.shl, 1)) (.node (some (.swap 1, 1)) (.node (some (.push 0x46, 3)) (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) (.node (some (.mstore8, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) .nil) (.node (some (.or, 1)) .nil .nil)) (.node (some (.add, 1)) .nil .nil)) (.node (some (.jump, 1)) (.node (some (.push 0x468, 3)) .nil .nil) (.node none (.node (some (.push 0x20, 2)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)))) (.node (some (.dup 6, 1)) (.node none (.node none (.node (some (.push 0x3, 2)) (.node (some (.dup 6, 1)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil)) (.node none (.node none .nil (.node (some (.push 0x28, 2)) .nil .nil)) (.node none .nil (.node (some (.push 0x30, 2)) .nil .nil))))) (.node none (.node (some (.push 0x56, 3)) (.node none (.node (some (.dup 5, 1)) (.node (some (.mstore, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node (some (.push 0x367, 3)) .nil .nil)) .nil) (.node none (.node (some (.jump, 1)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.push 0x0, 1)) .nil (.node (some (.push 0x28, 2)) .nil .nil)))) (.node (some (.dup 8, 1)) (.node (some (.push 0x268, 3)) (.node none .nil (.node (some (.push 0x28, 2)) .nil .nil)) (.node none .nil (.node (some (.mstore8, 1)) .nil .nil))) (.node (some (.push 0xf6, 3)) (.node (some (.ret, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))))) (.node (some (.or, 1)) (.node (some (.push 0x24, 2)) (.node (some (.push 0xe8, 2)) (.node none (.node (some (.jump, 1)) (.node (some (.keccak, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node (some (.push 0x3, 2)) .nil .nil)) (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) .nil (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.shr, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)))) (.node (some (.jumpdest, 1)) (.node (some (.push 0xae, 3)) (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x8, 2)) .nil .nil)) .nil) (.node none (.node none .nil (.node (some (.jumpdest, 1)) .nil .nil)) .nil))) (.node (some (.cdload, 1)) (.node (some (.push 0x128, 3)) (.node none (.node none (.node none (.node (some (.swap 1, 1)) .nil .nil) .nil) .nil) (.node none .nil (.node (some (.sub, 1)) .nil .nil))) (.node none (.node (some (.push 0xffffffffffffffffffffffffffffffff, 17)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil)) (.node none .nil (.node (some (.push 0x41, 2)) .nil .nil)))) (.node (some (.jump, 1)) (.node (some (.dup 8, 1)) (.node (some (.push 0x13e, 3)) .nil (.node (some (.push 0x367, 3)) .nil .nil)) (.node (some (.jump, 1)) .nil .nil)) (.node (some (.push 0x368, 3)) .nil (.node none (.node (some (.jump, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))))))) (.node (some (.dup 2, 1)) (.node (some (.shr, 1)) (.node (some (.or, 1)) (.node none (.node (some (.push 0x8a, 3)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node (some (.shl, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) .nil)) (.node none (.node none (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.mstore, 1)) (.node (some (.cdload, 1)) .nil .nil) .nil))) (.node (some (.push 0x170, 3)) (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) (.node none (.node (some (.push 0x20, 2)) .nil .nil) .nil) .nil) (.node none (.node (some (.keccak, 1)) .nil .nil) (.node (some (.push 0x3000000, 5)) .nil .nil))) (.node (some (.jump, 1)) (.node none (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) .nil (.node (some (.keccak, 1)) .nil .nil))))) (.node none (.node none (.node (some (.dup 8, 1)) (.node (some (.push 0x11a, 3)) .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node none (.node (some (.push 0x1000000, 5)) .nil .nil) (.node (some (.byte, 1)) .nil .nil))) (.node (some (.push 0x2e8, 3)) .nil (.node (some (.push 0x1f, 2)) .nil .nil))) (.node none (.node none (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.jumpdest, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)))))) (.node (some (.or, 1)) (.node (some (.push 0x80, 2)) (.node (some (.dup 5, 1)) (.node (some (.push 0x1e8, 3)) .nil (.node (some (.push 0x3c37220000000000000000000000000000000000000000000000000000000000, 33)) (.node (some (.push 0x8, 2)) .nil .nil) .nil)) (.node (some (.push 0xd2, 3)) (.node none (.node (some (.push 0x2be, 3)) .nil .nil) .nil) (.node none (.node (some (.push 0x4843280000000000000000000000000000000000000000000000000000000000, 33)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)))) (.node (some (.push 0xc0, 2)) (.node none (.node (some (.jump, 1)) .nil .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.push 0x41, 2)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.mstore, 1)) (.node (some (.push 0x1000000, 5)) .nil .nil) (.node (some (.add, 1)) .nil .nil)) (.node (some (.push 0x215, 3)) .nil (.node (some (.swap 2, 1)) .nil .nil))))) (.node (some (.dup 5, 1)) (.node none (.node (some (.jump, 1)) (.node (some (.push 0x3e8, 3)) (.node (some (.dup 5, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.swap 2, 1)) .nil .nil))) (.node (some (.dup 8, 1)) (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil) (.node (some (.push 0x8, 2)) .nil (.node (some (.mstore8, 1)) .nil .nil)))) (.node none (.node none (.node none .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.mstore, 1)) (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.push 0x419, 3)) .nil .nil))) (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x21, 2)) .nil .nil))))))) (.node (some (.shr, 1)) (.node (some (.push 0xff, 2)) (.node (some (.push 0x8, 2)) (.node none (.node none (.node (some (.dup 8, 1)) (.node (some (.push 0x108, 3)) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.push 0x14, 2)) (.node (some (.push 0x41, 2)) .nil .nil) .nil)) (.node (some (.push 0x2a8, 3)) (.node none .nil (.node (some (.dup 5, 1)) .nil .nil)) (.node (some (.push 0x28, 2)) (.node (some (.dup 7, 1)) .nil .nil) (.node (some (.push 0x3000000, 5)) .nil .nil)))) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.and, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node none (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none .nil (.node (some (.push 0x8, 2)) .nil .nil))))) (.node (some (.dup 1, 1)) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) .nil) (.node none (.node (some (.jump, 1)) .nil .nil) .nil)) (.node (some (.jump, 1)) (.node (some (.push 0x420, 3)) .nil (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x21, 2)) .nil (.node (some (.mstore, 1)) .nil .nil)))) (.node (some (.push 0x78, 3)) (.node none (.node none .nil (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.sub, 1)) (.node (some (.push 0x41, 2)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil))) (.node none (.node (some (.swap 3, 1)) (.node (some (.or, 1)) .nil .nil) (.node (some (.push 0x51492b0000000000000000000000000000000000000000000000000000000000, 33)) .nil .nil)) (.node (some (.push 0x0, 1)) (.node (some (.sub, 1)) .nil .nil) (.node (some (.or, 1)) .nil .nil)))))) (.node none (.node (some (.add, 1)) (.node (some (.push 0x40, 2)) (.node (some (.jump, 1)) (.node (some (.push 0x3a8, 3)) (.node none (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.dup 5, 1)) (.node (some (.push 0x30, 2)) .nil .nil) .nil)) (.node (some (.dup 8, 1)) (.node (some (.push 0x150, 3)) (.node (some (.jump, 1)) .nil .nil) .nil) (.node (some (.push 0x215, 3)) .nil (.node (some (.push 0x21, 2)) .nil .nil)))) (.node none (.node none (.node none (.node none (.node (some (.swap 2, 1)) .nil .nil) .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil))) (.node none (.node (some (.and, 1)) (.node (some (.jump, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node none .nil (.node (some (.jump, 1)) .nil .nil))))) (.node none (.node none (.node none (.node (some (.jump, 1)) (.node (some (.add, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil) (.node (some (.dup 5, 1)) .nil .nil)) (.node none (.node (some (.or, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node none (.node (some (.push 0x41, 2)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.push 0x30, 2)) .nil (.node (some (.push 0x1f, 2)) .nil .nil)))) (.node (some (.push 0x1a8, 3)) (.node (some (.push 0xc0, 3)) .nil (.node (some (.dup 2, 1)) (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.swap 1, 1)) .nil .nil))) (.node none (.node (some (.byte, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x2000000, 5)) .nil .nil) .nil)))))) (.node (some (.push 0x38, 2)) (.node none (.node none (.node (some (.jump, 1)) (.node none (.node none (.node (some (.push 0x8, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil) .nil) (.node (some (.dup 4, 1)) (.node (some (.mstore8, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x292, 3)) .nil .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node none (.node (some (.push 0x4, 2)) .nil .nil) .nil))) (.node none (.node (some (.dup 8, 1)) (.node (some (.push 0x12c, 3)) (.node none (.node (some (.dup 5, 1)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) .nil .nil)) .nil) (.node (some (.push 0x328, 3)) (.node none (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil (.node (some (.swap 3, 1)) .nil .nil))))) (.node (some (.push 0x4, 2)) (.node (some (.jump, 1)) (.node (some (.push 0x9c, 3)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) .nil) .nil) (.node none (.node none (.node (some (.dup 4, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.mstore8, 1)) .nil .nil))) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 8, 1)) .nil .nil) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil)) (.node (some (.jump, 1)) (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil (.node (some (.push 0x28, 2)) .nil .nil)))))) (.node (some (.or, 1)) (.node (some (.mstore, 1)) (.node (some (.dup 8, 1)) (.node none (.node none (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node none (.node (some (.keccak, 1)) .nil .nil) .nil)) (.node none (.node none .nil (.node (some (.push 0x21, 2)) .nil .nil)) (.node (some (.jumpdest, 1)) .nil (.node (some (.mstore8, 1)) .nil .nil)))) (.node (some (.dup 5, 1)) (.node (some (.jump, 1)) (.node (some (.push 0x428, 3)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) .nil) (.node (some (.byte, 1)) .nil (.node (some (.push 0x1f, 2)) .nil .nil))) (.node (some (.dup 8, 1)) (.node none .nil (.node (some (.swap 5, 1)) .nil .nil)) (.node none (.node (some (.byte, 1)) .nil .nil) .nil)))) (.node (some (.dup 8, 1)) (.node (some (.dup 5, 1)) (.node (some (.push 0x228, 3)) (.node none (.node none (.node (some (.push 0x10, 2)) .nil .nil) .nil) (.node (some (.push 0x21, 2)) .nil .nil)) (.node none .nil (.node (some (.push 0x419, 3)) .nil .nil))) (.node (some (.push 0xe4, 3)) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node none (.node (some (.jump, 1)) .nil .nil) (.node none (.node (some (.keccak, 1)) .nil .nil) .nil)) (.node (some (.dup 5, 1)) (.node (some (.swap 3, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil (.node (some (.push 0x21, 2)) .nil .nil))))))))) (.node (some (.cdload, 1)) (.node none (.node (some (.cdload, 1)) (.node (some (.swap 1, 1)) (.node (some (.push 0x2, 2)) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.swap 4, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil)) (.node (some (.jumpdest, 1)) .nil (.node (some (.mstore8, 1)) .nil (.node (some (.swap 2, 1)) .nil .nil)))) (.node (some (.push 0x67, 3)) (.node (some (.push 0x180, 3)) (.node none (.node none (.node (some (.add, 1)) .nil .nil) .nil) .nil) (.node none .nil (.node (some (.jump, 1)) .nil .nil))) (.node (some (.push 0x170, 3)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) .nil .nil)))) (.node (some (.cdload, 1)) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x30, 2)) .nil .nil) .nil) .nil) (.node none (.node (some (.jumpdest, 1)) (.node (some (.push 0x1000000, 5)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node (some (.dup 6, 1)) (.node none (.node (some (.push 0x380, 3)) .nil .nil) (.node none (.node (some (.keccak, 1)) .nil .nil) (.node (some (.swap 3, 1)) .nil .nil))) (.node none (.node (some (.jumpdest, 1)) (.node (some (.dup 4, 1)) .nil .nil) (.node (some (.shr, 1)) .nil .nil)) (.node (some (.dup 2, 1)) .nil .nil))))) (.node (some (.push 0x1, 2)) (.node none (.node none (.node none (.node (some (.jumpdest, 1)) (.node (some (.push 0x41, 2)) .nil .nil) .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) (.node (some (.sub, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.keccak, 1)) (.node (some (.push 0x3, 2)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)))) (.node (some (.push 0x168, 3)) (.node none (.node (some (.push 0x170, 3)) (.node none (.node (some (.swap 1, 1)) .nil .nil) .nil) .nil) (.node none (.node (some (.mstore8, 1)) .nil .nil) (.node (some (.or, 1)) .nil .nil))) (.node (some (.push 0x280, 3)) (.node (some (.not, 1)) .nil (.node (some (.swap 6, 1)) .nil .nil)) (.node (some (.push 0x8, 2)) .nil .nil)))) (.node (some (.push 0xa8, 2)) (.node none (.node (some (.push 0x170, 3)) (.node none (.node (some (.dup 6, 1)) (.node (some (.swap 3, 1)) .nil .nil) .nil) .nil) (.node none (.node (some (.dup 4, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil))) (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node (some (.dup 6, 1)) .nil (.node (some (.jumpdest, 1)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node (some (.shr, 1)) (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.push 0x8, 2)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x30, 2)) .nil .nil))))))) (.node (some (.and, 1)) (.node (some (.push 0x30, 2)) (.node (some (.push 0x84, 2)) (.node none (.node none (.node (some (.push 0x170, 3)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.or, 1)) .nil .nil)) (.node (some (.push 0x200, 3)) (.node none (.node (some (.byte, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.push 0x30, 2)) (.node (some (.dup 6, 1)) .nil .nil) .nil))) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) .nil (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.push 0x21, 2)) .nil .nil) .nil)) (.node (some (.jumpdest, 1)) (.node none .nil (.node (some (.push 0x8, 2)) .nil .nil)) (.node none .nil (.node (some (.swap 1, 1)) .nil .nil))))) (.node (some (.mstore, 1)) (.node none (.node (some (.dup 6, 1)) (.node none (.node (some (.keccak, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node (some (.push 0x2000000, 5)) .nil .nil)) (.node none .nil (.node (some (.push 0x3ea, 3)) .nil .nil))) (.node none (.node (some (.push 0x88, 2)) .nil (.node (some (.mstore, 1)) .nil .nil)) (.node none .nil (.node (some (.push 0x8, 2)) .nil .nil)))) (.node (some (.push 0x170, 3)) (.node none (.node (some (.dup 5, 1)) .nil (.node (some (.push 0x8, 2)) .nil .nil)) (.node (some (.push 0x215, 3)) .nil (.node (some (.push 0x30, 2)) .nil .nil))) (.node none (.node (some (.mstore, 1)) (.node (some (.push 0x21, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x367, 3)) .nil .nil) (.node (some (.swap 3, 1)) .nil .nil)))))) (.node (some (.dup 3, 1)) (.node none (.node (some (.dup 5, 1)) (.node none (.node (some (.push 0x300, 3)) (.node (some (.mstore8, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) .nil) (.node (some (.push 0x8, 2)) .nil .nil)) .nil) (.node none (.node (some (.push 0x170, 3)) .nil (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.jump, 1)) .nil .nil))) (.node none (.node none (.node (some (.jumpdest, 1)) (.node none (.node (some (.add, 1)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.swap 1, 1)) (.node (some (.push 0x30, 2)) .nil .nil) .nil)) (.node (some (.dup 5, 1)) (.node (some (.push 0x20, 2)) .nil (.node (some (.cdload, 1)) .nil .nil)) (.node none (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.push 0x3000000, 5)) .nil .nil))))) (.node (some (.dup 5, 1)) (.node (some (.dup 5, 1)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x2, 2)) (.node (some (.swap 2, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.dup 6, 1)) (.node none .nil (.node (some (.push 0x1f, 2)) .nil .nil)) (.node none .nil (.node (some (.push 0x28, 2)) .nil .nil)))) (.node (some (.push 0x100, 3)) (.node (some (.push 0x170, 3)) (.node none .nil (.node (some (.push 0x2000000, 5)) .nil .nil)) (.node (some (.push 0x41, 2)) .nil .nil)) (.node none (.node (some (.xor, 1)) (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node none .nil (.node (some (.keccak, 1)) .nil .nil)))))))) (.node (some (.push 0x44, 2)) (.node none (.node none (.node (some (.or, 1)) (.node (some (.push 0x170, 3)) (.node (some (.dup 6, 1)) (.node none (.node (some (.mstore, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node (some (.push 0x41, 2)) .nil .nil)) .nil) (.node none (.node (some (.push 0x3c0, 3)) .nil (.node (some (.or, 1)) .nil .nil)) (.node none (.node (some (.add, 1)) .nil .nil) .nil))) (.node none (.node none (.node (some (.dup 5, 1)) (.node (some (.push 0x4843280000000000000000000000000000000000000000000000000000000000, 33)) (.node (some (.swap 2, 1)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node none .nil (.node (some (.swap 2, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.mstore8, 1)) .nil .nil)))) (.node (some (.push 0xa0, 2)) (.node (some (.push 0x170, 3)) (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) (.node (some (.push 0x8, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node (some (.jump, 1)) .nil .nil)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.swap 1, 1)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node none .nil (.node (some (.push 0x28, 2)) .nil .nil)) (.node none .nil (.node (some (.push 0x30, 2)) .nil .nil)))) (.node none (.node (some (.push 0x1c0, 3)) (.node none .nil (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.jump, 1)) .nil .nil)) (.node (some (.push 0x170, 3)) (.node (some (.push 0x20, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.jump, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)))))) (.node (some (.dup 2, 1)) (.node (some (.swap 1, 1)) (.node none (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x1f, 2)) (.node (some (.push 0x41, 2)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.and, 1)) .nil .nil)) (.node (some (.dup 6, 1)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil)) (.node none (.node (some (.and, 1)) .nil .nil) .nil))) (.node none (.node (some (.push 0x170, 3)) (.node none (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node (some (.push 0x41, 2)) .nil .nil)) (.node none .nil (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node (some (.push 0x0, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil) (.node (some (.keccak, 1)) .nil (.node (some (.jumpdest, 1)) .nil .nil))))) (.node (some (.push 0x0, 1)) (.node (some (.push 0x80, 2)) (.node none (.node (some (.jumpdest, 1)) (.node (some (.cdload, 1)) (.node (some (.dup 6, 1)) .nil .nil) .nil) (.node (some (.or, 1)) .nil .nil)) (.node none (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.swap 4, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node none .nil (.node (some (.push 0x41, 2)) .nil .nil)) .nil)) (.node none (.node none (.node (some (.push 0x170, 3)) .nil (.node (some (.jump, 1)) .nil .nil)) (.node (some (.push 0x0, 1)) .nil (.node (some (.swap 3, 1)) .nil .nil))) (.node (some (.push 0x2c0, 3)) (.node (some (.push 0xff, 2)) .nil .nil) (.node (some (.keccak, 1)) .nil (.node (some (.push 0x8, 2)) .nil .nil))))))) (.node none (.node (some (.shl, 1)) (.node (some (.cdload, 1)) (.node (some (.jumpdest, 1)) (.node (some (.push 0x170, 3)) (.node none .nil (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.cdload, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil)) (.node none (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.push 0x8, 2)) .nil (.node (some (.or, 1)) .nil .nil)))) (.node (some (.jump, 1)) (.node (some (.dup 6, 1)) (.node none (.node none (.node (some (.add, 1)) .nil .nil) .nil) .nil) (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil)) (.node none (.node none (.node (some (.push 0x2be, 3)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.push 0x30, 2)) .nil (.node (some (.push 0x419, 3)) .nil .nil))))) (.node none (.node (some (.jumpdest, 1)) (.node none (.node (some (.push 0x170, 3)) (.node (some (.push 0x10, 2)) (.node (some (.keccak, 1)) .nil .nil) .nil) .nil) .nil) (.node (some (.push 0x240, 3)) (.node (some (.keccak, 1)) (.node (some (.or, 1)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) .nil (.node (some (.keccak, 1)) .nil .nil)))) (.node none (.node (some (.dup 5, 1)) (.node (some (.dup 6, 1)) .nil (.node (some (.keccak, 1)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil))) (.node (some (.jumpdest, 1)) (.node (some (.push 0x6, 2)) (.node (some (.push 0x1f, 2)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) .nil .nil))))) (.node (some (.swap 2, 1)) (.node (some (.push 0x64, 2)) (.node (some (.dup 6, 1)) (.node (some (.push 0x140, 3)) (.node none (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node none (.node (some (.push 0x2be, 3)) .nil .nil) .nil)) (.node (some (.push 0x170, 3)) (.node none (.node (some (.jump, 1)) .nil .nil) .nil) (.node (some (.dup 2, 1)) .nil (.node (some (.swap 3, 1)) .nil .nil)))) (.node (some (.dup 5, 1)) (.node (some (.jumpdest, 1)) (.node none (.node none (.node (some (.jump, 1)) .nil .nil) .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x1ef, 3)) (.node (some (.push 0x8, 2)) .nil .nil) .nil)) (.node (some (.dup 6, 1)) (.node (some (.push 0x0, 1)) .nil (.node (some (.push 0x6, 2)) .nil .nil)) (.node (some (.jump, 1)) (.node (some (.push 0x33b, 3)) .nil .nil) .nil)))) (.node (some (.dup 6, 1)) (.node (some (.dup 8, 1)) (.node none (.node (some (.push 0x340, 3)) (.node (some (.shr, 1)) .nil .nil) .nil) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node none (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x41, 2)) .nil (.node (some (.mstore, 1)) .nil .nil)))) (.node none (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil))) (.node (some (.dup 5, 1)) (.node (some (.dup 5, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node none (.node (some (.dup 5, 1)) .nil .nil) .nil)))))))))
 
-abbrev ctx : Ctx := ⟨graphT, 107, tableT, 965, code, [106]⟩
+abbrev ctx : Ctx := ⟨graphT, 107, tableT, 1071, code, [106]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
+/-! The instruction table, checked a stretch of the code at a time. -/
+
 set_option Elab.async false
 
-theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
+theorem table0 : pieceOk tableT (bytesOf 1025 (codeNat >>> (8 * 46))) 0 0 = true := by
+  decide +kernel
+
+theorem table1 : tableOk tableT 1071 (bytesOf 46 codeNat) 1025 0 = true := by
+  decide +kernel
+
+theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by
+  show tableOk tableT 1071 code 0 0 = true
+  unfold code
+  exact tableOk_split 1025 46 table0 (table1)
 
 theorem code_ok : ctx.code = code := rfl
 
@@ -188,365 +199,325 @@ def region0 : Region := [(0, 72)]
     offset from it and a length. -/
 def span0 : Span := [(6, 0, 80)]
 
-def s1 : CState := ⟨768, [.is 22, .is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+def s1 : CState := ⟨434, [.way 22 [435, 440, 461, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495, 495], .is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
-def s2 : CState := ⟨402, [.is 22, .is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+def s2 : CState := ⟨435, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
-def w3 : List Nat := [
-  13, 14, 16, 17, 19, 20, 21, 22, 56]
+def s3 : CState := ⟨440, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
-def s5 : CState := ⟨454, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+def s4 : CState := ⟨461, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+
+def s5 : CState := ⟨495, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
 def w6 : List Nat := [
+  13, 14, 16, 17, 19, 20, 21, 22, 22]
+
+def s8 : CState := ⟨533, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+
+def w9 : List Nat := [
 ]
 
-def s8 : CState := ⟨746, [.is 22, .is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+def s11 : CState := ⟨533, [.is 58, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 21, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 20, 0⟩, ⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
-def s9 : CState := ⟨410, [.is 22, .is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
-
-def w10 : List Nat := [
-  57]
-
-def s12 : CState := ⟨454, [.is 58, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 21, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 20, 0⟩, ⟨.lit 32, 32, .exact 2, 0⟩]⟩
-
-def w13 : List Nat := [
+def w12 : List Nat := [
   58, 58]
 
-def s15 : CState := ⟨712, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
+def s14 : CState := ⟨533, [.is 60, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 23, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 21, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 20, 0⟩, ⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
-def s16 : CState := ⟨417, [.is 21, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 32, .exact 2, 0⟩]⟩
-
-def w17 : List Nat := [
-  59]
-
-def s19 : CState := ⟨454, [.is 60, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 23, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 21, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 20, 0⟩, ⟨.lit 32, 32, .exact 2, 0⟩]⟩
-
-def w20 : List Nat := [
+def w15 : List Nat := [
   23, 23, 60, 60]
 
-def s22 : CState := ⟨454, [.is 61, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 25, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 24, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 21, 0⟩, ⟨.lit 0, 32, .is 20, 0⟩, ⟨.lit 32, 32, .exact 2, 0⟩]⟩
+def s17 : CState := ⟨533, [.is 61, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 25, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 24, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 21, 0⟩, ⟨.lit 0, 32, .is 20, 0⟩, ⟨.lit 32, 32, .exact 2, 0⟩]⟩
 
-def w23 : List Nat := [
+def w18 : List Nat := [
   24, 24, 25, 25, 61, 61]
 
-def s24 : CState := ⟨454, [.is 62, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 20, 0⟩]⟩
+def s19 : CState := ⟨533, [.is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s25 : CState := ⟨454, [.is 63, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 20, 0⟩]⟩
+def s20 : CState := ⟨533, [.is 63, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s26 : CState := ⟨454, [.is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s21 : CState := ⟨533, [.is 62, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s28 : CState := ⟨828, [.is 32, .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s23 : CState := ⟨585, [.way 32 [586, 591, 618, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658, 658], .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s29 : CState := ⟨474, [.is 32, .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s24 : CState := ⟨586, [.is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w30 : List Nat := [
-  29, 30, 31, 32, 65]
+def s25 : CState := ⟨591, [.is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s32 : CState := ⟨533, [.is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s26 : CState := ⟨618, [.is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w33 : List Nat := [
+def s27 : CState := ⟨658, [.is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+
+def w28 : List Nat := [
+  29, 30, 31, 32, 32]
+
+def s30 : CState := ⟨702, [.is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+
+def w31 : List Nat := [
 ]
 
-def s35 : CState := ⟨807, [.is 27, .is 32, .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s33 : CState := ⟨702, [.is 67, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 30, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 27, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s36 : CState := ⟨489, [.is 27, .is 32, .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def w34 : List Nat := [
+  27, 67, 67]
+
+def s36 : CState := ⟨702, [.is 69, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 33, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 30, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 27, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
 def w37 : List Nat := [
-  27, 66]
+  27, 33, 33, 69, 69]
 
-def s39 : CState := ⟨533, [.is 67, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 30, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 27, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s39 : CState := ⟨702, [.is 70, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 35, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 34, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 30, 0⟩, ⟨.lit 0, 32, .is 27, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
 def w40 : List Nat := [
-  67, 67]
+  27, 34, 34, 35, 35, 70, 70]
 
-def s42 : CState := ⟨774, [.is 27, .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s41 : CState := ⟨702, [.is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s43 : CState := ⟨497, [.is 27, .is 30, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s42 : CState := ⟨702, [.is 72, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w44 : List Nat := [
-  68]
+def s43 : CState := ⟨702, [.is 71, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s46 : CState := ⟨533, [.is 69, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 33, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 30, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 27, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s45 : CState := ⟨754, [.way 43 [755, 760, 787, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827, 827], .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w47 : List Nat := [
-  33, 33, 69, 69]
+def s46 : CState := ⟨755, [.is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s49 : CState := ⟨533, [.is 70, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 35, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 34, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 30, 0⟩, ⟨.lit 0, 32, .is 27, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s47 : CState := ⟨760, [.is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+
+def s48 : CState := ⟨787, [.is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+
+def s49 : CState := ⟨827, [.is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
 def w50 : List Nat := [
-  34, 34, 35, 35, 70, 70]
+  39, 40, 42, 43, 43]
 
-def s51 : CState := ⟨533, [.is 71, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 27, 0⟩]⟩
+def s52 : CState := ⟨871, [.is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s52 : CState := ⟨533, [.is 72, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 27, 0⟩]⟩
-
-def s53 : CState := ⟨533, [.is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def s55 : CState := ⟨888, [.is 43, .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def s56 : CState := ⟨553, [.is 43, .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w57 : List Nat := [
-  39, 40, 42, 43, 74]
-
-def s59 : CState := ⟨612, [.is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w60 : List Nat := [
+def w53 : List Nat := [
 ]
 
-def s62 : CState := ⟨867, [.is 37, .is 43, .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s55 : CState := ⟨871, [.is 76, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 40, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 37, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s63 : CState := ⟨568, [.is 37, .is 43, .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def w56 : List Nat := [
+  37, 76, 76]
 
-def w64 : List Nat := [
-  37, 75]
+def s58 : CState := ⟨871, [.is 78, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 44, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 40, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 37, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s66 : CState := ⟨612, [.is 76, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 40, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 37, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def w59 : List Nat := [
+  37, 44, 44, 78, 78]
 
-def w67 : List Nat := [
-  76, 76]
+def s61 : CState := ⟨871, [.is 79, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 46, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 45, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 40, 0⟩, ⟨.lit 0, 32, .is 37, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s69 : CState := ⟨834, [.is 37, .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def w62 : List Nat := [
+  37, 45, 45, 46, 46, 79, 79]
 
-def s70 : CState := ⟨576, [.is 37, .is 40, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s63 : CState := ⟨871, [.is 82, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w71 : List Nat := [
-  77]
+def s64 : CState := ⟨871, [.is 81, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s73 : CState := ⟨612, [.is 78, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 44, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 40, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 37, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s65 : CState := ⟨871, [.is 80, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w74 : List Nat := [
-  44, 44, 78, 78]
+def s67 : CState := ⟨920, [.way 52 [921, 929, 959, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002, 1002], .is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s76 : CState := ⟨612, [.is 79, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 46, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 45, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 40, 0⟩, ⟨.lit 0, 32, .is 37, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s68 : CState := ⟨921, [.is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w77 : List Nat := [
-  45, 45, 46, 46, 79, 79]
+def s69 : CState := ⟨929, [.is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s78 : CState := ⟨612, [.is 80, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 37, 0⟩]⟩
+def s70 : CState := ⟨959, [.is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s79 : CState := ⟨612, [.is 81, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 37, 0⟩]⟩
+def s71 : CState := ⟨1002, [.is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s80 : CState := ⟨612, [.is 82, .is 73, .is 64, .is 20, .exact 5, .is 16, .is 17, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def w72 : List Nat := [
+  50, 51, 52, 52]
 
-def s82 : CState := ⟨954, [.is 52, .is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s74 : CState := ⟨1049, [.is 64, .is 51, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s83 : CState := ⟨629, [.is 52, .is 73, .is 64, .is 20, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def w75 : List Nat := [
+]
+
+def s77 : CState := ⟨1049, [.is 64, .is 85, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 51, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 48, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+
+def w78 : List Nat := [
+  48, 85, 85]
+
+def s80 : CState := ⟨1049, [.is 64, .is 87, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 53, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 51, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 48, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
+
+def w81 : List Nat := [
+  48, 53, 53, 87, 87]
+
+def s83 : CState := ⟨1049, [.is 64, .is 88, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 55, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 54, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 51, 0⟩, ⟨.lit 0, 32, .is 48, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
 def w84 : List Nat := [
-  50, 51, 52, 83]
+  48, 54, 54, 55, 55, 88, 88]
 
-def s86 : CState := ⟨690, [.is 51, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s85 : CState := ⟨1049, [.is 64, .is 91, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w87 : List Nat := [
-]
+def s86 : CState := ⟨1049, [.is 64, .is 90, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s89 : CState := ⟨929, [.is 48, .is 73, .is 64, .is 52, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s87 : CState := ⟨1049, [.is 64, .is 89, .exact 5, .is 73, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def s90 : CState := ⟨644, [.is 48, .is 73, .is 64, .is 52, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
+def s89 : CState := ⟨1070, [.exact 5], [⟨.past 6 48 128, 32, .is 91, 0⟩, ⟨.past 6 32 128, 32, .is 82, 0⟩, ⟨.past 6 16 128, 32, .is 73, 0⟩, ⟨.past 6 0 128, 32, .is 64, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
 
-def w91 : List Nat := [
-  48, 84]
-
-def s93 : CState := ⟨690, [.is 85, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 51, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .is 48, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w94 : List Nat := [
-  85, 85]
-
-def s96 : CState := ⟨894, [.is 73, .is 64, .is 48, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def s97 : CState := ⟨652, [.is 73, .is 64, .is 48, .exact 5, .is 51, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w98 : List Nat := [
-  86]
-
-def s100 : CState := ⟨690, [.is 87, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 53, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 51, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .is 48, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w101 : List Nat := [
-  53, 53, 87, 87]
-
-def s103 : CState := ⟨690, [.is 88, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 40, 32, .is 55, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 54, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .is 51, 0⟩, ⟨.lit 0, 32, .is 48, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w104 : List Nat := [
-  54, 54, 55, 55, 88, 88]
-
-def s105 : CState := ⟨690, [.is 89, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 48, 0⟩]⟩
-
-def s106 : CState := ⟨690, [.is 90, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .is 48, 0⟩]⟩
-
-def s107 : CState := ⟨690, [.is 91, .is 73, .exact 5, .is 64, .is 82, .base 6 0 128 4294967296], [⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def s109 : CState := ⟨711, [.exact 5], [⟨.past 6 48 128, 32, .is 91, 0⟩, ⟨.past 6 32 128, 32, .is 82, 0⟩, ⟨.past 6 16 128, 32, .is 73, 0⟩, ⟨.past 6 0 128, 32, .is 64, 0⟩, ⟨.lit 32, 8, .exact 2, 0⟩]⟩
-
-def w110 : List Nat := [
+def w90 : List Nat := [
 ]
 
 /-- What the function remembers of memory at its last JUMP. -/
-def exit0 : List Seg := s109.mem
+def exit0 : List Seg := s89.mem
 
-theorem fork0 : forkValOk μ fn0 26 enter0 56 s1 s2 w3 = true := by decide +kernel
+theorem ways0 : waysOk μ fn0 27 enter0 s1 22 [s2, s3, s4, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5] w6 = true := by decide +kernel
 
-theorem seg4 : segOk μ fn0 4 s1 s5 w6 = true := by decide +kernel
+theorem test0x0 : eqNum fn0 56 22 0 = true := by decide +kernel
 
-theorem wr4 : writesIn region0 span0 s1 s5 = true := by decide +kernel
+theorem test0x1 : eqNum fn0 57 22 1 = true := by decide +kernel
 
-theorem fork7 : forkValOk μ fn0 4 s2 57 s8 s9 w10 = true := by decide +kernel
+theorem test0x2 : eqNum fn0 59 22 2 = true := by decide +kernel
 
-theorem seg11 : segOk μ fn0 15 s8 s12 w13 = true := by decide +kernel
-
-theorem wr11 : writesIn region0 span0 s8 s12 = true := by decide +kernel
-
-theorem fork14 : forkValOk μ fn0 3 s9 59 s15 s16 w17 = true := by decide +kernel
-
-theorem seg18 : segOk μ fn0 22 s15 s19 w20 = true := by decide +kernel
-
-theorem wr18 : writesIn region0 span0 s15 s19 = true := by decide +kernel
-
-theorem seg21 : segOk μ fn0 24 s16 s22 w23 = true := by decide +kernel
-
-theorem wr21 : writesIn region0 span0 s16 s22 = true := by decide +kernel
-
-theorem choose14t : chooseOk μ fn0 59 true s19 s24 = true := by decide +kernel
-
-theorem choose14f : chooseOk μ fn0 59 false s22 s24 = true := by decide +kernel
-
-theorem wr14 : writesIn region0 span0 s9 s15 = true := by decide +kernel
-
-theorem choose7t : chooseOk μ fn0 57 true s12 s25 = true := by decide +kernel
-
-theorem choose7f : chooseOk μ fn0 57 false s24 s25 = true := by decide +kernel
+theorem seg7 : segOk μ fn0 3 s2 s8 w9 = true := by decide +kernel
 
 theorem wr7 : writesIn region0 span0 s2 s8 = true := by decide +kernel
 
-theorem choose0t : chooseOk μ fn0 56 true s5 s26 = true := by decide +kernel
+theorem seg10 : segOk μ fn0 14 s3 s11 w12 = true := by decide +kernel
 
-theorem choose0f : chooseOk μ fn0 56 false s25 s26 = true := by decide +kernel
+theorem wr10 : writesIn region0 span0 s3 s11 = true := by decide +kernel
 
-theorem fork27 : forkValOk μ fn0 14 s26 65 s28 s29 w30 = true := by decide +kernel
+theorem seg13 : segOk μ fn0 22 s4 s14 w15 = true := by decide +kernel
 
-theorem seg31 : segOk μ fn0 4 s28 s32 w33 = true := by decide +kernel
+theorem wr13 : writesIn region0 span0 s4 s14 = true := by decide +kernel
 
-theorem wr31 : writesIn region0 span0 s28 s32 = true := by decide +kernel
+theorem seg16 : segOk μ fn0 25 s5 s17 w18 = true := by decide +kernel
 
-theorem fork34 : forkValOk μ fn0 7 s29 66 s35 s36 w37 = true := by decide +kernel
+theorem wr16 : writesIn region0 span0 s5 s17 = true := by decide +kernel
 
-theorem seg38 : segOk μ fn0 14 s35 s39 w40 = true := by decide +kernel
+theorem choose0t0 : chooseOk μ fn0 56 true s8 s19 = true := by decide +kernel
 
-theorem wr38 : writesIn region0 span0 s35 s39 = true := by decide +kernel
+theorem choose0t1 : chooseOk μ fn0 57 true s11 s20 = true := by decide +kernel
 
-theorem fork41 : forkValOk μ fn0 4 s36 68 s42 s43 w44 = true := by decide +kernel
+theorem choose0t2 : chooseOk μ fn0 59 true s14 s21 = true := by decide +kernel
 
-theorem seg45 : segOk μ fn0 21 s42 s46 w47 = true := by decide +kernel
+theorem choose0d : chooseOk μ fn0 59 false s17 s21 = true := by decide +kernel
 
-theorem wr45 : writesIn region0 span0 s42 s46 = true := by decide +kernel
+theorem choose0f0 : chooseOk μ fn0 56 false s20 s19 = true := by decide +kernel
 
-theorem seg48 : segOk μ fn0 23 s43 s49 w50 = true := by decide +kernel
+theorem choose0f1 : chooseOk μ fn0 57 false s21 s20 = true := by decide +kernel
 
-theorem wr48 : writesIn region0 span0 s43 s49 = true := by decide +kernel
+theorem ways22 : waysOk μ fn0 15 s19 s23 32 [s24, s25, s26, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27, s27] w28 = true := by decide +kernel
 
-theorem choose41t : chooseOk μ fn0 68 true s46 s51 = true := by decide +kernel
+theorem test22x0 : eqNum fn0 65 32 0 = true := by decide +kernel
 
-theorem choose41f : chooseOk μ fn0 68 false s49 s51 = true := by decide +kernel
+theorem test22x1 : eqNum fn0 66 32 1 = true := by decide +kernel
 
-theorem wr41 : writesIn region0 span0 s36 s42 = true := by decide +kernel
+theorem test22x2 : eqNum fn0 68 32 2 = true := by decide +kernel
 
-theorem choose34t : chooseOk μ fn0 66 true s39 s52 = true := by decide +kernel
+theorem seg29 : segOk μ fn0 3 s24 s30 w31 = true := by decide +kernel
 
-theorem choose34f : chooseOk μ fn0 66 false s51 s52 = true := by decide +kernel
+theorem wr29 : writesIn region0 span0 s24 s30 = true := by decide +kernel
 
-theorem wr34 : writesIn region0 span0 s29 s35 = true := by decide +kernel
+theorem seg32 : segOk μ fn0 16 s25 s33 w34 = true := by decide +kernel
 
-theorem choose27t : chooseOk μ fn0 65 true s32 s53 = true := by decide +kernel
+theorem wr32 : writesIn region0 span0 s25 s33 = true := by decide +kernel
 
-theorem choose27f : chooseOk μ fn0 65 false s52 s53 = true := by decide +kernel
+theorem seg35 : segOk μ fn0 24 s26 s36 w37 = true := by decide +kernel
 
-theorem fork54 : forkValOk μ fn0 14 s53 74 s55 s56 w57 = true := by decide +kernel
+theorem wr35 : writesIn region0 span0 s26 s36 = true := by decide +kernel
 
-theorem seg58 : segOk μ fn0 4 s55 s59 w60 = true := by decide +kernel
+theorem seg38 : segOk μ fn0 27 s27 s39 w40 = true := by decide +kernel
 
-theorem wr58 : writesIn region0 span0 s55 s59 = true := by decide +kernel
+theorem wr38 : writesIn region0 span0 s27 s39 = true := by decide +kernel
 
-theorem fork61 : forkValOk μ fn0 7 s56 75 s62 s63 w64 = true := by decide +kernel
+theorem choose22t0 : chooseOk μ fn0 65 true s30 s41 = true := by decide +kernel
 
-theorem seg65 : segOk μ fn0 14 s62 s66 w67 = true := by decide +kernel
+theorem choose22t1 : chooseOk μ fn0 66 true s33 s42 = true := by decide +kernel
 
-theorem wr65 : writesIn region0 span0 s62 s66 = true := by decide +kernel
+theorem choose22t2 : chooseOk μ fn0 68 true s36 s43 = true := by decide +kernel
 
-theorem fork68 : forkValOk μ fn0 4 s63 77 s69 s70 w71 = true := by decide +kernel
+theorem choose22d : chooseOk μ fn0 68 false s39 s43 = true := by decide +kernel
 
-theorem seg72 : segOk μ fn0 21 s69 s73 w74 = true := by decide +kernel
+theorem choose22f0 : chooseOk μ fn0 65 false s42 s41 = true := by decide +kernel
 
-theorem wr72 : writesIn region0 span0 s69 s73 = true := by decide +kernel
+theorem choose22f1 : chooseOk μ fn0 66 false s43 s42 = true := by decide +kernel
 
-theorem seg75 : segOk μ fn0 23 s70 s76 w77 = true := by decide +kernel
+theorem ways44 : waysOk μ fn0 15 s41 s45 43 [s46, s47, s48, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49, s49] w50 = true := by decide +kernel
 
-theorem wr75 : writesIn region0 span0 s70 s76 = true := by decide +kernel
+theorem test44x0 : eqNum fn0 74 43 0 = true := by decide +kernel
 
-theorem choose68t : chooseOk μ fn0 77 true s73 s78 = true := by decide +kernel
+theorem test44x1 : eqNum fn0 75 43 1 = true := by decide +kernel
 
-theorem choose68f : chooseOk μ fn0 77 false s76 s78 = true := by decide +kernel
+theorem test44x2 : eqNum fn0 77 43 2 = true := by decide +kernel
 
-theorem wr68 : writesIn region0 span0 s63 s69 = true := by decide +kernel
+theorem seg51 : segOk μ fn0 3 s46 s52 w53 = true := by decide +kernel
 
-theorem choose61t : chooseOk μ fn0 75 true s66 s79 = true := by decide +kernel
+theorem wr51 : writesIn region0 span0 s46 s52 = true := by decide +kernel
 
-theorem choose61f : chooseOk μ fn0 75 false s78 s79 = true := by decide +kernel
+theorem seg54 : segOk μ fn0 16 s47 s55 w56 = true := by decide +kernel
 
-theorem wr61 : writesIn region0 span0 s56 s62 = true := by decide +kernel
+theorem wr54 : writesIn region0 span0 s47 s55 = true := by decide +kernel
 
-theorem choose54t : chooseOk μ fn0 74 true s59 s80 = true := by decide +kernel
+theorem seg57 : segOk μ fn0 24 s48 s58 w59 = true := by decide +kernel
 
-theorem choose54f : chooseOk μ fn0 74 false s79 s80 = true := by decide +kernel
+theorem wr57 : writesIn region0 span0 s48 s58 = true := by decide +kernel
 
-theorem fork81 : forkValOk μ fn0 12 s80 83 s82 s83 w84 = true := by decide +kernel
+theorem seg60 : segOk μ fn0 27 s49 s61 w62 = true := by decide +kernel
 
-theorem seg85 : segOk μ fn0 9 s82 s86 w87 = true := by decide +kernel
+theorem wr60 : writesIn region0 span0 s49 s61 = true := by decide +kernel
 
-theorem wr85 : writesIn region0 span0 s82 s86 = true := by decide +kernel
+theorem choose44t0 : chooseOk μ fn0 74 true s52 s63 = true := by decide +kernel
 
-theorem fork88 : forkValOk μ fn0 7 s83 84 s89 s90 w91 = true := by decide +kernel
+theorem choose44t1 : chooseOk μ fn0 75 true s55 s64 = true := by decide +kernel
 
-theorem seg92 : segOk μ fn0 18 s89 s93 w94 = true := by decide +kernel
+theorem choose44t2 : chooseOk μ fn0 77 true s58 s65 = true := by decide +kernel
 
-theorem wr92 : writesIn region0 span0 s89 s93 = true := by decide +kernel
+theorem choose44d : chooseOk μ fn0 77 false s61 s65 = true := by decide +kernel
 
-theorem fork95 : forkValOk μ fn0 4 s90 86 s96 s97 w98 = true := by decide +kernel
+theorem choose44f0 : chooseOk μ fn0 74 false s64 s63 = true := by decide +kernel
 
-theorem seg99 : segOk μ fn0 23 s96 s100 w101 = true := by decide +kernel
+theorem choose44f1 : chooseOk μ fn0 75 false s65 s64 = true := by decide +kernel
 
-theorem wr99 : writesIn region0 span0 s96 s100 = true := by decide +kernel
+theorem ways66 : waysOk μ fn0 13 s63 s67 52 [s68, s69, s70, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71, s71] w72 = true := by decide +kernel
 
-theorem seg102 : segOk μ fn0 25 s97 s103 w104 = true := by decide +kernel
+theorem test66x0 : eqNum fn0 83 52 0 = true := by decide +kernel
 
-theorem wr102 : writesIn region0 span0 s97 s103 = true := by decide +kernel
+theorem test66x1 : eqNum fn0 84 52 1 = true := by decide +kernel
 
-theorem choose95t : chooseOk μ fn0 86 true s100 s105 = true := by decide +kernel
+theorem test66x2 : eqNum fn0 86 52 2 = true := by decide +kernel
 
-theorem choose95f : chooseOk μ fn0 86 false s103 s105 = true := by decide +kernel
+theorem seg73 : segOk μ fn0 6 s68 s74 w75 = true := by decide +kernel
 
-theorem wr95 : writesIn region0 span0 s90 s96 = true := by decide +kernel
+theorem wr73 : writesIn region0 span0 s68 s74 = true := by decide +kernel
 
-theorem choose88t : chooseOk μ fn0 84 true s93 s106 = true := by decide +kernel
+theorem seg76 : segOk μ fn0 19 s69 s77 w78 = true := by decide +kernel
 
-theorem choose88f : chooseOk μ fn0 84 false s105 s106 = true := by decide +kernel
+theorem wr76 : writesIn region0 span0 s69 s77 = true := by decide +kernel
 
-theorem wr88 : writesIn region0 span0 s83 s89 = true := by decide +kernel
+theorem seg79 : segOk μ fn0 27 s70 s80 w81 = true := by decide +kernel
 
-theorem choose81t : chooseOk μ fn0 83 true s86 s107 = true := by decide +kernel
+theorem wr79 : writesIn region0 span0 s70 s80 = true := by decide +kernel
 
-theorem choose81f : chooseOk μ fn0 83 false s106 s107 = true := by decide +kernel
+theorem seg82 : segOk μ fn0 30 s71 s83 w84 = true := by decide +kernel
 
-theorem seg108 : segOk μ fn0 18 s107 s109 w110 = true := by decide +kernel
+theorem wr82 : writesIn region0 span0 s71 s83 = true := by decide +kernel
 
-theorem wr108 : writesIn region0 span0 s107 s109 = true := by decide +kernel
+theorem choose66t0 : chooseOk μ fn0 83 true s74 s85 = true := by decide +kernel
 
-theorem ret108 : retOk μ fn0 lowNext0 5 [] 0 s109 [] = true := by decide +kernel
+theorem choose66t1 : chooseOk μ fn0 84 true s77 s86 = true := by decide +kernel
 
-theorem wr81 : writesIn region0 span0 s80 s82 = true := by decide +kernel
+theorem choose66t2 : chooseOk μ fn0 86 true s80 s87 = true := by decide +kernel
 
-theorem wr54 : writesIn region0 span0 s53 s55 = true := by decide +kernel
+theorem choose66d : chooseOk μ fn0 86 false s83 s87 = true := by decide +kernel
 
-theorem wr27 : writesIn region0 span0 s26 s28 = true := by decide +kernel
+theorem choose66f0 : chooseOk μ fn0 83 false s86 s85 = true := by decide +kernel
+
+theorem choose66f1 : chooseOk μ fn0 84 false s87 s86 = true := by decide +kernel
+
+theorem seg88 : segOk μ fn0 18 s85 s89 w90 = true := by decide +kernel
+
+theorem wr88 : writesIn region0 span0 s85 s89 = true := by decide +kernel
+
+theorem ret88 : retOk μ fn0 lowNext0 5 [] 0 s89 [] = true := by decide +kernel
+
+theorem wr66 : writesIn region0 span0 s63 s67 = true := by decide +kernel
+
+theorem wr44 : writesIn region0 span0 s41 s45 = true := by decide +kernel
+
+theorem wr22 : writesIn region0 span0 s19 s23 = true := by decide +kernel
 
 theorem wr0 : writesIn region0 span0 enter0 s1 = true := by decide +kernel
 
@@ -559,293 +530,1153 @@ theorem wr0 : writesIn region0 span0 enter0 s1 = true := by decide +kernel
 theorem fncode0 (cd : Call) :
     FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 5 368 [5, 0, 1, 2, 3, 4, 6] [] region0 span0 128 4294967296 exit0 :=
   fn_code (c := fn0) (by decide +kernel) (by decide +kernel) (by decide) fun args hk ρ hρ δ _ _ _ hQ _ h kont =>
-  (have join0 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s26 m) =>
-    (have join27 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s53 m) =>
-    (have join54 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s80 m) =>
-    (have join81 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s107 m) =>
-    (seg_at fn0_ok hQ seg108 wr108 h fun _ j108 =>
-  ret_fn_in fn0_ok hQ ret108 j108 hk hρ kont)
-  forkVal_at fn0_ok hQ fork81 wr81 h
-  (fun c81 _ h81 => (seg_at fn0_ok hQ seg85 wr85 h81 fun _ h85 =>
-  (join81 _ (choose_sound fn0_ok c81 choose81t h85))))
-  (fun c81 _ h81 => (have join88 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s106 m) =>
-    (join81 _ (choose_sound fn0_ok c81 choose81f h))
-  forkVal_at fn0_ok hQ fork88 wr88 h81
-  (fun c88 _ h88 => (seg_at fn0_ok hQ seg92 wr92 h88 fun _ h92 =>
-  (join88 _ (choose_sound fn0_ok c88 choose88t h92))))
-  (fun c88 _ h88 => (have join95 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s105 m) =>
-    (join88 _ (choose_sound fn0_ok c88 choose88f h))
-  forkVal_at fn0_ok hQ fork95 wr95 h88
-  (fun c95 _ h95 => (seg_at fn0_ok hQ seg99 wr99 h95 fun _ h99 =>
-  (join95 _ (choose_sound fn0_ok c95 choose95t h99))))
-  (fun c95 _ h95 => (seg_at fn0_ok hQ seg102 wr102 h95 fun _ h102 =>
-  (join95 _ (choose_sound fn0_ok c95 choose95f h102)))))))))
-  forkVal_at fn0_ok hQ fork54 wr54 h
-  (fun c54 _ h54 => (seg_at fn0_ok hQ seg58 wr58 h54 fun _ h58 =>
-  (join54 _ (choose_sound fn0_ok c54 choose54t h58))))
-  (fun c54 _ h54 => (have join61 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s79 m) =>
-    (join54 _ (choose_sound fn0_ok c54 choose54f h))
-  forkVal_at fn0_ok hQ fork61 wr61 h54
-  (fun c61 _ h61 => (seg_at fn0_ok hQ seg65 wr65 h61 fun _ h65 =>
-  (join61 _ (choose_sound fn0_ok c61 choose61t h65))))
-  (fun c61 _ h61 => (have join68 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s78 m) =>
-    (join61 _ (choose_sound fn0_ok c61 choose61f h))
-  forkVal_at fn0_ok hQ fork68 wr68 h61
-  (fun c68 _ h68 => (seg_at fn0_ok hQ seg72 wr72 h68 fun _ h72 =>
-  (join68 _ (choose_sound fn0_ok c68 choose68t h72))))
-  (fun c68 _ h68 => (seg_at fn0_ok hQ seg75 wr75 h68 fun _ h75 =>
-  (join68 _ (choose_sound fn0_ok c68 choose68f h75)))))))))
-  forkVal_at fn0_ok hQ fork27 wr27 h
-  (fun c27 _ h27 => (seg_at fn0_ok hQ seg31 wr31 h27 fun _ h31 =>
-  (join27 _ (choose_sound fn0_ok c27 choose27t h31))))
-  (fun c27 _ h27 => (have join34 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s52 m) =>
-    (join27 _ (choose_sound fn0_ok c27 choose27f h))
-  forkVal_at fn0_ok hQ fork34 wr34 h27
-  (fun c34 _ h34 => (seg_at fn0_ok hQ seg38 wr38 h34 fun _ h38 =>
-  (join34 _ (choose_sound fn0_ok c34 choose34t h38))))
-  (fun c34 _ h34 => (have join41 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s51 m) =>
-    (join34 _ (choose_sound fn0_ok c34 choose34f h))
-  forkVal_at fn0_ok hQ fork41 wr41 h34
-  (fun c41 _ h41 => (seg_at fn0_ok hQ seg45 wr45 h41 fun _ h45 =>
-  (join41 _ (choose_sound fn0_ok c41 choose41t h45))))
-  (fun c41 _ h41 => (seg_at fn0_ok hQ seg48 wr48 h41 fun _ h48 =>
-  (join41 _ (choose_sound fn0_ok c41 choose41f h48)))))))))
-  forkVal_at fn0_ok hQ fork0 wr0 h
-  (fun c0 _ h0 => (seg_at fn0_ok hQ seg4 wr4 h0 fun _ h4 =>
-  (join0 _ (choose_sound fn0_ok c0 choose0t h4))))
-  (fun c0 _ h0 => (have join7 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s25 m) =>
-    (join0 _ (choose_sound fn0_ok c0 choose0f h))
-  forkVal_at fn0_ok hQ fork7 wr7 h0
-  (fun c7 _ h7 => (seg_at fn0_ok hQ seg11 wr11 h7 fun _ h11 =>
-  (join7 _ (choose_sound fn0_ok c7 choose7t h11))))
-  (fun c7 _ h7 => (have join14 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s24 m) =>
-    (join7 _ (choose_sound fn0_ok c7 choose7f h))
-  forkVal_at fn0_ok hQ fork14 wr14 h7
-  (fun c14 _ h14 => (seg_at fn0_ok hQ seg18 wr18 h14 fun _ h18 =>
-  (join14 _ (choose_sound fn0_ok c14 choose14t h18))))
-  (fun c14 _ h14 => (seg_at fn0_ok hQ seg21 wr21 h14 fun _ h21 =>
-  (join14 _ (choose_sound fn0_ok c14 choose14f h21)))))))))
+  (have join0 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s19 m) =>
+    (have join22 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s41 m) =>
+    (have join44 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s63 m) =>
+    (have join66 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s85 m) =>
+    (seg_at fn0_ok hQ seg88 wr88 h fun _ j88 =>
+  ret_fn_in fn0_ok hQ ret88 j88 hk hρ kont)
+  ways_at fn0_ok hQ ways66 wr66 h
+  ⟨(fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_hit fn0_ok test66x0 hv (by decide)
+    (seg_at fn0_ok hQ seg73 wr73 h66 fun _ h73 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66t0 h73)))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_hit fn0_ok test66x1 hv (by decide)
+    (seg_at fn0_ok hQ seg76 wr76 h66 fun _ h76 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66t1 h76))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_hit fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg79 wr79 h66 fun _ h79 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66t2 h79)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_is hv (by decide)
+    have c66x0 := eqNum_miss fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_miss fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_miss fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   (fun hv _ h66 =>
+    have hv := way_past hv (by decide)
+    have c66x0 := eqNum_past fn0_ok test66x0 hv (by decide)
+    have c66x1 := eqNum_past fn0_ok test66x1 hv (by decide)
+    have c66x2 := eqNum_past fn0_ok test66x2 hv (by decide)
+    (seg_at fn0_ok hQ seg82 wr82 h66 fun _ h82 =>
+  (join66 _ (choose_sound fn0_ok c66x0 choose66f0 (choose_sound fn0_ok c66x1 choose66f1 (choose_sound fn0_ok c66x2 choose66d h82)))))),
+   trivial⟩)
+  ways_at fn0_ok hQ ways44 wr44 h
+  ⟨(fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_hit fn0_ok test44x0 hv (by decide)
+    (seg_at fn0_ok hQ seg51 wr51 h44 fun _ h51 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44t0 h51)))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_hit fn0_ok test44x1 hv (by decide)
+    (seg_at fn0_ok hQ seg54 wr54 h44 fun _ h54 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44t1 h54))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_hit fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg57 wr57 h44 fun _ h57 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44t2 h57)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_is hv (by decide)
+    have c44x0 := eqNum_miss fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_miss fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_miss fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   (fun hv _ h44 =>
+    have hv := way_past hv (by decide)
+    have c44x0 := eqNum_past fn0_ok test44x0 hv (by decide)
+    have c44x1 := eqNum_past fn0_ok test44x1 hv (by decide)
+    have c44x2 := eqNum_past fn0_ok test44x2 hv (by decide)
+    (seg_at fn0_ok hQ seg60 wr60 h44 fun _ h60 =>
+  (join44 _ (choose_sound fn0_ok c44x0 choose44f0 (choose_sound fn0_ok c44x1 choose44f1 (choose_sound fn0_ok c44x2 choose44d h60)))))),
+   trivial⟩)
+  ways_at fn0_ok hQ ways22 wr22 h
+  ⟨(fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_hit fn0_ok test22x0 hv (by decide)
+    (seg_at fn0_ok hQ seg29 wr29 h22 fun _ h29 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22t0 h29)))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_hit fn0_ok test22x1 hv (by decide)
+    (seg_at fn0_ok hQ seg32 wr32 h22 fun _ h32 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22t1 h32))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_hit fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg35 wr35 h22 fun _ h35 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22t2 h35)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_is hv (by decide)
+    have c22x0 := eqNum_miss fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_miss fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_miss fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   (fun hv _ h22 =>
+    have hv := way_past hv (by decide)
+    have c22x0 := eqNum_past fn0_ok test22x0 hv (by decide)
+    have c22x1 := eqNum_past fn0_ok test22x1 hv (by decide)
+    have c22x2 := eqNum_past fn0_ok test22x2 hv (by decide)
+    (seg_at fn0_ok hQ seg38 wr38 h22 fun _ h38 =>
+  (join22 _ (choose_sound fn0_ok c22x0 choose22f0 (choose_sound fn0_ok c22x1 choose22f1 (choose_sound fn0_ok c22x2 choose22d h38)))))),
+   trivial⟩)
+  ways_at fn0_ok hQ ways0 wr0 h
+  ⟨(fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_hit fn0_ok test0x0 hv (by decide)
+    (seg_at fn0_ok hQ seg7 wr7 h0 fun _ h7 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0t0 h7)))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_hit fn0_ok test0x1 hv (by decide)
+    (seg_at fn0_ok hQ seg10 wr10 h0 fun _ h10 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0t1 h10))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_hit fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg13 wr13 h0 fun _ h13 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0t2 h13)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_past hv (by decide)
+    have c0x0 := eqNum_past fn0_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_past fn0_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_past fn0_ok test0x2 hv (by decide)
+    (seg_at fn0_ok hQ seg16 wr16 h0 fun _ h16 =>
+  (join0 _ (choose_sound fn0_ok c0x0 choose0f0 (choose_sound fn0_ok c0x1 choose0f1 (choose_sound fn0_ok c0x2 choose0d h16)))))),
+   trivial⟩)
 
 def s : CState := ⟨0, [], []⟩
 
-def s112 : CState := ⟨69, [.lit 0x170, .lit 0x46, .word 4, .is 18, .word 100, .is 24, .lit 0x0, .lit 0xa8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s92 : CState := ⟨69, [.lit 0x170, .lit 0x46, .word 4, .is 18, .word 100, .is 24, .lit 0x0, .lit 0xa8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def w113 : List Nat := [
+def w93 : List Nat := [
   6, 8, 10, 12, 14, 15, 17, 18, 20, 21, 24]
 
-def s114 : CState := ⟨70, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s94 : CState := ⟨70, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s116 : CState := ⟨85, [.lit 0x170, .lit 0x56, .word 4, .is 18, .word 100, .is 24, .lit 0x40, .lit 0xe8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s96 : CState := ⟨85, [.lit 0x170, .lit 0x56, .word 4, .is 18, .word 100, .is 24, .lit 0x40, .lit 0xe8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def w97 : List Nat := [
+]
+
+def s98 : CState := ⟨86, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def s100 : CState := ⟨102, [.lit 0x170, .lit 0x67, .word 4, .is 18, .word 100, .is 24, .lit 0x80, .lit 0x128, .word 4, .word 100, .is 24, .is 18], [⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def w101 : List Nat := [
+]
+
+def s102 : CState := ⟨103, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def s104 : CState := ⟨119, [.lit 0x170, .lit 0x78, .word 4, .is 18, .word 100, .is 24, .lit 0xc0, .lit 0x168, .word 4, .word 100, .is 24, .is 18], [⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def w105 : List Nat := [
+]
+
+def s106 : CState := ⟨120, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def s108 : CState := ⟨137, [.lit 0x170, .lit 0x8a, .word 4, .is 18, .word 100, .is 24, .lit 0x100, .lit 0x1a8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def w109 : List Nat := [
+]
+
+def s110 : CState := ⟨138, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def s112 : CState := ⟨155, [.lit 0x170, .lit 0x9c, .word 4, .is 18, .word 100, .is 24, .lit 0x140, .lit 0x1e8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def w113 : List Nat := [
+]
+
+def s114 : CState := ⟨156, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+
+def s116 : CState := ⟨173, [.lit 0x170, .lit 0xae, .word 4, .is 18, .word 100, .is 24, .lit 0x180, .lit 0x228, .word 4, .word 100, .is 24, .is 18], [⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w117 : List Nat := [
 ]
 
-def s118 : CState := ⟨86, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s118 : CState := ⟨174, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s120 : CState := ⟨102, [.lit 0x170, .lit 0x67, .word 4, .is 18, .word 100, .is 24, .lit 0x80, .lit 0x128, .word 4, .word 100, .is 24, .is 18], [⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s120 : CState := ⟨191, [.lit 0x170, .lit 0xc0, .word 4, .is 18, .word 100, .is 24, .lit 0x1c0, .lit 0x268, .word 4, .word 100, .is 24, .is 18], [⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w121 : List Nat := [
 ]
 
-def s122 : CState := ⟨103, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s122 : CState := ⟨192, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s124 : CState := ⟨119, [.lit 0x170, .lit 0x78, .word 4, .is 18, .word 100, .is 24, .lit 0xc0, .lit 0x168, .word 4, .word 100, .is 24, .is 18], [⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s124 : CState := ⟨209, [.lit 0x170, .lit 0xd2, .word 4, .is 18, .word 100, .is 24, .lit 0x200, .lit 0x2a8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w125 : List Nat := [
 ]
 
-def s126 : CState := ⟨120, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s126 : CState := ⟨210, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s128 : CState := ⟨137, [.lit 0x170, .lit 0x8a, .word 4, .is 18, .word 100, .is 24, .lit 0x100, .lit 0x1a8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s128 : CState := ⟨227, [.lit 0x170, .lit 0xe4, .word 4, .is 18, .word 100, .is 24, .lit 0x240, .lit 0x2e8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w129 : List Nat := [
 ]
 
-def s130 : CState := ⟨138, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s130 : CState := ⟨228, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s132 : CState := ⟨155, [.lit 0x170, .lit 0x9c, .word 4, .is 18, .word 100, .is 24, .lit 0x140, .lit 0x1e8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s132 : CState := ⟨245, [.lit 0x170, .lit 0xf6, .word 4, .is 18, .word 100, .is 24, .lit 0x280, .lit 0x328, .word 4, .word 100, .is 24, .is 18], [⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w133 : List Nat := [
 ]
 
-def s134 : CState := ⟨156, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s134 : CState := ⟨246, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s136 : CState := ⟨173, [.lit 0x170, .lit 0xae, .word 4, .is 18, .word 100, .is 24, .lit 0x180, .lit 0x228, .word 4, .word 100, .is 24, .is 18], [⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s136 : CState := ⟨263, [.lit 0x170, .lit 0x108, .word 4, .is 18, .word 100, .is 24, .lit 0x2c0, .lit 0x368, .word 4, .word 100, .is 24, .is 18], [⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w137 : List Nat := [
 ]
 
-def s138 : CState := ⟨174, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s138 : CState := ⟨264, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s140 : CState := ⟨191, [.lit 0x170, .lit 0xc0, .word 4, .is 18, .word 100, .is 24, .lit 0x1c0, .lit 0x268, .word 4, .word 100, .is 24, .is 18], [⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s140 : CState := ⟨281, [.lit 0x170, .lit 0x11a, .word 4, .is 18, .word 100, .is 24, .lit 0x300, .lit 0x3a8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w141 : List Nat := [
 ]
 
-def s142 : CState := ⟨192, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s142 : CState := ⟨282, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s144 : CState := ⟨209, [.lit 0x170, .lit 0xd2, .word 4, .is 18, .word 100, .is 24, .lit 0x200, .lit 0x2a8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s144 : CState := ⟨299, [.lit 0x170, .lit 0x12c, .word 4, .is 18, .word 100, .is 24, .lit 0x340, .lit 0x3e8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w145 : List Nat := [
 ]
 
-def s146 : CState := ⟨210, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s146 : CState := ⟨300, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s148 : CState := ⟨227, [.lit 0x170, .lit 0xe4, .word 4, .is 18, .word 100, .is 24, .lit 0x240, .lit 0x2e8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s148 : CState := ⟨317, [.lit 0x170, .lit 0x13e, .word 4, .is 18, .word 100, .is 24, .lit 0x380, .lit 0x428, .word 4, .word 100, .is 24, .is 18], [⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w149 : List Nat := [
 ]
 
-def s150 : CState := ⟨228, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s150 : CState := ⟨318, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩, ⟨.gone 1064, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s152 : CState := ⟨245, [.lit 0x170, .lit 0xf6, .word 4, .is 18, .word 100, .is 24, .lit 0x280, .lit 0x328, .word 4, .word 100, .is 24, .is 18], [⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s152 : CState := ⟨335, [.lit 0x170, .lit 0x150, .word 4, .is 18, .word 100, .is 24, .lit 0x3c0, .lit 0x468, .word 4, .word 100, .is 24, .is 18], [⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩, ⟨.gone 1064, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
 def w153 : List Nat := [
 ]
 
-def s154 : CState := ⟨246, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
+def s154 : CState := ⟨336, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 1176, 32, .is 103, 0⟩, ⟨.lit 1160, 16, .is 102, 0⟩, ⟨.lit 1144, 16, .is 101, 0⟩, ⟨.lit 1128, 16, .is 100, 0⟩, ⟨.gone 1128, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩, ⟨.gone 1064, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
 
-def s156 : CState := ⟨263, [.lit 0x170, .lit 0x108, .word 4, .is 18, .word 100, .is 24, .lit 0x2c0, .lit 0x368, .word 4, .word 100, .is 24, .is 18], [⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def w157 : List Nat := [
-]
-
-def s158 : CState := ⟨264, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def s160 : CState := ⟨281, [.lit 0x170, .lit 0x11a, .word 4, .is 18, .word 100, .is 24, .lit 0x300, .lit 0x3a8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def w161 : List Nat := [
-]
-
-def s162 : CState := ⟨282, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def s164 : CState := ⟨299, [.lit 0x170, .lit 0x12c, .word 4, .is 18, .word 100, .is 24, .lit 0x340, .lit 0x3e8, .word 4, .word 100, .is 24, .is 18], [⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def w165 : List Nat := [
-]
-
-def s166 : CState := ⟨300, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def s168 : CState := ⟨317, [.lit 0x170, .lit 0x13e, .word 4, .is 18, .word 100, .is 24, .lit 0x380, .lit 0x428, .word 4, .word 100, .is 24, .is 18], [⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def w169 : List Nat := [
-]
-
-def s170 : CState := ⟨318, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩, ⟨.gone 1064, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def s172 : CState := ⟨335, [.lit 0x170, .lit 0x150, .word 4, .is 18, .word 100, .is 24, .lit 0x3c0, .lit 0x468, .word 4, .word 100, .is 24, .is 18], [⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩, ⟨.gone 1064, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def w173 : List Nat := [
-]
-
-def s174 : CState := ⟨336, [.word 4, .word 100, .is 24, .is 18], [⟨.lit 1176, 32, .is 103, 0⟩, ⟨.lit 1160, 16, .is 102, 0⟩, ⟨.lit 1144, 16, .is 101, 0⟩, ⟨.lit 1128, 16, .is 100, 0⟩, ⟨.gone 1128, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩, ⟨.gone 1064, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩, ⟨.gone 1000, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩, ⟨.gone 936, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩, ⟨.gone 872, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩, ⟨.gone 808, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩, ⟨.gone 744, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩, ⟨.gone 680, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩, ⟨.gone 616, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩, ⟨.gone 552, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩, ⟨.gone 488, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩, ⟨.gone 424, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩, ⟨.gone 360, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩, ⟨.gone 296, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩, ⟨.gone 232, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩, ⟨.gone 168, 80, .lit 0x0, 0⟩, ⟨.gone 0, 72, .lit 0x0, 0⟩, ⟨.lit 160, 32, .word 100, 0⟩, ⟨.lit 128, 32, .is 21, 0⟩]⟩
-
-def w176 : List Nat := [
+def w156 : List Nat := [
   104, 104, 106]
 
-theorem seg111 : segOk μ ctx 49 s s112 w113 = true := by decide +kernel
+theorem seg91 : segOk μ ctx 49 s s92 w93 = true := by decide +kernel
 
-theorem call111 : callOk μ ctx 0 [1, 18, 3, 24, 25] [5, 0, 1, 2, 3, 4, 6] [] [] 368 70 region0 span0 168 128 4294967296 exit0 lowNext0 [⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩] s112 s114 = true := by decide +kernel
+theorem call91 : callOk μ ctx 0 [1, 18, 3, 24, 25] [5, 0, 1, 2, 3, 4, 6] [] [] 368 70 region0 span0 168 128 4294967296 exit0 lowNext0 [⟨.lit 216, 32, .is 29, 0⟩, ⟨.lit 200, 16, .is 28, 0⟩, ⟨.lit 184, 16, .is 27, 0⟩, ⟨.lit 168, 16, .is 26, 0⟩] s92 s94 = true := by decide +kernel
+
+theorem seg95 : segOk μ ctx 9 s94 s96 w97 = true := by decide +kernel
+
+theorem call95 : callOk μ ctx 0 [1, 18, 3, 24, 4] [5, 0, 1, 2, 3, 4, 6] [] [] 368 86 region0 span0 232 128 4294967296 exit0 lowNext0 [⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩] s96 s98 = true := by decide +kernel
+
+theorem seg99 : segOk μ ctx 9 s98 s100 w101 = true := by decide +kernel
+
+theorem call99 : callOk μ ctx 0 [1, 18, 3, 24, 34] [5, 0, 1, 2, 3, 4, 6] [] [] 368 103 region0 span0 296 128 4294967296 exit0 lowNext0 [⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩] s100 s102 = true := by decide +kernel
+
+theorem seg103 : segOk μ ctx 9 s102 s104 w105 = true := by decide +kernel
+
+theorem call103 : callOk μ ctx 0 [1, 18, 3, 24, 39] [5, 0, 1, 2, 3, 4, 6] [] [] 368 120 region0 span0 360 128 4294967296 exit0 lowNext0 [⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩] s104 s106 = true := by decide +kernel
+
+theorem seg107 : segOk μ ctx 9 s106 s108 w109 = true := by decide +kernel
+
+theorem call107 : callOk μ ctx 0 [1, 18, 3, 24, 44] [5, 0, 1, 2, 3, 4, 6] [] [] 368 138 region0 span0 424 128 4294967296 exit0 lowNext0 [⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩] s108 s110 = true := by decide +kernel
+
+theorem seg111 : segOk μ ctx 9 s110 s112 w113 = true := by decide +kernel
+
+theorem call111 : callOk μ ctx 0 [1, 18, 3, 24, 49] [5, 0, 1, 2, 3, 4, 6] [] [] 368 156 region0 span0 488 128 4294967296 exit0 lowNext0 [⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩] s112 s114 = true := by decide +kernel
 
 theorem seg115 : segOk μ ctx 9 s114 s116 w117 = true := by decide +kernel
 
-theorem call115 : callOk μ ctx 0 [1, 18, 3, 24, 4] [5, 0, 1, 2, 3, 4, 6] [] [] 368 86 region0 span0 232 128 4294967296 exit0 lowNext0 [⟨.lit 280, 32, .is 33, 0⟩, ⟨.lit 264, 16, .is 32, 0⟩, ⟨.lit 248, 16, .is 31, 0⟩, ⟨.lit 232, 16, .is 30, 0⟩] s116 s118 = true := by decide +kernel
+theorem call115 : callOk μ ctx 0 [1, 18, 3, 24, 54] [5, 0, 1, 2, 3, 4, 6] [] [] 368 174 region0 span0 552 128 4294967296 exit0 lowNext0 [⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩] s116 s118 = true := by decide +kernel
 
 theorem seg119 : segOk μ ctx 9 s118 s120 w121 = true := by decide +kernel
 
-theorem call119 : callOk μ ctx 0 [1, 18, 3, 24, 34] [5, 0, 1, 2, 3, 4, 6] [] [] 368 103 region0 span0 296 128 4294967296 exit0 lowNext0 [⟨.lit 344, 32, .is 38, 0⟩, ⟨.lit 328, 16, .is 37, 0⟩, ⟨.lit 312, 16, .is 36, 0⟩, ⟨.lit 296, 16, .is 35, 0⟩] s120 s122 = true := by decide +kernel
+theorem call119 : callOk μ ctx 0 [1, 18, 3, 24, 59] [5, 0, 1, 2, 3, 4, 6] [] [] 368 192 region0 span0 616 128 4294967296 exit0 lowNext0 [⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩] s120 s122 = true := by decide +kernel
 
 theorem seg123 : segOk μ ctx 9 s122 s124 w125 = true := by decide +kernel
 
-theorem call123 : callOk μ ctx 0 [1, 18, 3, 24, 39] [5, 0, 1, 2, 3, 4, 6] [] [] 368 120 region0 span0 360 128 4294967296 exit0 lowNext0 [⟨.lit 408, 32, .is 43, 0⟩, ⟨.lit 392, 16, .is 42, 0⟩, ⟨.lit 376, 16, .is 41, 0⟩, ⟨.lit 360, 16, .is 40, 0⟩] s124 s126 = true := by decide +kernel
+theorem call123 : callOk μ ctx 0 [1, 18, 3, 24, 64] [5, 0, 1, 2, 3, 4, 6] [] [] 368 210 region0 span0 680 128 4294967296 exit0 lowNext0 [⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩] s124 s126 = true := by decide +kernel
 
 theorem seg127 : segOk μ ctx 9 s126 s128 w129 = true := by decide +kernel
 
-theorem call127 : callOk μ ctx 0 [1, 18, 3, 24, 44] [5, 0, 1, 2, 3, 4, 6] [] [] 368 138 region0 span0 424 128 4294967296 exit0 lowNext0 [⟨.lit 472, 32, .is 48, 0⟩, ⟨.lit 456, 16, .is 47, 0⟩, ⟨.lit 440, 16, .is 46, 0⟩, ⟨.lit 424, 16, .is 45, 0⟩] s128 s130 = true := by decide +kernel
+theorem call127 : callOk μ ctx 0 [1, 18, 3, 24, 69] [5, 0, 1, 2, 3, 4, 6] [] [] 368 228 region0 span0 744 128 4294967296 exit0 lowNext0 [⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩] s128 s130 = true := by decide +kernel
 
 theorem seg131 : segOk μ ctx 9 s130 s132 w133 = true := by decide +kernel
 
-theorem call131 : callOk μ ctx 0 [1, 18, 3, 24, 49] [5, 0, 1, 2, 3, 4, 6] [] [] 368 156 region0 span0 488 128 4294967296 exit0 lowNext0 [⟨.lit 536, 32, .is 53, 0⟩, ⟨.lit 520, 16, .is 52, 0⟩, ⟨.lit 504, 16, .is 51, 0⟩, ⟨.lit 488, 16, .is 50, 0⟩] s132 s134 = true := by decide +kernel
+theorem call131 : callOk μ ctx 0 [1, 18, 3, 24, 74] [5, 0, 1, 2, 3, 4, 6] [] [] 368 246 region0 span0 808 128 4294967296 exit0 lowNext0 [⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩] s132 s134 = true := by decide +kernel
 
 theorem seg135 : segOk μ ctx 9 s134 s136 w137 = true := by decide +kernel
 
-theorem call135 : callOk μ ctx 0 [1, 18, 3, 24, 54] [5, 0, 1, 2, 3, 4, 6] [] [] 368 174 region0 span0 552 128 4294967296 exit0 lowNext0 [⟨.lit 600, 32, .is 58, 0⟩, ⟨.lit 584, 16, .is 57, 0⟩, ⟨.lit 568, 16, .is 56, 0⟩, ⟨.lit 552, 16, .is 55, 0⟩] s136 s138 = true := by decide +kernel
+theorem call135 : callOk μ ctx 0 [1, 18, 3, 24, 79] [5, 0, 1, 2, 3, 4, 6] [] [] 368 264 region0 span0 872 128 4294967296 exit0 lowNext0 [⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩] s136 s138 = true := by decide +kernel
 
 theorem seg139 : segOk μ ctx 9 s138 s140 w141 = true := by decide +kernel
 
-theorem call139 : callOk μ ctx 0 [1, 18, 3, 24, 59] [5, 0, 1, 2, 3, 4, 6] [] [] 368 192 region0 span0 616 128 4294967296 exit0 lowNext0 [⟨.lit 664, 32, .is 63, 0⟩, ⟨.lit 648, 16, .is 62, 0⟩, ⟨.lit 632, 16, .is 61, 0⟩, ⟨.lit 616, 16, .is 60, 0⟩] s140 s142 = true := by decide +kernel
+theorem call139 : callOk μ ctx 0 [1, 18, 3, 24, 84] [5, 0, 1, 2, 3, 4, 6] [] [] 368 282 region0 span0 936 128 4294967296 exit0 lowNext0 [⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩] s140 s142 = true := by decide +kernel
 
 theorem seg143 : segOk μ ctx 9 s142 s144 w145 = true := by decide +kernel
 
-theorem call143 : callOk μ ctx 0 [1, 18, 3, 24, 64] [5, 0, 1, 2, 3, 4, 6] [] [] 368 210 region0 span0 680 128 4294967296 exit0 lowNext0 [⟨.lit 728, 32, .is 68, 0⟩, ⟨.lit 712, 16, .is 67, 0⟩, ⟨.lit 696, 16, .is 66, 0⟩, ⟨.lit 680, 16, .is 65, 0⟩] s144 s146 = true := by decide +kernel
+theorem call143 : callOk μ ctx 0 [1, 18, 3, 24, 89] [5, 0, 1, 2, 3, 4, 6] [] [] 368 300 region0 span0 1000 128 4294967296 exit0 lowNext0 [⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩] s144 s146 = true := by decide +kernel
 
 theorem seg147 : segOk μ ctx 9 s146 s148 w149 = true := by decide +kernel
 
-theorem call147 : callOk μ ctx 0 [1, 18, 3, 24, 69] [5, 0, 1, 2, 3, 4, 6] [] [] 368 228 region0 span0 744 128 4294967296 exit0 lowNext0 [⟨.lit 792, 32, .is 73, 0⟩, ⟨.lit 776, 16, .is 72, 0⟩, ⟨.lit 760, 16, .is 71, 0⟩, ⟨.lit 744, 16, .is 70, 0⟩] s148 s150 = true := by decide +kernel
+theorem call147 : callOk μ ctx 0 [1, 18, 3, 24, 94] [5, 0, 1, 2, 3, 4, 6] [] [] 368 318 region0 span0 1064 128 4294967296 exit0 lowNext0 [⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩] s148 s150 = true := by decide +kernel
 
 theorem seg151 : segOk μ ctx 9 s150 s152 w153 = true := by decide +kernel
 
-theorem call151 : callOk μ ctx 0 [1, 18, 3, 24, 74] [5, 0, 1, 2, 3, 4, 6] [] [] 368 246 region0 span0 808 128 4294967296 exit0 lowNext0 [⟨.lit 856, 32, .is 78, 0⟩, ⟨.lit 840, 16, .is 77, 0⟩, ⟨.lit 824, 16, .is 76, 0⟩, ⟨.lit 808, 16, .is 75, 0⟩] s152 s154 = true := by decide +kernel
+theorem call151 : callOk μ ctx 0 [1, 18, 3, 24, 99] [5, 0, 1, 2, 3, 4, 6] [] [] 368 336 region0 span0 1128 128 4294967296 exit0 lowNext0 [⟨.lit 1176, 32, .is 103, 0⟩, ⟨.lit 1160, 16, .is 102, 0⟩, ⟨.lit 1144, 16, .is 101, 0⟩, ⟨.lit 1128, 16, .is 100, 0⟩] s152 s154 = true := by decide +kernel
 
-theorem seg155 : segOk μ ctx 9 s154 s156 w157 = true := by decide +kernel
-
-theorem call155 : callOk μ ctx 0 [1, 18, 3, 24, 79] [5, 0, 1, 2, 3, 4, 6] [] [] 368 264 region0 span0 872 128 4294967296 exit0 lowNext0 [⟨.lit 920, 32, .is 83, 0⟩, ⟨.lit 904, 16, .is 82, 0⟩, ⟨.lit 888, 16, .is 81, 0⟩, ⟨.lit 872, 16, .is 80, 0⟩] s156 s158 = true := by decide +kernel
-
-theorem seg159 : segOk μ ctx 9 s158 s160 w161 = true := by decide +kernel
-
-theorem call159 : callOk μ ctx 0 [1, 18, 3, 24, 84] [5, 0, 1, 2, 3, 4, 6] [] [] 368 282 region0 span0 936 128 4294967296 exit0 lowNext0 [⟨.lit 984, 32, .is 88, 0⟩, ⟨.lit 968, 16, .is 87, 0⟩, ⟨.lit 952, 16, .is 86, 0⟩, ⟨.lit 936, 16, .is 85, 0⟩] s160 s162 = true := by decide +kernel
-
-theorem seg163 : segOk μ ctx 9 s162 s164 w165 = true := by decide +kernel
-
-theorem call163 : callOk μ ctx 0 [1, 18, 3, 24, 89] [5, 0, 1, 2, 3, 4, 6] [] [] 368 300 region0 span0 1000 128 4294967296 exit0 lowNext0 [⟨.lit 1048, 32, .is 93, 0⟩, ⟨.lit 1032, 16, .is 92, 0⟩, ⟨.lit 1016, 16, .is 91, 0⟩, ⟨.lit 1000, 16, .is 90, 0⟩] s164 s166 = true := by decide +kernel
-
-theorem seg167 : segOk μ ctx 9 s166 s168 w169 = true := by decide +kernel
-
-theorem call167 : callOk μ ctx 0 [1, 18, 3, 24, 94] [5, 0, 1, 2, 3, 4, 6] [] [] 368 318 region0 span0 1064 128 4294967296 exit0 lowNext0 [⟨.lit 1112, 32, .is 98, 0⟩, ⟨.lit 1096, 16, .is 97, 0⟩, ⟨.lit 1080, 16, .is 96, 0⟩, ⟨.lit 1064, 16, .is 95, 0⟩] s168 s170 = true := by decide +kernel
-
-theorem seg171 : segOk μ ctx 9 s170 s172 w173 = true := by decide +kernel
-
-theorem call171 : callOk μ ctx 0 [1, 18, 3, 24, 99] [5, 0, 1, 2, 3, 4, 6] [] [] 368 336 region0 span0 1128 128 4294967296 exit0 lowNext0 [⟨.lit 1176, 32, .is 103, 0⟩, ⟨.lit 1160, 16, .is 102, 0⟩, ⟨.lit 1144, 16, .is 101, 0⟩, ⟨.lit 1128, 16, .is 100, 0⟩] s172 s174 = true := by decide +kernel
-
-theorem last175 : lastOk μ ctx 12 s174 w176 = true := by decide +kernel
+theorem last155 : lastOk μ ctx 12 s154 w156 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
-  (seg_sound ctx_ok seg111 h fun _ a111 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 25]) (fncode0 cd) (calledOf_body μ cd fnAt0) call111 a111 fun _ h111 =>
+  (seg_sound ctx_ok seg91 h fun _ a91 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 25]) (fncode0 cd) (calledOf_body μ cd fnAt0) call91 a91 fun _ h91 =>
+  (seg_sound ctx_ok seg95 h91 fun _ a95 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 4]) (fncode0 cd) (calledOf_body μ cd fnAt0) call95 a95 fun _ h95 =>
+  (seg_sound ctx_ok seg99 h95 fun _ a99 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 34]) (fncode0 cd) (calledOf_body μ cd fnAt0) call99 a99 fun _ h99 =>
+  (seg_sound ctx_ok seg103 h99 fun _ a103 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 39]) (fncode0 cd) (calledOf_body μ cd fnAt0) call103 a103 fun _ h103 =>
+  (seg_sound ctx_ok seg107 h103 fun _ a107 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 44]) (fncode0 cd) (calledOf_body μ cd fnAt0) call107 a107 fun _ h107 =>
+  (seg_sound ctx_ok seg111 h107 fun _ a111 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 49]) (fncode0 cd) (calledOf_body μ cd fnAt0) call111 a111 fun _ h111 =>
   (seg_sound ctx_ok seg115 h111 fun _ a115 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 4]) (fncode0 cd) (calledOf_body μ cd fnAt0) call115 a115 fun _ h115 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 54]) (fncode0 cd) (calledOf_body μ cd fnAt0) call115 a115 fun _ h115 =>
   (seg_sound ctx_ok seg119 h115 fun _ a119 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 34]) (fncode0 cd) (calledOf_body μ cd fnAt0) call119 a119 fun _ h119 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 59]) (fncode0 cd) (calledOf_body μ cd fnAt0) call119 a119 fun _ h119 =>
   (seg_sound ctx_ok seg123 h119 fun _ a123 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 39]) (fncode0 cd) (calledOf_body μ cd fnAt0) call123 a123 fun _ h123 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 64]) (fncode0 cd) (calledOf_body μ cd fnAt0) call123 a123 fun _ h123 =>
   (seg_sound ctx_ok seg127 h123 fun _ a127 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 44]) (fncode0 cd) (calledOf_body μ cd fnAt0) call127 a127 fun _ h127 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 69]) (fncode0 cd) (calledOf_body μ cd fnAt0) call127 a127 fun _ h127 =>
   (seg_sound ctx_ok seg131 h127 fun _ a131 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 49]) (fncode0 cd) (calledOf_body μ cd fnAt0) call131 a131 fun _ h131 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 74]) (fncode0 cd) (calledOf_body μ cd fnAt0) call131 a131 fun _ h131 =>
   (seg_sound ctx_ok seg135 h131 fun _ a135 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 54]) (fncode0 cd) (calledOf_body μ cd fnAt0) call135 a135 fun _ h135 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 79]) (fncode0 cd) (calledOf_body μ cd fnAt0) call135 a135 fun _ h135 =>
   (seg_sound ctx_ok seg139 h135 fun _ a139 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 59]) (fncode0 cd) (calledOf_body μ cd fnAt0) call139 a139 fun _ h139 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 84]) (fncode0 cd) (calledOf_body μ cd fnAt0) call139 a139 fun _ h139 =>
   (seg_sound ctx_ok seg143 h139 fun _ a143 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 64]) (fncode0 cd) (calledOf_body μ cd fnAt0) call143 a143 fun _ h143 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 89]) (fncode0 cd) (calledOf_body μ cd fnAt0) call143 a143 fun _ h143 =>
   (seg_sound ctx_ok seg147 h143 fun _ a147 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 69]) (fncode0 cd) (calledOf_body μ cd fnAt0) call147 a147 fun _ h147 =>
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 94]) (fncode0 cd) (calledOf_body μ cd fnAt0) call147 a147 fun _ h147 =>
   (seg_sound ctx_ok seg151 h147 fun _ a151 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 74]) (fncode0 cd) (calledOf_body μ cd fnAt0) call151 a151 fun _ h151 =>
-  (seg_sound ctx_ok seg155 h151 fun _ a155 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 79]) (fncode0 cd) (calledOf_body μ cd fnAt0) call155 a155 fun _ h155 =>
-  (seg_sound ctx_ok seg159 h155 fun _ a159 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 84]) (fncode0 cd) (calledOf_body μ cd fnAt0) call159 a159 fun _ h159 =>
-  (seg_sound ctx_ok seg163 h159 fun _ a163 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 89]) (fncode0 cd) (calledOf_body μ cd fnAt0) call163 a163 fun _ h163 =>
-  (seg_sound ctx_ok seg167 h163 fun _ a167 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 94]) (fncode0 cd) (calledOf_body μ cd fnAt0) call167 a167 fun _ h167 =>
-  (seg_sound ctx_ok seg171 h167 fun _ a171 =>
-  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 99]) (fncode0 cd) (calledOf_body μ cd fnAt0) call171 a171 fun _ h171 =>
-  (last_held ctx_ok last175 h171 Held.nil)))))))))))))))))
+  call_to ctx_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [1, 18, 3, 24, 99]) (fncode0 cd) (calledOf_body μ cd fnAt0) call151 a151 fun _ h151 =>
+  (last_held ctx_ok last155 h151 Held.nil)))))))))))))))))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 

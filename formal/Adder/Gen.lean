@@ -144,6 +144,7 @@ def tag : Tag → String
   | .pred k => s!".pred {k}"
   | .slot k mask scale base => s!".slot {k} {mask} {scale} {base}"
   | .base k off lo hi => s!".base {k} {off} {lo} {hi}"
+  | .way sel vals => s!".way {sel} [{", ".intercalate (vals.map toString)}]"
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
@@ -977,6 +978,10 @@ The generator follows it with the checker to find each state. -/
 inductive Plan where
   | seg (steps : Nat) (wit : List Nat) (rest : Plan)
   | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ite : Nat) (rest : Plan)
+  /-- A JUMP by node `sel` to one of several sides, which meet as the
+      chain of tests `ite` starts: the side of each test in the chain's
+      order, then the side of none. -/
+  | ways (sel ite steps : Nat) (wit : List Nat) (sides : List Plan) (rest : Plan)
   | loop (body count size steps : Nat) (wit : List Nat) (head : Nat) (order : List Nat) (turn : Nat)
       (turnWit : List Nat) (rest : Plan)
   | require (cond steps : Nat) (wit : List Nat) (revert : Nat) (rest : Plan)
@@ -1056,6 +1061,26 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
           return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ((nats l).getD 0 0) rest, after)
         else throw "THEN without JOIN"
       | [] => throw "THEN without JOIN"
+    else if line.startsWith "WAYS" then do
+      let mut sides : Array (Nat × Plan) := #[]
+      let mut after := lines
+      for _ in [0:64] do
+        match after with
+        | l :: more =>
+          if l.startsWith "CASE" then
+            let (side, left) ← parsePlan μ more
+            sides := sides.push ((nats l).getD 0 0, side)
+            after := left
+          else break
+        | [] => break
+      match after with
+      | l :: more =>
+        if l.startsWith "JOIN" then do
+          let (rest, left) ← parsePlan μ more
+          let inOrder := (sides.qsort fun a b => a.1 < b.1).toList.map (·.2)
+          return (.ways (head.getD 0 0) (head.getD 1 0) (head.getD 2 0) wit inOrder rest, left)
+        else throw "WAYS without JOIN"
+      | [] => throw "WAYS without JOIN"
     else if line.startsWith "CALL" then do
       let (wit, res) := match line.splitOn ":" with
         | [_, w] => match w.splitOn ";" with
@@ -1068,7 +1093,7 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
       return (.back (head.getD 0 0) wit, lines)
     else if line.startsWith "RET" then
       return (.ret (head.getD 0 0) wit, lines)
-    else if line.startsWith "THEN" || line.startsWith "JOIN" || line.startsWith "FN" then
+    else if line.startsWith "THEN" || line.startsWith "JOIN" || line.startsWith "FN" || line.startsWith "CASE" then
       return (.join, line :: lines)
     else if line.isEmpty then parsePlan μ lines
     else throw s!"unknown plan line: {line}"
@@ -1854,6 +1879,124 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
+  | .ways sel ite steps wit sides rest, s, name, h => do
+    if steps > 400 then
+      return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
+        follow μ c r facts atJoin (.ways sel ite (steps - 400) wit' sides rest) s' name' h'
+    match advance μ c steps 0 s wit with
+    | .at n atJump _ =>
+      let some (sel', states) := cways c atJump
+        | throw s!"no jump by a node at code offset {atJump.pc}"
+      if sel' ≠ sel ∨ sides.length < 2 then throw s!"the jump at code offset {atJump.pc} is by node {sel'}, not {sel}"
+      -- The chain of tests, from node `ite`: each its `ite`, its test and
+      -- the number the node is compared with.
+      let depth := sides.length - 1
+      let mut links : Array (Nat × Nat × Nat) := #[]
+      let mut at_ := ite
+      for _ in [0:depth] do
+        match c.node at_ with
+        | some (.ite e _ y) =>
+          let some k := (List.range (states.length - 1)).find? fun k => eqNum c e sel k
+            | throw s!"node {e} is no test of node {sel} against a number the jump tells apart"
+          links := links.push (at_, e, k)
+          at_ := y
+        | _ => throw s!"node {at_} is no branch of the chain the jump stands for"
+      let i ← fresh
+      let nameAt ← addState atJump
+      -- A state for each place: several values of the node lead to one.
+      let mut named : Array (CState × String) := #[]
+      let mut names : Array String := #[]
+      for st in states do
+        match named.find? fun (st', _) => st' == st with
+        | some (_, nm) => names := names.push nm
+        | none =>
+          let nm ← addState st
+          named := named.push (st, nm)
+          names := names.push nm
+      addCheck s!"ways{i}" s!"waysOk μ {r.ctx} {n} {name} {nameAt} {sel} {list names.toList} {← addWitness wit}"
+      for ((_, e, k), j) in links.toList.zipIdx do
+        addCheck s!"test{i}x{j}" s!"eqNum {r.ctx} {e} {sel} {k}"
+      -- The side the node's value `v` leads to, and the first value that leads to a side.
+      let sideOf (v : Nat) : Nat := (links.toList.findIdx? fun (_, _, k) => k == v).getD depth
+      let known := " ".intercalate (facts.map (·.name))
+      -- A side ends by reading its state as the joined one, a test at a
+      -- time from its own outwards, and going on from the join.
+      let side (j : Nat) : CState → String → String → GenM String := fun e nameEnd hEnd => do
+        modify fun w => { w with ends := (nameEnd, e) :: w.ends }
+        let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}"
+        let top := if j < depth then j else depth - 1
+        let own := if j < depth then s!"(choose_sound {r.ctx}_ok c{i}x{j} choose{i}t{j} {hEnd})"
+          else s!"(choose_sound {r.ctx}_ok c{i}x{depth - 1} choose{i}d {hEnd})"
+        let out := (List.range top).reverse.foldl
+          (fun acc k => s!"(choose_sound {r.ctx}_ok c{i}x{k} choose{i}f{k} {acc})") own
+        return s!"({join} _ {out})"
+      let before := (← get).joins.length
+      let mut terms : Array String := #[]
+      for (plan, j) in sides.zipIdx do
+        let some v := (List.range states.length).find? fun v => sideOf v == j
+          | throw s!"no value of node {sel} leads to side {j} of the jump at code offset {atJump.pc}"
+        let own : List Fact := (List.range (min (j + 1) depth)).map fun k =>
+          ⟨s!"c{i}x{k}", (links[k]?.map (·.2.1)).getD 0, k == j⟩
+        terms := terms.push (← follow μ c r (facts ++ own) (side j) plan (states.getD v atJump) (names.getD v "") s!"h{i}")
+      let ends ← do
+        let all := (← get).ends
+        if all.length < sides.length then throw "a side of a jump by a node does not reach the join"
+        modify fun w => { w with ends := all.drop sides.length }
+        pure (all.take sides.length).reverse
+      let some (_, end0) := ends.head? | throw "a jump by a node with no side"
+      if ends.any fun (_, e) => e.pc ≠ end0.pc ∨ e.tags.length ≠ end0.tags.length then
+        throw s!"the sides of the jump by node {sel} do not meet"
+      -- A slot the sides do not all hold the same is the chain's value;
+      -- memory is what every side finds the same.
+      let same (k : Nat) : Bool := ends.all fun (_, e) => e.tags[k]? == end0.tags[k]?
+      let tagsAt (node : Nat) : List Tag := end0.tags.zipIdx.map fun (t, k) => if same k then t else .is node
+      let mem : List Seg :=
+        if ends.all fun (_, e) => e.mem = end0.mem then end0.mem
+        else
+          let common := (ends.drop 1).foldl (fun acc (_, e) => commonWrites acc e.mem) end0.mem
+          if ends.all fun (_, e) => memSub common e.mem then common else []
+      let joined : CState := ⟨end0.pc, tagsAt ite, mem⟩
+      let nameJ ← addState joined
+      -- The state read with the tests before test `k` known: the chain from there.
+      let mut mids : Array String := #[nameJ]
+      for k in [1:depth] do
+        mids := mids.push (← addState ⟨end0.pc, tagsAt ((links[k]?.map (·.1)).getD 0), mem⟩)
+      for ((nameEnd, _), j) in ends.zipIdx do
+        if j < depth then
+          addCheck s!"choose{i}t{j}" s!"chooseOk μ {r.ctx} {(links[j]?.map (·.2.1)).getD 0} true {nameEnd} {mids.getD j ""}"
+        else
+          addCheck s!"choose{i}d" s!"chooseOk μ {r.ctx} {(links[depth - 1]?.map (·.2.1)).getD 0} false {nameEnd} {mids.getD (depth - 1) ""}"
+      if let (some (_, endT), some (_, endE), some (_, e, _)) := (ends[depth - 1]?, ends[depth]?, links[depth - 1]?) then
+        modify fun w => { w with forks := (r.below, e, endT, endE, ⟨end0.pc, tagsAt ((links[depth - 1]?.map (·.1)).getD 0), mem⟩) :: w.forks }
+      for k in [0:depth - 1] do
+        addCheck s!"choose{i}f{k}" s!"chooseOk μ {r.ctx} {(links[k]?.map (·.2.1)).getD 0} false {mids.getD (k + 1) ""} {mids.getD k ""}"
+      let inner := (← get).joins.length - before
+      let restTerm ← follow μ c r facts atJoin rest joined nameJ "h"
+      -- What holds from each place: the node's value there says how each
+      -- test before the side's own went, and its own.
+      let last := states.length - 1
+      let way (v : Nat) : String :=
+        let j := sideOf v
+        let tests := (List.range (min (j + 1) depth)).map fun k =>
+          if v = last then s!"have c{i}x{k} := eqNum_past {r.ctx}_ok test{i}x{k} hv (by decide)\n    "
+          else s!"have c{i}x{k} := {if k == j then "eqNum_hit" else "eqNum_miss"} {r.ctx}_ok test{i}x{k} hv (by decide)\n    "
+        let value := if v = last then "way_past hv (by decide)" else "way_is hv (by decide)"
+        s!"(fun hv _ h{i} =>\n    have hv := {value}\n    {"".intercalate tests}{terms.getD j ""})"
+      let ways := "⟨" ++ ",\n   ".intercalate ((List.range states.length).map way) ++ ",\n   trivial⟩"
+      if let some q := r.back then
+        let wr ← inRegionCheck r i s atJump name nameAt
+        let rule := if r.region.isNone then "ways_to" else if r.span.isSome then "ways_at" else "ways_in"
+        return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
+          s!"  {rule} {r.ctx}_ok {q} ways{i}{wr} {h}\n  {ways})"
+      let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
+      let text := s!"theorem join{i} (cd : Call){binders} (m : Machine)\n" ++
+        s!"    (h : StateOk μ cd {r.sem} {nameJ} m) : Reaches cd ctx.code m {r.goal} :=\n  {restTerm}\n\n"
+      modify fun w =>
+        let inside := (w.joins.drop before).take inner
+        { w with joins := w.joins.take before ++ w.joins.drop (before + inner) ++ [text] ++ inside }
+      return s!"(ways_sound ctx_ok ways{i} {h}\n  {ways})"
+    | .done n => throw s!"the code returns {n} steps into a piece that should jump by a node"
+    | .fail n bad => throw s!"the checker refuses step {n} before a jump by a node, at code offset {bad.pc}"
 
 /-- The check of one function of the kernel: its body's context, the states
     from its entry to its return, and what its code does, as a statement of
@@ -3160,6 +3303,83 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
               out := out ++ "  decide +kernel\n\n"
               j := j + 1
               found := "branch" :: found
+    -- A jump by a node to one of several places: the table's bytes for
+    -- two of the node's values exchanged; every place one past its
+    -- JUMPDEST; and the witness naming another node than the one BYTE
+    -- takes its index from.
+    let isWays : Plan → Bool := fun
+      | .ways .. => true
+      | _ => false
+    if let .ok (s, .ways sel ite steps wit sides _) := reach μ honest a.bodies fns regions isWays plan start then
+      if let (.at n atJump _, true) := (advance μ honest steps 0 s wit, decide (sides.length ≥ 2)) then
+        if let some (_, states) := cways honest atJump then
+          let at_ := atJump.pc
+          let depth := sides.length - 1
+          let states' (l : List CState) : String := list (l.map state)
+          -- The chain's tests: each its `ite`, its test and its number.
+          let links : List (Nat × Nat × Nat) := Id.run do
+            let mut out : List (Nat × Nat × Nat) := []
+            let mut node := ite
+            for _ in [0:depth] do
+              if let some (.ite e _ y) := honest.node node then
+                if let some k := (List.range (states.length - 1)).find? fun k => eqNum honest e sel k then
+                  out := out ++ [(node, e, k)]
+                node := y
+            return out
+          -- PUSH32 table, SWAP1, BYTE, PUSH2 place, ADD or SUB, JUMP.
+          let table := at_ - 38
+          if !found.contains "table" then
+            for ((iteA, eA, kA), jA) in links.zipIdx do
+              for ((_, _, kB), jB) in links.zipIdx do
+                if found.contains "table" || kA == kB || code.getD (table + kA) 0 == code.getD (table + kB) 0 then continue
+                let mutant := (code.set (table + kA) (code.getD (table + kB) 0)).set (table + kB) (code.getD (table + kA) 0)
+                let c := ctxOf nodes mutant
+                let (.at _ at' _, some (.seg mA wA .join), some (.seg mB wB .join)) :=
+                  (advance μ c steps 0 s wit, sides[jA]?, sides[jB]?) | continue
+                let some (_, led) := cways c at' | continue
+                let (.at _ own _, .at _ other _) :=
+                  (advance μ honest mA 0 (states.getD kA atJump) wA, advance μ c mB 0 (led.getD kA atJump) wB) | continue
+                let mid : CState := ⟨own.pc, List.zipWith (joinTag iteA) own.tags other.tags, []⟩
+                if !waysOk μ c n s at' sel states wit && waysOk μ c n s at' sel led wit &&
+                    chooseOk μ c eA true own mid && !chooseOk μ c eA true other mid then
+                  out := out ++ defs j "a table of places with the bytes for two values of the node exchanged" c
+                  out := out ++ s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state at'}\n\n"
+                  out := out ++ s!"def said{j} : List CState := {states' states}\n\ndef led{j} : List CState := {states' led}\n\n"
+                  out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n"
+                  out := out ++ "/-- The states the proof names are not where the jump leads. -/\n"
+                  out := out ++ s!"example : waysOk μ ctx{j} {n} from{j} at{j} {sel} said{j} {numbers wit} = false := by decide +kernel\n\n"
+                  out := out ++ s!"/-- Named as the code has them, the side the value {kA} leads to ends with\n"
+                  out := out ++ s!"    another word than the chain's for it, which the side for {kA} does end with. -/\n"
+                  out := out ++ s!"example : waysOk μ ctx{j} {n} from{j} at{j} {sel} led{j} {numbers wit} = true := by decide +kernel\n\n"
+                  out := out ++ s!"def own{j} : CState := {state own}\n\ndef other{j} : CState := {state other}\n\n"
+                  out := out ++ s!"def mid{j} : CState := {state mid}\n\n"
+                  out := out ++ s!"example : chooseOk μ ctx{j} {eA} true own{j} mid{j} = true := by decide +kernel\n\n"
+                  out := out ++ s!"example : chooseOk μ ctx{j} {eA} true other{j} mid{j} = false := by decide +kernel\n\n"
+                  j := j + 1
+                  found := "table" :: found
+          if !found.contains "places" then
+            let place := code.getD (at_ - 3) 0 * 256 + code.getD (at_ - 2) 0 + 1
+            let c := ctxOf nodes ((code.set (at_ - 3) (place / 256)).set (at_ - 2) (place % 256))
+            if let .at _ at' _ := advance μ c steps 0 s wit then
+              if (cways c at').isNone && segOk μ c n s at' wit then
+                out := out ++ defs j "a jump by a table to places that are no JUMPDEST" c
+                out := out ++ s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state at'}\n\n"
+                out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n"
+                out := out ++ s!"example : cways ctx{j} at{j} = none := by decide +kernel\n\n"
+                j := j + 1
+                found := "places" :: found
+          if !found.contains "node" then
+            let other := if sel = 0 then 1 else sel - 1
+            let wit' := wit.dropLast ++ [other]
+            let fails (w : List Nat) : Bool := match advance μ honest steps 0 s w with
+              | .fail .. => true
+              | _ => false
+            if wit.getLast? == some sel && fails wit' && !fails wit then
+              out := out ++ defs j "a table read at a word said to be another node than the one it is" honest
+              out := out ++ s!"def from{j} : CState := {state s}\n\n"
+              out := out ++ s!"example : refused μ ctx{j} {n} from{j} {numbers wit'} = true := by decide +kernel\n\n"
+              j := j + 1
+              found := "node" :: found
     -- A function that starts with a loop: what lies under the loop's own
     -- slots, the return address among it, is put aside while the loop is
     -- followed. It must come back as it was.

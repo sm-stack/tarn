@@ -17,11 +17,11 @@ instance : Modulus μ := ⟨by decide, by decide⟩
 theorem modulus_ok : (compile Sphincs.chain.kernel).modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
-def codeLen : Nat := 152
+def codeLen : Nat := 168
 
 /-- The bytecode as one big-endian number. -/
 def codeNat : Nat :=
-  0x6004356024356044355f811461009057600181146100755760021461004f57905f525f60205260285260306008206021601f5360285260306008206041601f5360285260306008205b5f5260205ff35b905f526021601f535f60205260285260306008206041601f536028526030600820610048565b915f526041601f535f60205260285260306008209050610048565b50905061004856
+  0x6004356024356044357f463f260000000000000000000000000000000000000000000000000000000000901a61007703565b90506100a1565b905f526041601f535f60205260285260306008206100a1565b905f526021601f535f60205260285260306008206041601f5360285260306008206100a1565b905f525f60205260285260306008206021601f5360285260306008206041601f5360285260306008205b5f5260205ff3
 
 /-- The deployed bytes. Irreducible so that only the kernel ever expands them. -/
 @[irreducible] def code : List Nat := bytesOf codeLen codeNat
@@ -56,9 +56,9 @@ def graphT : Trie Node :=
   (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 4)) (.node (some (.word 68)) (.node (some (.hash [1, 5, 4, 2] [(8, 23), (31, 1), (0, 8), (0, 16)])) (.node (some (.op .eq [3, 14])) .nil .nil) .nil) (.node (some (.num 0x1)) (.node (some (.ite 12 13 18)) .nil .nil) .nil)) (.node (some (.num 0x21)) (.node (some (.hash [1, 5, 4, 8] [(8, 23), (31, 1), (0, 8), (0, 16)])) (.node (some (.hash [1, 6, 4, 9] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil) .nil) (.node (some (.hash [1, 6, 4, 2] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil))) (.node (some (.word 36)) (.node (some (.num 0x0)) (.node (some (.hash [1, 4, 2] [(8, 24), (0, 8), (0, 16)])) (.node (some (.hash [1, 6, 4, 7] [(8, 23), (31, 1), (0, 8), (0, 16)])) .nil .nil) .nil) (.node (some (.op .eq [3, 11])) (.node (some (.ite 10 2 19)) .nil .nil) .nil)) (.node (some (.num 0x41)) (.node (some (.op .eq [3, 4])) (.node (some (.ite 15 16 17)) .nil .nil) .nil) (.node (some (.num 0x2)) .nil .nil))))
 
 def tableT : Trie (Instr × Nat) :=
-  (.node (some (.push 0x4, 2)) (.node none (.node (some (.push 0x24, 2)) (.node none (.node (some (.jumpi, 1)) (.node (some (.swap 1, 1)) (.node (some (.mstore8, 1)) (.node (some (.push 0x20, 2)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node none (.node (some (.jumpdest, 1)) (.node (some (.jump, 1)) .nil .nil) .nil) .nil)) (.node (some (.jumpi, 1)) (.node none (.node (some (.keccak, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) .nil) (.node none (.node (some (.mstore8, 1)) (.node (some (.jump, 1)) .nil .nil) .nil) (.node (some (.push 0x0, 1)) .nil .nil)))) (.node (some (.eq, 1)) (.node (some (.eq, 1)) (.node (some (.push 0x20, 2)) (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node (some (.push 0x28, 2)) (.node (some (.push 0x21, 2)) (.node (some (.pop, 1)) .nil .nil) .nil) .nil)) (.node (some (.push 0x4f, 3)) (.node (some (.push 0x8, 2)) (.node (some (.push 0x20, 2)) (.node (some (.pop, 1)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node (some (.push 0x41, 2)) (.node (some (.mstore, 1)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil))))) (.node (some (.cdload, 1)) (.node (some (.push 0x0, 1)) (.node none (.node (some (.mstore, 1)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x8, 2)) .nil .nil)) (.node none (.node (some (.push 0x0, 1)) (.node (some (.pop, 1)) .nil .nil) .nil) (.node (some (.push 0x48, 3)) .nil .nil))) (.node none (.node (some (.push 0x30, 2)) (.node (some (.push 0x0, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node none (.node (some (.push 0x20, 2)) .nil .nil) (.node (some (.push 0x41, 2)) .nil .nil)))) (.node none (.node none (.node (some (.mstore, 1)) (.node (some (.push 0x8, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil) .nil) (.node (some (.mstore, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node (some (.keccak, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) .nil (.node (some (.mstore8, 1)) .nil .nil)))))) (.node (some (.cdload, 1)) (.node none (.node (some (.cdload, 1)) (.node (some (.push 0x1, 2)) (.node (some (.push 0x0, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node (some (.push 0x1f, 2)) (.node (some (.swap 1, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node (some (.push 0x2, 2)) (.node (some (.mstore, 1)) (.node (some (.jumpdest, 1)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x8, 2)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)))) (.node (some (.push 0x90, 3)) (.node (some (.push 0x75, 3)) (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x41, 2)) .nil .nil)) (.node none (.node none (.node (some (.push 0x48, 3)) .nil .nil) .nil) (.node (some (.jump, 1)) .nil .nil))) (.node none (.node none (.node none (.node (some (.push 0x48, 3)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node none (.node (some (.push 0x28, 2)) .nil .nil) .nil)))) (.node (some (.push 0x44, 2)) (.node (some (.dup 2, 1)) (.node (some (.dup 2, 1)) (.node (some (.push 0x0, 1)) (.node (some (.mstore, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) .nil) (.node (some (.mstore8, 1)) (.node (some (.mstore, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil) .nil)) (.node (some (.eq, 1)) (.node none (.node (some (.mstore, 1)) (.node (some (.swap 1, 1)) .nil .nil) .nil) .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node none (.node (some (.push 0x28, 2)) .nil (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.push 0x30, 2)) .nil (.node (some (.swap 2, 1)) .nil .nil))) (.node (some (.jumpi, 1)) (.node (some (.push 0x21, 2)) (.node (some (.ret, 1)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil)) (.node none (.node (some (.mstore, 1)) .nil .nil) (.node (some (.push 0x0, 1)) .nil .nil)))))))
+  (.node (some (.push 0x4, 2)) (.node none (.node (some (.push 0x24, 2)) (.node none (.node none (.node none (.node none (.node (some (.push 0x28, 2)) .nil .nil) .nil) .nil) (.node (some (.sub, 1)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil) .nil)) (.node none (.node none (.node (some (.mstore, 1)) (.node (some (.push 0x21, 2)) .nil .nil) .nil) (.node none (.node (some (.ret, 1)) .nil .nil) .nil)) (.node (some (.jump, 1)) (.node (some (.push 0x1f, 2)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil)))) (.node none (.node none (.node none .nil (.node (some (.push 0x8, 2)) (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node (some (.pop, 1)) (.node (some (.push 0x0, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.push 0xa1, 3)) .nil .nil))) (.node none (.node (some (.byte, 1)) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.push 0x28, 2)) .nil .nil)) (.node (some (.mstore, 1)) (.node (some (.push 0x20, 2)) (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x0, 1)) .nil .nil))))) (.node (some (.cdload, 1)) (.node (some (.push 0x463f260000000000000000000000000000000000000000000000000000000000, 33)) (.node none (.node none (.node (some (.push 0x0, 1)) (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) (.node (some (.jumpdest, 1)) .nil .nil) .nil)) (.node (some (.jumpdest, 1)) (.node (some (.jumpdest, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) .nil)) (.node none (.node none (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil) .nil) (.node (some (.swap 1, 1)) (.node (some (.mstore8, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) (.node (some (.push 0x0, 1)) .nil .nil)))) (.node none (.node none (.node none (.node (some (.push 0x28, 2)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil)) (.node none (.node (some (.push 0x21, 2)) .nil .nil) .nil)) (.node none (.node none (.node (some (.push 0xa1, 3)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.mstore, 1)) .nil .nil) .nil))))) (.node (some (.cdload, 1)) (.node none (.node (some (.cdload, 1)) (.node none (.node none (.node (some (.mstore8, 1)) .nil .nil) (.node (some (.mstore, 1)) (.node (some (.keccak, 1)) .nil .nil) .nil)) (.node (some (.jump, 1)) (.node (some (.jump, 1)) .nil .nil) (.node (some (.push 0x8, 2)) .nil .nil))) (.node none (.node none (.node (some (.push 0x30, 2)) .nil .nil) (.node (some (.push 0x1f, 2)) .nil .nil)) (.node (some (.jumpdest, 1)) (.node none (.node (some (.mstore8, 1)) .nil .nil) .nil) (.node (some (.swap 1, 1)) .nil .nil)))) (.node none (.node none (.node none (.node (some (.mstore, 1)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x20, 2)) .nil .nil) .nil)) (.node (some (.push 0xa1, 3)) (.node (some (.mstore, 1)) (.node (some (.push 0x41, 2)) .nil .nil) .nil) .nil)) (.node none (.node (some (.push 0x77, 3)) (.node (some (.keccak, 1)) (.node (some (.push 0x28, 2)) .nil .nil) .nil) .nil) (.node (some (.push 0x41, 2)) (.node none (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node (some (.push 0x20, 2)) .nil .nil))))) (.node (some (.push 0x44, 2)) (.node none (.node none (.node none (.node (some (.push 0x20, 2)) (.node (some (.push 0x30, 2)) .nil .nil) .nil) (.node none (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node (some (.swap 1, 1)) (.node (some (.swap 1, 1)) .nil .nil) (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node (some (.swap 1, 1)) (.node (some (.push 0x8, 2)) .nil .nil) (.node (some (.mstore8, 1)) .nil .nil)) (.node (some (.push 0x0, 1)) (.node (some (.push 0x0, 1)) .nil .nil) (.node (some (.mstore, 1)) .nil .nil)))) (.node none (.node none (.node none (.node none (.node (some (.keccak, 1)) .nil .nil) .nil) (.node (some (.push 0x41, 2)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node none (.node none (.node (some (.push 0x1f, 2)) .nil .nil) .nil) (.node (some (.jump, 1)) .nil .nil))) (.node none (.node none (.node none (.node (some (.mstore, 1)) .nil .nil) .nil) (.node (some (.push 0x30, 2)) .nil .nil)) (.node (some (.push 0x1f, 2)) (.node (some (.push 0x28, 2)) (.node (some (.push 0x8, 2)) .nil .nil) .nil) (.node (some (.mstore, 1)) .nil .nil)))))))
 
-abbrev ctx : Ctx := ⟨graphT, 21, tableT, 152, code, [20]⟩
+abbrev ctx : Ctx := ⟨graphT, 21, tableT, 168, code, [20]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
@@ -73,111 +73,316 @@ abbrev reqs : List (Nat × List Nat) := []
 
 def s : CState := ⟨0, [], []⟩
 
-def s1 : CState := ⟨144, [.word 68, .word 36, .word 4], []⟩
+def s1 : CState := ⟨48, [.way 3 [49, 56, 81, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119, 119], .word 36, .word 4], []⟩
 
-def s2 : CState := ⟨16, [.word 68, .word 36, .word 4], []⟩
+def s2 : CState := ⟨49, [.word 36, .word 4], []⟩
 
-def w3 : List Nat := [
-  10]
+def s3 : CState := ⟨56, [.word 36, .word 4], []⟩
 
-def s5 : CState := ⟨72, [.word 36], []⟩
+def s4 : CState := ⟨81, [.word 36, .word 4], []⟩
+
+def s5 : CState := ⟨119, [.word 36, .word 4], []⟩
 
 def w6 : List Nat := [
+  3]
+
+def s8 : CState := ⟨161, [.word 36], []⟩
+
+def w9 : List Nat := [
 ]
 
-def s8 : CState := ⟨117, [.word 68, .word 36, .word 4], []⟩
+def s11 : CState := ⟨161, [.is 13], [⟨.lit 40, 32, .word 36, 0⟩, ⟨.lit 32, 32, .lit 0x0, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .word 4, 0⟩]⟩
 
-def s9 : CState := ⟨24, [.word 68, .word 36, .word 4], []⟩
-
-def w10 : List Nat := [
-  12]
-
-def s12 : CState := ⟨72, [.is 13], [⟨.lit 40, 32, .word 36, 0⟩, ⟨.lit 32, 32, .lit 0x0, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 32, .word 4, 0⟩]⟩
-
-def w13 : List Nat := [
+def w12 : List Nat := [
   13, 13]
 
-def s15 : CState := ⟨79, [.word 36, .word 4], []⟩
+def s14 : CState := ⟨161, [.is 16], [⟨.lit 40, 32, .is 7, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .word 36, 0⟩, ⟨.lit 32, 32, .lit 0x0, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .word 4, 0⟩]⟩
 
-def s16 : CState := ⟨31, [.word 36, .word 4], []⟩
-
-def w17 : List Nat := [
-  15]
-
-def s19 : CState := ⟨72, [.is 16], [⟨.lit 40, 32, .is 7, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .word 36, 0⟩, ⟨.lit 32, 32, .lit 0x0, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 0, 32, .word 4, 0⟩]⟩
-
-def w20 : List Nat := [
+def w15 : List Nat := [
   7, 7, 16, 16]
 
-def s22 : CState := ⟨72, [.is 17], [⟨.lit 40, 32, .is 9, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 8, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .word 36, 0⟩, ⟨.lit 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩]⟩
+def s17 : CState := ⟨161, [.is 17], [⟨.lit 40, 32, .is 9, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 40, 32, .is 8, 0⟩, ⟨.lit 31, 1, .lit 0x21, 31⟩, ⟨.lit 40, 32, .word 36, 0⟩, ⟨.lit 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .word 4, 0⟩]⟩
 
-def w23 : List Nat := [
+def w18 : List Nat := [
   8, 8, 9, 9, 17, 17]
 
-def s24 : CState := ⟨72, [.is 18], [⟨.lit 32, 8, .lit 0x0, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .word 4, 0⟩]⟩
+def s19 : CState := ⟨161, [.is 20], []⟩
 
-def s25 : CState := ⟨72, [.is 19], [⟨.lit 32, 8, .lit 0x0, 0⟩, ⟨.lit 31, 1, .lit 0x41, 31⟩, ⟨.lit 0, 31, .word 4, 0⟩]⟩
+def s20 : CState := ⟨161, [.is 19], []⟩
 
-def s26 : CState := ⟨72, [.is 20], []⟩
+def s21 : CState := ⟨161, [.is 18], []⟩
 
-def w28 : List Nat := [
+def w23 : List Nat := [
 ]
 
-theorem fork0 : forkValOk μ ctx 10 s 10 s1 s2 w3 = true := by decide +kernel
+theorem ways0 : waysOk μ ctx 11 s s1 3 [s2, s3, s4, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5, s5] w6 = true := by decide +kernel
 
-theorem seg4 : segOk μ ctx 6 s1 s5 w6 = true := by decide +kernel
+theorem test0x0 : eqNum ctx 10 3 0 = true := by decide +kernel
 
-theorem fork7 : forkValOk μ ctx 4 s2 12 s8 s9 w10 = true := by decide +kernel
+theorem test0x1 : eqNum ctx 12 3 1 = true := by decide +kernel
 
-theorem seg11 : segOk μ ctx 19 s8 s12 w13 = true := by decide +kernel
+theorem test0x2 : eqNum ctx 15 3 2 = true := by decide +kernel
 
-theorem fork14 : forkValOk μ ctx 3 s9 15 s15 s16 w17 = true := by decide +kernel
+theorem seg7 : segOk μ ctx 5 s2 s8 w9 = true := by decide +kernel
 
-theorem seg18 : segOk μ ctx 25 s15 s19 w20 = true := by decide +kernel
+theorem seg10 : segOk μ ctx 17 s3 s11 w12 = true := by decide +kernel
 
-theorem seg21 : segOk μ ctx 27 s16 s22 w23 = true := by decide +kernel
+theorem seg13 : segOk μ ctx 25 s4 s14 w15 = true := by decide +kernel
 
-theorem choose14t : chooseOk μ ctx 15 true s19 s24 = true := by decide +kernel
+theorem seg16 : segOk μ ctx 28 s5 s17 w18 = true := by decide +kernel
 
-theorem choose14f : chooseOk μ ctx 15 false s22 s24 = true := by decide +kernel
+theorem choose0t0 : chooseOk μ ctx 10 true s8 s19 = true := by decide +kernel
 
-theorem choose7t : chooseOk μ ctx 12 true s12 s25 = true := by decide +kernel
+theorem choose0t1 : chooseOk μ ctx 12 true s11 s20 = true := by decide +kernel
 
-theorem choose7f : chooseOk μ ctx 12 false s24 s25 = true := by decide +kernel
+theorem choose0t2 : chooseOk μ ctx 15 true s14 s21 = true := by decide +kernel
 
-theorem choose0t : chooseOk μ ctx 10 true s5 s26 = true := by decide +kernel
+theorem choose0d : chooseOk μ ctx 15 false s17 s21 = true := by decide +kernel
 
-theorem choose0f : chooseOk μ ctx 10 false s25 s26 = true := by decide +kernel
+theorem choose0f0 : chooseOk μ ctx 10 false s20 s19 = true := by decide +kernel
 
-theorem last27 : lastOk μ ctx 6 s26 w28 = true := by decide +kernel
+theorem choose0f1 : chooseOk μ ctx 12 false s21 s20 = true := by decide +kernel
+
+theorem last22 : lastOk μ ctx 6 s19 w23 = true := by decide +kernel
 
 theorem join0 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s26 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (last_held ctx_ok last27 h Held.nil)
-
-theorem join7 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 10) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s25 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (join0 cd  _ (choose_sound ctx_ok c0 choose0f h))
-
-theorem join14 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 10) false) (c7 : Chosen (den μ cd noLoops noEnv lowNodes 12) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s24 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
-  (join7 cd c0 _ (choose_sound ctx_ok c7 choose7f h))
+    (h : StateOk μ cd noLoops noEnv lowNodes s19 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+  (last_held ctx_ok last22 h Held.nil)
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
-  (forkVal_sound ctx_ok fork0 h
-  (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ h4 =>
-  (join0 cd  _ (choose_sound ctx_ok c0 choose0t h4))))
-  (fun c0 _ h0 => (forkVal_sound ctx_ok fork7 h0
-  (fun c7 _ h7 => (seg_sound ctx_ok seg11 h7 fun _ h11 =>
-  (join7 cd c0 _ (choose_sound ctx_ok c7 choose7t h11))))
-  (fun c7 _ h7 => (forkVal_sound ctx_ok fork14 h7
-  (fun c14 _ h14 => (seg_sound ctx_ok seg18 h14 fun _ h18 =>
-  (join14 cd c0 c7 _ (choose_sound ctx_ok c14 choose14t h18))))
-  (fun c14 _ h14 => (seg_sound ctx_ok seg21 h14 fun _ h21 =>
-  (join14 cd c0 c7 _ (choose_sound ctx_ok c14 choose14f h21)))))))))
+  (ways_sound ctx_ok ways0 h
+  ⟨(fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_hit ctx_ok test0x0 hv (by decide)
+    (seg_sound ctx_ok seg7 h0 fun _ h7 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0t0 h7)))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_hit ctx_ok test0x1 hv (by decide)
+    (seg_sound ctx_ok seg10 h0 fun _ h10 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0t1 h10))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_hit ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg13 h0 fun _ h13 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0t2 h13)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_is hv (by decide)
+    have c0x0 := eqNum_miss ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_miss ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_miss ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   (fun hv _ h0 =>
+    have hv := way_past hv (by decide)
+    have c0x0 := eqNum_past ctx_ok test0x0 hv (by decide)
+    have c0x1 := eqNum_past ctx_ok test0x1 hv (by decide)
+    have c0x2 := eqNum_past ctx_ok test0x2 hv (by decide)
+    (seg_sound ctx_ok seg16 h0 fun _ h16 =>
+  (join0 cd  _ (choose_sound ctx_ok c0x0 choose0f0 (choose_sound ctx_ok c0x1 choose0f1 (choose_sound ctx_ok c0x2 choose0d h16)))))),
+   trivial⟩)
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 

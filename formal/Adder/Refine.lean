@@ -116,6 +116,7 @@ theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
   | pred k => simp [tagIs] at h
   | slot k mask scale base => simp [tagIs] at h
   | base k off lo hi => simp [tagIs] at h
+  | way s ds => simp [tagIs] at h
 
 /-- Both operands stand for the two nodes read, in one order or the other. -/
 theorem okPair_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)

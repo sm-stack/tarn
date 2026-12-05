@@ -55,6 +55,10 @@ inductive Tag where
       that the sum is a word. What gives the code the parameter owes those
       bounds. -/
   | base (k off lo hi : Nat)
+  /-- One of these words: the one at the value of node `sel`, and the last
+      of them where the node is that many or more. What a jump to one of
+      several places is computed from. -/
+  | way (sel : Nat) (vals : List Nat)
   deriving DecidableEq
 
 def bnd : Tag → Nat
@@ -511,6 +515,30 @@ def hashOk (μ : Nat) (c : Ctx) (mem : List Seg) (o : Nat) (args : List Nat) (cu
     bit where it names `r` again, else that bit node. -/
 def bitOf (r bw : Nat) : Nat := if bw = r then 0 else bw + 1
 
+/-- `f v`, `f (v + 1)`, ...: `n` of them. -/
+def wayVals (f : Nat → Nat) : Nat → Nat → List Nat
+  | _, 0 => []
+  | v, n + 1 => f v :: wayVals f (v + 1) n
+
+/-- A word that is one of a few, by a node (`Tag.way`).
+    BYTE of a literal at an index that is exactly node `sel`, which the
+    witness names: the literal's byte for each index from 0 to 31, and
+    for every index past them 0, which is what BYTE leaves there, so the
+    node may be any word and nothing is asked of it. ADD or SUB of a
+    literal on top and such a word: the same of each of the few. So the
+    place a JUMP goes to may be read from a table of bytes in the code,
+    with no test of the node, and the checker knows the place for each of
+    the node's values (`cways`). -/
+def cway (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match i, s.tags, w with
+  | .byte, t :: .lit x :: ts, sel :: w' =>
+    if exactIs μ c t sel = true then
+      some (⟨next, .way sel (wayVals (fun v => Op.byte.eval [v, x]) 0 33) :: ts, s.mem⟩, w')
+    else none
+  | .add, .lit b :: .way sel ds :: ts, _ => some (⟨next, .way sel (ds.map fun d => Op.add.eval [b, d]) :: ts, s.mem⟩, w)
+  | .sub, .lit b :: .way sel ds :: ts, _ => some (⟨next, .way sel (ds.map fun d => Op.sub.eval [b, d]) :: ts, s.mem⟩, w)
+  | _, _, _ => none
+
 /-- The instructions on bytes of memory.
     MSTORE at an offset that a bit chooses or that lies past a parameter
     (`placesOf`), MSTORE8 and CALLDATACOPY of at
@@ -558,7 +586,8 @@ def cbytes (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List 
         else none
       | _ => none
     | _ => none
-  | _, _ => none
+  -- On a word computed from a node of few values: `cway` knows these.
+  | _, _ => cway μ c i next s w
 
 /-- Instruction `i` on tags, where `next` is the offset of the instruction after it. -/
 def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : CStep :=
@@ -797,6 +826,29 @@ def forkValOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall 
     match cforkVal μ c x s with
     | some (t, f) => decide (t = taken) && decide (f = fall)
     | none => false
+  | _ => false
+
+/-- A JUMP to a place that is one of a few, by node `sel`: the state at
+    each, a JUMPDEST. The first is where the node is 0, the next where it
+    is 1, and the last where it is that many or more. -/
+def cways (c : Ctx) (s : CState) : Option (Nat × List CState) :=
+  match c.instr s.pc, s.tags with
+  | some (.jump, _), .way sel ds :: t =>
+    if ds.all c.dest = true then some (sel, ds.map fun d => ⟨d, t, s.mem⟩) else none
+  | _, _ => none
+
+/-- `n` checked steps from `a` reach state `at_`, a JUMP by node `sel`,
+    which leads to one of `states`. -/
+def waysOk (μ : Nat) (c : Ctx) (n : Nat) (a at_ : CState) (sel : Nat) (states : List CState) (w : List Nat) : Bool :=
+  match crun μ c n a w with
+  | .at s => decide (s = at_) && decide (cways c at_ = some (sel, states))
+  | _ => false
+
+/-- Node `e` is whether node `sel` equals the number `k`. -/
+def eqNum (c : Ctx) (e sel k : Nat) : Bool :=
+  match c.node e with
+  | some (.op .eq [a, b]) =>
+    decide (a < e ∧ b < e) && ((a == sel && isNum c b k) || (b == sel && isNum c a k))
   | _ => false
 
 /-- Each of the `n` bytes from `off` on that `small` finds, `big` finds the same. -/

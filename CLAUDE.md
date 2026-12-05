@@ -49,8 +49,10 @@ Decisions already made; do not reopen them without being asked:
   loops that run a fixed number of times. `forkVal_sound` is a JUMPI on a
   node's value; two branches join by ending in the same state and sharing
   what follows, and `choose_sound` reads the arm a branch computed as the
-  `ite` node. `loop_sound` is a loop whose number of turns is an input: the
-  body is checked once and the rule holds for every count by induction;
+  `ite` node. `ways_sound` is a JUMP to one of several places by a node's
+  value, each a branch of its own. `loop_sound` is a loop whose number of
+  turns is an input: the body is checked once and the rule holds for every
+  count by induction;
   `entry_transfer` and `exit_transfer` change between the kernel's nodes and
   the body's.
 - A kernel is total: every node has a value. `require` lists nodes that must
@@ -447,8 +449,8 @@ Decisions already made; do not reopen them without being asked:
   nothing (it would have to leave the values only the other side reads
   on the stack past the join), and the same for a side not taken, which
   needs the fact about `iszero x` read as one about `x`.
-- A kernel that branches is laid out three more ways, and the cheapest
-  kept by gas on the costlier path over `--runs` calls plus 200 a byte
+- A kernel that branches is laid out more ways than as written, and the
+  cheapest kept by gas on the costlier path over `--runs` calls plus 200 a byte
   (`emit_unit`, `Variant`): with each operation that only computes run
   just before the first that reads it, a reader inside a side counting as
   its branch (`late_order`), so that what a later branch reads does not
@@ -464,7 +466,52 @@ Decisions already made; do not reopen them without being asked:
   calldata words and four counts before its first branch: with the
   later order and the tree's word stored ahead the function's costlier
   path went from 1,307 gas to 1,235.
-- A turn of a loop is scheduled to the layout its head expects: of the
+- A chain of tests of one node against numbers below 32, `choose (weq n
+  0) x0 (choose (weq n 1) x1 ...)`, may be one JUMP to a place read from
+  a table (`Switch`, `Emitter::switch`, in `structured.rs`): `PUSH32
+  table, SWAP1, BYTE, PUSH2 place, ADD or SUB, JUMP`, 24 gas with the
+  JUMPDEST on every way, where a chain's tests cost 22, 43, 64 and 63.
+  The table is a literal of 32 bytes in the code: the byte at a number
+  tested is how far its side lies from the side of no test. BYTE leaves 0
+  at an index of 32 or more, so the node may be any word and nothing
+  tests it: 0 is the side of no test, which therefore lies first of the
+  sides (ADD) or last (SUB), last where it is the costlier and falls into
+  the join. What a side not taken computes beside the next test, each
+  side past that test computes for itself, since no place lies between
+  two tests. The lower check has one rule (`cway`, in `Check.lean`;
+  `cway_next`): a word tagged `Tag.way sel vals` is `vals` at node
+  `sel`'s value, and the last of them where the node is that many or
+  more. BYTE of a literal at an index that is exactly a node the witness
+  names gives the literal's 32 bytes and a 0; ADD or SUB of a literal on
+  top keeps the tag, each of the values changed. A JUMP on such a word
+  leads to a state at each place, all JUMPDESTs (`cways`, `waysOk`), and
+  `ways_sound` (with `ways_to`, `ways_in`, `ways_at`) says that what
+  holds from each, where the node is that state's number or at the last
+  that or more (`way_is`, `way_past`), holds from the jump. The table
+  and the place are numbers of the code alone: the kernel of words has no
+  node for them. The plan names the node and the chain's outermost `ite`
+  (`WAYS`, a `CASE` for each side, `JOIN`); the generator reads each test
+  as a fact from the node's value (`eqNum`, with `eqNum_hit`,
+  `eqNum_miss`, `eqNum_past`) and each side's end as the chain's value
+  with `choose_sound`, a test at a time from its own outwards. No rule
+  of the upper check changed. It is one more way a kernel that branches
+  is laid out (`Variant::ways`), tried with each of the others. Measured:
+  `chain` of `examples/sphincs` with 0 to 3 steps left 72, 177, 254 and
+  296 gas, then 72, 152, 215 and 258, for 168 B in place of 152; the
+  one-time leaf with three steps a chain, one and none 20,779, 12,923
+  and 6,715, then 18,251, 11,467 and 6,619, and 12,967 on average where
+  the verifier's statements take 13,323, for 1,071 B in place of 965.
+  `tamper-calls` has what only these rules refuse: the table's bytes for
+  two values exchanged (`table`), every place one past its JUMPDEST
+  (`places`), and the index said to be another node (`node`). Not done:
+  a table of as many bytes as the node has values, read at the node plus
+  a number, where the node is an AND with a number (25 bytes less for 6
+  gas); a side that lays out nothing given the join's own place in the
+  table (12 gas a chain with no step left; the join lies past every
+  side, so the side of no test would have to come first, or the node be
+  known to be below 32); the dispatcher of a contract.
+- A turn of a loop is scheduled to the layout its head expects:
+ of the
   schedules the search ends with, the one cheapest after the swaps that
   bring it there (`run_to`), the cheapest before them kept on a tie.
   Taking the cheapest before and then settling cost Horner's rule 6 gas a

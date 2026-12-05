@@ -286,6 +286,20 @@ theorem cstore_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
     · cases h
   · cases h
 
+theorem cway_adds {c : Ctx} {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat}
+    (h : cway μ c i nxt s w = some (s', w')) : s'.mem = s.mem ∧ i.writes = false := by
+  unfold cway at h
+  split at h
+  · split at h
+    · cases h
+      exact ⟨rfl, rfl⟩
+    · cases h
+  · cases h
+    exact ⟨rfl, rfl⟩
+  · cases h
+    exact ⟨rfl, rfl⟩
+  · cases h
+
 theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {st : List Nat}
     (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cbytes μ c i nxt s w = some (s', w')) : Adds env i s s' st := by
@@ -360,7 +374,7 @@ theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         · cases h
       · cases h
     · cases h
-  · cases h
+  · exact Adds.of_same (cway_adds h)
 
 theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {st : List Nat}
@@ -802,6 +816,37 @@ theorem forkVal_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
     (kT : Chosen (den μ cd L env g x) true → ∀ m', StateOk μ cd L env g taken m' → Q m')
     (kF : Chosen (den μ cd L env g x) false → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m :=
   forkVal_at (P := []) hc hQ h hw hm kT kF
+
+/-- A jump to one of several places, in a region with stretches past a
+    parameter. -/
+theorem ways_at [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q)
+    {n sel : Nat} {a at_ : CState} {states : List CState} {w : List Nat}
+    (h : waysOk μ c n a at_ sel states w = true) (hw : writesIn R P a at_ = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (k : Ways (fun v st => min (den μ cd L env g sel) (states.length - 1) = v →
+      ∀ m', StateOk μ cd L env g st m' → Q m') 0 states) : Q m := by
+  unfold waysOk at h
+  split at h
+  · rename_i s hrun
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hways⟩ := h
+    refine crun_in hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun hw
+    obtain ⟨m'', st, hstep, hmem, hnth, hst⟩ := cways_sound hc hs' hways
+    have hk := Ways.at states 0 _ st k hnth
+    rw [Nat.zero_add] at hk
+    exact hQ _ _ hstep (Kept.same (fun j => by rw [hmem])) (hk rfl m'' hst)
+  · cases h
+
+/-- A jump to one of several places, in a region at literal offsets. -/
+theorem ways_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
+    {n sel : Nat} {a at_ : CState} {states : List CState} {w : List Nat}
+    (h : waysOk μ c n a at_ sel states w = true) (hw : writesIn R [] a at_ = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (k : Ways (fun v st => min (den μ cd L env g sel) (states.length - 1) = v →
+      ∀ m', StateOk μ cd L env g st m' → Q m') 0 states) : Q m :=
+  ways_at (P := []) hc hQ h hw hm k
 
 /-- LOOP, in a region: what a turn is proved of is given as a rule, as in
     `loop_to`. The region is at literal offsets: a turn writes nowhere

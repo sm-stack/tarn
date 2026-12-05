@@ -357,6 +357,7 @@ def TagOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : Tag �
   | .pred k, v => v + 1 = env k ∧ env k < W
   | .slot k mask scale base, v => v = base + scale * Nat.land (env k) mask ∧ base + scale * mask < W
   | .base k off lo hi, v => v = env k + off ∧ lo ≤ env k ∧ env k < hi ∧ hi + off ≤ W
+  | .way s ds, v => 0 < ds.length ∧ v = nth ds (min (den μ cd L env g s) (ds.length - 1)) ∧ v < W
 
 /-- Two lists related item by item. -/
 def Rel {α β : Type} (R : α → β → Prop) : List α → List β → Prop
@@ -587,6 +588,7 @@ theorem tagOk_lt {cd : Call} {L : Loops} {env : Env} {g : List Node} {t : Tag} {
   | base k off lo hi =>
     obtain ⟨hv, _, hlt, hfit⟩ := ht
     omega
+  | way s ds => exact ht.2.2
 
 /-- A word stored at an offset, with its tag. -/
 theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List Seg}
@@ -644,6 +646,10 @@ theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node}
     omega
   | base k off lo hi =>
     obtain ⟨h1, _, h3, h4⟩ := ht
+    simp only [bnd]
+    omega
+  | way s ds =>
+    have : v < W := ht.2.2
     simp only [bnd]
     omega
 
@@ -705,6 +711,7 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   | pred k => simp [exactIs] at h
   | slot k mask scale base => simp [exactIs] at h
   | base k off lo hi => simp [exactIs] at h
+  | way s ds => simp [exactIs] at h
 
 theorem checkOuts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {mt : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
@@ -2220,6 +2227,93 @@ theorem hashOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List 
     · exact checkParts_sound hc (asm := some (.bit b 0)) hz (hm _ hz) xs cuts o h0
     · exact checkParts_sound hc (asm := some (.bit b 1)) hone (hm _ hone) xs cuts o h1
 
+/-! ### A word that is one of a few, by a node -/
+
+theorem wayVals_length (f : Nat → Nat) : ∀ (n v : Nat), (wayVals f v n).length = n
+  | 0, _ => rfl
+  | n + 1, v => by simp [wayVals, wayVals_length f n (v + 1)]
+
+theorem nth_wayVals (f : Nat → Nat) : ∀ (n v d : Nat), d < n → nth (wayVals f v n) d = f (v + d)
+  | 0, _, _, h => absurd h (Nat.not_lt_zero _)
+  | _ + 1, _, 0, _ => rfl
+  | n + 1, v, d + 1, h => by
+      show nth (wayVals f (v + 1) n) d = f (v + (d + 1))
+      rw [nth_wayVals f n (v + 1) d (by omega)]
+      congr 1
+      omega
+
+theorem nth_map_at (f : Nat → Nat) : ∀ (ds : List Nat) (d : Nat), d < ds.length → nth (ds.map f) d = f (nth ds d)
+  | [], _, h => absurd h (Nat.not_lt_zero _)
+  | _ :: _, 0, _ => rfl
+  | _ :: ds, d + 1, h => nth_map_at f ds d (by simpa using h)
+
+/-- A literal on top and a word that is one of a few, under an instruction
+    of two words: the result is one of as many. -/
+theorem way_map [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} (o : Op) (har : o.arity = 2)
+    (hlt : ∀ a b, o.eval [a, b] < W) {b sel : Nat} {ts : List Tag} {dsn : List Nat} {st : List Nat} {mem : Nat → Nat}
+    (code : List Nat) (nxt pc : Nat)
+    (hs : Rel (TagOk μ cd L env g) (.lit b :: .way sel dsn :: ts) st) :
+    ∃ sl v, execI cd code (instrOf o) nxt ⟨pc, st, mem⟩ = .next ⟨nxt, v :: sl, mem⟩ ∧
+      Rel (TagOk μ cd L env g) (.way sel (dsn.map fun d => o.eval [b, d]) :: ts) (v :: sl) := by
+  obtain ⟨vb, vw, sl, rfl, hb, hw, hrest⟩ := rel_cons2 hs
+  have eb : vb = b := hb
+  subst eb
+  obtain ⟨hpos, hval, _⟩ := hw
+  refine ⟨sl, o.eval [vb, vw], execI_op cd code o nxt pc [vb, vw] sl mem (by rw [har]; rfl), ⟨?_, ?_, hlt _ _⟩, hrest⟩
+  · rw [List.length_map]
+    exact hpos
+  · rw [List.length_map, nth_map_at _ _ _ (by omega), ← hval]
+
+/-- The steps `cway` accepts: the machine takes the same step and the tags
+    still describe it. -/
+theorem cway_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {m : Machine}
+    (hs : Rel (TagOk μ cd L env g) s.tags m.stack) (hm : MemOk μ cd L env g s.mem m.mem)
+    (h : cway μ c i nxt s w = some (s', w')) :
+    ∃ m', execI cd c.code i nxt m = .next m' ∧ StateOk μ cd L env g s' m' := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  simp only at hs hm
+  unfold cway at h
+  split at h
+  · rename_i t x ts sel w0 htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i hex
+      cases h
+      obtain ⟨a, vx, sl, rfl, ha, hx, hrest⟩ := rel_cons2 hs
+      have ea := (exactIs_sound hc ha hex).1
+      have ex : vx = x := hx
+      subst ex
+      refine ⟨⟨nxt, Op.byte.eval [a, vx] :: sl, mem⟩, execI_op cd c.code .byte nxt mpc [a, vx] sl mem rfl, rfl,
+        ⟨⟨by rw [wayVals_length]; decide, ?_, ?_⟩, hrest⟩, hm⟩
+      · rw [wayVals_length, nth_wayVals _ _ _ _ (by omega), Nat.zero_add, ← ea]
+        by_cases h32 : a < 32
+        · rw [Nat.min_eq_left (by omega)]
+        · rw [Nat.min_eq_right (by omega)]
+          simp [Op.eval, h32]
+      · simp only [Op.eval]
+        split
+        · exact Nat.lt_of_lt_of_le (Nat.mod_lt _ (by decide)) (by decide)
+        · decide
+    · cases h
+  · rename_i b sel ds ts htags
+    simp only at htags
+    subst htags
+    cases h
+    obtain ⟨sl, v, hex, hrel⟩ := way_map (μ := μ) (cd := cd) (L := L) (env := env) (g := g) .add rfl
+      (fun a b => by simp only [Op.eval]; exact Nat.mod_lt _ (by decide)) c.code nxt mpc (mem := mem) hs
+    exact ⟨⟨nxt, v :: sl, mem⟩, hex, rfl, hrel, hm⟩
+  · rename_i b sel ds ts htags
+    simp only at htags
+    subst htags
+    cases h
+    obtain ⟨sl, v, hex, hrel⟩ := way_map (μ := μ) (cd := cd) (L := L) (env := env) (g := g) .sub rfl
+      (fun a b => by simp only [Op.eval]; exact Nat.mod_lt _ (by decide)) c.code nxt mpc (mem := mem) hs
+    exact ⟨⟨nxt, v :: sl, mem⟩, hex, rfl, hrel, hm⟩
+  · cases h
+
 /-- The steps `cbytes` accepts: the machine writes what the state then
     remembers, or hashes the bytes the `hash` node names. -/
 theorem cbytes_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -2336,7 +2430,7 @@ theorem cbytes_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         · cases h
       · cases h
     · cases h
-  · cases h
+  · exact cway_next hc hs hm h
 
 theorem cstep_next [Modulus μ]
  {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -2495,6 +2589,7 @@ theorem toPos_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} (
   | .pred _, _, h => h
   | .slot _ _ _ _, _, h => h
   | .base _ _ _ _, _, h => h
+  | .way _ _, _, h => h
 
 theorem toZero_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} (hk : env k = 0) :
     ∀ (t : Tag) (v : Nat), TagOk μ cd L env g t v → TagOk μ cd L env g (toZero k t) v
@@ -2515,6 +2610,7 @@ theorem toZero_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} 
   | .pred _, _, h => h
   | .slot _ _ _ _, _, h => h
   | .base _ _ _ _, _, h => h
+  | .way _ _, _, h => h
 
 /-- The machine takes the JUMPI when the parameter is not zero and passes it
     when it is; either way the matching state describes it. -/
@@ -2796,7 +2892,150 @@ theorem forkVal_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
     · cases h
   · cases h
 
+/-! ### A jump to one of several places -/
+
+theorem all_nth {p : Nat → Bool} : ∀ (ds : List Nat) (d : Nat), ds.all p = true → d < ds.length → p (nth ds d) = true
+  | [], _, _, h => absurd h (Nat.not_lt_zero _)
+  | _ :: _, 0, hall, _ => by
+      simp only [List.all_cons, Bool.and_eq_true] at hall
+      exact hall.1
+  | _ :: ds, d + 1, hall, h => by
+      simp only [List.all_cons, Bool.and_eq_true] at hall
+      exact all_nth ds d hall.2 (by simpa using h)
+
+theorem nth?_map_at {β : Type} (f : Nat → β) : ∀ (ds : List Nat) (d : Nat), d < ds.length →
+    nth? (ds.map f) d = some (f (nth ds d))
+  | [], _, h => absurd h (Nat.not_lt_zero _)
+  | _ :: _, 0, _ => rfl
+  | _ :: ds, d + 1, h => nth?_map_at f ds d (by simpa using h)
+
+/-- The machine takes the JUMP to the place for the node's value, and the
+    state for that value describes it. -/
+theorem cways_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {s : CState} {sel : Nat} {states : List CState} {m : Machine}
+    (hs : StateOk μ cd L env g s m) (h : cways c s = some (sel, states)) :
+    ∃ m' st, step cd c.code m = .next m' ∧ m'.mem = m.mem ∧
+      nth? states (min (den μ cd L env g sel) (states.length - 1)) = some st ∧ StateOk μ cd L env g st m' := by
+  obtain ⟨spc, tags, mt⟩ := s
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, hmem⟩ := hs
+  simp only at hpc hst hmem
+  subst hpc
+  unfold cways at h
+  split at h
+  · rename_i len sel' ds t hi htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i hall
+      cases h
+      obtain ⟨v, sl, rfl, hv, hrest⟩ := rel_cons hst
+      obtain ⟨hpos, hval, _⟩ := hv
+      have hlt : min (den μ cd L env g sel) (ds.length - 1) < ds.length := by omega
+      have hdest := all_nth ds _ hall hlt
+      rw [List.length_map]
+      refine ⟨⟨nth ds (min (den μ cd L env g sel) (ds.length - 1)), sl, mem⟩,
+        ⟨nth ds (min (den μ cd L env g sel) (ds.length - 1)), t, mt⟩, ?_, rfl,
+        nth?_map_at _ ds _ hlt, rfl, hrest, hmem⟩
+      simp [step, instr_decode hc hi, execI, hval, dest_sound hc hdest]
+    · cases h
+  · cases h
+
+/-- What is to hold from each of the states a jump leads to: of the first
+    for the value `v`, of the next for `v + 1`, and so on. -/
+def Ways (P : Nat → CState → Prop) : Nat → List CState → Prop
+  | _, [] => True
+  | v, st :: rest => P v st ∧ Ways P (v + 1) rest
+
+theorem Ways.at {P : Nat → CState → Prop} : ∀ (states : List CState) (v d : Nat) (st : CState),
+    Ways P v states → nth? states d = some st → P (v + d) st
+  | [], _, _, _, _, h => by simp [nth?] at h
+  | s :: _, v, 0, st, hw, h => by
+      have : s = st := by simpa [nth?] using h
+      subst this
+      exact hw.1
+  | _ :: rest, v, d + 1, st, hw, h => by
+      have := Ways.at rest (v + 1) d st hw.2 (by simpa [nth?] using h)
+      rwa [show v + 1 + d = v + (d + 1) by omega] at this
+
+/-- WAYS. A JUMP to a place that is one of a few, by a node: what holds
+    from the state at each, where the node's value leads there, holds
+    from here. The state numbered `v` is where the node is `v`, and the
+    last where it is that or more (`way_is`, `way_past`). Said of any set
+    of machines that goes back a step. -/
+theorem ways_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {n sel : Nat} {a at_ : CState} {states : List CState} {w : List Nat}
+    (h : waysOk μ c n a at_ sel states w = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+    (k : Ways (fun v st => min (den μ cd L env g sel) (states.length - 1) = v →
+      ∀ m', StateOk μ cd L env g st m' → Q m') 0 states) : Q m := by
+  unfold waysOk at h
+  split at h
+  · rename_i s hrun
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hways⟩ := h
+    refine crun_to hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun
+    obtain ⟨m'', st, hstep, _, hnth, hst⟩ := cways_sound hc hs' hways
+    have hk := Ways.at states 0 _ st k hnth
+    rw [Nat.zero_add] at hk
+    exact hQ _ _ hstep (hk rfl m'' hst)
+  · cases h
+
+/-- The same of reaching an outcome. -/
+theorem ways_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {n sel : Nat} {a at_ : CState} {states : List CState} {w : List Nat}
+    (h : waysOk μ c n a at_ sel states w = true) {m : Machine} (hm : StateOk μ cd L env g a m) {out : Outcome}
+    (k : Ways (fun v st => min (den μ cd L env g sel) (states.length - 1) = v →
+      ∀ m', StateOk μ cd L env g st m' → Reaches cd c.code m' out) 0 states) : Reaches cd c.code m out :=
+  ways_to hc (back_reaches cd c.code out) h hm k
+
+/-- At a state before the last, the node is that state's number. -/
+theorem way_is {d n v : Nat} (h : min d n = v) (hv : v < n) : d = v := by omega
+
+/-- At the last, it is that or more. -/
+theorem way_past {d n v : Nat} (h : min d n = v) (hv : n ≤ v) : n ≤ d := by omega
+
+/-- A node that says whether another equals a number is 1 where it does and 0 where not. -/
+theorem eqNum_den {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k : Nat}
+    (h : eqNum c e sel k = true) : den μ cd L env g e = if den μ cd L env g sel = k then 1 else 0 := by
+  unfold eqNum at h
+  split at h
+  · rename_i a b hn
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at h
+    obtain ⟨hlt, hcase⟩ := h
+    have hd := den_op μ cd L env g (ctx_node hc hn) ⟨hlt.1, hlt.2, trivial⟩
+    simp only [List.map, Op.eval] at hd
+    rcases hcase with ⟨rfl, hb⟩ | ⟨rfl, ha⟩
+    · rw [hd, isNum_sound hc hb]
+    · rw [hd, isNum_sound hc ha]
+      by_cases hk : den μ cd L env g b = k
+      · rw [if_pos hk, if_pos hk.symm]
+      · rw [if_neg hk, if_neg (fun h' => hk h'.symm)]
+  · cases h
+
+/-- On the way where the node is the number, the test took its branch. -/
+theorem eqNum_hit {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k v : Nat}
+    (h : eqNum c e sel k = true) (hv : den μ cd L env g sel = v) (hk : v = k) :
+    Chosen (den μ cd L env g e) true := by
+  rw [eqNum_den hc h, if_pos (hv.trans hk)]
+  exact Nat.one_ne_zero
+
+/-- And on a way where it is another, the other. -/
+theorem eqNum_miss {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k v : Nat}
+    (h : eqNum c e sel k = true) (hv : den μ cd L env g sel = v) (hk : v ≠ k) :
+    Chosen (den μ cd L env g e) false := by
+  rw [eqNum_den hc h, if_neg (fun h' => hk (hv.symm.trans h'))]
+  rfl
+
+/-- And where the node is past every number tested. -/
+theorem eqNum_past {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {e sel k n : Nat}
+    (h : eqNum c e sel k = true) (hv : n ≤ den μ cd L env g sel) (hk : k < n) :
+    Chosen (den μ cd L env g e) false := by
+  rw [eqNum_den hc h, if_neg (by omega)]
+  rfl
+
 /-- LAST SEGMENT. An accepted final segment returns the kernel's output values. -/
+
 
 theorem last_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)

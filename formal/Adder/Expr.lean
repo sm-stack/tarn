@@ -1209,11 +1209,6 @@ theorem nth?_nth : ∀ (l r : List Nat) (i : Nat), i < l.length → nth? (l ++ r
   | _ :: _, _, 0, _ => rfl
   | _ :: l, r, i + 1, h => nth?_nth l r i (by simpa using h)
 
-theorem nth_map_at (f : Nat → Nat) : ∀ (l : List Nat) (i : Nat), i < l.length → nth (l.map f) i = f (nth l i)
-  | [], _, h => absurd h (Nat.not_lt_zero _)
-  | _ :: _, 0, _ => rfl
-  | _ :: l, i + 1, h => nth_map_at f l i (by simpa using h)
-
 /-- A parameter of a loop's body is its component of the state: as it is
     where the kernel keeps a word, and as a residue where it keeps one. -/
 theorem param_den {cd : Call} {Lb : Loops} (ws : List Bool) (k m : Nat) (nodes : List Node) (τ : List Nat) (t : Nat) {j : Nat}

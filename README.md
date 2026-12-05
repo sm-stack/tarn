@@ -371,8 +371,13 @@ gas`; all agree on 5,000 paths, and the build with Solidity's checks on
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Solady | 186 B | 318 | 478 | 1,346 | 2,338 | 4,322 | 125 |
 | OpenZeppelin | 195 B | 324 | 486 | 1,680 | 3,066 | 5,838 | 172 |
-| Adder, `verify_bytecode` | 96 B | 89 | 213 | 1,060 | 2,028 | 3,964 | 121 |
-| Adder, with Solidity's checks, `verifyChecked_bytecode` | 185 B | 259 | 383 | 1,230 | 2,198 | 4,134 | 121 |
+| Adder, `verify_bytecode` | 253 B | 146 | 270 | 997 | 1,845 | 3,541 | 106 |
+| Adder, with Solidity's checks, `verifyChecked_bytecode` | 339 B | 307 | 431 | 1,158 | 2,006 | 3,702 | 106 |
+
+The loop is kept four levels a turn, for 16 levels expected (see A loop
+several turns at a time): a level is then 106 gas on average. Laid out
+as written `verify` is 96 B and 89, 213, 1,060, 2,028 and 3,964 gas, 121
+a level, and with Solidity's checks 185 B and 170 gas more.
 
 `choose` on a word that is 0 or 1 takes no branch where its two results are
 the two words of a hash: the word read is stored at both places, 0 and 32,
@@ -392,7 +397,10 @@ a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
 | `verifyAt` | size | depth 0 | depth 16 | depth 32 | a level |
 |---|---:|---:|---:|---:|---:|
 | Solidity, solc 0.8.34 (a contract of this and one level) | 357 B | 350 | 4,246 | 8,106 | 241 |
-| Adder, `verifyAt_bytecode` | 103 B | 92 | 2,175 | 4,255 | 130 |
+| Adder, `verifyAt_bytecode` | 278 B | 151 | 1,946 | 3,738 | 112 |
+
+Four levels a turn here too; as written 103 B and 92, 2,175 and 4,255
+gas, 130 a level.
 
 `powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
 `pow` and `rounds`, 99 and 688 of them.
@@ -457,12 +465,12 @@ one KECCAK256 and the next, the hash included:
 | a hash of | the verifier's statements | Adder |
 |---|---:|---:|
 | a tree's level, written out | 165 (159 to 168) | 176 (174 to 176) |
-| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 221 |
+| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 203 |
 | a chain's step after the first | 63 | 63 |
 
 A call of eight levels is 1,690 gas with its statements and 1,470 here;
-of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 61, 178,
-267 and 331 (`make -C examples/sphincs gas`). The 11 gas a level that
+of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 72, 152,
+215 and 258 (`make -C examples/sphincs gas`). The 11 gas a level that
 remain are arithmetic: solc folds the shifts and masks of the address
 into fewer instructions (`and(shl(3, leaf), 0x10)` for the place), where
 the code here computes in the order the source does. An earlier figure
@@ -475,6 +483,7 @@ The tree's word is stored once, before the loop, and each turn's hash finds
 it in memory: the 8 bytes of it that no turn writes over are remembered
 at the loop's head as a component of the state that no turn changes.
 That took 9 gas off a turn (230 to 221) for 12 on a call of no level.
+The loop is kept four levels a turn, at 203 gas a level on average.
 
 The third piece is a one-time leaf: 64 chains, then one hash of their ends,
 1,056 bytes with its prefix. The verifier computes the chains four at a
@@ -499,20 +508,33 @@ what the calls still need do not lie within a DUP's reach (`adder lean ...
 
 | a one-time leaf, each chain with | the verifier's statements | Adder |
 |---|---:|---:|
-| three steps left | 19,753 | 20,779 |
-| one step left | 11,353 | 12,923 |
-| none | 5,673 | 6,715 |
-| size | 9,734 B | 965 B |
+| three steps left | 19,753 | 18,251 |
+| one step left | 11,353 | 11,467 |
+| none | 5,673 | 6,619 |
+| size | 9,734 B | 1,071 B |
 
 On 5,000 calls with any encoding word the two give the same word, at
-13,323 gas and 14,637 on average. solc makes a copy of `chainBlock` for
+13,323 gas and 12,967 on average. solc makes a copy of `chainBlock` for
 each of the 16 offsets it is called with, and calls each once; here it
-is one function. `evmrun split` says where the rest goes, with three
-steps a chain: 2,560 gas of jumps against 2,676, 744 of SWAP, POP and
-copies nothing reads against 177, and 5,452 of copies against 5,104,
-the address and the offset of each call among them. A chain's three
-tests are three comparisons and three JUMPIs on every path but the
-first.
+is one function.
+
+A chain's count of steps is tested against 0, 1 and 2, and the code
+takes no test: the count picks a byte of a table of 32 in the code, how
+far the count's side lies from the side of no test, and one JUMP goes
+there. BYTE leaves 0 past the 32 bytes, which is the side of no test, so
+the count may be any word, as `chain`'s is. That is 24 gas for every
+count where the tests were 22, 43, 64 and 63: the leaf was 20,779,
+12,923 and 6,715 gas and 965 B with them, and `chain` with 0 to 3 steps
+left 72, 177, 254 and 296. The checker has one rule for it: a word that
+is one of a few, by a node, and a JUMP on such a word, which leads to a
+state at each of the places. `evmrun split` says where the leaf's gas
+goes with three steps a chain: 1,024 of jumps and calls against the
+verifier's 3,060 (a jump by a table is counted with the calls: 576 of
+the 960 there), 840 of SWAP, POP and copies nothing reads against 177,
+and 4,940 of copies against 5,104. With no step left a chain is 103
+gas against 89: its side computes nothing and still jumps to the join,
+12 gas, and the count is computed and looked up where the verifier
+tests it once.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -889,6 +911,12 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   other pays a jump, 11 gas, unless the kernel is built with
   `--fall-cheap 1`, as `mulDiv` is: the tool does not know which way a
   call goes more often.
+- A chain of tests of one node against numbers below 32 is one JUMP by
+  a table of 32 bytes in the code, 24 gas on every way where the tests
+  were 22 to 64. The table is 32 bytes also where the node has four
+  values, a side that computes nothing still has a place of its own and
+  jumps from it to the join (12 gas), and the dispatcher of a contract
+  still tests the selector against each function's in turn.
 - Noted, not done: a function of a contract of several functions; one
   theorem that `inPlace K` and `K` mean the same, so that a kernel written
   with `Build` has one statement whichever is laid out; a plain function's

@@ -340,6 +340,10 @@ struct Emitter<'a> {
     wit: Vec<u32>,
     /// The order the operations run in: `Lowered::ops`'s, or one of its own.
     order: Vec<usize>,
+    /// The chains of tests laid out as a jump by a table, by the branch
+    /// each starts with, and the branches inside them.
+    switches: HashMap<usize, Switch>,
+    chained: HashSet<usize>,
     /// Each label placed, with where: in `code`, or in the code being laid
     /// out apart.
     placed: Vec<(usize, usize)>,
@@ -599,7 +603,13 @@ impl<'a> Emitter<'a> {
                 let (taken, other) = self.arms[&id];
                 self.reads(taken, into);
                 self.reads(other, into);
-                for op in self.branch_ops(c).iter().chain(&self.arm_end(id, x)).chain(&self.arm_end(id, y)) {
+                // A chain's first branch reads the node, and the others nothing.
+                match self.switches.get(&id) {
+                    Some(switch) => into[switch.sel as usize] += 1,
+                    None if self.chained.contains(&id) => {}
+                    None => into[c as usize] += 1,
+                }
+                for op in self.arm_end(id, x).iter().chain(&self.arm_end(id, y)) {
                     for v in op.values() {
                         into[v as usize] += 1;
                     }
@@ -836,7 +846,7 @@ impl<'a> Emitter<'a> {
 
     /// Lay out `region`, then `tail`.
     fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
-        let (at, mut pending) = self.steps_of(region, at, need, None)?;
+        let (at, mut pending) = self.steps_of(region, at, need, None, Vec::new())?;
         pending.extend(tail);
         match target {
             Some(layout) => {
@@ -852,8 +862,7 @@ impl<'a> Emitter<'a> {
     /// The operations of `region` in their order, its loops and branches
     /// laid out, up to the branch `last` if one is named: where the code
     /// then stands, and the operations not yet scheduled.
-    fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>) -> Result<(At, Vec<Op>), String> {
-        let mut pending: Vec<Op> = Vec::new();
+    fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(At, Vec<Op>), String> {
         for id in self.order.clone() {
             if self.region[id] != region {
                 continue;
@@ -899,6 +908,9 @@ impl<'a> Emitter<'a> {
     /// side taken is laid out apart, after the rest of the code.
     #[allow(clippy::too_many_arguments)]
     fn fork(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+        if let Some(switch) = self.switches.get(&id).cloned() {
+            return self.switch(switch, pending, at, need, tail, join, falls);
+        }
         let LOp::Ite(c, x, y) = self.low.ops[id] else { panic!("operation {id} is no branch") };
         pending.extend(self.branch_ops(c));
         let at = self.run(&pending, at, need)?;
@@ -928,7 +940,7 @@ impl<'a> Emitter<'a> {
         // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
         self.plan.push("ELSE".into());
         let start = At { stack: at.stack.clone(), cost: at.cost + 13 };
-        self.side(other, start, &mut need_other, ends(self, y), join, apart && falls)?;
+        self.side(other, start, &mut need_other, Vec::new(), ends(self, y), join, apart && falls)?;
 
         self.plan.push("THEN".into());
         if apart {
@@ -936,7 +948,7 @@ impl<'a> Emitter<'a> {
         }
         self.place(to_taken);
         let start = At { stack: at.stack, cost: at.cost + 14 };
-        self.side(taken, start, &mut need_taken, ends(self, x), join, !apart && falls)?;
+        self.side(taken, start, &mut need_taken, Vec::new(), ends(self, x), join, !apart && falls)?;
         if apart {
             self.rejoin();
         }
@@ -946,16 +958,111 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    /// A chain of tests of one node, after the operations `pending`: the
+    /// node, on top, picks a byte of a table, a literal of 32 bytes, and a
+    /// JUMP goes to the place that byte gives. BYTE leaves 0 for a node of
+    /// 32 or more, so nothing is asked of the node: 0 is the side taken
+    /// where no test holds, the byte of every number not tested, and the
+    /// other sides are counted from it. The sides follow, each a block
+    /// that starts at a JUMPDEST and ends where `join` says, the costlier
+    /// last (`fork`). Where that is the side of no test the others lie
+    /// before it and the byte is subtracted from its place; else it comes
+    /// first and the byte is added.
+    #[allow(clippy::too_many_arguments)]
+    fn switch(&mut self, switch: Switch, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+        let depth = switch.links.len();
+        // Each side: its region, what gives its value the names of the
+        // branches it lies in, and how deep in the chain it is.
+        let link = |e: &Self, t: usize| e.arm_end(switch.links[t].0, switch.links[t + 1].0 as u32);
+        let mut sides: Vec<(usize, Vec<Op>, usize)> = Vec::new();
+        for (i, &(ite, _, taken)) in switch.links.iter().enumerate() {
+            let LOp::Ite(_, x, _) = self.low.ops[ite] else { panic!("operation {ite} is no branch") };
+            sides.push((taken, self.arm_end(ite, x), i));
+        }
+        let LOp::Ite(_, _, y) = self.low.ops[switch.links[depth - 1].0] else { panic!("the chain ends in no branch") };
+        sides.push((switch.default, self.arm_end(switch.links[depth - 1].0, y), depth - 1));
+        // The costlier side last, where it falls into the place they meet.
+        let weights: Vec<u32> = sides.iter().map(|side| self.weight(side.0)).collect();
+        let cheap = self.opt.fall_cheap;
+        let last = (0..sides.len()).max_by_key(|&j| (if cheap { u32::MAX - weights[j] } else { weights[j] }, j)).expect("a chain has sides");
+        let first = if last == depth { None } else { Some(depth) };
+        let order: Vec<usize> = first.into_iter().chain((0..sides.len()).filter(|&j| j != last && Some(j) != first)).chain([last]).collect();
+
+        // PUSH32 table, SWAP1, BYTE, PUSH2 the place of the side of no test, ADD or SUB.
+        let mut code = vec![0x7f];
+        code.extend([0u8; 32]);
+        code.extend([0x90, 0x1a, 0x61, 0, 0, if first.is_some() { 0x01 } else { 0x03 }]);
+        let length = code.len();
+        pending.push(Op { req: vec![switch.sel], imms: vec![], commutes: false, result: None, tail: code, gas: 15, wit: Some(switch.sel), places: vec![], more: vec![], call: None });
+        let at = self.run(&pending, at, need)?;
+        let (table_at, base_at) = (self.code.len() - length + 1, self.code.len() - 3);
+        self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
+        self.code.push(0x56);
+
+        // What each side alone reads.
+        let own: Vec<Vec<u32>> = sides
+            .iter()
+            .map(|(region, value, _)| {
+                let mut reads = vec![0u32; need.len()];
+                self.reads(*region, &mut reads);
+                value.iter().flat_map(|op| op.values()).for_each(|v| reads[v as usize] += 1);
+                reads
+            })
+            .collect();
+        let mut targets = vec![0usize; sides.len()];
+        for (nth, &j) in order.iter().enumerate() {
+            self.plan.push(format!("CASE {j}"));
+            let label = self.label();
+            if j == depth {
+                self.fixups.push((base_at, label));
+            }
+            targets[j] = self.code.len();
+            self.place(label);
+            // Not what the other sides read, nor the names of the branches
+            // deeper in the chain than this side.
+            let mut need_side = need.clone();
+            for (_, reads) in own.iter().enumerate().filter(|(other, _)| *other != j) {
+                need_side.iter_mut().zip(reads).for_each(|(n, r)| *n -= r);
+            }
+            for t in sides[j].2..depth - 1 {
+                link(self, t).iter().flat_map(|op| op.values()).for_each(|v| need_side[v as usize] -= 1);
+            }
+            // What lay between the tests this side is past it computes first, and not the rest.
+            let mut first: Vec<Op> = Vec::new();
+            for id in self.order.clone() {
+                let Some(&(_, test)) = switch.before.iter().find(|(op, _)| *op == id) else { continue };
+                match test < j {
+                    true => first.extend(self.ops[id].iter().cloned()),
+                    false => self.ops[id].iter().flat_map(|op| op.values()).for_each(|v| need_side[v as usize] -= 1),
+                }
+            }
+            let ends: Vec<Op> = sides[j].1.iter().cloned().chain((0..sides[j].2).rev().flat_map(|t| link(self, t))).chain(tail.iter().cloned()).collect();
+            // The JUMP, and the JUMPDEST the side starts at.
+            let start = At { stack: at.stack.clone(), cost: at.cost + 9 };
+            self.side(sides[j].0, start, &mut need_side, first, ends, join, falls && nth + 1 == order.len())?;
+        }
+        for &(_, value, _) in &switch.links {
+            let side = switch.links.iter().position(|link| link.1 == value).expect("a test of the chain");
+            let apart = if first.is_some() { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
+            let Some(Ok(offset)) = apart.map(u8::try_from) else {
+                return Err("the sides of a chain of tests lie too far apart for a table of bytes".into());
+            };
+            self.code[table_at + value] = offset;
+        }
+        self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+        Ok(())
+    }
+
     /// One side of a branch: the operations of `region`, then `tail`, then
     /// the swaps and pops to the layout the sides meet in, and a jump
     /// there unless the code falls into it. The first side laid out fixes
     /// the layout: one copy of each value still read, nothing else. A
     /// side that ends in a branch whose value is its own does not come back
     /// from it: that branch's sides go where this one would.
-    fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), String> {
+    fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), String> {
         let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
         let inner = last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32]));
-        let (at, mut pending) = self.steps_of(region, at, need, inner)?;
+        let (at, mut pending) = self.steps_of(region, at, need, inner, first)?;
         if let Some(id) = inner {
             return self.fork(id, pending, at, need, &tail, join, falls);
         }
@@ -1120,21 +1227,25 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
     }
     // A kernel that branches is laid out again with what a branch reads
     // computed just before it, with the parts every hash takes stored
-    // before the first branch, and with both: the cheapest is kept, by gas
-    // on the costlier path over `runs` calls plus 200 a byte. One that is
-    // only smaller is not taken where it makes some way through dearer.
+    // before the first branch, with each chain of tests of one node as a
+    // jump by a table, and with each two and all three of these: the
+    // cheapest is kept, by gas on the costlier path over `runs` calls plus
+    // 200 a byte. One that is only smaller is not taken where it makes
+    // some way through dearer.
     let price = |built: &Structured| built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128;
     let none_dearer = |new: &Structured, old: &Structured| new.paths.len() == old.paths.len() && new.paths.iter().zip(&old.paths).all(|(new, old)| new <= old);
     let mut best = as_written;
     let first: Option<(u64, Vec<u32>)> = best.as_ref().ok().map(|built| (built.gas, built.paths.clone()));
-    for variant in [Variant { late: true, ahead: false }, Variant { late: false, ahead: true }, Variant { late: true, ahead: true }] {
+    let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0 });
+    for variant in all {
         let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) else { continue };
         if best.as_ref().map_or(true, |kept| price(&built) < price(kept) && (built.gas < kept.gas || none_dearer(&built, kept))) {
-            let how = match (variant.late, variant.ahead) {
-                (true, false) => "each operation just before its first reader",
-                (false, true) => "the parts every hash takes stored before the first branch",
-                _ => "each operation just before its first reader, and the parts every hash takes stored before the first branch",
-            };
+            let said = [
+                (variant.late, "each operation just before its first reader"),
+                (variant.ahead, "the parts every hash takes stored before the first branch"),
+                (variant.ways, "a chain of tests of one node as a jump by a table"),
+            ];
+            let how = said.iter().filter(|(on, _)| *on).map(|(_, what)| *what).collect::<Vec<_>>().join(", and ");
             // The ways through that this makes dearer than the kernel as written.
             let dearer: Vec<String> = match &first {
                 Some((_, paths)) if paths.len() == built.paths.len() => {
@@ -1163,6 +1274,80 @@ struct Variant {
     /// branch: each side that hashes finds it, and a side that does not
     /// pays for the store.
     ahead: bool,
+    /// A chain of tests of one node against numbers is one JUMP to a place
+    /// read from a table (`Switch`).
+    ways: bool,
+}
+
+/// A chain of tests of one node against numbers below 32, `ite (eq n c0)
+/// x0 (ite (eq n c1) x1 ...)`: laid out as one JUMP to a place read from
+/// a table of bytes by the node, each side a block of its own after it
+/// (`Emitter::switch`).
+#[derive(Clone)]
+struct Switch {
+    sel: u32,
+    /// Each test, from the outermost: its branch, the number the node is
+    /// compared with, and the side taken where they are equal.
+    links: Vec<(usize, usize, usize)>,
+    /// The side taken where the node is none of those.
+    default: usize,
+    /// What the sides not taken compute beside the next test, each with
+    /// the number of its test in the chain: no place lies between two
+    /// tests, so every side past that test computes it for itself.
+    before: Vec<(usize, usize)>,
+}
+
+/// The chains of `low` that may be laid out so, by the branch each starts
+/// with; the branches inside them; and their tests, which then no
+/// instruction computes. A test is an `Eq` of the node and a number, read
+/// by its branch alone, and the side not taken holds the next test, its
+/// branch and nothing else but operations that only compute.
+fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>, uses: &[u32]) -> (HashMap<usize, Switch>, HashSet<usize>, Vec<usize>) {
+    let n = low.ops.len();
+    let number = |x: u32| match low.ops[x as usize] {
+        LOp::Num(v) if v < U256::from(32) => Some(v.to::<usize>()),
+        _ => None,
+    };
+    let test = |c: u32| match low.ops[c as usize] {
+        LOp::Eq(a, b) if uses[c as usize] == 1 => number(b).map(|k| (a, k)).or(number(a).map(|k| (b, k))),
+        _ => None,
+    };
+    let (mut switches, mut inside, mut tests) = (HashMap::new(), HashSet::new(), Vec::new());
+    let computes = |op: &LOp| !matches!(op, LOp::Ite(..) | LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_) | LOp::Pick(..) | LOp::Turns);
+    // From the outermost: a branch has a higher number than those inside it.
+    for id in (0..n).rev() {
+        let LOp::Ite(c, _, y) = low.ops[id] else { continue };
+        if inside.contains(&id) || !arms.contains_key(&id) {
+            continue;
+        }
+        let Some((sel, first)) = test(c) else { continue };
+        let (mut links, mut conds, mut cur, mut next) = (vec![(id, first, arms[&id].0)], vec![c as usize], id, y);
+        let mut before = Vec::new();
+        loop {
+            let other = arms[&cur].1;
+            let LOp::Ite(c2, _, y2) = low.ops[next as usize] else { break };
+            if region[next as usize] != other || !arms.contains_key(&(next as usize)) {
+                break;
+            }
+            let Some((sel2, k)) = test(c2) else { break };
+            let beside: Vec<usize> = (0..n).filter(|&i| region[i] == other && i != next as usize && i != c2 as usize).collect();
+            let alone = beside.iter().all(|&i| computes(&low.ops[i]));
+            if sel2 != sel || !alone || links.iter().any(|link| link.1 == k) {
+                break;
+            }
+            before.extend(beside.into_iter().map(|i| (i, links.len() - 1)));
+            links.push((next as usize, k, arms[&(next as usize)].0));
+            conds.push(c2 as usize);
+            (cur, next) = (next as usize, y2);
+        }
+        if links.len() < 2 {
+            continue;
+        }
+        inside.extend(links[1..].iter().map(|link| link.0));
+        tests.extend(conds);
+        switches.insert(id, Switch { sel, links, default: arms[&cur].1, before });
+    }
+    (switches, inside, tests)
 }
 
 /// The order of `low`'s operations with each that only computes moved to
@@ -1520,6 +1705,15 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }
     let mut ops: Vec<Vec<Op>> = vec![Vec::new(); n];
     build_ops(&mut b, low, &order, &region, &arms, 0, &mut ops);
+    // The tests of a chain laid out as a jump by a table are not computed.
+    let (switches, chained, tests) = match variant.ways {
+        true => find_switches(low, &region, &arms, &b.uses),
+        false => (HashMap::new(), HashSet::new(), Vec::new()),
+    };
+    if variant.ways && switches.is_empty() {
+        return Err("no chain of tests of one node of few values".into());
+    }
+    tests.iter().for_each(|&test| ops[test].clear());
     // Each call by its place among the calls, with the function's number.
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
     let landed = b.landed.clone();
@@ -1807,6 +2001,8 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         steps: 0,
         wit: Vec::new(),
         order,
+        switches,
+        chained,
         placed: Vec::new(),
         apart: Vec::new(),
         aside: Vec::new(),

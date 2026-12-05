@@ -57,9 +57,15 @@ lean:
 # that gives it an address below the bound it asks, a state after the call
 # that says the results lie elsewhere, and a region one byte short of what
 # the function writes (`Gen.tamperCalls`).
+#
+# The function and the chain each take a JUMP to one of several places,
+# by a table of bytes read at the count of steps. Of that: the table's
+# bytes for two counts exchanged, every place one past its JUMPDEST, and
+# the count the table is read at said to be another node.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region join
+	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region join table places node
+	cd formal && $(GEN) chain tamper-calls Sphincs.ChainWaysTamper ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.plan ChainWaysTamper.lean table places node
 	cd formal && $(GEN) leaf tamper-facts Sphincs.LeafFactsTamper Sphincs.LeafArtifact ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.facts LeafFactsTamper.lean
 	cd formal && $(GEN) climb8 tamper Sphincs.Climb8Tamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
 	cd formal && $(GEN) chain3 tamper Sphincs.Chain3Tamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.plan Chain3Tamper.lean
@@ -72,7 +78,7 @@ tamper: lean
 	cd formal && $(GEN) climb-$$(cat ../artifacts/climb.form) tamper-facts Sphincs.ClimbFactsTamper Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
 	cd formal && $(GEN) chain tamper-facts Sphincs.ChainFactsTamper Sphincs.ChainArtifact ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.facts ChainFactsTamper.lean
 	cd formal && $(GEN) chain3 tamper-facts Sphincs.Chain3FactsTamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.facts Chain3FactsTamper.lean
-	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts ChainFacts Chain3Facts LeafCalls LeafFacts; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts ChainFacts Chain3Facts LeafCalls LeafFacts ChainWays; do lake env lean $${m}Tamper.lean || exit 1; done
 
 # Each piece against the verifier's own statements for it. The climbs on
 # calls laid out as the ABI lays out a path: written out for eight levels,
