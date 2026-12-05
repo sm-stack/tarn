@@ -1782,6 +1782,11 @@ theorem wordTag_mem : ∀ (ws : List Seg) (o : Nat) (t : Tag), wordTag none ws o
         split at h
         · exact next h
         · cases h
+      | gone off =>
+        simp only [wordTag, hp, Place.reach] at h
+        split at h
+        · exact next h
+        · cases h
 
 /-- And a byte found lies in a write at a literal offset. -/
 theorem byteTag_mem : ∀ (ws : List Seg) (k : Nat) (x : Tag × Nat), byteTag none ws k = some x →
@@ -1801,6 +1806,11 @@ theorem byteTag_mem : ∀ (ws : List Seg) (k : Nat) (x : Tag × Nat), byteTag no
         · exact next h
       | past n off => simp [byteTag, hp, Place.reach] at h
       | when b v off =>
+        simp only [byteTag, hp, Place.reach] at h
+        split at h
+        · cases h
+        · exact next h
+      | gone off =>
         simp only [byteTag, hp, Place.reach] at h
         split at h
         · cases h

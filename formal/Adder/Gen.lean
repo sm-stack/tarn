@@ -150,6 +150,7 @@ def place : Place → String
   | .lit off => s!".lit {off}"
   | .past n off => s!".past {n} {off}"
   | .when b v off => s!".when {b} {v} {off}"
+  | .gone off => s!".gone {off}"
 
 def state (s : CState) : String :=
   let mem := s.mem.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
@@ -1106,6 +1107,10 @@ structure Written where
   joins : List String := []
   /-- Where the sides of the branch being followed ended. -/
   ends : List (String × CState) := []
+  /-- In a function: the writes its pieces added, which its region is to hold. -/
+  wrote : List Seg := []
+  /-- The region each function followed so far may write. -/
+  regions : List (Nat × Region) := []
 
 abbrev GenM := StateT Written (Except String)
 
@@ -1157,12 +1162,18 @@ structure Reading where
   next : String := ""
   args : Nat := 0
   kont : String := ""
+  /-- In a function: the name of the region it may write. What is proved
+      there is of machines that go back a step that keeps memory outside
+      it, and each piece is checked to write nowhere else. -/
+  region : Option String := none
 
 /-- The rule for a piece: of reaching an outcome, or of any set that goes back a step. -/
 def Reading.rule (r : Reading) (sound to : String) : String :=
-  match r.back with
-  | none => s!"{sound} {r.ctx}_ok"
-  | some q => s!"{to} {r.ctx}_ok {q}"
+  match r.back, r.region with
+  | none, _ => s!"{sound} {r.ctx}_ok"
+  | some q, none => s!"{to} {r.ctx}_ok {q}"
+  -- `seg_to` and the like are `seg_in` and the like, for a region.
+  | some q, some _ => s!"{(to.dropEnd 2)}in {r.ctx}_ok {q}"
 
 /-- That what is to be proved goes back a step. -/
 def Reading.q (r : Reading) : String := r.back.getD s!"(back_reaches cd ctx.code {r.goal})"
@@ -1239,6 +1250,42 @@ def headState (arrive : CState) (size : Nat) (order : List Nat) : CState :=
     | _ => false
   ⟨arrive.pc, order.map slot ++ arrive.tags.drop (size + 1), lits⟩
 
+/-- What a loop's head may keep of the writes before it besides literal
+    words: a write at a literal offset of a word that is exactly what a
+    component of the state starts from, where the body keeps that component
+    as a word and no turn changes it. Each as the head has it, its tag the
+    component's node, beside the write as the state before the loop has it. -/
+def keptBefore (μ : Nat) (c : Ctx) (body : Body) (init : List Nat) (size : Nat) (mem : List Seg) : List (Seg × Seg) :=
+  mem.filterMap fun w =>
+    match w.place, w.tag with
+    | .lit _, .lit _ => none
+    | .lit _, t =>
+      (List.range size).findSome? fun j =>
+        match nodeAt body.nodes j, nth? init j with
+        | some (Node.wvar j'), some x =>
+          if j' = j ∧ nth? body.next j = some j ∧ exactIs μ c t x then some ({ w with tag := .is j }, w) else none
+        | _, _ => none
+    | _, _ => none
+
+/-- Of those writes, the bytes that a turn leaves as they are: `back` is
+    what is remembered after one turn from a head that has them all. Each
+    stretch of such bytes is a write of its own. -/
+def keptAfter (head back : List Seg) (kept : List (Seg × Seg)) : List (Seg × Seg) :=
+  kept.flatMap fun (h, m) =>
+    match h.place with
+    | .lit off =>
+      let stays (d : Nat) : Bool :=
+        byteTag none head (off + d) == some (h.tag, h.start + d) && byteTag none back (off + d) == some (h.tag, h.start + d)
+      -- The stretches of bytes that stay, each a first byte and a length.
+      let runs := (List.range h.len).foldl (fun (acc : List (Nat × Nat)) d =>
+        if !stays d then acc
+        else match acc with
+          | (from_, n) :: rest => if from_ + n = d then (from_, n + 1) :: rest else (d, 1) :: acc
+          | [] => [(d, 1)]) []
+      runs.reverse.map fun (d, n) =>
+        (⟨.lit (off + d), n, h.tag, h.start + d⟩, ⟨.lit (off + d), n, m.tag, m.start + d⟩)
+    | _ => []
+
 /-- One turn from the head: the states where the turn starts, where the loop
     is left, and where the turn ends. -/
 def turnFrom (μ : Nat) (cb : Ctx) (size head turn : Nat) (turnWit : List Nat) (f : CState) :
@@ -1266,6 +1313,28 @@ def headFork (μ : Nat) (cb : Ctx) (size head : Nat) (f : CState) : Except Strin
   | .done _ => .error "a loop head returns"
   | .fail n bad => .error s!"the checker refuses step {n} from a loop head, at code offset {bad.pc}"
 
+/-- A loop's head from the state that arrives at it, with what it keeps of
+    memory: the literal words, and, where a turn is one piece, the bytes
+    that a turn leaves of the words stored before the loop that are
+    components of the state. With all of those at the head, one turn shows
+    which of their bytes it leaves. Returns the head, the writes it keeps
+    as the state before has them, and the literal words alone. -/
+def headKeeping (μ : Nat) (c cb : Ctx) (body : Body) (init : List Nat) (size head : Nat) (order : List Nat)
+    (turn : Option (Nat × List Nat)) (arrive : CState) : CState × List Seg × List Seg :=
+  let plain := headState arrive size order
+  let kept : List (Seg × Seg) := match turn with
+    | some (steps, turnWit) =>
+      let all := keptBefore μ c body init size arrive.mem
+      let trial : CState := { plain with mem := all.map (·.1) ++ plain.mem }
+      match headFork μ cb size head trial with
+      | .ok (taken, _) =>
+        match advance μ cb steps 0 taken turnWit with
+        | .at _ back _ => keptAfter trial.mem back.mem all
+        | _ => []
+      | .error _ => []
+    | none => []
+  ({ plain with mem := kept.map (·.1) ++ plain.mem }, kept.map (·.2) ++ plain.mem, plain.mem)
+
 /-- The slots of a state the code of a loop sees: its state and counter, and
     the literals and calldata words right under them. -/
 def seenBy (size : Nat) (tags : List Tag) : Nat :=
@@ -1273,6 +1342,32 @@ def seenBy (size : Nat) (tags : List Tag) : Nat :=
     | .lit _ | .word _ => true
     | _ => false
   size + 1 + lits.length
+
+/-- In a function, the check that what state `b` remembers beyond state `a`
+    lies in the function's region, as an argument of the rule for the
+    piece; and what was added is noted for the region. Nothing elsewhere. -/
+def inRegionCheck (r : Reading) (i : Nat) (a b : CState) (nameA nameB : String) (tag : String := "") : GenM String := do
+  let some region := r.region | return ""
+  modify fun w => { w with wrote := w.wrote ++ b.mem.take (b.mem.length - a.mem.length) }
+  addCheck s!"wr{tag}{i}" s!"writesIn {region} {nameA} {nameB}"
+  return s!" wr{tag}{i}"
+
+/-- The stretches of memory some writes may reach, merged where they touch. -/
+def regionOf (writes : List Seg) (more : Region) : Except String Region := do
+  let mut spans : List (Nat × Nat) := more
+  for w in writes do
+    match w.place with
+    | .lit off | .when _ _ off | .gone off => spans := (off, w.len) :: spans
+    | .past .. => throw "a function writes at a place that is not known"
+  let sorted := (spans.toArray.qsort fun a b => a.1 < b.1).toList
+  let mut out : List (Nat × Nat) := []
+  for (off, len) in sorted do
+    match out with
+    | (o, n) :: rest => if off ≤ o + n then out := (o, max n (off + len - o)) :: rest else out := (off, len) :: out
+    | [] => out := [(off, len)]
+  return out.reverse
+
+def regionText (R : Region) : String := list (R.map fun (off, len) => s!"({off}, {len})")
 
 /-- The first 400 steps of a long piece, as a segment of their own; `next`
     goes on from the state they reach, with the witness they leave. -/
@@ -1283,8 +1378,9 @@ def firstSteps (μ : Nat) (c : Ctx) (r : Reading) (s : CState) (name h : String)
     let i ← fresh
     let name' ← addState s'
     addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
+    let wr ← inRegionCheck r i s s' name name'
     let rest ← next s' name' s!"h{i}" wit'
-    return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ h{i} =>\n  {rest})"
+    return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n  {rest})"
   | .done n => throw s!"the code returns {n} steps into a piece that should go on"
   | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
 
@@ -1306,8 +1402,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let i ← fresh
       let nameB ← addState back
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameB} {← addWitness wit}"
+      let wr ← inRegionCheck r i s back name nameB
       modify fun w => { w with ends := (nameB, back) :: w.ends }
-      return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ h{i} => {r.kont} _ h{i})"
+      return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} => {r.kont} _ h{i})"
     | .done n => throw s!"the code returns {n} steps into a turn of a loop"
     | .fail n bad => throw s!"the checker refuses step {n} of a turn, at code offset {bad.pc}"
   | .ret steps wit, s, name, h => do
@@ -1318,8 +1415,17 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     if !retOk μ c r.kernel.outs r.args outs steps s wit then
       throw s!"the checker refuses the end of a function: {steps} steps from code offset {s.pc} do not come to a JUMP to its return address over its results alone"
     let i ← fresh
-    addCheck s!"ret{i}" s!"retOk μ {r.ctx} {r.next} {r.args} {list (outs.map toString)} {steps} {name} {← addWitness wit}"
-    return s!"(ret_fn {r.ctx}_ok {r.q} ret{i} {h} hk hρ kont)"
+    -- To the JUMP, a piece like any other; then the JUMP back.
+    match advance μ c steps 0 s wit with
+    | .at n atJump _ =>
+      let nameJ ← if n = 0 then pure name else addState atJump
+      let reach ← if n = 0 then pure "" else do
+        addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameJ} {← addWitness wit}"
+        let wr ← inRegionCheck r i s atJump name nameJ
+        pure s!"{r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ j{i} =>\n  "
+      addCheck s!"ret{i}" s!"retOk μ {r.ctx} {r.next} {r.args} {list (outs.map toString)} 0 {nameJ} []"
+      return s!"({reach}ret_fn_in {r.ctx}_ok {r.q} ret{i} {if n = 0 then h else s!"j{i}"} hk hρ kont)"
+    | _ => throw "the checker does not reach the end of a function"
   | .call f steps wit res rest, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -1330,19 +1436,30 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     match advance μ c steps 0 s wit with
     | .at n atJump _ =>
       let ret := atJump.pc + 1
-      let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), []⟩
-      if !callOk μ c f args fn.ins fn.outs res fn.entry ret atJump after then
+      -- What the function may write is no longer known; the rest of what
+      -- was remembered stays.
+      let some region := (← get).regions.lookup f | throw s!"function {f} is called before it is followed"
+      let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), gone region ++ atJump.mem⟩
+      if !callOk μ c f args fn.ins fn.outs res fn.entry ret region atJump after then
         throw s!"the checker refuses the call of function {f} at code offset {atJump.pc}"
       let i ← fresh
       let nameJ ← addState atJump
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameJ} {← addWitness wit}"
+      let wr ← inRegionCheck r i s atJump name nameJ
       let nameA ← addState after
       let nats (l : List Nat) := list (l.map toString)
       addCheck s!"call{i}" <|
-        s!"callOk μ {r.ctx} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} {nameJ} {nameA}"
+        s!"callOk μ {r.ctx} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} region{f} {nameJ} {nameA}"
+      -- In a function: the region of the one called lies in its own.
+      let sub ← match r.region with
+        | some mine => do
+          modify fun w => { w with wrote := w.wrote ++ gone region }
+          addCheck s!"sub{i}" s!"regionSub region{f} {mine}"
+          pure s!" sub{i}"
+        | none => pure ""
       let restTerm ← follow μ c r facts atJoin rest after nameA s!"h{i}"
-      return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ a{i} =>\n" ++
-        s!"  call_to {r.ctx}_ok {r.q} (args := {nats args}) (fncode{f} cd) ({r.calledAt s!"fnAt{f}"}) call{i} a{i} fun _ h{i} =>\n" ++
+      return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n" ++
+        s!"  {if r.region.isSome then "call_in" else "call_to"} {r.ctx}_ok {r.q} (args := {nats args}) (fncode{f} cd) ({r.calledAt s!"fnAt{f}"}) call{i}{sub} a{i} fun _ h{i} =>\n" ++
         s!"  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should call a function"
     | .fail n bad => throw s!"the checker refuses step {n} before a call, at code offset {bad.pc}"
@@ -1360,7 +1477,12 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let seen := seenBy size arrive.tags
       let hidden := arrive.tags.drop seen
       let top : CState := ⟨arrive.pc, arrive.tags.take seen, arrive.mem⟩
-      let atHead := headState top size order
+      -- Words stored before the loop that a turn finds in memory are kept at the head.
+      let single := match turn with
+        | .back steps turnWit => some (steps, turnWit)
+        | _ => none
+      let (atHead, mid, lits) := headKeeping μ c cb body init size head order single top
+      let keeps := atHead.mem.length != lits.length
       let (taken, exit) ← headFork μ cb size head atHead
       let mut afterTags : List Tag := []
       for t in exit.tags do
@@ -1369,10 +1491,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           let some at_ := loopNode r.kernel.nodes b count init j | throw s!"the kernel has no node for component {j} of a loop"
           afterTags := afterTags ++ [.is at_]
         | other => afterTags := afterTags ++ [other]
-      let afterTop : CState := ⟨exit.pc, afterTags, exit.mem⟩
-      let after : CState := ⟨exit.pc, afterTags ++ hidden, exit.mem⟩
+      -- After the loop, of memory the literal words: a word of the state is
+      -- a node of the body, which the code after the loop does not have.
+      let afterMem := if keeps then lits else exit.mem
+      let afterTop : CState := ⟨exit.pc, afterTags, afterMem⟩
+      let after : CState := ⟨exit.pc, afterTags ++ hidden, afterMem⟩
       let nameA ← addState arrive
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameA} {← addWitness wit}"
+      let wr ← inRegionCheck r i s arrive name nameA
       addDef s!"def nodes{i} : List Node := {list (body.nodes.map node)}"
       addDef s!"def next{i} : List Nat := {list (body.next.map toString)}"
       addDef s!"def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
@@ -1388,8 +1514,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"theorem loop{i} (cd : Call) (r : Nat) (σ : List Nat) :\n" ++
         s!"    {r.loops}.turned {b} r σ = turns μ cd ({below}) nodes{i} next{i} {size} r σ :=\n" ++
         s!"  {r.turnedAt s!"bodies{i}"} r σ\n\n" }
-      addCheck s!"entry{i}" s!"entryOk μ {r.ctx} inside{i} {initText} {size} {count} {nameP} {nameH}"
+      if !keeps then
+        addCheck s!"entry{i}" s!"entryOk μ {r.ctx} inside{i} {initText} {size} {count} {nameP} {nameH}"
+      else
+        addDef s!"def mid{i} : List Seg := {list (mid.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩")}"
+        addCheck s!"entry{i}" s!"entryKeeps μ {r.ctx} inside{i} {initText} {size} {count} {nameP} {nameH} mid{i}"
+      let entered := if keeps then "entry_keeps" else "entry_transfer"
       addCheck s!"fork{i}" s!"forkOk μ inside{i} {head} {nameH} {size} {nameT} {nameE} []"
+      let wrF ← inRegionCheck r i atHead taken nameH nameT "f"
       -- Inside what is put aside, what is proved is of any set that goes back a step.
       let q := if hidden.isEmpty then r.q else s!"hQ{i}"
       let (turnTerm, nameB, back) ← match turn with
@@ -1398,7 +1530,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | .at _ back _ =>
             let nameB ← addState back
             addCheck s!"turn{i}" s!"segOk μ inside{i} {steps} {nameT} {nameB} {← addWitness turnWit}"
-            pure (s!"seg_to inside{i}_ok {q} turn{i} t{i} k{i}", nameB, back)
+            let wrT ← inRegionCheck r i taken back nameT nameB "t"
+            pure (s!"{if r.region.isSome then "seg_in" else "seg_to"} inside{i}_ok {q} turn{i}{wrT} t{i} k{i}", nameB, back)
           | .done _ => throw "a loop body returns"
           | .fail n bad => throw s!"the checker refuses step {n} of a loop body, at code offset {bad.pc}"
         | plan =>
@@ -1419,17 +1552,17 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let turned := match turn with
         | .back .. => "_ _"
         | _ => "r σ"
-      let looped (a : String) := s!"loop_to (Lb := {below}) inside{i}_ok {q} fork{i}\n" ++
+      let looped (a : String) := s!"{if r.region.isSome then "loop_in" else "loop_to"} (Lb := {below}) inside{i}_ok {q} fork{i}{wrF}\n" ++
         s!"    (fun {turned} _ t{i} k{i} => {turnTerm}) step{i} (den μ cd {r.sem} {count}) _ _\n" ++
-        s!"    (entry_transfer {r.ctx}_ok inside{i}_ok entry{i} {a}) fun _ d{i} =>"
+        s!"    ({entered} {r.ctx}_ok inside{i}_ok entry{i} {a}) fun _ d{i} =>"
       let out := s!"(exit_transfer {r.ctx}_ok inside{i}_ok (loop{i} cd) exit{i} d{i})"
       if hidden.isEmpty then
         let restTerm ← follow μ c r facts atJoin rest after nameU out
-        return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ a{i} =>\n  {looped s!"a{i}"}\n  {restTerm})"
+        return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {looped s!"a{i}"}\n  {restTerm})"
       else
         addCheck s!"under{i}" s!"underOk {seen} {nameA} {nameP} {nameN} {nameU}"
         let restTerm ← follow μ c r facts atJoin rest after nameU s!"u{i}"
-        return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ a{i} =>\n  under_to {r.q} under{i} a{i}\n" ++
+        return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {if r.region.isSome then "under_in" else "under_to"} {r.q} under{i} a{i}\n" ++
           s!"  (fun _ hQ{i} _ p{i} kont{i} => {looped s!"p{i}"}\n    kont{i} _ {out})\n  fun _ u{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
@@ -1464,8 +1597,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let i ← fresh
         let name' ← addState s'
         addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {name'} {← addWitness (wit.take (wit.length - wit'.length))}"
+        let wr ← inRegionCheck r i s s' name name'
         let rest ← follow μ c r facts atJoin (.seg (steps - size) wit' rest) s' name' s!"h{i}"
-        return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ h{i} =>\n  {rest})"
+        return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} =>\n  {rest})"
       | .done n => throw s!"the code returns {n} steps into a piece that should go on"
       | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
   | .require cond steps wit revert rest, s, name, h => do
@@ -1501,9 +1635,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         follow μ c r facts atJoin (.loop b count size (steps - 400) wit' head order turn turnWit rest) s' name' h'
     -- In a function, or with something on the stack its code does not
     -- see, the loop is followed as one whose turn is a plan.
-    let aside := match advance μ c steps 0 s wit with
-      | .at _ arrive _ => seenBy size arrive.tags < arrive.tags.length
-      | _ => false
+    let aside := match advance μ c steps 0 s wit, bodyAt r.kernel.bodies b, loopInit r.kernel.nodes b count with
+      | .at _ arrive _, some body, some init =>
+        seenBy size arrive.tags < arrive.tags.length || !(keptBefore μ c body init size arrive.mem).isEmpty
+      | _, _, _ => false
     if r.back.isSome || aside then
       return ← follow μ c r facts atJoin (.turns b count size steps wit head order (.back turn turnWit) rest) s name h
     let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
@@ -1592,8 +1727,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- proved first, of the set of machines the function is proved of,
       -- and both sides use it.
       if let some q := r.back then
+        let wr ← inRegionCheck r i s sT name nameT
         return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
-          s!"  forkVal_to {r.ctx}_ok {q} fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
+          s!"  {if r.region.isSome then "forkVal_in" else "forkVal_to"} {r.ctx}_ok {q} fork{i}{wr} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       -- After what follows the join, which it uses, and before the joins
       -- inside its sides, which use it.
@@ -1609,24 +1745,30 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
 /-- The check of one function of the kernel: its body's context, the states
     from its entry to its return, and what its code does, as a statement of
     its own. -/
-def functionText (μ : Nat) (l : Lowered) (main : Reading) (fn : FnPlan) : GenM String := do
+def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn : FnPlan) : GenM String := do
   let f := fn.number
-  let some body := bodyAt l.bodies f | throw s!"the kernel of words has no body {f} for a function"
-  let c := l.low
+  let some body := bodyAt bodies f | throw s!"the kernel of words has no body {f} for a function"
   let cf : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
   let below := s!"(loopsBelow μ cd lowBodies {f})"
   let reading : Reading := { main with
-    sem := s!"{below} (callEnv (args ++ [ρ])) lowBody{f}", kernel := ⟨body.nodes, body.next, l.bodies, [], μ⟩,
-    ctx := s!"fn{f}", back := some "hQ", below := some f, next := s!"lowNext{f}", args := fn.args }
+    sem := s!"{below} (callEnv (args ++ [ρ])) lowBody{f}", kernel := ⟨body.nodes, body.next, bodies, [], μ⟩,
+    ctx := s!"fn{f}", back := some "hQ", below := some f, next := s!"lowNext{f}", args := fn.args,
+    region := some s!"region{f}" }
   let nats (l : List Nat) := list (l.map toString)
   let start : CState := ⟨fn.entry, fn.ins.map Tag.exact, []⟩
   if !paramFree fn.args body.nodes then throw s!"function {f} reads a parameter after its arguments"
   let before : Written ← get
-  modify fun w => { w with defs := "", checks := "" }
+  modify fun w => { w with defs := "", checks := "", wrote := [] }
   let term ← follow μ cf reading [] (fun _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
   let written : Written ← get
-  modify fun w => { w with defs := before.defs, checks := before.checks }
-  let code := s!"FnCode μ cd ctx.code {below} lowBody{f} lowNext{f} {fn.args} {fn.entry} {nats fn.ins} {nats fn.outs}"
+  -- What the function may write: where the writes of its pieces lie, those
+  -- of the functions it calls among them.
+  let region ← match regionOf written.wrote [] with
+    | .ok region => pure region
+    | .error why => throw why
+  modify fun w => { w with defs := before.defs, checks := before.checks, wrote := before.wrote,
+                           regions := (f, region) :: w.regions }
+  let code := s!"FnCode μ cd ctx.code {below} lowBody{f} lowNext{f} {fn.args} {fn.entry} {nats fn.ins} {nats fn.outs} region{f}"
   let results := s!"{nats fn.outs}.map (nth (applied μ cd {below} lowBody{f} lowNext{f} args))"
   return s!"/-! Function {f}: body {f} of the kernel of words, entered at code offset {fn.entry}. -/\n\n" ++
     s!"def fnT{f} : Trie Node :=\n  {trie node cf.graph}\n\n" ++
@@ -1634,9 +1776,13 @@ def functionText (μ : Nat) (l : Lowered) (main : Reading) (fn : FnPlan) : GenM 
     s!"theorem fn{f}_ok : CtxOk lowBody{f} fn{f} := ⟨by decide +kernel, table_ok⟩\n\n" ++
     s!"theorem fnAt{f} : bodyAt lowBodies {f} = some ⟨lowBody{f}, lowNext{f}⟩ := rfl\n\n" ++
     s!"def enter{f} : CState := {state start}\n\n" ++
+    "/-- The stretches of memory the function may write, each an offset and a\n" ++
+    "    length: it leaves the rest of memory as it finds it. -/\n" ++
+    s!"def region{f} : Region := {regionText region}\n\n" ++
     written.defs ++ written.checks ++
     s!"/-- What the code of function {f} does: from its entry, with the arguments and a\n" ++
-    "    return address in its slots, it comes to that address with its results. -/\n" ++
+    "    return address in its slots, it comes to that address with its results,\n" ++
+    "    and memory outside its region as it was. -/\n" ++
     s!"theorem fncode{f} (cd : Call) :\n    {code} :=\n" ++
     s!"  fn_code (c := fn{f}) (by decide +kernel) fun args hk ρ hρ _ hQ _ h kont =>\n  {term}\n\n" ++
     s!"/-- FUNCTION {f}, of the code alone. Enter at offset {fn.entry} with the arguments\n" ++
@@ -1644,12 +1790,13 @@ def functionText (μ : Nat) (l : Lowered) (main : Reading) (fn : FnPlan) : GenM 
     "    first argument under it, over anything. If `ρ` is a JUMPDEST and those\n" ++
     "    words are words, then whatever outcome is reached from `ρ` with the\n" ++
     "    function's results on the stack, the first on top, over what lay under\n" ++
-    "    the arguments, and with any memory, is reached from the entry. The\n" ++
-    s!"    results are those of body {f} of the kernel of words applied to `args`. -/\n" ++
+    s!"    the arguments, and with memory as it was outside `region{f}`, is reached\n" ++
+    s!"    from the entry. The results are those of body {f} of the kernel of words\n" ++
+    "    applied to `args`. -/\n" ++
     s!"theorem fn{f}_returns (cd : Call) (args : List Nat) (hk : args.length = {fn.args}) (ρ : Nat)\n" ++
     s!"    (hρ : isDest ctx.code ρ = true) (hw : ∀ j, j ∈ {nats fn.ins} → nth (args ++ [ρ]) j < W)\n" ++
     "    (below : List Nat) (mem : Nat → Nat) (out : Outcome)\n" ++
-    s!"    (hafter : ∀ mem', Reaches cd ctx.code ⟨ρ, {results} ++ below, mem'⟩ out) :\n" ++
+    s!"    (hafter : ∀ mem', Kept region{f} mem mem' → Reaches cd ctx.code ⟨ρ, {results} ++ below, mem'⟩ out) :\n" ++
     s!"    Reaches cd ctx.code ⟨{fn.entry}, {nats fn.ins}.map (nth (args ++ [ρ])) ++ below, mem⟩ out :=\n" ++
     s!"  (fncode{f} cd).returns args hk ρ hρ hw below mem out hafter\n\n"
 
@@ -1671,13 +1818,14 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   let job : GenM (String × String) := do
     let mut sections := ""
     for fn in fns do
-      sections := sections ++ (← functionText μ l reading fn)
+      sections := sections ++ (← functionText μ l.bodies l.low reading fn)
     return (sections, ← follow μ l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h")
   let ((sections, term), written) ← job.run {}
   let above ← upper μ k l source
   -- The rules for a call and for what a loop does not see are in `Call.lean`:
   -- a file that uses neither imports what it did before there were any.
-  let calls := !fns.isEmpty || ((term ++ String.join written.joins).splitOn "under_to").length > 1
+  let proof := written.checks ++ term ++ String.join written.joins
+  let calls := !fns.isEmpty || ["under_to", "loop_to", "turnedOf_body"].any fun rule => (proof.splitOn rule).length > 1
   let mut out := header t (if calls then ["Adder.Refine", "Adder.Call"] else ["Adder.Refine"]) ++
     modulusDefs μ source ++ lowerDefs l codeHex
   out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
@@ -2430,7 +2578,8 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
     | .at _ s _ => pure s
     | _ => throw "the checker does not reach the loop"
   let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
-  let atHead := headState arrive size order
+  let (atHead, mid, lits) := headKeeping μ c cb body init size head order (some (turn, turnWit)) arrive
+  let keeps := atHead.mem.length != lits.length
   let (_, exit, back) ← turnFrom μ cb size head turn turnWit atHead
   let result (shift : Nat) : Except String CState := do
     let tags ← exit.tags.mapM fun
@@ -2439,21 +2588,27 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
         | some at_ => pure (Tag.is (at_ + shift))
         | none => throw s!"the kernel of words has no node for component {j} of a loop"
       | other => pure other
-    return ⟨exit.pc, tags, exit.mem⟩
+    return ⟨exit.pc, tags, if keeps then lits else exit.mem⟩
   let after ← result 0
-  if !(entryOk μ c cb init size count arrive atHead && stepOk cb body.next size atHead back &&
+  let entered (init : List Nat) : Bool :=
+    if keeps then entryKeeps μ c cb init size count arrive atHead mid else entryOk μ c cb init size count arrive atHead
+  if !(entered init && stepOk cb body.next size atHead back &&
       exitOk c cb b count init size exit after) then
     throw "the lower check refuses the honest loop"
   let inside := s!"(⟨{artifact}.lowBodyT{b}, {cb.nodes}, {artifact}.ctx.table, {artifact}.ctx.stop, {artifact}.ctx.code, []⟩ : Ctx)"
   let numbers (ns : List Nat) : String := list (ns.map toString)
   let (next', init', after') := (body.next.map (· + 1), init.map (· + 1), ← result 1)
   if stepOk cb next' size atHead back then throw "the lower check accepts a turn told to leave other nodes"
-  if entryOk μ c cb init' size count arrive atHead then throw "the lower check accepts a loop told to start from other nodes"
+  if entered init' then throw "the lower check accepts a loop told to start from other nodes"
   if exitOk c cb b count init size exit after' then throw "the lower check accepts other nodes as a loop's results"
   return "/-! Refused by the lower check: a turn said to leave other nodes as the next state. -/\n\n" ++
     s!"example : stepOk {inside} {numbers next'} {size}\n    {state atHead}\n    {state back} = false := by\n  decide +kernel\n\n" ++
     "/-! Refused by the lower check: a loop said to start from other nodes. -/\n\n" ++
-    s!"example : entryOk μ {artifact}.ctx {inside} {numbers init'} {size} {count}\n    {state arrive}\n    {state atHead} = false := by\n  decide +kernel\n\n" ++
+    (if keeps then
+      s!"example : entryKeeps μ {artifact}.ctx {inside} {numbers init'} {size} {count}\n    {state arrive}\n    {state atHead}\n" ++
+      s!"    {list (mid.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩")} = false := by\n  decide +kernel\n\n"
+    else
+      s!"example : entryOk μ {artifact}.ctx {inside} {numbers init'} {size} {count}\n    {state arrive}\n    {state atHead} = false := by\n  decide +kernel\n\n") ++
     "/-! Refused by the lower check: a state after the loop said to be other nodes than its results. -/\n\n" ++
     s!"example : exitOk {artifact}.ctx {inside} {b} {count} {numbers init} {size}\n    {state exit}\n    {state after'} = false := by\n  decide +kernel\n\n"
 
@@ -2520,19 +2675,20 @@ def tamperLoop (μ : Nat) (a : Against) (t : Target) (codeHex : String) (plan : 
 
 /-- The state at the first piece `stop` picks, past the straight pieces and
     the calls before it; with that piece and what follows. -/
-partial def reach (μ : Nat) (c : Ctx) (fns : List FnPlan) (stop : Plan → Bool) : Plan → CState →
-    Except String (CState × Plan)
+partial def reach (μ : Nat) (c : Ctx) (fns : List FnPlan) (regions : List (Nat × Region)) (stop : Plan → Bool) :
+    Plan → CState → Except String (CState × Plan)
   | p, s =>
     if stop p then .ok (s, p) else
     match p with
     | .seg steps wit rest =>
       match advance μ c steps 0 s wit with
-      | .at _ s' _ => reach μ c fns stop rest s'
+      | .at _ s' _ => reach μ c fns regions stop rest s'
       | _ => .error "the checker does not pass a piece"
     | .call f steps wit res rest =>
       match advance μ c steps 0 s wit, fns.find? (·.number == f) with
       | .at _ atJump _, some fn =>
-        reach μ c fns stop rest ⟨atJump.pc + 1, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), []⟩
+        reach μ c fns regions stop rest ⟨atJump.pc + 1, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length),
+          gone ((regions.lookup f).getD []) ++ atJump.mem⟩
       | _, _ => .error "the checker does not pass a call"
     | _ => .error "no such piece before a loop, a branch or the end"
 
@@ -2572,6 +2728,13 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       (bodyAt a.bodies fn.number).map fun body =>
         (body.nodes, ⟨fn.entry, fn.ins.map Tag.exact, []⟩, fn.plan, some (body.next, fn.args))
   let nats (l : List Nat) := list (l.map toString)
+  -- What each function may write, as the artifact's own file works it out.
+  let reading : Reading := { sem := "", goal := "", kernel := ⟨a.nodes, a.outs, a.bodies, [], μ⟩, bodies := "lowBodies",
+                             fns := fns }
+  let dry : GenM Unit := do
+    for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
+  let (_, followed) ← dry.run {}
+  let regions := followed.regions
   let mut out := header t ["Adder.Call"] ++ modulusDef μ
   let mut j := 0
   let mut found : List String := []
@@ -2589,8 +2752,9 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     let isCall : Plan → Bool := fun
       | .call .. => true
       | _ => false
-    if let .ok (s, .call f steps wit res _) := reach μ honest fns isCall plan start then
+    if let .ok (s, .call f steps wit res _) := reach μ honest fns regions isCall plan start then
       let some fn := fns.find? (·.number == f) | throw s!"the plan has no function {f}"
+      let region := (regions.lookup f).getD []
       let some first := res.head? | throw "a call with no result"
       let some (.wcall _ args _) := honest.node first | throw s!"node {first} is no result of a call"
       -- What a mutant's code comes to at the JUMP of the call, and the check there.
@@ -2598,13 +2762,13 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
         let c := ctxOf nodes mutant
         match advance μ c steps 0 s wit with
         | .at n atJump _ =>
-          let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), []⟩
-          if callOk μ c f args fn.ins fn.outs res fn.entry ret atJump after then return none
+          let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), gone region ++ atJump.mem⟩
+          if callOk μ c f args fn.ins fn.outs res fn.entry ret region atJump after then return none
           return some (defs j what c ++
             s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state atJump}\n\n" ++
             s!"def after{j} : CState := {state after}\n\n" ++
             s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n" ++
-            s!"example : callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} " ++
+            s!"example : callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} {regionText region} " ++
             s!"at{j} after{j} = false := by\n  decide +kernel\n\n")
         | _ => return none
       let .at _ atJump _ := advance μ honest steps 0 s wit | throw "the checker does not reach the call"
@@ -2640,12 +2804,34 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
           out := out ++ text
           j := j + 1
           found := "result" :: found
+      -- The state after the call without the writes no longer known: a
+      -- write made before the call, where the function may have written
+      -- over it, would be found again.
+      if !found.contains "forgotten" then
+        let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), gone region ++ atJump.mem⟩
+        let bare : CState := { after with mem := atJump.mem }
+        let old := region.findSome? fun (off, _) => (wordTag none atJump.mem off).map fun t => (off, t)
+        if let some (off, t) := old then
+          if callOk μ honest f args fn.ins fn.outs res fn.entry ret region atJump after &&
+              !callOk μ honest f args fn.ins fn.outs res fn.entry ret region atJump bare &&
+              (wordTag none after.mem off).isNone then
+            let claim := s!"callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} {regionText region}"
+            out := out ++ defs j "a call after which a write the function may have written over is still remembered" honest
+            out := out ++ s!"def at{j} : CState := {state atJump}\n\ndef after{j} : CState := {state after}\n\n"
+            out := out ++ s!"def bare{j} : CState := {state bare}\n\n"
+            out := out ++ s!"example : {claim} at{j} after{j} = true := by decide +kernel\n\n"
+            out := out ++ s!"example : {claim} at{j} bare{j} = false := by decide +kernel\n\n"
+            out := out ++ "/-- Without the write no longer known, the write made before the call is found again. -/\n"
+            out := out ++ s!"example : wordTag none bare{j}.mem {off} = some ({tag t}) := by decide +kernel\n\n"
+            out := out ++ s!"example : wordTag none after{j}.mem {off} = none := by decide +kernel\n\n"
+            j := j + 1
+            found := "forgotten" :: found
     -- A function that ends in straight pieces: its last JUMP.
     if let some (next, k) := fnOf then
       let isRet : Plan → Bool := fun
         | .ret .. => true
         | _ => false
-      if let .ok (s, .ret steps wit) := reach μ honest fns isRet plan start then
+      if let .ok (s, .ret steps wit) := reach μ honest fns regions isRet plan start then
         if let .at _ atJump _ := advance μ honest steps 0 s wit then
           if let some at_ := (instrsFrom code s.pc atJump.pc).getLast? then
             -- The SWAP that brings the return address to the top, taken out.
@@ -2666,7 +2852,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       let isFork : Plan → Bool := fun
         | .fork .. => true
         | _ => false
-      if let .ok (s, .fork cond steps wit ..) := reach μ honest fns isFork plan start then
+      if let .ok (s, .fork cond steps wit ..) := reach μ honest fns regions isFork plan start then
         if let .at n atJumpi _ := advance μ honest steps 0 s wit then
           if let some (sT, sE) := cforkVal μ honest cond atJumpi then
             let c := ctxOf nodes (code.set atJumpi.pc 0x56)

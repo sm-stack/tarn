@@ -235,6 +235,11 @@ struct Builder<'a> {
     /// The modelled gas of each function, by its loop of `Lowered::loops`:
     /// what a call of it costs beyond getting there and back.
     pub(crate) fn_gas: HashMap<u32, u32>,
+    /// Parts of a hash that memory holds when a turn of the loop starts: a
+    /// word and where its bytes begin. Those a hash then found in place,
+    /// and did not store, are `seed_used`.
+    pub(crate) seeded: Vec<(u32, usize)>,
+    pub(crate) seed_used: Vec<(u32, usize)>,
     runs: u64,
 }
 
@@ -278,6 +283,8 @@ impl<'a> Builder<'a> {
             regions: Vec::new(),
             forgetful: false,
             fn_gas: HashMap::new(),
+            seeded: Vec::new(),
+            seed_used: Vec::new(),
             runs: opt.runs,
         }
     }
@@ -462,6 +469,14 @@ impl<'a> Builder<'a> {
                 break;
             }
             due.extend(more);
+        }
+        // What was in memory before the turn and is not stored in it.
+        for &w in &all {
+            if let Write::Word(i) | Write::Byte(i) = w {
+                if !due.contains(&w) && self.seeded.contains(&(words[i], at[i])) {
+                    self.seed_used.push((words[i], at[i]));
+                }
+            }
         }
         // Each after every other that runs over what it is to hold.
         let mut order: Vec<Write> = Vec::new();

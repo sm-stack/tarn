@@ -20,6 +20,8 @@ def main (args : List String) : IO UInt32 :=
   | "two-powers" :: rest => Adder.Gen.main Control.twoPowers "Control.twoPowers" ["Control.Calls"] rest
   | "tower" :: rest => Adder.Gen.main Control.tower "Control.tower" ["Control.Calls"] rest
   | "two-picks" :: rest => Adder.Gen.main Control.twoPicks "Control.twoPicks" ["Control.Calls"] rest
+  | "hash-rounds" :: rest => Adder.Gen.main Control.hashRounds "Control.hashRounds" ["Control.Calls"] rest
+  | "two-hashes" :: rest => Adder.Gen.main Control.twoHashes "Control.twoHashes" ["Control.Calls"] rest
   -- The kernel the bytes were laid out from: `artifacts/two-powers-plain.form` says which.
   | "two-powers-plain-called" :: rest =>
     Adder.Gen.main Control.twoPowersPlain.kernel "Control.twoPowersPlain.kernel" ["Control.Plain"] rest
@@ -32,5 +34,5 @@ def main (args : List String) : IO UInt32 :=
   | "two-picks-plain" :: rest =>
     Adder.Gen.main Control.twoPicksPlain.kernel "Control.twoPicksPlain.kernel" ["Control.Plain"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain, two-powers, tower, two-picks"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain, two-powers, tower, two-picks, hash-rounds, two-hashes"
     return 1

@@ -143,6 +143,11 @@ inductive Place where
   /-- At this offset, and only where bit node `bit` has the value `value`:
       one of the two places of a write whose offset the bit chooses. -/
   | when (bit value off : Nat)
+  /-- At this offset, a write that was made and is no longer known: what a
+      function that was called wrote. Nothing is found where it reaches,
+      and what it reaches hides the older writes there, which may have
+      been written over. -/
+  | gone (off : Nat)
   deriving DecidableEq
 
 /-- A write the checker remembers: from `place` on lie `len` bytes of the
@@ -178,6 +183,7 @@ def Place.reach (asm : Option (Nat × Nat)) : Place → Reach
     match asm with
     | some (b', v') => if b' = b then (if v' = v then .here off else .absent) else .maybe off
     | none => .maybe off
+  | .gone off => .maybe off
 
 /-- The tag of the word whose byte lies at offset `k`, and which byte of it:
     from the latest write that reaches `k`. Nothing where that write may

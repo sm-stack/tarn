@@ -457,7 +457,7 @@ one KECCAK256 and the next, the hash included:
 | a hash of | the verifier's statements | Adder |
 |---|---:|---:|
 | a tree's level, written out | 165 (159 to 168) | 176 (174 to 176) |
-| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 230 |
+| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 221 |
 | a chain's step after the first | 63 | 63 |
 
 A call of eight levels is 1,690 gas with its statements and 1,470 here;
@@ -471,8 +471,10 @@ eight levels and one of four, divided by four; the call of four goes
 through one more test of the selector, so that difference is less than
 four levels.
 
-A loop's turn writes the tree's word again, 9 gas: what memory holds is
-not kept from one turn to the next.
+The tree's word is stored once, before the loop, and each turn's hash finds
+it in memory: the 8 bytes of it that no turn writes over are remembered
+at the loop's head as a component of the state that no turn changes.
+That took 9 gas off a turn (230 to 221) for 12 on a call of no level.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -534,7 +536,11 @@ function's code does, as a theorem of its own (`fn<i>_returns`): entered
 with the arguments and a return address that is a JUMPDEST, over anything,
 it comes to that address with the results in the arguments' place. The
 statement is about the code alone, and is what an inlined form in a
-Solidity contract would use. Memory is forgotten across a call.
+Solidity contract would use. It names the stretches of memory the
+function may write (`region<i>`) and says the rest is as the caller had
+it: after a call the caller's memory is known as before, but for those
+stretches, where a write that is no longer known hides what was there
+(`gone`).
 
 | `hashUpTo5` of the Poseidon2 example | size | one permutation | two | check |
 |---|---:|---:|---:|---|
@@ -560,6 +566,7 @@ each build happened to be scheduled.
       Read.lean        reads the function (untrusted)
       PlainProps.lean  lemmas about that arithmetic, for proofs of a function
       Loop.lean        the rule for a loop with an input number of turns
+      Frame.lean       what a stretch of checked code leaves of memory
       Call.lean        the rule for a call of a function of the kernel
       Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly
@@ -669,9 +676,10 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - A loop body reads a table of constants by the turns left, so the last
   turn reads the first entry. The index is masked to a power of two (6 gas
   a read) rather than proved in range from a bound on the count, and the
-  table is padded to that size in memory. Its only other use of memory is
-  the words of a hash, stored and hashed within the turn: no value is kept
-  in memory from one turn to the next.
+  table is padded to that size in memory. Its other use of memory is the
+  words of a hash, stored and hashed within the turn; a part of the hash
+  that is a component of the state no turn changes is stored once before
+  the loop. No value a turn computes is kept in memory for the next.
 - A branch becomes a jump, never a branch-free select, but for the two
   words of a hash that a bit puts in order. A loop's body holds no branch
   at all: a `choose` there is refused unless it is that. An input read on both sides of
@@ -681,10 +689,12 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   once and called. The optimizer does not find a repeated computation by
   itself: a function is one the source marks. A function's body may
   branch but holds no requirement (it gives the condition as a result,
-  and the caller requires it), and its results come back on the stack; a
-  call forgets what the checker knew of memory, so a loop whose body
-  calls a function reads no table, and a function is given what it needs
-  as arguments. A function of a contract of several functions
+  and the caller requires it), and its results come back on the stack. A
+  call leaves the caller's memory outside the stretches the function may
+  write, which are part of what is proved of the function, so a loop
+  whose body calls a function may read a table; inside those stretches
+  the caller knows nothing after the call. A function is given what it
+  needs as arguments, on the stack. A function of a contract of several functions
   (`contract`) is not yet laid out. A plain function kept as a function
   takes and gives words: an argument is reduced before the call.
 - Kernels that branch, loop on an input, use words or require anything are

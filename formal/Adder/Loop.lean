@@ -89,6 +89,109 @@ theorem memOk_lits {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node
     obtain ⟨x, rfl⟩ := byteTag_lit mt hl k t i ht
     exact ⟨v, hv, hb⟩
 
+/-! ### Memory read under other tags
+
+A loop's head may keep writes whose words are not literals: a word stored
+before the loop that the body knows as a component of its state which no
+turn changes. The write is the same, at the same place; its tag is read in
+the body's own nodes. -/
+
+/-- `hs` is `ms` with each write's tag read through `rel`: the same places,
+    all literal offsets, the same lengths and bytes. -/
+def retagOk (rel : Tag → Tag → Bool) : List Seg → List Seg → Bool
+  | [], [] => true
+  | h :: hs, m :: ms =>
+    (match h.place with
+      | .lit _ => true
+      | _ => false) && decide (m.place = h.place) && decide (m.len = h.len) && decide (m.start = h.start) &&
+      rel h.tag m.tag && retagOk rel hs ms
+  | _, _ => false
+
+theorem retag_lits {rel : Tag → Tag → Bool} : ∀ (hs ms : List Seg), retagOk rel hs ms = true →
+    ∀ w, w ∈ hs → ∃ off, w.place = .lit off
+  | [], [], _, _, hw => by simp at hw
+  | [], _ :: _, h, _, _ => by simp [retagOk] at h
+  | _ :: _, [], h, _, _ => by simp [retagOk] at h
+  | x :: hs, m :: ms, h, w, hw => by
+      simp only [retagOk, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hw with rfl | hw'
+      · have hp := h.1.1.1.1.1
+        split at hp
+        · rename_i off hpl
+          exact ⟨off, hpl⟩
+        · cases hp
+      · exact retag_lits hs ms h.2 w hw'
+
+theorem retag_word {rel : Tag → Tag → Bool} : ∀ (hs ms : List Seg), retagOk rel hs ms = true →
+    ∀ o f, wordTag none hs o = some f → ∃ a, wordTag none ms o = some a ∧ rel f a = true
+  | [], [], _, _, _, h => by simp [wordTag] at h
+  | [], _ :: _, h, _, _, _ => by simp [retagOk] at h
+  | _ :: _, [], h, _, _, _ => by simp [retagOk] at h
+  | x :: hs, m :: ms, h, o, f, hf => by
+      simp only [retagOk, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨hp, hmp⟩, hml⟩, hms⟩, hrel⟩, hrest⟩ := h
+      split at hp
+      · rename_i off hpl
+        simp only [wordTag, hpl, Place.reach] at hf
+        simp only [wordTag, hmp, hpl, Place.reach, hml, hms]
+        split at hf
+        · rename_i hc
+          cases hf
+          rw [if_pos hc]
+          exact ⟨m.tag, rfl, hrel⟩
+        · rename_i hc
+          rw [if_neg hc]
+          split at hf
+          · rename_i hd
+            rw [if_pos hd]
+            exact retag_word hs ms hrest o f hf
+          · cases hf
+      · cases hp
+
+theorem retag_byte {rel : Tag → Tag → Bool} : ∀ (hs ms : List Seg), retagOk rel hs ms = true →
+    ∀ k f i, byteTag none hs k = some (f, i) → ∃ a, byteTag none ms k = some (a, i) ∧ rel f a = true
+  | [], [], _, _, _, _, h => by simp [byteTag] at h
+  | [], _ :: _, h, _, _, _, _ => by simp [retagOk] at h
+  | _ :: _, [], h, _, _, _, _ => by simp [retagOk] at h
+  | x :: hs, m :: ms, h, k, f, i, hf => by
+      simp only [retagOk, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨hp, hmp⟩, hml⟩, hms⟩, hrel⟩, hrest⟩ := h
+      split at hp
+      · rename_i off hpl
+        simp only [byteTag, hpl, Place.reach] at hf
+        simp only [byteTag, hmp, hpl, Place.reach, hml, hms]
+        split at hf
+        · rename_i hc
+          cases hf
+          rw [if_pos hc]
+          exact ⟨m.tag, rfl, hrel⟩
+        · rename_i hc
+          rw [if_neg hc]
+          exact retag_byte hs ms hrest k f i hf
+      · cases hp
+
+/-- What is promised of memory under one reading of the tags is promised
+    under another, where each tag's word under the first is its word under
+    the second. -/
+theorem memOk_retag {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
+    {rel : Tag → Tag → Bool} {hs ms : List Seg} {mem : Nat → Nat}
+    (hrel : ∀ f a v, rel f a = true → TagOk μ cd L env g a v → TagOk μ' cd L' env' g' f v)
+    (h : retagOk rel hs ms = true) (hm : MemOk μ cd L env g ms mem) : MemOk μ' cd L' env' g' hs mem := by
+  intro asm _
+  obtain ⟨ew, eb⟩ := tags_at asm hs (retag_lits hs ms h)
+  obtain ⟨hW, hB⟩ := hm none trivial
+  constructor
+  · intro o t ht
+    rw [ew] at ht
+    obtain ⟨a, ha, hr⟩ := retag_word hs ms h o t ht
+    exact hrel t a _ hr (hW o a ha)
+  · intro k t i ht
+    rw [eb] at ht
+    obtain ⟨a, ha, hr⟩ := retag_byte hs ms h k t i ht
+    obtain ⟨v, hv, hb⟩ := hB k a i ha
+    exact ⟨v, hrel t a v hr hv, hb⟩
+
+
 /-! ### From one turn to the next -/
 
 /-- A slot of the loop-head state `f` against what the body leaves there, `b`:
@@ -105,10 +208,17 @@ def slotStep (c : Ctx) (next : List Nat) (size : Nat) (f b : Tag) : Bool :=
   | .exact k, .pred k' => k == size && k' == size
   | _, _ => false
 
-/-- The body's end state is the loop-head state, one turn later. -/
+/-- Every write remembered at a loop's head says the same a turn later: it
+    is at a literal offset, and its word is a literal, a calldata word, or
+    a component of the state that the turn leaves as it is. -/
+def memKept (c : Ctx) (next : List Nat) (size : Nat) (ws : List Seg) : Bool := retagOk (slotStep c next size) ws ws
+
+/-- The body's end state is the loop-head state, one turn later. Of memory
+    the head remembers what the turn did not write over, each write one
+    that says the same of the next turn. -/
 def stepOk (c : Ctx) (next : List Nat) (size : Nat) (head back : CState) : Bool :=
   decide (back.pc = head.pc) && all2 (slotStep c next size) head.tags back.tags &&
-    memSub head.mem back.mem && memLits head.mem
+    memSub head.mem back.mem && memKept c next size head.mem
 
 theorem slotStep_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {next : List Nat} {size r : Nat} {σ : List Nat} (f b : Tag) (v : Nat)
@@ -153,10 +263,10 @@ theorem step_transfer {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body 
     (h : stepOk c next size head back = true) (hb : StateOk μ cd Lb (loopEnv size σ (r + 1)) body back m) :
     StateOk μ cd Lb (loopEnv size (turn μ cd Lb body next size (r + 1) σ) r) body head m := by
   simp only [stepOk, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hlits⟩ := h
+  obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hkept⟩ := h
   obtain ⟨mpc, mst, mmem⟩ := hb
   refine ⟨by rw [mpc, hpc], all2_rel (slotStep_sound hc) _ _ _ hslots mst, ?_⟩
-  exact memOk_lits _ _ hlits (memOk_sub hsame mmem)
+  exact memOk_retag (fun f a v hr hv => slotStep_sound hc f a v hr hv) hkept (memOk_sub hsame mmem)
 
 /-- LOOP. Three checks of the body, each done once: the head forks on the
     counter, the taken side comes back to the head, and what it brings back is
@@ -296,6 +406,25 @@ theorem entry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body 
   obtain ⟨mpc, mst, mmem⟩ := hm
   refine ⟨by rw [mpc, hpc], all2_rel (slotEntry_sound hg hc) _ _ _ hslots mst, ?_⟩
   exact memOk_lits _ _ hlits (memOk_sub hsame mmem)
+
+/-- The same, where the head remembers writes whose words are components
+    of the state: `mid` is those writes as the state before the loop has
+    them, each then read as the component it starts. -/
+def entryKeeps (μ : Nat) (cg c : Ctx) (init : List Nat) (size count : Nat) (before head : CState) (mid : List Seg) :
+    Bool :=
+  decide (head.pc = before.pc) && all2 (slotEntry μ cg c init size count) head.tags before.tags &&
+    memSub mid before.mem && retagOk (slotEntry μ cg c init size count) head.mem mid
+
+theorem entry_keeps [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) (hc : CtxOk body c)
+    {init : List Nat} {size count : Nat} {before head : CState} {mid : List Seg} {m : Machine}
+    (h : entryKeeps μ cg c init size count before head mid = true) (hm : StateOk μ cd L env g before m) :
+    StateOk μ cd Lb (loopEnv size (init.map (den μ cd L env g)) (den μ cd L env g count)) body head m := by
+  simp only [entryKeeps, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hpc, hslots⟩, hsame⟩, hretag⟩ := h
+  obtain ⟨mpc, mst, mmem⟩ := hm
+  refine ⟨by rw [mpc, hpc], all2_rel (slotEntry_sound hg hc) _ _ _ hslots mst, ?_⟩
+  exact memOk_retag (fun f a v hr hv => slotEntry_sound hg hc f a v hr hv) hretag (memOk_sub hsame mmem)
 
 /-! ### Out of the loop -/
 

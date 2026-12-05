@@ -175,7 +175,10 @@ Decisions already made; do not reopen them without being asked:
   write at an offset that is a node being remembered as two, one for
   each value of the bit; or a node plus a number (`Place.past`), which
   has a shape and no rule yet: nothing makes one, and nothing under one
-  would be read.
+  would be read; or a write that was made and is no longer known
+  (`Place.gone`), which a call leaves over each stretch the function
+  called may write: nothing is found where it reaches, and it hides the
+  older writes there.
   A read is made with a bit's value given or with none (`Place.reach`):
   with none, a write a bit places hides what it may reach, and is found
   nowhere. A store takes only a tag whose bound is below 2^256, since 32
@@ -188,9 +191,13 @@ Decisions already made; do not reopen them without being asked:
   checker passes reads them. So a state may drop writes (`memSub`,
   `memOk_sub`: what the smaller list finds, the larger finds the same,
   and the smaller has only literal places), and a loop's head does: it
-  keeps the literal words still read as written, a table, and forgets
-  what a turn or the code before the loop wrote. A turn may therefore
-  write memory of its own. The join of a branch drops writes the same
+  keeps the literal words still read as written, a table, and the bytes
+  no turn writes over of a word that is a component of the state no turn
+  changes (`memKept`: each write says the same a turn later; at the
+  entry the write is read as the body's node for the component,
+  `entryKeeps` with `retagOk` and `memOk_retag`), and forgets what else a
+  turn or the code before the loop wrote. A turn may therefore write
+  memory of its own. The join of a branch drops writes the same
   way where its sides wrote differently (`chooseOk`); the generator then
   keeps none.
 - The rules on bytes of memory are one function (`cbytes`, with
@@ -337,8 +344,11 @@ Decisions already made; do not reopen them without being asked:
   from `window` on, each word stored so that its bytes come in place
   (`Builder::hash_of`): it keeps what the bytes of that stretch hold, by
   region, and does not store again a part that is there (a region
-  forgets at a branch, a loop or a hash of whole words; a loop's body
-  starts with nothing); a part of one byte, the last of its word, is an
+  forgets at a branch, a loop, a call or a hash of whole words; a loop's
+  body starts with the parts that are components of the state no turn
+  changes and no store of a turn runs over, which are stored once
+  before the loop: `LoopIds::pre`, 9 gas a turn off the tree loop of
+  `examples/sphincs`, 230 to 221, for 12 on a call of no turn); a part of one byte, the last of its word, is an
   MSTORE8; a word stored whole runs over what lies beside its part, so
   the stores go in an order where each part is written after every
   store that runs over it. Two parts that are a `choose` on a bit and
@@ -459,7 +469,7 @@ Decisions already made; do not reopen them without being asked:
   gives, of the code alone, and `fn_code` proves it; `call_to` is the
   rule at a call (`callOk`: the argument slots exactly the nodes, a
   literal return address that is a JUMPDEST, the results the `wcall`
-  nodes). A call forgets memory. Rules that end in `_to` (`seg_to`,
+  nodes). Rules that end in `_to` (`seg_to`,
   `loop_to`, `forkVal_to`) are those of `Sound.lean` and `Loop.lean`
   said of any set of machines that goes back a step (`Back`) and not of
   reaching one outcome: a function's code is followed with them, and a
@@ -468,6 +478,30 @@ Decisions already made; do not reopen them without being asked:
   the loop, so that only literals and calldata words lie under a loop's
   state as before. `Gen.tamperCalls` writes the five cases only these
   rules refuse (`examples/control`, `make tamper`).
+- A call leaves the caller's memory outside what the function may write.
+  The checker only adds to the writes it remembers, and memory changes
+  only where the writes added reach (`cstep_grew`, in `Frame.lean`: the
+  frame of each instruction of the model, `execI_frame`, and what each
+  rule of the checker adds for it). So a stretch of code whose added
+  writes all lie in a region leaves every byte outside it (`writesIn`,
+  `Kept`). A function's code is proved of the sets of machines that go
+  back a step that keeps memory outside its region (`BackIn`; `seg_in`,
+  `forkVal_in`, `loop_in`, `under_in`, `call_in`, `ret_fn_in` are the
+  `_to` rules for a region, each piece with its `writesIn` check), so
+  `FnCode` says the region with the rest: the code comes to the return
+  address with memory as it was outside `R`. The generator computes the
+  region from the writes of the function's pieces, those of the
+  functions it calls among them (`regionSub`), and writes it as
+  `region<i>`. After a call the caller's state remembers what it did,
+  under a write no longer known over each stretch of the region
+  (`gone`, `memOk_gone`): a write made before the call where the
+  function may have written is hidden, not dropped, so that no older
+  write shows again. `tamper-calls` has the case: the state after a call
+  without those, where the caller's own word is found again
+  (`examples/control`, `twoHashes`). Each unit of code, the kernel and
+  each function, keeps its tables in memory of its own after the words
+  any of them hashes, so that a loop whose turn calls a function reads
+  its table after the call (`hashRounds`).
 - Each artifact with a function keeps the function's code as a statement
   of its own, `fn<i>_returns`, about the code alone: entered with the
   arguments and a return address that is a JUMPDEST, over anything, it
@@ -498,8 +532,7 @@ Decisions already made; do not reopen them without being asked:
   `forkVal_to` and `choose_sound` are the rules, and no rule was added
   (`twoPicks`, `twoPicksPlain` in `examples/control`).
 - Still not laid out: a requirement in a function; a function of a
-  contract of several functions; results in memory. A loop whose body
-  calls reads no table, since a call forgets memory. A requirement in a
+  contract of several functions; results in memory. A requirement in a
   function needs a meaning in `Lang.lean` for what a call does where the
   body's requirement fails, a second way out in `FnCode` (it reverts
   with that data), the order of the caller's requirements and the
@@ -582,8 +615,9 @@ node of the kernel, its state is residues, words or both, its body sees
 only its state and the turns left. A function is a body called on some
 arguments; a loop inside a loop is a loop in a function the outer loop's
 body calls. A revert carries
-bytes fixed in the kernel. Memory a kernel writes, memory kept from one
-turn of a loop to the next and precompiles are goals, not features.
+bytes fixed in the kernel. Memory a kernel writes, a value a turn of a
+loop computes kept in memory for the next and precompiles are goals, not
+features.
 
 ## Commands
 
@@ -625,8 +659,10 @@ the Rust check (`lift.rs`) runs first.
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
   (its soundness), `Refine.lean` (the upper check and its soundness),
   `Loop.lean` (the rule for a loop with an input number of
-  turns), `Call.lean` (the rule for a call of a function of the kernel,
-  and what a function's code does as a statement of its own),
+  turns), `Frame.lean` (what a stretch of checked code leaves of memory,
+  and the rules for a region), `Call.lean` (the rule for a call of a
+  function of the kernel, and what a function's code does as a statement
+  of its own),
   `Dispatch.lean` (the rules for a contract of several functions),
   `Plain.lean` (the arithmetic of a kernel written as a function),
   `Expr.lean` (such a function as a body and as nodes, and that they

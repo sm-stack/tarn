@@ -142,3 +142,50 @@ contract TwoPicks {
         return addmod(picked(c, x), picked(d, x), PRIME);
     }
 }
+
+/// From `x`, `n` times `y := keccak256(y, c)` with the turn's constant from
+/// the table of `Rounds`: a loop that reads a table and calls a function
+/// that writes memory.
+contract HashRounds {
+    bytes constant TABLE =
+        hex"0101010101010101010101010101010101010101010101010101010101010101"
+        hex"0202020202020202020202020202020202020202020202020202020202020202"
+        hex"0303030303030303030303030303030303030303030303030303030303030303"
+        hex"0404040404040404040404040404040404040404040404040404040404040404"
+        hex"0505050505050505050505050505050505050505050505050505050505050505"
+        hex"0606060606060606060606060606060606060606060606060606060606060606"
+        hex"0707070707070707070707070707070707070707070707070707070707070707"
+        hex"0808080808080808080808080808080808080808080808080808080808080808"
+        hex"0909090909090909090909090909090909090909090909090909090909090909"
+        hex"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+        hex"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+        hex"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+        hex"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+        hex"0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"
+        hex"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        hex"1010101010101010101010101010101010101010101010101010101010101010";
+
+    function hashed(uint256 a, uint256 b) internal pure returns (uint256) {
+        return uint256(keccak256(abi.encode(a, b)));
+    }
+
+    function hashRounds(uint256 x, uint256 n) external pure returns (uint256 y) {
+        require(n < 17);
+        bytes memory table = TABLE;
+        y = x;
+        for (uint256 r = n; r > 0; --r) {
+            uint256 c;
+            assembly ("memory-safe") {
+                c := mload(add(table, shl(5, r)))
+            }
+            y = hashed(y, c);
+        }
+    }
+}
+
+/// `keccak256(keccak256(a, b), b)`.
+contract TwoHashes {
+    function twoHashes(uint256 a, uint256 b) external pure returns (uint256) {
+        return uint256(keccak256(abi.encode(keccak256(abi.encode(a, b)), b)));
+    }
+}

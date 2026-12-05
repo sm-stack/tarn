@@ -35,6 +35,8 @@ import Control.TwoPowersPlainArtifact
 import Control.TowerPlainArtifact
 import Control.TwoPicksArtifact
 import Control.TwoPicksPlainArtifact
+import Control.HashRoundsArtifact
+import Control.TwoHashesArtifact
 
 open Adder
 
@@ -248,5 +250,46 @@ theorem twoPicksPlain_bytecode (cd : Call) :
 /-- info: 'Control.twoPicksPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms twoPicksPlain_bytecode
+
+/-! Functions that write memory. `hashRounds` is a loop that reads a table
+    and, in each turn, calls a function that hashes two words: the table
+    is still in memory after each call. In `twoHashes` the kernel's own hash
+    and the function's take their words from the same memory. Both
+    theorems hold for every hash function: `Chain` in `Lang.lean`. -/
+
+example : (compile hashRounds).modulus = P := rfl
+example : (compile twoHashes).modulus = P := rfl
+
+/-- The bytes compiled from `hashRounds`. -/
+def hashRoundsCode : List Nat := HashRoundsArtifact.code
+
+/-- On every calldata the code does what `hashRounds` says: it reverts
+    where the count is 17 or more, and else returns the word after that
+    many turns. -/
+theorem hashRounds_bytecode (cd : Call) : Runs cd hashRoundsCode (outcome hashRounds cd) :=
+  HashRoundsArtifact.runs cd
+
+/-- info: 'Control.hashRounds_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms hashRounds_bytecode
+
+/-- The bytes compiled from `twoHashes`. -/
+def twoHashesCode : List Nat := TwoHashesArtifact.code
+
+/-- On every calldata the code returns what `twoHashes` denotes. -/
+theorem twoHashes_bytecode (cd : Call) : Returns cd twoHashesCode (denote twoHashes cd) :=
+  TwoHashesArtifact.returns cd
+
+/-- info: 'Control.twoHashes_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoHashes_bytecode
+
+/-! `TwoHashesArtifact.fn0_returns` says what the function's code leaves of
+    memory too: every byte outside `TwoHashesArtifact.region0`, the 64 bytes
+    it stores its two words in, is as the caller had it. -/
+
+/-- info: 'Control.TwoHashesArtifact.fn0_returns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms TwoHashesArtifact.fn0_returns
 
 end Control

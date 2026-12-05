@@ -7,6 +7,7 @@ import Adder.Build
 import Adder.Export
 import Adder.Gen
 import Adder.Loop
+import Adder.Frame
 import Adder.Dispatch
 import Adder.Call
 import Adder.Refine

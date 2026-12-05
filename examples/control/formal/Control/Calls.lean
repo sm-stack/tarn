@@ -11,6 +11,7 @@ a loop runs inside a loop, through a function.
 written out where it is called, as a kernel with no call.
 -/
 import Adder.Build
+import Control.Rounds
 
 open Adder
 
@@ -85,5 +86,48 @@ def twoPicks : K (List V) := do
   let a ← pick.one [c, x] []
   let b ← pick.one [d, x] []
   return [← a + b]
+
+/-- The hash of two words: a function that writes memory, where a hash
+    takes its words from. -/
+def hashed : K Fn :=
+  fnOf 0 2 fun _ ws =>
+    match ws with
+    | [a, b] => do return ([], [← hashWords [a, b]])
+    | _ => pure ([], [])
+
+/-- The one word of a call that gives one. -/
+def wordOf (f : Fn) (ws : List Word) : K Word := do
+  let (_, out) ← f.call [] ws
+  match out with
+  | [w] => return w
+  | _ => num 0
+
+/-- From `x`, `n` times `y := hash(y, c)`, where `c` is the turn's constant
+    from a table: a loop that reads a table and calls a function that
+    writes memory. The table is copied into memory once, before the loop,
+    and is still there after each call: the function writes elsewhere. -/
+def hashRounds : K (List V) := do
+  let hash ← hashed
+  let x ← argWord 0
+  let n ← argWord 1
+  require (← below n (← num 17))
+  let (_, out) ← loopOf n [] [x] fun turn _ ws =>
+    match ws with
+    | [y] => do
+      let c ← turn.entry roundConstants
+      return ([], [← wordOf hash [y, c.asWord]])
+    | _ => pure ([], ws)
+  return out.map Word.asOutput
+
+/-- `hash(hash(a, b), b)`, the inner hash the kernel's own and the outer one
+    a call: the kernel wrote its two words where the function then writes
+    its own, so what the checker knew of that memory is gone after the
+    call. -/
+def twoHashes : K (List V) := do
+  let hash ← hashed
+  let a ← argWord 0
+  let b ← argWord 1
+  let first ← hashWords [a, b]
+  return [(← wordOf hash [first, b]).asOutput]
 
 end Control

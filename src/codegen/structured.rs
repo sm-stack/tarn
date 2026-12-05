@@ -17,7 +17,13 @@
 //!
 //! A loop body may read a table of constants by the turns left. The tables
 //! follow the code as data, are copied into memory before the loop, and stay
-//! there untouched.
+//! there untouched. Each unit of code, the kernel and each function, keeps
+//! its tables in memory of its own, after the words any of them hashes: a
+//! function a turn calls then writes none of the caller's.
+//!
+//! A part of a hash that is a component of a loop's state no turn changes
+//! is stored once before the loop, where no store of a turn runs over it
+//! (`LoopIds::pre`): the checker's head keeps those bytes.
 //!
 //! Besides the bytes this writes a plan: the pieces the code falls into, with
 //! their step counts and the nodes their instructions compute. The Lean
@@ -40,8 +46,7 @@
 //! with that part of the stack put aside.
 //!
 //! Not done: an input read on both sides of a branch is loaded before it,
-//! even if one side could do without; a loop may not sit inside a branch;
-//! a loop whose body calls reads no table.
+//! even if one side could do without; a loop may not sit inside a branch.
 //!
 //! A loop tests its counter below its body and is entered at the test, one
 //! jump a turn. Where each slot of its state lies at the test, and whether a
@@ -76,6 +81,8 @@ pub struct Structured {
     /// Places holding the entry of a function, and the function's number:
     /// filled in where the function's code is placed.
     pub calls: Vec<(usize, usize)>,
+    /// Where the memory it keeps its tables in ends.
+    pub memory_end: usize,
 }
 
 /// A function of a kernel, laid out once: how many arguments it takes and
@@ -138,6 +145,10 @@ struct LoopIds {
     /// makes and nothing else in the turn reads. When in the turn each runs
     /// is the layout's to choose.
     moved: Vec<(usize, usize)>,
+    /// Words stored once before the loop, each at its offset: the parts of
+    /// a hash in the body that no turn changes and no store of a turn runs
+    /// over. A turn then finds them in memory.
+    pre: Vec<(u32, usize)>,
 }
 
 impl LoopIds {
@@ -463,6 +474,7 @@ impl<'a> Emitter<'a> {
             }
             if let Some(&l) = self.first.get(&id) {
                 self.enter(l).values().for_each(|v| into[v as usize] += 1);
+                self.stored_before(l).iter().flat_map(|op| op.values()).for_each(|v| into[v as usize] += 1);
             }
             if region == 0 {
                 into[id] += self.required.iter().filter(|(node, _)| *node == id).count() as u32;
@@ -564,6 +576,21 @@ impl<'a> Emitter<'a> {
         Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
     }
 
+    /// The stores made once before loop `l`: each word its turns find in
+    /// memory, at its offset.
+    fn stored_before(&self, l: usize) -> Vec<Op> {
+        let store = |&(v, offset): &(u32, usize)| {
+            let (req, imms) = match self.low.ops[v as usize] {
+                LOp::Const(c) | LOp::Num(c) if !self.pinned(v) => (vec![IMM], vec![c]),
+                _ => (vec![v], vec![]),
+            };
+            let mut tail = push_bytes(U256::from(offset));
+            tail.push(0x52);
+            Op { req, imms, commutes: false, result: None, tail, gas: 6, wit: None, places: vec![], more: vec![], call: None }
+        };
+        self.loops[l].pre.iter().map(store).collect()
+    }
+
     /// Lay out loop `l`: its head, its body, and the way out.
     fn lay_loop(&mut self, l: usize, at: At, need: &mut Vec<u32>) -> Result<At, String> {
         let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
@@ -600,6 +627,7 @@ impl<'a> Emitter<'a> {
             need[loaded as usize] += 1;
             entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         }
+        entering.extend(self.stored_before(l));
         entering.push(self.enter(l));
         let at = self.run_with(&entering, at, need, true)?;
         // Under the state the loop's code sees p, constants and calldata
@@ -626,9 +654,6 @@ impl<'a> Emitter<'a> {
             let at = self.settle(At { stack: with, cost: at.cost }, &alive, |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]))?;
             At { stack: at.stack[..under].to_vec(), cost: at.cost }
         };
-        if self.low.loops[l].body.loops.iter().any(|inner| inner.count.is_none()) && !self.tables[l].is_empty() {
-            return Err("a loop that calls a function and reads a table: a call forgets memory".into());
-        }
         if let (LOp::Word(offset), true) = (self.low.ops[count as usize], on_top) {
             self.code.extend(push_bytes(U256::from(offset)));
             self.code.push(0x35);
@@ -805,11 +830,16 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     let mut found = BTreeMap::new();
     gather(low, places, &mut found);
     let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
+    // Each keeps its tables in memory of its own, after the words any of
+    // them hashes or returns: a call leaves the caller's memory outside
+    // what the function writes, and the checker holds it to that.
+    let mut memory = 32 * low.outputs.len().max(low.scratch());
     for (&number, &(body, inside, args)) in &found {
-        let built = emit_unit(body, inside, opt, 0, Some(args), &functions).map_err(|why| format!("function {number}: {why}"))?;
+        let built = emit_unit(body, inside, opt, 0, Some(args), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
+        memory = built.memory_end;
         functions.insert(number, Function { args, results: body.outputs.len(), built });
     }
-    let mut main = emit_unit(low, places, opt, base, None, &functions)?;
+    let mut main = emit_unit(low, places, opt, base, None, &functions, memory)?;
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
         let start = main.code.len();
@@ -837,8 +867,8 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
 /// The kernel itself, or with `function` the body of a function of so many
 /// arguments, which starts with them and a return address on the stack and
 /// ends by jumping there with its results in their place.
-fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<usize>, functions: &BTreeMap<usize, Function>) -> Result<Structured, String> {
-    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions);
+fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<usize>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
     let mut first = emit_with(&[], &shapes);
     // Each loop in turn takes the shape whose turn is cheapest, among those
@@ -918,7 +948,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
-fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<usize>, functions: &BTreeMap<usize, Function>) -> Result<Structured, String> {
+fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<usize>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
     // What a call costs is what the function does.
@@ -1077,17 +1107,17 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
     let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut memory_top = 32 * kept_from;
+    let mut memory_top = memory.max(32 * kept_from);
     let mut first: HashMap<usize, usize> = HashMap::new();
     for (l, lp) in low.loops.iter().enumerate() {
         let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
-            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![] });
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![] });
             tables.push(Vec::new());
             continue;
         };
         if lp.count.is_none() {
             // A function: its code is its own, and a call is one operation.
-            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![] });
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![] });
             tables.push(Vec::new());
             continue;
         }
@@ -1115,6 +1145,26 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         let (ctr, ctr2, spent, loaded) = (fresh(), fresh(), fresh(), fresh());
 
         // The body sees p where the kernel keeps it, and pushes its own constants.
+        // The parts of the body's hash that are components of the state no
+        // turn changes, kept as words: (the word, where its bytes begin,
+        // the first of its bytes and how many, the value it starts from).
+        let hashes: Vec<Parts> = lp.body.ops.iter().filter_map(|op| match *op {
+            LOp::HashOf(parts) | LOp::HashPair(parts, ..) => Some(parts),
+            _ => None,
+        }).collect();
+        let mut seeds: Vec<(u32, usize, (u8, u8), u32)> = Vec::new();
+        if let [parts] = hashes[..] {
+            let (words, cuts) = (parts.words(), parts.cuts());
+            let (_, at) = window(&cuts);
+            for i in 0..cuts.len() {
+                if let LOp::Var(j) = lp.body.ops[words[i] as usize] {
+                    let j = j as usize;
+                    if cuts[i].1 > 0 && lp.words.get(j) == Some(&true) && lp.body.outputs.get(j) == Some(&words[i]) {
+                        seeds.push((words[i], at[i], cuts[i], lp.init[j]));
+                    }
+                }
+            }
+        }
         let mut inner = Builder::new(&lp.body, &body_opt);
         inner.pin = false;
         inner.fn_gas = cost_of(&places.inner[l].number, &lp.body.loops);
@@ -1131,10 +1181,37 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
         inner.table_base = placed.iter().map(|&(place, _)| place).collect();
         tables.push(placed);
+        // The body is built as if memory held those parts; one that a store
+        // of the turn runs over is stored in the turn after all, and is then
+        // not stored before the loop.
         let mut ops = Vec::new();
-        for id in 0..nb as usize {
-            inner.node(id, &mut ops);
+        loop {
+            let mut tried = Builder::new(&lp.body, &body_opt);
+            tried.pin = false;
+            tried.fn_gas = inner.fn_gas.clone();
+            tried.table_base = inner.table_base.clone();
+            if !seeds.is_empty() {
+                let top = seeds.iter().map(|&(_, at, cut, _)| at + cut.1 as usize).max().unwrap_or(0);
+                let mut held = vec![None; top];
+                for &(word, at, cut, _) in &seeds {
+                    (0..cut.1 as usize).for_each(|j| held[at + j] = Some((word, cut.0 + j as u8)));
+                }
+                tried.held.insert(0, held);
+                tried.seeded = seeds.iter().map(|&(word, at, ..)| (word, at)).collect();
+            }
+            ops.clear();
+            for id in 0..nb as usize {
+                tried.node(id, &mut ops);
+            }
+            let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
+            if found == seeds.len() {
+                inner = tried;
+                break;
+            }
+            seeds.retain(|&(word, at, ..)| tried.seed_used.contains(&(word, at)));
         }
+        seeds.sort_by_key(|&(_, at, cut, _)| at - cut.0 as usize);
+        let pre: Vec<(u32, usize)> = seeds.iter().map(|&(_, at, cut, from)| (from, at - cut.0 as usize)).collect();
         let (inner_p, outer_p, inner_counter) = (inner.p, b.p, inner.ptr);
         let global = |v: u32| {
             if v & IMM != 0 {
@@ -1185,7 +1262,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             }
             moved.push((at, makers.iter().map(|&j| j + 1).max().unwrap_or(0)));
         }
-        loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved });
+        loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre });
     }
     position.resize(values as usize, 0);
 
@@ -1263,5 +1340,5 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         e.code[at + 1] = target as u8;
         jumps.push(at);
     }
-    Ok(Structured { code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls })
+    Ok(Structured { code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top })
 }

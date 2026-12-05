@@ -91,6 +91,10 @@ theorem fnAt1 : bodyAt lowBodies 1 = some ⟨lowBody1, lowNext1⟩ := rfl
 
 def enter1 : CState := ⟨115, [.exact 2, .exact 0, .exact 1], []⟩
 
+/-- The stretches of memory the function may write, each an offset and a
+    length: it leaves the rest of memory as it finds it. -/
+def region1 : Region := []
+
 def s1 : CState := ⟨199, [.exact 1, .exact 0, .lit 0x1, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .exact 2], []⟩
 
 def w2 : List Nat := [
@@ -122,10 +126,14 @@ def s9 : CState := ⟨199, [.pred 2, .is 1, .is 3, .lit 0x30644e72e131a029b85045
 def w10 : List Nat := [
   3]
 
-def w12 : List Nat := [
+def s12 : CState := ⟨210, [.exact 2, .is 4], []⟩
+
+def w13 : List Nat := [
 ]
 
 theorem seg0 : segOk μ fn1 8 enter1 s1 w2 = true := by decide +kernel
+
+theorem wr0 : writesIn region1 enter1 s1 = true := by decide +kernel
 
 theorem bodies0 : bodyAt lowBodies 0 = some ⟨nodes0, next0⟩ := by decide +kernel
 
@@ -139,7 +147,11 @@ theorem entry0 : entryOk μ fn1 inside0 [3, 0] 2 1 s3 s4 = true := by decide +ke
 
 theorem fork0 : forkOk μ inside0 3 s4 2 s5 s6 [] = true := by decide +kernel
 
+theorem wrf0 : writesIn region1 s4 s5 = true := by decide +kernel
+
 theorem turn0 : segOk μ inside0 9 s5 s9 w10 = true := by decide +kernel
+
+theorem wrt0 : writesIn region1 s5 s9 = true := by decide +kernel
 
 theorem step0 : stepOk inside0 next0 2 s4 s9 = true := by decide +kernel
 
@@ -147,33 +159,40 @@ theorem exit0 : exitOk fn1 inside0 0 1 [3, 0] 2 s6 s7 = true := by decide +kerne
 
 theorem under0 : underOk 4 s1 s3 s7 s8 = true := by decide +kernel
 
-theorem ret11 : retOk μ fn1 lowNext1 2 [0] 5 s8 w12 = true := by decide +kernel
+theorem seg11 : segOk μ fn1 5 s8 s12 w13 = true := by decide +kernel
+
+theorem wr11 : writesIn region1 s8 s12 = true := by decide +kernel
+
+theorem ret11 : retOk μ fn1 lowNext1 2 [0] 0 s12 [] = true := by decide +kernel
 
 /-- What the code of function 1 does: from its entry, with the arguments and a
-    return address in its slots, it comes to that address with its results. -/
+    return address in its slots, it comes to that address with its results,
+    and memory outside its region as it was. -/
 theorem fncode1 (cd : Call) :
-    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 1) lowBody1 lowNext1 2 115 [2, 0, 1] [0] :=
+    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 1) lowBody1 lowNext1 2 115 [2, 0, 1] [0] region1 :=
   fn_code (c := fn1) (by decide +kernel) fun args hk ρ hρ _ hQ _ h kont =>
-  (seg_to fn1_ok hQ seg0 h fun _ a0 =>
-  under_to hQ under0 a0
-  (fun _ hQ0 _ p0 kont0 => loop_to (Lb := loopsBelow μ cd lowBodies 0) inside0_ok hQ0 fork0
-    (fun _ _ _ t0 k0 => seg_to inside0_ok hQ0 turn0 t0 k0) step0 (den μ cd (loopsBelow μ cd lowBodies 1) (callEnv (args ++ [ρ])) lowBody1 1) _ _
+  (seg_in fn1_ok hQ seg0 wr0 h fun _ a0 =>
+  under_in hQ under0 a0
+  (fun _ hQ0 _ p0 kont0 => loop_in (Lb := loopsBelow μ cd lowBodies 0) inside0_ok hQ0 fork0 wrf0
+    (fun _ _ _ t0 k0 => seg_in inside0_ok hQ0 turn0 wrt0 t0 k0) step0 (den μ cd (loopsBelow μ cd lowBodies 1) (callEnv (args ++ [ρ])) lowBody1 1) _ _
     (entry_transfer fn1_ok inside0_ok entry0 p0) fun _ d0 =>
     kont0 _ (exit_transfer fn1_ok inside0_ok (loop0 cd) exit0 d0))
   fun _ u0 =>
-  (ret_fn fn1_ok hQ ret11 u0 hk hρ kont))
+  (seg_in fn1_ok hQ seg11 wr11 u0 fun _ j11 =>
+  ret_fn_in fn1_ok hQ ret11 j11 hk hρ kont))
 
 /-- FUNCTION 1, of the code alone. Enter at offset 115 with the arguments
     `args` and a return address `ρ` on the stack, the address on top and the
     first argument under it, over anything. If `ρ` is a JUMPDEST and those
     words are words, then whatever outcome is reached from `ρ` with the
     function's results on the stack, the first on top, over what lay under
-    the arguments, and with any memory, is reached from the entry. The
-    results are those of body 1 of the kernel of words applied to `args`. -/
+    the arguments, and with memory as it was outside `region1`, is reached
+    from the entry. The results are those of body 1 of the kernel of words
+    applied to `args`. -/
 theorem fn1_returns (cd : Call) (args : List Nat) (hk : args.length = 2) (ρ : Nat)
     (hρ : isDest ctx.code ρ = true) (hw : ∀ j, j ∈ [2, 0, 1] → nth (args ++ [ρ]) j < W)
     (below : List Nat) (mem : Nat → Nat) (out : Outcome)
-    (hafter : ∀ mem', Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 1) lowBody1 lowNext1 args)) ++ below, mem'⟩ out) :
+    (hafter : ∀ mem', Kept region1 mem mem' → Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 1) lowBody1 lowNext1 args)) ++ below, mem'⟩ out) :
     Reaches cd ctx.code ⟨115, [2, 0, 1].map (nth (args ++ [ρ])) ++ below, mem⟩ out :=
   (fncode1 cd).returns args hk ρ hρ hw below mem out hafter
 
@@ -190,136 +209,157 @@ theorem fnAt2 : bodyAt lowBodies 2 = some ⟨lowBody2, lowNext2⟩ := rfl
 
 def enter2 : CState := ⟨211, [.exact 3, .exact 0, .exact 1, .exact 2], []⟩
 
-def s14 : CState := ⟨221, [.lit 0x73, .lit 0xde, .exact 0, .exact 2, .exact 2, .exact 1, .exact 3], []⟩
+/-- The stretches of memory the function may write, each an offset and a
+    length: it leaves the rest of memory as it finds it. -/
+def region2 : Region := []
 
-def w15 : List Nat := [
+def s15 : CState := ⟨221, [.lit 0x73, .lit 0xde, .exact 0, .exact 2, .exact 2, .exact 1, .exact 3], []⟩
+
+def w16 : List Nat := [
 ]
 
-def s16 : CState := ⟨222, [.is 4, .exact 2, .exact 1, .exact 3], []⟩
+def s17 : CState := ⟨222, [.is 4, .exact 2, .exact 1, .exact 3], []⟩
 
-def s18 : CState := ⟨230, [.lit 0x73, .lit 0xe7, .exact 1, .exact 2, .is 4, .exact 3], []⟩
+def s19 : CState := ⟨230, [.lit 0x73, .lit 0xe7, .exact 1, .exact 2, .is 4, .exact 3], []⟩
 
-def w19 : List Nat := [
+def w20 : List Nat := [
 ]
 
-def s20 : CState := ⟨231, [.is 5, .is 4, .exact 3], []⟩
+def s21 : CState := ⟨231, [.is 5, .is 4, .exact 3], []⟩
 
-def w22 : List Nat := [
+def s23 : CState := ⟨234, [.exact 3, .is 6], []⟩
+
+def w24 : List Nat := [
   6]
 
-theorem seg13 : segOk μ fn2 6 enter2 s14 w15 = true := by decide +kernel
+theorem seg14 : segOk μ fn2 6 enter2 s15 w16 = true := by decide +kernel
 
-theorem call13 : callOk μ fn2 1 [0, 2] [2, 0, 1] [0] [4] 115 222 s14 s16 = true := by decide +kernel
+theorem wr14 : writesIn region2 enter2 s15 = true := by decide +kernel
 
-theorem seg17 : segOk μ fn2 4 s16 s18 w19 = true := by decide +kernel
+theorem call14 : callOk μ fn2 1 [0, 2] [2, 0, 1] [0] [4] 115 222 region1 s15 s17 = true := by decide +kernel
 
-theorem call17 : callOk μ fn2 1 [1, 2] [2, 0, 1] [0] [5] 115 231 s18 s20 = true := by decide +kernel
+theorem sub14 : regionSub region1 region2 = true := by decide +kernel
 
-theorem ret21 : retOk μ fn2 lowNext2 3 [0] 3 s20 w22 = true := by decide +kernel
+theorem seg18 : segOk μ fn2 4 s17 s19 w20 = true := by decide +kernel
+
+theorem wr18 : writesIn region2 s17 s19 = true := by decide +kernel
+
+theorem call18 : callOk μ fn2 1 [1, 2] [2, 0, 1] [0] [5] 115 231 region1 s19 s21 = true := by decide +kernel
+
+theorem sub18 : regionSub region1 region2 = true := by decide +kernel
+
+theorem seg22 : segOk μ fn2 3 s21 s23 w24 = true := by decide +kernel
+
+theorem wr22 : writesIn region2 s21 s23 = true := by decide +kernel
+
+theorem ret22 : retOk μ fn2 lowNext2 3 [0] 0 s23 [] = true := by decide +kernel
 
 /-- What the code of function 2 does: from its entry, with the arguments and a
-    return address in its slots, it comes to that address with its results. -/
+    return address in its slots, it comes to that address with its results,
+    and memory outside its region as it was. -/
 theorem fncode2 (cd : Call) :
-    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 2) lowBody2 lowNext2 3 211 [3, 0, 1, 2] [0] :=
+    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 2) lowBody2 lowNext2 3 211 [3, 0, 1, 2] [0] region2 :=
   fn_code (c := fn2) (by decide +kernel) fun args hk ρ hρ _ hQ _ h kont =>
-  (seg_to fn2_ok hQ seg13 h fun _ a13 =>
-  call_to fn2_ok hQ (args := [0, 2]) (fncode1 cd) (calledBelow_body μ cd fnAt1 2 (by decide)) call13 a13 fun _ h13 =>
-  (seg_to fn2_ok hQ seg17 h13 fun _ a17 =>
-  call_to fn2_ok hQ (args := [1, 2]) (fncode1 cd) (calledBelow_body μ cd fnAt1 2 (by decide)) call17 a17 fun _ h17 =>
-  (ret_fn fn2_ok hQ ret21 h17 hk hρ kont)))
+  (seg_in fn2_ok hQ seg14 wr14 h fun _ a14 =>
+  call_in fn2_ok hQ (args := [0, 2]) (fncode1 cd) (calledBelow_body μ cd fnAt1 2 (by decide)) call14 sub14 a14 fun _ h14 =>
+  (seg_in fn2_ok hQ seg18 wr18 h14 fun _ a18 =>
+  call_in fn2_ok hQ (args := [1, 2]) (fncode1 cd) (calledBelow_body μ cd fnAt1 2 (by decide)) call18 sub18 a18 fun _ h18 =>
+  (seg_in fn2_ok hQ seg22 wr22 h18 fun _ j22 =>
+  ret_fn_in fn2_ok hQ ret22 j22 hk hρ kont)))
 
 /-- FUNCTION 2, of the code alone. Enter at offset 211 with the arguments
     `args` and a return address `ρ` on the stack, the address on top and the
     first argument under it, over anything. If `ρ` is a JUMPDEST and those
     words are words, then whatever outcome is reached from `ρ` with the
     function's results on the stack, the first on top, over what lay under
-    the arguments, and with any memory, is reached from the entry. The
-    results are those of body 2 of the kernel of words applied to `args`. -/
+    the arguments, and with memory as it was outside `region2`, is reached
+    from the entry. The results are those of body 2 of the kernel of words
+    applied to `args`. -/
 theorem fn2_returns (cd : Call) (args : List Nat) (hk : args.length = 3) (ρ : Nat)
     (hρ : isDest ctx.code ρ = true) (hw : ∀ j, j ∈ [3, 0, 1, 2] → nth (args ++ [ρ]) j < W)
     (below : List Nat) (mem : Nat → Nat) (out : Outcome)
-    (hafter : ∀ mem', Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 2) lowBody2 lowNext2 args)) ++ below, mem'⟩ out) :
+    (hafter : ∀ mem', Kept region2 mem mem' → Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 2) lowBody2 lowNext2 args)) ++ below, mem'⟩ out) :
     Reaches cd ctx.code ⟨211, [3, 0, 1, 2].map (nth (args ++ [ρ])) ++ below, mem⟩ out :=
   (fncode2 cd).returns args hk ρ hρ hw below mem out hafter
 
 def s : CState := ⟨0, [], []⟩
 
-def s24 : CState := ⟨100, [.word 68, .word 4, .word 36, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def w25 : List Nat := [
-]
-
-def nodes23 : List Node := [.wvar 0, .wvar 1, .wvar 2, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .op .mod [0, 3], .op .mod [1, 3], .wcall 2 [4, 5, 2] 0]
-
-def next23 : List Nat := [6, 1, 2]
-
-def bodyT23 : Trie Node :=
-  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil) (.node (some (.op .mod [1, 3])) .nil .nil)) (.node (some (.wvar 2)) (.node (some (.op .mod [0, 3])) .nil .nil) (.node (some (.wcall 2 [4, 5, 2] 0)) .nil .nil)))
-
-abbrev inside23 : Ctx := ⟨bodyT23, 7, ctx.table, ctx.stop, ctx.code, []⟩
-
 def s26 : CState := ⟨100, [.word 68, .word 4, .word 36, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
 
-def s27 : CState := ⟨100, [.exact 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def s28 : CState := ⟨47, [.pos 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def s29 : CState := ⟨106, [.lit 0x0, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def s30 : CState := ⟨106, [.lit 0x0, .is 5, .is 6, .is 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def s32 : CState := ⟨96, [.lit 0xd3, .lit 0x61, .is 4, .is 5, .is 2, .pred 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def w33 : List Nat := [
-  4, 5]
-
-def s34 : CState := ⟨97, [.is 6, .pred 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def s36 : CState := ⟨100, [.pred 3, .is 1, .is 2, .is 6, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
-
-def w37 : List Nat := [
+def w27 : List Nat := [
 ]
 
+def nodes25 : List Node := [.wvar 0, .wvar 1, .wvar 2, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .op .mod [0, 3], .op .mod [1, 3], .wcall 2 [4, 5, 2] 0]
+
+def next25 : List Nat := [6, 1, 2]
+
+def bodyT25 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) .nil .nil) (.node (some (.op .mod [1, 3])) .nil .nil)) (.node (some (.wvar 2)) (.node (some (.op .mod [0, 3])) .nil .nil) (.node (some (.wcall 2 [4, 5, 2] 0)) .nil .nil)))
+
+abbrev inside25 : Ctx := ⟨bodyT25, 7, ctx.table, ctx.stop, ctx.code, []⟩
+
+def s28 : CState := ⟨100, [.word 68, .word 4, .word 36, .word 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def s29 : CState := ⟨100, [.exact 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def s30 : CState := ⟨47, [.pos 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def s31 : CState := ⟨106, [.lit 0x0, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def s32 : CState := ⟨106, [.lit 0x0, .is 5, .is 6, .is 4, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def s34 : CState := ⟨96, [.lit 0xd3, .lit 0x61, .is 4, .is 5, .is 2, .pred 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def w35 : List Nat := [
+  4, 5]
+
+def s36 : CState := ⟨97, [.is 6, .pred 3, .is 1, .is 2, .is 0, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
+def s38 : CState := ⟨100, [.pred 3, .is 1, .is 2, .is 6, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001], []⟩
+
 def w39 : List Nat := [
+]
+
+def w41 : List Nat := [
   7]
 
-theorem seg23 : segOk μ ctx 10 s s24 w25 = true := by decide +kernel
+theorem seg25 : segOk μ ctx 10 s s26 w27 = true := by decide +kernel
 
-theorem bodies23 : bodyAt lowBodies 3 = some ⟨nodes23, next23⟩ := by decide +kernel
+theorem bodies25 : bodyAt lowBodies 3 = some ⟨nodes25, next25⟩ := by decide +kernel
 
-theorem inside23_ok : CtxOk nodes23 inside23 := ⟨by decide +kernel, table_ok⟩
+theorem inside25_ok : CtxOk nodes25 inside25 := ⟨by decide +kernel, table_ok⟩
 
-theorem loop23 (cd : Call) (r : Nat) (σ : List Nat) :
-    (loopsOf μ cd lowBodies).turned 3 r σ = turns μ cd (loopsBelow μ cd lowBodies 3) nodes23 next23 3 r σ :=
-  turnedOf_body μ cd bodies23 rfl r σ
+theorem loop25 (cd : Call) (r : Nat) (σ : List Nat) :
+    (loopsOf μ cd lowBodies).turned 3 r σ = turns μ cd (loopsBelow μ cd lowBodies 3) nodes25 next25 3 r σ :=
+  turnedOf_body μ cd bodies25 rfl r σ
 
-theorem entry23 : entryOk μ ctx inside23 [1, 1, 2] 3 3 s26 s27 = true := by decide +kernel
+theorem entry25 : entryOk μ ctx inside25 [1, 1, 2] 3 3 s28 s29 = true := by decide +kernel
 
-theorem fork23 : forkOk μ inside23 3 s27 3 s28 s29 [] = true := by decide +kernel
+theorem fork25 : forkOk μ inside25 3 s29 3 s30 s31 [] = true := by decide +kernel
 
-theorem seg31 : segOk μ inside23 13 s28 s32 w33 = true := by decide +kernel
+theorem seg33 : segOk μ inside25 13 s30 s34 w35 = true := by decide +kernel
 
-theorem call31 : callOk μ inside23 2 [4, 5, 2] [3, 0, 1, 2] [0] [6] 211 97 s32 s34 = true := by decide +kernel
+theorem call33 : callOk μ inside25 2 [4, 5, 2] [3, 0, 1, 2] [0] [6] 211 97 region2 s34 s36 = true := by decide +kernel
 
-theorem seg35 : segOk μ inside23 3 s34 s36 w37 = true := by decide +kernel
+theorem seg37 : segOk μ inside25 3 s36 s38 w39 = true := by decide +kernel
 
-theorem step23 : stepOk inside23 next23 3 s27 s36 = true := by decide +kernel
+theorem step25 : stepOk inside25 next25 3 s29 s38 = true := by decide +kernel
 
-theorem exit23 : exitOk ctx inside23 3 3 [1, 1, 2] 3 s29 s30 = true := by decide +kernel
+theorem exit25 : exitOk ctx inside25 3 3 [1, 1, 2] 3 s31 s32 = true := by decide +kernel
 
-theorem last38 : lastOk μ ctx 8 s30 w39 = true := by decide +kernel
+theorem last40 : lastOk μ ctx 8 s32 w41 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
     Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
-  (seg_sound ctx_ok seg23 h fun _ a23 =>
-  loop_to (Lb := loopsBelow μ cd lowBodies 3) inside23_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) fork23
-    (fun r σ _ t23 k23 => (seg_to inside23_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) seg31 t23 fun _ a31 =>
-  call_to inside23_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [4, 5, 2]) (fncode2 cd) (calledBelow_body μ cd fnAt2 3 (by decide)) call31 a31 fun _ h31 =>
-  (seg_to inside23_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) seg35 h31 fun _ h35 => k23 _ h35))) step23 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 3) _ _
-    (entry_transfer ctx_ok inside23_ok entry23 a23) fun _ d23 =>
-  (last_held ctx_ok last38 (exit_transfer ctx_ok inside23_ok (loop23 cd) exit23 d23) Held.nil))
+  (seg_sound ctx_ok seg25 h fun _ a25 =>
+  loop_to (Lb := loopsBelow μ cd lowBodies 3) inside25_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) fork25
+    (fun r σ _ t25 k25 => (seg_to inside25_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) seg33 t25 fun _ a33 =>
+  call_to inside25_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [4, 5, 2]) (fncode2 cd) (calledBelow_body μ cd fnAt2 3 (by decide)) call33 a33 fun _ h33 =>
+  (seg_to inside25_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) seg37 h33 fun _ h37 => k25 _ h37))) step25 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 3) _ _
+    (entry_transfer ctx_ok inside25_ok entry25 a25) fun _ d25 =>
+  (last_held ctx_ok last40 (exit_transfer ctx_ok inside25_ok (loop25 cd) exit25 d25) Held.nil))
 
 /-! The upper check: the kernel of words computes the source kernel. -/
 
