@@ -595,7 +595,8 @@ each build happened to be scheduled.
     examples/control/  a kernel that branches, one that loops on an input,
                        one whose loop reads a table, and kernels with
                        functions: one that holds a loop, a loop that calls
-                       one, a function that calls a function; each against
+                       one, a function that calls a function, one that
+                       branches; each against
                        a Solidity version
     examples/algebra/  field arithmetic written plainly, for what sharing and
                        folding save; another modulus, and a contract of two
@@ -678,8 +679,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   everything; any other where it is first read.
 - Equal nodes are computed once, and a function of the kernel is laid out
   once and called. The optimizer does not find a repeated computation by
-  itself: a function is one the source marks. A function's body holds no
-  branch and no requirement, and its results come back on the stack; a
+  itself: a function is one the source marks. A function's body may
+  branch but holds no requirement (it gives the condition as a result,
+  and the caller requires it), and its results come back on the stack; a
   call forgets what the checker knew of memory, so a loop whose body
   calls a function reads no table, and a function is given what it needs
   as arguments. A function of a contract of several functions

@@ -19,9 +19,13 @@ def main (args : List String) : IO UInt32 := do
   | ["tower"] => Adder.exportGraph Control.tower
   | ["two-powers-flat"] => Adder.exportGraph (Adder.inPlace Control.twoPowers)
   | ["tower-flat"] => Adder.exportGraph (Adder.inPlace Control.tower)
+  | ["two-picks"] => Adder.exportGraph Control.twoPicks
+  | ["two-picks-flat"] => Adder.exportGraph (Adder.inPlace Control.twoPicks)
   | ["two-powers-plain"] => Adder.exportGraph Control.twoPowersPlain.kernel
   | ["two-powers-plain-placed"] => Adder.exportGraph Control.twoPowersPlain.placed.kernel
   | ["tower-plain"] => Adder.exportGraph Control.towerPlain.kernel
+  | ["two-picks-plain"] => Adder.exportGraph Control.twoPicksPlain.kernel
+  | ["two-picks-plain-placed"] => Adder.exportGraph Control.twoPicksPlain.placed.kernel
   | _ =>
     IO.eprintln "usage: <kernel>, one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain, two-powers, tower, two-powers-flat, tower-flat"
     return 1

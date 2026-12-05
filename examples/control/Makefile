@@ -20,6 +20,8 @@ GOLD    := 826a171b
 TWO     := 3f04c901
 # tower(uint256,uint256,uint256)
 TOWER   := 1162b845
+# twoPicks(uint256,uint256,uint256)
+PICKS   := 5ed0a53f
 
 .PHONY: check lean tamper diff regen proofs tools harness forms
 
@@ -61,6 +63,13 @@ tamper: lean
 	cd formal && $(GEN) tower-plain tamper-facts Control.TowerPlainFactsTamper Control.TowerPlainArtifact ../artifacts/tower-plain.hex ../artifacts/tower-plain.ir ../artifacts/tower-plain.facts TowerPlainFactsTamper.lean
 	cd formal && lake env lean TowerCallsTamper.lean && lake env lean TowerFactsTamper.lean
 	cd formal && lake env lean TowerPlainFactsTamper.lean
+	# A function that branches: the rule for a branch refuses in a function
+	# what it refuses elsewhere, a JUMPI made a JUMP, and the upper check a
+	# branch whose arms are exchanged, among the facts of the function's body.
+	cd formal && $(GEN) two-picks tamper-calls Control.TwoPicksCallsTamper ../artifacts/two-picks.hex ../artifacts/two-picks.ir ../artifacts/two-picks.plan TwoPicksCallsTamper.lean branch return result
+	cd formal && $(GEN) two-picks tamper-facts Control.TwoPicksFactsTamper Control.TwoPicksArtifact ../artifacts/two-picks.hex ../artifacts/two-picks.ir ../artifacts/two-picks.facts TwoPicksFactsTamper.lean
+	cd formal && grep -q 'a branch with its arms exchanged' TwoPicksFactsTamper.lean
+	cd formal && lake env lean TwoPicksCallsTamper.lean && lake env lean TwoPicksFactsTamper.lean
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Pick.json artifacts/pick.hex 2 5000 $(PICK)
@@ -88,13 +97,19 @@ diff: tools harness
 	# functions: the first in the form the optimizer kept.
 	$(EVMRUN) diff $(OUT)/TwoPowers.json artifacts/two-powers-plain.hex 2 5000 $(TWO) cap:1:60
 	$(EVMRUN) diff $(OUT)/Tower.json artifacts/tower-plain.hex 3 5000 $(TOWER) cap:1:20 cap:2:6
+	# A function that branches, called twice: any words, then conditions of
+	# 0 and 1, so that each side is taken about as often.
+	for k in two-picks two-picks-plain; do \
+	  $(EVMRUN) diff $(OUT)/TwoPicks.json artifacts/$$k.hex 3 5000 $(PICKS) || exit 1; \
+	  $(EVMRUN) diff $(OUT)/TwoPicks.json artifacts/$$k.hex 3 5000 $(PICKS) cap:0:2 cap:1:2 || exit 1; \
+	done
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Pick Control.Pow Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower tower-plain; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower tower-plain two-picks two-picks-plain; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
@@ -108,8 +123,8 @@ regen: tools
 forms: tools
 	mkdir -p out/forms
 	cd formal && lake build Control.Calls
-	cd formal && for k in two-powers tower two-powers-flat tower-flat; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in two-powers tower; do $(ADDER) lean out/$$k.graph out/forms $$k --placed out/$$k-flat.graph || exit 1; done
+	cd formal && for k in two-powers tower two-picks two-powers-flat tower-flat two-picks-flat; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in two-powers tower two-picks; do $(ADDER) lean out/$$k.graph out/forms $$k --placed out/$$k-flat.graph || exit 1; done
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
@@ -117,6 +132,8 @@ proofs:
 	cd formal && $(GEN) two-powers structured Control.TwoPowersArtifact ../artifacts/two-powers.hex ../artifacts/two-powers.ir ../artifacts/two-powers.facts ../artifacts/two-powers.plan Control/TwoPowersArtifact.lean
 	cd formal && $(GEN) tower structured Control.TowerArtifact ../artifacts/tower.hex ../artifacts/tower.ir ../artifacts/tower.facts ../artifacts/tower.plan Control/TowerArtifact.lean
 	cd formal && $(GEN) two-powers-plain-$$(cat ../artifacts/two-powers-plain.form) structured Control.TwoPowersPlainArtifact ../artifacts/two-powers-plain.hex ../artifacts/two-powers-plain.ir ../artifacts/two-powers-plain.facts ../artifacts/two-powers-plain.plan Control/TwoPowersPlainArtifact.lean
+	cd formal && $(GEN) two-picks structured Control.TwoPicksArtifact ../artifacts/two-picks.hex ../artifacts/two-picks.ir ../artifacts/two-picks.facts ../artifacts/two-picks.plan Control/TwoPicksArtifact.lean
+	cd formal && $(GEN) two-picks-plain structured Control.TwoPicksPlainArtifact ../artifacts/two-picks-plain.hex ../artifacts/two-picks-plain.ir ../artifacts/two-picks-plain.facts ../artifacts/two-picks-plain.plan Control/TwoPicksPlainArtifact.lean
 	cd formal && $(GEN) tower-plain structured Control.TowerPlainArtifact ../artifacts/tower-plain.hex ../artifacts/tower-plain.ir ../artifacts/tower-plain.facts ../artifacts/tower-plain.plan Control/TowerPlainArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean
 	cd formal && $(GEN) pow-plain structured Control.PowPlainArtifact ../artifacts/pow-plain.hex ../artifacts/pow-plain.ir ../artifacts/pow-plain.facts ../artifacts/pow-plain.plan Control/PowPlainArtifact.lean

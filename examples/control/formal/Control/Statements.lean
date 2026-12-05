@@ -33,6 +33,8 @@ import Control.TwoPowersArtifact
 import Control.TowerArtifact
 import Control.TwoPowersPlainArtifact
 import Control.TowerPlainArtifact
+import Control.TwoPicksArtifact
+import Control.TwoPicksPlainArtifact
 
 open Adder
 
@@ -215,5 +217,36 @@ theorem towerPlain_bytecode (cd : Call) :
 /-- info: 'Control.towerPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms towerPlain_bytecode
+
+/-! A function that branches, called twice: with `Build` (`twoPicks`) and
+    as a plain function (`twoPicksPlain`, whose `pickedOf` is marked
+    `@[plain_fn]`). Both artifacts are the kernel with the function called. -/
+
+example : (compile twoPicks).modulus = P := rfl
+
+/-- The bytes compiled from `twoPicks`. -/
+def twoPicksCode : List Nat := TwoPicksArtifact.code
+
+/-- On every calldata the code returns what `twoPicks` denotes, whichever
+    side each call of the function takes. -/
+theorem twoPicks_bytecode (cd : Call) : Returns cd twoPicksCode (denote twoPicks cd) :=
+  TwoPicksArtifact.returns cd
+
+/-- info: 'Control.twoPicks_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoPicks_bytecode
+
+/-- The bytes compiled from `twoPicksPlain`. -/
+def twoPicksPlainCode : List Nat := TwoPicksPlainArtifact.code
+
+/-- On every calldata the code returns `twoPicksPlain` of the three argument words. -/
+theorem twoPicksPlain_bytecode (cd : Call) :
+    Returns cd twoPicksPlainCode [twoPicksPlain (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd twoPicksPlainCode (denote twoPicksPlain.kernel cd) := TwoPicksPlainArtifact.returns cd
+  rwa [twoPicksPlain.denote] at h
+
+/-- info: 'Control.twoPicksPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoPicksPlain_bytecode
 
 end Control

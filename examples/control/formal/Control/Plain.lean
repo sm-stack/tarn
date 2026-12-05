@@ -62,4 +62,13 @@ def towerPlain (x n m : Nat) : Nat :=
 
 plain_kernel towerPlain
 
+/-- `x * x` where `c` is not zero mod p and `x + x` where it is: a function
+    that branches. -/
+@[plain_fn] def pickedOf (c x : Nat) : Nat := choose (felt c) (fmul x x) (fadd x x)
+
+/-- The function that branches, called twice. -/
+def twoPicksPlain (c d x : Nat) : Nat := fadd (pickedOf c x) (pickedOf d x)
+
+plain_kernel twoPicksPlain
+
 end Control

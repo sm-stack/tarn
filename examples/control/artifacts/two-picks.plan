@@ -1,0 +1,11 @@
+CALL 0 13 : 2 4 ; 5
+CALL 0 9 : 7 ; 8
+END 7 : 9
+FN 0 75 2 1
+FORK 0 4 : 
+ELSE
+SEG 7 : 4
+THEN
+SEG 4 : 3
+JOIN 5
+RET 2 : 

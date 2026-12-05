@@ -492,9 +492,20 @@ Decisions already made; do not reopen them without being asked:
   321). A function's body is lowered with the kernel's own search over
   its reductions (`lower_fn`): without it the permutation as a function
   kept 194 ADDMODs for 92 and cost 1,000 gas more.
-- Still not laid out: a branch or a requirement in a function; a
-  function of a contract of several functions; results in memory. A loop
-  whose body calls reads no table, since a call forgets memory.
+- A function may branch: the sides meet before its one return. The
+  generator proves what holds from the join first, inside the function's
+  own proof (a `have`), where a kernel's join is a theorem of its own:
+  `forkVal_to` and `choose_sound` are the rules, and no rule was added
+  (`twoPicks`, `twoPicksPlain` in `examples/control`).
+- Still not laid out: a requirement in a function; a function of a
+  contract of several functions; results in memory. A loop whose body
+  calls reads no table, since a call forgets memory. A requirement in a
+  function needs a meaning in `Lang.lean` for what a call does where the
+  body's requirement fails, a second way out in `FnCode` (it reverts
+  with that data), the order of the caller's requirements and the
+  function's (`FailsAt`), and the same in `FnRel` and in the reader.
+  Until then a function gives the condition as a result and the caller
+  requires it.
 - A loop's count is a node (`loop b count init j`: as many turns as node
   `count`'s value), not a calldata offset: an array's length is read at an
   offset that is computed. The lower check enters a loop with the counter
@@ -644,8 +655,8 @@ the Rust check (`lift.rs`) runs first.
   a table, the two loops once more as ordinary functions, a table loop
   written with `Build` over the Goldilocks prime, and kernels with
   functions, with `Build` and as ordinary functions: one that holds a
-  loop and is called twice, and a loop whose turn calls a function that
-  calls it), `babyjubjub` (a public-key check with comparisons and
+  loop and is called twice, a loop whose turn calls a function that
+  calls it, and a function that branches, called twice), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, one-line library functions, and the product in the

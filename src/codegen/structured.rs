@@ -40,8 +40,8 @@
 //! with that part of the stack put aside.
 //!
 //! Not done: an input read on both sides of a branch is loaded before it,
-//! even if one side could do without; a loop may not sit inside a branch,
-//! nor a branch in a function; a loop whose body calls reads no table.
+//! even if one side could do without; a loop may not sit inside a branch;
+//! a loop whose body calls reads no table.
 //!
 //! A loop tests its counter below its body and is entered at the test, one
 //! jump a turn. Where each slot of its state lies at the test, and whether a
@@ -933,9 +933,6 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
         if !low.requires.is_empty() {
             return Err("a requirement in a function".into());
-        }
-        if low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
-            return Err("a branch in a function is not laid out".into());
         }
     }
     // What is kept in memory starts after the words returned, and after

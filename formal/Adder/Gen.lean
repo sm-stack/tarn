@@ -1551,7 +1551,6 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
   | .fork cond steps wit other taken ite rest, s, name, h => do
-    if r.back.isSome then throw "a branch inside a function or a turn of a loop"
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
         follow μ c r facts atJoin (.fork cond (steps - 400) wit' other taken ite rest) s' name' h'
@@ -1562,12 +1561,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let i ← fresh
       let nameT ← addState sT
       let nameE ← addState sE
-      addCheck s!"fork{i}" s!"forkValOk μ ctx {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+      addCheck s!"fork{i}" s!"forkValOk μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
       -- Each side ends by reading its state as the joined one and going on from the join.
       let known := " ".intercalate (facts.map (·.name))
       let side (nz : Bool) : CState → String → String → GenM String := fun e nameEnd hEnd => do
         modify fun w => { w with ends := (nameEnd, e) :: w.ends }
-        return s!"(join{i} cd {known} _ (choose_sound ctx_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
+        -- In a function the join is a step of the same proof, with what the function was given in reach.
+        let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}"
+        return s!"({join} _ (choose_sound {r.ctx}_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
       let fact (nz : Bool) : Fact := ⟨s!"c{i}", cond, nz⟩
       let before := (← get).joins.length
       let termT ← follow μ c r (facts ++ [fact true]) (side true) taken sT nameT s!"h{i}"
@@ -1583,10 +1584,16 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let joined : CState :=
         ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags, if endT.mem = endE.mem then endT.mem else []⟩
       let nameJ ← addState joined
-      addCheck s!"choose{i}t" s!"chooseOk μ ctx {cond} true {nameEndT} {nameJ}"
-      addCheck s!"choose{i}f" s!"chooseOk μ ctx {cond} false {nameEendE} {nameJ}"
+      addCheck s!"choose{i}t" s!"chooseOk μ {r.ctx} {cond} true {nameEndT} {nameJ}"
+      addCheck s!"choose{i}f" s!"chooseOk μ {r.ctx} {cond} false {nameEendE} {nameJ}"
       let sides := (← get).joins.length - before
       let restTerm ← follow μ c r facts atJoin rest joined nameJ "h"
+      -- In a function, or a turn that calls: what holds from the join is
+      -- proved first, of the set of machines the function is proved of,
+      -- and both sides use it.
+      if let some q := r.back then
+        return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
+          s!"  forkVal_to {r.ctx}_ok {q} fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       -- After what follows the join, which it uses, and before the joins
       -- inside its sides, which use it.
@@ -2546,9 +2553,12 @@ where
     address that is no JUMPDEST; an argument in the slot of another at the
     call; the result named as another node of the kernel of words; a
     function whose last JUMP goes to its result and not to the address it
-    was given; and what was put aside under a loop coming back changed. Each is stated with what does pass: the mutant's instruction
+    was given; what was put aside under a loop coming back changed; and,
+    of the rule for a branch, a function's JUMPI made a JUMP. `kinds` are
+    those the kernel must give rise to. Each is stated with what does pass: the mutant's instruction
     table, and the piece up to the JUMP. -/
-def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String) : Except String String := do
+def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
+    (kinds : List String := ["return", "argument", "result", "back", "under"]) : Except String String := do
   let code := fromHex codeHex
   let (main, after) ← parsePlan μ (plan.splitOn "\n")
   let fns ← parseFns μ after
@@ -2649,6 +2659,25 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String) : 
                 out := out ++ "  decide +kernel\n\n"
                 j := j + 1
                 found := "back" :: found
+    -- A function that branches: the rule for a branch refuses in a function
+    -- what it refuses in a kernel's own code. The JUMPI made a JUMP, so
+    -- that the side not taken is never run.
+    if fnOf.isSome && !found.contains "branch" then
+      let isFork : Plan → Bool := fun
+        | .fork .. => true
+        | _ => false
+      if let .ok (s, .fork cond steps wit ..) := reach μ honest fns isFork plan start then
+        if let .at n atJumpi _ := advance μ honest steps 0 s wit then
+          if let some (sT, sE) := cforkVal μ honest cond atJumpi then
+            let c := ctxOf nodes (code.set atJumpi.pc 0x56)
+            if forkValOk μ honest n s cond sT sE wit && !forkValOk μ c n s cond sT sE wit then
+              out := out ++ defs j "a branch in a function whose JUMPI is a JUMP, so that one side is never run" c
+              out := out ++ s!"def from{j} : CState := {state s}\n\ndef taken{j} : CState := {state sT}\n\n"
+              out := out ++ s!"def other{j} : CState := {state sE}\n\n"
+              out := out ++ s!"example : forkValOk μ ctx{j} {n} from{j} {cond} taken{j} other{j} {numbers wit} = false := by\n"
+              out := out ++ "  decide +kernel\n\n"
+              j := j + 1
+              found := "branch" :: found
     -- A function that starts with a loop: what lies under the loop's own
     -- slots, the return address among it, is put aside while the loop is
     -- followed. It must come back as it was.
@@ -2676,7 +2705,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String) : 
               out := out ++ s!"example : underOk {seen} at{j} top{j} top{j} other{j} = false := by decide +kernel\n\n"
               j := j + 1
               found := "under" :: found
-  for kind in ["return", "argument", "result", "back", "under"] do
+  for kind in kinds do
     if !found.contains kind then throw s!"no tamper case of the kind `{kind}` could be written for this kernel"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
@@ -2748,6 +2777,11 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
     let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)
     finish outFile do
       tamperCalls μ (← Against.words ir) ⟨kernel, imports, namespace_⟩ code plan
+  -- The same, for the kinds of case named: a kernel has those its code gives rise to.
+  | "tamper-calls" :: namespace_ :: hexFile :: irFile :: planFile :: outFile :: kinds =>
+    let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)
+    finish outFile do
+      tamperCalls μ (← Against.words ir) ⟨kernel, imports, namespace_⟩ code plan kinds
   | ["tamper", namespace_, module, hexFile, irFile, witFile, outFile] =>
     finish outFile (corrupted μ (← IO.FS.readFile irFile) ⟨kernel, imports ++ [module], namespace_⟩ module
       (← IO.FS.readFile hexFile) (← IO.FS.readFile witFile))

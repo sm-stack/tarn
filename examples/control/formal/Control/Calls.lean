@@ -63,4 +63,27 @@ def tower : K (List V) := do
     | _, _ => pure (s, w)
   return out.1.take 1
 
+/-- `x * x` where `c` is not zero mod p and `x + x` where it is: a function
+    that branches. Its code computes only the side it needs, and both
+    sides come back to the one return. -/
+def picked : K Fn :=
+  fnOf 2 0 fun xs _ =>
+    match xs with
+    | [c, x] => do
+      let cond ← c + (← const 0)
+      let square ← x * x
+      let twice ← x + x
+      return ([← ite cond.asWord square twice], [])
+    | _ => pure ([], [])
+
+/-- `picked c x + picked d x`: the function that branches, called twice. -/
+def twoPicks : K (List V) := do
+  let pick ← picked
+  let c ← arg 0
+  let d ← arg 1
+  let x ← arg 2
+  let a ← pick.one [c, x] []
+  let b ← pick.one [d, x] []
+  return [← a + b]
+
 end Control

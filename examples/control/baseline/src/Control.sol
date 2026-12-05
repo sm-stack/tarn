@@ -129,3 +129,16 @@ contract Tower {
         }
     }
 }
+
+/// `picked(c, x) + picked(d, x)` modulo the prime, where `picked` is `x * x`
+/// if `c` is not zero and `x + x` if it is: a function that branches,
+/// called twice.
+contract TwoPicks {
+    function picked(uint256 c, uint256 x) internal pure returns (uint256) {
+        return c % PRIME != 0 ? mulmod(x, x, PRIME) : addmod(x, x, PRIME);
+    }
+
+    function twoPicks(uint256 c, uint256 d, uint256 x) external pure returns (uint256) {
+        return addmod(picked(c, x), picked(d, x), PRIME);
+    }
+}
