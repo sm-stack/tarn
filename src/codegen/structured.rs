@@ -3,7 +3,14 @@
 //! An `Ite` becomes a JUMPI: the nodes only one arm needs are computed inside
 //! that arm, and the two arms end in the same stack layout, where the code
 //! after them continues. Straight pieces between branches are scheduled by the
-//! same beam search as a branch-free kernel.
+//! same beam search as a branch-free kernel. The costlier arm is the last
+//! code before the place they meet and falls into it, and the other jumps
+//! there: where the costlier is the arm not taken, the arm taken is laid
+//! out apart, after the rest of the code. An arm that ends in a branch
+//! whose value is its own shares the place its own arms meet with the
+//! outer branch. A kernel that branches is also laid out with each
+//! operation moved to just before its first reader, and with the parts
+//! every hash takes stored before the first branch, and the cheapest kept.
 //!
 //! A loop keeps its state on the stack under a counter: the head tests the
 //! counter, the body is scheduled from that layout back to it with the next
@@ -68,6 +75,9 @@ use crate::words::Places;
 use std::collections::BTreeMap;
 
 pub struct Structured {
+    /// What was chosen between ways of laying it out, for whoever reads the
+    /// build's report.
+    pub notes: Vec<String>,
     pub code: Vec<u8>,
     /// Modelled gas of the costlier path.
     pub gas: u64,
@@ -315,6 +325,35 @@ struct Emitter<'a> {
     /// The straight piece being laid out: its steps and witness so far.
     steps: usize,
     wit: Vec<u32>,
+    /// The order the operations run in: `Lowered::ops`'s, or one of its own.
+    order: Vec<usize>,
+    /// Each label placed, with where: in `code`, or in the code being laid
+    /// out apart.
+    placed: Vec<(usize, usize)>,
+    /// Code laid out apart, to follow the rest: the side of a branch that
+    /// the other side's code does not fall past.
+    apart: Vec<Apart>,
+    /// The code set aside while a piece is laid out apart, with how long
+    /// `placed`, `fixups` and `calls` were.
+    aside: Vec<(Vec<u8>, usize, usize, usize)>,
+}
+
+/// A stretch of code with the places in it that hold or are an address.
+struct Apart {
+    code: Vec<u8>,
+    placed: Vec<(usize, usize)>,
+    fixups: Vec<(usize, usize)>,
+    calls: Vec<(usize, usize)>,
+}
+
+/// Where the sides of a branch meet: the layout the first side to get there
+/// leaves, which the others come to, what is read after it, and each side's
+/// gas from the start of the code.
+struct Join {
+    label: usize,
+    meet: Option<Vec<u32>>,
+    after: Vec<u32>,
+    costs: Vec<u32>,
 }
 
 fn instructions(bytes: &[u8]) -> usize {
@@ -373,8 +412,51 @@ impl<'a> Emitter<'a> {
 
     fn place(&mut self, label: usize) {
         self.labels[label] = self.base + self.code.len();
+        self.placed.push((label, self.code.len()));
         self.code.push(0x5b);
         self.steps += 1;
+    }
+
+    /// What is laid out from here on goes after the rest of the code.
+    fn set_apart(&mut self) {
+        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len()));
+    }
+
+    /// Back to where the code was left.
+    fn rejoin(&mut self) {
+        let (code, placed, fixups, calls) = self.aside.pop().expect("code was set aside");
+        let apart = Apart {
+            code: std::mem::replace(&mut self.code, code),
+            placed: self.placed.split_off(placed),
+            fixups: self.fixups.split_off(fixups),
+            calls: self.calls.split_off(calls),
+        };
+        self.apart.push(apart);
+    }
+
+    /// The code laid out apart, after the rest.
+    fn gather_apart(&mut self) {
+        for apart in std::mem::take(&mut self.apart) {
+            let from = self.code.len();
+            self.code.extend(apart.code);
+            for (label, at) in apart.placed {
+                self.labels[label] = self.base + from + at;
+            }
+            self.fixups.extend(apart.fixups.into_iter().map(|(at, label)| (from + at, label)));
+            self.calls.extend(apart.calls.into_iter().map(|(at, function)| (from + at, function)));
+        }
+    }
+
+    /// What the operations of `region` and of the sides of its branches
+    /// cost, taking the costlier side of each.
+    fn weight(&self, region: usize) -> u32 {
+        (0..self.low.ops.len())
+            .filter(|&id| self.region[id] == region)
+            .map(|id| {
+                let own: u32 = self.ops[id].iter().map(|op| op.gas).sum();
+                own + self.arms.get(&id).map_or(0, |&(taken, other)| 13 + self.weight(taken).max(self.weight(other)))
+            })
+            .sum()
     }
 
     fn push_label(&mut self, label: usize) {
@@ -401,15 +483,16 @@ impl<'a> Emitter<'a> {
             self.steps += instructions(&bytes[..cut]);
             self.code.extend(&bytes[..cut]);
             let (ret, entry) = (self.code.len() - 5, self.code.len() - 2);
-            let back = self.base + self.code.len() + 1;
-            self.code[ret] = (back >> 8) as u8;
-            self.code[ret + 1] = back as u8;
-            self.rets.push(ret);
+            // The return address is the JUMPDEST after the JUMP: a label,
+            // since this code may be laid out apart.
+            let back = self.label();
+            self.fixups.push((ret, back));
             let (function, results) = self.sites[site as usize].clone();
             self.calls.push((entry, function));
             let results: Vec<String> = results.iter().map(|&v| self.position[v as usize].to_string()).collect();
             self.cut_with(&format!("CALL {function}"), &format!(" ; {}", results.join(" ")));
-            self.code.extend([0x56, 0x5b]);
+            self.code.push(0x56);
+            self.place(back);
             self.steps = 1;
         }
     }
@@ -739,81 +822,8 @@ impl<'a> Emitter<'a> {
     }
 
     /// Lay out `region`, then `tail`.
-    fn region(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
-        let mut pending: Vec<Op> = Vec::new();
-        for id in 0..self.low.ops.len() {
-            if self.region[id] != region {
-                continue;
-            }
-            if let Some(&l) = self.first.get(&id) {
-                if region != 0 {
-                    return Err("a loop inside a branch".into());
-                }
-                at = self.run(&std::mem::take(&mut pending), at, need)?;
-                at = self.lay_loop(l, at, need)?;
-            }
-            let LOp::Ite(c, x, y) = self.low.ops[id] else {
-                pending.extend(self.ops[id].iter().cloned());
-                if region == 0 {
-                    at = self.due(id, &mut pending, at, need)?;
-                }
-                continue;
-            };
-            pending.extend(self.branch_ops(c));
-            at = self.run(&std::mem::take(&mut pending), at, need)?;
-
-            let (taken, other) = self.arms[&id];
-            let (to_taken, join) = (self.label(), self.label());
-            self.push_label(to_taken);
-            self.cut(&format!("FORK {}", self.position[c as usize]));
-            self.code.push(0x57);
-
-            // What each side still reads: everything ahead but the other side.
-            let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
-            self.reads(taken, &mut in_taken);
-            self.reads(other, &mut in_other);
-            for op in self.arm_end(id, x) {
-                op.values().for_each(|v| in_taken[v as usize] += 1);
-            }
-            for op in self.arm_end(id, y) {
-                op.values().for_each(|v| in_other[v as usize] += 1);
-            }
-            let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
-            let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
-
-            // The side not taken falls through, and fixes the layout both meet in:
-            // one copy of each value still read, nothing else.
-            self.plan.push("ELSE".into());
-            let start = At { stack: at.stack.clone(), cost: 0 };
-            let fell = self.region(other, start, &mut need_other, self.arm_end(id, y), None)?;
-            let after = need_other.clone();
-            let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
-            let fell = self.settle(fell, &after, clean)?;
-            self.push_label(join);
-            self.code.push(0x56);
-            self.steps += 1;
-            self.cut("SEG");
-
-            self.plan.push("THEN".into());
-            self.place(to_taken);
-            let start = At { stack: at.stack.clone(), cost: 0 };
-            let took = self.region(taken, start, &mut need_taken, self.arm_end(id, x), None)?;
-            assert_eq!(need_taken, after, "the two sides of a branch leave different reads ahead");
-            let meet = fell.stack.clone();
-            let took = self.settle(took, &after, |stack| stack == &meet[..])?;
-            self.cut("SEG");
-
-            // Whether both sides hold a word as it is, or a field element.
-            self.plan.push(format!("JOIN {}", self.position[id]));
-            self.place(join);
-            // PUSH2 and JUMPI; then PUSH2 and JUMP on one side, a JUMPDEST on the other; the join.
-            self.paths.extend([at.cost + 13 + fell.cost + 11 + 1, at.cost + 13 + took.cost + 1 + 1]);
-            at = At { stack: meet, cost: at.cost + 13 + (fell.cost + 11).max(took.cost + 1) + 1 };
-            *need = after;
-            if region == 0 {
-                at = self.due(id, &mut pending, at, need)?;
-            }
-        }
+    fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
+        let (at, mut pending) = self.steps_of(region, at, need, None)?;
         pending.extend(tail);
         match target {
             Some(layout) => {
@@ -824,6 +834,142 @@ impl<'a> Emitter<'a> {
             }
             None => self.run(&pending, at, need),
         }
+    }
+
+    /// The operations of `region` in their order, its loops and branches
+    /// laid out, up to the branch `last` if one is named: where the code
+    /// then stands, and the operations not yet scheduled.
+    fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>) -> Result<(At, Vec<Op>), String> {
+        let mut pending: Vec<Op> = Vec::new();
+        for id in self.order.clone() {
+            if self.region[id] != region {
+                continue;
+            }
+            if last == Some(id) {
+                break;
+            }
+            if let Some(&l) = self.first.get(&id) {
+                if region != 0 {
+                    return Err("a loop inside a branch".into());
+                }
+                at = self.run(&std::mem::take(&mut pending), at, need)?;
+                at = self.lay_loop(l, at, need)?;
+            }
+            if !matches!(self.low.ops[id], LOp::Ite(..)) {
+                pending.extend(self.ops[id].iter().cloned());
+                if region == 0 {
+                    at = self.due(id, &mut pending, at, need)?;
+                }
+                continue;
+            }
+            // A branch whose sides meet here.
+            let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new() };
+            self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
+            self.place(join.label);
+            // Each way through, with the JUMPDEST they meet at.
+            self.paths.extend(join.costs.iter().map(|cost| cost + 1));
+            let cost = join.costs.iter().max().expect("a branch has sides") + 1;
+            at = At { stack: join.meet.expect("the sides of a branch meet"), cost };
+            *need = join.after;
+            if region == 0 {
+                at = self.due(id, &mut pending, at, need)?;
+            }
+        }
+        Ok((at, pending))
+    }
+
+    /// The branch `id`, after the operations `pending`: the side not taken
+    /// falls through, and each side ends where `join` says, with `tail`
+    /// run after its own value has the branch's name. One side of the two
+    /// comes to that place with no jump, if `falls` and it is the last code
+    /// before it: the costlier one. Where that is the side not taken, the
+    /// side taken is laid out apart, after the rest of the code.
+    #[allow(clippy::too_many_arguments)]
+    fn fork(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+        let LOp::Ite(c, x, y) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        pending.extend(self.branch_ops(c));
+        let at = self.run(&pending, at, need)?;
+
+        let (taken, other) = self.arms[&id];
+        let to_taken = self.label();
+        self.push_label(to_taken);
+        self.cut(&format!("FORK {}", self.position[c as usize]));
+        self.code.push(0x57);
+
+        // What each side still reads: everything ahead but the other side.
+        let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
+        self.reads(taken, &mut in_taken);
+        self.reads(other, &mut in_other);
+        for op in self.arm_end(id, x) {
+            op.values().for_each(|v| in_taken[v as usize] += 1);
+        }
+        for op in self.arm_end(id, y) {
+            op.values().for_each(|v| in_other[v as usize] += 1);
+        }
+        let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
+        let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
+        let ends = |e: &Self, value: u32| e.arm_end(id, value).into_iter().chain(tail.iter().cloned()).collect::<Vec<Op>>();
+        let apart = self.weight(other) > self.weight(taken);
+
+        // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
+        self.plan.push("ELSE".into());
+        let start = At { stack: at.stack.clone(), cost: at.cost + 13 };
+        self.side(other, start, &mut need_other, ends(self, y), join, apart && falls)?;
+
+        self.plan.push("THEN".into());
+        if apart {
+            self.set_apart();
+        }
+        self.place(to_taken);
+        let start = At { stack: at.stack, cost: at.cost + 14 };
+        self.side(taken, start, &mut need_taken, ends(self, x), join, !apart && falls)?;
+        if apart {
+            self.rejoin();
+        }
+
+        // Whether both sides hold a word as it is, or a field element.
+        self.plan.push(format!("JOIN {}", self.position[id]));
+        Ok(())
+    }
+
+    /// One side of a branch: the operations of `region`, then `tail`, then
+    /// the swaps and pops to the layout the sides meet in, and a jump
+    /// there unless the code falls into it. The first side laid out fixes
+    /// the layout: one copy of each value still read, nothing else. A
+    /// side that ends in a branch whose value is its own does not come back
+    /// from it: that branch's sides go where this one would.
+    fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), String> {
+        let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
+        let inner = last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32]));
+        let (at, mut pending) = self.steps_of(region, at, need, inner)?;
+        if let Some(id) = inner {
+            return self.fork(id, pending, at, need, &tail, join, falls);
+        }
+        pending.extend(tail);
+        let at = self.run(&pending, at, need)?;
+        let at = match join.meet.clone() {
+            None => {
+                let after = need.clone();
+                let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
+                let at = self.settle(at, &after, clean)?;
+                (join.meet, join.after) = (Some(at.stack.clone()), after);
+                at
+            }
+            Some(meet) => {
+                assert_eq!(*need, join.after, "the sides of a branch leave different reads ahead");
+                self.settle(at, need, |stack| stack == &meet[..])?
+            }
+        };
+        let mut cost = at.cost;
+        if !falls {
+            self.push_label(join.label);
+            self.code.push(0x56);
+            self.steps += 1;
+            cost += 11;
+        }
+        self.cut("SEG");
+        join.costs.push(cost);
+        Ok(())
     }
 }
 
@@ -882,6 +1028,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     // them hashes or returns: a call leaves the caller's memory outside
     // what the function writes, and the checker holds it to that.
     let mut memory = 32 * low.outputs.len().max(low.scratch_without(&fed));
+    let mut notes: Vec<String> = Vec::new();
     for (&number, &(body, inside, args)) in &found {
         let lens = into.get(&number).cloned().unwrap_or_default();
         let built = emit_unit(body, inside, opt, 0, Some((args, &lens)), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
@@ -889,9 +1036,11 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         let mut writes = vec![(0, 32 * body.scratch()), (memory, built.memory_end)];
         writes.extend(body.loops.iter().zip(&inside.number).filter(|(lp, _)| lp.count.is_none()).flat_map(|(_, n)| functions.get(n).map(|f| f.writes.clone()).unwrap_or_default()));
         memory = built.memory_end;
+        notes.extend(built.notes.iter().map(|note| format!("function {number} {note}")));
         functions.insert(number, Function { args, results: if lens.is_empty() { body.outputs.len() } else { 0 }, built, into: lens, writes });
     }
     let mut main = emit_unit(low, places, opt, base, None, &functions, memory)?;
+    main.notes.extend(notes);
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
         let start = main.code.len();
@@ -951,7 +1100,191 @@ fn part_lengths(low: &Lowered, l: u32) -> Option<Vec<u8>> {
 /// or, where the lengths of the parts they are in a hash are given, in
 /// memory at an address it finds under its arguments.
 fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
-    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory);
+    let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
+    if !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+        return as_written;
+    }
+    // A kernel that branches is laid out again with what a branch reads
+    // computed just before it, with the parts every hash takes stored
+    // before the first branch, and with both: the cheapest is kept, by gas
+    // on the costlier path over `runs` calls plus 200 a byte. One that is
+    // only smaller is not taken where it makes some way through dearer.
+    let price = |built: &Structured| built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128;
+    let none_dearer = |new: &Structured, old: &Structured| new.paths.len() == old.paths.len() && new.paths.iter().zip(&old.paths).all(|(new, old)| new <= old);
+    let mut best = as_written;
+    let first: Option<(u64, Vec<u32>)> = best.as_ref().ok().map(|built| (built.gas, built.paths.clone()));
+    for variant in [Variant { late: true, ahead: false }, Variant { late: false, ahead: true }, Variant { late: true, ahead: true }] {
+        let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) else { continue };
+        if best.as_ref().map_or(true, |kept| price(&built) < price(kept) && (built.gas < kept.gas || none_dearer(&built, kept))) {
+            let how = match (variant.late, variant.ahead) {
+                (true, false) => "each operation just before its first reader",
+                (false, true) => "the parts every hash takes stored before the first branch",
+                _ => "each operation just before its first reader, and the parts every hash takes stored before the first branch",
+            };
+            // The ways through that this makes dearer than the kernel as written.
+            let dearer: Vec<String> = match &first {
+                Some((_, paths)) if paths.len() == built.paths.len() => {
+                    paths.iter().zip(&built.paths).filter(|(old, new)| new > old).map(|(old, new)| format!("{old} to {new}")).collect()
+                }
+                _ => Vec::new(),
+            };
+            let was = first.as_ref().map_or(String::new(), |(gas, _)| format!(", {gas} to {}", built.gas));
+            let cost = if dearer.is_empty() { String::new() } else { format!("; dearer some way through: {}", dearer.join(", ")) };
+            built.notes = vec![format!("laid out with {how}{was}{cost}")];
+            best = Ok(built);
+        }
+    }
+    best
+}
+
+/// How a kernel that branches is laid out, other than as it is written.
+#[derive(Clone, Copy, Default)]
+struct Variant {
+    /// Each operation that only computes is run just before the first that
+    /// reads it, and not where the source wrote it: what a later branch
+    /// reads does not lie on the stack through an earlier one.
+    late: bool,
+    /// A part that hashes on more than one side of the branches take, the
+    /// same word at the same place, is stored once before the first
+    /// branch: each side that hashes finds it, and a side that does not
+    /// pays for the store.
+    ahead: bool,
+}
+
+/// The order of `low`'s operations with each that only computes moved to
+/// just before the first that reads it. A reader inside a side of a branch
+/// counts as the branch. None where that is the order as written, or where
+/// the kernel has what is laid out by the place of an operation: a
+/// requirement, a loop, a hash a bit places.
+fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> Option<Vec<usize>> {
+    let n = low.ops.len();
+    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..))) {
+        return None;
+    }
+    // The branch each side belongs to.
+    let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
+    // Where a reader stands for an operation of region `home`: itself, or
+    // the branch of `home` it lies inside; the end, if it is the branch a
+    // side's value goes to.
+    let seen_from = |reader: usize, home: usize| -> usize {
+        let mut at = reader;
+        while region[at] != home {
+            match owner.get(&region[at]) {
+                Some(&ite) => at = ite,
+                None => return usize::MAX,
+            }
+        }
+        at
+    };
+    let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (id, op) in low.ops.iter().enumerate() {
+        match *op {
+            LOp::Ite(c, x, y) => {
+                readers[c as usize].push(id);
+                // A side's value is read where the side ends.
+                for (value, side) in [(x, arms.get(&id).map(|a| a.0)), (y, arms.get(&id).map(|a| a.1))] {
+                    readers[value as usize].push(if Some(region[value as usize]) == side { usize::MAX } else { id });
+                }
+            }
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().for_each(|&x| readers[x as usize].push(id)),
+            _ => op.reads(low.word[id]).into_iter().for_each(|(x, _)| readers[x as usize].push(id)),
+        }
+    }
+    low.outputs.iter().for_each(|&o| readers[o as usize].push(usize::MAX));
+    let moves = |op: &LOp| {
+        !matches!(
+            op,
+            LOp::Ite(..) | LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_)
+                | LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) | LOp::Turns
+        )
+    };
+    let mut anchor: Vec<usize> = (0..n).collect();
+    for id in (0..n).rev() {
+        if !moves(&low.ops[id]) || readers[id].is_empty() {
+            continue;
+        }
+        anchor[id] = readers[id]
+            .iter()
+            .map(|&reader| if reader == usize::MAX { usize::MAX } else { anchor[seen_from(reader, region[id])] })
+            .min()
+            .expect("it has a reader");
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&id| (anchor[id], id));
+    (order != (0..n).collect::<Vec<_>>()).then_some(order)
+}
+
+/// The parts of the hashes of `low` that are stored before its first
+/// branch: the same word at the same place in hashes on more than one side
+/// of its branches, a word that is there from the start, and bytes no
+/// other part's store runs over. Each with the offset its word is stored at.
+fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize]) -> Vec<(u32, usize)> {
+    let mut found: BTreeMap<(usize, u32, (u8, u8)), HashSet<usize>> = BTreeMap::new();
+    for (id, op) in low.ops.iter().enumerate() {
+        let LOp::HashOf(parts) = *op else { continue };
+        if skip.contains(&id) {
+            continue;
+        }
+        let (words, cuts) = (parts.words(), parts.cuts());
+        let (_, at) = window(&cuts);
+        for i in (0..cuts.len()).filter(|&i| cuts[i].1 > 0) {
+            found.entry((at[i], words[i], cuts[i])).or_default().insert(region[id]);
+        }
+    }
+    // (the bytes a part's store runs over, the bytes it is to hold)
+    let span = |&(at, _, (from, len)): &(usize, u32, (u8, u8))| match (from, len) {
+        (31, 1) => (at, at + 1, at, at + 1),
+        _ => (at - from as usize, at - from as usize + 32, at, at + len as usize),
+    };
+    let meet = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
+    let leaf = |w: u32| matches!(low.ops[w as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_) | LOp::Var(_));
+    let mut kept: Vec<(usize, u32, (u8, u8))> = Vec::new();
+    for (key, sides) in &found {
+        if sides.len() < 2 || !leaf(key.1) || key.2 == (31, 1) {
+            continue;
+        }
+        let holds = (span(key).2, span(key).3);
+        let run_over = found.keys().filter(|other| *other != key).any(|other| meet((span(other).0, span(other).1), holds));
+        let with_kept = kept.iter().any(|other| meet((span(other).0, span(other).1), holds) || meet((span(key).0, span(key).1), (span(other).2, span(other).3)));
+        if !run_over && !with_kept {
+            kept.push(*key);
+        }
+    }
+    kept.iter().map(|key| (key.1, span(key).0)).collect()
+}
+
+/// The stack operations of each operation of `region`, in the order they
+/// run, its branches' sides first. A side starts with what the bytes hashes
+/// take held before the branch, and after it they hold what neither side
+/// changed.
+fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, which: usize, ops: &mut Vec<Vec<Op>>) {
+    for &id in order.iter().filter(|&&id| region[id] == which) {
+        if let Some(&(taken, other)) = arms.get(&id) {
+            let before = b.held.get(&which).cloned();
+            for side in [other, taken] {
+                match &before {
+                    Some(held) => b.held.insert(side, held.clone()),
+                    None => b.held.remove(&side),
+                };
+                build_ops(b, low, order, region, arms, side, ops);
+            }
+            if let Some(before) = before {
+                let same = |side: usize, k: usize| b.held.get(&side).and_then(|held| held.get(k)) == Some(&before[k]);
+                let kept: Vec<Option<(u32, u8)>> = (0..before.len()).map(|k| before[k].filter(|_| same(other, k) && same(taken, k))).collect();
+                b.held.insert(which, kept);
+            }
+        }
+        let mut made = Vec::new();
+        b.node(id, &mut made);
+        ops[id] = made;
+    }
+}
+
+/// The kernel laid out one way, each of its loops in the shape that is
+/// cheapest.
+#[allow(clippy::too_many_arguments)]
+fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
     let mut first = emit_with(&[], &shapes);
     // Each loop in turn takes the shape whose turn is cheapest, among those
@@ -1031,7 +1364,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
-fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
     // What a call costs is what the function does.
@@ -1142,11 +1475,25 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
-    let mut ops: Vec<Vec<Op>> = (0..n).map(|id| {
-        let mut ops = Vec::new();
-        b.node(id, &mut ops);
-        ops
-    }).collect();
+    let order: Vec<usize> = match variant.late {
+        true => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
+        false => (0..n).collect(),
+    };
+    if variant.ahead {
+        let ahead = parts_ahead(low, &region, &fed);
+        if ahead.is_empty() {
+            return Err("no part is stored ahead of the branches".into());
+        }
+        let mut held: Vec<Option<(u32, u8)>> = Vec::new();
+        for (word, to) in ahead {
+            b.emit(&mut prologue, &[word], false, false, None, 0x52, 3, Some(U256::from(to)));
+            held.resize(held.len().max(to + 32), None);
+            (0..32).for_each(|j| held[to + j] = Some((word, j as u8)));
+        }
+        b.held.insert(0, held);
+    }
+    let mut ops: Vec<Vec<Op>> = vec![Vec::new(); n];
+    build_ops(&mut b, low, &order, &region, &arms, 0, &mut ops);
     // Each call by its place among the calls, with the function's number.
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
     let landed = b.landed.clone();
@@ -1433,6 +1780,10 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         plan: Vec::new(),
         steps: 0,
         wit: Vec::new(),
+        order,
+        placed: Vec::new(),
+        apart: Vec::new(),
+        aside: Vec::new(),
     };
     let mut need = vec![0u32; values as usize];
     for op in prologue.iter().chain(&tail) {
@@ -1467,6 +1818,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
     };
 
+    e.gather_apart();
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
@@ -1474,5 +1826,5 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         e.code[at + 1] = target as u8;
         jumps.push(at);
     }
-    Ok(Structured { code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top })
+    Ok(Structured { notes: Vec::new(), code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top })
 }

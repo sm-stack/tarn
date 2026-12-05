@@ -192,6 +192,7 @@ impl Kernel {
                     // With its tables, as it would be alone.
                     println!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
                     println!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop", built.linked().len(), built.gas);
+                    built.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
                     // Where two copies cost the same, the one whose other
                     // ways through cost less: its reverts, its branches.
                     let ways = |built: &codegen::Structured| built.paths.iter().chain(&built.turns).sum::<u32>();

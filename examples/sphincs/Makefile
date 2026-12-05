@@ -59,7 +59,7 @@ lean:
 # the function writes (`Gen.tamperCalls`).
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region
+	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region join
 	cd formal && $(GEN) leaf tamper-facts Sphincs.LeafFactsTamper Sphincs.LeafArtifact ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.facts LeafFactsTamper.lean
 	cd formal && $(GEN) climb8 tamper Sphincs.Climb8Tamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
 	cd formal && $(GEN) chain3 tamper Sphincs.Chain3Tamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.plan Chain3Tamper.lean

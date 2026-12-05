@@ -703,9 +703,10 @@ impl<'a> Builder<'a> {
 
     fn node(&mut self, id: usize, ops: &mut Vec<Op>) {
         let r = Some(id as u32);
-        // A branch, a loop or a hash of whole words may write where the
-        // hashes of parts keep theirs.
-        if matches!(self.low.ops[id], LOp::Ite(..) | LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_)) {
+        // A loop, a call or a hash of whole words may write where the
+        // hashes of parts keep theirs. A branch keeps what neither of its
+        // sides changed (`build_ops`).
+        if matches!(self.low.ops[id], LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_)) {
             self.held.remove(&self.regions.get(id).copied().unwrap_or(0));
         }
         if let Some(&hash) = self.ahead.get(&(id as u32)) {

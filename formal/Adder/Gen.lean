@@ -1143,6 +1143,10 @@ structure Written where
   /-- The last piece of each function followed: where it starts, its steps
       and witness, and the state at the JUMP. -/
   lasts : List (Nat × CState × Nat × List Nat × CState) := []
+  /-- Each branch followed, with the body it is in, if one: its condition,
+      where its two sides end, the side taken first, and the state they
+      are read as at the join. -/
+  forks : List (Option Nat × Nat × CState × CState × CState) := []
 
 abbrev GenM := StateT Written (Except String)
 
@@ -1437,6 +1441,29 @@ def afterCall (fn : FnPlan) (region : Region) (exit : List Seg) (next res : List
     land ++ (gone (spanAt (fun _ => d) fn.span ++ region) ++ atJump.mem)⟩)
 
 def segText (w : Seg) : String := s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
+
+/-- What two memories find the same: the bytes of the writes of `a` at
+    literal offsets that `b` finds as the same bytes of the same word,
+    each run of them a write of its own. What the join of a branch
+    remembers of memory, where its sides did not write the same. -/
+def commonWrites (a b : List Seg) : List Seg :=
+  let found : List (Nat × Tag × Nat) := a.flatMap fun w =>
+    match w.place with
+    | .lit off => (List.range w.len).filterMap fun j =>
+      match byteTag none a (off + j), byteTag none b (off + j) with
+      | some (t, i), some (t', i') =>
+        if t = w.tag ∧ i = w.start + j ∧ t' = t ∧ i' = i then some (off + j, t, i) else none
+      | _, _ => none
+    | _ => []
+  let sorted := (found.toArray.qsort fun x y => x.1 < y.1).toList
+  let runs : List Seg := sorted.foldl (fun acc (k, t, i) =>
+    match acc with
+    | ⟨.lit off, len, t', start⟩ :: rest =>
+      if off + len = k ∧ t' = t ∧ start + len = i then ⟨.lit off, len + 1, t, start⟩ :: rest
+      else if k < off + len then acc
+      else ⟨.lit k, 1, t, i⟩ :: acc
+    | _ => ⟨.lit k, 1, t, i⟩ :: acc) []
+  if memSub runs a && memSub runs b then runs else []
 
 /-- The first 400 steps of a long piece, as a segment of their own; `next`
     goes on from the state they reach, with the witness they leave. -/
@@ -1793,9 +1820,12 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         | _ => throw "a side of a branch does not reach its join"
       if endT.pc ≠ endE.pc ∨ endT.tags.length ≠ endE.tags.length then
         throw s!"the sides of the branch on node {cond} do not meet"
-      -- Where the sides wrote memory differently, the join remembers none of it.
+      -- Where the sides wrote memory differently, the join remembers what
+      -- both find the same.
       let joined : CState :=
-        ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags, if endT.mem = endE.mem then endT.mem else []⟩
+        ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags,
+          if endT.mem = endE.mem then endT.mem else commonWrites endT.mem endE.mem⟩
+      modify fun w => { w with forks := (r.below, cond, endT, endE, joined) :: w.forks }
       let nameJ ← addState joined
       addCheck s!"choose{i}t" s!"chooseOk μ {r.ctx} {cond} true {nameEndT} {nameJ}"
       addCheck s!"choose{i}f" s!"chooseOk μ {r.ctx} {cond} false {nameEendE} {nameJ}"
@@ -1807,7 +1837,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       if let some q := r.back then
         let wr ← inRegionCheck r i s sT name nameT
         return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
-          s!"  {if r.region.isSome then "forkVal_in" else "forkVal_to"} {r.ctx}_ok {q} fork{i}{wr} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
+          s!"  {if r.region.isNone then "forkVal_to" else if r.span.isSome then "forkVal_at" else "forkVal_in"} {r.ctx}_ok {q} fork{i}{wr} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       -- After what follows the join, which it uses, and before the joins
       -- inside its sides, which use it.
@@ -2859,7 +2889,9 @@ where
     that writes its results at an address it is given: the function
     writing a result one byte beside its place (`beside`), a call that
     gives it an address below the bound it asks (`bounds`), and a state
-    after the call that says the results lie elsewhere (`place`). `kinds`
+    after the call that says the results lie elsewhere (`place`). Of a
+    function that branches: a join said to remember a write that only one
+    side of the branch made (`join`). `kinds`
     are those the kernel must give rise to. Each is stated with what does
     pass: the mutant's instruction table, and the piece up to the JUMP. -/
 def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
@@ -2892,6 +2924,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     return (← followed code).regions
   let regions ← followedWith code
   let lasts := (← followed code).lasts
+  let forks := (← followed code).forks
   let mut out := header t ["Adder.Call"] ++ modulusDef μ
   let mut j := 0
   let mut found : List String := []
@@ -3146,6 +3179,30 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
               out := out ++ s!"example : underOk {seen} at{j} top{j} top{j} other{j} = false := by decide +kernel\n\n"
               j := j + 1
               found := "under" :: found
+  -- A join that remembers what both sides find the same, said to remember
+  -- a write that one side made and the other did not.
+  for (inside, cond, endT, endE, joined) in forks do
+    let some f := inside | continue
+    let some body := bodyAt a.bodies f | continue
+    if found.contains "join" then break
+    let c := ctxOf body.nodes code
+    let literal (w : Seg) : Bool := match w.place with
+      | .lit _ => true
+      | _ => false
+    let only (mine other : CState) (nz : Bool) : Option (CState × Bool) :=
+      (mine.mem.find? fun w => literal w && !joined.mem.contains w &&
+        !chooseOk μ c cond nz other { joined with mem := w :: joined.mem }).map fun w =>
+          ({ joined with mem := w :: joined.mem }, nz)
+    let some (more, nz) := (only endT endE false).orElse fun _ => only endE endT true | continue
+    if chooseOk μ c cond true endT joined && chooseOk μ c cond false endE joined then
+      out := out ++ defs j "a join said to remember a write that only one side of the branch made" c
+      out := out ++ s!"def taken{j} : CState := {state endT}\n\ndef other{j} : CState := {state endE}\n\n"
+      out := out ++ s!"def joined{j} : CState := {state joined}\n\ndef more{j} : CState := {state more}\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} true taken{j} joined{j} = true := by decide +kernel\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} false other{j} joined{j} = true := by decide +kernel\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} {nz} {if nz then "taken" else "other"}{j} more{j} = false := by decide +kernel\n\n"
+      j := j + 1
+      found := "join" :: found
   for kind in kinds do
     if !found.contains kind then throw s!"no tamper case of the kind `{kind}` could be written for this kernel"
   return out ++ s!"end\n\nend {t.namespace_}\n"

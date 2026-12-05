@@ -499,19 +499,20 @@ what the calls still need do not lie within a DUP's reach (`adder lean ...
 
 | a one-time leaf, each chain with | the verifier's statements | Adder |
 |---|---:|---:|
-| three steps left | 19,753 | 23,819 |
-| one step left | 11,353 | 14,123 |
-| none | 5,673 | 6,603 |
-| size | 9,734 B | 1,059 B |
+| three steps left | 19,753 | 20,779 |
+| one step left | 11,353 | 12,923 |
+| none | 5,673 | 6,715 |
+| size | 9,734 B | 965 B |
 
 On 5,000 calls with any encoding word the two give the same word, at
-13,323 gas and 16,079 on average. solc writes `chainBlock` out at each of
-its 16 calls in this contract; here it is one function that is called.
-What a chain costs more here: the call there and back (about 45 gas a
-block), the tree's word stored again by each chain that hashes (9 gas:
-the join of a branch forgets memory, so nothing stored before it is
-found after), and the four results kept on the stack to the function's
-end, which every arrangement in it then reaches past.
+13,323 gas and 14,637 on average. solc makes a copy of `chainBlock` for
+each of the 16 offsets it is called with, and calls each once; here it
+is one function. `evmrun split` says where the rest goes, with three
+steps a chain: 2,560 gas of jumps against 2,676, 744 of SWAP, POP and
+copies nothing reads against 177, and 5,452 of copies against 5,104,
+the address and the offset of each call among them. A chain's three
+tests are three comparisons and three JUMPIs on every path but the
+first.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -849,11 +850,13 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   remembers no write at a place past an address. A loop that writes at a
   place its counter gives, and a value a turn computes left in memory for
   the next, are not there.
-- The join of a branch forgets what its sides wrote and, in the
-  generator, what was written before it: a word every later hash takes
-  is stored again on each side. A loop's head keeps a word stored before
-  the loop only where a turn is one piece: not through a turn that
-  calls.
+- The join of a branch remembers what both sides find the same in
+  memory, at literal offsets only. A loop's head keeps a word stored
+  before the loop only where a turn is one piece: not through a turn
+  that calls.
+- Of the two sides of a branch the costlier falls into the join and the
+  other pays a jump, 11 gas: a call that takes the cheaper side of every
+  branch costs more than it did.
 - Noted, not done: a function of a contract of several functions; one
   theorem that `inPlace K` and `K` mean the same, so that a kernel written
   with `Build` has one statement whichever is laid out; a plain function's

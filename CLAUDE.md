@@ -202,8 +202,10 @@ Decisions already made; do not reopen them without being asked:
   `entryKeeps` with `retagOk` and `memOk_retag`), and forgets what else a
   turn or the code before the loop wrote. A turn may therefore write
   memory of its own. The join of a branch drops writes the same
-  way where its sides wrote differently (`chooseOk`); the generator then
-  keeps none.
+  way where its sides wrote differently (`chooseOk`); the generator keeps
+  what both sides find the same, byte by byte, at literal offsets
+  (`commonWrites`). `tamper-calls` has a join said to remember a write
+  only one side made.
 - The rules on bytes of memory are one function (`cbytes`, with
   `cbytes_next`). MSTORE at an offset a bit chooses, MSTORE8 and
   CALLDATACOPY of at most 32 bytes add a write at the place or the two
@@ -348,7 +350,9 @@ Decisions already made; do not reopen them without being asked:
   from `window` on, each word stored so that its bytes come in place
   (`Builder::hash_of`): it keeps what the bytes of that stretch hold, by
   region, and does not store again a part that is there (a region
-  forgets at a branch, a loop, a call or a hash of whole words; a loop's
+  forgets at a loop, a call or a hash of whole words; the sides of a
+  branch start with what was held before it, and after it what neither
+  side changed is held (`build_ops`); a loop's
   body starts with the parts that are components of the state no turn
   changes and no store of a turn runs over, which are stored once
   before the loop: `LoopIds::pre`, 9 gas a turn off the tree loop of
@@ -364,6 +368,44 @@ Decisions already made; do not reopen them without being asked:
   a Merkle path, its depth an input, beside Solady's and OpenZeppelin's
   libraries; each `Statements.lean` with a hash says that the theorems
   hold for every hash function.
+- A branch is laid out with the side not taken falling through the JUMPI
+  (`fork`, `side`, in `structured.rs`). Of its two sides the costlier
+  (`weight`) is the last code before the join and falls into it; the
+  other jumps there. Where the costlier is the side not taken, the side
+  taken is laid out apart, after the rest of the code (`Apart`): its
+  JUMPI goes there and it jumps back. A side that ends in a branch whose
+  value is its own does not come back from it: that branch's sides go
+  straight to the outer join, so a chain of branches costs a path one
+  jump at most, and its costliest path none. The plan is nested as
+  before, the inner join at the same place as the outer one; the
+  generator reads its state as the outer `ite` with `choose_sound` once
+  more, and no rule changed: `cforkVal` asks nothing of where a JUMPI
+  goes, and `choose_sound` moves no code. Measured: a WOTS chain with 0
+  to 3 steps left 61, 178, 267 and 331 gas, then 72, 177, 254 and 296;
+  `mulDiv` 418 to 407 on its costlier path and 151 to 162 on the other;
+  the sponge 26,638 to 26,627 with two permutations and 13,276 to
+  13,287 with one. The cheaper side pays the 11 gas the costlier saves.
+  Not done: a JUMPI straight to the join where the side taken computes
+  nothing (it would have to leave the values only the other side reads
+  on the stack past the join), and the same for a side not taken, which
+  needs the fact about `iszero x` read as one about `x`.
+- A kernel that branches is laid out three more ways, and the cheapest
+  kept by gas on the costlier path over `--runs` calls plus 200 a byte
+  (`emit_unit`, `Variant`): with each operation that only computes run
+  just before the first that reads it, a reader inside a side counting as
+  its branch (`late_order`), so that what a later branch reads does not
+  lie on the stack through an earlier one; with a part that hashes on
+  more than one side take, the same word at the same place, stored once
+  before the first branch (`parts_ahead`); and with both. One that is
+  only smaller is not taken where it makes a way through dearer, and the
+  build's report names the ways a kept one makes dearer. The order as
+  written stays where the kernel has a requirement, a loop or a hash a
+  bit places, which are laid out by an operation's place. The reader
+  binds the arguments of every component of a tuple before the first
+  component's body, so `chainBlock` of `examples/sphincs` computed four
+  calldata words and four counts before its first branch: with the
+  later order and the tree's word stored ahead the function's costlier
+  path went from 1,307 gas to 1,235.
 - A turn of a loop is scheduled to the layout its head expects: of the
   schedules the search ends with, the one cheapest after the swaps that
   bring it there (`run_to`), the cheapest before them kept on a tie.
