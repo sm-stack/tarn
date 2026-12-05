@@ -316,28 +316,38 @@ Decisions already made; do not reopen them without being asked:
   with the longer body by hand. `adder lean <graph> ... --as by1 --form
   by4=<graph> --turns N` lays out every form and keeps the cheapest by
   gas at `N` turns of each loop over `--runs` calls plus 200 a byte
-  (`Structured::gas_at`: a count that is a word shifted right takes the
-  turns shifted, one under a mask half the mask); `<name>.form` says
+  (`Structured::gas_at`: the mean over the sixteen counts from `N - 8`
+  on, the same counts for every form, a loop whose count is the number
+  shifted right taking it shifted and one under a mask the number
+  masked; pricing a form of two loops at `N >> e` turns and half the
+  mask beside `N` turns as written compared 17.5 steps with 16); a form
+  other than the first is no candidate where its search does more than
+  `FORM_WORK`; `<name>.form` says
   which, and the artifact's `function` states the function whichever it
   was. Without `--turns` a loop is priced at one turn, as every other
   choice here is, and nothing is unrolled: the turns expected are the
-  example's to say (16 for the arrays of `examples/calldata` and for
-  `powPlain`). Measured, gas at 0, 1, 3, 4, 16 and 32 turns: the array
-  sum 70, 118, 214, 262, 838, 1,606 as written and 129, 177, 273, 243,
-  585, 1,041 by four (73 B and 165 B); `powPlain` 61, 107, 199, 245,
-  797, 1,533 and 123, 169, 261, 214, 487, 851. A call of fewer turns
-  than are taken at a time pays for the second loop's entry, about 60
-  gas. Where a turn is mostly a hash the gain is small against the
-  size: a Merkle path of 32 levels goes from 3,964 gas to 3,541 by four
-  for 253 B in place of 96, and the tree loop of `examples/sphincs`
-  from 7,208 to 6,630 for 511 B in place of 175; at 16 turns and 500
-  calls neither pays, and both stay as written (measured from the
-  unrolled sources, which those examples do not keep). A turn that is
-  several turns has a long body: a loop's layouts are searched all
-  together only where the kernel has one loop and the layouts times the
-  body's operations are at most 24,000 (`emit_shaped`), and where the
-  state a loop starts from is out of reach of the moves allowed, as
-  after another loop, the search for it goes as deep as a call's.
+  example's to say: 16 for the arrays of `examples/calldata`, for
+  `powPlain`, for the Merkle paths and for the tree loop of
+  `examples/sphincs`, all kept four turns at a time. Measured, gas at
+  0, 1, 3, 4, 16 and 32 turns: the array sum 70, 118, 214, 262, 838,
+  1,606 as written and 133, 181, 277, 243, 573, 1,013 by four (73 B and
+  165 B); `powPlain` 61, 107, 199, 245, 797, 1,533 and 123, 169, 261,
+  214, 487, 851; a Merkle path 89, 213, 455, 576, 2,028, 3,964 and 146,
+  270, 512, 573, 1,845, 3,541 (96 B and 253 B; Solady's 318, 478, 726,
+  850, 2,338, 4,322); the tree loop 133, 357, 799, 1,020, 3,672, 7,208
+  and 227, 457, 911, 1,043, 3,482, 6,734 (175 B and 519 B). A call of
+  fewer turns than are taken at a time pays for the second loop's
+  entry, 57 to 112 gas. A turn that is several turns has a long body,
+  and each layout tried for a loop is a build of the whole kernel: a
+  loop's layouts are tried all together where there are at most 2,000
+  and they times the work of one build (`WORK`) are at most
+  `ALL_LAYOUTS`, one at a time up to `ONE_BY_ONE`, and past that the
+  state stays in its order (the tree loop by four, whose body is 130
+  operations: 519 B and 1,273 gas a turn of four, where the search one
+  at a time gave 515 B and 1,262 in four minutes). Where the state a
+  loop starts from is out of reach of the moves allowed in a kernel of
+  several loops, as after another loop, the search for it goes as deep
+  as a call's.
   `--period k` makes a turn of a straight-line kernel's loop build `k`
   of the repetitions found: the permutation's, 3,894 B and 17,432 gas,
   is 3,949 B and 16,202 with two rounds a turn and 4,051 B and 15,250

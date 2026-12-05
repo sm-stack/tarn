@@ -80,10 +80,10 @@ def verifyAt (cd : Call) (off root leaf index : Nat) : Nat :=
     straight line. -/
 def stepAt (cd : Call) (node sibling index : Nat) : Nat := hashAt cd node sibling index
 
-plain_kernel verify
-plain_kernel verifyChecked
+plain_kernel verify unrolled 4 8
+plain_kernel verifyChecked unrolled 4 8
 plain_kernel pair
-plain_kernel verifyAt
+plain_kernel verifyAt unrolled 4 8
 plain_kernel stepAt
 
 end Merkle

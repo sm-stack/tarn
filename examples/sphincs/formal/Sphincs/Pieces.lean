@@ -149,7 +149,7 @@ def otsLeaf (cd : Call) (h pkSeed leaf treeWord off : Nat) : Nat :=
     (e56, 0, 16), (e57, 0, 16), (e58, 0, 16), (e59, 0, 16), (e60, 0, 16), (e61, 0, 16), (e62, 0, 16), (e63, 0, 16)])
     high
 
-plain_kernel climb
+plain_kernel climb unrolled 4 8
 plain_kernel climb8
 plain_kernel chain
 plain_kernel chain3

@@ -80,9 +80,8 @@ pub struct Structured {
     pub notes: Vec<String>,
     /// Modelled gas where each loop of the kernel's own code takes the
     /// turns expected of it and not one (`Options::turns`): a count that
-    /// is a word shifted right takes the turns shifted, one that is a word
-    /// under a mask half the mask where the turns are more, any other the
-    /// turns.
+    /// the mean over the sixteen counts around that number, from eight
+    /// below it, the same for every form of the kernel.
     pub gas_at: u64,
     pub code: Vec<u8>,
     /// Modelled gas of the costlier path.
@@ -124,6 +123,14 @@ pub struct Function {
     /// The stretches of memory at literal offsets it may write.
     writes: Vec<(usize, usize)>,
 }
+
+/// The work up to which a loop's layouts are all tried together: the
+/// layouts times what one build of the kernel takes (`WORK`).
+const ALL_LAYOUTS: u64 = 40_000_000;
+
+/// And the work up to which they are tried one at a time: every order,
+/// then each operation that may be moved at each of its places.
+const ONE_BY_ONE: u64 = 50_000_000;
 
 /// The address a function is given to write at is below this: with the
 /// bytes it writes from there, far from the end of memory.
@@ -1293,7 +1300,10 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
 fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
     let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
+    // What one build of the kernel takes: the layouts its searches look at.
+    let before = work_done();
     let mut first = emit_with(&[], &shapes);
+    let one_build = work_done() - before;
     // Each loop in turn takes the shape whose turn is cheapest, among those
     // that make neither a turn nor the whole call with one turn dearer.
     for l in (0..low.loops.len()).filter(|&l| low.loops[l].count.is_some()) {
@@ -1315,12 +1325,10 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         let places = best.places[l].clone();
         let together: usize = places.iter().map(|&(from, to)| to + 1 - from).product();
         // And not too much work: each layout is a build of the whole
-        // kernel, which grows with the body, and of every other loop in
-        // it. A turn that is several turns of the source's loop has a long
-        // body and many places, and the turns that remain are a loop more.
-        let body = low.loops[l].body.ops.len();
-        let counted = low.loops.iter().filter(|lp| lp.count.is_some()).count();
-        if counted == 1 && all.len() / 2 * together <= 2000 && all.len() / 2 * together * body <= 24_000 {
+        // kernel, and what a build takes grows with its bodies and its
+        // loops. A turn that is several turns of the source's loop has a
+        // long body, and the turns that remain are a loop more.
+        if all.len() / 2 * together <= 2000 && (all.len() / 2 * together) as u64 * one_build <= ALL_LAYOUTS {
             for shape in all.iter().filter(|shape| shape.at.is_empty()) {
                 let mut at: Vec<usize> = places.iter().map(|&(from, _)| from).collect();
                 loop {
@@ -1332,6 +1340,9 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
                     }
                 }
             }
+        } else if (all.len() + places.iter().map(|&(from, to)| to + 1 - from).sum::<usize>()) as u64 * one_build > ONE_BY_ONE {
+            // Too long a body to try even one at a time: the state stays in
+            // its order under the counter, each operation where it is.
         } else {
             for shape in all {
                 consider(shape, &mut best, &mut shapes);
@@ -1834,25 +1845,28 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     };
 
     e.gather_apart();
-    // What the turns expected add to one turn of each loop, in half turns:
-    // a count under a mask is on average half the mask.
-    let halves = |count: u32| -> i64 {
-        let turns = opt.turns;
+    // The gas at the turns expected: the mean over the counts around that
+    // number, the same counts whatever the form, so that a form that takes
+    // its loop several turns at a time is priced on as many steps as one
+    // that does not. A loop whose count is the number shifted right takes
+    // that many turns, one whose count is the number under a mask those.
+    let turns_of = |count: u32, n: u64| -> i64 {
         let number = |id: u32| match low.ops[id as usize] {
             LOp::Num(c) | LOp::Const(c) => Some(c.saturating_to::<u64>()),
             _ => None,
         };
-        let shifted = |by: u64| if by < 64 { 2 * (turns >> by) } else { 0 };
-        let masked = |mask: u64| if turns > mask { mask } else { 2 * (turns & mask) };
+        let shifted = |by: u64| if by < 64 { n >> by } else { 0 };
         (match low.ops[count as usize] {
             LOp::Shr(by, _) => shifted(by as u64),
-            LOp::ShrBy(by, _) => number(by).map_or(2 * turns, shifted),
-            LOp::And(a, b) => number(a).or(number(b)).map_or(2 * turns, masked),
-            _ => 2 * turns,
+            LOp::ShrBy(by, _) => number(by).map_or(n, shifted),
+            LOp::And(a, b) => number(a).or(number(b)).map_or(n, |mask| n & mask),
+            _ => n,
         }) as i64
     };
-    let more: i64 = low.loops.iter().enumerate().filter_map(|(l, lp)| lp.count.map(|count| (halves(count) - 2) * e.turns[l] as i64 / 2)).sum();
-    let gas_at = (gas as i64 + more).max(0) as u64;
+    let half = opt.turns.min(8);
+    let counts: Vec<u64> = if half == 0 { vec![opt.turns] } else { (opt.turns - half..opt.turns + half).collect() };
+    let at = |n: u64| gas as i64 + low.loops.iter().enumerate().filter_map(|(l, lp)| lp.count.map(|count| (turns_of(count, n) - 1) * e.turns[l] as i64)).sum::<i64>();
+    let gas_at = (counts.iter().map(|&n| at(n)).sum::<i64>() / counts.len() as i64).max(0) as u64;
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];

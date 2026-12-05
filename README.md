@@ -546,17 +546,20 @@ expected plus 200 a byte.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | the array sum, solc | 312 | 385 | 531 | 604 | 1,480 | 2,648 | 154 B |
 | as written | 70 | 118 | 214 | 262 | 838 | 1,606 | 73 B |
-| four turns at a time | 129 | 177 | 273 | 243 | 585 | 1,041 | 165 B |
+| four turns at a time | 133 | 181 | 277 | 243 | 573 | 1,013 | 165 B |
 | eight (a build that is not kept) | 133 | 181 | 277 | 325 | 521 | 909 | 197 B |
 
 Kept so, at 16 turns expected: the array sum and Horner's rule of
-`examples/calldata`, with and without Solidity's checks, and `powPlain`
-of `examples/control`. A call of fewer turns than are taken at a time
-costs about 60 gas more than it did. A Merkle path and the tree loop of
-`examples/sphincs` stay as written: a turn there is mostly a hash, and
-5 to 12% of it is not worth three times the code at 500 calls. A loop
-whose step reads the turns left (a table's entry) is not unrolled, nor
-one written with `Build`.
+`examples/calldata`, with and without Solidity's checks, `powPlain` of
+`examples/control`, the Merkle paths and the tree loop of
+`examples/sphincs`. Every form is priced on the same counts, the sixteen
+around the number expected. A call of fewer turns than are taken at a
+time costs 57 to 112 gas more than it did. Where a turn is mostly a hash
+the gain is small: a Merkle path of 16 levels goes from 2,028 gas to
+1,845 (Solady's is 2,338) and of 32 from 3,964 to 3,541 (4,322), for
+253 B in place of 96; the tree loop of height 16 from 3,672 to 3,482,
+for 519 B in place of 175. A loop whose step reads the turns left (a
+table's entry) is not unrolled, nor one written with `Build`.
 
 ## Functions
 

@@ -166,6 +166,11 @@ pub struct Emitted {
     pub gas: u64,
 }
 
+/// The work done since it was last set to zero (`WORK`).
+pub(crate) fn work_done() -> u64 {
+    WORK.with(|work| work.get())
+}
+
 /// Slot tag for the k-th immediate of the operation being prepared.
 const IMM: u32 = 1 << 31;
 

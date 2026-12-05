@@ -4,6 +4,50 @@ WV 1
 WV 2
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 U 1
+U 20
+read 2
+D 1 4
+T 7 6 0
+T 7 0 6
+U 5
+shlby 10 7
+keccak 8 9
+shrby 4 1
+wadd 2 5
+read 14
+D 13 4
+T 16 15 12
+T 16 12 15
+U 5
+shlby 19 16
+keccak 17 18
+shrby 4 13
+wadd 14 5
+read 23
+D 22 4
+T 25 24 21
+T 25 21 24
+U 5
+shlby 28 25
+keccak 26 27
+shrby 4 22
+wadd 23 5
+read 32
+D 31 4
+T 34 33 30
+T 34 30 33
+U 5
+shlby 37 34
+keccak 35 36
+shrby 4 31
+wadd 32 5
+N 39 40 41
+B
+WV 0
+WV 1
+WV 2
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+U 1
 read 2
 D 1 4
 T 6 5 0
@@ -22,11 +66,18 @@ wadd 1 2
 U 20
 wadd 3 4
 read 3
+U 2
+shrby 7 6
 W 68
 W 100
-WL 0 6 0 7 8 5
-WL 0 6 1 7 8 5
-WL 0 6 2 7 8 5
+WL 0 8 0 9 10 5
+WL 0 8 1 9 10 5
+WL 0 8 2 9 10 5
+U 3
+D 6 14
+WL 1 15 0 11 12 13
+WL 1 15 1 11 12 13
+WL 1 15 2 11 12 13
 W 36
-E 9 12
-O 13
+E 16 19
+O 20

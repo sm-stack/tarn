@@ -53,9 +53,8 @@ def climbCode : List Nat := ClimbArtifact.code
 /-- On every call the code returns `climb` of the call and its six argument
     words, for every height. -/
 theorem climb_bytecode (cd : Call) :
-    Returns cd climbCode [climb cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] := by
-  have h : Returns cd climbCode (denote climb.kernel cd) := ClimbArtifact.returns cd
-  rwa [climb.denote] at h
+    Returns cd climbCode [climb cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
+  ClimbArtifact.function cd
 
 /-- info: 'Sphincs.climb_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

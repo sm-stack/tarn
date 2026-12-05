@@ -43,10 +43,10 @@ tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) pair tamper Merkle.PairTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.plan PairTamper.lean
 	cd formal && $(GEN) pair tamper-facts Merkle.PairFactsTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts PairFactsTamper.lean
-	cd formal && $(GEN) verify tamper-facts Merkle.VerifyFactsTamper Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan VerifyFactsTamper.lean
-	cd formal && $(GEN) verify-checked tamper-facts Merkle.VerifyCheckedFactsTamper Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan VerifyCheckedFactsTamper.lean
+	cd formal && $(GEN) verify-$$(cat ../artifacts/verify.form) tamper-facts Merkle.VerifyFactsTamper Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan VerifyFactsTamper.lean
+	cd formal && $(GEN) verify-checked-$$(cat ../artifacts/verify-checked.form) tamper-facts Merkle.VerifyCheckedFactsTamper Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan VerifyCheckedFactsTamper.lean
 	cd formal && $(GEN) step-at tamper Merkle.StepAtTamper Merkle.StepAtArtifact ../artifacts/step-at.hex ../artifacts/step-at.ir ../artifacts/step-at.plan StepAtTamper.lean
-	cd formal && $(GEN) verify-at tamper-facts Merkle.VerifyAtFactsTamper Merkle.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan VerifyAtFactsTamper.lean
+	cd formal && $(GEN) verify-at-$$(cat ../artifacts/verify-at.form) tamper-facts Merkle.VerifyAtFactsTamper Merkle.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan VerifyAtFactsTamper.lean
 	cd formal && for m in Pair PairFacts VerifyFacts VerifyCheckedFacts StepAt VerifyAtFacts; do lake env lean $${m}Tamper.lean || exit 1; done
 	for f in Pair StepAt; do for what in "a store at a place a bit shifted by another number chooses" \
 	  "a store at a place chosen by a word that is no bit" "the two words a store at a chosen place leaves, exchanged"; do \
@@ -89,19 +89,28 @@ gas: tools harness
 	@for d in 0 1 8 16 32; do c=$(AT)$$($(PATHS) path-at $$d); \
 	  echo "$$d $$($(EVMRUN) gas $(OUT)/Indexed.json $$c) $$($(EVMRUN) gas artifacts/verify-at.hex $$c)"; done
 
+# The kernels whose loop may be taken several turns at a time: each is read
+# as written and 4 and 8 turns at a time, all are laid out, and the cheapest
+# is kept by gas at $(TURNS) turns over the calls expected plus 200 a byte.
+# `<name>.form` says which, for the proof to be written against.
+LOOPS   := verify verify-checked verify-at
+TURNS   := 16
+
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Merkle.Verify
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in $(KERNELS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in $(LOOPS); do for f in by4 by8; do $(EXPORT) $$k-$$f > ../out/$$k-$$f.graph || exit 1; done; done
+	for k in $(filter-out $(LOOPS),$(KERNELS)); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in $(LOOPS); do $(ADDER) lean out/$$k.graph artifacts $$k --as by1 --form by4=out/$$k-by4.graph --form by8=out/$$k-by8.graph --turns $(TURNS) || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Merkle.Verify
-	cd formal && $(GEN) verify structured Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Merkle/VerifyArtifact.lean
-	cd formal && $(GEN) verify-checked structured Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan Merkle/VerifyCheckedArtifact.lean
+	cd formal && $(GEN) verify-$$(cat ../artifacts/verify.form) structured Merkle.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Merkle/VerifyArtifact.lean
+	cd formal && $(GEN) verify-checked-$$(cat ../artifacts/verify-checked.form) structured Merkle.VerifyCheckedArtifact ../artifacts/verify-checked.hex ../artifacts/verify-checked.ir ../artifacts/verify-checked.facts ../artifacts/verify-checked.plan Merkle/VerifyCheckedArtifact.lean
 	cd formal && $(GEN) pair structured Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts ../artifacts/pair.plan Merkle/PairArtifact.lean
-	cd formal && $(GEN) verify-at structured Merkle.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan Merkle/VerifyAtArtifact.lean
+	cd formal && $(GEN) verify-at-$$(cat ../artifacts/verify-at.form) structured Merkle.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan Merkle/VerifyAtArtifact.lean
 	cd formal && $(GEN) step-at structured Merkle.StepAtArtifact ../artifacts/step-at.hex ../artifacts/step-at.ir ../artifacts/step-at.facts ../artifacts/step-at.plan Merkle/StepAtArtifact.lean

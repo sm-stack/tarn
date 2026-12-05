@@ -140,6 +140,10 @@ struct Build {
 
 /// What a build costs over `runs` calls: its gas each time, and 200 gas a
 /// byte once.
+/// The work the search may do for a form of a kernel other than the first
+/// (`codegen::worked`): about five minutes.
+const FORM_WORK: u64 = 400_000_000;
+
 fn cost(gas: u64, bytes: usize, runs: u64) -> u128 {
     gas as u128 * runs as u128 + 200 * bytes as u128
 }
@@ -360,7 +364,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: boo
         let mut best: Option<(u128, String, codegen::Structured, adder::words::Words)> = None;
         for (label, graph) in std::iter::once((first.to_string(), path.to_string())).chain(forms.iter().cloned()) {
             println!("{name}: as {label}");
-            match Kernel::of(read_graph(&graph), share).laid_out(opt, 0, &label) {
+            // A form other than the kernel as written has a limit on the
+            // work of its search: past it, it is no candidate.
+            let limited = codegen::Options { limit: if label == first { opt.limit } else { opt.limit.min(FORM_WORK) }, ..*opt };
+            match Kernel::of(read_graph(&graph), share).laid_out(&limited, 0, &label) {
                 Some((built, lowered)) => {
                     let price = cost(built.gas_at, built.linked().len(), opt.runs);
                     println!("  [forms] {label}: {} B, modelled gas {} with one turn of each loop and {} with {} expected, cost {price}", built.linked().len(), built.gas, built.gas_at, opt.turns);

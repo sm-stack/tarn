@@ -52,9 +52,8 @@ def verifyCode : List Nat := VerifyArtifact.code
     the call and its three argument words: 1 where the leaf and the path
     read from the call hash up to the root, and 0 where they do not. -/
 theorem verify_bytecode (cd : Call) :
-    Returns cd verifyCode [verify cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd verifyCode (denote verify.kernel cd) := VerifyArtifact.returns cd
-  rwa [verify.denote] at h
+    Returns cd verifyCode [verify cd (cd 4) (cd 36) (cd 68)] :=
+  VerifyArtifact.function cd
 
 /-- info: 'Merkle.verify_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -67,9 +66,8 @@ def verifyCheckedCode : List Nat := VerifyCheckedArtifact.code
     data where one of the function's requirements fails, and returns the
     answer where none does. -/
 theorem verifyChecked_bytecode (cd : Call) :
-    Runs cd verifyCheckedCode (verifyChecked cd (cd 4) (cd 36) (cd 68)) := by
-  have h : Runs cd verifyCheckedCode (outcome verifyChecked.kernel cd) := VerifyCheckedArtifact.runs cd
-  rwa [verifyChecked.outcome] at h
+    Runs cd verifyCheckedCode (verifyChecked cd (cd 4) (cd 36) (cd 68)) :=
+  VerifyCheckedArtifact.function cd
 
 /-- info: 'Merkle.verifyChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -95,9 +93,8 @@ def verifyAtCode : List Nat := VerifyAtArtifact.code
     the call and its four argument words: 1 where the leaf at that place and
     the path read from the call hash up to the root, and 0 where not. -/
 theorem verifyAt_bytecode (cd : Call) :
-    Returns cd verifyAtCode [verifyAt cd (cd 4) (cd 36) (cd 68) (cd 100)] := by
-  have h : Returns cd verifyAtCode (denote verifyAt.kernel cd) := VerifyAtArtifact.returns cd
-  rwa [verifyAt.denote] at h
+    Returns cd verifyAtCode [verifyAt cd (cd 4) (cd 36) (cd 68) (cd 100)] :=
+  VerifyAtArtifact.function cd
 
 /-- info: 'Merkle.verifyAt_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

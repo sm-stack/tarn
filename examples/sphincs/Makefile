@@ -69,7 +69,7 @@ tamper: lean
 	grep -q "a byte of a hash stored one place off" formal/Chain3Tamper.lean
 	grep -q "a hash of bytes from one byte later" formal/Chain3Tamper.lean
 	cd formal && $(GEN) climb8 tamper-facts Sphincs.Climb8FactsTamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.facts Climb8FactsTamper.lean
-	cd formal && $(GEN) climb tamper-facts Sphincs.ClimbFactsTamper Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
+	cd formal && $(GEN) climb-$$(cat ../artifacts/climb.form) tamper-facts Sphincs.ClimbFactsTamper Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
 	cd formal && $(GEN) chain tamper-facts Sphincs.ChainFactsTamper Sphincs.ChainArtifact ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.facts ChainFactsTamper.lean
 	cd formal && $(GEN) chain3 tamper-facts Sphincs.Chain3FactsTamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.facts Chain3FactsTamper.lean
 	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts ChainFacts Chain3Facts LeafCalls LeafFacts; do lake env lean $${m}Tamper.lean || exit 1; done
@@ -160,17 +160,27 @@ gas: tools harness
 	  echo "leaf, 3 1 0 steps a chain: verifier's statements $$(for b in 0 170 255; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Leaf.json $(LEAF)$$($(INPUTS) leafone $$b)); done), ours $$(for b in 0 170 255; do printf '%s ' $$($(EVMRUN) gas artifacts/leaf.hex $(LEAF)$$($(INPUTS) leafone $$b)); done)"; \
 	  echo "loop, heights 0 8 16: verifier's statements $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Looped.json $(CLIMB)$$($(INPUTS) one $$h)); done), ours $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas artifacts/climb.hex $(CLIMB)$$($(INPUTS) one $$h)); done)"
 
+# The kernels whose loop may be taken several turns at a time: each is read
+# as written and 4 and 8 turns at a time, all are laid out, and the cheapest
+# is kept by gas at $(TURNS) turns over the calls expected plus 200 a byte.
+# `<name>.form` says which, for the proof to be written against.
+LOOPS   := climb
+TURNS   := 16
+
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Sphincs.Pieces
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in $(KERNELS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in $(LOOPS); do for f in by4 by8; do $(EXPORT) $$k-$$f > ../out/$$k-$$f.graph || exit 1; done; done
+	for k in $(filter-out $(LOOPS),$(KERNELS)); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in $(LOOPS); do $(ADDER) lean out/$$k.graph artifacts $$k --as by1 --form by4=out/$$k-by4.graph --form by8=out/$$k-by8.graph --turns $(TURNS) || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Sphincs.Pieces
-	cd formal && for pair in climb:Climb climb8:Climb8 chain:Chain chain3:Chain3 leaf:Leaf; do \
+	cd formal && $(GEN) climb-$$(cat ../artifacts/climb.form) structured Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan Sphincs/ClimbArtifact.lean
+	cd formal && for pair in climb8:Climb8 chain:Chain chain3:Chain3 leaf:Leaf; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Sphincs.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Sphincs/$${m}Artifact.lean || exit 1; done
