@@ -2563,7 +2563,10 @@ def firstLoop (μ : Nat) (c : Ctx) : Plan → CState →
     told wrongly, for the first loop of its plan: a turn said to leave other
     nodes as the next state, a loop said to start from other nodes, and a
     state after it said to be other nodes than the loop's results. The
-    states are the honest ones, written out. -/
+    states are the honest ones, written out. Where the head keeps bytes of
+    a word stored before the loop, two more: a head said to keep the whole
+    of that word, part of which a turn writes over, and one said to keep a
+    word of a component a turn changes. -/
 def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText plan : String) : Except String String := do
   let l ← lowered μ k (fromHex codeHex) irText factsText
   let (parsed, _) ← parsePlan μ (plan.splitOn "\n")
@@ -2601,7 +2604,48 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
   if stepOk cb next' size atHead back then throw "the lower check accepts a turn told to leave other nodes"
   if entered init' then throw "the lower check accepts a loop told to start from other nodes"
   if exitOk c cb b count init size exit after' then throw "the lower check accepts other nodes as a loop's results"
-  return "/-! Refused by the lower check: a turn said to leave other nodes as the next state. -/\n\n" ++
+  -- What a head keeps of memory, told wrongly. A turn leaves the writes it
+  -- adds over whatever the head had.
+  let added := back.mem.take (back.mem.length - atHead.mem.length)
+  let memText (ws : List Seg) : String := list (ws.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩")
+  let changedAt (i : Nat) (w : Seg) : CState × CState :=
+    let head' : CState := { atHead with mem := atHead.mem.take i ++ w :: atHead.mem.drop (i + 1) }
+    (head', { back with mem := added ++ head'.mem })
+  let keptCount := atHead.mem.length - lits.length
+  let stated (what : String) (head' back' : CState) (which : String) : String :=
+    s!"/-! Refused by the lower check: {what}. -/\n\n" ++
+    s!"example : stepOk {inside} {numbers body.next} {size}\n    {state head'}\n    {state back'} = false := by\n  decide +kernel\n\n" ++
+    s!"/-- It is this that refuses. -/\nexample : {which} = false := by\n  decide +kernel\n\n"
+  -- The whole of a word of which the turn leaves only some bytes.
+  let whole : Option String := (List.range keptCount).findSome? fun i =>
+    match (atHead.mem[i]? : Option Seg) with
+    | some (Seg.mk (.lit off) len t start) =>
+      if len < 32 && start ≤ off then
+        let (head', back') := changedAt i ⟨.lit (off - start), 32, t, 0⟩
+        if memKept cb body.next size head'.mem && !memSub head'.mem back'.mem && !stepOk cb body.next size head' back' then
+          some (stated "a head said to keep the whole of a word a turn writes over" head' back'
+            s!"memSub {memText head'.mem}\n    {memText back'.mem}")
+        else none
+      else none
+    | _ => none
+  -- The same bytes, as a word of a component the turn changes.
+  let moving : Option Nat := (List.range size).findSome? fun j =>
+    match body.nodes.findIdx? (fun n => n == Node.wvar j), nth? body.next j with
+    | some v, some o => if v != o then some v else none
+    | _, _ => none
+  let changing : Option String := match moving, atHead.mem.head? with
+    | some v, some w =>
+      if keptCount == 0 then none else
+      let (head', back') := changedAt 0 { w with tag := .is v }
+      if memSub head'.mem back'.mem && !memKept cb body.next size head'.mem && !stepOk cb body.next size head' back' then
+        some (stated "a head said to keep a word of a component of the state a turn changes" head' back'
+          s!"memKept {inside} {numbers body.next} {size}\n    {memText head'.mem}")
+      else none
+    | _, _ => none
+  if keeps && (whole.isNone || changing.isNone) then
+    throw "no tamper case could be written of what this loop's head keeps of memory"
+  return (whole.getD "") ++ (changing.getD "") ++
+    "/-! Refused by the lower check: a turn said to leave other nodes as the next state. -/\n\n" ++
     s!"example : stepOk {inside} {numbers next'} {size}\n    {state atHead}\n    {state back} = false := by\n  decide +kernel\n\n" ++
     "/-! Refused by the lower check: a loop said to start from other nodes. -/\n\n" ++
     (if keeps then
@@ -2710,7 +2754,8 @@ where
     call; the result named as another node of the kernel of words; a
     function whose last JUMP goes to its result and not to the address it
     was given; what was put aside under a loop coming back changed; and,
-    of the rule for a branch, a function's JUMPI made a JUMP. `kinds` are
+    of the rule for a branch, a function's JUMPI made a JUMP; and a region
+    said to be less than the function's last piece writes. `kinds` are
     those the kernel must give rise to. Each is stated with what does pass: the mutant's instruction
     table, and the piece up to the JUMP. -/
 def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
@@ -2845,6 +2890,29 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
                 out := out ++ "  decide +kernel\n\n"
                 j := j + 1
                 found := "back" :: found
+    -- A function whose last piece writes memory: the region it is said to
+    -- write, one byte short.
+    if let some (next, k) := fnOf then
+      let isRet : Plan → Bool := fun
+        | .ret .. => true
+        | _ => false
+      let number := (fns.find? fun fn => fn.entry == start.pc).map (·.number)
+      if let (.ok (s, .ret steps wit), some f) := (reach μ honest fns regions isRet plan start, number) then
+        if let .at n atJump _ := advance μ honest steps 0 s wit then
+          let region := (regions.lookup f).getD []
+          let narrow : List Region := (List.range region.length).map fun i =>
+            region.take i ++ (region.drop i).head?.toList.filterMap (fun (off, len) => if len ≤ 1 then none else some (off, len - 1)) ++
+              region.drop (i + 1)
+          let short := narrow.find? fun R => !writesIn R s atJump
+          if let some R := short then
+            if !found.contains "region" && writesIn region s atJump && retOk μ honest next k (List.range next.length) steps s wit then
+              out := out ++ defs j "a function said to write less of memory than its code does" honest
+              out := out ++ s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state atJump}\n\n"
+              out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n"
+              out := out ++ s!"example : writesIn {regionText region} from{j} at{j} = true := by decide +kernel\n\n"
+              out := out ++ s!"example : writesIn {regionText R} from{j} at{j} = false := by decide +kernel\n\n"
+              j := j + 1
+              found := "region" :: found
     -- A function that branches: the rule for a branch refuses in a function
     -- what it refuses in a kernel's own code. The JUMPI made a JUMP, so
     -- that the side not taken is never run.

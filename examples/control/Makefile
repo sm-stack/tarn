@@ -78,7 +78,7 @@ tamper: lean
 	# remembered where the function may write is no longer known. The state
 	# that still remembers it, where the caller's own word would be found
 	# again under what the function wrote, is refused.
-	cd formal && $(GEN) two-hashes tamper-calls Control.TwoHashesCallsTamper ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.plan TwoHashesCallsTamper.lean forgotten return result
+	cd formal && $(GEN) two-hashes tamper-calls Control.TwoHashesCallsTamper ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.plan TwoHashesCallsTamper.lean forgotten region return result
 	cd formal && lake env lean TwoHashesCallsTamper.lean
 
 diff: tools harness
