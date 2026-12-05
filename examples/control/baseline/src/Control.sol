@@ -143,6 +143,26 @@ contract TwoPicks {
     }
 }
 
+/// `wayOf(n, x) + wayOf(k, x)` in words, where `wayOf` is `x + 1`, `3 * x`,
+/// `x ^ 5` or `~x` as `n` is 0, 1, 2 or any other word: a function with a
+/// chain of tests of one word, called twice.
+contract TwoWays {
+    function wayOf(uint256 n, uint256 x) internal pure returns (uint256) {
+        unchecked {
+            if (n == 0) return x + 1;
+            if (n == 1) return x * 3;
+            if (n == 2) return x ^ 5;
+            return ~x;
+        }
+    }
+
+    function twoWays(uint256 n, uint256 k, uint256 x) external pure returns (uint256) {
+        unchecked {
+            return wayOf(n, x) + wayOf(k, x);
+        }
+    }
+}
+
 /// From `x`, `n` times `y := keccak256(y, c)` with the turn's constant from
 /// the table of `Rounds`: a loop that reads a table and calls a function
 /// that writes memory.

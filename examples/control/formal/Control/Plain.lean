@@ -71,4 +71,15 @@ def twoPicksPlain (c d x : Nat) : Nat := fadd (pickedOf c x) (pickedOf d x)
 
 plain_kernel twoPicksPlain
 
+/-- One of four words by `n`: `x + 1` at 0, `3 * x` at 1, `x xor 5` at 2 and
+    `not x` at any other word. A function with a chain of tests of one
+    word, which the code takes as one jump by a table. -/
+@[plain_fn] def wayOf (n x : Nat) : Nat :=
+  choose (weq n 0) (wadd x 1) <| choose (weq n 1) (wmul x 3) <| choose (weq n 2) (wxor x 5) (wnot x)
+
+/-- That function, called twice. -/
+def twoWaysPlain (n k x : Nat) : Nat := wadd (wayOf n x) (wayOf k x)
+
+plain_kernel twoWaysPlain
+
 end Control

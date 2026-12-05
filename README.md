@@ -528,10 +528,10 @@ count where the tests were 22, 43, 64 and 63: the leaf was 20,779,
 left 72, 177, 254 and 296. The checker has one rule for it: a word that
 is one of a few, by a node, and a JUMP on such a word, which leads to a
 state at each of the places. `evmrun split` says where the leaf's gas
-goes with three steps a chain: 1,024 of jumps and calls against the
-verifier's 3,060 (a jump by a table is counted with the calls: 576 of
-the 960 there), 840 of SWAP, POP and copies nothing reads against 177,
-and 4,940 of copies against 5,104. With no step left a chain is 103
+goes with three steps a chain: 640 of jumps against the verifier's
+2,676 (what computes the place of a jump by a table is counted as
+computing), 840 of SWAP, POP and copies nothing reads against 177, and
+4,940 of copies against 5,104. With no step left a chain is 103
 gas against 89: its side computes nothing and still jumps to the join,
 12 gas, and the count is computed and looked up where the verifier
 tests it once.

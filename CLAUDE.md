@@ -503,7 +503,13 @@ Decisions already made; do not reopen them without being asked:
   the verifier's statements take 13,323, for 1,071 B in place of 965.
   `tamper-calls` has what only these rules refuse: the table's bytes for
   two values exchanged (`table`), every place one past its JUMPDEST
-  (`places`), and the index said to be another node (`node`). Not done:
+  (`places`), and the index said to be another node (`node`).
+  `twoWaysPlain` of `examples/control` has the jump in a function, with
+  the side of no test first (`ways_in`); `chain` has it in a kernel's
+  own code (`ways_sound`) and the leaf in a function that writes at an
+  address (`ways_at`). No kernel reaches `ways_to` or `forkVal_to`: a
+  turn of a loop is followed with them, and a branch in a loop's body is
+  not laid out. Not done:
   a table of as many bytes as the node has values, read at the node plus
   a number, where the node is an AND with a number (25 bytes less for 6
   gas); a side that lays out nothing given the join's own place in the
@@ -889,7 +895,8 @@ the Rust check (`lift.rs`) runs first.
   written with `Build` over the Goldilocks prime, and kernels with
   functions, with `Build` and as ordinary functions: one that holds a
   loop and is called twice, a loop whose turn calls a function that
-  calls it, and a function that branches, called twice), `babyjubjub` (a public-key check with comparisons and
+  calls it, a function that branches, called twice, and one with a
+  chain of tests that is a jump by a table, `twoWaysPlain`), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, one-line library functions, and the product in the

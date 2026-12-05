@@ -21,8 +21,10 @@
 //!                                                             read of a value after its first); SWAP,
 //!                                                             POP and the copies beyond those; the
 //!                                                             jumps of branches and loops with their
-//!                                                             targets; and calls of the code's own
-//!                                                             functions there and back
+//!                                                             targets, a jump to a computed place
+//!                                                             among them (what computes the place is
+//!                                                             counted as computing); and calls of the
+//!                                                             code's own functions there and back
 //!   evmrun trace <code> <calldata hex>                        every instruction run: offset, name, gas
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
@@ -261,9 +263,10 @@ fn split(steps: &[(usize, u8, u64)]) -> Split {
     }
     // A jump to an address that was pushed long before is a return, and the
     // first jump to a literal after that push is the call it returns from.
+    // A jump to a place that was computed is a branch: one by a table.
     let mut kind: Vec<u8> = vec![0; steps.len()];
     for &(at, root, direct) in &jumps {
-        if direct {
+        if direct || roots[root].pushed.is_none() {
             continue;
         }
         kind[at] = 2;

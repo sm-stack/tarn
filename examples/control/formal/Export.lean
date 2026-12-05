@@ -30,6 +30,7 @@ def main (args : List String) : IO UInt32 := do
   | ["tower-plain"] => Adder.exportGraph Control.towerPlain.kernel
   | ["two-picks-plain"] => Adder.exportGraph Control.twoPicksPlain.kernel
   | ["two-picks-plain-placed"] => Adder.exportGraph Control.twoPicksPlain.placed.kernel
+  | ["two-ways-plain"] => Adder.exportGraph Control.twoWaysPlain.kernel
   | _ =>
     IO.eprintln "usage: <kernel>, one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain, two-powers, tower, two-powers-flat, tower-flat"
     return 1

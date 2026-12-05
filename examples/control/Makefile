@@ -22,6 +22,8 @@ TWO     := 3f04c901
 TOWER   := 1162b845
 # twoPicks(uint256,uint256,uint256)
 PICKS   := 5ed0a53f
+# twoWays(uint256,uint256,uint256)
+WAYS    := 31da2af8
 # hashRounds(uint256,uint256)
 HROUNDS := 49f411fd
 # twoHashes(uint256,uint256)
@@ -74,6 +76,12 @@ tamper: lean
 	cd formal && $(GEN) two-picks tamper-facts Control.TwoPicksFactsTamper Control.TwoPicksArtifact ../artifacts/two-picks.hex ../artifacts/two-picks.ir ../artifacts/two-picks.facts TwoPicksFactsTamper.lean
 	cd formal && grep -q 'a branch with its arms exchanged' TwoPicksFactsTamper.lean
 	cd formal && lake env lean TwoPicksCallsTamper.lean && lake env lean TwoPicksFactsTamper.lean
+	# A function with a chain of tests of one word, laid out as one jump by
+	# a table of bytes: the table's bytes for two values exchanged, every
+	# place one past its JUMPDEST, and the word the table is read at said
+	# to be another node.
+	cd formal && $(GEN) two-ways-plain tamper-calls Control.TwoWaysCallsTamper ../artifacts/two-ways-plain.hex ../artifacts/two-ways-plain.ir ../artifacts/two-ways-plain.plan TwoWaysCallsTamper.lean table places node return result
+	cd formal && lake env lean TwoWaysCallsTamper.lean
 	# A function that writes memory: after a call of it, what the caller
 	# remembered where the function may write is no longer known. The state
 	# that still remembers it, where the caller's own word would be found
@@ -113,6 +121,11 @@ diff: tools harness
 	  $(EVMRUN) diff $(OUT)/TwoPicks.json artifacts/$$k.hex 3 5000 $(PICKS) || exit 1; \
 	  $(EVMRUN) diff $(OUT)/TwoPicks.json artifacts/$$k.hex 3 5000 $(PICKS) cap:0:2 cap:1:2 || exit 1; \
 	done
+	# A function that jumps by a table, called twice: any words, then words
+	# below 5 and below 40, which the table's 32 bytes do not all reach.
+	$(EVMRUN) diff $(OUT)/TwoWays.json artifacts/two-ways-plain.hex 3 5000 $(WAYS)
+	$(EVMRUN) diff $(OUT)/TwoWays.json artifacts/two-ways-plain.hex 3 5000 $(WAYS) cap:0:5 cap:1:5
+	$(EVMRUN) diff $(OUT)/TwoWays.json artifacts/two-ways-plain.hex 3 5000 $(WAYS) cap:0:40 cap:1:40
 	# A loop that reads a table and calls a function that writes memory: up
 	# to the sixteen turns the table has, then counts that must revert. And
 	# a call of that function after the kernel's own hash.
@@ -124,8 +137,8 @@ regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Pick Control.Pow Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain hash-rounds two-hashes pow-plain-by4 pow-plain-by8; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in pick pow rounds gold-rounds rounds-plain two-powers tower tower-plain two-picks two-picks-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain two-ways-plain hash-rounds two-hashes pow-plain-by4 pow-plain-by8; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in pick pow rounds gold-rounds rounds-plain two-powers tower tower-plain two-picks two-picks-plain two-ways-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# The loop of `powPlain` may be taken several turns at a time: the kernel
 	# is read as written and 4 and 8 turns at a time, and the cheapest is
 	# kept by gas at 16 turns; `pow-plain.form` says which. `pow`, written
@@ -155,6 +168,7 @@ proofs:
 	cd formal && $(GEN) two-powers-plain-$$(cat ../artifacts/two-powers-plain.form) structured Control.TwoPowersPlainArtifact ../artifacts/two-powers-plain.hex ../artifacts/two-powers-plain.ir ../artifacts/two-powers-plain.facts ../artifacts/two-powers-plain.plan Control/TwoPowersPlainArtifact.lean
 	cd formal && $(GEN) two-picks structured Control.TwoPicksArtifact ../artifacts/two-picks.hex ../artifacts/two-picks.ir ../artifacts/two-picks.facts ../artifacts/two-picks.plan Control/TwoPicksArtifact.lean
 	cd formal && $(GEN) two-picks-plain structured Control.TwoPicksPlainArtifact ../artifacts/two-picks-plain.hex ../artifacts/two-picks-plain.ir ../artifacts/two-picks-plain.facts ../artifacts/two-picks-plain.plan Control/TwoPicksPlainArtifact.lean
+	cd formal && $(GEN) two-ways-plain structured Control.TwoWaysPlainArtifact ../artifacts/two-ways-plain.hex ../artifacts/two-ways-plain.ir ../artifacts/two-ways-plain.facts ../artifacts/two-ways-plain.plan Control/TwoWaysPlainArtifact.lean
 	cd formal && $(GEN) hash-rounds structured Control.HashRoundsArtifact ../artifacts/hash-rounds.hex ../artifacts/hash-rounds.ir ../artifacts/hash-rounds.facts ../artifacts/hash-rounds.plan Control/HashRoundsArtifact.lean
 	cd formal && $(GEN) two-hashes structured Control.TwoHashesArtifact ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.facts ../artifacts/two-hashes.plan Control/TwoHashesArtifact.lean
 	cd formal && $(GEN) tower-plain structured Control.TowerPlainArtifact ../artifacts/tower-plain.hex ../artifacts/tower-plain.ir ../artifacts/tower-plain.facts ../artifacts/tower-plain.plan Control/TowerPlainArtifact.lean

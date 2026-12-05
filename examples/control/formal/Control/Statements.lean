@@ -35,6 +35,7 @@ import Control.TwoPowersPlainArtifact
 import Control.TowerPlainArtifact
 import Control.TwoPicksArtifact
 import Control.TwoPicksPlainArtifact
+import Control.TwoWaysPlainArtifact
 import Control.HashRoundsArtifact
 import Control.TwoHashesArtifact
 
@@ -249,6 +250,23 @@ theorem twoPicksPlain_bytecode (cd : Call) :
 /-- info: 'Control.twoPicksPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms twoPicksPlain_bytecode
+
+/-! A function with a chain of tests of one word, called twice
+    (`twoWaysPlain`, with `wayOf`): the code takes the tests as one jump
+    by a table. A plain function of words: no modulus is read. -/
+
+/-- The bytes compiled from `twoWaysPlain`. -/
+def twoWaysPlainCode : List Nat := TwoWaysPlainArtifact.code
+
+/-- On every calldata the code returns `twoWaysPlain` of the three argument words. -/
+theorem twoWaysPlain_bytecode (cd : Call) :
+    Returns cd twoWaysPlainCode [twoWaysPlain (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd twoWaysPlainCode (denote twoWaysPlain.kernel cd) := TwoWaysPlainArtifact.returns cd
+  rwa [twoWaysPlain.denote] at h
+
+/-- info: 'Control.twoWaysPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoWaysPlain_bytecode
 
 /-! Functions that write memory. `hashRounds` is a loop that reads a table
     and, in each turn, calls a function that hashes two words: the table
