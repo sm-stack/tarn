@@ -385,6 +385,10 @@ Decisions already made; do not reopen them without being asked:
   `mulDiv` 418 to 407 on its costlier path and 151 to 162 on the other;
   the sponge 26,638 to 26,627 with two permutations and 13,276 to
   13,287 with one. The cheaper side pays the 11 gas the costlier saves.
+  Which way a call goes more often the tool does not know: `--fall-cheap
+  1` lays a kernel out with the cheaper side falling into the join
+  instead, and `mulDiv` is built so (151 and 418 again). A side that ends
+  in a branch still shares the outer join with it.
   Not done: a JUMPI straight to the join where the side taken computes
   nothing (it would have to leave the values only the other side reads
   on the stack past the join), and the same for a side not taken, which
@@ -918,7 +922,12 @@ decides whether it runs at all. Measured on Lean 4.33:
   evaluation computed is then not given back before the file ends: many
   small evaluations peak as high as one large (T4's table in 62 pieces,
   6.3 GB for 6.4 GB in one). A file whose table is cut sets `Elab.async
-  false` from there on. That costs a few seconds where the checks
+  false` from there on, and so does one of 512 bytes or more whose table
+  is one piece: the one-time leaf of 965 bytes took 3.6 GB in the
+  background and 2.4 GB one check after another. What sets that 2.4 GB
+  is the last piece's check of the hash of 1,056 bytes, each byte looked
+  up among the hundred writes the 16 calls left (`byteTag`, 2.9 s and
+  0.7 GB): bytes hashed times writes remembered. That costs a few seconds where the checks
   overlapped (T4 with the table cut: 46 s and 5.8 GB in the background,
   50 s and 3.6 GB one after another).
 - Measured, a file's time and peak memory, before the table was cut and

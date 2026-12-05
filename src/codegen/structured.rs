@@ -909,7 +909,8 @@ impl<'a> Emitter<'a> {
         let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
         let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
         let ends = |e: &Self, value: u32| e.arm_end(id, value).into_iter().chain(tail.iter().cloned()).collect::<Vec<Op>>();
-        let apart = self.weight(other) > self.weight(taken);
+        let (heavy, light) = (self.weight(other), self.weight(taken));
+        let apart = if self.opt.fall_cheap { heavy < light } else { heavy > light };
 
         // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
         self.plan.push("ELSE".into());

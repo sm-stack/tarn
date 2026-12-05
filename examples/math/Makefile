@@ -131,7 +131,11 @@ regen: tools
 	mkdir -p out
 	cd formal && lake build Math.MulDiv Math.Words Math.Log2 Math.Ints Math.Checked Math.MulDivPlain Math.Gf128
 	cd formal && for k in muldiv words log2 ints checked muldiv-plain gf128 gf128-bits; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in muldiv words log2 ints checked muldiv-plain gf128 gf128-bits; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in words log2 ints checked gf128 gf128-bits; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	# `mulDiv` branches once, on whether the product fits a word. The side for
+	# one that fits is the cheaper, and is the one laid out to pay no jump:
+	# the tool does not know which way a call goes more often.
+	for k in muldiv muldiv-plain; do $(ADDER) lean out/$$k.graph artifacts $$k --fall-cheap 1 || exit 1; done
 	$(MAKE) proofs
 
 proofs:

@@ -650,7 +650,12 @@ where
 def tableProof (code : List Nat) (stop : Nat) (table claim : String) (num : String := "codeNat")
     (whole : String := "code") (name : String := "table") : String :=
   let cuts := cutsOf code stop tablePiece
-  if cuts.isEmpty then s!"theorem {name}_ok : {claim} = true := by decide +kernel\n\n"
+  -- A code of one stretch that is not short has many checks all the same:
+  -- they too are made one after another. The one-time leaf of 965 bytes,
+  -- under the length that is cut, took 3.6 GB in the background and 2.4 GB
+  -- so.
+  let sync := if code.length ≥ 512 then "set_option Elab.async false\n\n" else ""
+  if cuts.isEmpty then s!"{sync}theorem {name}_ok : {claim} = true := by decide +kernel\n\n"
   else Id.run do
     let n := code.length
     let bounds := 0 :: cuts

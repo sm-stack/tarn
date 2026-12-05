@@ -42,11 +42,15 @@ pub struct Options {
     /// Whether a function may write its results where a hash takes them
     /// (`Fed`), and not leave them on the stack.
     pub land: bool,
+    /// Which side of a branch falls into the place its sides meet, and so
+    /// pays no jump: the costlier, or with this the cheaper. The tool does
+    /// not know which way a call goes more often.
+    pub fall_cheap: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX, land: true }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX, land: true, fall_cheap: false }
     }
 }
 

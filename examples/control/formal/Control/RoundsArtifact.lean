@@ -55,6 +55,8 @@ abbrev ctx : Ctx := ⟨graphT, 7, tableT, 144, code, [6]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
+set_option Elab.async false
+
 theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
 
 theorem code_ok : ctx.code = code := rfl

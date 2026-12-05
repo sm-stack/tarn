@@ -540,6 +540,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--runs" => opt.runs = value as u64,
             "--spill" => opt.spill = value,
             "--land" => opt.land = value != 0,
+            "--fall-cheap" => opt.fall_cheap = value != 0,
             other => panic!("unknown option {other}"),
         }
     }

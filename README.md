@@ -855,8 +855,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   before the loop only where a turn is one piece: not through a turn
   that calls.
 - Of the two sides of a branch the costlier falls into the join and the
-  other pays a jump, 11 gas: a call that takes the cheaper side of every
-  branch costs more than it did.
+  other pays a jump, 11 gas, unless the kernel is built with
+  `--fall-cheap 1`, as `mulDiv` is: the tool does not know which way a
+  call goes more often.
 - Noted, not done: a function of a contract of several functions; one
   theorem that `inPlace K` and `K` mean the same, so that a kernel written
   with `Build` has one statement whichever is laid out; a plain function's
