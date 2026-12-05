@@ -37,18 +37,22 @@ pub struct Outcome {
 #[derive(Default)]
 pub struct Profile {
     pub ops: BTreeMap<&'static str, (u64, u64)>,
+    /// Every instruction run, in order: its offset, its opcode, its gas.
+    pub steps: Vec<(usize, u8, u64)>,
 }
 
 #[derive(Default)]
 struct Tracer {
     gas: Option<GasInspector>,
     opcode: u8,
+    pc: usize,
     profile: Profile,
 }
 
 impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
     fn step(&mut self, interp: &mut Interpreter<EthInterpreter>, _: &mut CTX) {
         self.opcode = interp.bytecode.opcode();
+        self.pc = interp.bytecode.pc();
         self.gas.get_or_insert_with(GasInspector::new).step(&interp.gas);
     }
 
@@ -59,6 +63,7 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
         let entry = self.profile.ops.entry(name).or_default();
         entry.0 += gas.last_gas_cost();
         entry.1 += 1;
+        self.profile.steps.push((self.pc, self.opcode, gas.last_gas_cost()));
     }
 }
 

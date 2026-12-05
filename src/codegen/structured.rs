@@ -856,13 +856,24 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     // return need not lie on the stack together.
     let mut into: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let lands = |into: &BTreeMap<usize, Vec<u8>>, l: u32| into.get(&places.number[l as usize]).cloned();
+    let mut wanted: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     for &number in found.keys().filter(|_| opt.land) {
         let called_inside = low.loops.iter().zip(&places.inner).any(|(lp, inner)| calls(&lp.body, inner, number));
         let Some(l) = (0..low.loops.len()).find(|&l| low.loops[l].count.is_none() && places.number[l] == number) else { continue };
         let Some(lens) = part_lengths(low, l as u32).filter(|_| !called_inside) else { continue };
-        into.insert(number, lens);
-        if fed_hashes(low, &|l| lands(&into, l)).is_none() {
-            into.remove(&number);
+        wanted.insert(number, lens);
+    }
+    // All of them together, where that lays the bytes out: the results of
+    // one function may lie beside another's in the same hash. Else one at
+    // a time, each kept if the hash still comes out with it.
+    if fed_hashes(low, &|l| lands(&wanted, l)).is_some() {
+        into = wanted;
+    } else {
+        for (number, lens) in wanted {
+            into.insert(number, lens);
+            if fed_hashes(low, &|l| lands(&into, l)).is_none() {
+                into.remove(&number);
+            }
         }
     }
     let feeds = fed_hashes(low, &|l| lands(&into, l)).unwrap_or_default();

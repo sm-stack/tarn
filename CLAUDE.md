@@ -681,6 +681,7 @@ make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 
 make -C examples/poseidon2 forms       # The sponge with the permutation called and in place: which is kept
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
+./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ```
 
 Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc
