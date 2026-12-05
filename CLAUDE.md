@@ -762,13 +762,32 @@ decides whether it runs at all. Measured on Lean 4.33:
   so that their types match syntactically.
 - Define kernel-evaluated functions by structural recursion, with `Nat.beq`
   and `cond` rather than `if` on a `Decidable` where it is hot.
-- `tableOk` is the heaviest single evaluation (about 8 s and 2.4 GB for 6 KB
-  of code). It is the first thing to split when code gets larger.
-- The permutation's file takes 22 s and 3.3 GB and is 457 KB; its loop
-  build 14 s, 2.1 GB and 394 KB; the 12.8 KB sponge 42 s, 6.1 GB and 925 KB.
-  Checked in one layer, before the split, they took 21 s, 9 s and 33 s.
-  The Poseidon example, T3 of 10.7 KB and T4 of 16.3 KB with files of
-  0.7 and 1.1 MB, builds in 200 s and 5.5 GB.
+- `tableOk` over a whole code was the heaviest single evaluation (about
+  8 s and 2.4 GB for 6 KB of code, and the peak of every large file). A
+  code of two pieces or more is checked a stretch at a time: `pieceOk`
+  (`Check.lean`) is `tableOk` for a stretch between two instructions,
+  `tableOk_split` (`Sound.lean`) joins a stretch to the rest, and each
+  stretch is its high bytes of the code's number, a shift
+  (`bytesOf_split`), so nothing is written twice. `CtxOk` still asks
+  `tableOk` of the whole code. The stretch is 1,024 bytes
+  (`Gen.tablePiece`, with what was measured): from 256 to 4,096 the
+  table no longer sets the peak, and the time falls a little with the
+  size. A tamper file cuts a mutant's table the same way: the Starknet
+  column's, 22 s and 5.8 GB before, takes 18 s and 1.9 GB.
+- Lean checks theorems in the background by default, and what one
+  evaluation computed is then not given back before the file ends: many
+  small evaluations peak as high as one large (T4's table in 62 pieces,
+  6.3 GB for 6.4 GB in one). A file whose table is cut sets `Elab.async
+  false` from there on. That costs a few seconds where the checks
+  overlapped (T4 with the table cut: 46 s and 5.8 GB in the background,
+  50 s and 3.6 GB one after another).
+- Measured, a file's time and peak memory, before the table was cut and
+  after: the permutation 20 s and 3.4 GB, then 20 s and 1.2 GB; its loop
+  build 14 s and 2.2 GB, then 17 s and 1.3 GB; the 12.8 KB sponge 42 s and
+  6.6 GB, then 45 s and 1.8 GB; with the permutation called 21 s and
+  3.6 GB, then 24 s and 1.2 GB; Poseidon T3 of 10.7 KB 30 s and 5.6 GB,
+  then 28 s and 2.7 GB; T4 of 16.3 KB 58 s and 7.7 GB, then 51 s and
+  3.6 GB. The files are 0.4 to 1.1 MB.
 - A generated file is a `noncomputable section`: compiling the tries of a
   large kernel overflows Lean's compiler, and nothing in it is ever run.
 - An equation that holds by unfolding a long term is stated for the kernel
@@ -792,8 +811,8 @@ decides whether it runs at all. Measured on Lean 4.33:
   kernel `adder.kernelSeconds` (120) and then stops with a message that
   says to write the constant first (`addWithin`, in `Read.lean`;
   `ReadTest.lean` has the case).
-- The column's file is 693 KB for 19,077 bytes of code and takes 36 s and
-  6.6 GB.
+- The column's file is 703 KB for 19,077 bytes of code and took 33 s and
+  6.9 GB; with the table cut, 30 s and 2.6 GB.
 - A generated file names a body by its definition (`lowBody3`), never as
   the part of a structure found by a lookup: Lean's elaborator, asked
   whether `Body.nodes ⟨lowBody0, lowNext0⟩` is `lowBody0`, unfolded the
@@ -801,7 +820,7 @@ decides whether it runs at all. Measured on Lean 4.33:
   generator uses take the nodes and the next values as they are named
   (`calledOf_body`, `turnedBelow_body`, in `Call.lean`).
 - The sponge with the permutation called is 6.6 KB, its file 555 KB, and
-  takes 22 s and 3.7 GB, where the one in place takes 40 s and 6.3 GB.
+  takes 24 s and 1.2 GB, where the one in place takes 45 s and 1.8 GB.
 - Reading the permutation written with round functions and folds (634
   bindings, 1,414 nodes) takes 2.0 s and 1.8 GB beyond defining it: 0.16 s
   to read, 0.65 s for the link, 1.2 s to check the nodes' order. One

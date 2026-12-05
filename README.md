@@ -98,7 +98,7 @@ bounds the optimizer states, the body's facts are checked once from those
 bounds back to them, and induction covers every number of turns
 (`turns_rel`). In a contract each function has its own kernel of words; the
 dispatcher is words already. For the permutation that is 1,191 facts and
-22 s to check; for the sponge, 42 s.
+20 s to check; for the sponge, 45 s.
 
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is
@@ -538,8 +538,8 @@ Solidity contract would use. Memory is forgotten across a call.
 
 | `hashUpTo5` of the Poseidon2 example | size | one permutation | two | check |
 |---|---:|---:|---:|---|
-| the permutation in place | 12,805 B | 13,276 | 26,638 | 40 s, 6.3 GB |
-| the permutation called | 6,589 B | 13,362 | 26,644 | 22 s, 3.7 GB |
+| the permutation in place | 12,805 B | 13,276 | 26,638 | 45 s, 1.8 GB |
+| the permutation called | 6,589 B | 13,362 | 26,644 | 24 s, 1.2 GB |
 
 Execution gas in revm (`evmrun gas`), and the time and peak memory of the
 artifact's Lean file. The call costs 86 gas where one permutation runs
@@ -772,10 +772,17 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   more than once go to memory where the stack cannot hold them all (T4's
   matrix), and so do computed values where a build fails without, both in
   a straight-line build only.
-- Checking the instruction table is one evaluation over the whole code, and
-  takes about 2.4 GB for 6 KB of bytecode. The file that proves the 12.8 KB
-  sponge takes 42 s and 6.1 GB; with the permutation called it is 6.6 KB
-  and takes 22 s and 3.7 GB.
+- The instruction table of a long code is checked a stretch of 1,024 bytes
+  at a time; one evaluation over the whole code took about 2.4 GB for 6 KB
+  of bytecode and set the peak of every large file. The file that proves
+  the 12.8 KB sponge takes 45 s and 1.8 GB (6.6 GB before), with the
+  permutation called 24 s and 1.2 GB, and Poseidon T4, of 16.3 KB, 51 s
+  and 3.6 GB (7.7 GB before). What sets the peak now is another single
+  evaluation, not yet found.
+- Noted, not done: a function of a contract of several functions; one
+  theorem that `inPlace K` and `K` mean the same, so that a kernel written
+  with `Build` has one statement whichever is laid out; a plain function's
+  arguments and results passed as residues and not as words.
 
 `examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
 `examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from

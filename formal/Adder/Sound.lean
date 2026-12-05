@@ -839,6 +839,98 @@ theorem table_get {t : Trie (Instr × Nat)} {stop : Nat} :
             · exact hmem
         · cases h
 
+/-! ### The table, a stretch at a time -/
+
+theorem splitN_append {α : Type} : ∀ (n : Nat) (l b : List α) (h t : List α),
+    splitN n l = some (h, t) → splitN n (l ++ b) = some (h, t ++ b)
+  | 0, l, b, h, t, e => by
+      simp only [splitN] at e
+      cases e
+      rfl
+  | _ + 1, [], _, _, _, e => by simp [splitN] at e
+  | n + 1, a :: l, b, h, t, e => by
+      simp only [splitN, List.cons_append] at e ⊢
+      cases hs : splitN n l with
+      | none =>
+        rw [hs] at e
+        cases e
+      | some p =>
+        obtain ⟨h', t'⟩ := p
+        rw [hs] at e
+        cases e
+        rw [splitN_append n l b _ _ hs]
+
+/-- An instruction read from some bytes is read the same with more after them. -/
+theorem decode_append (l b : List Nat) (x : Instr × Nat) (h : decode l = some x) : decode (l ++ b) = some x := by
+  cases l with
+  | nil => simp [decode] at h
+  | cons op rest =>
+    simp only [decode, List.cons_append] at h ⊢
+    split at h
+    · rename_i hp
+      rw [if_pos hp]
+      split at h
+      · rename_i bytes t e
+        rw [splitN_append _ rest b bytes t e]
+        exact h
+      · cases h
+    · rename_i hp
+      rw [if_neg hp]
+      exact h
+
+/-- A stretch of the code that is checked, then the rest of the code
+    checked from where the stretch ends: the whole is checked. -/
+theorem table_pieces {t : Trie (Instr × Nat)} {stop : Nat} :
+    ∀ (a b : List Nat) (pc s : Nat), pieceOk t a pc s = true → tableOk t stop b (pc + a.length) 0 = true →
+      tableOk t stop (a ++ b) pc s = true
+  | [], b, pc, s, ha, hb => by
+      simp only [pieceOk, decide_eq_true_eq] at ha
+      subst ha
+      simpa using hb
+  | op :: rest, b, pc, s + 1, ha, hb => by
+      simp only [pieceOk, Bool.and_eq_true, decide_eq_true_eq] at ha
+      simp only [List.cons_append, tableOk, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+      refine Or.inr ⟨ha.1, table_pieces rest b (pc + 1) s ha.2 ?_⟩
+      rw [show pc + 1 + rest.length = pc + (op :: rest).length by simp [Nat.add_comm, Nat.add_left_comm]]
+      exact hb
+  | op :: rest, b, pc, 0, ha, hb => by
+      simp only [pieceOk] at ha
+      simp only [List.cons_append, tableOk, Bool.or_eq_true, decide_eq_true_eq]
+      split at ha
+      · rename_i i len hd
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at ha
+        have hd' := decode_append (op :: rest) b (i, len) hd
+        simp only [List.cons_append] at hd'
+        rw [hd']
+        simp only [Bool.and_eq_true, decide_eq_true_eq]
+        refine Or.inr ⟨ha.1, table_pieces rest b (pc + 1) (len - 1) ha.2 ?_⟩
+        rw [show pc + 1 + rest.length = pc + (op :: rest).length by simp [Nat.add_comm, Nat.add_left_comm]]
+        exact hb
+      · cases ha
+
+theorem bytesRev_split : ∀ (n2 n1 c : Nat), bytesRev (n2 + n1) c = bytesRev n2 c ++ bytesRev n1 (c / 256 ^ n2)
+  | 0, n1, c => by simp [bytesRev]
+  | n2 + 1, n1, c => by
+      rw [show n2 + 1 + n1 = (n2 + n1) + 1 by omega]
+      simp only [bytesRev, List.cons_append]
+      rw [bytesRev_split n2 n1 (c / 256), Nat.div_div_eq_div_mul, Nat.pow_succ, Nat.mul_comm]
+
+/-- The bytes of a number are its high bytes, then its low ones. -/
+theorem bytesOf_split (n1 n2 c : Nat) : bytesOf (n1 + n2) c = bytesOf n1 (c >>> (8 * n2)) ++ bytesOf n2 c := by
+  unfold bytesOf
+  rw [Nat.add_comm, bytesRev_split, List.reverse_append, Nat.shiftRight_eq_div_pow, Nat.pow_mul]
+
+/-- THE TABLE, IN PIECES. The first `n1` bytes of a code of `n1 + n2`, a
+    stretch between two instructions, are checked on their own; then the
+    rest, from offset `pc + n1`. -/
+theorem tableOk_split {t : Trie (Instr × Nat)} {stop : Nat} (n1 n2 : Nat) {c pc : Nat}
+    (ha : pieceOk t (bytesOf n1 (c >>> (8 * n2))) pc 0 = true)
+    (hb : tableOk t stop (bytesOf n2 c) (pc + n1) 0 = true) :
+    tableOk t stop (bytesOf (n1 + n2) c) pc 0 = true := by
+  rw [bytesOf_split]
+  exact table_pieces _ _ pc 0 ha (by rw [bytesOf_length]; exact hb)
+
+
 theorem instr_decode {g : List Node} {c : Ctx} (hc : CtxOk g c) {pc : Nat} {i : Instr} {len : Nat}
     (h : c.instr pc = some (i, len)) : decode (drop pc c.code) = some (i, len) := by
   unfold Ctx.instr at h

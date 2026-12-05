@@ -1646,7 +1646,47 @@ abbrev ctx : Ctx := ⟨graphT, 1605, tableT, 10722, code, [1604]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
-theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
+/-! The instruction table, checked a stretch of the code at a time. -/
+
+set_option Elab.async false
+
+theorem table0 : pieceOk tableT (bytesOf 1033 (codeNat >>> (8 * 9689))) 0 0 = true := by
+  decide +kernel
+
+theorem table1 : pieceOk tableT (bytesOf 1030 (codeNat >>> (8 * 8659))) 1033 0 = true := by
+  decide +kernel
+
+theorem table2 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 7635))) 2063 0 = true := by
+  decide +kernel
+
+theorem table3 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 6611))) 3087 0 = true := by
+  decide +kernel
+
+theorem table4 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 5587))) 4111 0 = true := by
+  decide +kernel
+
+theorem table5 : pieceOk tableT (bytesOf 1048 (codeNat >>> (8 * 4539))) 5135 0 = true := by
+  decide +kernel
+
+theorem table6 : pieceOk tableT (bytesOf 1056 (codeNat >>> (8 * 3483))) 6183 0 = true := by
+  decide +kernel
+
+theorem table7 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 2459))) 7239 0 = true := by
+  decide +kernel
+
+theorem table8 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 1435))) 8263 0 = true := by
+  decide +kernel
+
+theorem table9 : pieceOk tableT (bytesOf 1043 (codeNat >>> (8 * 392))) 9287 0 = true := by
+  decide +kernel
+
+theorem table10 : tableOk tableT 10722 (bytesOf 392 codeNat) 10330 0 = true := by
+  decide +kernel
+
+theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by
+  show tableOk tableT 10722 code 0 0 = true
+  unfold code
+  exact tableOk_split 1033 9689 table0 (tableOk_split 1030 8659 table1 (tableOk_split 1024 7635 table2 (tableOk_split 1024 6611 table3 (tableOk_split 1024 5587 table4 (tableOk_split 1048 4539 table5 (tableOk_split 1056 3483 table6 (tableOk_split 1024 2459 table7 (tableOk_split 1024 1435 table8 (tableOk_split 1043 392 table9 (table10))))))))))
 
 theorem code_ok : ctx.code = code := rfl
 

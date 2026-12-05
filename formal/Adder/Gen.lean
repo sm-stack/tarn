@@ -614,6 +614,67 @@ def wordDefs (l : Lowered) : String :=
     s!"def lowBodies : List Body := {list ((List.range l.bodies.length).map fun b => s!"⟨lowBody{b}, lowNext{b}⟩")}\n\n") ++
   s!"def graphT : Trie Node :=\n  {trie node l.low.graph}\n\n"
 
+/-- How many bytes of code one evaluation of the instruction table's check
+    covers, at least. Lean's kernel keeps what it computes within one
+    evaluation, so its memory grows with the stretch: over the 16.3 KB of
+    Poseidon T4 one evaluation made the file's peak, 6.5 GB. Cut anywhere
+    from 256 to 4,096 bytes the table is no longer what sets it (3.4 GB,
+    by another evaluation), and the file takes 49, 50 and 55 s at 256,
+    1,024 and 4,096 bytes for 58 s uncut: below 1,024 a second is gained
+    for four times the theorems. A code shorter than two pieces is checked
+    in one evaluation, as before. -/
+def tablePiece : Nat := 1024
+
+/-- Offsets between two instructions of the code, before `stop`, each at
+    least `size` bytes after the last: where the table's check is cut. -/
+def cutsOf (code : List Nat) (stop size : Nat) : List Nat :=
+  go code 0 0 0 []
+where
+  go : List Nat → Nat → Nat → Nat → List Nat → List Nat
+    | [], _, _, _, acc => acc.reverse
+    | _ :: rest, pc, skip + 1, last, acc => go rest (pc + 1) skip last acc
+    | op :: rest, pc, 0, last, acc =>
+      if stop ≤ pc then acc.reverse
+      else
+        let skip := if 0x5f ≤ op ∧ op ≤ 0x7f then op - 0x5f else 0
+        if 0 < pc ∧ last + size ≤ pc then go rest (pc + 1) skip pc (pc :: acc) else go rest (pc + 1) skip last acc
+
+/-- The proof that the instruction table `table` is that of the code, the
+    bytes of `codeNat`: one evaluation for a short code, and for a long one
+    an evaluation for each stretch between two cuts, joined. `claim` is the
+    statement as the file has it; `num` and `whole` name the code's number
+    and the code, and the theorems are `name` with a number, then
+    `name_ok`. -/
+def tableProof (code : List Nat) (stop : Nat) (table claim : String) (num : String := "codeNat")
+    (whole : String := "code") (name : String := "table") : String :=
+  let cuts := cutsOf code stop tablePiece
+  if cuts.isEmpty then s!"theorem {name}_ok : {claim} = true := by decide +kernel\n\n"
+  else Id.run do
+    let n := code.length
+    let bounds := 0 :: cuts
+    -- Checked in the background, as Lean checks theorems by default, what
+    -- each evaluation computed is not given back before the file ends, and
+    -- many small evaluations peak as high as one large: from here on they
+    -- are checked one after another. On T4 that is 50 s and 3.4 GB for
+    -- 46 s and 5.8 GB.
+    let mut out := "/-! The instruction table, checked a stretch of the code at a time. -/\n\n"
+    out := out ++ "set_option Elab.async false\n\n"
+    let mut join := s!"{name}{cuts.length}"
+    for (lo, i) in bounds.zip (List.range bounds.length) do
+      match cuts[i]? with
+      | some hi =>
+        out := out ++ s!"theorem {name}{i} : pieceOk {table} (bytesOf {hi - lo} ({num} >>> (8 * {n - hi}))) {lo} 0 = true := by\n"
+        out := out ++ "  decide +kernel\n\n"
+      | none =>
+        out := out ++ s!"theorem {name}{i} : tableOk {table} {stop} (bytesOf {n - lo} {num}) {lo} 0 = true := by\n"
+        out := out ++ "  decide +kernel\n\n"
+    for (lo, i) in (bounds.zip (List.range bounds.length)).reverse do
+      if let some hi := cuts[i]? then
+        join := s!"tableOk_split {hi - lo} {n - hi} {name}{i} ({join})"
+    out := out ++ s!"theorem {name}_ok : {claim} = true := by\n"
+    out := out ++ s!"  show tableOk {table} {stop} {whole} 0 0 = true\n  unfold {whole}\n  exact {join}\n\n"
+    return out
+
 /-- The definitions of the lower check through a kernel of words: the bytes,
     that kernel, the tries and the context. -/
 def lowerDefs (l : Lowered) (codeHex : String) : String :=
@@ -628,7 +689,7 @@ def lowerDefs (l : Lowered) (codeHex : String) : String :=
   s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") c.table}\n\n" ++
   s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {c.stop}, code, {list (c.outs.map toString)}⟩\n\n" ++
   "theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel\n\n" ++
-  "theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel\n\n" ++
+  tableProof c.code c.stop "tableT" "tableOk ctx.table ctx.stop ctx.code 0 0" ++
   "theorem code_ok : ctx.code = code := rfl\n\n" ++
   "theorem ctx_ok : CtxOk lowNodes ctx := ⟨graph_ok, table_ok⟩\n\n"
 
@@ -1737,7 +1798,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
   out := out ++ "@[irreducible] def code : List Nat := bytesOf codeLen codeNat\n\n"
   out := out ++ "/-- The instruction at each code offset, with its length. -/\n"
   out := out ++ s!"def tableT : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table}\n\n"
-  out := out ++ s!"theorem table_ok : tableOk tableT {stop} code 0 0 = true := by decide +kernel\n\n"
+  out := out ++ tableProof code stop "tableT" s!"tableOk tableT {stop} code 0 0"
   out := out ++ "/-- What the dispatcher computes: the selector and a comparison for each function. -/\n"
   out := out ++ s!"def dnodes : List Node := {list (dn.map node)}\n\n"
   out := out ++ s!"def graphD : Trie Node :=\n  {trie node cD.graph}\n\n"
@@ -2211,7 +2272,8 @@ def tamper (μ : Nat) (a : Against) (t : Target) (artifact : String) (codeHex : 
     let (table, stop) := tableOf m.code (top + 34)
     let wit := list ((m.witness.take steps).map toString)
     out := out ++ s!"/-! Refused: {m.what}. -/\n\n"
-    out := out ++ s!"@[irreducible] def code{j} : List Nat := bytesOf {m.code.length} 0x{toHex m.code}\n\n"
+    out := out ++ s!"def codeNat{j} : Nat := 0x{toHex m.code}\n\n"
+    out := out ++ s!"@[irreducible] def code{j} : List Nat := bytesOf {m.code.length} codeNat{j}\n\n"
     out := out ++ s!"def table{j} : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table}\n\n"
     let graph ← match nodes with
       | some nodes => do
@@ -2219,7 +2281,9 @@ def tamper (μ : Nat) (a : Against) (t : Target) (artifact : String) (codeHex : 
         pure s!"graph{j}"
       | none => pure s!"{artifact}.ctx.graph"
     out := out ++ s!"abbrev ctx{j} : Ctx := ⟨{graph}, {artifact}.ctx.nodes, table{j}, {stop}, code{j}, {artifact}.ctx.outs⟩\n\n"
-    out := out ++ s!"example : tableOk ctx{j}.table ctx{j}.stop ctx{j}.code 0 0 = true := by decide +kernel\n\n"
+    -- The mutant's table is honest: up to where the checker stops, in pieces like any long code's.
+    out := out ++ tableProof m.code stop s!"table{j}" s!"tableOk ctx{j}.table ctx{j}.stop ctx{j}.code 0 0" s!"codeNat{j}"
+      s!"code{j}" s!"honest{j}_"
     out := out ++ s!"example : refused μ ctx{j} {steps} ⟨0, [], []⟩ {wit} = true := by decide +kernel\n\n"
     j := j + 1
   return out ++ s!"end\n\nend {t.namespace_}\n"
@@ -2717,10 +2781,11 @@ def tamperContract (fs : List Fn) (t : Target) (artifact : String) (codeHex plan
   if honest mutated then throw "the checker accepts a dispatcher that compares with another selector"
   let mut out := header t [] ++ modulusDef μ
   out := out ++ "/-! Refused: one bit of the first function's selector in the dispatcher. -/\n\n"
-  out := out ++ s!"@[irreducible] def code0 : List Nat := bytesOf {mutant.length} 0x{toHex mutant}\n\n"
+  out := out ++ s!"def codeNat0 : Nat := 0x{toHex mutant}\n\n"
+  out := out ++ s!"@[irreducible] def code0 : List Nat := bytesOf {mutant.length} codeNat0\n\n"
   out := out ++ s!"def table0 : Trie (Instr × Nat) :=\n  {trie (fun (i, len) => s!"{instr i}, {len}") table'}\n\n"
   out := out ++ s!"abbrev ctx0 : Ctx := ⟨{artifact}.ctxD.graph, {artifact}.ctxD.nodes, table0, {stop'}, code0, []⟩\n\n"
-  out := out ++ "example : tableOk ctx0.table ctx0.stop ctx0.code 0 0 = true := by decide +kernel\n\n"
+  out := out ++ tableProof mutant stop' "table0" "tableOk ctx0.table ctx0.stop ctx0.code 0 0" "codeNat0" "code0" "honest0_"
   out := out ++ s!"example : forkValOk μ ctx0 {steps} {artifact}.d0 4 {artifact}.t0 {artifact}.d1 [4] = false := by decide +kernel\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 

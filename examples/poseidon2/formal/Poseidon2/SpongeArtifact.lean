@@ -2432,7 +2432,53 @@ abbrev ctx : Ctx := ⟨graphT, 2391, tableT, 12805, code, [2390]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
-theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
+/-! The instruction table, checked a stretch of the code at a time. -/
+
+set_option Elab.async false
+
+theorem table0 : pieceOk tableT (bytesOf 1055 (codeNat >>> (8 * 11750))) 0 0 = true := by
+  decide +kernel
+
+theorem table1 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 10726))) 1055 0 = true := by
+  decide +kernel
+
+theorem table2 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 9702))) 2079 0 = true := by
+  decide +kernel
+
+theorem table3 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 8678))) 3103 0 = true := by
+  decide +kernel
+
+theorem table4 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 7654))) 4127 0 = true := by
+  decide +kernel
+
+theorem table5 : pieceOk tableT (bytesOf 1037 (codeNat >>> (8 * 6617))) 5151 0 = true := by
+  decide +kernel
+
+theorem table6 : pieceOk tableT (bytesOf 1051 (codeNat >>> (8 * 5566))) 6188 0 = true := by
+  decide +kernel
+
+theorem table7 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 4542))) 7239 0 = true := by
+  decide +kernel
+
+theorem table8 : pieceOk tableT (bytesOf 1036 (codeNat >>> (8 * 3506))) 8263 0 = true := by
+  decide +kernel
+
+theorem table9 : pieceOk tableT (bytesOf 1040 (codeNat >>> (8 * 2466))) 9299 0 = true := by
+  decide +kernel
+
+theorem table10 : pieceOk tableT (bytesOf 1038 (codeNat >>> (8 * 1428))) 10339 0 = true := by
+  decide +kernel
+
+theorem table11 : pieceOk tableT (bytesOf 1050 (codeNat >>> (8 * 378))) 11377 0 = true := by
+  decide +kernel
+
+theorem table12 : tableOk tableT 12805 (bytesOf 378 codeNat) 12427 0 = true := by
+  decide +kernel
+
+theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by
+  show tableOk tableT 12805 code 0 0 = true
+  unfold code
+  exact tableOk_split 1055 11750 table0 (tableOk_split 1024 10726 table1 (tableOk_split 1024 9702 table2 (tableOk_split 1024 8678 table3 (tableOk_split 1024 7654 table4 (tableOk_split 1037 6617 table5 (tableOk_split 1051 5566 table6 (tableOk_split 1024 4542 table7 (tableOk_split 1036 3506 table8 (tableOk_split 1040 2466 table9 (tableOk_split 1038 1428 table10 (tableOk_split 1050 378 table11 (table12))))))))))))
 
 theorem code_ok : ctx.code = code := rfl
 

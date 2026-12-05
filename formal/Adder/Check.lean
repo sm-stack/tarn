@@ -91,6 +91,20 @@ def tableOk (t : Trie (Instr × Nat)) (stop : Nat) : List Nat → Nat → Nat �
           tableOk t stop rest (pc + 1) (len - 1)
       | none => false
 
+/-- `tableOk` for a stretch of the code that starts and ends between two
+    instructions: `t` lists each instruction of `piece`, the first at offset
+    `pc`, and nothing in between. The table of a long code is checked a
+    stretch at a time (`tableOk_split`, in `Sound.lean`): one evaluation
+    over all of it is what took the most memory. -/
+def pieceOk (t : Trie (Instr × Nat)) : List Nat → Nat → Nat → Bool
+  | [], _, s => decide (s = 0)
+  | _ :: rest, pc, s + 1 => decide (t.get pc = none) && pieceOk t rest (pc + 1) s
+  | op :: rest, pc, 0 =>
+    match decode (op :: rest) with
+    | some (i, len) =>
+      decide (t.get pc = some (i, len)) && decide (i = .jumpdest → op = 0x5b) && pieceOk t rest (pc + 1) (len - 1)
+    | none => false
+
 /-- The tagged word is exactly node `x`. A word congruent to a node and known
     to be below p is that node, if the node is a field element. -/
 def exactIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=

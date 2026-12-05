@@ -1189,7 +1189,20 @@ abbrev ctx : Ctx := ⟨graphT, 1148, tableT, 2010, code, [1147]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
-theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
+/-! The instruction table, checked a stretch of the code at a time. -/
+
+set_option Elab.async false
+
+theorem table0 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 986))) 0 0 = true := by
+  decide +kernel
+
+theorem table1 : tableOk tableT 2010 (bytesOf 986 codeNat) 1024 0 = true := by
+  decide +kernel
+
+theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by
+  show tableOk tableT 2010 code 0 0 = true
+  unfold code
+  exact tableOk_split 1024 986 table0 (table1)
 
 theorem code_ok : ctx.code = code := rfl
 

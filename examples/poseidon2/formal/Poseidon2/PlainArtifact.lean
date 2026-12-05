@@ -1232,7 +1232,35 @@ abbrev ctx : Ctx := ⟨graphT, 1191, tableT, 6373, code, [1189, 1188, 1190, 1185
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
-theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
+/-! The instruction table, checked a stretch of the code at a time. -/
+
+set_option Elab.async false
+
+theorem table0 : pieceOk tableT (bytesOf 1050 (codeNat >>> (8 * 5323))) 0 0 = true := by
+  decide +kernel
+
+theorem table1 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 4299))) 1050 0 = true := by
+  decide +kernel
+
+theorem table2 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 3275))) 2074 0 = true := by
+  decide +kernel
+
+theorem table3 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 2251))) 3098 0 = true := by
+  decide +kernel
+
+theorem table4 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 1227))) 4122 0 = true := by
+  decide +kernel
+
+theorem table5 : pieceOk tableT (bytesOf 1024 (codeNat >>> (8 * 203))) 5146 0 = true := by
+  decide +kernel
+
+theorem table6 : tableOk tableT 6373 (bytesOf 203 codeNat) 6170 0 = true := by
+  decide +kernel
+
+theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by
+  show tableOk tableT 6373 code 0 0 = true
+  unfold code
+  exact tableOk_split 1050 5323 table0 (tableOk_split 1024 4299 table1 (tableOk_split 1024 3275 table2 (tableOk_split 1024 2251 table3 (tableOk_split 1024 1227 table4 (tableOk_split 1024 203 table5 (table6))))))
 
 theorem code_ok : ctx.code = code := rfl
 

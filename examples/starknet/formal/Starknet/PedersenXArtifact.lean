@@ -1577,7 +1577,71 @@ abbrev ctx : Ctx := ⟨graphT, 1536, tableT, 19077, code, [1535]⟩
 
 theorem graph_ok : graphOk lowNodes ctx.graph ctx.nodes = true := by decide +kernel
 
-theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by decide +kernel
+/-! The instruction table, checked a stretch of the code at a time. -/
+
+set_option Elab.async false
+
+theorem table0 : pieceOk tableT (bytesOf 1036 (codeNat >>> (8 * 18041))) 0 0 = true := by
+  decide +kernel
+
+theorem table1 : pieceOk tableT (bytesOf 1037 (codeNat >>> (8 * 17004))) 1036 0 = true := by
+  decide +kernel
+
+theorem table2 : pieceOk tableT (bytesOf 1041 (codeNat >>> (8 * 15963))) 2073 0 = true := by
+  decide +kernel
+
+theorem table3 : pieceOk tableT (bytesOf 1040 (codeNat >>> (8 * 14923))) 3114 0 = true := by
+  decide +kernel
+
+theorem table4 : pieceOk tableT (bytesOf 1042 (codeNat >>> (8 * 13881))) 4154 0 = true := by
+  decide +kernel
+
+theorem table5 : pieceOk tableT (bytesOf 1045 (codeNat >>> (8 * 12836))) 5196 0 = true := by
+  decide +kernel
+
+theorem table6 : pieceOk tableT (bytesOf 1040 (codeNat >>> (8 * 11796))) 6241 0 = true := by
+  decide +kernel
+
+theorem table7 : pieceOk tableT (bytesOf 1038 (codeNat >>> (8 * 10758))) 7281 0 = true := by
+  decide +kernel
+
+theorem table8 : pieceOk tableT (bytesOf 1044 (codeNat >>> (8 * 9714))) 8319 0 = true := by
+  decide +kernel
+
+theorem table9 : pieceOk tableT (bytesOf 1039 (codeNat >>> (8 * 8675))) 9363 0 = true := by
+  decide +kernel
+
+theorem table10 : pieceOk tableT (bytesOf 1040 (codeNat >>> (8 * 7635))) 10402 0 = true := by
+  decide +kernel
+
+theorem table11 : pieceOk tableT (bytesOf 1042 (codeNat >>> (8 * 6593))) 11442 0 = true := by
+  decide +kernel
+
+theorem table12 : pieceOk tableT (bytesOf 1040 (codeNat >>> (8 * 5553))) 12484 0 = true := by
+  decide +kernel
+
+theorem table13 : pieceOk tableT (bytesOf 1041 (codeNat >>> (8 * 4512))) 13524 0 = true := by
+  decide +kernel
+
+theorem table14 : pieceOk tableT (bytesOf 1046 (codeNat >>> (8 * 3466))) 14565 0 = true := by
+  decide +kernel
+
+theorem table15 : pieceOk tableT (bytesOf 1041 (codeNat >>> (8 * 2425))) 15611 0 = true := by
+  decide +kernel
+
+theorem table16 : pieceOk tableT (bytesOf 1042 (codeNat >>> (8 * 1383))) 16652 0 = true := by
+  decide +kernel
+
+theorem table17 : pieceOk tableT (bytesOf 1046 (codeNat >>> (8 * 337))) 17694 0 = true := by
+  decide +kernel
+
+theorem table18 : tableOk tableT 19077 (bytesOf 337 codeNat) 18740 0 = true := by
+  decide +kernel
+
+theorem table_ok : tableOk ctx.table ctx.stop ctx.code 0 0 = true := by
+  show tableOk tableT 19077 code 0 0 = true
+  unfold code
+  exact tableOk_split 1036 18041 table0 (tableOk_split 1037 17004 table1 (tableOk_split 1041 15963 table2 (tableOk_split 1040 14923 table3 (tableOk_split 1042 13881 table4 (tableOk_split 1045 12836 table5 (tableOk_split 1040 11796 table6 (tableOk_split 1038 10758 table7 (tableOk_split 1044 9714 table8 (tableOk_split 1039 8675 table9 (tableOk_split 1040 7635 table10 (tableOk_split 1042 6593 table11 (tableOk_split 1040 5553 table12 (tableOk_split 1041 4512 table13 (tableOk_split 1046 3466 table14 (tableOk_split 1041 2425 table15 (tableOk_split 1042 1383 table16 (tableOk_split 1046 337 table17 (table18))))))))))))))))))
 
 theorem code_ok : ctx.code = code := rfl
 
