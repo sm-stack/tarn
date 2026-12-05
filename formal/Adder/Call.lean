@@ -24,6 +24,16 @@ write no longer known over each stretch of the region (`gone`): a write
 the function may have run over is hidden and not dropped, so that no
 older write shows again.
 
+A function may be given an address too, the parameter after its return
+address, and write its results from there on, leaving none on the stack.
+It asks bounds of the address, which each call owes (`callOk`: a literal
+within them); its region then has stretches past the address (`Span`); and
+`FnCode` says that where the function's writes at its last JUMP, read
+with the address given, find bytes of a node of its body, memory holds
+those bytes of what the node is on the arguments (`landed`). After the
+call the caller remembers them as writes at literal offsets, each of a
+`wcall` node (`landOk`, `memOk_land`), over the writes no longer known.
+
 Nothing here knows how a function's code was laid out, nor that it is
 called from more than one place.
 -/
@@ -173,14 +183,43 @@ theorem nth_past : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
       simp only [nth]
       exact nth_past l i (by simpa using h)
 
-/-- The arguments with the return address after them are the arguments,
-    but at the place after the last. -/
-theorem callEnv_ret (args : List Nat) (ρ : Nat) : ∀ j, j ≠ args.length → callEnv (args ++ [ρ]) j = callEnv args j := by
-  intro j hj
+/-- The arguments with the return address and the address to write at
+    after them are the arguments, but at those two places. -/
+theorem callEnv_hidden (args : List Nat) (ρ δ : Nat) :
+    ∀ j, j ≠ args.length → j ≠ args.length + 1 → callEnv (args ++ [ρ, δ]) j = callEnv args j := by
+  intro j h1 h2
   unfold callEnv
   rcases Nat.lt_or_ge j args.length with h | h
-  · exact nth_append_left args [ρ] j h
-  · rw [nth_past args j h, nth_past (args ++ [ρ]) j (by simp; omega)]
+  · exact nth_append_left args [ρ, δ] j h
+  · rw [nth_past args j h, nth_past (args ++ [ρ, δ]) j (by simp; omega)]
+
+theorem nth_ret (args : List Nat) (ρ δ : Nat) : nth (args ++ [ρ, δ]) args.length = ρ := by
+  have e : args ++ [ρ, δ] = (args ++ [ρ]) ++ [δ] := by simp
+  rw [e, nth_append_left (args ++ [ρ]) [δ] args.length (by simp)]
+  exact nth_append_length args ρ
+
+theorem nth_base (args : List Nat) (ρ δ : Nat) : nth (args ++ [ρ, δ]) (args.length + 1) = δ := by
+  have e : args ++ [ρ, δ] = (args ++ [ρ]) ++ [δ] := by simp
+  have h := nth_append_length (args ++ [ρ]) δ
+  rw [List.length_append] at h
+  rw [e]
+  exact h
+
+/-- A body that reads neither parameter `k` nor the one after it means the
+    same whatever those two are. -/
+theorem den_hidden (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat}
+    (he : ∀ j, j ≠ k → j ≠ k + 1 → env j = env' j) {g : List Node}
+    (h : paramFree k g = true) (h' : paramFree (k + 1) g = true) (i : Nat) :
+    den μ cd L env g i = den μ cd L env' g i := by
+  have h1 := den_env μ cd L (env := env) (env' := fun j => if j = k then env' j else env j) (k := k)
+    (fun j hj => by simp [hj]) h i
+  have h2 := den_env μ cd L (env := fun j => if j = k then env' j else env j) (env' := env') (k := k + 1)
+    (fun j hj => by
+      by_cases hk : j = k
+      · simp [hk]
+      · simp only [hk, if_false]
+        exact he j hk hj) h' i
+  exact h1.trans h2
 
 /-! ### The end of a function -/
 
@@ -218,130 +257,221 @@ theorem exact_rel [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
       · exact ⟨hlt, hv ▸ hw⟩
       · exact ihw o' h'
 
-/-- RETURN TO THE CALLER. Checked steps to the function's last JUMP: what
-    holds at the return address, with the results on the stack and
-    whatever memory, holds from here. -/
-theorem ret_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {Q : Machine → Prop} (hQ : Back cd c.code Q) {next outs : List Nat} {k n : Nat} {a : CState} {w : List Nat}
-    (h : retOk μ c next k outs n a w = true) {m : Machine} (hm : StateOk μ cd L env g a m)
+/-- RETURN TO THE CALLER, in a region: the state is at the function's last
+    JUMP. What holds at the return address, with the results on the stack
+    and memory as that state remembers it, holds from here. -/
+theorem ret_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {next outs : List Nat} {k : Nat} {a : CState}
+    (h : retOk μ c next k outs 0 a [] = true) {m : Machine} (hm : StateOk μ cd L env g a m)
     (hρ : isDest c.code (env k) = true)
     (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L env g (nth next o) < W) →
+      MemOk μ cd L env g a.mem mem' →
       Q ⟨env k, outs.map (fun o => den μ cd L env g (nth next o)), mem'⟩) : Q m := by
-  unfold retOk at h
+  simp only [retOk, crun] at h
+  obtain ⟨spc, tags, mt⟩ := a
+  obtain ⟨mpc, st, mem⟩ := m
+  obtain ⟨hpc, hst, hmem⟩ := hm
+  simp only at hpc hst h
+  subst hpc
   split at h
-  · rename_i s hrun
-    refine crun_to hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun
-    obtain ⟨spc, tags, mt⟩ := s
-    obtain ⟨mpc, st, mem⟩ := m'
-    obtain ⟨hpc, hst, hmem⟩ := hs'
-    simp only at hpc hst h
-    subst hpc
-    split at h
-    · rename_i len j ts hi
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨hj, hall⟩ := h
-      subst hj
-      obtain ⟨v, vs, rfl, hv, hrest⟩ := rel_cons hst
-      have hv' : v = env j := hv.1
-      subst hv'
-      obtain ⟨hvs, hw⟩ := exact_rel hc ts outs vs hall hrest
-      subst hvs
-      refine hQ _ _ ?_ (kont mem hw)
-      simp [step, instr_decode hc hi, execI, hρ]
-    · cases h
+  · rename_i len j ts hi
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hj, hall⟩ := h
+    subst hj
+    obtain ⟨v, vs, rfl, hv, hrest⟩ := rel_cons hst
+    have hv' : v = env j := hv.1
+    subst hv'
+    obtain ⟨hvs, hw⟩ := exact_rel hc ts outs vs hall hrest
+    subst hvs
+    refine hQ _ _ ?_ (Kept.refl R mem) (kont mem hw hmem)
+    simp [step, instr_decode hc hi, execI, hρ]
   · cases h
+
+/-- The same in a function's body, whose parameters are the arguments and,
+    after them, the return address and the address to write at. -/
+theorem ret_fn_in [Modulus μ] {cd : Call} {L : Loops} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {next outs : List Nat} {k : Nat} {a : CState}
+    (h : retOk μ c next k outs 0 a [] = true) {args : List Nat} {ρ δ : Nat} {m : Machine}
+    (hm : StateOk μ cd L (callEnv (args ++ [ρ, δ])) g a m) (hk : args.length = k) (hρ : isDest c.code ρ = true)
+    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L (callEnv (args ++ [ρ, δ])) g (nth next o) < W) →
+      MemOk μ cd L (callEnv (args ++ [ρ, δ])) g a.mem mem' →
+      Q ⟨ρ, outs.map (fun o => den μ cd L (callEnv (args ++ [ρ, δ])) g (nth next o)), mem'⟩) : Q m := by
+  have henv : callEnv (args ++ [ρ, δ]) k = ρ := by
+    subst hk
+    exact nth_ret args ρ δ
+  refine ret_in hc hQ h hm (by rw [henv]; exact hρ) (fun mem' hw hE => ?_)
+  rw [henv]
+  exact kont mem' hw hE
 
 /-! ### A function's code -/
 
-/-- What the code of a function does, as a statement about the code alone.
-    Enter at `e` with the arguments and a return address in the function's
-    slots, slot `i` from the top holding argument `ins[i]`, or the return
-    address where `ins[i]` is the number of arguments; let that address be
-    a JUMPDEST and those words be words. Then the code comes to the return
-    address with the function's results in their slots, slot `i` holding
-    result `outs[i]`, each a word, over whatever lay under the function's
-    slots, and with whatever memory. It is said of every set of machines
-    that holds of a machine where it holds of the next; `FnCode.returns`
-    says it of reaching an outcome. -/
-def FnCode (μ : Nat) (cd : Call) (code : List Nat) (Lb : Loops) (body : List Node) (next : List Nat)
-    (k e : Nat) (ins outs : List Nat) (R : Region) : Prop :=
-  ∀ (args : List Nat), args.length = k → ∀ (ρ : Nat), isDest code ρ = true →
-    (∀ j, j ∈ ins → nth (args ++ [ρ]) j < W) →
-    ∀ (below : List Nat) (mem : Nat → Nat) (Q : Machine → Prop), BackIn cd code R Q →
-      (∀ mem', Kept R mem mem' → (∀ o, o ∈ outs → nth (applied μ cd Lb body next args) o < W) →
-        Q ⟨ρ, outs.map (nth (applied μ cd Lb body next args)) ++ below, mem'⟩) →
-      Q ⟨e, ins.map (nth (args ++ [ρ])) ++ below, mem⟩
+/-- The `n` bytes of the memory remembered as `E` from offset `o` on, read
+    with `asm` told, are bytes `f` and on of a word that is exactly node
+    `x`. -/
+def landed (asm : Option Given) (E : List Seg) (x : Nat) : Nat → Nat → Nat → Bool
+  | _, _, 0 => true
+  | o, f, n + 1 => decide (byteTag asm E o = some (.is x, f)) && landed asm E x (o + 1) (f + 1) n
 
-/-- FUNCTION. The same of reaching an outcome: if the call ends some way
-    from the return address with the results on the stack, whatever
-    memory holds in the region the function may write and with the rest
-    of memory as it was, it ends that way from the function's entry with
-    the arguments there. -/
-theorem FnCode.returns {cd : Call} {code : List Nat} {Lb : Loops} {body : List Node} {next : List Nat}
-    {k e : Nat} {ins outs : List Nat} {R : Region} (h : FnCode μ cd code Lb body next k e ins outs R)
-    (args : List Nat) (hk : args.length = k) (ρ : Nat) (hρ : isDest code ρ = true)
-    (hw : ∀ j, j ∈ ins → nth (args ++ [ρ]) j < W) (below : List Nat) (mem : Nat → Nat) (out : Outcome)
-    (hafter : ∀ mem', Kept R mem mem' →
-      Reaches cd code ⟨ρ, outs.map (nth (applied μ cd Lb body next args)) ++ below, mem'⟩ out) :
-    Reaches cd code ⟨e, ins.map (nth (args ++ [ρ])) ++ below, mem⟩ out :=
-  h args hk ρ hρ hw below mem _ ((back_reaches cd code out).within R) (fun mem' hkept _ => hafter mem' hkept)
+theorem landed_get {asm : Option Given} {E : List Seg} {x : Nat} : ∀ (n o f : Nat), landed asm E x o f n = true →
+    ∀ i, i < n → byteTag asm E (o + i) = some (.is x, f + i)
+  | 0, _, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
+  | n + 1, o, f, h, i, hi => by
+      simp only [landed, Bool.and_eq_true, decide_eq_true_eq] at h
+      cases i with
+      | zero => simpa using h.1
+      | succ i =>
+        have := landed_get n (o + 1) (f + 1) h.2 i (by omega)
+        rwa [show o + 1 + i = o + (i + 1) by omega, show f + 1 + i = f + (i + 1) by omega] at this
 
-theorem rel_exact {cd : Call} {L : Loops} {g : List Node} (xs : List Nat) :
+/-- The tag of a function's slot at its entry, for parameter `j`: the
+    address to write at, the parameter after the return address, with the
+    bounds whoever calls owes; any other, exactly the parameter. -/
+def entryTag (k lo hi : Nat) (j : Nat) : Tag := if j = k + 1 then .base j 0 lo hi else .exact j
+
+theorem rel_entry {cd : Call} {L : Loops} {g : List Node} (xs : List Nat) {k lo hi : Nat}
+    (hb : lo ≤ nth xs (k + 1) ∧ nth xs (k + 1) < hi ∧ hi ≤ W) :
     ∀ (ins : List Nat), (∀ j, j ∈ ins → nth xs j < W) →
-      Rel (TagOk μ cd L (callEnv xs) g) (ins.map Tag.exact) (ins.map (nth xs))
+      Rel (TagOk μ cd L (callEnv xs) g) (ins.map (entryTag k lo hi)) (ins.map (nth xs))
   | [], _ => by simp [Rel]
-  | j :: ins, h => ⟨⟨rfl, h j (by simp)⟩, rel_exact xs ins (fun j' hj' => h j' (by simp [hj']))⟩
+  | j :: ins, h => by
+      refine ⟨?_, rel_entry xs hb ins (fun j' hj' => h j' (by simp [hj']))⟩
+      unfold entryTag
+      split
+      · rename_i hj
+        subst hj
+        exact ⟨rfl, hb.1, hb.2.1, hb.2.2⟩
+      · exact ⟨rfl, h j (by simp)⟩
+
+/-- What the code of a function does, as a statement about the code alone.
+    Enter at `e` with the function's slots on top: slot `i` holds argument
+    `ins[i]`, or the return address where `ins[i]` is the number of
+    arguments, or, one past that, an address `δ` to write at. Let the
+    return address be a JUMPDEST, `δ` at least `lo` and below `hi`, and
+    those words be words. Then the code comes to the return address with
+    the function's results in their slots, slot `i` holding result
+    `outs[i]`, each a word, over whatever lay under the function's slots.
+    Memory is as it was outside the stretches `R` and the stretches `P`
+    past `δ`; and where the writes `E`, read with `δ` given, find bytes of
+    a node of the function's body, memory holds those bytes of what the
+    node is on the arguments. It is said of every set of machines that
+    holds of a machine where it holds of the next; `FnCode.returns` says
+    it of reaching an outcome, for a function that is given no address. -/
+def FnCode (μ : Nat) (cd : Call) (code : List Nat) (Lb : Loops) (body : List Node) (next : List Nat)
+    (k e : Nat) (ins outs : List Nat) (R : Region) (P : Span) (lo hi : Nat) (E : List Seg) : Prop :=
+  ∀ (args : List Nat), args.length = k → ∀ (ρ : Nat), isDest code ρ = true → ∀ (δ : Nat), lo ≤ δ → δ < hi →
+    (∀ j, j ∈ ins → nth (args ++ [ρ, δ]) j < W) →
+    ∀ (below : List Nat) (mem : Nat → Nat) (Q : Machine → Prop),
+      BackIn cd code (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) Q →
+      (∀ mem', Kept (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) mem mem' →
+        (∀ o, o ∈ outs → nth (applied μ cd Lb body next args) o < W) →
+        (∀ x o f n, landed (some (.base (k + 1) δ)) E x o f n = true → ∀ i, i < n →
+          den μ cd Lb (callEnv args) body x < W ∧
+            mem' (o + i) % 256 = (bytesOf 32 (den μ cd Lb (callEnv args) body x)).getD (f + i) 0) →
+        Q ⟨ρ, outs.map (nth (applied μ cd Lb body next args)) ++ below, mem'⟩) →
+      Q ⟨e, ins.map (nth (args ++ [ρ, δ])) ++ below, mem⟩
 
 theorem map_congr_mem {f g : Nat → Nat} : ∀ (l : List Nat), (∀ x, x ∈ l → f x = g x) → l.map f = l.map g
   | [], _ => rfl
   | a :: l, h => by simp [h a (by simp), map_congr_mem l (fun x hx => h x (by simp [hx]))]
 
+/-- FUNCTION. The same of reaching an outcome, for a function that writes
+    nowhere past an address and takes none: if the call ends some way from
+    the return address with the results on the stack, whatever memory
+    holds in the region the function may write and with the rest of memory
+    as it was, it ends that way from the function's entry with the
+    arguments there. -/
+theorem FnCode.returns {cd : Call} {code : List Nat} {Lb : Loops} {body : List Node} {next : List Nat}
+    {k e lo hi : Nat} {ins outs : List Nat} {R : Region} {E : List Seg}
+    (h : FnCode μ cd code Lb body next k e ins outs R [] lo hi E) (hlo : lo < hi)
+    (hins : ∀ j, j ∈ ins → j ≤ k)
+    (args : List Nat) (hk : args.length = k) (ρ : Nat) (hρ : isDest code ρ = true)
+    (hw : ∀ j, j ∈ ins → nth (args ++ [ρ]) j < W) (below : List Nat) (mem : Nat → Nat) (out : Outcome)
+    (hafter : ∀ mem', Kept R mem mem' →
+      Reaches cd code ⟨ρ, outs.map (nth (applied μ cd Lb body next args)) ++ below, mem'⟩ out) :
+    Reaches cd code ⟨e, ins.map (nth (args ++ [ρ])) ++ below, mem⟩ out := by
+  have hsame : ∀ j, j ∈ ins → nth (args ++ [ρ, lo]) j = nth (args ++ [ρ]) j := fun j hj => by
+    have e : args ++ [ρ, lo] = (args ++ [ρ]) ++ [lo] := by simp
+    rw [e]
+    exact nth_append_left (args ++ [ρ]) [lo] j (by have := hins j hj; simp; omega)
+  have := h args hk ρ hρ lo (Nat.le_refl _) hlo (fun j hj => by rw [hsame j hj]; exact hw j hj) below mem
+    (fun m => Reaches cd code m out) ((back_reaches cd code out).within _)
+    (fun mem' hkept _ _ => hafter mem' hkept)
+  rwa [map_congr_mem ins hsame] at this
+
+/-- Where the writes remembered find bytes of a node, memory holds them. -/
+theorem land_bytes {cd : Call} {L : Loops} {env : Env} {g : List Node} {asm : Option Given}
+    (ha : AsmOk μ cd L env g asm) {E : List Seg} {mem : Nat → Nat} (hE : MemOk μ cd L env g E mem)
+    {x o f n : Nat} (h : landed asm E x o f n = true) (i : Nat) (hi : i < n) :
+    den μ cd L env g x < W ∧ mem (o + i) % 256 = (bytesOf 32 (den μ cd L env g x)).getD (f + i) 0 := by
+  obtain ⟨v, hv, hb⟩ := (hE asm ha).2 (o + i) (.is x) (f + i) (landed_get n o f h i hi)
+  have hv' : v = den μ cd L env g x := hv.1
+  subst hv'
+  exact ⟨hv.2, hb⟩
+
 /-- The code of a function is what its checked body says. `hbody` is the
-    check of the body from its entry, with the arguments and the return
-    address its parameters, to its last JUMP: of every set of machines
-    that goes back a step that keeps memory outside the region `R`, which
-    is how the body is known to write nowhere else. -/
+    check of the body from its entry, with the arguments, the return
+    address and the address to write at its parameters, to its last JUMP:
+    of every set of machines that goes back a step that keeps memory
+    outside the function's region, which is how the body is known to
+    write nowhere else. -/
 theorem fn_code [Modulus μ] {cd : Call} {Lb : Loops} {body : List Node} {c : Ctx} {next : List Nat}
-    {k e : Nat} {ins outs : List Nat} {R : Region} (hfree : paramFree k body = true)
+    {k e lo hi : Nat} {ins outs : List Nat} {R : Region} {P : Span} {E : List Seg}
+    (hfree : paramFree k body = true) (hfree' : paramFree (k + 1) body = true) (hhi : hi ≤ W)
     (hbody : ∀ (args : List Nat), args.length = k → ∀ (ρ : Nat), isDest c.code ρ = true →
-      ∀ (Q : Machine → Prop), BackIn cd c.code R Q →
-      ∀ m, StateOk μ cd Lb (callEnv (args ++ [ρ])) body ⟨e, ins.map Tag.exact, []⟩ m →
-        (∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd Lb (callEnv (args ++ [ρ])) body (nth next o) < W) →
-          Q ⟨ρ, outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ])) body (nth next o)), mem'⟩) → Q m) :
-    FnCode μ cd c.code Lb body next k e ins outs R := by
-  intro args hk ρ hρ hw below mem Q hQ kont
-  have henv : ∀ i, den μ cd Lb (callEnv (args ++ [ρ])) body i = den μ cd Lb (callEnv args) body i :=
-    fun i => den_env μ cd Lb (fun j hj => callEnv_ret args ρ j (by rw [hk]; exact hj)) hfree i
+      ∀ (δ : Nat), lo ≤ δ → δ < hi →
+      ∀ (Q : Machine → Prop), BackIn cd c.code (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) Q →
+      ∀ m, StateOk μ cd Lb (callEnv (args ++ [ρ, δ])) body ⟨e, ins.map (entryTag k lo hi), []⟩ m →
+        (∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o) < W) →
+          MemOk μ cd Lb (callEnv (args ++ [ρ, δ])) body E mem' →
+          Q ⟨ρ, outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o)), mem'⟩) → Q m) :
+    FnCode μ cd c.code Lb body next k e ins outs R P lo hi E := by
+  intro args hk ρ hρ δ hlo hlt hw below mem Q hQ kont
+  have henv : ∀ i, den μ cd Lb (callEnv (args ++ [ρ, δ])) body i = den μ cd Lb (callEnv args) body i :=
+    fun i => den_hidden μ cd Lb
+      (fun j h1 h2 => callEnv_hidden args ρ δ j (by rw [hk]; exact h1) (by rw [hk]; exact h2)) hfree hfree' i
   have hres : ∀ o, o < next.length → nth (applied μ cd Lb body next args) o = den μ cd Lb (callEnv args) body (nth next o) := by
     intro o ho
     unfold applied
     exact nth_map _ next o (nth next o) (nth?_at next o ho)
+  have hbase : nth (args ++ [ρ, δ]) (k + 1) = δ := by
+    subst hk
+    exact nth_base args ρ δ
   -- What is proved of the body is proved of the machines where memory
   -- outside the region is still as it was at the entry.
-  refine hbody args hk ρ hρ (fun m => Kept R mem m.mem → Q (m.under below)) ((backIn_under hQ below).kept mem)
-    ⟨e, ins.map (nth (args ++ [ρ])), mem⟩ ⟨rfl, rel_exact (args ++ [ρ]) ins hw, memOk_nil' mem⟩ (fun mem' hout hkept => ?_)
-    (Kept.refl R mem)
-  show Q ⟨ρ, outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ])) body (nth next o)) ++ below, mem'⟩
-  have hsame : outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ])) body (nth next o)) =
+  refine hbody args hk ρ hρ δ hlo hlt
+    (fun m => Kept (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) mem m.mem → Q (m.under below))
+    ((backIn_under hQ below).kept mem) ⟨e, ins.map (nth (args ++ [ρ, δ])), mem⟩
+    ⟨rfl, rel_entry (args ++ [ρ, δ]) ⟨by rw [hbase]; exact hlo, by rw [hbase]; exact hlt, hhi⟩ ins hw, memOk_nil' mem⟩
+    (fun mem' hout hE hkept => ?_) (Kept.refl _ mem)
+  show Q ⟨ρ, outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o)) ++ below, mem'⟩
+  have hsame : outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o)) =
       outs.map (nth (applied μ cd Lb body next args)) :=
     map_congr_mem outs (fun o ho => by rw [henv, hres o (hout o ho).1])
   rw [hsame]
-  exact kont mem' hkept (fun o ho => by rw [hres o (hout o ho).1, ← henv]; exact (hout o ho).2)
+  refine kont mem' hkept (fun o ho => by rw [hres o (hout o ho).1, ← henv]; exact (hout o ho).2)
+    (fun x o f n hl i hi => ?_)
+  have hasm : AsmOk μ cd Lb (callEnv (args ++ [ρ, δ])) body (some (.base (k + 1) δ)) := hbase
+  have := land_bytes hasm hE hl i hi
+  rwa [henv] at this
 
 /-! ### A call -/
 
 /-- One slot of a function at a call, for parameter `j`: the literal `r` for
-    the return address, the parameter after the arguments, or exactly the
-    node `args` names for argument `j`. -/
-def slotOk (μ : Nat) (c : Ctx) (args : List Nat) (r j : Nat) (t : Tag) : Bool :=
-  if j = args.length then decide (t = .lit r) else decide (j < args.length) && exactIs μ c t (nth args j)
+    the return address, the parameter after the arguments; the literal `d`
+    for the address to write at, the one after that; or exactly the node
+    `args` names for argument `j`. -/
+def slotOk (μ : Nat) (c : Ctx) (args : List Nat) (r d j : Nat) (t : Tag) : Bool :=
+  if j = args.length then decide (t = .lit r)
+  else if j = args.length + 1 then decide (t = .lit d)
+  else decide (j < args.length) && exactIs μ c t (nth args j)
 
 /-- The function's slots at a call, from the top: each is exactly the node
-    `args` names for the argument the slot is for, or, for the return
-    address, the literal `r`. The tags under the slots, if they are so. -/
-def frameOk (μ : Nat) (c : Ctx) (args : List Nat) (r : Nat) : List Nat → List Tag → Option (List Tag)
+    `args` names for the argument the slot is for, or the literal `r` for
+    the return address, or the literal `d` for the address to write at.
+    The tags under the slots, if they are so. -/
+def frameOk (μ : Nat) (c : Ctx) (args : List Nat) (r d : Nat) : List Nat → List Tag → Option (List Tag)
   | [], ts => some ts
-  | j :: ins, t :: ts => if slotOk μ c args r j t = true then frameOk μ c args r ins ts else none
+  | j :: ins, t :: ts => if slotOk μ c args r d j t = true then frameOk μ c args r d ins ts else none
   | _ :: _, [] => none
 
 /-- Result nodes `res`: node `res[i]` is result `outs[i]` of function `f` on `args`. -/
@@ -361,21 +491,45 @@ def gone : Region → List Seg
   | [] => []
   | p :: R => ⟨.gone p.1, p.2, .lit 0, 0⟩ :: gone R
 
+/-- What a function left in memory, as whoever called it remembers it:
+    each write is at a literal offset and of a `wcall` node, a result of
+    function `f` on `args`, and the function's own writes `E`, read with
+    `asm` told, find every byte of it as that byte of the node `next`
+    names for the result. -/
+def landOk (c : Ctx) (f : Nat) (args : List Nat) (asm : Option Given) (E : List Seg) (next : List Nat) :
+    List Seg → Bool
+  | [] => true
+  | w :: ws =>
+    (match w.place, w.tag with
+      | .lit o, .is n =>
+        match c.node n with
+        | some (.wcall f' args' j) =>
+          decide (f' = f) && decide (args' = args) && allBelowB n args && decide (j < next.length) &&
+            decide (0 < w.len) && landed asm E (nth next j) o w.start w.len
+        | _ => false
+      | _, _ => false) && landOk c f args asm E next ws
+
 /-- A call of function `f`: state `a` is at a JUMP to its entry `e`, a
     JUMPDEST, with the function's slots on top, the arguments exactly the
-    nodes `args` and the return address the literal `r`, a JUMPDEST and a
-    word. State `b` is at `r` with the results in their slots, each the
-    `wcall` node `res` names, over the tags that lay under the function's
-    slots. Of memory it remembers what `a` does, under a write no longer
-    known over each stretch `R` that the function may write. -/
-def callOk (μ : Nat) (c : Ctx) (f : Nat) (args ins outs res : List Nat) (e r : Nat) (R : Region) (a b : CState) :
-    Bool :=
+    nodes `args`, the return address the literal `r`, a JUMPDEST and a
+    word, and the address to write at, if the function takes one, the
+    literal `d`, within the bounds `lo` and `hi` the function asks.
+    State `b` is at `r` with the results in their slots, each the `wcall`
+    node `res` names, over the tags that lay under the function's slots.
+    Of memory it remembers what `a` does, under a write no longer known
+    over each stretch the function may write, `R` and `P` past `d`; and
+    over those the writes `land`, what the function left there
+    (`landOk`). -/
+def callOk (μ : Nat) (c : Ctx) (f : Nat) (args ins outs res : List Nat) (e r : Nat) (R : Region) (P : Span)
+    (d lo hi : Nat) (E : List Seg) (next : List Nat) (land : List Seg) (a b : CState) : Bool :=
   match c.instr a.pc, a.tags with
   | some (.jump, _), .lit e' :: ts =>
-    match frameOk μ c args r ins ts with
+    match frameOk μ c args r d ins ts with
     | some rest =>
-      decide (e' = e) && c.dest e && c.dest r && decide (r < W) && resultsOk c f args res outs &&
-        decide (b = ⟨r, res.map Tag.is ++ rest, gone R ++ a.mem⟩)
+      decide (e' = e) && c.dest e && c.dest r && decide (r < W) && decide (lo ≤ d) && decide (d < hi) && decide (d < W) &&
+        P.all (fun p => decide (p.1 = args.length + 1)) && resultsOk c f args res outs &&
+        landOk c f args (some (.base (args.length + 1) d)) E next land &&
+        decide (b = ⟨r, res.map Tag.is ++ rest, land ++ (gone (spanAt (fun _ => d) P ++ R) ++ a.mem)⟩)
     | none => false
   | _, _ => false
 
@@ -392,7 +546,7 @@ theorem inRegion_cons {p : Nat × Nat} {R : Region} {k : Nat} :
 
 /-- A word found under the writes no longer known is found without them,
     and none of its bytes lies in the region. -/
-theorem wordTag_gone (asm : Option (Nat × Nat)) (ws : List Seg) : ∀ (R : Region) (o : Nat) (t : Tag),
+theorem wordTag_gone (asm : Option Given) (ws : List Seg) : ∀ (R : Region) (o : Nat) (t : Tag),
     wordTag asm (gone R ++ ws) o = some t → wordTag asm ws o = some t ∧ ∀ j, j < 32 → ¬ inRegion R (o + j)
   | [], o, t, h => ⟨h, fun j _ ⟨_, hp, _⟩ => by cases hp⟩
   | p :: R, o, t, h => by
@@ -406,7 +560,7 @@ theorem wordTag_gone (asm : Option (Nat × Nat)) (ws : List Seg) : ∀ (R : Regi
         · exact hno j hj hin'
       · cases h
 
-theorem byteTag_gone (asm : Option (Nat × Nat)) (ws : List Seg) : ∀ (R : Region) (k : Nat) (x : Tag × Nat),
+theorem byteTag_gone (asm : Option Given) (ws : List Seg) : ∀ (R : Region) (k : Nat) (x : Tag × Nat),
     byteTag asm (gone R ++ ws) k = some x → byteTag asm ws k = some x ∧ ¬ inRegion R k
   | [], k, x, h => ⟨h, fun ⟨_, hp, _⟩ => by cases hp⟩
   | p :: R, k, x, h => by
@@ -437,6 +591,44 @@ theorem memOk_gone {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : Lis
     rw [hk k hno]
     exact hB k t i hb
 
+/-- What a function left in memory is remembered as writes at literal
+    offsets, each of a result of the call. -/
+theorem memOk_land {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {f : Nat} {args next : List Nat} {asm : Option Given} {E : List Seg} {mem : Nat → Nat} {val : Nat → Nat}
+    (hval : ∀ j, j < next.length → nth (L.called f (args.map (den μ cd L env g))) j = val (nth next j))
+    (hE : ∀ x o s n, landed asm E x o s n = true → ∀ i, i < n →
+      val x < W ∧ mem (o + i) % 256 = (bytesOf 32 (val x)).getD (s + i) 0) :
+    ∀ (land ws : List Seg), landOk c f args asm E next land = true → MemOk μ cd L env g ws mem →
+      MemOk μ cd L env g (land ++ ws) mem
+  | [], _, _, h => h
+  | w :: land, ws, hl, h => by
+      simp only [landOk, Bool.and_eq_true] at hl
+      obtain ⟨hw, hrest⟩ := hl
+      have ih := memOk_land hc hval hE land ws hrest h
+      obtain ⟨place, len, tag, start⟩ := w
+      simp only at hw
+      split at hw
+      · rename_i _ _ o n
+        split at hw
+        · rename_i f' args' j hnode
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hw
+          obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, hbelow⟩, hj⟩, hpos⟩, hland⟩ := hw
+          have hv : den μ cd L env g n = val (nth next j) := by
+            rw [den_wcall μ cd L env g (ctx_node hc hnode) (allBelowB_sound _ hbelow)]
+            exact hval j hj
+          have hlt : den μ cd L env g n < W := by
+            rw [hv]
+            exact (hE _ o start len hland 0 hpos).1
+          intro asm' ha'
+          refine holds_here (w := ⟨.lit o, len, .is n, start⟩) (a := o) (v := den μ cd L env g n) rfl ⟨rfl, hlt⟩
+            (fun k h1 h2 => ?_) (fun _ _ => rfl) (fun _ _ => hlt) (ih asm' ha')
+          have h2' : k < o + len := h2
+          have := (hE _ o start len hland (k - o) (by omega)).2
+          rw [hv]
+          rwa [show o + (k - o) = k by omega] at this
+        · cases hw
+      · cases hw
+
 theorem rel_append {α β : Type} {R : α → β → Prop} : ∀ (as : List α) (vs : List β) {bs : List α} {ws : List β},
     Rel R as vs → Rel R bs ws → Rel R (as ++ bs) (vs ++ ws)
   | [], [], _, _, _, h => h
@@ -445,11 +637,11 @@ theorem rel_append {α β : Type} {R : α → β → Prop} : ∀ (as : List α) 
   | _ :: as, _ :: vs, _, _, h, h' => ⟨h.1, rel_append as vs h.2 h'⟩
 
 theorem frame_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {args : List Nat} {r : Nat} (hr : r < W) :
-    ∀ (ins : List Nat) (ts rest : List Tag) (st : List Nat), frameOk μ c args r ins ts = some rest →
+    {args : List Nat} {r d : Nat} (hr : r < W) (hd : d < W) :
+    ∀ (ins : List Nat) (ts rest : List Tag) (st : List Nat), frameOk μ c args r d ins ts = some rest →
       Rel (TagOk μ cd L env g) ts st →
-      ∃ below, st = ins.map (nth (args.map (den μ cd L env g) ++ [r])) ++ below ∧
-        (∀ j, j ∈ ins → nth (args.map (den μ cd L env g) ++ [r]) j < W) ∧ Rel (TagOk μ cd L env g) rest below
+      ∃ below, st = ins.map (nth (args.map (den μ cd L env g) ++ [r, d])) ++ below ∧
+        (∀ j, j ∈ ins → nth (args.map (den μ cd L env g) ++ [r, d]) j < W) ∧ Rel (TagOk μ cd L env g) rest below
   | [], ts, rest, st, h, hrel => by
       simp only [frameOk] at h
       cases h
@@ -460,23 +652,31 @@ theorem frame_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
       split at h
       · rename_i hslot
         obtain ⟨v, st', rfl, hv, hrest⟩ := rel_cons hrel
-        obtain ⟨below, rfl, hw, hbelow⟩ := frame_sound hc hr ins ts rest st' h hrest
-        have hval : v = nth (args.map (den μ cd L env g) ++ [r]) j ∧ v < W := by
+        obtain ⟨below, rfl, hw, hbelow⟩ := frame_sound hc hr hd ins ts rest st' h hrest
+        have hval : v = nth (args.map (den μ cd L env g) ++ [r, d]) j ∧ v < W := by
           unfold slotOk at hslot
           split at hslot
           · rename_i hj
             have ht : t = .lit r := by simpa using hslot
             subst ht hj
             have hv' : v = r := hv
-            have := nth_append_length (args.map (den μ cd L env g)) r
+            have := nth_ret (args.map (den μ cd L env g)) r d
             rw [List.length_map] at this
             exact ⟨by rw [this]; exact hv', hv' ▸ hr⟩
-          · simp only [Bool.and_eq_true, decide_eq_true_eq] at hslot
-            obtain ⟨ev, hw⟩ := exactIs_sound hc hv hslot.2
-            refine ⟨?_, hw⟩
-            rw [nth_append_left _ _ _ (by rw [List.length_map]; exact hslot.1),
-              nth_map _ args j (nth args j) (nth?_at args j hslot.1)]
-            exact ev
+          · split at hslot
+            · rename_i _ hj
+              have ht : t = .lit d := by simpa using hslot
+              subst ht hj
+              have hv' : v = d := hv
+              have := nth_base (args.map (den μ cd L env g)) r d
+              rw [List.length_map] at this
+              exact ⟨by rw [this]; exact hv', hv' ▸ hd⟩
+            · simp only [Bool.and_eq_true, decide_eq_true_eq] at hslot
+              obtain ⟨ev, hw⟩ := exactIs_sound hc hv hslot.2
+              refine ⟨?_, hw⟩
+              rw [nth_append_left _ _ _ (by rw [List.length_map]; exact hslot.1),
+                nth_map _ args j (nth args j) (nth?_at args j hslot.1)]
+              exact ev
         refine ⟨below, by simp [hval.1], fun j' hj' => ?_, hbelow⟩
         rcases List.mem_cons.mp hj' with rfl | h'
         · exact hval.1 ▸ hval.2
@@ -502,52 +702,25 @@ theorem results_rel {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
         exact ⟨(den_wcall μ cd L env g (ctx_node hc hnode) (allBelowB_sound _ hbelow)).symm, hw j (by simp)⟩
       · cases hn
 
-/-- CALL. From a state at a call of a function whose code is as `FnCode`
-    says, and which the kernel's nodes mean as that body applied: what
-    holds from the state after the call holds from here. The caller's
-    memory is what it was, but in the region the function may write. -/
-theorem call_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {Q : Machine → Prop} (hQ : Back cd c.code Q) {Lb : Loops} {body : List Node} {next : List Nat}
-    {f e r : Nat} {args ins outs res : List Nat} {R : Region} {a b : CState}
-    (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R)
-    (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
-    (h : callOk μ c f args ins outs res e r R a b = true) {m : Machine} (hm : StateOk μ cd L env g a m)
-    (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m := by
-  obtain ⟨apc, atags, amem⟩ := a
-  obtain ⟨mpc, st, mem⟩ := m
-  obtain ⟨hpc, hst, hmem⟩ := hm
-  simp only at hpc hst hmem
-  subst hpc
-  unfold callOk at h
-  split at h
-  · rename_i len e' ts hi htags
-    simp only at htags
-    subst htags
-    split at h
-    · rename_i rest hframe
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨⟨⟨⟨⟨rfl, hde⟩, hdr⟩, hr⟩, hres⟩, rfl⟩ := h
-      obtain ⟨st', rfl, hst'⟩ := rel_lit hst
-      obtain ⟨below, rfl, hw, hbelow⟩ := frame_sound hc hr ins ts rest st' hframe hst'
-      -- The JUMP to the entry, then the function, then the state after the call.
-      refine hQ _ ⟨e', ins.map (nth (args.map (den μ cd L env g) ++ [r])) ++ below, mem⟩ ?_ ?_
-      · simp [step, instr_decode hc hi, execI, dest_sound hc hde]
-      · refine hfn (args.map (den μ cd L env g)) (by simp) r (dest_sound hc hdr) hw below mem Q (hQ.within R)
-          (fun mem' hkept hout => ?_)
-        refine kont _ ⟨rfl, ?_, memOk_gone hkept hmem⟩
-        rw [← hL]
-        exact rel_append _ _ (results_rel hc res outs hres (fun o ho => by rw [hL]; exact hout o ho)) hbelow
-    · cases h
-  · cases h
+/-- Stretches past one parameter, where that parameter is `d`. -/
+theorem spanAt_const (env : Env) {j d : Nat} (hd : env j = d) : ∀ (P : Span),
+    P.all (fun p => decide (p.1 = j)) = true → spanAt env P = spanAt (fun _ => d) P
+  | [], _ => rfl
+  | p :: P, h => by
+      simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
+      simp only [spanAt]
+      rw [h.1, hd, spanAt_const env hd P h.2]
 
-/-- CALL, in a function: the region the function called may write lies in
-    the caller's own. -/
-theorem call_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {Rc : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code Rc Q) {Lb : Loops} {body : List Node} {next : List Nat}
-    {f e r : Nat} {args ins outs res : List Nat} {R : Region} {a b : CState}
-    (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R)
+/-- The rule for a call, for whatever lets the JUMP to the function go
+    back, and the function's own steps. -/
+theorem call_core [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} {Lb : Loops} {body : List Node} {next : List Nat}
+    {f e r d lo hi : Nat} {args ins outs res : List Nat} {R : Region} {P : Span} {E land : List Seg} {a b : CState}
+    (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
     (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
-    (h : callOk μ c f args ins outs res e r R a b = true) (hsub : regionSub R Rc = true)
+    (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
+    (hQf : BackIn cd c.code (spanAt (fun _ => d) P ++ R) Q)
+    (hjump : ∀ m m', step cd c.code m = .next m' → m'.mem = m.mem → Q m' → Q m)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m := by
   obtain ⟨apc, atags, amem⟩ := a
@@ -557,84 +730,65 @@ theorem call_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
   subst hpc
   unfold callOk at h
   split at h
-  · rename_i len e' ts hi htags
+  · rename_i len e' ts hi' htags
     simp only at htags
     subst htags
     split at h
     · rename_i rest hframe
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨⟨⟨⟨⟨rfl, hde⟩, hdr⟩, hr⟩, hres⟩, rfl⟩ := h
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, hde⟩, hdr⟩, hr⟩, hlo⟩, hlt⟩, hd⟩, hP⟩, hres⟩, hland⟩, rfl⟩ := h
       obtain ⟨st', rfl, hst'⟩ := rel_lit hst
-      obtain ⟨below, rfl, hw, hbelow⟩ := frame_sound hc hr ins ts rest st' hframe hst'
-      have hjump : step cd c.code ⟨mpc, e' :: (ins.map (nth (args.map (den μ cd L env g) ++ [r])) ++ below), mem⟩ =
-          .next ⟨e', ins.map (nth (args.map (den μ cd L env g) ++ [r])) ++ below, mem⟩ := by
-        simp [step, instr_decode hc hi, execI, dest_sound hc hde]
-      refine hQ _ _ hjump (Kept.refl Rc mem) ?_
-      refine hfn (args.map (den μ cd L env g)) (by simp) r (dest_sound hc hdr) hw below mem Q (hQ.mono hsub)
-        (fun mem' hkept hout => ?_)
-      refine kont _ ⟨rfl, ?_, memOk_gone hkept hmem⟩
-      rw [← hL]
-      exact rel_append _ _ (results_rel hc res outs hres (fun o ho => by rw [hL]; exact hout o ho)) hbelow
+      obtain ⟨below, rfl, hw, hbelow⟩ := frame_sound hc hr hd ins ts rest st' hframe hst'
+      have hbase : callEnv (args.map (den μ cd L env g) ++ [r, d]) (args.length + 1) = d := by
+        have := nth_base (args.map (den μ cd L env g)) r d
+        rwa [List.length_map] at this
+      have hspan := spanAt_const (callEnv (args.map (den μ cd L env g) ++ [r, d])) hbase P hP
+      -- The JUMP to the entry, then the function, then the state after the call.
+      refine hjump _ ⟨e', ins.map (nth (args.map (den μ cd L env g) ++ [r, d])) ++ below, mem⟩ ?_ rfl ?_
+      · simp [step, instr_decode hc hi', execI, dest_sound hc hde]
+      · refine hfn (args.map (den μ cd L env g)) (by simp) r (dest_sound hc hdr) d hlo hlt hw below mem Q
+          (by rw [hspan]; exact hQf) (fun mem' hkept hout hbytes => ?_)
+        rw [hspan] at hkept
+        refine kont _ ⟨rfl, ?_, ?_⟩
+        · rw [← hL]
+          exact rel_append _ _ (results_rel hc res outs hres (fun o ho => by rw [hL]; exact hout o ho)) hbelow
+        · refine memOk_land hc (val := den μ cd Lb (callEnv (args.map (den μ cd L env g))) body)
+            (fun j hj => ?_) (fun x o s n hl i hi => ?_) land _ hland (memOk_gone hkept hmem)
+          · rw [hL]
+            unfold applied
+            exact nth_map _ next j (nth next j) (nth?_at next j hj)
+          · exact hbytes x o s n hl i hi
     · cases h
   · cases h
 
-/-- RETURN TO THE CALLER, in a region: the state is at the function's last
-    JUMP. -/
-theorem ret_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {next outs : List Nat} {k : Nat} {a : CState}
-    (h : retOk μ c next k outs 0 a [] = true) {m : Machine} (hm : StateOk μ cd L env g a m)
-    (hρ : isDest c.code (env k) = true)
-    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L env g (nth next o) < W) →
-      Q ⟨env k, outs.map (fun o => den μ cd L env g (nth next o)), mem'⟩) : Q m := by
-  simp only [retOk, crun] at h
-  obtain ⟨spc, tags, mt⟩ := a
-  obtain ⟨mpc, st, mem⟩ := m
-  obtain ⟨hpc, hst, hmem⟩ := hm
-  simp only at hpc hst h
-  subst hpc
-  split at h
-  · rename_i len j ts hi
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨hj, hall⟩ := h
-    subst hj
-    obtain ⟨v, vs, rfl, hv, hrest⟩ := rel_cons hst
-    have hv' : v = env j := hv.1
-    subst hv'
-    obtain ⟨hvs, hw⟩ := exact_rel hc ts outs vs hall hrest
-    subst hvs
-    refine hQ _ _ ?_ (Kept.refl R mem) (kont mem hw)
-    simp [step, instr_decode hc hi, execI, hρ]
-  · cases h
+/-- CALL. From a state at a call of a function whose code is as `FnCode`
+    says, and which the kernel's nodes mean as that body applied: what
+    holds from the state after the call holds from here. The caller's
+    memory is what it was, but in the region the function may write. -/
+theorem call_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {Lb : Loops} {body : List Node} {next : List Nat}
+    {f e r d lo hi : Nat} {args ins outs res : List Nat} {R : Region} {P : Span} {E land : List Seg} {a b : CState}
+    (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
+    (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
+    (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m :=
+  call_core hc hfn hL h (hQ.within _) (fun m m' hs _ q => hQ m m' hs q) hm kont
 
-/-- The same in a function's body, whose parameters are the arguments and,
-    after them, the return address. -/
-theorem ret_fn_in [Modulus μ] {cd : Call} {L : Loops} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {next outs : List Nat} {k : Nat} {a : CState}
-    (h : retOk μ c next k outs 0 a [] = true) {args : List Nat} {ρ : Nat} {m : Machine}
-    (hm : StateOk μ cd L (callEnv (args ++ [ρ])) g a m) (hk : args.length = k) (hρ : isDest c.code ρ = true)
-    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L (callEnv (args ++ [ρ])) g (nth next o) < W) →
-      Q ⟨ρ, outs.map (fun o => den μ cd L (callEnv (args ++ [ρ])) g (nth next o)), mem'⟩) : Q m := by
-  have henv : callEnv (args ++ [ρ]) k = ρ := by
-    subst hk
-    exact nth_append_length args ρ
-  refine ret_in hc hQ h hm (by rw [henv]; exact hρ) (fun mem' hw => ?_)
-  rw [henv]
-  exact kont mem' hw
-
-/-- RETURN, in a function's body, whose parameters are the arguments and,
-    after them, the return address. -/
-theorem ret_fn [Modulus μ] {cd : Call} {L : Loops} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {Q : Machine → Prop} (hQ : Back cd c.code Q) {next outs : List Nat} {k n : Nat} {a : CState} {w : List Nat}
-    (h : retOk μ c next k outs n a w = true) {args : List Nat} {ρ : Nat} {m : Machine}
-    (hm : StateOk μ cd L (callEnv (args ++ [ρ])) g a m) (hk : args.length = k) (hρ : isDest c.code ρ = true)
-    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L (callEnv (args ++ [ρ])) g (nth next o) < W) →
-      Q ⟨ρ, outs.map (fun o => den μ cd L (callEnv (args ++ [ρ])) g (nth next o)), mem'⟩) : Q m := by
-  have henv : callEnv (args ++ [ρ]) k = ρ := by
-    subst hk
-    exact nth_append_length args ρ
-  refine ret_to hc hQ h hm (by rw [henv]; exact hρ) (fun mem' hw => ?_)
-  rw [henv]
-  exact kont mem' hw
+/-- CALL, in a function: the region the function called may write lies in
+    the caller's own, at literal offsets. -/
+theorem call_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {Rc : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code Rc Q)
+    {Lb : Loops} {body : List Node} {next : List Nat}
+    {f e r d lo hi : Nat} {args ins outs res : List Nat} {R : Region} {P : Span} {E land : List Seg} {a b : CState}
+    (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
+    (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
+    (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
+    (hsub : regionSub (spanAt (fun _ => d) P ++ R) Rc = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m :=
+  call_core hc hfn hL h (hQ.mono hsub)
+    (fun m m' hs hmem q => hQ m m' hs (Kept.same (fun k => by rw [hmem])) q) hm kont
 
 /-! ### What a piece of code does not reach
 

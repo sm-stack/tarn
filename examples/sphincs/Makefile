@@ -13,7 +13,7 @@ INPUTS  := $(ROOT)/target/release/sphincs-rs
 OUT     := baseline/out-r200/Pieces.sol
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
-KERNELS := climb climb8 chain chain3
+KERNELS := climb climb8 chain chain3 leaf
 # climb8(bytes32,bytes32,uint256,bytes32,bytes), climb4 likewise
 CLIMB8  := 92d3d58d
 CLIMB4  := a24e7abf
@@ -21,6 +21,8 @@ CLIMB4  := a24e7abf
 CLIMB   := fa08470a
 # chain(uint256,bytes32,uint256)
 CHAIN   := e0ec66a8
+# leaf(bytes32,bytes32,uint256,bytes32,bytes)
+LEAF    := c7d8d8d2
 # verify(bytes32,bytes32,bytes32,bytes)
 VERIFY  := 2bf6eda8
 VERIFIER := baseline/out-r200/LeanSphincsLayeredAsm.sol/LeanSphincsLayeredAsm.json
@@ -49,8 +51,16 @@ lean:
 # rules on bytes of memory refuse (`Gen.byteMutants`): a copy of half its
 # bytes, which leaves in the hash half of the word stored there before; a
 # byte or a hash one place off; a word that is no bit in the bit's place.
+#
+# The leaf calls a function that writes its results where it is told. Of
+# that: the function writing a result one byte beside its place, a call
+# that gives it an address below the bound it asks, a state after the call
+# that says the results lie elsewhere, and a region one byte short of what
+# the function writes (`Gen.tamperCalls`).
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
+	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region
+	cd formal && $(GEN) leaf tamper-facts Sphincs.LeafFactsTamper Sphincs.LeafArtifact ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.facts LeafFactsTamper.lean
 	cd formal && $(GEN) climb8 tamper Sphincs.Climb8Tamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
 	cd formal && $(GEN) chain3 tamper Sphincs.Chain3Tamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.plan Chain3Tamper.lean
 	grep -q "half of the word stored there before stays" formal/Climb8Tamper.lean
@@ -62,7 +72,7 @@ tamper: lean
 	cd formal && $(GEN) climb tamper-facts Sphincs.ClimbFactsTamper Sphincs.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
 	cd formal && $(GEN) chain tamper-facts Sphincs.ChainFactsTamper Sphincs.ChainArtifact ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.facts ChainFactsTamper.lean
 	cd formal && $(GEN) chain3 tamper-facts Sphincs.Chain3FactsTamper Sphincs.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.facts Chain3FactsTamper.lean
-	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts ChainFacts Chain3Facts; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts ChainFacts Chain3Facts LeafCalls LeafFacts; do lake env lean $${m}Tamper.lean || exit 1; done
 
 # Each piece against the verifier's own statements for it. The climbs on
 # calls laid out as the ABI lays out a path: written out for eight levels,
@@ -70,6 +80,8 @@ tamper: lean
 # byte is 1, as a chain's at step 0 is, with 0 to 4 steps left or any
 # count; its three steps in a line on the same calls, where the count the
 # verifier's statements are given is 3: any word, three of them a call.
+# The leaf on calls with any encoding word and a valid key's seed, with
+# which each chain's prefix word ends in 1.
 diff: tools harness
 	mkdir -p out
 	$(INPUTS) climb8 5000 > out/climb8.txt
@@ -80,6 +92,8 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain.hex 3 0 $(CHAIN) in:out/chain.txt
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
+	$(INPUTS) leaf 5000 > out/leaf.txt
+	$(EVMRUN) diff $(OUT)/Leaf.json artifacts/leaf.hex 38 0 $(LEAF) in:out/leaf.txt
 
 # `baseline/kat.txt` holds the verifier's six known answers, a line each:
 # the public key (root, then P), the message and the signature. The
@@ -135,7 +149,7 @@ model: tools
 # levels written out, and four of the verifier's (a call of the four goes
 # through one more test of the selector than a call of the eight, so the
 # difference of the two is not four levels'); the loop at heights 0, 8
-# and 16.
+# and 16; the leaf where every chain has three steps left, one, and none.
 gas: tools harness
 	@mkdir -p out; $(INPUTS) climb8 1 > out/one8.txt; \
 	  a=abcdefabcdefabcdefabcdefabcdefab112233445566778899aabbccddeeff01; \
@@ -143,6 +157,7 @@ gas: tools harness
 	  w() { printf "%064x" $$1; }; \
 	  echo "chain, 0 to 3 steps left: verifier $$(for n in 0 1 2 3; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Theirs.json $(CHAIN)$$a$$v$$(w $$n)); done), ours $$(for n in 0 1 2 3; do printf '%s ' $$($(EVMRUN) gas artifacts/chain.hex $(CHAIN)$$a$$v$$(w $$n)); done), three in a line $$($(EVMRUN) gas artifacts/chain3.hex $(CHAIN)$$a$$v$$(w 3))"; \
 	  echo "levels written out: verifier 8 $$($(EVMRUN) gas $(OUT)/Theirs.json $(CLIMB8)$$(cat out/one8.txt)), 4 $$($(EVMRUN) gas $(OUT)/Theirs.json $(CLIMB4)$$(cat out/one8.txt)); ours 8 $$($(EVMRUN) gas artifacts/climb8.hex $(CLIMB8)$$(cat out/one8.txt))"; \
+	  echo "leaf, 3 1 0 steps a chain: verifier's statements $$(for b in 0 170 255; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Leaf.json $(LEAF)$$($(INPUTS) leafone $$b)); done), ours $$(for b in 0 170 255; do printf '%s ' $$($(EVMRUN) gas artifacts/leaf.hex $(LEAF)$$($(INPUTS) leafone $$b)); done)"; \
 	  echo "loop, heights 0 8 16: verifier's statements $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas $(OUT)/Looped.json $(CLIMB)$$($(INPUTS) one $$h)); done), ours $$(for h in 0 8 16; do printf '%s ' $$($(EVMRUN) gas artifacts/climb.hex $(CLIMB)$$($(INPUTS) one $$h)); done)"
 
 regen: tools
@@ -156,6 +171,6 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Sphincs.Pieces
-	cd formal && for pair in climb:Climb climb8:Climb8 chain:Chain chain3:Chain3; do \
+	cd formal && for pair in climb:Climb climb8:Climb8 chain:Chain chain3:Chain3 leaf:Leaf; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Sphincs.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Sphincs/$${m}Artifact.lean || exit 1; done

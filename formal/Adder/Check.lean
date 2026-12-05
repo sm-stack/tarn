@@ -50,6 +50,11 @@ inductive Tag where
   /-- `base + scale * (parameter k AND mask)`, which does not reach 2^256: on
       its way to being the address of a table entry. -/
   | slot (k mask scale base : Nat)
+  /-- `off` past parameter `k`, where the code is to write: the parameter is
+      at least `lo` and below `hi`, and `hi + off` is at most 2^256, so
+      that the sum is a word. What gives the code the parameter owes those
+      bounds. -/
+  | base (k off lo hi : Nat)
   deriving DecidableEq
 
 def bnd : Tag → Nat
@@ -136,10 +141,9 @@ def exactIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
 inductive Place where
   /-- At this offset. -/
   | lit (off : Nat)
-  /-- `off` past the value of node `node`. No rule writes at such a place
-      yet, and nothing under one is read: it is here so that a write at a
-      place that is a node plus a number has a shape. -/
-  | past (node off : Nat)
+  /-- `off` past parameter `k`, which is at least `lo`: where a function
+      writes what it was told to write at an address. -/
+  | past (k off lo : Nat)
   /-- At this offset, and only where bit node `bit` has the value `value`:
       one of the two places of a write whose offset the bit chooses. -/
   | when (bit value off : Nat)
@@ -171,35 +175,47 @@ inductive Reach where
   | maybe (off : Nat)
   /-- Not made. -/
   | absent
-  /-- Anywhere. -/
-  | unknown
+  /-- At some offset that is at least this. -/
+  | above (off : Nat)
 
-/-- What is known of a place, where a bit node's value may be given: `asm`
-    is the node and the value. -/
-def Place.reach (asm : Option (Nat × Nat)) : Place → Reach
+/-- What a read may be told: the value of a bit node, or of a parameter
+    that is an address. -/
+inductive Given where
+  | bit (node value : Nat)
+  | base (k value : Nat)
+  deriving DecidableEq
+
+/-- What is known of a place, with what the read is told. A bit's value
+    says which of its two places a write lies at; a parameter's says the
+    offset of a write past it, which is else known only to lie at or above
+    the parameter's lower bound. -/
+def Place.reach (asm : Option Given) : Place → Reach
   | .lit off => .here off
-  | .past _ _ => .unknown
+  | .past k off lo =>
+    match asm with
+    | some (.base k' a) => if k' = k then .here (a + off) else .above (lo + off)
+    | _ => .above (lo + off)
   | .when b v off =>
     match asm with
-    | some (b', v') => if b' = b then (if v' = v then .here off else .absent) else .maybe off
-    | none => .maybe off
+    | some (.bit b' v') => if b' = b then (if v' = v then .here off else .absent) else .maybe off
+    | _ => .maybe off
   | .gone off => .maybe off
 
 /-- The tag of the word whose byte lies at offset `k`, and which byte of it:
     from the latest write that reaches `k`. Nothing where that write may
     not have been made, or none is known to reach there. -/
-def byteTag (asm : Option (Nat × Nat)) : List Seg → Nat → Option (Tag × Nat)
+def byteTag (asm : Option Given) : List Seg → Nat → Option (Tag × Nat)
   | [], _ => none
   | w :: ws, k =>
     match w.place.reach asm with
     | .here off => if off ≤ k ∧ k < off + w.len then some (w.tag, w.start + (k - off)) else byteTag asm ws k
     | .maybe off => if off ≤ k ∧ k < off + w.len then none else byteTag asm ws k
     | .absent => byteTag asm ws k
-    | .unknown => none
+    | .above off => if k < off then byteTag asm ws k else none
 
 /-- The tag of the word at offset `o`: the latest write that reaches any of
     its 32 bytes is a whole word written there. -/
-def wordTag (asm : Option (Nat × Nat)) : List Seg → Nat → Option Tag
+def wordTag (asm : Option Given) : List Seg → Nat → Option Tag
   | [], _ => none
   | w :: ws, o =>
     match w.place.reach asm with
@@ -209,7 +225,7 @@ def wordTag (asm : Option (Nat × Nat)) : List Seg → Nat → Option Tag
       else none
     | .maybe off => if o + 32 ≤ off ∨ off + w.len ≤ o then wordTag asm ws o else none
     | .absent => wordTag asm ws o
-    | .unknown => none
+    | .above off => if o + 32 ≤ off then wordTag asm ws o else none
 
 /-- The same with no bit's value given: as the old list of words was read. -/
 abbrev lookupWord (mem : List Seg) (o : Nat) : Option Tag := wordTag none mem o
@@ -278,6 +294,11 @@ def cslot (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
         some (⟨next, .val r (μ - 1) :: t, s.mem⟩, w')
       else none
     | _ => none
+  -- A number added to an address past a parameter: further past it.
+  | .add, .lit b :: .base k off lo hi :: t, _ =>
+    if hi + (off + b) ≤ W then some (⟨next, .base k (off + b) lo hi :: t, s.mem⟩, w) else none
+  | .add, .base k off lo hi :: .lit b :: t, _ =>
+    if hi + (off + b) ≤ W then some (⟨next, .base k (off + b) lo hi :: t, s.mem⟩, w) else none
   | _, _, _ => none
 
 /-- The instruction of an `Op`. -/
@@ -421,10 +442,10 @@ def evalAt (c : Ctx) (b v : Nat) : Nat → Nat → Option Nat
         else none
       | _ => none
 
-/-- Where a write at the offset tagged `t` lies: at a literal, or at one of
-    two offsets that a bit chooses. For the second the witness names the
-    bit node, and the offset must be exactly a node that comes to a number
-    for each value of the bit. -/
+/-- Where a write at the offset tagged `t` lies: at a literal, at one of
+    two offsets that a bit chooses, or past a parameter. For the second the
+    witness names the bit node, and the offset must be exactly a node that
+    comes to a number for each value of the bit. -/
 def placesOf (c : Ctx) (t : Tag) (w : List Nat) : Option (List Place × List Nat) :=
   match t, w with
   | .lit o, _ => some ([.lit o], w)
@@ -432,6 +453,7 @@ def placesOf (c : Ctx) (t : Tag) (w : List Nat) : Option (List Place × List Nat
     match evalAt c b 0 (p + 1) p, evalAt c b 1 (p + 1) p with
     | some c0, some c1 => if isBit c b = true then some ([.when b 0 c0, .when b 1 c1], w') else none
     | _, _ => none
+  | .base k off lo _, _ => some ([.past k off lo], w)
   | _, _ => none
 
 /-- The same write at each place it may lie. -/
@@ -452,14 +474,14 @@ def dataTag (μ : Nat) (c : Ctx) (t : Tag) (w : List Nat) : Option (Tag × List 
   | _, [] => none
 
 /-- Node `x` where a bit's value is given: the arm an `ite` on that bit takes. -/
-def armOf (c : Ctx) (asm : Option (Nat × Nat)) (x : Nat) : Nat :=
+def armOf (c : Ctx) (asm : Option Given) (x : Nat) : Nat :=
   match asm, c.node x with
-  | some (b, v), some (.ite b' y z) => if b' = b ∧ b < x ∧ y < x ∧ z < x then (if v = 0 then z else y) else x
+  | some (.bit b v), some (.ite b' y z) => if b' = b ∧ b < x ∧ y < x ∧ z < x then (if v = 0 then z else y) else x
   | _, _ => x
 
 /-- The `n` bytes of memory from `o` on are bytes `f` and on of a word that
     is exactly node `x`. -/
-def checkBytes (μ : Nat) (c : Ctx) (asm : Option (Nat × Nat)) (mem : List Seg) (x : Nat) : Nat → Nat → Nat → Bool
+def checkBytes (μ : Nat) (c : Ctx) (asm : Option Given) (mem : List Seg) (x : Nat) : Nat → Nat → Nat → Bool
   | _, _, 0 => true
   | o, f, n + 1 =>
     (match byteTag asm mem o with
@@ -468,7 +490,7 @@ def checkBytes (μ : Nat) (c : Ctx) (asm : Option (Nat × Nat)) (mem : List Seg)
 
 /-- Memory from `o` on holds the bytes the cuts name of the nodes `xs`, one
     node's after another's. -/
-def checkParts (μ : Nat) (c : Ctx) (asm : Option (Nat × Nat)) (mem : List Seg) : Nat → List Nat → List (Nat × Nat) → Bool
+def checkParts (μ : Nat) (c : Ctx) (asm : Option Given) (mem : List Seg) : Nat → List Nat → List (Nat × Nat) → Bool
   | _, [], [] => true
   | o, x :: xs, (f, n) :: cuts =>
     decide (f + n ≤ 32) && checkBytes μ c asm mem (armOf c asm x) o f n && checkParts μ c asm mem (o + n) xs cuts
@@ -483,14 +505,15 @@ def cutsLen : List (Nat × Nat) → Nat
 def hashOk (μ : Nat) (c : Ctx) (mem : List Seg) (o : Nat) (args : List Nat) (cuts : List (Nat × Nat)) : Nat → Bool
   | 0 => checkParts μ c none mem o args cuts
   | b + 1 =>
-    isBit c b && checkParts μ c (some (b, 0)) mem o args cuts && checkParts μ c (some (b, 1)) mem o args cuts
+    isBit c b && checkParts μ c (some (.bit b 0)) mem o args cuts && checkParts μ c (some (.bit b 1)) mem o args cuts
 
 /-- What the witness gives after a `hash` node `r`, as `hashOk` takes it: no
     bit where it names `r` again, else that bit node. -/
 def bitOf (r bw : Nat) : Nat := if bw = r then 0 else bw + 1
 
 /-- The instructions on bytes of memory.
-    MSTORE at an offset that a bit chooses, MSTORE8 and CALLDATACOPY of at
+    MSTORE at an offset that a bit chooses or that lies past a parameter
+    (`placesOf`), MSTORE8 and CALLDATACOPY of at
     most 32 bytes: each adds what it writes to the writes remembered, at
     the place or the two places `placesOf` gives. For a copy the witness
     names the calldata word first (`dataTag`), then the bit. A word stored must fit
@@ -507,6 +530,10 @@ def cbytes (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List 
   match i, s.tags with
   | .mstore, .is p :: v :: ts =>
     match placesOf c (.is p) w with
+    | some (ps, w') => if bnd v < W then some (⟨next, ts, segsAt 32 v 0 ps ++ s.mem⟩, w') else none
+    | none => none
+  | .mstore, .base k off lo hi :: v :: ts =>
+    match placesOf c (.base k off lo hi) w with
     | some (ps, w') => if bnd v < W then some (⟨next, ts, segsAt 32 v 0 ps ++ s.mem⟩, w') else none
     | none => none
   | .mstore8, d :: v :: ts =>

@@ -85,6 +85,10 @@ def enter0 : CState := ⟨75, [.exact 2, .exact 0, .exact 1], []⟩
     length: it leaves the rest of memory as it finds it. -/
 def region0 : Region := []
 
+/-- And the stretches past the address it is given, each the parameter, an
+    offset from it and a length. -/
+def span0 : Span := []
+
 def s1 : CState := ⟨123, [.exact 2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .exact 1], []⟩
 
 def s2 : CState := ⟨114, [.exact 2, .lit 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .exact 1], []⟩
@@ -109,15 +113,18 @@ def s12 : CState := ⟨129, [.exact 2, .is 5], []⟩
 def w13 : List Nat := [
 ]
 
+/-- What the function remembers of memory at its last JUMP. -/
+def exit0 : List Seg := s12.mem
+
 theorem fork0 : forkValOk μ fn0 4 enter0 0 s1 s2 w3 = true := by decide +kernel
 
 theorem seg4 : segOk μ fn0 4 s1 s5 w6 = true := by decide +kernel
 
-theorem wr4 : writesIn region0 s1 s5 = true := by decide +kernel
+theorem wr4 : writesIn region0 [] s1 s5 = true := by decide +kernel
 
 theorem seg7 : segOk μ fn0 7 s2 s8 w9 = true := by decide +kernel
 
-theorem wr7 : writesIn region0 s2 s8 = true := by decide +kernel
+theorem wr7 : writesIn region0 [] s2 s8 = true := by decide +kernel
 
 theorem choose0t : chooseOk μ fn0 0 true s5 s10 = true := by decide +kernel
 
@@ -125,19 +132,20 @@ theorem choose0f : chooseOk μ fn0 0 false s8 s10 = true := by decide +kernel
 
 theorem seg11 : segOk μ fn0 2 s10 s12 w13 = true := by decide +kernel
 
-theorem wr11 : writesIn region0 s10 s12 = true := by decide +kernel
+theorem wr11 : writesIn region0 [] s10 s12 = true := by decide +kernel
 
 theorem ret11 : retOk μ fn0 lowNext0 2 [0] 0 s12 [] = true := by decide +kernel
 
-theorem wr0 : writesIn region0 enter0 s1 = true := by decide +kernel
+theorem wr0 : writesIn region0 [] enter0 s1 = true := by decide +kernel
 
 /-- What the code of function 0 does: from its entry, with the arguments and a
     return address in its slots, it comes to that address with its results,
     and memory outside its region as it was. -/
 theorem fncode0 (cd : Call) :
-    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 2 75 [2, 0, 1] [0] region0 :=
-  fn_code (c := fn0) (by decide +kernel) fun args hk ρ hρ _ hQ _ h kont =>
-  (have join0 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ])) lowBody0 s10 m) =>
+    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 2 75 [2, 0, 1] [0] region0 span0 0 1 exit0 :=
+  fn_code (c := fn0) (by decide +kernel) (by decide +kernel) (by decide) fun args hk ρ hρ δ _ _ _ hQ _ h kont =>
+  have hQ : BackIn cd ctx.code region0 _ := hQ
+  (have join0 := fun (m : Machine) (h : StateOk μ cd (loopsBelow μ cd lowBodies 0) (callEnv (args ++ [ρ, δ])) lowBody0 s10 m) =>
     (seg_in fn0_ok hQ seg11 wr11 h fun _ j11 =>
   ret_fn_in fn0_ok hQ ret11 j11 hk hρ kont)
   forkVal_in fn0_ok hQ fork0 wr0 h
@@ -159,7 +167,7 @@ theorem fn0_returns (cd : Call) (args : List Nat) (hk : args.length = 2) (ρ : N
     (below : List Nat) (mem : Nat → Nat) (out : Outcome)
     (hafter : ∀ mem', Kept region0 mem mem' → Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 args)) ++ below, mem'⟩ out) :
     Reaches cd ctx.code ⟨75, [2, 0, 1].map (nth (args ++ [ρ])) ++ below, mem⟩ out :=
-  (fncode0 cd).returns args hk ρ hρ hw below mem out hafter
+  (fncode0 cd).returns (by decide) (by decide) args hk ρ hρ hw below mem out hafter
 
 def s : CState := ⟨0, [], []⟩
 
@@ -182,11 +190,11 @@ def w23 : List Nat := [
 
 theorem seg14 : segOk μ ctx 13 s s15 w16 = true := by decide +kernel
 
-theorem call14 : callOk μ ctx 0 [4, 2] [2, 0, 1] [0] [5] 75 52 region0 s15 s17 = true := by decide +kernel
+theorem call14 : callOk μ ctx 0 [4, 2] [2, 0, 1] [0] [5] 75 52 region0 span0 0 0 1 exit0 lowNext0 [] s15 s17 = true := by decide +kernel
 
 theorem seg18 : segOk μ ctx 9 s17 s19 w20 = true := by decide +kernel
 
-theorem call18 : callOk μ ctx 0 [7, 2] [2, 0, 1] [0] [8] 75 67 region0 s19 s21 = true := by decide +kernel
+theorem call18 : callOk μ ctx 0 [7, 2] [2, 0, 1] [0] [8] 75 67 region0 span0 0 0 1 exit0 lowNext0 [] s19 s21 = true := by decide +kernel
 
 theorem last22 : lastOk μ ctx 7 s21 w23 = true := by decide +kernel
 

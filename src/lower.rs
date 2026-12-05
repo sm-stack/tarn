@@ -1033,7 +1033,13 @@ impl Lowered {
     /// The words of memory from offset 0 that hashing uses, here and in the
     /// loop bodies: what else is kept in memory starts after them.
     pub fn scratch(&self) -> usize {
-        let own = self.ops.iter().filter_map(|op| match op {
+        self.scratch_without(&[])
+    }
+
+    /// The same, but for the hashes `skip` of this kernel's own, which are
+    /// given memory elsewhere.
+    pub fn scratch_without(&self, skip: &[usize]) -> usize {
+        let own = self.ops.iter().enumerate().filter(|(id, _)| !skip.contains(id)).filter_map(|(_, op)| match op {
             LOp::Hash(count, _) => Some(*count as usize),
             LOp::HashAt(_) => Some(2),
             // Each word is stored whole: the last may reach 32 bytes past

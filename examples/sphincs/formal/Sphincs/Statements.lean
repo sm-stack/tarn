@@ -1,5 +1,5 @@
 /-
-STATEMENTS for two pieces of the leanSPHINCS verifier.
+STATEMENTS for three pieces of the leanSPHINCS verifier.
 
 What to read. Each theorem states an ordinary Lean function: the function
 (`Sphincs/Pieces.lean`), what it is written with (the arithmetic on words,
@@ -13,12 +13,18 @@ The hash. Each theorem is about every call, and a call carries the chain
 it runs on, whose hash nothing is assumed of: so each holds for every hash
 function. The EVM's is Keccak-256.
 
-What these do not say. That `climb` and `chain` are the scheme's: nothing
-here names EthLib's specification, and what says the functions compute
-what the verifier's statements compute is the run against them, `chain`
-on prefix words whose last byte is 1, as a chain's at step 0 is. A path is
-read from calldata as the EVM reads it, with nothing checked of the call.
-The model has no gas.
+What these do not say. That `climb`, `chain` and `otsLeaf` are the
+scheme's: nothing here names EthLib's specification, and what says the
+functions compute what the verifier's statements compute is the run
+against them, `chain` on prefix words whose last byte is 1, as a chain's
+at step 0 is, and `otsLeaf` on a valid key's seed, which makes them so. A
+path and a signature are read from calldata as the EVM reads it, with
+nothing checked of the call. The model has no gas.
+
+`otsLeaf` calls `chainBlock`, a function marked `@[plain_fn]`: the theorem
+states `otsLeaf` as written, and how its code calls the function, which
+writes its results into memory where the last hash takes them, is the
+optimizer's and the checker's matter.
 -/
 import Adder.Sound
 import Sphincs.Pieces
@@ -26,6 +32,7 @@ import Sphincs.ClimbArtifact
 import Sphincs.Climb8Artifact
 import Sphincs.ChainArtifact
 import Sphincs.Chain3Artifact
+import Sphincs.LeafArtifact
 
 open Adder
 
@@ -38,6 +45,7 @@ example : (compile climb.kernel).modulus = P := rfl
 example : (compile climb8.kernel).modulus = P := rfl
 example : (compile chain.kernel).modulus = P := rfl
 example : (compile chain3.kernel).modulus = P := rfl
+example : (compile otsLeaf.kernel).modulus = P := rfl
 
 /-- The bytes compiled from the function `climb`. -/
 def climbCode : List Nat := ClimbArtifact.code
@@ -94,5 +102,21 @@ theorem chain3_bytecode (cd : Call) :
 /-- info: 'Sphincs.chain3_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms chain3_bytecode
+
+/-- The bytes compiled from the function `otsLeaf`: the code of
+    `chainBlock` once, called 16 times. -/
+def leafCode : List Nat := LeafArtifact.code
+
+/-- On every call the code returns `otsLeaf` of the call and its five
+    argument words: the hash of the 64 chain ends, whatever the encoding
+    says of each chain's steps. -/
+theorem otsLeaf_bytecode (cd : Call) :
+    Returns cd leafCode [otsLeaf cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132)] := by
+  have h : Returns cd leafCode (denote otsLeaf.kernel cd) := LeafArtifact.returns cd
+  rwa [otsLeaf.denote] at h
+
+/-- info: 'Sphincs.otsLeaf_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms otsLeaf_bytecode
 
 end Sphincs

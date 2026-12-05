@@ -634,15 +634,27 @@ example : usesQuad.expr =
       (.fn 1 1 (.call 0 [.var 0, .num 1] 1 (.call 0 [.var 1, .num 2] 1 (.ret [.var 2])))
         (.call 1 [.arg 4] 1 (.call 0 [.arg 4, .num 7] 1 (.ret [.op2 .add (.var 0) (.var 1)])))) := rfl
 
-/-! ### Functions kept as functions, refused -/
-
-@[plain_fn] def ofCall (cd : Call) (x : Nat) : Nat := wadd (cd 4) x
+/-- A function that takes the call: what it reads of it, the kernel's
+    function reads of the same call. The call is no argument of the
+    kernel's function: only the numbers are. -/
+@[plain_fn] def ofCall (cd : Call) (x : Nat) : Nat := wadd (cd 4) (keccakOf cd [(x, 0, 16)])
 
 def usesCall (cd : Call) (x : Nat) : Nat := ofCall cd (wadd x 1)
 
-/-- error: the reader cannot read a call of Adder.ReadTest.ofCall, a function kept as one (`plain_fn`): its parameters are not all numbers -/
-#guard_msgs in
 plain_kernel usesCall
+
+example : usesCall.expr =
+    .fn 0 1 (.ret [.op2 .add (.arg 4) (.hashOf (.more (.var 0) .last) [(0, 16)])])
+      (.call 0 [.op2 .add (.arg 4) (.num 1)] 1 (.ret [.var 0])) := rfl
+
+/-! ### Functions kept as functions, refused -/
+
+/-- Given a call that is not the kernel's own. -/
+def usesOtherCall (cd : Call) (x : Nat) : Nat := ofCall { cd with size := 0 } x
+
+/-- error: the reader cannot read a call of Adder.ReadTest.ofCall, a function kept as one (`plain_fn`): it is given a call that is not the one the function is given -/
+#guard_msgs in
+plain_kernel usesOtherCall
 
 @[plain_fn] def countDown : Nat → Nat → Nat
   | 0, a => a

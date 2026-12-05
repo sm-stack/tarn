@@ -12,6 +12,10 @@ part of what is said of it (`FnCode`, in `Call.lean`), and a call leaves the
 caller's memory outside that region. The rules here are those of
 `Sound.lean` and `Loop.lean` for a set of machines that goes back a step
 only where the step keeps memory outside the region (`BackIn`).
+
+A region is stretches at literal offsets and stretches past a parameter
+(`Span`): where a function writes what it was given an address for. The
+second are offsets only once the parameters are (`spanAt`).
 -/
 import Adder.Loop
 
@@ -90,25 +94,26 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
 
 /-! ### Where the writes remembered reach -/
 
-/-- Whether a write remembered may reach offset `k`: one whose place is not
-    known may reach anywhere. -/
-def Seg.covers (w : Seg) (k : Nat) : Prop :=
+/-- Whether a write remembered may reach offset `k`, the parameters being
+    `env`. -/
+def Seg.covers (env : Env) (w : Seg) (k : Nat) : Prop :=
   match w.place with
   | .lit off => off ≤ k ∧ k < off + w.len
   | .when _ _ off => off ≤ k ∧ k < off + w.len
   | .gone off => off ≤ k ∧ k < off + w.len
-  | .past _ _ => True
+  | .past j off _ => env j + off ≤ k ∧ k < env j + off + w.len
 
 /-- The writes remembered grew, by `add`, and memory changed only where
     those reach. -/
-def Grew (old new : List Seg) (mem mem' : Nat → Nat) : Prop :=
-  ∃ add, new = add ++ old ∧ ∀ k, (∀ w, w ∈ add → ¬ w.covers k) → mem' k = mem k
+def Grew (env : Env) (old new : List Seg) (mem mem' : Nat → Nat) : Prop :=
+  ∃ add, new = add ++ old ∧ ∀ k, (∀ w, w ∈ add → ¬ w.covers env k) → mem' k = mem k
 
-theorem Grew.none {ws : List Seg} {mem mem' : Nat → Nat} (h : ∀ k, mem' k = mem k) : Grew ws ws mem mem' :=
+theorem Grew.none {env : Env} {ws : List Seg} {mem mem' : Nat → Nat} (h : ∀ k, mem' k = mem k) :
+    Grew env ws ws mem mem' :=
   ⟨[], rfl, fun k _ => h k⟩
 
-theorem Grew.trans {a b c : List Seg} {m1 m2 m3 : Nat → Nat} (h1 : Grew a b m1 m2) (h2 : Grew b c m2 m3) :
-    Grew a c m1 m3 := by
+theorem Grew.trans {env : Env} {a b c : List Seg} {m1 m2 m3 : Nat → Nat} (h1 : Grew env a b m1 m2)
+    (h2 : Grew env b c m2 m3) : Grew env a c m1 m3 := by
   obtain ⟨add1, rfl, k1⟩ := h1
   obtain ⟨add2, rfl, k2⟩ := h2
   refine ⟨add2 ++ add1, by simp, fun k hk => ?_⟩
@@ -119,7 +124,7 @@ theorem Grew.trans {a b c : List Seg} {m1 m2 m3 : Nat → Nat} (h1 : Grew a b m1
 theorem places_cover [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {d : Tag} {a : Nat} (hd : TagOk μ cd L env g d a) {w w' : List Nat} {ps : List Place}
     (hp : placesOf c d w = some (ps, w')) (n : Nat) (t : Tag) (s : Nat) (k : Nat) (h1 : a ≤ k) (h2 : k < a + n) :
-    ∃ x, x ∈ segsAt n t s ps ∧ x.covers k := by
+    ∃ x, x ∈ segsAt n t s ps ∧ x.covers env k := by
   unfold placesOf at hp
   split at hp
   · rename_i w0 o
@@ -143,17 +148,22 @@ theorem places_cover [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List 
           exact ⟨⟨.when b 1 a, n, t, s⟩, by simp [segsAt], ⟨h1, h2⟩⟩
       · cases hp
     · cases hp
+  · rename_i w0 j off lo hi
+    cases hp
+    obtain ⟨ha, _⟩ := hd
+    subst ha
+    exact ⟨⟨.past j off lo, n, t, s⟩, by simp [segsAt], ⟨h1, h2⟩⟩
   · cases hp
 
 /-- What the checker adds for a CODECOPY reaches every byte copied. -/
-theorem copyTags_adds : ∀ (n : Nat) (src : List Nat) (dest : Nat) (mem : List Seg),
+theorem copyTags_adds (env : Env) : ∀ (n : Nat) (src : List Nat) (dest : Nat) (mem : List Seg),
     ∃ add, copyTags src dest n mem = add ++ mem ∧
-      ∀ k, dest ≤ k → k < dest + 32 * n → ∃ w, w ∈ add ∧ w.covers k
+      ∀ k, dest ≤ k → k < dest + 32 * n → ∃ w, w ∈ add ∧ w.covers env k
   | 0, _, _, mem => ⟨[], rfl, fun k h1 h2 => by
       rw [Nat.mul_zero, Nat.add_zero] at h2
       exact absurd (Nat.lt_of_le_of_lt h1 h2) (Nat.lt_irrefl _)⟩
   | n + 1, src, dest, mem => by
-      obtain ⟨add, he, hcov⟩ := copyTags_adds n (drop 32 src) (dest + 32)
+      obtain ⟨add, he, hcov⟩ := copyTags_adds env n (drop 32 src) (dest + 32)
         (Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0)) :: mem)
       refine ⟨add ++ [Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0))], ?_, fun k h1 h2 => ?_⟩
       · simp only [copyTags]
@@ -186,6 +196,12 @@ theorem cslot_adds {c : Ctx} {i : Instr} {nxt : Nat} {s s' : CState} {w w' : Lis
     · split at h
       · cases h; exact ⟨rfl, rfl⟩
       · cases h
+    · cases h
+  · split at h
+    · cases h; exact ⟨rfl, rfl⟩
+    · cases h
+  · split at h
+    · cases h; exact ⟨rfl, rfl⟩
     · cases h
   · cases h
 
@@ -227,17 +243,17 @@ theorem ccall_adds {c : Ctx} {i : Instr} {nxt : Nat} {s s' : CState} {w w' : Lis
 
 /-- What one accepted instruction does to the writes remembered and to
     memory: it adds writes, and memory changes only where those reach. -/
-def Adds (i : Instr) (s s' : CState) (st : List Nat) : Prop :=
+def Adds (env : Env) (i : Instr) (s s' : CState) (st : List Nat) : Prop :=
   ∃ add, s'.mem = add ++ s.mem ∧
-    ∀ o n, wrote i st = some (o, n) → ∀ k, o ≤ k → k < o + n → ∃ x, x ∈ add ∧ x.covers k
+    ∀ o n, wrote i st = some (o, n) → ∀ k, o ≤ k → k < o + n → ∃ x, x ∈ add ∧ x.covers env k
 
-theorem Adds.of_same {i : Instr} {s s' : CState} {st : List Nat} (h : s'.mem = s.mem ∧ i.writes = false) :
-    Adds i s s' st :=
+theorem Adds.of_same {env : Env} {i : Instr} {s s' : CState} {st : List Nat} (h : s'.mem = s.mem ∧ i.writes = false) :
+    Adds env i s s' st :=
   ⟨[], by simpa using h.1, fun o n hw => by rw [wrote_none h.2] at hw; cases hw⟩
 
 theorem cstore_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {st : List Nat}
-    (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cstore μ c i nxt s w = some (s', w')) : Adds i s s' st := by
+    (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cstore μ c i nxt s w = some (s', w')) : Adds env i s s' st := by
   obtain ⟨spc, tags, mt⟩ := s
   simp only at hs
   unfold cstore at h
@@ -272,12 +288,26 @@ theorem cstore_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
 
 theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {st : List Nat}
-    (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cbytes μ c i nxt s w = some (s', w')) : Adds i s s' st := by
+    (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cbytes μ c i nxt s w = some (s', w')) : Adds env i s s' st := by
   obtain ⟨spc, tags, mt⟩ := s
   simp only at hs
   unfold cbytes at h
   split at h
   · rename_i p v ts htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i ps w1 hp
+      split at h
+      · cases h
+        obtain ⟨a, sl0, rfl, ha, _⟩ := rel_cons hs
+        refine ⟨segsAt 32 v 0 ps, rfl, fun o n hw k h1 h2 => ?_⟩
+        simp only [wrote] at hw
+        cases hw
+        exact places_cover hc ha hp 32 v 0 k h1 h2
+      · cases h
+    · cases h
+  · rename_i j off lo hi v ts htags
     simp only at htags
     subst htags
     split at h
@@ -334,7 +364,7 @@ theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
 
 theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {st : List Nat}
-    (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cexec μ c i nxt s w = .next s' w') : Adds i s s' st := by
+    (hs : Rel (TagOk μ cd L env g) s.tags st) (h : cexec μ c i nxt s w = .next s' w') : Adds env i s s' st := by
   obtain ⟨spc, tags, mt⟩ := s
   simp only at hs
   cases i
@@ -359,7 +389,7 @@ theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, hs2⟩ := rel_lit hs1
         obtain ⟨sl2, rfl, _⟩ := rel_lit hs2
-        obtain ⟨add, he, hcov⟩ := copyTags_adds _ _ _ mt
+        obtain ⟨add, he, hcov⟩ := copyTags_adds env _ _ _ mt
         refine ⟨add, he, fun o' n hw k h1 h2 => ?_⟩
         simp only [wrote] at hw
         cases hw
@@ -384,7 +414,7 @@ theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
 theorem cstep_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {s s' : CState} {w w' : List Nat} {m m' : Machine}
     (hs : StateOk μ cd L env g s m) (h : cstep μ c s w = .next s' w') (hm' : step cd c.code m = .next m') :
-    Grew s.mem s'.mem m.mem m'.mem := by
+    Grew env s.mem s'.mem m.mem m'.mem := by
   unfold cstep at h
   split at h
   · rename_i i len hi
@@ -394,7 +424,7 @@ theorem cstep_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
       rw [hpc, instr_decode hc hi] at hm'
       rw [hpc]
       exact hm'
-    have hadds : Adds i s s' m.stack := by
+    have hadds : Adds env i s s' m.stack := by
       split at h
       · rename_i s1 w1 hx
         cases h
@@ -437,22 +467,36 @@ def inRegion (R : Region) (k : Nat) : Prop := ∃ p, p ∈ R ∧ p.1 ≤ k ∧ k
 def within (R : Region) (off len : Nat) : Bool :=
   R.any fun p => decide (p.1 ≤ off) && decide (off + len ≤ p.1 + p.2)
 
-/-- A write remembered lies in the region, wherever its place puts it. -/
-def segIn (R : Region) (w : Seg) : Bool :=
+/-- Stretches of memory past a parameter: the parameter, the offset from
+    it and the length. -/
+abbrev Span := List (Nat × Nat × Nat)
+
+/-- Where those stretches lie, the parameters being `env`. -/
+def spanAt (env : Env) : Span → Region
+  | [] => []
+  | p :: P => (env p.1 + p.2.1, p.2.2) :: spanAt env P
+
+/-- The `len` bytes from `off` past parameter `j` lie in one stretch past it. -/
+def withinPast (P : Span) (j off len : Nat) : Bool :=
+  P.any fun p => decide (p.1 = j) && decide (p.2.1 ≤ off) && decide (off + len ≤ p.2.1 + p.2.2)
+
+/-- A write remembered lies in the region, wherever its place puts it:
+    in `R` at a literal offset, in `P` past a parameter. -/
+def segIn (R : Region) (P : Span) (w : Seg) : Bool :=
   match w.place with
   | .lit off => within R off w.len
   | .when _ _ off => within R off w.len
   | .gone off => within R off w.len
-  | .past _ _ => false
+  | .past j off _ => withinPast P j off w.len
 
 /-- The first `n` writes of a list lie in the region. -/
-def addedIn (R : Region) : Nat → List Seg → Bool
+def addedIn (R : Region) (P : Span) : Nat → List Seg → Bool
   | 0, _ => true
-  | n + 1, w :: ws => segIn R w && addedIn R n ws
+  | n + 1, w :: ws => segIn R P w && addedIn R P n ws
   | _ + 1, [] => false
 
 /-- What state `b` remembers beyond what state `a` does lies in the region. -/
-def writesIn (R : Region) (a b : CState) : Bool := addedIn R (b.mem.length - a.mem.length) b.mem
+def writesIn (R : Region) (P : Span) (a b : CState) : Bool := addedIn R P (b.mem.length - a.mem.length) b.mem
 
 /-- Memory is as it was outside the region. -/
 def Kept (R : Region) (mem mem' : Nat → Nat) : Prop := ∀ k, ¬ inRegion R k → mem' k = mem k
@@ -470,23 +514,50 @@ theorem within_in {R : Region} {off len k : Nat} (h : within R off len = true) (
   obtain ⟨p, hp, hlo, hhi⟩ := h
   exact ⟨p, hp, by omega, by omega⟩
 
-theorem segIn_covers {R : Region} {w : Seg} {k : Nat} (h : segIn R w = true) (hc : w.covers k) : inRegion R k := by
+theorem inRegion_left {R R' : Region} {k : Nat} (h : inRegion R k) : inRegion (R ++ R') k := by
+  obtain ⟨p, hp, h'⟩ := h
+  exact ⟨p, List.mem_append.mpr (Or.inl hp), h'⟩
+
+theorem inRegion_right {R R' : Region} {k : Nat} (h : inRegion R' k) : inRegion (R ++ R') k := by
+  obtain ⟨p, hp, h'⟩ := h
+  exact ⟨p, List.mem_append.mpr (Or.inr hp), h'⟩
+
+theorem withinPast_in (env : Env) {j off len k : Nat} : ∀ (P : Span), withinPast P j off len = true →
+    env j + off ≤ k → k < env j + off + len → inRegion (spanAt env P) k
+  | [], h, _, _ => by simp [withinPast] at h
+  | p :: P, h, h1, h2 => by
+      simp only [withinPast, List.any_cons, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with ⟨⟨hj, hlo⟩, hhi⟩ | h'
+      · refine ⟨(env p.1 + p.2.1, p.2.2), List.mem_cons_self, ?_, ?_⟩
+        · show env p.1 + p.2.1 ≤ k
+          rw [hj]
+          omega
+        · show k < env p.1 + p.2.1 + p.2.2
+          rw [hj]
+          omega
+      · obtain ⟨q, hq, h'⟩ := withinPast_in env P h' h1 h2
+        exact ⟨q, List.mem_cons_of_mem _ hq, h'⟩
+
+theorem segIn_covers {env : Env} {R : Region} {P : Span} {w : Seg} {k : Nat} (h : segIn R P w = true)
+    (hc : w.covers env k) : inRegion (spanAt env P ++ R) k := by
   unfold segIn at h
   unfold Seg.covers at hc
   split at h
   · rename_i off hp
     rw [hp] at hc
-    exact within_in h hc.1 hc.2
+    exact inRegion_right (within_in h hc.1 hc.2)
   · rename_i b v off hp
     rw [hp] at hc
-    exact within_in h hc.1 hc.2
+    exact inRegion_right (within_in h hc.1 hc.2)
   · rename_i off hp
     rw [hp] at hc
-    exact within_in h hc.1 hc.2
-  · cases h
+    exact inRegion_right (within_in h hc.1 hc.2)
+  · rename_i j off lo hp
+    rw [hp] at hc
+    exact inRegion_left (withinPast_in env P h hc.1 hc.2)
 
-theorem addedIn_all {R : Region} : ∀ (add rest : List Seg), addedIn R add.length (add ++ rest) = true →
-    ∀ w, w ∈ add → segIn R w = true
+theorem addedIn_all {R : Region} {P : Span} : ∀ (add rest : List Seg), addedIn R P add.length (add ++ rest) = true →
+    ∀ w, w ∈ add → segIn R P w = true
   | [], _, _, _, hw => by simp at hw
   | a :: add, rest, h, w, hw => by
       simp only [List.length_cons, List.cons_append, addedIn, Bool.and_eq_true] at h
@@ -494,8 +565,8 @@ theorem addedIn_all {R : Region} : ∀ (add rest : List Seg), addedIn R add.leng
       · exact h.1
       · exact addedIn_all add rest h.2 w hw'
 
-theorem all_addedIn {R : Region} : ∀ (add rest : List Seg), (∀ w, w ∈ add → segIn R w = true) →
-    addedIn R add.length (add ++ rest) = true
+theorem all_addedIn {R : Region} {P : Span} : ∀ (add rest : List Seg), (∀ w, w ∈ add → segIn R P w = true) →
+    addedIn R P add.length (add ++ rest) = true
   | [], _, _ => rfl
   | a :: add, rest, h => by
       simp only [List.length_cons, List.cons_append, addedIn, Bool.and_eq_true]
@@ -506,8 +577,9 @@ theorem added_len (add old : List Seg) : (add ++ old).length - old.length = add.
   omega
 
 /-- Writes that grew within the region left memory outside it as it was. -/
-theorem grew_kept {R : Region} {old new : List Seg} {mem mem' : Nat → Nat} (hg : Grew old new mem mem')
-    (hw : addedIn R (new.length - old.length) new = true) : Kept R mem mem' := by
+theorem grew_kept {env : Env} {R : Region} {P : Span} {old new : List Seg} {mem mem' : Nat → Nat}
+    (hg : Grew env old new mem mem') (hw : addedIn R P (new.length - old.length) new = true) :
+    Kept (spanAt env P ++ R) mem mem' := by
   obtain ⟨add, rfl, hk⟩ := hg
   rw [added_len] at hw
   exact fun k hout => hk k (fun w hw' hc => hout (segIn_covers (addedIn_all add old hw w hw') hc))
@@ -531,13 +603,21 @@ theorem regionSub_in {R R' : Region} (h : regionSub R R' = true) {k : Nat} (hk :
   simp only [regionSub, List.all_eq_true] at h
   exact within_in (h p hp) h1 h2
 
+theorem Kept.sub {R R' : Region} (hsub : ∀ k, inRegion R k → inRegion R' k) {mem mem' : Nat → Nat}
+    (h : Kept R mem mem') : Kept R' mem mem' :=
+  fun k hk => h k (fun hin => hk (hsub k hin))
+
 theorem Kept.mono {R R' : Region} (hsub : regionSub R R' = true) {mem mem' : Nat → Nat} (h : Kept R mem mem') :
     Kept R' mem mem' :=
-  fun k hk => h k (fun hin => hk (regionSub_in hsub hin))
+  h.sub (fun _ hin => regionSub_in hsub hin)
+
+theorem BackIn.sub {cd : Call} {code : List Nat} {R R' : Region} {Q : Machine → Prop} (h : BackIn cd code R' Q)
+    (hsub : ∀ k, inRegion R k → inRegion R' k) : BackIn cd code R Q :=
+  fun m m' hs hk q => h m m' hs (hk.sub hsub) q
 
 theorem BackIn.mono {cd : Call} {code : List Nat} {R R' : Region} {Q : Machine → Prop} (h : BackIn cd code R' Q)
     (hsub : regionSub R R' = true) : BackIn cd code R Q :=
-  fun m m' hs hk q => h m m' hs (hk.mono hsub) q
+  h.sub (fun _ hin => regionSub_in hsub hin)
 
 /-- What holds where memory outside the region is still as `mem0` goes back
     a step that keeps it so. -/
@@ -566,11 +646,11 @@ theorem crun_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
       · cases h
 
 theorem crun_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {b : CState}
+    {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q) {b : CState}
     (k : ∀ m', StateOk μ cd L env g b m' → Q m') :
     ∀ (n : Nat) (s : CState) (w : List Nat) (m : Machine),
       StateOk μ cd L env g s m → crun μ c n s w = .at b →
-      addedIn R (b.mem.length - s.mem.length) b.mem = true → Q m
+      addedIn R P (b.mem.length - s.mem.length) b.mem = true → Q m
   | 0, s, _, m, hs, h, _ => by
       simp only [crun] at h
       cases h
@@ -583,11 +663,11 @@ theorem crun_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
         have hg := cstep_grew hc hs hstep hm'
         obtain ⟨add1, h1, _⟩ := hg
         obtain ⟨add2, h2⟩ := crun_grew hc n s' w' m' hs' h
-        have hall : ∀ x, x ∈ add2 ++ add1 → segIn R x = true := by
+        have hall : ∀ x, x ∈ add2 ++ add1 → segIn R P x = true := by
           have e : b.mem = (add2 ++ add1) ++ s.mem := by rw [h2, h1, List.append_assoc]
           rw [e, added_len] at hw
           exact addedIn_all _ _ hw
-        have hkept : Kept R m.mem m'.mem := by
+        have hkept : Kept (spanAt env P ++ R) m.mem m'.mem := by
           refine grew_kept (cstep_grew hc hs hstep hm') ?_
           rw [h1, added_len]
           exact all_addedIn _ _ (fun x hx => hall x (by simp [hx]))
@@ -605,10 +685,10 @@ theorem step_same {cd : Call} {g : List Node} {c : Ctx} (hc : CtxOk g c) {pc : N
   rw [hpc, instr_decode hc hi] at hs
   exact fun k => execI_frame hs k (fun o n hw' => by rw [wrote_none hw] at hw'; cases hw')
 
-/-- SEGMENT, in a region. -/
-theorem seg_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
-    {n : Nat} {a b : CState} {w : List Nat} (h : segOk μ c n a b w = true) (hw : writesIn R a b = true)
+/-- SEGMENT, in a region with stretches past a parameter. -/
+theorem seg_at [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q)
+    {n : Nat} {a b : CState} {w : List Nat} (h : segOk μ c n a b w = true) (hw : writesIn R P a b = true)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (k : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m := by
   unfold segOk at h
@@ -618,6 +698,14 @@ theorem seg_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} 
     subst this
     exact crun_in hc hQ k n a w m hm hrun hw
   · cases h
+
+/-- SEGMENT, in a region at literal offsets. -/
+theorem seg_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
+    {n : Nat} {a b : CState} {w : List Nat} (h : segOk μ c n a b w = true) (hw : writesIn R [] a b = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (k : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m :=
+  seg_at (P := []) hc hQ h hw hm k
 
 theorem cfork_at {c : Ctx} {k : Nat} {s t f : CState} (h : cfork c k s = some (t, f)) :
     t.mem = s.mem ∧ f.mem = s.mem ∧ ∃ len, c.instr s.pc = some (.jumpi, len) := by
@@ -645,11 +733,11 @@ theorem cforkVal_at {c : Ctx} {x : Nat} {s t f : CState} (h : cforkVal μ c x s 
     · cases h
   · cases h
 
-/-- A branch on a parameter, in a region. -/
-theorem fork_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
-    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
+/-- A branch on a parameter, in a region with stretches past a parameter. -/
+theorem fork_at [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q)
     {n k : Nat} {a taken fall : CState} {w : List Nat}
-    (h : forkOk μ c n a k taken fall w = true) (hw : writesIn R a taken = true)
+    (h : forkOk μ c n a k taken fall w = true) (hw : writesIn R P a taken = true)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kT : env k ≠ 0 → ∀ m', StateOk μ cd L env g taken m' → Q m')
     (kF : env k = 0 → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m := by
@@ -663,18 +751,28 @@ theorem fork_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
       obtain ⟨ht, _, len, hi⟩ := cfork_at hf
       refine crun_in hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun (by rw [← ht]; exact hw)
       obtain ⟨m'', hstep, hcase⟩ := cfork_sound hc hs' hf
-      have hsame := Kept.same (R := R) (step_same hc hi rfl hs'.1 hstep)
+      have hsame := Kept.same (R := spanAt env P ++ R) (step_same hc hi rfl hs'.1 hstep)
       rcases hcase with ⟨hk, ht'⟩ | ⟨hk, hf'⟩
       · exact hQ _ _ hstep hsame (kT hk m'' ht')
       · exact hQ _ _ hstep hsame (kF hk m'' hf')
     · cases h
   · cases h
 
-/-- A branch on a node, in a region. -/
-theorem forkVal_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+/-- A branch on a parameter, in a region at literal offsets. -/
+theorem fork_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
+    {n k : Nat} {a taken fall : CState} {w : List Nat}
+    (h : forkOk μ c n a k taken fall w = true) (hw : writesIn R [] a taken = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kT : env k ≠ 0 → ∀ m', StateOk μ cd L env g taken m' → Q m')
+    (kF : env k = 0 → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m :=
+  fork_at (P := []) hc hQ h hw hm kT kF
+
+/-- A branch on a node, in a region with stretches past a parameter. -/
+theorem forkVal_at [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {P : Span} {Q : Machine → Prop} (hQ : BackIn cd c.code (spanAt env P ++ R) Q)
     {n x : Nat} {a taken fall : CState} {w : List Nat}
-    (h : forkValOk μ c n a x taken fall w = true) (hw : writesIn R a taken = true)
+    (h : forkValOk μ c n a x taken fall w = true) (hw : writesIn R P a taken = true)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kT : Chosen (den μ cd L env g x) true → ∀ m', StateOk μ cd L env g taken m' → Q m')
     (kF : Chosen (den μ cd L env g x) false → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m := by
@@ -688,19 +786,30 @@ theorem forkVal_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
       obtain ⟨ht, _, len, hi⟩ := cforkVal_at hf
       refine crun_in hc hQ (b := s) (fun m' hs' => ?_) n a w m hm hrun (by rw [← ht]; exact hw)
       obtain ⟨m'', hstep, hcase⟩ := cforkVal_sound hc hs' hf
-      have hsame := Kept.same (R := R) (step_same hc hi rfl hs'.1 hstep)
+      have hsame := Kept.same (R := spanAt env P ++ R) (step_same hc hi rfl hs'.1 hstep)
       rcases hcase with ⟨hk, ht'⟩ | ⟨hk, hf'⟩
       · exact hQ _ _ hstep hsame (kT hk m'' ht')
       · exact hQ _ _ hstep hsame (kF hk m'' hf')
     · cases h
   · cases h
 
+/-- A branch on a node, in a region at literal offsets. -/
+theorem forkVal_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
+    {n x : Nat} {a taken fall : CState} {w : List Nat}
+    (h : forkValOk μ c n a x taken fall w = true) (hw : writesIn R [] a taken = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m)
+    (kT : Chosen (den μ cd L env g x) true → ∀ m', StateOk μ cd L env g taken m' → Q m')
+    (kF : Chosen (den μ cd L env g x) false → ∀ m', StateOk μ cd L env g fall m' → Q m') : Q m :=
+  forkVal_at (P := []) hc hQ h hw hm kT kF
+
 /-- LOOP, in a region: what a turn is proved of is given as a rule, as in
-    `loop_to`. -/
+    `loop_to`. The region is at literal offsets: a turn writes nowhere
+    past a parameter. -/
 theorem loop_in [Modulus μ] {cd : Call} {Lb : Loops} {body : List Node} {c : Ctx} (hc : CtxOk body c)
     {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q)
     {next : List Nat} {size nF : Nat} {head taken exit back : CState} {wF : List Nat}
-    (hfork : forkOk μ c nF head size taken exit wF = true) (hw : writesIn R head taken = true)
+    (hfork : forkOk μ c nF head size taken exit wF = true) (hw : writesIn R [] head taken = true)
     (hbody : ∀ (r : Nat) (σ : List Nat) (m : Machine),
       StateOk μ cd Lb (loopEnv size σ (r + 1)) body taken m →
       (∀ m', StateOk μ cd Lb (loopEnv size σ (r + 1)) body back m' → Q m') → Q m)

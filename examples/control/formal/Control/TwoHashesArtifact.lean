@@ -80,14 +80,21 @@ def enter0 : CState := ⟨31, [.exact 2, .exact 0, .exact 1], []⟩
     length: it leaves the rest of memory as it finds it. -/
 def region0 : Region := [(0, 64)]
 
+/-- And the stretches past the address it is given, each the parameter, an
+    offset from it and a length. -/
+def span0 : Span := []
+
 def s1 : CState := ⟨44, [.exact 2, .is 3], [⟨.lit 32, 32, .exact 1, 0⟩, ⟨.lit 0, 32, .exact 0, 0⟩]⟩
 
 def w2 : List Nat := [
   3]
 
+/-- What the function remembers of memory at its last JUMP. -/
+def exit0 : List Seg := s1.mem
+
 theorem seg0 : segOk μ fn0 11 enter0 s1 w2 = true := by decide +kernel
 
-theorem wr0 : writesIn region0 enter0 s1 = true := by decide +kernel
+theorem wr0 : writesIn region0 [] enter0 s1 = true := by decide +kernel
 
 theorem ret0 : retOk μ fn0 lowNext0 2 [0] 0 s1 [] = true := by decide +kernel
 
@@ -95,8 +102,9 @@ theorem ret0 : retOk μ fn0 lowNext0 2 [0] 0 s1 [] = true := by decide +kernel
     return address in its slots, it comes to that address with its results,
     and memory outside its region as it was. -/
 theorem fncode0 (cd : Call) :
-    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 2 31 [2, 0, 1] [0] region0 :=
-  fn_code (c := fn0) (by decide +kernel) fun args hk ρ hρ _ hQ _ h kont =>
+    FnCode μ cd ctx.code (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 2 31 [2, 0, 1] [0] region0 span0 0 1 exit0 :=
+  fn_code (c := fn0) (by decide +kernel) (by decide +kernel) (by decide) fun args hk ρ hρ δ _ _ _ hQ _ h kont =>
+  have hQ : BackIn cd ctx.code region0 _ := hQ
   (seg_in fn0_ok hQ seg0 wr0 h fun _ j0 =>
   ret_fn_in fn0_ok hQ ret0 j0 hk hρ kont)
 
@@ -113,7 +121,7 @@ theorem fn0_returns (cd : Call) (args : List Nat) (hk : args.length = 2) (ρ : N
     (below : List Nat) (mem : Nat → Nat) (out : Outcome)
     (hafter : ∀ mem', Kept region0 mem mem' → Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 args)) ++ below, mem'⟩ out) :
     Reaches cd ctx.code ⟨31, [2, 0, 1].map (nth (args ++ [ρ])) ++ below, mem⟩ out :=
-  (fncode0 cd).returns args hk ρ hρ hw below mem out hafter
+  (fncode0 cd).returns (by decide) (by decide) args hk ρ hρ hw below mem out hafter
 
 def s : CState := ⟨0, [], []⟩
 
@@ -129,7 +137,7 @@ def w8 : List Nat := [
 
 theorem seg3 : segOk μ ctx 15 s s4 w5 = true := by decide +kernel
 
-theorem call3 : callOk μ ctx 0 [3, 1] [2, 0, 1] [0] [4] 31 24 region0 s4 s6 = true := by decide +kernel
+theorem call3 : callOk μ ctx 0 [3, 1] [2, 0, 1] [0] [4] 31 24 region0 span0 0 0 1 exit0 lowNext0 [] s4 s6 = true := by decide +kernel
 
 theorem last7 : lastOk μ ctx 6 s6 w8 = true := by decide +kernel
 

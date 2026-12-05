@@ -39,11 +39,14 @@ pub struct Options {
     pub wide: bool,
     /// The work past which a search gives up: see `WORK`.
     pub limit: u64,
+    /// Whether a function may write its results where a hash takes them
+    /// (`Fed`), and not leave them on the stack.
+    pub land: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX, land: true }
     }
 }
 
@@ -182,6 +185,128 @@ impl Op {
     }
 }
 
+/// A hash of parts some of which are the results of calls, written by the
+/// functions called where the hash takes them: such a function is given an
+/// address and leaves nothing on the stack. Each result is stored as a
+/// whole word at its part's place, the first lowest, so a result's bytes
+/// past its part lie where the next result, the next call or nothing of
+/// the hash comes. The parts no call writes are stored before the first of
+/// the calls, since a word stored later would run over what a call wrote.
+#[derive(Clone)]
+pub(crate) struct Fed {
+    pub hash: usize,
+    /// Each call that writes into it, in the order they are made: the
+    /// function, of `Lowered::loops`, and the first of the parts it writes.
+    pub calls: Vec<(u32, usize)>,
+    /// The operation the first of those calls is made at.
+    pub first: usize,
+    /// The other parts, in the order they are stored: each with whether it
+    /// is one byte, stored with MSTORE8.
+    pub stores: Vec<(usize, bool)>,
+    /// Where the bytes hashed begin and where each part's lie, from the
+    /// start of the memory the hash is given; and how much of that memory
+    /// the stores reach.
+    pub start: usize,
+    pub at: Vec<usize>,
+    pub size: usize,
+}
+
+/// The hashes of `low` that calls write into, where `into` says which
+/// functions do, each with the lengths of the parts its results are. None
+/// where a call of such a function is not of that shape: its results are
+/// not each read once, by one hash of parts, as consecutive parts from
+/// their first byte; or the bytes would not come to lie as the hash takes
+/// them, whatever is stored first.
+pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -> Option<Vec<Fed>> {
+    let n = low.ops.len();
+    let mut uses = vec![0u32; n];
+    for (id, op) in low.ops.iter().enumerate() {
+        op.reads(low.word[id]).into_iter().for_each(|(a, _)| uses[a as usize] += 1);
+    }
+    let roots = low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node));
+    for &x in roots.chain(low.loops.iter().flat_map(|l| l.init.iter().chain(&l.count))) {
+        uses[x as usize] += 1;
+    }
+    let mut feds: Vec<Fed> = Vec::new();
+    for (l, lp) in low.loops.iter().enumerate() {
+        let Some(lens) = into(l as u32).filter(|_| lp.count.is_none()) else { continue };
+        let results: Vec<u32> = (0..lens.len() as u32).map(|j| low.ops.iter().position(|op| *op == LOp::LoopOut(l as u32, j)).map(|i| i as u32)).collect::<Option<_>>()?;
+        if results.is_empty() || lens.len() != lp.body.outputs.len() || results.iter().any(|&r| uses[r as usize] != 1) {
+            return None;
+        }
+        let hash = (0..n).find(|&h| matches!(low.ops[h], LOp::HashOf(parts) if parts.words().contains(&results[0])))?;
+        let LOp::HashOf(parts) = low.ops[hash] else { unreachable!() };
+        let (words, cuts) = (parts.words(), parts.cuts());
+        let part = words.iter().position(|&w| w == results[0])?;
+        if (0..lens.len()).any(|j| words.get(part + j) != Some(&results[j]) || cuts[part + j] != (0, lens[j]) || lens[j] == 0) {
+            return None;
+        }
+        let made = *results.iter().min().expect("a call has a result") as usize;
+        match feds.iter_mut().find(|fed| fed.hash == hash) {
+            Some(fed) => {
+                fed.calls.push((l as u32, part));
+                fed.first = fed.first.min(made);
+            }
+            None => feds.push(Fed { hash, calls: vec![(l as u32, part)], first: made, stores: vec![], start: 0, at: vec![], size: 0 }),
+        }
+    }
+    // A branch may run a call or not: the bytes are then not known to lie there.
+    if !feds.is_empty() && low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+        return None;
+    }
+    for fed in &mut feds {
+        let LOp::HashOf(parts) = low.ops[fed.hash] else { unreachable!() };
+        let (words, cuts) = (parts.words(), parts.cuts());
+        let (start, at) = window(&cuts);
+        let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
+        let made = |l: u32| (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).unwrap_or(n);
+        fed.calls.sort_by_key(|&(l, _)| made(l));
+        let count = |l: u32| low.loops[l as usize].body.outputs.len();
+        let by_call = |i: usize| fed.calls.iter().any(|&(l, part)| part <= i && i < part + count(l));
+        // What a call does not write is stored before the first call: it
+        // has to be there by then.
+        let own: Vec<usize> = (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && !by_call(i)).collect();
+        let leaf = |w: u32| matches!(low.ops[w as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_));
+        if own.iter().any(|&i| !leaf(words[i]) && words[i] as usize >= fed.first) {
+            return None;
+        }
+        // (the bytes a store runs over, the bytes it is to hold)
+        let span = |i: usize| match cuts[i] {
+            (31, 1) => (at[i], at[i] + 1, at[i], at[i] + 1),
+            (from, len) => (at[i] - from as usize, at[i] - from as usize + 32, at[i], at[i] + len as usize),
+        };
+        let meet = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
+        let mut order: Vec<usize> = Vec::new();
+        while order.len() < own.len() {
+            let next = own.iter().copied().filter(|i| !order.contains(i)).find(|&i| {
+                own.iter().all(|&d| d == i || order.contains(&d) || !meet((span(d).0, span(d).1), (span(i).2, span(i).3)))
+            })?;
+            order.push(next);
+        }
+        // Then the calls in their order, each result a whole word.
+        let mut held: Vec<Option<(u32, u8)>> = vec![None; start + total + 64];
+        for &i in &order {
+            match cuts[i] {
+                (31, 1) => held[at[i]] = Some((words[i], 31)),
+                (from, _) => (0..32).for_each(|j| held[at[i] - from as usize + j] = Some((words[i], j as u8))),
+            }
+        }
+        for &(l, part) in &fed.calls {
+            for i in part..part + count(l) {
+                (0..32).for_each(|j| held[at[i] + j] = Some((words[i], j as u8)));
+            }
+        }
+        if (0..cuts.len()).any(|i| (0..cuts[i].1 as usize).any(|j| held[at[i] + j] != Some((words[i], cuts[i].0 + j as u8)))) {
+            return None;
+        }
+        fed.stores = order.iter().map(|&i| (i, cuts[i] == (31, 1))).collect();
+        fed.size = (start + total + 32).div_ceil(32) * 32;
+        (fed.start, fed.at) = (start, at);
+    }
+    feds.sort_by_key(|fed| fed.hash);
+    Some(feds)
+}
+
 fn push_bytes(value: U256) -> Vec<u8> {
     let len = value.byte_len();
     let mut out = vec![0x5f + len as u8];
@@ -240,6 +365,15 @@ struct Builder<'a> {
     /// and did not store, are `seed_used`.
     pub(crate) seeded: Vec<(u32, usize)>,
     pub(crate) seed_used: Vec<(u32, usize)>,
+    /// The hashes calls write into, each with where its memory begins.
+    pub(crate) feeds: Vec<(Fed, usize)>,
+    /// For a call of a function that writes its results in memory: those
+    /// results, which are never on the stack.
+    pub(crate) landed: HashMap<u32, Vec<u32>>,
+    /// The stretches of memory each function may write, by its loop of
+    /// `Lowered::loops`: what a hash of parts keeps of memory outside them
+    /// is still there after a call.
+    pub(crate) fn_writes: HashMap<u32, Vec<(usize, usize)>>,
     runs: u64,
 }
 
@@ -285,7 +419,37 @@ impl<'a> Builder<'a> {
             fn_gas: HashMap::new(),
             seeded: Vec::new(),
             seed_used: Vec::new(),
+            feeds: Vec::new(),
+            landed: HashMap::new(),
+            fn_writes: HashMap::new(),
             runs: opt.runs,
+        }
+    }
+
+    /// Gives each hash that calls write into its memory, one after another
+    /// from `base` on; the offset after the last.
+    pub(crate) fn feed(&mut self, feeds: Vec<Fed>, base: usize) -> usize {
+        let mut next = base;
+        for fed in feeds {
+            let size = fed.size;
+            self.feeds.push((fed, next));
+            next += size;
+        }
+        next
+    }
+
+    /// The parts of a hash that no call writes, stored before the first of
+    /// the calls that do.
+    fn feed_stores(&mut self, k: usize, ops: &mut Vec<Op>) {
+        let (fed, base) = self.feeds[k].clone();
+        let LOp::HashOf(parts) = self.low.ops[fed.hash] else { panic!("operation {} is no hash of parts", fed.hash) };
+        let (words, cuts) = (parts.words(), parts.cuts());
+        for (i, byte) in fed.stores {
+            if byte {
+                self.emit(ops, &[words[i]], false, false, None, 0x53, 3, Some(U256::from(base + fed.at[i])));
+            } else {
+                self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(base + fed.at[i] - cuts[i].0 as usize)));
+            }
         }
     }
 
@@ -427,6 +591,16 @@ impl<'a> Builder<'a> {
         let (words, cuts) = (parts.words(), parts.cuts());
         let (start, at) = window(&cuts);
         let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
+        // Calls wrote into it, and the rest was stored before them.
+        if let Some((_, base)) = self.feeds.iter().find(|(fed, _)| fed.hash == id) {
+            let mut tail = push_bytes(U256::from(total));
+            tail.extend(push_bytes(U256::from(base + start)));
+            tail.push(0x20);
+            let gas = 36 + 6 * total.div_ceil(32) as u32;
+            ops.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(id as u32), tail, gas, wit: Some(id as u32), places: vec![], more: vec![], call: None });
+            self.pairs.insert(id as u32, id as u32);
+            return;
+        }
         let region = self.regions.get(id).copied().unwrap_or(0);
         let mut held = if self.forgetful { Vec::new() } else { self.held.remove(&region).unwrap_or_default() };
         held.resize(held.len().max(start + total + 64), None);
@@ -537,6 +711,11 @@ impl<'a> Builder<'a> {
         if let Some(&hash) = self.ahead.get(&(id as u32)) {
             self.old_words(hash as usize, ops);
         }
+        for k in 0..self.feeds.len() {
+            if self.feeds[k].0.first == id {
+                self.feed_stores(k, ops);
+            }
+        }
         let before = ops.len();
         match self.low.ops[id] {
             // A branch or a loop is not one instruction: `structured` lays it out.
@@ -555,7 +734,30 @@ impl<'a> Builder<'a> {
                     call.tail = vec![0x61, 0, 0, 0x61, 0, 0, 0x56, 0x5b];
                     call.more = (0..count).rev().map(|j| result(j).expect("every result of a call is kept")).collect();
                     call.call = Some(l);
-                    self.held.clear();
+                    // A function that writes its results where a hash takes
+                    // them: the address under the arguments, nothing left.
+                    let fed = self.feeds.iter().find_map(|(fed, base)| fed.calls.iter().find(|&&(of, _)| of == l).map(|&(_, part)| base + fed.at[part]));
+                    if let Some(address) = fed {
+                        call.req.insert(0, IMM | call.imms.len() as u32);
+                        call.imms.push(U256::from(address));
+                        call.gas += 3;
+                        let results: Vec<u32> = std::mem::take(&mut call.more).into_iter().rev().collect();
+                        self.landed.insert(l, results);
+                    }
+                    // What memory holds outside what the function may write
+                    // is still there.
+                    match self.fn_writes.get(&l) {
+                        Some(writes) => {
+                            for held in self.held.values_mut() {
+                                for (k, slot) in held.iter_mut().enumerate() {
+                                    if writes.iter().any(|&(from, to)| from <= k && k < to) {
+                                        *slot = None;
+                                    }
+                                }
+                            }
+                        }
+                        None => self.held.clear(),
+                    }
                 }
             }
             LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
@@ -773,9 +975,43 @@ fn path(nodes: &[Search<Vec<u8>>], mut at: usize) -> Vec<u8> {
     chunks.into_iter().rev().flatten().collect()
 }
 
+/// The layouts a search for a call's arguments looks at before it gives up.
+const CALL_LAYOUTS: usize = 300_000;
+
 /// Every way found to arrange the operands of `op` within the move budget:
 /// (stack before the operation executes, cost of the moves, their bytes).
 fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+    // A call of many arguments: each in its turn, a number pushed and a
+    // value copied. The search below would look at every layout six moves
+    // and more away; what this leaves of a value read for the last time
+    // is dropped later.
+    if op.call.is_some() && op.req.len() > 4 {
+        let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0u32, Vec::new());
+        let direct = op.req.iter().all(|&r| {
+            if r & IMM != 0 {
+                let k = (r & !IMM) as usize;
+                let (push, gas) = match op.places.get(k).copied().flatten() {
+                    Some(at) => ([push_bytes(U256::from(at)), vec![0x51]].concat(), if at == 0 { 5 } else { 6 }),
+                    None => push_const(op.imms[k], opt.runs),
+                };
+                bytes.extend(push);
+                cost += gas;
+            } else {
+                let Some(at) = stack.iter().rposition(|&s| s == r).filter(|_| dup_ok[r as usize]) else { return false };
+                let depth = stack.len() - at;
+                if depth > 16 {
+                    return false;
+                }
+                bytes.push(0x7f + depth as u8);
+                cost += 3;
+            }
+            stack.push(r);
+            true
+        });
+        if direct && legal(&stack, op, need) {
+            return vec![(stack, cost, bytes)];
+        }
+    }
     let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
     let mut seen: HashMap<Vec<u32>, u32> = HashMap::new();
     seen.insert(start.to_vec(), 0);
@@ -850,6 +1086,11 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
             }
         }
         frontier = next;
+        // A call's search goes deep: one that has looked at this many
+        // layouts and found none is of arguments out of a DUP's reach.
+        if op.call.is_some() && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
+            break;
+        }
     }
     WORK.with(|work| work.set(work.get() + nodes.len() as u64));
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()

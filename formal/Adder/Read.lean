@@ -392,22 +392,32 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
 
 /-- A call of the function `name`, kept as a function of the kernel. Its
     body is read once, where it is first called, on arguments that stand
-    for themselves, as a body of its own: it sees nothing but them. The
-    arguments and the results are words. Nothing where the function is
-    given only some of its arguments: then it is written out. -/
+    for themselves, as a body of its own: it sees nothing but them and the
+    call, where it takes one, which must be the call the kernel's function
+    is given. The arguments and the results are words. Nothing where the
+    function is given only some of its arguments: then it is written out. -/
 partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
   let fail {α : Type} (why : String) : ReadM α :=
     throwError "the reader cannot read a call of {name}, a function kept as one (`plain_fn`): {why}"
   let .defnInfo info ← getConstInfo name | fail "it is no definition"
-  let (k, results) ← forallTelescope info.type fun xs result => do
+  -- Which parameters are the call, the others being numbers.
+  let (takes, results) ← forallTelescope info.type fun xs result => do
+    let mut takes := #[]
     for x in xs do
-      unless (← whnf (← inferType x)).isConstOf ``Nat do fail "its parameters are not all numbers"
+      let type ← whnf (← inferType x)
+      unless type.isConstOf ``Nat || type.isConstOf ``Call do fail "its parameters are not all numbers, or the call"
+      takes := takes.push (type.isConstOf ``Call)
     let some results ← numbersIn result | fail "it returns neither a number nor a tuple of numbers"
-    return (xs.size, results)
-  if args.size < k then return none
-  if args.size > k then fail "it is given more than it takes"
+    return (takes, results)
+  if args.size < takes.size then return none
+  if args.size > takes.size then fail "it is given more than it takes"
   if hasSmartUnfoldingDecl (← getEnv) name then fail "it is defined by recursion"
-  let given ← args.mapM fun arg => do return (← nat #[] arg).1
+  for i in [:takes.size] do
+    if takes[i]! then
+      unless some args[i]! == (← get).call do fail "it is given a call that is not the one the function is given"
+  let numbers := (args.zip takes).filterMap fun (arg, call) => if call then none else some arg
+  let k := numbers.size
+  let given ← numbers.mapM fun arg => do return (← nat #[] arg).1
   let idx ← match (← get).fns.find? (·.1 == name) with
     | some (_, idx, _, _, _) => pure idx
     | none =>
@@ -415,7 +425,9 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
       let outer ← get
       set { outer with items := #[], depth := k, level := 0, carried := #[], chosen := #[] }
       let mut params := #[]
-      for i in [:k] do params := params.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false)
+      for i in [:takes.size] do
+        if takes[i]! then params := params.push args[i]!
+        else params := params.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (params.size - (takes.extract 0 i).count true))) false)
       let outs ← parts results #[] (mkAppN (info.value.instantiateLevelParams info.levelParams us) params)
       let inner ← get
       for item in inner.items do

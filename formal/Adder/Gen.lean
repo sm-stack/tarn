@@ -143,12 +143,13 @@ def tag : Tag → String
   | .pos k => s!".pos {k}"
   | .pred k => s!".pred {k}"
   | .slot k mask scale base => s!".slot {k} {mask} {scale} {base}"
+  | .base k off lo hi => s!".base {k} {off} {lo} {hi}"
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
 def place : Place → String
   | .lit off => s!".lit {off}"
-  | .past n off => s!".past {n} {off}"
+  | .past k off lo => s!".past {k} {off} {lo}"
   | .when b v off => s!".when {b} {v} {off}"
   | .gone off => s!".gone {off}"
 
@@ -1073,15 +1074,37 @@ structure FnPlan where
   number : Nat
   entry : Nat
   args : Nat
+  /-- The results it leaves on the stack. -/
   results : Nat
+  /-- For a function that writes its results where it is told: the bounds
+      it asks of the address, and how many bytes from it on it may write. -/
+  at_ : Option (Nat × Nat × Nat) := none
   plan : Plan
 
 /-- The slots of a function at its entry, from the top: the return address,
-    which is the parameter after the arguments, then the arguments. -/
-def FnPlan.ins (f : FnPlan) : List Nat := f.args :: List.range f.args
+    which is the parameter after the arguments, then the arguments, then
+    the address to write at, if it takes one: the parameter after the
+    return address. -/
+def FnPlan.ins (f : FnPlan) : List Nat :=
+  f.args :: List.range f.args ++ (if f.at_.isSome then [f.args + 1] else [])
 
 /-- The slots of its results at its return, from the top. -/
 def FnPlan.outs (f : FnPlan) : List Nat := List.range f.results
+
+/-- The bounds it asks of the address: any, where it takes none. -/
+def FnPlan.bounds (f : FnPlan) : Nat × Nat :=
+  match f.at_ with
+  | some (lo, hi, _) => (lo, hi)
+  | none => (0, 1)
+
+/-- The stretch past the address that it may write. -/
+def FnPlan.span (f : FnPlan) : Span :=
+  match f.at_ with
+  | some (_, _, len) => [(f.args + 1, 0, len)]
+  | none => []
+
+/-- The tags of its slots at its entry. -/
+def FnPlan.tags (f : FnPlan) : List Tag := f.ins.map (entryTag f.args f.bounds.1 f.bounds.2)
 
 /-- The plans of the functions: after the kernel's own, each after an
     `FN <body> <entry> <arguments> <results>` line. -/
@@ -1092,7 +1115,10 @@ partial def parseFns (μ : Nat) : List String → Except String (List FnPlan)
     else if line.startsWith "FN" then do
       let head := nats line
       let (plan, after) ← parsePlan μ lines
-      return ⟨head.getD 0 0, head.getD 1 0, head.getD 2 0, head.getD 3 0, plan⟩ :: (← parseFns μ after)
+      -- After the four numbers, for a function that writes at an address:
+      -- the bounds it asks and the bytes it may write.
+      let at_ := if head.length ≥ 7 then some (head.getD 4 0, head.getD 5 0, head.getD 6 0) else none
+      return ⟨head.getD 0 0, head.getD 1 0, head.getD 2 0, head.getD 3 0, at_, plan⟩ :: (← parseFns μ after)
     else .error s!"not the start of a function's plan: {line}"
 
 /-- What the generator has written so far. -/
@@ -1109,8 +1135,14 @@ structure Written where
   ends : List (String × CState) := []
   /-- In a function: the writes its pieces added, which its region is to hold. -/
   wrote : List Seg := []
-  /-- The region each function followed so far may write. -/
-  regions : List (Nat × Region) := []
+  /-- The region each function followed so far may write, and what it
+      remembers of memory at its last JUMP. -/
+  regions : List (Nat × Region × List Seg) := []
+  /-- In a function: the state at its last JUMP. -/
+  exit : Option (String × List Seg) := none
+  /-- The last piece of each function followed: where it starts, its steps
+      and witness, and the state at the JUMP. -/
+  lasts : List (Nat × CState × Nat × List Nat × CState) := []
 
 abbrev GenM := StateT Written (Except String)
 
@@ -1166,14 +1198,19 @@ structure Reading where
       there is of machines that go back a step that keeps memory outside
       it, and each piece is checked to write nowhere else. -/
   region : Option String := none
+  /-- In a function that writes at an address: the name of the stretches
+      past it that it may write. -/
+  span : Option String := none
 
 /-- The rule for a piece: of reaching an outcome, or of any set that goes back a step. -/
 def Reading.rule (r : Reading) (sound to : String) : String :=
-  match r.back, r.region with
-  | none, _ => s!"{sound} {r.ctx}_ok"
-  | some q, none => s!"{to} {r.ctx}_ok {q}"
-  -- `seg_to` and the like are `seg_in` and the like, for a region.
-  | some q, some _ => s!"{(to.dropEnd 2)}in {r.ctx}_ok {q}"
+  match r.back, r.region, r.span with
+  | none, _, _ => s!"{sound} {r.ctx}_ok"
+  | some q, none, _ => s!"{to} {r.ctx}_ok {q}"
+  -- `seg_to` and the like are `seg_in` and the like, for a region, and
+  -- `seg_at` and the like where the region has stretches past an address.
+  | some q, some _, none => s!"{(to.dropEnd 2)}in {r.ctx}_ok {q}"
+  | some q, some _, some _ => s!"{(to.dropEnd 2)}at {r.ctx}_ok {q}"
 
 /-- That what is to be proved goes back a step. -/
 def Reading.q (r : Reading) : String := r.back.getD s!"(back_reaches cd ctx.code {r.goal})"
@@ -1349,7 +1386,7 @@ def seenBy (size : Nat) (tags : List Tag) : Nat :=
 def inRegionCheck (r : Reading) (i : Nat) (a b : CState) (nameA nameB : String) (tag : String := "") : GenM String := do
   let some region := r.region | return ""
   modify fun w => { w with wrote := w.wrote ++ b.mem.take (b.mem.length - a.mem.length) }
-  addCheck s!"wr{tag}{i}" s!"writesIn {region} {nameA} {nameB}"
+  addCheck s!"wr{tag}{i}" s!"writesIn {region} {r.span.getD "[]"} {nameA} {nameB}"
   return s!" wr{tag}{i}"
 
 /-- The stretches of memory some writes may reach, merged where they touch. -/
@@ -1358,7 +1395,8 @@ def regionOf (writes : List Seg) (more : Region) : Except String Region := do
   for w in writes do
     match w.place with
     | .lit off | .when _ _ off | .gone off => spans := (off, w.len) :: spans
-    | .past .. => throw "a function writes at a place that is not known"
+    -- Past the address the function is given: in its span, not here.
+    | .past .. => pure ()
   let sorted := (spans.toArray.qsort fun a b => a.1 < b.1).toList
   let mut out : List (Nat × Nat) := []
   for (off, len) in sorted do
@@ -1368,6 +1406,37 @@ def regionOf (writes : List Seg) (more : Region) : Except String Region := do
   return out.reverse
 
 def regionText (R : Region) : String := list (R.map fun (off, len) => s!"({off}, {len})")
+
+/-- What a call of a function leaves, from the state at the JUMP to it: the
+    address it was given to write at, if it takes one; what it left there,
+    as writes at literal offsets, each of the result node whose bytes the
+    function's own writes hold there; and the state after the call.
+    `exit` is what the function remembers of memory at its last JUMP,
+    `next` the nodes of its results and `res` the caller's nodes for
+    them. -/
+def afterCall (fn : FnPlan) (region : Region) (exit : List Seg) (next res : List Nat) (atJump : CState) :
+    Nat × List Seg × CState :=
+  let slot := (fn.ins.zipIdx.find? fun (j, _) => j == fn.args + 1).map (·.2)
+  let d := match slot.bind fun i => atJump.tags[i + 1]? with
+    | some (.lit d) => d
+    | _ => 0
+  let len := (fn.span.map fun (_, _, len) => len).foldl max 0
+  -- Byte by byte: runs of bytes of one result's word, in order.
+  let found : List (Nat × Nat × Nat) := (List.range len).filterMap fun i =>
+    match byteTag (some (.base (fn.args + 1) d)) exit (d + i) with
+    | some (.is x, at_) => (next.zipIdx.find? fun (y, _) => y == x).bind fun (_, j) => res[j]?.map fun n => (d + i, n, at_)
+    | _ => none
+  let land : List Seg := found.foldl (fun acc (o, n, at_) =>
+    match acc with
+    | ⟨.lit o', len', .is n', start'⟩ :: rest =>
+      if n' == n && o' + len' == o && start' + len' == at_ then ⟨.lit o', len' + 1, .is n', start'⟩ :: rest
+      else ⟨.lit o, 1, .is n, at_⟩ :: acc
+    | _ => ⟨.lit o, 1, .is n, at_⟩ :: acc) []
+  let onStack := if fn.at_.isSome then [] else res
+  (d, land, ⟨atJump.pc + 1, onStack.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length),
+    land ++ (gone (spanAt (fun _ => d) fn.span ++ region) ++ atJump.mem)⟩)
+
+def segText (w : Seg) : String := s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
 
 /-- The first 400 steps of a long piece, as a segment of their own; `next`
     goes on from the state they reach, with the witness they leave. -/
@@ -1411,7 +1480,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
         follow μ c r facts atJoin (.ret (steps - 400) wit') s' name' h'
-    let outs := List.range r.kernel.outs.length
+    -- A function that writes at an address leaves no result on the stack.
+    let outs := if r.span.isSome then [] else List.range r.kernel.outs.length
     if !retOk μ c r.kernel.outs r.args outs steps s wit then
       throw s!"the checker refuses the end of a function: {steps} steps from code offset {s.pc} do not come to a JUMP to its return address over its results alone"
     let i ← fresh
@@ -1424,6 +1494,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         let wr ← inRegionCheck r i s atJump name nameJ
         pure s!"{r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ j{i} =>\n  "
       addCheck s!"ret{i}" s!"retOk μ {r.ctx} {r.next} {r.args} {list (outs.map toString)} 0 {nameJ} []"
+      modify fun w => { w with exit := some (nameJ, atJump.mem), lasts := (r.below.getD 0, s, steps, wit, atJump) :: w.lasts }
       return s!"({reach}ret_fn_in {r.ctx}_ok {r.q} ret{i} {if n = 0 then h else s!"j{i}"} hk hρ kont)"
     | _ => throw "the checker does not reach the end of a function"
   | .call f steps wit res rest, s, name, h => do
@@ -1433,14 +1504,18 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     let some fn := r.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
     let some first := res.head? | throw s!"a call of function {f} with no result"
     let some (.wcall _ args _) := c.node first | throw s!"node {first} is no result of a call"
+    if r.span.isSome then throw "a call in a function that writes at an address is not followed yet"
     match advance μ c steps 0 s wit with
     | .at n atJump _ =>
       let ret := atJump.pc + 1
-      -- What the function may write is no longer known; the rest of what
-      -- was remembered stays.
-      let some region := (← get).regions.lookup f | throw s!"function {f} is called before it is followed"
-      let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), gone region ++ atJump.mem⟩
-      if !callOk μ c f args fn.ins fn.outs res fn.entry ret region atJump after then
+      -- What the function may write is no longer known, but what it left
+      -- at the address it was given; the rest of what was remembered stays.
+      let some (region, exit) := (← get).regions.lookup f | throw s!"function {f} is called before it is followed"
+      let some body := bodyAt r.kernel.bodies f | throw s!"the kernel has no body {f} for a function"
+      let (d, land, after) := afterCall fn region exit body.next res atJump
+      let onStack := if fn.at_.isSome then [] else res
+      let (lo, hi) := fn.bounds
+      if !callOk μ c f args fn.ins fn.outs onStack fn.entry ret region fn.span d lo hi exit body.next land atJump after then
         throw s!"the checker refuses the call of function {f} at code offset {atJump.pc}"
       let i ← fresh
       let nameJ ← addState atJump
@@ -1449,12 +1524,14 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let nameA ← addState after
       let nats (l : List Nat) := list (l.map toString)
       addCheck s!"call{i}" <|
-        s!"callOk μ {r.ctx} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} region{f} {nameJ} {nameA}"
+        s!"callOk μ {r.ctx} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats onStack} {fn.entry} {ret} region{f} span{f} " ++
+        s!"{d} {lo} {hi} exit{f} lowNext{f} {list (land.map segText)} {nameJ} {nameA}"
       -- In a function: the region of the one called lies in its own.
+      let all := spanAt (fun _ => d) fn.span ++ region
       let sub ← match r.region with
         | some mine => do
-          modify fun w => { w with wrote := w.wrote ++ gone region }
-          addCheck s!"sub{i}" s!"regionSub region{f} {mine}"
+          modify fun w => { w with wrote := w.wrote ++ gone all }
+          addCheck s!"sub{i}" s!"regionSub (spanAt (fun _ => {d}) span{f} ++ region{f}) {mine}"
           pure s!" sub{i}"
         | none => pure ""
       let restTerm ← follow μ c r facts atJoin rest after nameA s!"h{i}"
@@ -1469,6 +1546,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         follow μ c r facts atJoin (.turns b count size (steps - 400) wit' head order turn rest) s' name' h'
     let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
     let some init := loopInit r.kernel.nodes b count | throw s!"the kernel has no loop on body {b}"
+    if r.span.isSome then throw "a loop in a function that writes at an address is not followed yet"
     match advance μ c steps 0 s wit with
     | .at n arrive _ =>
       let i ← fresh
@@ -1751,25 +1829,33 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let cf : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
   let below := s!"(loopsBelow μ cd lowBodies {f})"
   let reading : Reading := { main with
-    sem := s!"{below} (callEnv (args ++ [ρ])) lowBody{f}", kernel := ⟨body.nodes, body.next, bodies, [], μ⟩,
+    sem := s!"{below} (callEnv (args ++ [ρ, δ])) lowBody{f}", kernel := ⟨body.nodes, body.next, bodies, [], μ⟩,
     ctx := s!"fn{f}", back := some "hQ", below := some f, next := s!"lowNext{f}", args := fn.args,
-    region := some s!"region{f}" }
+    region := some s!"region{f}", span := fn.at_.map fun _ => s!"span{f}" }
   let nats (l : List Nat) := list (l.map toString)
-  let start : CState := ⟨fn.entry, fn.ins.map Tag.exact, []⟩
-  if !paramFree fn.args body.nodes then throw s!"function {f} reads a parameter after its arguments"
+  let start : CState := ⟨fn.entry, fn.tags, []⟩
+  if !(paramFree fn.args body.nodes && paramFree (fn.args + 1) body.nodes) then
+    throw s!"function {f} reads a parameter after its arguments"
+  let (lo, hi) := fn.bounds
   let before : Written ← get
-  modify fun w => { w with defs := "", checks := "", wrote := [] }
+  modify fun w => { w with defs := "", checks := "", wrote := [], exit := none }
   let term ← follow μ cf reading [] (fun _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
   let written : Written ← get
+  let some (exitName, exit) := written.exit | throw s!"function {f} comes to no JUMP back"
   -- What the function may write: where the writes of its pieces lie, those
   -- of the functions it calls among them.
   let region ← match regionOf written.wrote [] with
     | .ok region => pure region
     | .error why => throw why
-  modify fun w => { w with defs := before.defs, checks := before.checks, wrote := before.wrote,
-                           regions := (f, region) :: w.regions }
-  let code := s!"FnCode μ cd ctx.code {below} lowBody{f} lowNext{f} {fn.args} {fn.entry} {nats fn.ins} {nats fn.outs} region{f}"
+  modify fun w => { w with defs := before.defs, checks := before.checks, wrote := before.wrote, exit := before.exit,
+                           regions := (f, region, exit) :: w.regions }
+  let spanText := list (fn.span.map fun (j, off, len) => s!"({j}, {off}, {len})")
+  let code := s!"FnCode μ cd ctx.code {below} lowBody{f} lowNext{f} {fn.args} {fn.entry} {nats fn.ins} {nats fn.outs} region{f} span{f} {lo} {hi} exit{f}"
   let results := s!"{nats fn.outs}.map (nth (applied μ cd {below} lowBody{f} lowNext{f} args))"
+  -- A function that writes at literal offsets alone is followed with the
+  -- rules for those: its region is its stretches.
+  let regionOnly := if fn.at_.isSome then "" else
+    s!"  have hQ : BackIn cd ctx.code region{f} _ := hQ\n"
   return s!"/-! Function {f}: body {f} of the kernel of words, entered at code offset {fn.entry}. -/\n\n" ++
     s!"def fnT{f} : Trie Node :=\n  {trie node cf.graph}\n\n" ++
     s!"abbrev fn{f} : Ctx := ⟨fnT{f}, {cf.nodes}, ctx.table, ctx.stop, ctx.code, []⟩\n\n" ++
@@ -1779,12 +1865,24 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     "/-- The stretches of memory the function may write, each an offset and a\n" ++
     "    length: it leaves the rest of memory as it finds it. -/\n" ++
     s!"def region{f} : Region := {regionText region}\n\n" ++
-    written.defs ++ written.checks ++
+    "/-- And the stretches past the address it is given, each the parameter, an\n" ++
+    "    offset from it and a length. -/\n" ++
+    s!"def span{f} : Span := {spanText}\n\n" ++
+    written.defs ++
+    "/-- What the function remembers of memory at its last JUMP. -/\n" ++
+    s!"def exit{f} : List Seg := {exitName}.mem\n\n" ++
+    written.checks ++
     s!"/-- What the code of function {f} does: from its entry, with the arguments and a\n" ++
     "    return address in its slots, it comes to that address with its results,\n" ++
-    "    and memory outside its region as it was. -/\n" ++
+    "    and memory outside its region as it was." ++
+    (if fn.at_.isSome then
+      s!" It takes an address `δ` too,\n    at least {lo} and below {hi}, and writes its results from there on: where the\n" ++
+      s!"    writes `exit{f}`, read with `δ` given, find bytes of a node of the body,\n" ++
+      "    memory holds those bytes of what the node is on the arguments."
+    else "") ++ " -/\n" ++
     s!"theorem fncode{f} (cd : Call) :\n    {code} :=\n" ++
-    s!"  fn_code (c := fn{f}) (by decide +kernel) fun args hk ρ hρ _ hQ _ h kont =>\n  {term}\n\n" ++
+    s!"  fn_code (c := fn{f}) (by decide +kernel) (by decide +kernel) (by decide) fun args hk ρ hρ δ _ _ _ hQ _ h kont =>\n{regionOnly}  {term}\n\n" ++
+    (if fn.at_.isSome then "" else
     s!"/-- FUNCTION {f}, of the code alone. Enter at offset {fn.entry} with the arguments\n" ++
     s!"    `args` and a return address `ρ` on the stack, the address on top and the\n" ++
     "    first argument under it, over anything. If `ρ` is a JUMPDEST and those\n" ++
@@ -1798,7 +1896,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     "    (below : List Nat) (mem : Nat → Nat) (out : Outcome)\n" ++
     s!"    (hafter : ∀ mem', Kept region{f} mem mem' → Reaches cd ctx.code ⟨ρ, {results} ++ below, mem'⟩ out) :\n" ++
     s!"    Reaches cd ctx.code ⟨{fn.entry}, {nats fn.ins}.map (nth (args ++ [ρ])) ++ below, mem⟩ out :=\n" ++
-    s!"  (fncode{f} cd).returns args hk ρ hρ hw below mem out hafter\n\n"
+    s!"  (fncode{f} cd).returns (by decide) (by decide) args hk ρ hρ hw below mem out hafter\n\n")
 
 /-- The artifact file of a kernel that branches, loops on an input or
     requires, from the optimizer's plan: the lower check follows the plan
@@ -2719,20 +2817,22 @@ def tamperLoop (μ : Nat) (a : Against) (t : Target) (codeHex : String) (plan : 
 
 /-- The state at the first piece `stop` picks, past the straight pieces and
     the calls before it; with that piece and what follows. -/
-partial def reach (μ : Nat) (c : Ctx) (fns : List FnPlan) (regions : List (Nat × Region)) (stop : Plan → Bool) :
+partial def reach (μ : Nat) (c : Ctx) (bodies : List Body) (fns : List FnPlan) (regions : List (Nat × Region × List Seg))
+    (stop : Plan → Bool) :
     Plan → CState → Except String (CState × Plan)
   | p, s =>
     if stop p then .ok (s, p) else
     match p with
     | .seg steps wit rest =>
       match advance μ c steps 0 s wit with
-      | .at _ s' _ => reach μ c fns regions stop rest s'
+      | .at _ s' _ => reach μ c bodies fns regions stop rest s'
       | _ => .error "the checker does not pass a piece"
     | .call f steps wit res rest =>
       match advance μ c steps 0 s wit, fns.find? (·.number == f) with
       | .at _ atJump _, some fn =>
-        reach μ c fns regions stop rest ⟨atJump.pc + 1, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length),
-          gone ((regions.lookup f).getD []) ++ atJump.mem⟩
+        let (region, exit) := (regions.lookup f).getD ([], [])
+        let next := ((bodyAt bodies f).map (·.next)).getD []
+        reach μ c bodies fns regions stop rest (afterCall fn region exit next res atJump).2.2
       | _, _ => .error "the checker does not pass a call"
     | _ => .error "no such piece before a loop, a branch or the end"
 
@@ -2755,9 +2855,13 @@ where
     function whose last JUMP goes to its result and not to the address it
     was given; what was put aside under a loop coming back changed; and,
     of the rule for a branch, a function's JUMPI made a JUMP; and a region
-    said to be less than the function's last piece writes. `kinds` are
-    those the kernel must give rise to. Each is stated with what does pass: the mutant's instruction
-    table, and the piece up to the JUMP. -/
+    said to be less than the function's last piece writes. Of a function
+    that writes its results at an address it is given: the function
+    writing a result one byte beside its place (`beside`), a call that
+    gives it an address below the bound it asks (`bounds`), and a state
+    after the call that says the results lie elsewhere (`place`). `kinds`
+    are those the kernel must give rise to. Each is stated with what does
+    pass: the mutant's instruction table, and the piece up to the JUMP. -/
 def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     (kinds : List String := ["return", "argument", "result", "back", "under"]) : Except String String := do
   let code := fromHex codeHex
@@ -2771,15 +2875,23 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
   let units : List (List Node × CState × Plan × Option (List Nat × Nat)) :=
     (a.nodes, ⟨0, [], []⟩, main, none) :: fns.filterMap fun fn =>
       (bodyAt a.bodies fn.number).map fun body =>
-        (body.nodes, ⟨fn.entry, fn.ins.map Tag.exact, []⟩, fn.plan, some (body.next, fn.args))
+        (body.nodes, ⟨fn.entry, fn.tags, []⟩, fn.plan, some (body.next, fn.args))
   let nats (l : List Nat) := list (l.map toString)
-  -- What each function may write, as the artifact's own file works it out.
+  let memText (ws : List Seg) : String := list (ws.map segText)
+  let spanText (P : Span) : String := list (P.map fun (j, off, len) => s!"({j}, {off}, {len})")
+  -- What each function may write and what it leaves, as the artifact's own
+  -- file works it out, for the code given.
   let reading : Reading := { sem := "", goal := "", kernel := ⟨a.nodes, a.outs, a.bodies, [], μ⟩, bodies := "lowBodies",
                              fns := fns }
-  let dry : GenM Unit := do
-    for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
-  let (_, followed) ← dry.run {}
-  let regions := followed.regions
+  let followed (code : List Nat) : Except String Written := do
+    let dry : GenM Unit := do
+      for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
+    let (_, followed) ← dry.run {}
+    return followed
+  let followedWith (code : List Nat) : Except String (List (Nat × Region × List Seg)) := do
+    return (← followed code).regions
+  let regions ← followedWith code
+  let lasts := (← followed code).lasts
   let mut out := header t ["Adder.Call"] ++ modulusDef μ
   let mut j := 0
   let mut found : List String := []
@@ -2797,24 +2909,32 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     let isCall : Plan → Bool := fun
       | .call .. => true
       | _ => false
-    if let .ok (s, .call f steps wit res _) := reach μ honest fns regions isCall plan start then
+    if let .ok (s, .call f steps wit res _) := reach μ honest a.bodies fns regions isCall plan start then
       let some fn := fns.find? (·.number == f) | throw s!"the plan has no function {f}"
-      let region := (regions.lookup f).getD []
+      let (region, exit) := (regions.lookup f).getD ([], [])
+      let some callee := bodyAt a.bodies f | throw s!"the kernel has no body {f}"
+      let (lo, hi) := fn.bounds
+      let onStack (res : List Nat) : List Nat := if fn.at_.isSome then [] else res
       let some first := res.head? | throw "a call with no result"
       let some (.wcall _ args _) := honest.node first | throw s!"node {first} is no result of a call"
+      -- The check at a call, as text: of the function as it is, or as given.
+      let claimed (j : Nat) (res : List Nat) (ret d lo : Nat) (exit land : List Seg) : String :=
+        s!"callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats (onStack res)} {fn.entry} {ret} " ++
+        s!"{regionText region} {spanText fn.span} {d} {lo} {hi}\n    {memText exit}\n    {nats callee.next}\n    {memText land}"
       -- What a mutant's code comes to at the JUMP of the call, and the check there.
       let tried (j : Nat) (what : String) (mutant : List Nat) (ret : Nat) (res : List Nat) : Except String (Option String) := do
         let c := ctxOf nodes mutant
         match advance μ c steps 0 s wit with
         | .at n atJump _ =>
-          let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), gone region ++ atJump.mem⟩
-          if callOk μ c f args fn.ins fn.outs res fn.entry ret region atJump after then return none
+          let (d, land, came) := afterCall fn region exit callee.next res atJump
+          let after : CState := { came with pc := ret }
+          if callOk μ c f args fn.ins fn.outs (onStack res) fn.entry ret region fn.span d lo hi exit callee.next land atJump after then
+            return none
           return some (defs j what c ++
             s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state atJump}\n\n" ++
             s!"def after{j} : CState := {state after}\n\n" ++
             s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n" ++
-            s!"example : callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} {regionText region} " ++
-            s!"at{j} after{j} = false := by\n  decide +kernel\n\n")
+            s!"example : {claimed j res ret d lo exit land}\n    at{j} after{j} = false := by\n  decide +kernel\n\n")
         | _ => return none
       let .at _ atJump _ := advance μ honest steps 0 s wit | throw "the checker does not reach the call"
       let ret := atJump.pc + 1
@@ -2852,31 +2972,96 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       -- The state after the call without the writes no longer known: a
       -- write made before the call, where the function may have written
       -- over it, would be found again.
+      let (d, land, after) := afterCall fn region exit callee.next res atJump
+      let passes (c : Ctx) (lo : Nat) (exit land : List Seg) (atJump after : CState) : Bool :=
+        callOk μ c f args fn.ins fn.outs (onStack res) fn.entry ret region fn.span d lo hi exit callee.next land atJump after
       if !found.contains "forgotten" then
-        let after : CState := ⟨ret, res.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length), gone region ++ atJump.mem⟩
-        let bare : CState := { after with mem := atJump.mem }
+        let bare : CState := { after with mem := land ++ atJump.mem }
         let old := region.findSome? fun (off, _) => (wordTag none atJump.mem off).map fun t => (off, t)
         if let some (off, t) := old then
-          if callOk μ honest f args fn.ins fn.outs res fn.entry ret region atJump after &&
-              !callOk μ honest f args fn.ins fn.outs res fn.entry ret region atJump bare &&
+          if passes honest lo exit land atJump after && !passes honest lo exit land atJump bare &&
               (wordTag none after.mem off).isNone then
-            let claim := s!"callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats res} {fn.entry} {ret} {regionText region}"
+            let claim := claimed j res ret d lo exit land
             out := out ++ defs j "a call after which a write the function may have written over is still remembered" honest
             out := out ++ s!"def at{j} : CState := {state atJump}\n\ndef after{j} : CState := {state after}\n\n"
             out := out ++ s!"def bare{j} : CState := {state bare}\n\n"
-            out := out ++ s!"example : {claim} at{j} after{j} = true := by decide +kernel\n\n"
-            out := out ++ s!"example : {claim} at{j} bare{j} = false := by decide +kernel\n\n"
+            out := out ++ s!"example : {claim}\n    at{j} after{j} = true := by decide +kernel\n\n"
+            out := out ++ s!"example : {claim}\n    at{j} bare{j} = false := by decide +kernel\n\n"
             out := out ++ "/-- Without the write no longer known, the write made before the call is found again. -/\n"
             out := out ++ s!"example : wordTag none bare{j}.mem {off} = some ({tag t}) := by decide +kernel\n\n"
             out := out ++ s!"example : wordTag none after{j}.mem {off} = none := by decide +kernel\n\n"
             j := j + 1
             found := "forgotten" :: found
+      -- Of a function that writes its results at the address it is given.
+      if let some (floor, _, _) := fn.at_ then
+        -- The state after the call with the results said to lie 16 bytes on.
+        if !found.contains "place" && !land.isEmpty then
+          let moved := land.map fun w => match w.place with
+            | .lit o => { w with place := .lit (o + 16) }
+            | _ => w
+          let other : CState := { after with mem := moved ++ after.mem.drop land.length }
+          if passes honest lo exit land atJump after && !passes honest lo exit moved atJump other then
+            out := out ++ defs j "a state after a call that says the function's results lie 16 bytes from where it wrote them" honest
+            out := out ++ s!"def at{j} : CState := {state atJump}\n\ndef after{j} : CState := {state after}\n\n"
+            out := out ++ s!"def other{j} : CState := {state other}\n\n"
+            out := out ++ s!"example : {claimed j res ret d lo exit land}\n    at{j} after{j} = true := by decide +kernel\n\n"
+            out := out ++ s!"example : {claimed j res ret d lo exit moved}\n    at{j} other{j} = false := by decide +kernel\n\n"
+            j := j + 1
+            found := "place" :: found
+        -- The address pushed made one below what the function asks: the
+        -- PUSH before the JUMP whose number is the address.
+        if !found.contains "bounds" && floor > 0 then
+          for at_ in (instrsFrom code s.pc atJump.pc).reverse do
+            if found.contains "bounds" then break
+            let opcode := code.getD at_ 0
+            let width := opcode - 0x5f
+            if 0x60 ≤ opcode && opcode ≤ 0x7f && floor - 1 < 256 ^ width then
+              let low := floor - 1
+              let mutant := (List.range width).foldl (fun acc b => acc.set (at_ + 1 + b) (low / 256 ^ (width - 1 - b) % 256)) code
+              let c := ctxOf nodes mutant
+              if let .at n atJump' _ := advance μ c steps 0 s wit then
+                let (d', land', after') := afterCall fn region exit callee.next res atJump'
+                let check (lo : Nat) : Bool :=
+                  callOk μ c f args fn.ins fn.outs (onStack res) fn.entry ret region fn.span d' lo hi exit callee.next land' atJump' after'
+                -- Only the bound refuses it: with none asked, the call passes.
+                if d' == low && !check lo && check 0 then
+                  out := out ++ defs j "a call that gives a function an address below the bound it asks" c
+                  out := out ++ s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state atJump'}\n\n"
+                  out := out ++ s!"def after{j} : CState := {state after'}\n\n"
+                  out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n"
+                  out := out ++ s!"example : {claimed j res ret d' lo exit land'}\n    at{j} after{j} = false := by decide +kernel\n\n"
+                  out := out ++ "/-- It is the bound that refuses: a function that asked none would be called so. -/\n"
+                  out := out ++ s!"example : {claimed j res ret d' 0 exit land'}\n    at{j} after{j} = true := by decide +kernel\n\n"
+                  j := j + 1
+                  found := "bounds" :: found
+        -- The function's code with one result stored a byte beside its
+        -- place: what it then leaves is not what the state after the call
+        -- says, with the results where they should be.
+        if !found.contains "beside" then
+          let stop := ((fns.filter (·.entry > fn.entry)).map (·.entry)).foldl min code.length
+          let inside := instrsFrom code fn.entry stop
+          let stores := (inside.zip (inside.drop 1)).zip (inside.drop 2) |>.filter fun ((p, add), store) =>
+            code.getD p 0 == 0x60 && code.getD add 0 == 0x01 && code.getD store 0 == 0x52 && add == p + 2
+          for ((p, _), _) in stores do
+            if found.contains "beside" then break
+            let mutant := code.set (p + 1) (code.getD (p + 1) 0 + 1)
+            if let .ok regions' := followedWith mutant then
+              let (_, exit') := (regions'.lookup f).getD ([], [])
+              let c := ctxOf nodes mutant
+              if exit' != exit && !passes c lo exit' land atJump after && passes honest lo exit land atJump after then
+                out := out ++ defs j "a function that writes a result one byte beside its place" c
+                out := out ++ s!"def at{j} : CState := {state atJump}\n\ndef after{j} : CState := {state after}\n\n"
+                out := out ++ "/-- What the function's code then leaves, at its last JUMP, is not what the\n"
+                out := out ++ "    state after the call says of the results. -/\n"
+                out := out ++ s!"example : {claimed j res ret d lo exit' land}\n    at{j} after{j} = false := by decide +kernel\n\n"
+                j := j + 1
+                found := "beside" :: found
     -- A function that ends in straight pieces: its last JUMP.
     if let some (next, k) := fnOf then
       let isRet : Plan → Bool := fun
         | .ret .. => true
         | _ => false
-      if let .ok (s, .ret steps wit) := reach μ honest fns regions isRet plan start then
+      if let .ok (s, .ret steps wit) := reach μ honest a.bodies fns regions isRet plan start then
         if let .at _ atJump _ := advance μ honest steps 0 s wit then
           if let some at_ := (instrsFrom code s.pc atJump.pc).getLast? then
             -- The SWAP that brings the return address to the top, taken out.
@@ -2893,24 +3078,26 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     -- A function whose last piece writes memory: the region it is said to
     -- write, one byte short.
     if let some (next, k) := fnOf then
-      let isRet : Plan → Bool := fun
-        | .ret .. => true
-        | _ => false
-      let number := (fns.find? fun fn => fn.entry == start.pc).map (·.number)
-      if let (.ok (s, .ret steps wit), some f) := (reach μ honest fns regions isRet plan start, number) then
+      let number := fns.find? fun fn => fn.entry == start.pc
+      -- The function's last piece, as its own file follows it: past its
+      -- branches too.
+      if let (some (s, steps, wit, _), some fn) := (number.bind fun fn => lasts.lookup fn.number, number) then
         if let .at n atJump _ := advance μ honest steps 0 s wit then
-          let region := (regions.lookup f).getD []
-          let narrow : List Region := (List.range region.length).map fun i =>
-            region.take i ++ (region.drop i).head?.toList.filterMap (fun (off, len) => if len ≤ 1 then none else some (off, len - 1)) ++
-              region.drop (i + 1)
-          let short := narrow.find? fun R => !writesIn R s atJump
-          if let some R := short then
-            if !found.contains "region" && writesIn region s atJump && retOk μ honest next k (List.range next.length) steps s wit then
+          let (region, _) := (regions.lookup fn.number).getD ([], [])
+          let span := fn.span
+          -- One byte off a stretch at a literal offset, or off one past the address.
+          let narrow : List (Region × Span) := ((List.range region.length).map fun i =>
+            (region.take i ++ (region.drop i).head?.toList.filterMap (fun (off, len) => if len ≤ 1 then none else some (off, len - 1)) ++
+              region.drop (i + 1), span)) ++ ((List.range span.length).map fun i =>
+            (region, span.take i ++ (span.drop i).head?.toList.map (fun (p, off, len) => (p, off, len - 1)) ++ span.drop (i + 1)))
+          let short := narrow.find? fun (R, P) => !writesIn R P s atJump
+          if let some (R, P) := short then
+            if !found.contains "region" && writesIn region span s atJump && retOk μ honest next k fn.outs steps s wit then
               out := out ++ defs j "a function said to write less of memory than its code does" honest
               out := out ++ s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state atJump}\n\n"
               out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n"
-              out := out ++ s!"example : writesIn {regionText region} from{j} at{j} = true := by decide +kernel\n\n"
-              out := out ++ s!"example : writesIn {regionText R} from{j} at{j} = false := by decide +kernel\n\n"
+              out := out ++ s!"example : writesIn {regionText region} {spanText span} from{j} at{j} = true := by decide +kernel\n\n"
+              out := out ++ s!"example : writesIn {regionText R} {spanText P} from{j} at{j} = false := by decide +kernel\n\n"
               j := j + 1
               found := "region" :: found
     -- A function that branches: the rule for a branch refuses in a function
@@ -2920,7 +3107,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       let isFork : Plan → Bool := fun
         | .fork .. => true
         | _ => false
-      if let .ok (s, .fork cond steps wit ..) := reach μ honest fns regions isFork plan start then
+      if let .ok (s, .fork cond steps wit ..) := reach μ honest a.bodies fns regions isFork plan start then
         if let .at n atJumpi _ := advance μ honest steps 0 s wit then
           if let some (sT, sE) := cforkVal μ honest cond atJumpi then
             let c := ctxOf nodes (code.set atJumpi.pc 0x56)

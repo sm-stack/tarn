@@ -173,16 +173,20 @@ Decisions already made; do not reopen them without being asked:
   nothing is cut, and a store only adds a write. A place is a literal
   offset; or one of the two offsets a bit chooses (`Place.when`), a
   write at an offset that is a node being remembered as two, one for
-  each value of the bit; or a node plus a number (`Place.past`), which
-  has a shape and no rule yet: nothing makes one, and nothing under one
-  would be read; or a write that was made and is no longer known
+  each value of the bit; or a number past a parameter that is an address
+  (`Place.past`), where a function writes what it was told to write
+  there; or a write that was made and is no longer known
   (`Place.gone`), which a call leaves over each stretch the function
   called may write: nothing is found where it reaches, and it hides the
   older writes there.
-  A read is made with a bit's value given or with none (`Place.reach`):
-  with none, a write a bit places hides what it may reach, and is found
-  nowhere. A store takes only a tag whose bound is below 2^256, since 32
-  bytes of the word are written.
+  A read is told a bit's value, a parameter's, or nothing (`Given`,
+  `Place.reach`): told nothing of the bit, a write a bit places hides
+  what it may reach, and is found nowhere; told nothing of the
+  parameter, a write past it lies somewhere at or above the parameter's
+  lower bound (`Reach.above`), so a read below that bound passes it and
+  one above finds nothing; told the parameter, it lies at that offset. A
+  store takes only a tag whose bound is below 2^256, since 32 bytes of
+  the word are written.
 - Tagged memory promises only what a read finds (`MemOk`, with `Holds`
   and `AsmOk`, in `Sound.lean`): the word found at an offset is what its
   tag says, and the byte found at an offset is that byte of a word its
@@ -462,7 +466,7 @@ Decisions already made; do not reopen them without being asked:
   with only its own slots known: the arguments and the return address
   are its parameters (the address is the parameter after the arguments,
   which the body must not read: `paramFree`), and the check ends at a
-  JUMP whose target is exactly that parameter (`retOk`, `ret_to`). What
+  JUMP whose target is exactly that parameter (`retOk`, `ret_in`). What
   lies under those slots is the caller's: no instruction reaches under
   the slots it takes (`execI_under`), so what is proved from a stack is
   proved over anything (`Back`, `back_under`). `FnCode` is what that
@@ -502,6 +506,48 @@ Decisions already made; do not reopen them without being asked:
   each function, keeps its tables in memory of its own after the words
   any of them hashes, so that a loop whose turn calls a function reads
   its table after the call (`hashRounds`).
+- A function may write its results where it is told, and leave none on
+  the stack: which is the optimizer's choice, and the source's function
+  returns values either way. It is then given an address, the parameter
+  after its return address, tagged `.base k off lo hi`: `off` past
+  parameter `k`, which is at least `lo` and below `hi`. Those bounds are
+  the function's to ask and the call's to give (`callOk`: the address
+  is a literal within them); with them a sum of the address and a number
+  is a word (`cslot`), a store there is a write at `Place.past`
+  (`placesOf`), and what the function reads at literal offsets below
+  `lo` is not hidden by it. The function's region has stretches past
+  the address too (`Span`, `spanAt`; `seg_at` and `forkVal_at` are
+  `seg_in` and `forkVal_in` for such a region). `FnCode` says the rest:
+  memory is as it was outside the region, and where the function's
+  writes at its last JUMP (`exit<i>`), read with the address given, find
+  bytes of a node of the body, memory holds those bytes of what the node
+  is on the arguments (`landed`, `land_bytes`). After the call the
+  caller remembers them as writes at literal offsets, each of a `wcall`
+  node (`landOk`, `memOk_land`), over the writes no longer known that
+  cover the rest of the region. The generator reads what landed from
+  the function's exit, byte by byte (`afterCall`). The optimizer makes a
+  function so where every call of it is in the kernel's own code and
+  its results are each read once, as consecutive parts of one hash from
+  their first byte (`Fed`, `fed_hashes`): the hash gets memory of its
+  own after every function's, the parts no call writes are stored
+  before the first call, and each result is stored as a whole word, the
+  first lowest, so what a store runs over is what the next result, the
+  next call or nothing of the hash writes. `examples/sphincs` has the
+  case, `otsLeaf`: 16 calls of `chainBlock` fill 1,024 of the 1,056
+  bytes one hash takes, where 64 results on the stack cannot be laid out
+  (`--land 0`). `tamper-calls` has what only these rules refuse: the
+  function writing a result one byte beside its place, a call that gives
+  an address below the bound, a state after the call that says the
+  results lie elsewhere, a region one byte short. Not done: a call or a
+  loop in such a function, an address that is no literal at the call, a
+  result that is no node of words exactly (`landed` asks an `.is` tag),
+  and a statement of such a function's code in plain bytes, with no
+  `landed` in it.
+- A call of more than four operands is arranged with no search: each
+  operand in its turn, a number pushed and a value copied (`arrangements`).
+  The search for a call's operands went ten moves deep, which six
+  operands do not come back from. One that finds nothing in
+  `CALL_LAYOUTS` layouts gives up: its arguments are out of a DUP's reach.
 - Each artifact with a function keeps the function's code as a statement
   of its own, `fn<i>_returns`, about the code alone: entered with the
   arguments and a return address that is a JUMPDEST, over anything, it
@@ -510,7 +556,9 @@ Decisions already made; do not reopen them without being asked:
   a Solidity contract is to use the first.
 - A function in an ordinary Lean function is one marked `@[plain_fn]`
   (`Read.lean`, untrusted): a function of numbers that returns a number
-  or a tuple of them. The reader keeps it a function where another calls
+  or a tuple of them. It may take the call too, `cd : Call`, where it is
+  given the call the kernel's function is given: the call is no argument
+  of the kernel's function. The reader keeps it a function where another calls
   it: `Prog.fn` and `Prog.call` in `Expr.lean`, whose meaning takes what
   each function computes (`Fns`) and whose nodes are `wcall`s; the
   arguments and results are words. `plain_kernel f` then declares a
@@ -532,7 +580,7 @@ Decisions already made; do not reopen them without being asked:
   `forkVal_to` and `choose_sound` are the rules, and no rule was added
   (`twoPicks`, `twoPicksPlain` in `examples/control`).
 - Still not laid out: a requirement in a function; a function of a
-  contract of several functions; results in memory. A requirement in a
+  contract of several functions. A requirement in a
   function needs a meaning in `Lang.lean` for what a call does where the
   body's requirement fails, a second way out in `FnCode` (it reverts
   with that data), the order of the caller's requirements and the
@@ -722,10 +770,12 @@ the Rust check (`lift.rs`) runs first.
   with the theorem that it is the polynomial's value; its baseline is the
   code at the column's address on mainnet, and its crate reads the
   coefficients from the Solidity source; also as a contract that reverts
-  where the one deployed does) and `sphincs` (two pieces of the
-  leanSPHINCS verifier with the scheme's own hashes, of 64 and of 48
-  bytes: a tree's climb, written out and as a loop, and one WOTS chain,
-  its steps written out for each count and three in a line; beside the
+  where the one deployed does) and `sphincs` (three pieces of the
+  leanSPHINCS verifier with the scheme's own hashes, of 64, of 48 and of
+  1,056 bytes: a tree's climb, written out and as a loop; one WOTS chain,
+  its steps written out for each count and three in a line; and a
+  one-time leaf, the 64 chains in a function of four that is called 16
+  times and writes their ends where the last hash takes them; beside the
   verifier's own statements for the same pieces, built with its
   settings, which they agree with on 5,000 calls each; and, in `spec/` and `baseline/`, the
   definition and the verifier themselves with the verifier's six known

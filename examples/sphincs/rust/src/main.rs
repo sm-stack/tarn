@@ -10,6 +10,13 @@
 //!                               last byte is 1, as a chain's at step 0 is,
 //!                               any word, and a count that is 0 to 4 or,
 //!                               one time in eight, any word
+//!   sphincs-rs leaf <count>     leaf(h, pkSeed, leaf, treeWord, sig): any
+//!                               encoding word, a valid key's seed, so that
+//!                               each chain's prefix word ends in 1, and a
+//!                               signature of 64 values of 16 bytes
+//!   sphincs-rs leafone <byte>   one such call whose encoding is that byte
+//!                               32 times, for its gas: 0 is three steps
+//!                               of every chain, 170 one, 255 none
 //!   sphincs-rs forged <file>    the first known answer of `kat.txt` eight
 //!                               times over, each with one hex digit of its
 //!                               signature changed, from its first bytes
@@ -73,6 +80,19 @@ fn path(rng: &mut Rng, height: u64) -> Vec<[u8; 32]> {
     words
 }
 
+/// A call of `leaf`: the encoding, any word or one byte 32 times; a valid
+/// key's seed; the leaf's index; the tree's word; and the 64 values of a
+/// one-time signature as `bytes`.
+fn one_time(rng: &mut Rng, encoding: Option<u8>) -> Vec<[u8; 32]> {
+    let h = encoding.map_or_else(|| rng.word(), |byte| [byte; 32]);
+    let mut seed = rng.word();
+    seed[16..].fill(0);
+    let leaf = if rng.next() % 2 == 0 { number(rng.next() % 1024) } else { rng.word() };
+    let mut words = vec![h, seed, leaf, rng.word(), number(32 * 5), number(1024)];
+    words.extend((0..32).map(|_| rng.word()));
+    words
+}
+
 /// The hex digits of a signature (15,480 of them) that `forged` changes,
 /// one in each copy.
 const FORGED: [usize; 8] = [10, 40, 200, 8500, 8900, 11000, 13200, 15470];
@@ -113,6 +133,12 @@ fn main() {
                 println!("{}", hex(&[prefix, rng.word(), steps]));
             }
         }
+        (Some("leaf"), Some(count)) => {
+            for _ in 0..count {
+                println!("{}", hex(&one_time(&mut rng, None)));
+            }
+        }
+        (Some("leafone"), Some(byte)) => println!("{}", hex(&one_time(&mut rng, Some(byte as u8)))),
         (Some("forged"), _) => {
             let text = std::fs::read_to_string(&args[2]).expect("the known answers");
             let fields: Vec<&str> = text.lines().next().expect("a known answer").split(' ').collect();
@@ -125,7 +151,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: sphincs-rs climb8 <count> | climb <count> | one <height> | chain <count> | forged <file>");
+            eprintln!("usage: sphincs-rs climb8 <count> | climb <count> | one <height> | chain <count> | leaf <count> | leafone <byte> | forged <file>");
             std::process::exit(1);
         }
     }

@@ -431,7 +431,7 @@ the length of the call's data or a value sent; the contract does, and
 reverts with no data on the calls the deployed one reverts on (another
 selector, a value sent, data shorter than 36 bytes: run on each).
 
-`examples/sphincs` is two pieces of the leanSPHINCS verifier
+`examples/sphincs` is three pieces of the leanSPHINCS verifier
 (`LeanSphincsLayeredAsm.sol`: 12,395 B, 74,381 gas on a signature of its
 known answers, 466 hashes), written as the scheme has them. Its hash is
 `keccak256(P ‖ A ‖ M)[0:16]`: a tree's level hashes 64 bytes and a chain's
@@ -475,6 +475,43 @@ The tree's word is stored once, before the loop, and each turn's hash finds
 it in memory: the 8 bytes of it that no turn writes over are remembered
 at the loop's head as a component of the state that no turn changes.
 That took 9 gas off a turn (230 to 221) for 12 on a call of no level.
+
+The third piece is a one-time leaf: 64 chains, then one hash of their ends,
+1,056 bytes with its prefix. The verifier computes the chains four at a
+time in a function, `chainBlock`, and so does the source here:
+
+    @[plain_fn] def chainBlock (cd : Call) (h chainAdrs tw wots off : Nat) : Nat × Nat × Nat × Nat := ...
+
+    def otsLeaf (cd : Call) (h pkSeed leaf treeWord off : Nat) : Nat :=
+      ...
+      let (e0, e1, e2, e3) := chainBlock cd h chainAdrs treeWord wots 0
+      ...
+      wand (keccakOf cd [(leafAdrs, 8, 24), (treeWord, 0, 8), (e0, 0, 16), ..., (e63, 0, 16)]) high
+
+The function returns four values and the hash takes 64 of them. In the
+code the function leaves nothing on the stack: it is given an address and
+stores its four results there, each a whole word 16 bytes after the one
+before, and the 16 calls fill the bytes the hash reads. That is the
+optimizer's choice and not the source's (see Functions below). With the
+results on the stack the kernel cannot be laid out at all: 64 values and
+what the calls still need do not lie within a DUP's reach (`adder lean ...
+--land 0`: "no stack arrangement within reach").
+
+| a one-time leaf, each chain with | the verifier's statements | Adder |
+|---|---:|---:|
+| three steps left | 19,753 | 23,819 |
+| one step left | 11,353 | 14,123 |
+| none | 5,673 | 6,603 |
+| size | 9,734 B | 1,059 B |
+
+On 5,000 calls with any encoding word the two give the same word, at
+13,323 gas and 16,079 on average. solc writes `chainBlock` out at each of
+its 16 calls in this contract; here it is one function that is called.
+What a chain costs more here: the call there and back (about 45 gas a
+block), the tree's word stored again by each chain that hashes (9 gas:
+the join of a branch forgets memory, so nothing stored before it is
+found after), and the four results kept on the stack to the function's
+end, which every arrangement in it then reaches past.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -542,6 +579,19 @@ it: after a call the caller's memory is known as before, but for those
 stretches, where a write that is no longer known hides what was there
 (`gone`).
 
+A function may also write its results where it is told and leave none on
+the stack, which the optimizer chooses where every call's results are
+read once, as consecutive parts of one hash (`otsLeaf` in
+`examples/sphincs`). The function then takes an address after its return
+address. It asks bounds of that address, at least the end of what it
+writes and reads at fixed offsets and far below the end of memory, and
+each call gives a literal within them; its region has a stretch past the
+address; and the statement of its code says that the bytes its writes
+hold there are bytes of its results (`FnCode`, `fncode<i>`). After the
+call the caller's memory has those results at fixed offsets, and the rest
+of the region is no longer known. The source is the same either way: the
+function returns values and the hash takes them.
+
 | `hashUpTo5` of the Poseidon2 example | size | one permutation | two | check |
 |---|---:|---:|---:|---|
 | the permutation in place | 12,805 B | 13,276 | 26,638 | 45 s, 1.8 GB |
@@ -594,8 +644,8 @@ each build happened to be scheduled.
                        by Horner's rule, with Solidity's checks and without
     examples/starknet/ a periodic column of the STARK verifier for Cairo, against
                        the code deployed on mainnet
-    examples/sphincs/  two pieces of the leanSPHINCS verifier, its hashes of 64 and
-                       48 bytes, against the verifier's own statements
+    examples/sphincs/  three pieces of the leanSPHINCS verifier, its hashes of 64,
+                       48 and 1,056 bytes, against the verifier's own statements
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
@@ -772,8 +822,9 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - `Evm.lean` is a small model written here: no gas and no stack limit.
   Its memory is bytes, zero where nothing was written, with no cost for
   its size; RETURN gives whole words only. The checker follows memory by
-  the byte, at literal offsets and at the two a bit chooses; a write at
-  any other computed offset is refused. KECCAK256 is the hash of a chain that is a
+  the byte, at literal offsets, at the two a bit chooses and at a number
+  past an address a function is given; a write at any other computed
+  offset is refused. KECCAK256 is the hash of a chain that is a
   parameter: nothing says it is Keccak-256, and nothing that follows from
   its being so (that two inputs do not collide, say) is proved. Its
   agreement with a real EVM rests on runs in revm: each artifact against
@@ -791,6 +842,18 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   permutation called 24 s and 1.2 GB, and Poseidon T4, of 16.3 KB, 51 s
   and 3.6 GB (7.7 GB before). What sets the peak now is another single
   evaluation, not yet found.
+- A function writes its results in memory only where every call of it is
+  in the kernel's own code, with a literal address, and one hash reads
+  each result once. Such a function holds no loop and calls nothing, and
+  its results stay on the stack until its end: the join of a branch
+  remembers no write at a place past an address. A loop that writes at a
+  place its counter gives, and a value a turn computes left in memory for
+  the next, are not there.
+- The join of a branch forgets what its sides wrote and, in the
+  generator, what was written before it: a word every later hash takes
+  is stored again on each side. A loop's head keeps a word stored before
+  the loop only where a turn is one piece: not through a turn that
+  calls.
 - Noted, not done: a function of a contract of several functions; one
   theorem that `inPlace K` and `K` mean the same, so that a kernel written
   with `Build` has one statement whichever is laid out; a plain function's

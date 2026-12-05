@@ -45,6 +45,17 @@
 //! the constants before the loop starts: the checker follows the loop
 //! with that part of the stack put aside.
 //!
+//! A function may leave its results in memory and not on the stack: where
+//! every call of it is in the kernel's own code and its results are each
+//! read once, as consecutive parts of one hash from their first byte
+//! (`fed_hashes`). It is then given an address under its arguments and
+//! stores each result as a whole word at its place past it, the first
+//! lowest, at its end. The hash gets memory after every function's, its
+//! other parts are stored before the first of those calls, and the calls
+//! fill the rest: what many calls return need not lie on the stack
+//! together. The plan's `FN` line then ends in the bounds the function
+//! asks of the address and the bytes it may write from it.
+//!
 //! Not done: an input read on both sides of a branch is loaded before it,
 //! even if one side could do without; a loop may not sit inside a branch.
 //!
@@ -91,7 +102,16 @@ pub struct Function {
     args: usize,
     results: usize,
     built: Structured,
+    /// Where it writes its results at an address it is given, and leaves
+    /// none on the stack: the length of the part of a hash each is.
+    into: Vec<u8>,
+    /// The stretches of memory at literal offsets it may write.
+    writes: Vec<(usize, usize)>,
 }
+
+/// The address a function is given to write at is below this: with the
+/// bytes it writes from there, far from the end of memory.
+const ADDRESS_BELOW: u64 = 1 << 32;
 
 impl Structured {
     /// The code with its tables right after it, when it starts at offset 0
@@ -830,21 +850,51 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     let mut found = BTreeMap::new();
     gather(low, places, &mut found);
     let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
+    // A function writes its results where a hash takes them, and leaves
+    // none on the stack, where every call of it is made by the kernel's
+    // own code and is of that shape (`fed_hashes`): then what many calls
+    // return need not lie on the stack together.
+    let mut into: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let lands = |into: &BTreeMap<usize, Vec<u8>>, l: u32| into.get(&places.number[l as usize]).cloned();
+    for &number in found.keys().filter(|_| opt.land) {
+        let called_inside = low.loops.iter().zip(&places.inner).any(|(lp, inner)| calls(&lp.body, inner, number));
+        let Some(l) = (0..low.loops.len()).find(|&l| low.loops[l].count.is_none() && places.number[l] == number) else { continue };
+        let Some(lens) = part_lengths(low, l as u32).filter(|_| !called_inside) else { continue };
+        into.insert(number, lens);
+        if fed_hashes(low, &|l| lands(&into, l)).is_none() {
+            into.remove(&number);
+        }
+    }
+    let feeds = fed_hashes(low, &|l| lands(&into, l)).unwrap_or_default();
+    let fed: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
     // Each keeps its tables in memory of its own, after the words any of
     // them hashes or returns: a call leaves the caller's memory outside
     // what the function writes, and the checker holds it to that.
-    let mut memory = 32 * low.outputs.len().max(low.scratch());
+    let mut memory = 32 * low.outputs.len().max(low.scratch_without(&fed));
     for (&number, &(body, inside, args)) in &found {
-        let built = emit_unit(body, inside, opt, 0, Some(args), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
+        let lens = into.get(&number).cloned().unwrap_or_default();
+        let built = emit_unit(body, inside, opt, 0, Some((args, &lens)), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
+        // What it may write: where it and what it calls hash, and its tables.
+        let mut writes = vec![(0, 32 * body.scratch()), (memory, built.memory_end)];
+        writes.extend(body.loops.iter().zip(&inside.number).filter(|(lp, _)| lp.count.is_none()).flat_map(|(_, n)| functions.get(n).map(|f| f.writes.clone()).unwrap_or_default()));
         memory = built.memory_end;
-        functions.insert(number, Function { args, results: body.outputs.len(), built });
+        functions.insert(number, Function { args, results: if lens.is_empty() { body.outputs.len() } else { 0 }, built, into: lens, writes });
     }
     let mut main = emit_unit(low, places, opt, base, None, &functions, memory)?;
     let mut entries: HashMap<usize, usize> = HashMap::new();
     for (&number, function) in &functions {
         let start = main.code.len();
         entries.insert(number, base + start);
-        main.plan.push(format!("FN {number} {} {} {}", base + start, function.args, function.results));
+        // For a function that writes at an address: the bounds it asks of
+        // it, above all it writes and reads at literal offsets, and how
+        // many bytes from it on it may write.
+        let at = if function.into.is_empty() {
+            String::new()
+        } else {
+            let reach = function.into.iter().map(|&len| len as usize).sum::<usize>() - *function.into.last().expect("a result") as usize + 32;
+            format!(" {} {ADDRESS_BELOW} {reach}", function.built.memory_end)
+        };
+        main.plan.push(format!("FN {number} {} {} {}{at}", base + start, function.args, function.results));
         main.plan.extend(function.built.plan.iter().cloned());
         main.code.extend(&function.built.code);
         for &at in &function.built.jumps {
@@ -864,10 +914,32 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     Ok(main)
 }
 
+/// Whether `low`, or a body inside it, calls function `number`.
+fn calls(low: &Lowered, places: &Places, number: usize) -> bool {
+    low.loops.iter().enumerate().any(|(l, lp)| (lp.count.is_none() && places.number[l] == number) || calls(&lp.body, &places.inner[l], number))
+}
+
+/// The lengths of the parts of a hash that the results of call `l` are, if
+/// they are consecutive parts of one, each from its first byte.
+fn part_lengths(low: &Lowered, l: u32) -> Option<Vec<u8>> {
+    let first = low.ops.iter().position(|op| *op == LOp::LoopOut(l, 0))? as u32;
+    let count = low.loops[l as usize].body.outputs.len();
+    low.ops.iter().find_map(|op| match *op {
+        LOp::HashOf(parts) => {
+            let (words, cuts) = (parts.words(), parts.cuts());
+            let at = words.iter().position(|&w| w == first)?;
+            (at + count <= cuts.len()).then(|| cuts[at..at + count].iter().map(|&(_, len)| len).collect())
+        }
+        _ => None,
+    })
+}
+
 /// The kernel itself, or with `function` the body of a function of so many
 /// arguments, which starts with them and a return address on the stack and
-/// ends by jumping there with its results in their place.
-fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<usize>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+/// ends by jumping there with its results in their place: on the stack,
+/// or, where the lengths of the parts they are in a hash are given, in
+/// memory at an address it finds under its arguments.
+fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
     let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
     let mut first = emit_with(&[], &shapes);
@@ -948,7 +1020,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
-fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<usize>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
     let n = low.ops.len();
     let mut b = Builder::new(low, opt);
     // What a call costs is what the function does.
@@ -956,7 +1028,21 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         let called = (0..loops.len()).filter(|&l| loops[l].count.is_none());
         called.filter_map(|l| functions.get(&numbers[l]).map(|f| (l as u32, f.built.gas as u32))).collect()
     };
+    let writes_of = |numbers: &[usize], loops: &[crate::lower::LoopLow]| -> HashMap<u32, Vec<(usize, usize)>> {
+        let called = (0..loops.len()).filter(|&l| loops[l].count.is_none());
+        called.filter_map(|l| functions.get(&numbers[l]).map(|f| (l as u32, f.writes.clone()))).collect()
+    };
     b.fn_gas = cost_of(&places.number, &low.loops);
+    b.fn_writes = writes_of(&places.number, &low.loops);
+    // The hashes that calls write into, in the kernel's own code alone.
+    let lands = |l: u32| functions.get(&places.number[l as usize]).filter(|f| !f.into.is_empty()).map(|f| f.into.clone());
+    let any_lands = (0..low.loops.len() as u32).any(|l| low.loops[l as usize].count.is_none() && lands(l).is_some());
+    let feeds = match (any_lands, function) {
+        (false, _) => Vec::new(),
+        (true, None) => fed_hashes(low, &lands).ok_or("a function that writes its results in memory is called where no hash takes them")?,
+        (true, Some(_)) => return Err("a function that writes its results in memory is called by another".into()),
+    };
+    let fed: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
     if function.is_some() {
         if low.ops.iter().any(|op| matches!(op, LOp::Turns)) {
             return Err("a function reads the turns left: it has none".into());
@@ -967,7 +1053,9 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }
     // What is kept in memory starts after the words returned, and after
     // those a hash is taken from.
-    let kept_from = low.outputs.len().max(low.scratch());
+    let kept_from = low.outputs.len().max(low.scratch_without(&fed));
+    // The hashes calls write into come first in this code's own memory.
+    let fed_top = b.feed(feeds, memory.max(32 * kept_from));
     // A kernel with a table has no such value.
     for (i, &id) in spill.iter().enumerate() {
         b.spilled.insert(id, 32 * (kept_from + i));
@@ -1050,13 +1138,16 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }).collect();
     // Each call by its place among the calls, with the function's number.
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
-    let mut site = |op: &mut Op, numbers: &[usize]| {
+    let landed = b.landed.clone();
+    let mut site = |op: &mut Op, numbers: &[usize], landed: Option<&HashMap<u32, Vec<u32>>>| {
         if let Some(l) = op.call {
             op.call = Some(sites.len() as u32);
-            sites.push((numbers[l as usize], op.more.iter().rev().copied().collect()));
+            // The results: left on the stack, or in memory.
+            let results = landed.and_then(|landed| landed.get(&l)).cloned().unwrap_or_else(|| op.more.iter().rev().copied().collect());
+            sites.push((numbers[l as usize], results));
         }
     };
-    ops.iter_mut().flatten().for_each(|op| site(op, &places.number));
+    ops.iter_mut().flatten().for_each(|op| site(op, &places.number, Some(&landed)));
     let mut values = b.values() as u32;
     // A function starts with its arguments on the stack, the first on top,
     // and the return address over them. It ends with its results in their
@@ -1065,7 +1156,37 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     // is a number, and else is the value where it lies.
     let mut tail = Vec::new();
     let mut frame: Option<(Vec<u32>, Vec<u32>)> = None;
-    if let Some(args) = function {
+    if let Some((args, lens)) = function.filter(|(_, lens)| !lens.is_empty()) {
+        // A function that writes its results in memory finds the address
+        // under its arguments, stores each result as a whole word at its
+        // place past it, the first lowest, and leaves only the return
+        // address.
+        let mut fresh = || {
+            values += 1;
+            values - 1
+        };
+        let given: Vec<u32> = (0..args as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
+        let (back, address) = (fresh(), fresh());
+        let mut past = 0usize;
+        for (&o, &len) in low.outputs.iter().zip(lens) {
+            let to = if past == 0 {
+                address
+            } else {
+                let to = fresh();
+                tail.push(Op { req: vec![address, IMM], imms: vec![U256::from(past)], commutes: true, result: Some(to), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+                to
+            };
+            let (mut req, imms) = match low.ops[o as usize] {
+                LOp::Const(c) | LOp::Num(c) if !b.pinned(o) => (vec![IMM], vec![c]),
+                _ => (vec![o], vec![]),
+            };
+            req.push(to);
+            tail.push(Op { req, imms, commutes: false, result: None, tail: vec![0x52], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+            past += len as usize;
+        }
+        let start: Vec<u32> = std::iter::once(address).chain(given.iter().rev().copied()).chain([back]).collect();
+        frame = Some((start, vec![back]));
+    } else if let Some((args, _)) = function {
         let mut fresh = || {
             values += 1;
             values - 1
@@ -1107,7 +1228,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
     let mut tables: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut memory_top = memory.max(32 * kept_from);
+    let mut memory_top = fed_top;
     let mut first: HashMap<usize, usize> = HashMap::new();
     for (l, lp) in low.loops.iter().enumerate() {
         let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
@@ -1168,6 +1289,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         let mut inner = Builder::new(&lp.body, &body_opt);
         inner.pin = false;
         inner.fn_gas = cost_of(&places.inner[l].number, &lp.body.loops);
+        inner.fn_writes = writes_of(&places.inner[l].number, &lp.body.loops);
         // Tables go in memory after the words the outputs are returned in.
         let mut placed = Vec::new();
         for t in 0..lp.body.tables.len() as u32 {
@@ -1189,6 +1311,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             let mut tried = Builder::new(&lp.body, &body_opt);
             tried.pin = false;
             tried.fn_gas = inner.fn_gas.clone();
+            tried.fn_writes = inner.fn_writes.clone();
             tried.table_base = inner.table_base.clone();
             if !seeds.is_empty() {
                 let top = seeds.iter().map(|&(_, at, cut, _)| at + cut.1 as usize).max().unwrap_or(0);
@@ -1230,7 +1353,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             op.result = op.result.map(global);
             op.wit = op.wit.map(global);
             op.more = op.more.iter().map(|&v| global(v)).collect();
-            site(op, &places.inner[l].number);
+            site(op, &places.inner[l].number, None);
         }
         // One turn fewer: adding 2^256 - 1 is subtracting one.
         let dec = ops.len();
@@ -1318,7 +1441,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             e.code.extend([0x5f, 0xf3]);
             e.steps += 3;
             e.cut("END");
-            at.cost as u64 + 5 + memory_gas((kept_from + spill.len()) as u64)
+            at.cost as u64 + 5 + memory_gas((kept_from + spill.len()).max(fed_top / 32) as u64)
         }
         Some((start, end)) => {
             // The entry is a JUMPDEST; the last piece ends at the JUMP back.

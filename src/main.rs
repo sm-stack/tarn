@@ -538,6 +538,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--spill" => opt.spill = value,
+            "--land" => opt.land = value != 0,
             other => panic!("unknown option {other}"),
         }
     }
