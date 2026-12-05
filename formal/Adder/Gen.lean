@@ -2713,6 +2713,9 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
   let arrive ← match advance μ c steps 0 start wit with
     | .at _ s _ => pure s
     | _ => throw "the checker does not reach the loop"
+  -- What the loop's code does not see, a value read after it, is put aside
+  -- as the artifact's proof puts it: the cases are about the slots it sees.
+  let arrive : CState := { arrive with tags := arrive.tags.take (seenBy size arrive.tags) }
   let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
   let (atHead, mid, lits) := headKeeping μ c cb body init size head order (some (turn, turnWit)) arrive
   let keeps := atHead.mem.length != lits.length

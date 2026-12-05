@@ -13,8 +13,12 @@ def main (args : List String) : IO UInt32 :=
   | "pow" :: rest => Adder.Gen.main Control.pow "Control.pow" ["Control.Pow"] rest
   | "rounds" :: rest => Adder.Gen.main Control.rounds "Control.rounds" ["Control.Rounds"] rest
   | "gold-rounds" :: rest => Adder.Gen.main Control.goldRounds "Control.goldRounds" ["Control.GoldRounds"] rest
-  | "pow-plain" :: rest =>
-    Adder.Gen.main Control.powPlain.kernel "Control.powPlain.kernel" ["Control.Plain"] rest
+  | "pow-plain-by1" :: rest =>
+    Adder.Gen.main Control.powPlain.kernel "Control.powPlain.kernel" ["Control.Plain"] rest (some "Control.powPlain.denote")
+  | "pow-plain-by4" :: rest =>
+    Adder.Gen.main Control.powPlain.by4.kernel "Control.powPlain.by4.kernel" ["Control.Plain"] rest (some "Control.powPlain.by4.denote")
+  | "pow-plain-by8" :: rest =>
+    Adder.Gen.main Control.powPlain.by8.kernel "Control.powPlain.by8.kernel" ["Control.Plain"] rest (some "Control.powPlain.by8.denote")
   | "rounds-plain" :: rest =>
     Adder.Gen.main Control.roundsPlain.kernel "Control.roundsPlain.kernel" ["Control.Plain"] rest
   | "two-powers" :: rest => Adder.Gen.main Control.twoPowers "Control.twoPowers" ["Control.Calls"] rest

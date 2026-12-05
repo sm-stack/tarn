@@ -118,9 +118,8 @@ def powPlainCode : List Nat := PowPlainArtifact.code
 /-- On every calldata, however many turns it asks for, the code returns
     `powPlain` of the two argument words: the function as it is written. -/
 theorem powPlain_bytecode (cd : Call) :
-    Returns cd powPlainCode [powPlain (cd 4) (cd 36)] := by
-  have h : Returns cd powPlainCode (denote powPlain.kernel cd) := PowPlainArtifact.returns cd
-  rwa [powPlain.denote] at h
+    Returns cd powPlainCode [powPlain (cd 4) (cd 36)] :=
+  PowPlainArtifact.function cd
 
 /-- info: 'Control.powPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

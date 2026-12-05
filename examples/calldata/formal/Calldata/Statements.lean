@@ -67,9 +67,8 @@ def sumCode : List Nat := SumArtifact.code
 
 /-- On every call the code returns `sum` of the call and its first argument
     word: the words of the array that starts there, added up. -/
-theorem sum_bytecode (cd : Call) : Returns cd sumCode [sum cd (cd 4)] := by
-  have h : Returns cd sumCode (denote sum.kernel cd) := SumArtifact.returns cd
-  rwa [sum.denote] at h
+theorem sum_bytecode (cd : Call) : Returns cd sumCode [sum cd (cd 4)] :=
+  SumArtifact.function cd
 
 /-- info: 'Calldata.sum_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -82,9 +81,8 @@ def sumCheckedCode : List Nat := SumCheckedArtifact.code
     data where one of the function's requirements fails, and returns the
     sum where none does. -/
 theorem sumChecked_bytecode (cd : Call) :
-    Runs cd sumCheckedCode (sumChecked cd (cd 4)) := by
-  have h : Runs cd sumCheckedCode (outcome sumChecked.kernel cd) := SumCheckedArtifact.runs cd
-  rwa [sumChecked.outcome] at h
+    Runs cd sumCheckedCode (sumChecked cd (cd 4)) :=
+  SumCheckedArtifact.function cd
 
 /-- info: 'Calldata.sumChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -95,9 +93,8 @@ def hornerCode : List Nat := HornerArtifact.code
 
 /-- On every call the code returns `horner` of the call and its two argument
     words: the polynomial whose coefficients are the array, at the point. -/
-theorem horner_bytecode (cd : Call) : Returns cd hornerCode [horner cd (cd 4) (cd 36)] := by
-  have h : Returns cd hornerCode (denote horner.kernel cd) := HornerArtifact.returns cd
-  rwa [horner.denote] at h
+theorem horner_bytecode (cd : Call) : Returns cd hornerCode [horner cd (cd 4) (cd 36)] :=
+  HornerArtifact.function cd
 
 /-- info: 'Calldata.horner_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -108,9 +105,8 @@ def hornerCheckedCode : List Nat := HornerCheckedArtifact.code
 
 /-- On every call the code does what `hornerChecked` says. -/
 theorem hornerChecked_bytecode (cd : Call) :
-    Runs cd hornerCheckedCode (hornerChecked cd (cd 4) (cd 36)) := by
-  have h : Runs cd hornerCheckedCode (outcome hornerChecked.kernel cd) := HornerCheckedArtifact.runs cd
-  rwa [hornerChecked.outcome] at h
+    Runs cd hornerCheckedCode (hornerChecked cd (cd 4) (cd 36)) :=
+  HornerCheckedArtifact.function cd
 
 /-- info: 'Calldata.hornerChecked_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

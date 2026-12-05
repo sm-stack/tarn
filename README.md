@@ -530,6 +530,34 @@ multiples of 32. The model's hash there is EthLib's Keccak-256, computed
 in Lean, so the bytes hashed and their order are compared too
 (`make -C examples/sphincs model`).
 
+## A loop several turns at a time
+
+A loop whose count is an input pays its test and its jump every turn: of
+the 48 gas a word that the array sum costs, 15 compute. `plain_kernel f
+unrolled 4` reads `f` once more with each such loop taken four turns at a
+time, and then the turns that remain one at a time; the theorem about
+that kernel states `f` as it is written (`iterateBy_eq` in
+`PlainProps.lean` says the two loops are the one). Which kernel is laid
+out is the optimizer's choice, by the gas at the turns a call is
+expected to take, which the example gives (`--turns`), over the calls
+expected plus 200 a byte.
+
+| turns | 0 | 1 | 3 | 4 | 16 | 32 | size |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| the array sum, solc | 312 | 385 | 531 | 604 | 1,480 | 2,648 | 154 B |
+| as written | 70 | 118 | 214 | 262 | 838 | 1,606 | 73 B |
+| four turns at a time | 129 | 177 | 273 | 243 | 585 | 1,041 | 165 B |
+| eight (a build that is not kept) | 133 | 181 | 277 | 325 | 521 | 909 | 197 B |
+
+Kept so, at 16 turns expected: the array sum and Horner's rule of
+`examples/calldata`, with and without Solidity's checks, and `powPlain`
+of `examples/control`. A call of fewer turns than are taken at a time
+costs about 60 gas more than it did. A Merkle path and the tree loop of
+`examples/sphincs` stay as written: a turn there is mostly a hash, and
+5 to 12% of it is not worth three times the code at 500 calls. A loop
+whose step reads the turns left (a table's entry) is not unrolled, nor
+one written with `Build`.
+
 ## Functions
 
 A function of the kernel is a body that is laid out once in the code and

@@ -20,7 +20,7 @@ namespace Control
 /-- `x ^ n` in the field: 1, multiplied by `x`, `n` times. -/
 def powPlain (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
 
-plain_kernel powPlain
+plain_kernel powPlain unrolled 4 8
 
 /-- From `x` as a field element, `n` times: add the turn's constant and
     raise to the fifth power. It reverts with no data where `n` is more

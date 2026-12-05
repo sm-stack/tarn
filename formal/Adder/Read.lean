@@ -65,6 +65,7 @@ reads and not with its square.
 -/
 import Lean
 import Adder.Expr
+import Adder.PlainProps
 
 namespace Adder.Read
 
@@ -829,19 +830,80 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs))
   liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value })
 
+/-- Whether a constant is of Lean's own modules: nothing there loops with
+    `iterate`. -/
+def ofLean (env : Environment) (c : Name) : Bool :=
+  match env.getModuleIdxFor? c with
+  | some idx =>
+    let root := (env.header.moduleNames[idx.toNat]!).getRoot
+    root == `Init || root == `Lean || root == `Std
+  | none => false
+
+/-- The name of `c` unrolled `k` turns at a time. -/
+def unrolledName (c : Name) (k : Nat) : Name := c ++ Name.mkSimple s!"by{k}"
+
+/-- `c` with each loop whose step does not read the turns left taken `2 ^ e`
+    turns at a time: the definition `c.by<k>`, which is `c` with
+    `iterateBy e` in the place of `iterate` at each such loop and each
+    definition it names in the place of its own unrolled one; and the
+    theorem `c.by<k>.same : @c.by<k> = @c`, by `iterateBy_eq`. None where
+    `c` and what it names have no such loop. A function marked `plain_fn`
+    stays marked. `seen` is what was found of each definition so far. -/
+partial def unroll (e : Nat) (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Option Name) := do
+  if let some found := (← get).find? c then return found
+  -- A definition that names itself is found once.
+  modify (·.insert c none)
+  let env ← getEnv
+  let .defnInfo info := env.find? c |>.getD (.axiomInfo default) | return none
+  if ofLean env c || c == ``iterate || c == ``iterateBy then return none
+  let mut subs : NameMap Name := {}
+  for used in info.value.getUsedConstants do
+    if let some by_ ← unroll e used then subs := subs.insert used by_
+  let iterateBy := fun (us : List Level) (args : Array Expr) =>
+    mkAppN (mkConst ``iterateBy us) #[args[0]!, mkRawNatLit e, args[1]!, args[2]!, args[3]!]
+  let value ← liftCoreM <| Core.transform info.value (post := fun x => do
+    if let .const name us := x then
+      if let some by_ := subs.find? name then return .done (mkConst by_ us)
+    -- A step that is a function of the turns left which does not read them.
+    if x.isAppOfArity ``iterate 4 then
+      let step := x.appArg!
+      if step.isLambda && !step.bindingBody!.hasLooseBVar 0 && !(x.getArg! 1).isRawNatLit then
+        return .done (iterateBy x.getAppFn.constLevels! x.getAppArgs)
+    return .continue)
+  if value == info.value then return none
+  let k := 2 ^ e
+  let name := unrolledName c k
+  unless env.contains name do
+    liftCoreM <| addDecl (.defnDecl { info with name, value })
+    if plainFn.hasTag env c then
+      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+    let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
+      `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
+    let (new, old) := (mkIdent (`_root_ ++ name), mkIdent (`_root_ ++ c))
+    elabCommand (← `(set_option linter.unusedSimpArgs false in
+      theorem $(mkIdent (`_root_ ++ name ++ `same)) : @$new = @$old := by
+        delta $new $old
+        simp only [Adder.iterateBy_eq $(quote e) (by decide), $lemmas,*]))
+  modify (·.insert c (some name))
+  return some name
+
 /-- Declares what the module's header lists for the function `name`, under
     `name` itself or, with `placed`, under `name.placed`: there every
     function is written out where it is called. Says whether the body has
-    a function of its own. -/
-def declare (name : Name) (placed : Bool) : CommandElabM Bool := do
+    a function of its own. With `say`, a function that `name` is and the
+    theorem that it is (`@name = @say`): the theorems then state that
+    function, of the kernel read from `name`. -/
+def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) : CommandElabM Bool := do
   let (takesCall, arity, kind) ← liftTermElabM <| signature name
   let under := if placed then name ++ `placed else name
   let part (suffix : Name) : Ident := mkIdent (`_root_ ++ under ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
   let args := if takesCall then #[(cd : Term)] ++ args else args
-  let call ← `($fn $args*)
-  let value ← if kind == .number then `([$call]) else pure call
+  let valueOf (fn : Term) : CommandElabM Term := do
+    let call ← `($fn $args*)
+    if kind == .number then `([$call]) else pure call
+  let value ← valueOf fn
   let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
   if placed then
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placed% $fn))
@@ -868,12 +930,19 @@ def declare (name : Name) (placed : Bool) : CommandElabM Bool := do
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
-  if kind == .outcome then
-    elabCommand (← `(theorem $(part `outcome) ($cd : Adder.Call) : Adder.outcome $kernel $cd = $value :=
-      (Adder.outcome_plain $m $cd $expr $checked).trans ($link $cd)))
-  else
-    elabCommand (← `(theorem $(part `denote) ($cd : Adder.Call) : Adder.denote $kernel $cd = $value :=
-      (Adder.denote_plain $m $cd $expr $checked).trans ($link $cd)))
+  let (meant, proved, what) ← if kind == .outcome then pure (← `(Adder.outcome), ← `(Adder.outcome_plain), part `outcome)
+    else pure (← `(Adder.denote), ← `(Adder.denote_plain), part `denote)
+  match say with
+  | none =>
+    elabCommand (← `(theorem $what ($cd : Adder.Call) : $meant $kernel $cd = $value :=
+      ($proved $m $cd $expr $checked).trans ($link $cd)))
+  | some (stated, same) =>
+    -- The same of the function it is.
+    let g := mkIdent `g
+    let (said, as_) := (← valueOf (mkIdent (`_root_ ++ stated)), ← valueOf g)
+    elabCommand (← `(theorem $what ($cd : Adder.Call) : $meant $kernel $cd = $said :=
+      Eq.mp (congrArg (fun $g => $meant $kernel $cd = $as_) $(mkIdent (`_root_ ++ same)))
+        (($proved $m $cd $expr $checked).trans ($link $cd))))
   -- A body with a function of its own starts with one.
   liftTermElabM do
     let body ← whnf (mkProj ``Prod 1 (← whnf (mkConst (under ++ `read))))
@@ -891,5 +960,33 @@ elab "plain_kernel " f:ident : command => do
     let saved ← get
     try discard <| declare name true catch _ => set saved
     if (← get).messages.hasErrors then set saved
+
+/-- `plain_kernel f unrolled 4 8`: as `plain_kernel f`, and for each number
+    given, a power of two, the same once more under `f.by4`, `f.by8`: the
+    kernel read from `f` with each loop whose step does not read the turns
+    left taken that many turns at a time, and after them the turns that
+    remain. Each states `f` as it is written; which is laid out is the
+    optimizer's to choose. A loop whose step reads the turns left, a
+    table's entry among them, stays as it is. -/
+elab "plain_kernel " f:ident " unrolled " ks:num+ : command => do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  -- The kernel as written, unless `plain_kernel f` declared it already.
+  if !(← getEnv).contains (name ++ `read) then
+    if ← declare name false then
+      let saved ← get
+      try discard <| declare name true catch _ => set saved
+      if (← get).messages.hasErrors then set saved
+  for k in ks do
+    let k := k.getNat
+    let e := k.log2
+    unless 2 ≤ k && 2 ^ e == k && e < 256 do
+      throwError "a loop is unrolled 2, 4, 8, ... turns at a time: {k} is no such number"
+    let some by_ ← (unroll e name).run' {}
+      | throwError "{name} has no loop to unroll: none whose count is not written and whose step does not read the turns left"
+    let say := some (name, by_ ++ `same)
+    if ← declare by_ false say then
+      let saved ← get
+      try discard <| declare by_ true say catch _ => set saved
+      if (← get).messages.hasErrors then set saved
 
 end Adder.Read

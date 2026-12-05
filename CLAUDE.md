@@ -298,6 +298,50 @@ Decisions already made; do not reopen them without being asked:
   reads from outside as a residue is read through `ofWord` where it starts
   the loop: no instruction, though measured once at two `SWAP1`s before
   the loop (6 gas, 2 B) with two such values, and at nothing with one.
+- A loop of an ordinary function may be taken several turns at a time.
+  `plain_kernel f unrolled 4 8` (`Read.lean`) declares, beside `f`'s
+  kernel, `f.by4` and `f.by8`: the function with `iterateBy e` in the
+  place of `iterate` at each loop whose step does not read the turns
+  left, in `f` and in what it names (`unroll`), read as any function is.
+  `iterateBy e n init step` (`PlainProps.lean`) is `2 ^ e` steps a turn
+  for `n >> e` turns and then the `n & (2 ^ e - 1)` that remain, a turn
+  each; `iterateBy_eq` says it is `iterate`, whatever the count, and
+  `f.by4.same : @f.by4 = @f` follows by rewriting. So `f.by4.denote`
+  states `f` as written, of another kernel: two loops, the first with a
+  body four times as long. Nothing below the reader changed: the lower
+  and the upper check see a kernel with two loops. A loop whose step
+  reads the turns left, a table's entry among them, stays as it is,
+  since each of its turns is told another number, and so does a loop
+  written with `Build`, which has no reader: such a kernel is written
+  with the longer body by hand. `adder lean <graph> ... --as by1 --form
+  by4=<graph> --turns N` lays out every form and keeps the cheapest by
+  gas at `N` turns of each loop over `--runs` calls plus 200 a byte
+  (`Structured::gas_at`: a count that is a word shifted right takes the
+  turns shifted, one under a mask half the mask); `<name>.form` says
+  which, and the artifact's `function` states the function whichever it
+  was. Without `--turns` a loop is priced at one turn, as every other
+  choice here is, and nothing is unrolled: the turns expected are the
+  example's to say (16 for the arrays of `examples/calldata` and for
+  `powPlain`). Measured, gas at 0, 1, 3, 4, 16 and 32 turns: the array
+  sum 70, 118, 214, 262, 838, 1,606 as written and 129, 177, 273, 243,
+  585, 1,041 by four (73 B and 165 B); `powPlain` 61, 107, 199, 245,
+  797, 1,533 and 123, 169, 261, 214, 487, 851. A call of fewer turns
+  than are taken at a time pays for the second loop's entry, about 60
+  gas. Where a turn is mostly a hash the gain is small against the
+  size: a Merkle path of 32 levels goes from 3,964 gas to 3,541 by four
+  for 253 B in place of 96, and the tree loop of `examples/sphincs`
+  from 7,208 to 6,630 for 511 B in place of 175; at 16 turns and 500
+  calls neither pays, and both stay as written (measured from the
+  unrolled sources, which those examples do not keep). A turn that is
+  several turns has a long body: a loop's layouts are searched all
+  together only where the kernel has one loop and the layouts times the
+  body's operations are at most 24,000 (`emit_shaped`), and where the
+  state a loop starts from is out of reach of the moves allowed, as
+  after another loop, the search for it goes as deep as a call's.
+  `--period k` makes a turn of a straight-line kernel's loop build `k`
+  of the repetitions found: the permutation's, 3,894 B and 17,432 gas,
+  is 3,949 B and 16,202 with two rounds a turn and 4,051 B and 15,250
+  with four (not adopted: `permute-loop` is as it was).
 - A call brings its data, the length of that data and a value (`Call`, in
   `Lang.lean`). The data is bytes, a byte at each offset, and `cd o` is
   the word its 32 bytes from offset `o` make, big end first (`Call.word`,
@@ -764,7 +808,8 @@ the Rust check (`lift.rs`) runs first.
   agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
   `ReadTest.lean` (what the reader reads and what it refuses),
   `PlainProps.lean` (what `Plain.lean`'s definitions come to, for proofs
-  about functions written with them),
+  about functions written with them, and a loop taken several turns at
+  a time),
   `Gen.lean` (untrusted: writes artifact and tamper files).
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop

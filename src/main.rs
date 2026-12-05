@@ -15,6 +15,12 @@
 //!                                                     replace one function body in solc's IR by a `verbatim`
 //!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
 //!
+//! `adder lean ... --form <label>=<graph>`, as many times as there are forms,
+//! takes other graphs of the same kernel, each read from a function that is
+//! the same function (its loops taken several turns at a time, say), lays
+//! each out and keeps the cheapest by gas at `--turns` turns of each loop
+//! over `--runs` calls plus 200 a byte; `<name>.form` then says which, the
+//! first graph's label being what `--as` gives.
 //! `adder lean ... --placed <graph>` takes a second graph, the same kernel
 //! with its functions written in place where they are called, lays out both
 //! and keeps the cheaper; `<name>.form` then says `called` or `placed`.
@@ -282,7 +288,12 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
 /// check against the source as read.
 fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codegen::Options) -> Vec<Build> {
     let (source, g, outputs) = (&kernel.source, &shared.graph, &shared.outputs);
-    let found = period::find(&lower::graph_shapes(g));
+    // A turn of the loop build may take several of the repetitions found.
+    let shapes = lower::graph_shapes(g);
+    let found = period::find(&shapes).and_then(|p| match opt.period {
+        1 => Some(p),
+        k => period::check(&shapes, p.start, k * p.len, p.reps / k).map(|carried| period::Period { start: p.start, len: k * p.len, reps: p.reps / k, carried }),
+    });
     let mut wanted = vec![("flat", None, name.to_string())];
     if let Some(p) = found.as_ref() {
         wanted.push(("loop", Some(p), format!("{name}-loop")));
@@ -335,7 +346,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
 /// fact each of its nodes stands for in the source, and the witness: per
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: bool, placed: Option<&str>) {
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: bool, placed: Option<&str>, first: &str, forms: &[(String, String)]) {
     let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
     std::fs::create_dir_all(outdir).expect("create outdir");
     if !functions.is_empty() {
@@ -345,6 +356,33 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: boo
     // written in place where it is called. Both are laid out, and the
     // cheaper is kept by the measure of every other choice here: gas over
     // the calls expected plus 200 a byte. `<name>.form` says which.
+    if !forms.is_empty() {
+        let mut best: Option<(u128, String, codegen::Structured, adder::words::Words)> = None;
+        for (label, graph) in std::iter::once((first.to_string(), path.to_string())).chain(forms.iter().cloned()) {
+            println!("{name}: as {label}");
+            match Kernel::of(read_graph(&graph), share).laid_out(opt, 0, &label) {
+                Some((built, lowered)) => {
+                    let price = cost(built.gas_at, built.linked().len(), opt.runs);
+                    println!("  [forms] {label}: {} B, modelled gas {} with one turn of each loop and {} with {} expected, cost {price}", built.linked().len(), built.gas, built.gas_at, opt.turns);
+                    if best.as_ref().is_none_or(|kept| price < kept.0) {
+                        best = Some((price, label, built, lowered));
+                    }
+                }
+                None => println!("  [forms] {label}: not laid out"),
+            }
+        }
+        let Some((_, label, built, lowered)) = best else {
+            eprintln!("{name}: no form of the kernel could be laid out");
+            std::process::exit(1)
+        };
+        println!("  [forms] kept: {label}, over {} calls of {} turns", opt.runs, opt.turns);
+        std::fs::write(format!("{outdir}/{name}.form"), format!("{label}\n")).expect("write");
+        std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
+        std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
+        std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
+        std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
+        return;
+    }
     if let Some(placed) = placed {
         let price = |built: &Option<(codegen::Structured, adder::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt.runs));
         println!("{name}: with its functions called");
@@ -368,7 +406,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: boo
         };
         println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
         std::fs::write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" }).expect("write");
-        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None) }) else { unreachable!() };
+        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[]) }) else { unreachable!() };
         std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
         std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
         std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
@@ -525,9 +563,20 @@ fn placed(args: &[String]) -> Option<&str> {
     args.chunks(2).find(|pair| pair[0] == "--placed").map(|pair| pair[1].as_str())
 }
 
+/// The other forms of the kernel: each a label and a graph.
+fn forms(args: &[String]) -> Vec<(String, String)> {
+    let given = args.chunks(2).filter(|pair| pair[0] == "--form");
+    given.map(|pair| pair[1].split_once('=').map(|(label, graph)| (label.to_string(), graph.to_string())).expect("--form <label>=<graph>")).collect()
+}
+
+/// The label of the graph given first, among the forms.
+fn first_form(args: &[String]) -> &str {
+    args.chunks(2).find(|pair| pair[0] == "--as").map_or("called", |pair| pair[1].as_str())
+}
+
 fn options(args: &[String]) -> codegen::Options {
     let mut opt = codegen::Options::default();
-    for pair in args.chunks(2).filter(|pair| pair[0] != "--placed") {
+    for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
             "--share" => {}
@@ -541,6 +590,8 @@ fn options(args: &[String]) -> codegen::Options {
             "--spill" => opt.spill = value,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,
+            "--turns" => opt.turns = value as u64,
+            "--period" => opt.period = value.max(1),
             other => panic!("unknown option {other}"),
         }
     }
@@ -551,7 +602,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..])),
+        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &forms(&args[5..])),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

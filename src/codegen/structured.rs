@@ -78,6 +78,12 @@ pub struct Structured {
     /// What was chosen between ways of laying it out, for whoever reads the
     /// build's report.
     pub notes: Vec<String>,
+    /// Modelled gas where each loop of the kernel's own code takes the
+    /// turns expected of it and not one (`Options::turns`): a count that
+    /// is a word shifted right takes the turns shifted, one that is a word
+    /// under a mask half the mask where the turns are more, any other the
+    /// turns.
+    pub gas_at: u64,
     pub code: Vec<u8>,
     /// Modelled gas of the costlier path.
     pub gas: u64,
@@ -1308,7 +1314,13 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         let all = Shape::all(low.loops[l].init.len());
         let places = best.places[l].clone();
         let together: usize = places.iter().map(|&(from, to)| to + 1 - from).product();
-        if all.len() / 2 * together <= 2000 {
+        // And not too much work: each layout is a build of the whole
+        // kernel, which grows with the body, and of every other loop in
+        // it. A turn that is several turns of the source's loop has a long
+        // body and many places, and the turns that remain are a loop more.
+        let body = low.loops[l].body.ops.len();
+        let counted = low.loops.iter().filter(|lp| lp.count.is_some()).count();
+        if counted == 1 && all.len() / 2 * together <= 2000 && all.len() / 2 * together * body <= 24_000 {
             for shape in all.iter().filter(|shape| shape.at.is_empty()) {
                 let mut at: Vec<usize> = places.iter().map(|&(from, _)| from).collect();
                 loop {
@@ -1367,6 +1379,8 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
 #[allow(clippy::too_many_arguments)]
 fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
     let n = low.ops.len();
+    let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
+    let opt = &Options { deep_entry: several, ..*opt };
     let mut b = Builder::new(low, opt);
     // What a call costs is what the function does.
     let cost_of = |numbers: &[usize], loops: &[crate::lower::LoopLow]| -> HashMap<u32, u32> {
@@ -1820,6 +1834,25 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     };
 
     e.gather_apart();
+    // What the turns expected add to one turn of each loop, in half turns:
+    // a count under a mask is on average half the mask.
+    let halves = |count: u32| -> i64 {
+        let turns = opt.turns;
+        let number = |id: u32| match low.ops[id as usize] {
+            LOp::Num(c) | LOp::Const(c) => Some(c.saturating_to::<u64>()),
+            _ => None,
+        };
+        let shifted = |by: u64| if by < 64 { 2 * (turns >> by) } else { 0 };
+        let masked = |mask: u64| if turns > mask { mask } else { 2 * (turns & mask) };
+        (match low.ops[count as usize] {
+            LOp::Shr(by, _) => shifted(by as u64),
+            LOp::ShrBy(by, _) => number(by).map_or(2 * turns, shifted),
+            LOp::And(a, b) => number(a).or(number(b)).map_or(2 * turns, masked),
+            _ => 2 * turns,
+        }) as i64
+    };
+    let more: i64 = low.loops.iter().enumerate().filter_map(|(l, lp)| lp.count.map(|count| (halves(count) - 2) * e.turns[l] as i64 / 2)).sum();
+    let gas_at = (gas as i64 + more).max(0) as u64;
     let mut jumps = e.rets;
     for (at, label) in e.fixups {
         let target = e.labels[label];
@@ -1827,5 +1860,5 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         e.code[at + 1] = target as u8;
         jumps.push(at);
     }
-    Ok(Structured { notes: Vec::new(), code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top })
+    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top })
 }

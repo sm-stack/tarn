@@ -38,7 +38,7 @@ def sumChecked (cd : Call) (off : Nat) : Outcome :=
   .require (wiszero (wlt size (wadd first (wmul n 32)))) [] <|
   .returns [sumFrom cd first n]
 
-plain_kernel sum
-plain_kernel sumChecked
+plain_kernel sum unrolled 4
+plain_kernel sumChecked unrolled 4
 
 end Calldata

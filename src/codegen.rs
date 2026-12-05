@@ -46,11 +46,22 @@ pub struct Options {
     /// pays no jump: the costlier, or with this the cheaper. The tool does
     /// not know which way a call goes more often.
     pub fall_cheap: bool,
+    /// How many turns a loop whose count is an input is expected to take,
+    /// where forms of a kernel that take its loops several turns at a time
+    /// are compared (`Structured::gas_at`). One, where nothing says: the
+    /// measure of every other choice.
+    pub turns: u64,
+    /// For a straight-line kernel with a repeated part: how many of its
+    /// repetitions one turn of the loop build takes.
+    pub period: usize,
+    /// Set by the layout of a kernel with more than one loop: the search
+    /// for the state a loop starts from may go as deep as a call's.
+    pub deep_entry: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX, land: true, fall_cheap: false }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false }
     }
 }
 
@@ -985,7 +996,7 @@ const CALL_LAYOUTS: usize = 300_000;
 
 /// Every way found to arrange the operands of `op` within the move budget:
 /// (stack before the operation executes, cost of the moves, their bytes).
-fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
     // A call of many arguments: each in its turn, a number pushed and a
     // value copied. The search below would look at every layout six moves
     // and more away; what this leaves of a value read for the last time
@@ -1024,7 +1035,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
     let mut goals = Vec::new();
     // A call takes all its arguments at once, in the function's order: the
     // search goes as deep as that may take, where nothing is found sooner.
-    let deepest = if op.call.is_some() { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
+    let deepest = if op.call.is_some() || deep { opt.max_moves.max(2 * op.req.len() + 2).min(10) } else { opt.max_moves };
     let mut last = deepest;
     for depth in 0..=deepest {
         if depth > last {
@@ -1093,11 +1104,15 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
         frontier = next;
         // A call's search goes deep: one that has looked at this many
         // layouts and found none is of arguments out of a DUP's reach.
-        if op.call.is_some() && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
+        if (op.call.is_some() || deep) && goals.is_empty() && nodes.len() > CALL_LAYOUTS {
             break;
         }
     }
-    WORK.with(|work| work.set(work.get() + nodes.len() as u64));
+    // A search that went deep where the first found nothing is not counted:
+    // what a build is given to try next stays what it was.
+    if !deep {
+        WORK.with(|work| work.set(work.get() + nodes.len() as u64));
+    }
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
 }
 
@@ -1214,7 +1229,7 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
 
         let mut best: HashMap<Vec<u32>, State> = HashMap::new();
         for state in &beam {
-            for (mut stack, moves_cost, mut bytes) in arrangements(&state.stack, op, need, &dup_ok, opt) {
+            for (mut stack, moves_cost, mut bytes) in arrangements(&state.stack, op, need, &dup_ok, opt, false) {
                 stack.truncate(stack.len() - op.req.len());
                 if let Some(result) = op.result {
                     stack.push(result);
@@ -1227,6 +1242,29 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                 }
                 let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit, call: op.call }));
                 best.insert(stack.clone(), State { stack, cost, code });
+            }
+        }
+        // Where no arrangement is within the moves allowed for the state a
+        // loop starts from (`tidy`) in a kernel of several loops, where it
+        // lies as the loop before left it: the search goes as deep as a
+        // call's does. Not elsewhere: a build that cannot be laid out has
+        // to fail soon, and one that could not be must not come to be.
+        if best.is_empty() && op.call.is_none() && tidy && opt.deep_entry {
+            for state in &beam {
+                for (mut stack, moves_cost, mut bytes) in arrangements(&state.stack, op, need, &dup_ok, opt, true) {
+                    stack.truncate(stack.len() - op.req.len());
+                    if let Some(result) = op.result {
+                        stack.push(result);
+                    }
+                    stack.extend(&op.more);
+                    bytes.extend_from_slice(&op.tail);
+                    let cost = state.cost + moves_cost + op.gas;
+                    if best.get(&stack).is_some_and(|s| s.cost <= cost) {
+                        continue;
+                    }
+                    let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit, call: op.call }));
+                    best.insert(stack.clone(), State { stack, cost, code });
+                }
             }
         }
         if best.is_empty() {

@@ -3,8 +3,12 @@ What the definitions of `Plain.lean` come to, for proofs about functions
 written with them: that a function is the specification it was written
 from, say. Nothing here is read to trust a bytecode theorem.
 
-Not here: anything about `iterate`, the words, or the arithmetic modulo a
-number.
+Also what the reader unrolls a loop with (`Read.lean`, `plain_kernel f
+unrolled`): `iterateBy`, a loop taken several turns at a time, and that it
+is the loop (`iterateBy_eq`). A theorem about a kernel read so still
+states the function as written, with `iterate`.
+
+Not here: anything about the words or the arithmetic modulo a number.
 -/
 import Adder.Plain
 
@@ -43,6 +47,71 @@ theorem and_mask : ∀ (k r : Nat), r < 2 ^ k → r &&& (2 ^ k - 1) = r
           omega
       omega
 
+/-- The low `e` bits of a number are its remainder by 2^e. Core has this
+    with the axiom of choice too. -/
+theorem and_low : ∀ (e n : Nat), n &&& (2 ^ e - 1) = n % 2 ^ e
+  | 0, n => by simp [Nat.mod_one]
+  | e + 1, n => by
+      have hpos : 0 < 2 ^ e := Nat.pow_pos (by decide)
+      have hp : 2 ^ (e + 1) = 2 * 2 ^ e := by rw [Nat.pow_succ, Nat.mul_comm]
+      have hd : (n &&& (2 ^ (e + 1) - 1)) / 2 = (n / 2) % 2 ^ e := by
+        rw [Nat.and_div_two, show (2 ^ (e + 1) - 1) / 2 = 2 ^ e - 1 by omega]
+        exact and_low e (n / 2)
+      have hm : (n &&& (2 ^ (e + 1) - 1)) % 2 = n % 2 := by
+        have h1 := @Nat.and_mod_two_eq_one n (2 ^ (e + 1) - 1)
+        have hodd : (2 ^ (e + 1) - 1) % 2 = 1 := by omega
+        by_cases hr : n % 2 = 1
+        · rw [hr]; exact h1.mpr ⟨hr, hodd⟩
+        · have : ¬(n &&& (2 ^ (e + 1) - 1)) % 2 = 1 := fun h => hr (h1.mp h).1
+          omega
+      have h3 : n % 2 ^ (e + 1) = 2 * ((n / 2) % 2 ^ e) + n % 2 := by
+        rw [hp]
+        have hlt := Nat.mod_lt n (show 0 < 2 * 2 ^ e by omega)
+        have hn := Nat.div_add_mod n (2 * 2 ^ e)
+        rw [Nat.mul_assoc] at hn
+        have hhalf : n / 2 = 2 ^ e * (n / (2 * 2 ^ e)) + n % (2 * 2 ^ e) / 2 := by omega
+        have hmod : (n / 2) % 2 ^ e = n % (2 * 2 ^ e) / 2 := by
+          rw [hhalf, Nat.mul_add_mod, Nat.mod_eq_of_lt (by omega)]
+        omega
+      omega
+
+/-! ### A loop taken several turns at a time -/
+
+/-- `g` applied `k` times. -/
+def times {σ : Type} : Nat → (σ → σ) → σ → σ
+  | 0, _, s => s
+  | k + 1, g, s => times k g (g s)
+
+/-- A loop whose step does not read the turns left, `2 ^ e` turns at a
+    time, and then the turns that remain one at a time. What the reader
+    reads in the place of `iterate` where it is asked to unroll: the count
+    of each loop is a shift and a mask of the count given. -/
+def iterateBy {σ : Type} (e n : Nat) (init : σ) (step : Nat → σ → σ) : σ :=
+  iterate (wand n (2 ^ e - 1)) (iterate (wshr e n) init fun _ => times (2 ^ e) (step 0)) step
+
+theorem iterate_const {σ : Type} (g : σ → σ) : ∀ (n : Nat) (s : σ), iterate n s (fun _ => g) = times n g s
+  | 0, _ => rfl
+  | n + 1, s => by rw [iterate, times, iterate_const g n]
+
+theorem times_add {σ : Type} (g : σ → σ) : ∀ (a b : Nat) (s : σ), times (a + b) g s = times b g (times a g s)
+  | 0, b, s => by rw [Nat.zero_add]; rfl
+  | a + 1, b, s => by rw [Nat.succ_add, times, times_add g a b]; rfl
+
+theorem times_mul {σ : Type} (g : σ → σ) (k : Nat) : ∀ (q : Nat) (s : σ), times (q * k) g s = times q (times k g) s
+  | 0, s => by rw [Nat.zero_mul]; rfl
+  | q + 1, s => by rw [Nat.succ_mul, Nat.add_comm, times_add, times, times_mul g k q]
+
+/-- UNROLL. A loop whose step does not read the turns left is the same
+    loop taken `2 ^ e` turns at a time: whatever the count, the turns are
+    as many. -/
+theorem iterateBy_eq {σ : Type} (e : Nat) (he : e < 256) (n : Nat) (init : σ) (g : σ → σ) :
+    iterateBy e n init (fun _ => g) = iterate n init (fun _ => g) := by
+  unfold iterateBy
+  rw [iterate_const, iterate_const, iterate_const]
+  have hq : wshr e n = n / 2 ^ e := by simp [wshr, he]
+  have hr : wand n (2 ^ e - 1) = n % 2 ^ e := and_low e n
+  rw [hq, hr, ← times_mul, ← times_add, Nat.div_add_mod']
+
 /-- While the turns left are at most the table's length, `Mod.entry` is the
     entry before that position: the last turn reads `table[0]`, and a loop
     of `table.length` turns reads the whole table, from its end. -/
@@ -69,3 +138,7 @@ end Adder
 /-- info: 'Adder.entryAt_of_le' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.entryAt_of_le
+
+/-- info: 'Adder.iterateBy_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.iterateBy_eq

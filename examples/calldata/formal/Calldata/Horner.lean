@@ -38,7 +38,7 @@ def hornerChecked (cd : Call) (x off : Nat) : Outcome :=
   .require (wiszero (wlt size (wadd last 32))) [] <|
   .returns [hornerFrom cd x last n]
 
-plain_kernel horner
-plain_kernel hornerChecked
+plain_kernel horner unrolled 4
+plain_kernel hornerChecked unrolled 4
 
 end Calldata

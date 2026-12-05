@@ -674,4 +674,35 @@ def usesAsks (x : Nat) : Outcome := asks (wadd x 1)
 #guard_msgs in
 plain_kernel usesAsks
 
+/-! ### A loop taken several turns at a time
+
+`plain_kernel f unrolled 4` reads `f` once more with each loop whose step
+does not read the turns left taken four turns at a time, and then the
+turns that remain: `f.by4`, whose theorem states `f` as it is written. -/
+
+def addUp (cd : Call) (first n : Nat) : Nat :=
+  (iterate n (0, first) fun _ ((acc, at_) : Nat × Nat) => (wadd acc (cd at_), wadd at_ 32)).1
+
+plain_kernel addUp unrolled 4
+
+/-- The function read is the function: the loop four turns at a time is the loop. -/
+example : @addUp.by4 = @addUp := addUp.by4.same
+
+/-- The kernel is another, of two loops, and its theorem states `addUp`. -/
+example (cd : Call) : denote addUp.by4.kernel cd = [addUp cd (cd 4) (cd 36)] := addUp.by4.denote cd
+
+example : (compile addUp.kernel).bodies.length = 1 ∧ (compile addUp.by4.kernel).bodies.length = 2 := by decide
+
+/-- A step that reads the turns left, here for a table's entry, is not
+    taken several at a time: each turn is told another number. -/
+def byTable (x n : Nat) : Nat := iterate n (felt x) fun r acc => fadd (entryAt [3, 5, 7] r) acc
+
+/-- error: Adder.ReadTest.byTable has no loop to unroll: none whose count is not written and whose step does not read the turns left -/
+#guard_msgs in
+plain_kernel byTable unrolled 4
+
+/-- error: a loop is unrolled 2, 4, 8, ... turns at a time: 3 is no such number -/
+#guard_msgs in
+plain_kernel addUp unrolled 3
+
 end Adder.ReadTest

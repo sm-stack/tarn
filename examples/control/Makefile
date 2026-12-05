@@ -51,7 +51,7 @@ tamper: lean
 	cd formal && $(GEN) pow tamper-facts Control.PowFactsTamper Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan PowFactsTamper.lean
 	cd formal && $(GEN) rounds tamper-facts Control.RoundsFactsTamper Control.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.plan RoundsFactsTamper.lean
 	cd formal && $(GEN) rounds-plain tamper Control.RoundsPlainTamper Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.plan RoundsPlainTamper.lean
-	cd formal && $(GEN) pow-plain tamper-facts Control.PowPlainFactsTamper Control.PowPlainArtifact ../artifacts/pow-plain.hex ../artifacts/pow-plain.ir ../artifacts/pow-plain.facts ../artifacts/pow-plain.plan PowPlainFactsTamper.lean
+	cd formal && $(GEN) pow-plain-$$(cat ../artifacts/pow-plain.form) tamper-facts Control.PowPlainFactsTamper Control.PowPlainArtifact ../artifacts/pow-plain.hex ../artifacts/pow-plain.ir ../artifacts/pow-plain.facts ../artifacts/pow-plain.plan PowPlainFactsTamper.lean
 	cd formal && lake env lean RoundsTamper.lean && lake env lean PowFactsTamper.lean && lake env lean RoundsFactsTamper.lean && lake env lean PickFactsTamper.lean
 	cd formal && lake env lean RoundsPlainTamper.lean && lake env lean PowPlainFactsTamper.lean
 	# The kernel written with `Build` over another modulus: its table and
@@ -92,9 +92,9 @@ diff: tools harness
 	# must revert. The eighth turn reads the constant above the modulus.
 	$(EVMRUN) diff $(OUT)/GoldRounds.json artifacts/gold-rounds.hex 2 5000 $(GOLD) cap:1:9
 	$(EVMRUN) diff $(OUT)/GoldRounds.json artifacts/gold-rounds.hex 2 1000 $(GOLD) cap:1:40
-	# The loops read from plain functions compile to the same bytes; they are
-	# run all the same.
-	cmp artifacts/pow.hex artifacts/pow-plain.hex
+	# The table loop read from a plain function compiles to the same bytes as
+	# the one written with `Build`; it is run all the same. The power's loop
+	# is unrolled where it is read from a function, and is other bytes.
 	cmp artifacts/rounds.hex artifacts/rounds-plain.hex
 	$(EVMRUN) diff $(OUT)/Pow.json artifacts/pow-plain.hex 2 5000 $(POW) cap:1:300
 	$(EVMRUN) diff $(OUT)/Rounds.json artifacts/rounds-plain.hex 2 5000 $(ROUNDS) cap:1:17
@@ -124,8 +124,13 @@ regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Pick Control.Pow Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain hash-rounds two-hashes; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower tower-plain two-picks two-picks-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain hash-rounds two-hashes pow-plain-by4 pow-plain-by8; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in pick pow rounds gold-rounds rounds-plain two-powers tower tower-plain two-picks two-picks-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	# The loop of `powPlain` may be taken several turns at a time: the kernel
+	# is read as written and 4 and 8 turns at a time, and the cheapest is
+	# kept by gas at 16 turns; `pow-plain.form` says which. `pow`, written
+	# with `Build`, stays a turn at a time.
+	$(ADDER) lean out/pow-plain.graph artifacts pow-plain --as by1 --form by4=out/pow-plain-by4.graph --form by8=out/pow-plain-by8.graph --turns 16
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
@@ -154,7 +159,7 @@ proofs:
 	cd formal && $(GEN) two-hashes structured Control.TwoHashesArtifact ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.facts ../artifacts/two-hashes.plan Control/TwoHashesArtifact.lean
 	cd formal && $(GEN) tower-plain structured Control.TowerPlainArtifact ../artifacts/tower-plain.hex ../artifacts/tower-plain.ir ../artifacts/tower-plain.facts ../artifacts/tower-plain.plan Control/TowerPlainArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean
-	cd formal && $(GEN) pow-plain structured Control.PowPlainArtifact ../artifacts/pow-plain.hex ../artifacts/pow-plain.ir ../artifacts/pow-plain.facts ../artifacts/pow-plain.plan Control/PowPlainArtifact.lean
+	cd formal && $(GEN) pow-plain-$$(cat ../artifacts/pow-plain.form) structured Control.PowPlainArtifact ../artifacts/pow-plain.hex ../artifacts/pow-plain.ir ../artifacts/pow-plain.facts ../artifacts/pow-plain.plan Control/PowPlainArtifact.lean
 	cd formal && $(GEN) rounds-plain structured Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.facts ../artifacts/rounds-plain.plan Control/RoundsPlainArtifact.lean
 	cd formal && $(GEN) pick structured Control.PickArtifact ../artifacts/pick.hex ../artifacts/pick.ir ../artifacts/pick.facts ../artifacts/pick.plan Control/PickArtifact.lean
 	cd formal && $(GEN) pow structured Control.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan Control/PowArtifact.lean
