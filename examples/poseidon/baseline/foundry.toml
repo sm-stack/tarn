@@ -10,8 +10,7 @@ evm_version = "osaka"
 bytecode_hash = "none"
 cbor_metadata = false
 remappings = ["src/=src/"]
-# The addresses poseidon-solidity deploys its libraries to on every chain.
+# The address poseidon-solidity deploys its library to on every chain.
 libraries = [
     "src/PoseidonT3.sol:PoseidonT3:0x3333333C0A88F9BE4fd23ed0536F9B6c427e3B93",
-    "src/PoseidonT4.sol:PoseidonT4:0x4443338EF595F44e0121df4C21102677B142ECF0",
 ]
