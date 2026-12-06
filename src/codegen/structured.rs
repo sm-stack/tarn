@@ -2113,7 +2113,10 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             let fed_end = if fed.is_empty() { 0 } else { fed_top };
             let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
             let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(fed_end).max(tables);
-            at.cost as u64 + 5 + memory_gas(top.div_ceil(32) as u64)
+            // The length and the offset pushed, the first a PUSH0 where
+            // nothing is returned.
+            let end = if low.outputs.is_empty() { 4 } else { 5 };
+            at.cost as u64 + end + memory_gas(top.div_ceil(32) as u64)
         }
         Some((start, end)) => {
             // The entry is a JUMPDEST; the last piece ends at the JUMP back.
