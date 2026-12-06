@@ -25,9 +25,9 @@ EDGES   := 0800000000000011000000000000000000000000000000000000000000000000 \
            1000000000000022000000000000000000000000000000000000000000000002 \
            ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
-.PHONY: check lean tamper diff gas regen proofs consts tools
+.PHONY: check lean tamper diff cost gas regen proofs consts tools
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -66,6 +66,15 @@ diff: tools
 	{ echo 00; echo 00000000000000000000000000000000000000000000000000000000000003; } > out/short.txt
 	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 0 $(COMPUTE) in:out/short.txt
 	$(EVMRUN) diff $(DEPLOYED) artifacts/column.hex 1 0 5ed86d in:out/short.txt
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The contract
+# has no such file.
+cost: tools
+	$(EVMRUN) cost artifacts/pedersen-x.hex artifacts/pedersen-x.gas 1 1000 $(COMPUTE)
 
 gas: tools
 	@x=0000000000000000000000000000000000000000000000000000000000000003; \

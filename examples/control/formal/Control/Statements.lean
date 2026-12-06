@@ -36,6 +36,7 @@ import Control.TowerPlainArtifact
 import Control.TwoPicksArtifact
 import Control.TwoPicksPlainArtifact
 import Control.TwoWaysPlainArtifact
+import Control.SkipWayPlainArtifact
 import Control.HashRoundsArtifact
 import Control.TwoHashesArtifact
 
@@ -267,6 +268,24 @@ theorem twoWaysPlain_bytecode (cd : Call) :
 /-- info: 'Control.twoWaysPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms twoWaysPlain_bytecode
+
+/-! A chain of tests of one word in the kernel's own code, whose side for 0
+    computes nothing (`skipWayPlain`): the table's byte for 0 leads to
+    where the sides meet, and the word tested may be any word. A plain
+    function of words: no modulus is read. -/
+
+/-- The bytes compiled from `skipWayPlain`. -/
+def skipWayPlainCode : List Nat := SkipWayPlainArtifact.code
+
+/-- On every calldata the code returns `skipWayPlain` of the two argument words. -/
+theorem skipWayPlain_bytecode (cd : Call) :
+    Returns cd skipWayPlainCode [skipWayPlain (cd 4) (cd 36)] := by
+  have h : Returns cd skipWayPlainCode (denote skipWayPlain.kernel cd) := SkipWayPlainArtifact.returns cd
+  rwa [skipWayPlain.denote] at h
+
+/-- info: 'Control.skipWayPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms skipWayPlain_bytecode
 
 /-! Functions that write memory. `hashRounds` is a loop that reads a table
     and, in each turn, calls a function that hashes two words: the table

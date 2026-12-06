@@ -15,9 +15,9 @@ SELECT  := 3e99c395
 # requireValidPublicKey(uint256,uint256)
 REQUIRE := a91e37a2
 
-.PHONY: check lean tamper diff gas regen proofs tools harness
+.PHONY: check lean tamper diff cost gas regen proofs tools harness
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -53,6 +53,20 @@ diff: tools harness
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 5000 $(SELECT) in:out/points.txt
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 5000 $(REQUIRE) in:out/points-require.txt
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 1000 deadbeef
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The costlier
+# path is a point on the curve, which the points written first reach.
+cost: tools
+	mkdir -p out
+	$(POINTS) 1000 > out/points.txt
+	$(POINTS) 1000 require > out/points-require.txt
+	$(EVMRUN) cost artifacts/key.hex artifacts/key.gas 2 0 $(SELECT) in:out/points.txt
+	$(EVMRUN) cost artifacts/key-early.hex artifacts/key-early.gas 2 0 $(SELECT) in:out/points.txt
+	$(EVMRUN) cost artifacts/key-require.hex artifacts/key-require.gas 2 0 $(REQUIRE) in:out/points-require.txt
 
 gas: tools harness
 	mkdir -p out

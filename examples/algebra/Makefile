@@ -26,9 +26,9 @@ PACKED  := c8a4ac9c
 BELOW4  := cap:0:2130706433 cap:1:2130706433 cap:2:2130706433 cap:3:2130706433 cap:4:2130706433 cap:5:2130706433 cap:6:2130706433 cap:7:2130706433
 BELOW5  := $(BELOW4) cap:8:2130706433 cap:9:2130706433
 
-.PHONY: check lean tamper diff gas regen proofs tools harness
+.PHONY: check lean tamper diff cost gas regen proofs tools harness
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -66,6 +66,21 @@ tamper: lean
 	cd formal && lake env lean Packed4Tamper.lean
 	grep -q "one bit of the modulus" formal/Tamper.lean
 	grep -q "one bit of the modulus" formal/GoldTamper.lean
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The contract of
+# two functions has no such file.
+cost: tools
+	$(EVMRUN) cost artifacts/plain.hex artifacts/plain.gas 2 1000 $(PLAIN)
+	$(EVMRUN) cost artifacts/both.hex artifacts/both.gas 2 1000 $(BOTH)
+	$(EVMRUN) cost artifacts/gold.hex artifacts/gold.gas 3 1000 $(GOLD)
+	$(EVMRUN) cost artifacts/ext4.hex artifacts/ext4.gas 8 1000 $(EXT4)
+	$(EVMRUN) cost artifacts/ext5.hex artifacts/ext5.gas 10 1000 $(EXT5)
+	$(EVMRUN) cost artifacts/packed4.hex artifacts/packed4.gas 2 1000 $(PACKED)
+	$(EVMRUN) cost artifacts/packed5.hex artifacts/packed5.gas 2 1000 $(PACKED)
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Plain.json artifacts/plain.hex 2 5000 $(PLAIN)

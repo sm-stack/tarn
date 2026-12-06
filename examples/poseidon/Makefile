@@ -24,9 +24,9 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
            30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001 \
            ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
-.PHONY: check lean tamper diff regen proofs consts tools harness
+.PHONY: check lean tamper diff cost regen proofs consts tools harness
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -61,6 +61,15 @@ diff: tools harness
 	for a in $(EDGES); do for b in $(EDGES); do for c in $(EDGES); do echo "$$a$$b$$c"; done; done; done > out/edges3.txt
 	$(EVMRUN) diff baseline/deployed/PoseidonT4.hex artifacts/t4.hex 3 5000 $(T4) in:out/edges3.txt
 	$(EVMRUN) diff baseline/deployed/PoseidonT4.hex $(OUT)/Caller4.json 3 5000 $(T4) $(T4_AT)=artifacts/t4.hex
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn.
+cost: tools
+	$(EVMRUN) cost artifacts/t3.hex artifacts/t3.gas 2 1000 $(T3)
+	$(EVMRUN) cost artifacts/t4.hex artifacts/t4.gas 3 1000 $(T4)
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean

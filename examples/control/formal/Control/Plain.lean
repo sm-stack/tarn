@@ -82,4 +82,13 @@ def twoWaysPlain (n k x : Nat) : Nat := wadd (wayOf n x) (wayOf k x)
 
 plain_kernel twoWaysPlain
 
+/-- Seven more than one of four words by `n`: `x` itself at 0, `3 * x` at 1,
+    `x xor 5` at 2 and `not x` at any other word. The chain of tests is in
+    the kernel's own code, `n` may be any word, and the side for 0 computes
+    nothing: the table's byte for 0 leads to where the sides meet. -/
+def skipWayPlain (n x : Nat) : Nat :=
+  wadd 7 <| choose (weq n 0) x <| choose (weq n 1) (wmul x 3) <| choose (weq n 2) (wxor x 5) (wnot x)
+
+plain_kernel skipWayPlain
+
 end Control

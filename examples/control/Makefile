@@ -24,14 +24,16 @@ TOWER   := 1162b845
 PICKS   := 5ed0a53f
 # twoWays(uint256,uint256,uint256)
 WAYS    := 31da2af8
+# skipWay(uint256,uint256)
+SKIP    := f27a368c
 # hashRounds(uint256,uint256)
 HROUNDS := 49f411fd
 # twoHashes(uint256,uint256)
 HASHES  := a590b2c6
 
-.PHONY: check lean tamper diff regen proofs tools harness forms
+.PHONY: check lean tamper diff cost regen proofs tools harness forms
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -82,12 +84,37 @@ tamper: lean
 	# to be another node.
 	cd formal && $(GEN) two-ways-plain tamper-calls Control.TwoWaysCallsTamper ../artifacts/two-ways-plain.hex ../artifacts/two-ways-plain.ir ../artifacts/two-ways-plain.plan TwoWaysCallsTamper.lean table places node return result
 	cd formal && lake env lean TwoWaysCallsTamper.lean
+	# The same three where the chain is in the kernel's own code, the word
+	# may be any word and the side for 0 has no code: its byte leads to
+	# where the sides meet.
+	cd formal && $(GEN) skip-way-plain tamper-calls Control.SkipWayCallsTamper ../artifacts/skip-way-plain.hex ../artifacts/skip-way-plain.ir ../artifacts/skip-way-plain.plan SkipWayCallsTamper.lean table places node
+	cd formal && lake env lean SkipWayCallsTamper.lean
 	# A function that writes memory: after a call of it, what the caller
 	# remembered where the function may write is no longer known. The state
 	# that still remembers it, where the caller's own word would be found
 	# again under what the function wrote, is refused.
 	cd formal && $(GEN) two-hashes tamper-calls Control.TwoHashesCallsTamper ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.plan TwoHashesCallsTamper.lean forgotten region return result
 	cd formal && lake env lean TwoHashesCallsTamper.lean
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The counts
+# are those of `diff`; a chain of tests is run on words below 5, which
+# reach each of its sides.
+cost: tools
+	$(EVMRUN) cost artifacts/pick.hex artifacts/pick.gas 2 1000 $(PICK)
+	for k in pow pow-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 1000 $(POW) cap:1:300 || exit 1; done
+	for k in rounds rounds-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 1000 $(ROUNDS) cap:1:17 || exit 1; done
+	$(EVMRUN) cost artifacts/gold-rounds.hex artifacts/gold-rounds.gas 2 1000 $(GOLD) cap:1:9
+	for k in two-powers two-powers-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 1000 $(TWO) cap:1:60 || exit 1; done
+	for k in tower tower-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 3 1000 $(TOWER) cap:1:20 cap:2:6 || exit 1; done
+	for k in two-picks two-picks-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 3 1000 $(PICKS) cap:0:2 cap:1:2 || exit 1; done
+	$(EVMRUN) cost artifacts/two-ways-plain.hex artifacts/two-ways-plain.gas 3 1000 $(WAYS) cap:0:5 cap:1:5
+	$(EVMRUN) cost artifacts/skip-way-plain.hex artifacts/skip-way-plain.gas 2 1000 $(SKIP) cap:0:5
+	$(EVMRUN) cost artifacts/hash-rounds.hex artifacts/hash-rounds.gas 2 1000 $(HROUNDS) cap:1:17
+	$(EVMRUN) cost artifacts/two-hashes.hex artifacts/two-hashes.gas 2 1000 $(HASHES)
 
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/Pick.json artifacts/pick.hex 2 5000 $(PICK)
@@ -126,6 +153,10 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/TwoWays.json artifacts/two-ways-plain.hex 3 5000 $(WAYS)
 	$(EVMRUN) diff $(OUT)/TwoWays.json artifacts/two-ways-plain.hex 3 5000 $(WAYS) cap:0:5 cap:1:5
 	$(EVMRUN) diff $(OUT)/TwoWays.json artifacts/two-ways-plain.hex 3 5000 $(WAYS) cap:0:40 cap:1:40
+	# A chain whose side for 0 has no code: any word, and words below 5 and 40.
+	$(EVMRUN) diff $(OUT)/SkipWay.json artifacts/skip-way-plain.hex 2 5000 $(SKIP)
+	$(EVMRUN) diff $(OUT)/SkipWay.json artifacts/skip-way-plain.hex 2 5000 $(SKIP) cap:0:5
+	$(EVMRUN) diff $(OUT)/SkipWay.json artifacts/skip-way-plain.hex 2 5000 $(SKIP) cap:0:40
 	# A loop that reads a table and calls a function that writes memory: up
 	# to the sixteen turns the table has, then counts that must revert. And
 	# a call of that function after the kernel's own hash.
@@ -137,8 +168,8 @@ regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Pick Control.Pow Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain two-ways-plain hash-rounds two-hashes pow-plain-by4 pow-plain-by8; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in pick pow rounds gold-rounds rounds-plain two-powers tower tower-plain two-picks two-picks-plain two-ways-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in pick pow rounds gold-rounds pow-plain rounds-plain two-powers tower two-powers-plain two-powers-plain-placed tower-plain two-picks two-picks-plain two-ways-plain skip-way-plain hash-rounds two-hashes pow-plain-by4 pow-plain-by8; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in pick pow rounds gold-rounds rounds-plain two-powers tower tower-plain two-picks two-picks-plain two-ways-plain skip-way-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# The loop of `powPlain` may be taken several turns at a time: the kernel
 	# is read as written and 4 and 8 turns at a time, and the cheapest is
 	# kept by gas at 16 turns; `pow-plain.form` says which. `pow`, written
@@ -169,6 +200,7 @@ proofs:
 	cd formal && $(GEN) two-picks structured Control.TwoPicksArtifact ../artifacts/two-picks.hex ../artifacts/two-picks.ir ../artifacts/two-picks.facts ../artifacts/two-picks.plan Control/TwoPicksArtifact.lean
 	cd formal && $(GEN) two-picks-plain structured Control.TwoPicksPlainArtifact ../artifacts/two-picks-plain.hex ../artifacts/two-picks-plain.ir ../artifacts/two-picks-plain.facts ../artifacts/two-picks-plain.plan Control/TwoPicksPlainArtifact.lean
 	cd formal && $(GEN) two-ways-plain structured Control.TwoWaysPlainArtifact ../artifacts/two-ways-plain.hex ../artifacts/two-ways-plain.ir ../artifacts/two-ways-plain.facts ../artifacts/two-ways-plain.plan Control/TwoWaysPlainArtifact.lean
+	cd formal && $(GEN) skip-way-plain structured Control.SkipWayPlainArtifact ../artifacts/skip-way-plain.hex ../artifacts/skip-way-plain.ir ../artifacts/skip-way-plain.facts ../artifacts/skip-way-plain.plan Control/SkipWayPlainArtifact.lean
 	cd formal && $(GEN) hash-rounds structured Control.HashRoundsArtifact ../artifacts/hash-rounds.hex ../artifacts/hash-rounds.ir ../artifacts/hash-rounds.facts ../artifacts/hash-rounds.plan Control/HashRoundsArtifact.lean
 	cd formal && $(GEN) two-hashes structured Control.TwoHashesArtifact ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.facts ../artifacts/two-hashes.plan Control/TwoHashesArtifact.lean
 	cd formal && $(GEN) tower-plain structured Control.TowerPlainArtifact ../artifacts/tower-plain.hex ../artifacts/tower-plain.ir ../artifacts/tower-plain.facts ../artifacts/tower-plain.plan Control/TowerPlainArtifact.lean

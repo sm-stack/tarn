@@ -17,9 +17,9 @@ HORNER  := e9aa1ef4
 # peek(uint256)
 PEEK    := 7861d269
 
-.PHONY: check lean tamper diff regen proofs tools harness
+.PHONY: check lean tamper diff cost regen proofs tools harness
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -49,6 +49,20 @@ tamper: lean
 
 # Random words are no array, so calls laid out as Solidity's ABI lays an
 # array out go first, each with the answer.
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The calls
+# are arrays of many lengths, so each loop takes two turns in some.
+cost: tools
+	mkdir -p out
+	$(INPUTS) sum 5000 > out/sum.txt
+	$(INPUTS) horner 5000 > out/horner.txt
+	for k in sum-build sum sum-checked; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 1 0 $(SUM) in:out/sum.txt || exit 1; done
+	for k in horner horner-checked; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 0 $(HORNER) in:out/horner.txt || exit 1; done
+	$(EVMRUN) cost artifacts/peek.hex artifacts/peek.gas 1 1000 $(PEEK) cap:0:3
+
 diff: tools harness
 	mkdir -p out
 	$(INPUTS) sum 5000 > out/sum.txt

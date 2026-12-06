@@ -20,9 +20,9 @@ AT      := 68b03208
 # stepAt(bytes32,bytes32,uint256)
 STEP    := 812a40ec
 
-.PHONY: check lean tamper diff gas regen proofs tools harness
+.PHONY: check lean tamper diff cost gas regen proofs tools harness
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -55,6 +55,21 @@ tamper: lean
 	grep -q "a word of a hash stored in another place" formal/PairTamper.lean
 	grep -q "a hash said to be another source node" formal/VerifyFactsTamper.lean
 	grep -q "a number added said to make the node the source makes a step before" formal/VerifyFactsTamper.lean
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The paths
+# are of every depth up to 40.
+cost: tools
+	mkdir -p out
+	$(PATHS) paths 5000 > out/paths.txt
+	$(PATHS) paths-at 5000 > out/paths-at.txt
+	for k in verify verify-checked; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 3 0 $(VERIFY) in:out/paths.txt || exit 1; done
+	$(EVMRUN) cost artifacts/verify-at.hex artifacts/verify-at.gas 4 0 $(AT) in:out/paths-at.txt
+	$(EVMRUN) cost artifacts/pair.hex artifacts/pair.gas 2 1000 $(PAIR)
+	$(EVMRUN) cost artifacts/step-at.hex artifacts/step-at.gas 3 1000 $(STEP)
 
 # Random words are no path that leads anywhere, so paths of every depth up
 # to 40 go first, most of them leading to their root.

@@ -27,9 +27,9 @@ LEAF    := c7d8d8d2
 VERIFY  := 2bf6eda8
 VERIFIER := baseline/out-r200/LeanSphincsLayeredAsm.sol/LeanSphincsLayeredAsm.json
 
-.PHONY: check lean tamper diff gas regen proofs tools harness spec model
+.PHONY: check lean tamper diff cost gas regen proofs tools harness spec model
 
-check: lean tamper diff spec model
+check: lean tamper diff cost spec model
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -104,6 +104,26 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
 	$(INPUTS) leaf 5000 > out/leaf.txt
 	$(EVMRUN) diff $(OUT)/Leaf.json artifacts/leaf.hex 38 0 $(LEAF) in:out/leaf.txt
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The leaf's
+# costlier path is three steps left in every chain, which no call of
+# `diff` takes: it is run on the one call that does.
+cost: tools
+	mkdir -p out
+	$(INPUTS) climb8 5000 > out/climb8.txt
+	$(INPUTS) climb 5000 > out/climb.txt
+	$(INPUTS) chain 5000 > out/chain.txt
+	cut -c1-128 out/chain.txt | sed 's/$$/0000000000000000000000000000000000000000000000000000000000000003/' > out/chain3.txt
+	$(INPUTS) leafone 0 > out/leaf-dearest.txt
+	$(EVMRUN) cost artifacts/climb8.hex artifacts/climb8.gas 10 0 $(CLIMB8) in:out/climb8.txt
+	$(EVMRUN) cost artifacts/climb.hex artifacts/climb.gas 6 0 $(CLIMB) in:out/climb.txt
+	$(EVMRUN) cost artifacts/chain.hex artifacts/chain.gas 3 0 $(CHAIN) in:out/chain.txt
+	$(EVMRUN) cost artifacts/chain3.hex artifacts/chain3.gas 3 0 $(CHAIN) in:out/chain3.txt
+	$(EVMRUN) cost artifacts/leaf.hex artifacts/leaf.gas 38 0 $(LEAF) in:out/leaf-dearest.txt
 
 # `baseline/kat.txt` holds the verifier's six known answers, a line each:
 # the public key (root, then P), the message and the signature. The

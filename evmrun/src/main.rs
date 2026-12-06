@@ -25,6 +25,18 @@
 //!                                                             among them (what computes the place is
 //!                                                             counted as computing); and calls of the
 //!                                                             code's own functions there and back
+//!   evmrun cost <code> <gas file> <nwords> <count> [...]      the optimizer's cost model beside the
+//!                                                             runs `diff` would make with the same
+//!                                                             arguments. <gas file> is what `adder`
+//!                                                             wrote beside the code: `gas <n>`, the
+//!                                                             costlier path with one turn of each
+//!                                                             loop, and `turn <offset> <n>` for each
+//!                                                             loop, the JUMPI that ends a turn and a
+//!                                                             turn's gas. The dearest call that
+//!                                                             returns, counted as one turn of each
+//!                                                             loop, must cost the first, and every
+//!                                                             turn after a call's first the second;
+//!                                                             anything else fails
 //!   evmrun trace <code> <calldata hex>                        every instruction run: offset, name, gas
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
@@ -341,6 +353,84 @@ fn split_runs(code: &str, words: usize, count: usize, rest: &[String]) {
     );
 }
 
+/// The model's figures for a code beside its runs: see the top of this
+/// file. A loop's first turn in a call is not compared alone, since it pays
+/// for the memory the turns touch; the whole call is.
+fn cost_model(code: &str, figures: &str, words: usize, count: usize, rest: &[String]) {
+    let text = std::fs::read_to_string(figures).expect("gas file");
+    let (mut said, mut loops): (Option<u64>, Vec<(usize, i64)>) = (None, Vec::new());
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        match parts[..] {
+            ["gas", gas] => said = Some(gas.parse().expect("gas")),
+            ["turn", at, gas] => loops.push((at.parse().expect("offset"), gas.parse().expect("gas"))),
+            _ => panic!("{figures}: {line}"),
+        }
+    }
+    let said = said.expect("a gas line");
+    let Cases { selector, cases, others, sent } = cases(words, count, rest);
+    let mut at = world(code, &others);
+    if !sent.is_zero() {
+        at = at.sending(sent);
+    }
+    // The dearest call, and for each loop the cheapest and the dearest
+    // turn with how many were compared.
+    let (mut dearest, mut runs) = (0i64, 0usize);
+    let mut turns: Vec<(i64, i64, usize)> = vec![(i64::MAX, 0, 0); loops.len()];
+    for (body, _) in &cases {
+        let mut input = selector.clone();
+        input.extend(body);
+        let (outcome, profile) = at.profile(&input);
+        if outcome.error.is_some() {
+            continue;
+        }
+        runs += 1;
+        // Turns beyond one for each time a loop is entered, in gas.
+        let mut beyond = 0i64;
+        let mut spent = 0i64;
+        // Since the loop's JUMPI was last taken: the gas then and `beyond`.
+        let mut open: Vec<Option<(i64, i64)>> = vec![None; loops.len()];
+        let mut first = vec![true; loops.len()];
+        for (i, &(pc, op, gas)) in profile.steps.iter().enumerate() {
+            spent += gas as i64;
+            let Some(l) = loops.iter().position(|&(at, _)| at == pc) else { continue };
+            assert_eq!(op, 0x57, "{figures}: offset {pc} is no JUMPI");
+            let taken = profile.steps.get(i + 1).is_some_and(|next| next.0 != pc + 1);
+            if let Some((then, was)) = open[l].take() {
+                if !std::mem::take(&mut first[l]) {
+                    let turn = spent - then - (beyond - was);
+                    turns[l] = (turns[l].0.min(turn), turns[l].1.max(turn), turns[l].2 + 1);
+                }
+            }
+            beyond += if taken { loops[l].1 } else { -loops[l].1 };
+            if taken {
+                open[l] = Some((spent, beyond));
+            }
+        }
+        assert_eq!(spent, outcome.gas as i64, "the steps' gas is the call's");
+        dearest = dearest.max(spent - beyond);
+    }
+    let mut wrong = false;
+    if runs == 0 || dearest != said as i64 {
+        println!("MODEL: {code}: the costlier path is {said} in the model and {dearest} in the dearest of {runs} calls that return");
+        wrong = true;
+    }
+    for (&(pc, gas), &(least, most, compared)) in loops.iter().zip(&turns) {
+        if compared == 0 {
+            println!("MODEL: {code}: no call takes the loop at {pc} two turns");
+            wrong = true;
+        } else if least != gas || most != gas {
+            println!("MODEL: {code}: a turn of the loop at {pc} is {gas} in the model and {least} to {most} in {compared} turns run");
+            wrong = true;
+        }
+    }
+    if wrong {
+        std::process::exit(1);
+    }
+    let compared: usize = turns.iter().map(|turn| turn.2).sum();
+    println!("the model agrees: gas {said} on the costlier path of {runs} calls that return, {compared} turns of {} loops", loops.len());
+}
+
 fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String]) {
     let Cases { selector, cases, others, sent } = cases(words, count, rest);
     let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
@@ -392,6 +482,7 @@ fn main() {
         Some("prof") => prof(&args[2], &args[3]),
         Some("diff") => diff(&args[2], &args[3], number(4), number(5), &args[6..]),
         Some("split") => split_runs(&args[2], number(3), number(4), &args[5..]),
+        Some("cost") => cost_model(&args[2], &args[3], number(4), number(5), &args[6..]),
         Some("trace") => {
             let (_, profile) = World::new(&load_code(&args[2])).profile(&from_hex(&args[3]));
             for (pc, op, gas) in profile.steps {
@@ -406,6 +497,6 @@ fn main() {
             println!("{}", outcome.gas);
         }
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...]"),
+        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...]"),
     }
 }

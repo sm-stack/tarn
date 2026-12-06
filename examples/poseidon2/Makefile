@@ -25,9 +25,9 @@ SELECTOR  := da5fb280
 SPONGE    := 0bda1d56
 KERNEL_AT := 0x00000000000000000000000000000000000A11b5
 
-.PHONY: check lean tamper diff regen proofs graphs evm verbatim marginal consts tools harness forms
+.PHONY: check lean tamper diff cost regen proofs graphs evm verbatim marginal consts tools harness forms
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -75,6 +75,16 @@ diff: tools harness
 	# The same sponge with the permutation called.
 	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge-called.hex 6 5000 $(SPONGE) cap:0:8
 	$(EVMRUN) diff $(HARNESS)/SpongeAbi.json artifacts/sponge-called.hex 6 500 $(SPONGE)
+
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The sponge's
+# costlier path is a length of 4 or 5, which permutes twice.
+cost: tools
+	for k in permute permute-loop permute-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 4 1000 $(SELECTOR) || exit 1; done
+	for k in sponge sponge-called; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 6 1000 $(SPONGE) cap:0:8 || exit 1; done
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean

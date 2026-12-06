@@ -469,8 +469,8 @@ one KECCAK256 and the next, the hash included:
 | a chain's step after the first | 63 | 63 |
 
 A call of eight levels is 1,690 gas with its statements and 1,459 here;
-of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 72, 152,
-215 and 258 (`make -C examples/sphincs gas`). The 9 gas a level that
+of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 69, 149,
+212 and 255 (`make -C examples/sphincs gas`). The 9 gas a level that
 remain are arithmetic: solc folds the shifts and masks of the address
 into fewer instructions (`and(shl(3, leaf), 0x10)` for the place), where
 the code here computes in the order the source does. It was 11 while
@@ -511,13 +511,13 @@ what the calls still need do not lie within a DUP's reach (`adder lean ...
 
 | a one-time leaf, each chain with | the verifier's statements | Adder |
 |---|---:|---:|
-| three steps left | 19,753 | 18,251 |
-| one step left | 11,353 | 11,467 |
-| none | 5,673 | 6,043 |
+| three steps left | 19,753 | 18,075 |
+| one step left | 11,353 | 11,291 |
+| none | 5,673 | 5,883 |
 | size | 9,734 B | 1,056 B |
 
 On 5,000 calls with any encoding word the two give the same word, at
-13,323 gas and 12,823 on average. solc makes a copy of `chainBlock` for
+13,323 gas and 12,651 on average. solc makes a copy of `chainBlock` for
 each of the 16 offsets it is called with, and calls each once; here it
 is one function.
 
@@ -533,15 +533,19 @@ is one of a few, by a node, and a JUMP on such a word, which leads to a
 state at each of the places. `evmrun split` says where the leaf's gas
 goes with three steps a chain: 640 of jumps against the verifier's
 2,676 (what computes the place of a jump by a table is counted as
-computing), 840 of SWAP, POP and copies nothing reads against 177, and
+computing), 664 of SWAP, POP and copies nothing reads against 177, and
 4,940 of copies against 5,104. A side that computes nothing has no code:
 its byte of the table leads to the place the sides meet. The count of
 three chains of four is masked with 3, which the checker reads as "at
 most 3" and asks a place for those four values alone; the leaf with no
-step left went from 6,619 gas to 6,043 and from 1,071 B to 1,056, and is
-94 gas a chain against the verifier's 89. The fourth chain's count is a
-shift with no mask and its side still has code, as `chain`'s has, whose
-count is any word.
+step left went from 6,619 gas to 6,043 and from 1,071 B to 1,056. The
+fourth chain's count is a shift with no mask and its side still has
+code, as `chain`'s has, whose count is any word. The table is pushed
+before the count is computed, where the count is computed for the jump
+alone, so that no SWAP brings it under: 3 gas a jump, which took the
+leaf from 18,251, 11,467 and 6,043 gas to the figures above and `chain`
+from 72, 152, 215 and 258; with no step left the leaf is 92 gas a chain
+against the verifier's 89.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -718,7 +722,7 @@ each build happened to be scheduled.
       codegen.rs       beam search over stack layouts -> bytecode
       lift.rs          bytecode -> graph again, and the witness for Lean
       yul.rs           `verbatim` wrapper, IR function replacement, solc on Yul
-    evmrun/            revm (Osaka) runner: prof, diff, gas, call
+    evmrun/            revm (Osaka) runner: prof, diff, gas, call, and the cost model beside a run
     examples/poseidon2/
       formal/          Lean source, constants, artifacts, statements (own Lake package)
       artifacts/       bytecode and witness of the proved builds
@@ -759,13 +763,22 @@ The root holds nothing specific to one kernel; `adder` reads a graph file.
 ## Run
 
     make check                             # everything below plus the library
-    make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison
+    make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison, the cost model beside revm
     make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 4 minutes)
     make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
     make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
 
 Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 (`SOLC=<path>`).
+
+The optimizer chooses by a cost model, and each example's `check` holds
+the model to the runs (`make cost`): `adder lean` writes `<name>.gas`
+beside a code, the gas of its costlier path with one turn of each loop
+and of a turn of each loop, and `evmrun cost` fails where the dearest
+call of the example's inputs, or any turn after a call's first, costs
+another number in revm. The other ways through a code, a revert and
+the cheaper side of a branch, and a contract of several functions are
+not compared.
 
     adder lean <graph> <outdir> <name>       bytecode Lean can check, straight-line and looped, with witnesses;
                                              --runs N for the calls expected, as solc's optimizer_runs (500)
@@ -781,6 +794,7 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
     evmrun prof <code> <nwords>|cd:<calldata hex>
     evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
+    evmrun cost <code> <gas file> <nwords> <count> [...]
 
 ## Output forms
 

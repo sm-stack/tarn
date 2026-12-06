@@ -43,9 +43,9 @@ EDGES   := 8000000000000000000000000000000000000000000000000000000000000000 \
 SHIFTS  := 00000000000000000000000000000000000000000000000000000000000000ff \
            0000000000000000000000000000000000000000000000000000000000000100
 
-.PHONY: check lean tamper diff gas regen proofs tools harness
+.PHONY: check lean tamper diff cost gas regen proofs tools harness
 
-check: lean tamper diff
+check: lean tamper diff cost
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -73,6 +73,21 @@ tamper: lean
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small
 # divisor, where nearly all revert.
+# The optimizer's cost model beside revm. `adder` writes beside each code
+# what its model says a call costs (`<name>.gas`: the costlier path with one
+# turn of each loop, and a turn of each loop), and the dearest call run,
+# counted as one turn of each loop, must cost exactly that, and every turn
+# run after a call's first what the model says of a turn. The model
+# prices an EXP at an exponent of one byte, and each further byte is 50 gas
+# more: `ints` is run on exponents below 256.
+cost: tools
+	for k in muldiv muldiv-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 3 1000 $(SELECT) || exit 1; done
+	$(EVMRUN) cost artifacts/words.hex artifacts/words.gas 3 1000 $(WORDS)
+	$(EVMRUN) cost artifacts/log2.hex artifacts/log2.gas 1 1000 $(LOG2) bits:0
+	$(EVMRUN) cost artifacts/ints.hex artifacts/ints.gas 2 1000 $(INTS) cap:1:256
+	$(EVMRUN) cost artifacts/checked.hex artifacts/checked.gas 4 1000 $(CHECKED) cap:0:4000000000 cap:1:4000000000
+	for k in gf128 gf128-bits; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 1000 $(GF128) bits:0 bits:1 || exit 1; done
+
 diff: tools harness
 	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv.hex 3 5000 $(SELECT)
 	$(EVMRUN) diff $(OUT)/MulDiv.json artifacts/muldiv.hex 3 5000 $(SELECT) cap:0:1000000007 cap:1:1000000007

@@ -567,9 +567,23 @@ Decisions already made; do not reopen them without being asked:
   fourth chain, whose count is a shift with no mask and whose side of
   no step pops the chain's address word (`SWAP4 SWAP2 POP`, 8 gas, and
   the 12 of its jump), and `chain`, whose count is any word and whose
-  side of no test is the costliest and falls into the join. No artifact
-  has a side with no code where the node is any word; it was run once,
-  to the theorem, on a function written for it.
+  side of no test is the costliest and falls into the join.
+  `skipWayPlain` of `examples/control` has a side with no code where
+  the node is any word.
+  The table is pushed before the operations that compute the node for
+  the jump alone, where that is cheaper: the node then comes to lie
+  over it and the `SWAP1` is not needed. `Emitter::switch` schedules
+  the jump three ways and keeps the cheapest, the first on a tie: as
+  above; with the table pushed before those operations; and with them
+  run last, where nothing after them reads what they make. So that a
+  word loaded at the start can be one of them, a kernel with such a
+  jump schedules what every path needs first together with its first
+  operations (`Emitter::lead`). The checker and the witness are as they
+  were: BYTE still finds the index on top of a literal. Measured:
+  `chain` 72, 152, 215 and 258 gas to 69, 149, 212 and 255, 167 B; the
+  leaf 18,251, 11,467 and 6,043 to 18,075, 11,291 and 5,883, 12,651 on
+  average. Not where the node is a function's argument, which lies
+  under the return address (`twoWaysPlain`, the same bytes).
   `twoWaysPlain` of `examples/control` has the jump in a function, with
   the side of no test first (`ways_in`); `chain` has it in a kernel's
   own code (`ways_sound`) and the leaf in a function that writes at an
@@ -579,9 +593,7 @@ Decisions already made; do not reopen them without being asked:
   a table of as many bytes as the node has values, read at the node plus
   a number, where the node is an AND with a number (25 bytes less for 6
   gas); a bound on a node that is no AND (a shift of a byte, as the
-  leaf's fourth count is); the table pushed before the index is
-  computed, where that is the instruction before (the `SWAP1` of each
-  jump, 3 gas); the dispatcher of a contract.
+  leaf's fourth count is); the dispatcher of a contract.
 - A turn of a loop is scheduled to the layout its head expects:
  of the
   schedules the search ends with, the one cheapest after the swaps that
@@ -901,6 +913,8 @@ make -C examples/poseidon2 forms       # The sponge with the permutation called 
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
+./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
+make -C examples/control cost          # That check for one example's artifacts (part of its `check`)
 ```
 
 Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc
@@ -962,7 +976,8 @@ the Rust check (`lift.rs`) runs first.
   functions, with `Build` and as ordinary functions: one that holds a
   loop and is called twice, a loop whose turn calls a function that
   calls it, a function that branches, called twice, and one with a
-  chain of tests that is a jump by a table, `twoWaysPlain`), `babyjubjub` (a public-key check with comparisons and
+  chain of tests that is a jump by a table, `twoWaysPlain`, and that chain
+  in a kernel's own code with a side that has no code, `skipWayPlain`), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, one-line library functions, and the product in the
@@ -1159,7 +1174,8 @@ Never hand-edit a file that says "Generated ... Do not edit": the example's
 `Consts.lean`, `Artifact.lean`, `LoopArtifact.lean`, `consts.rs` and the
 `*Tamper.lean` files. Change the generator (`Adder.Gen`, or the example
 crate's `consts`) and rerun `make regen`, `make tamper` or `make consts`. Commit a derived file only when `make check` reads it and rebuilding it is
-slow: the bytecode and witness under `examples/*/artifacts/` (three minutes of
+slow: the bytecode, the witness and what the cost model says of the code
+(`<name>.gas`) under `examples/*/artifacts/` (three minutes of
 search) and the generated Lean files. Everything else derived, the exported
 graph included, goes under `examples/*/out/`, which git ignores. `Cargo.lock`
 is committed: it pins revm, and the gas figures depend on it.
@@ -1208,6 +1224,22 @@ copy count and the contract size whenever a fragment has more than one caller.
   runs, and `adder` takes the same number as `--runs` (500 unless given): a
   byte of code costs 200 gas once, spread over that many calls. The cost model in `codegen.rs` must agree with the measured gas; when
   it does not, the model is wrong.
+- That agreement is checked: `adder lean` writes `<name>.gas` beside each
+  code, `gas <n>` for the costlier path with one turn of each loop and
+  `turn <offset> <n>` for each loop whose count is an input (the JUMPI
+  that ends a turn, and a turn's gas), and each example's `make cost`,
+  part of its `check`, runs `evmrun cost` on the inputs of its `diff`:
+  the dearest call that returns, counted as one turn of each loop, must
+  cost exactly the first, and every turn after a call's first exactly
+  the second. A loop's first turn in a call is not compared alone, since
+  it may pay for memory. Where no call of `diff` takes the costlier
+  path the target names one that does (the leaf with three steps a
+  chain). Not compared: the other ways through (a revert, the cheaper
+  side of a branch), which `Structured::paths` prices and the report
+  prints; a contract of several functions, which has no such file; and
+  an EXP, priced at an exponent of one byte (`ints` is run on exponents
+  below 256). It found one error when it was added: a kernel that
+  returns nothing ends in two PUSH0, 4 gas, and was priced at 5.
 - Put EVM-level tests that need several contracts in Rust against the
   `evmrun` library, not in shell.
 - Write tests as Arrange, Act, Assert.

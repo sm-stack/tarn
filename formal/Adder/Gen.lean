@@ -3353,8 +3353,16 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
                   out := out ++ [(node, e, k)]
                 node := y
             return out
-          -- PUSH32 table, SWAP1, BYTE, PUSH2 place, ADD or SUB, JUMP.
-          let table := at_ - 38
+          -- PUSH32 table, then the index or a SWAP1, BYTE, PUSH2 place, ADD
+          -- or SUB, JUMP: the table is the last PUSH32 of the piece.
+          let table := Id.run do
+            let mut (q, last) := (s.pc, at_)
+            for _ in [0:at_ - s.pc] do
+              if q ≥ at_ then break
+              let op := code.getD q 0
+              if op == 0x7f then last := q + 1
+              q := q + (if 0x60 ≤ op && op ≤ 0x7f then op - 0x5e else 1)
+            return last
           if !found.contains "table" then
             for ((iteA, eA, kA), jA) in links.zipIdx do
               for ((_, _, kB), jB) in links.zipIdx do

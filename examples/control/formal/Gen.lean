@@ -39,6 +39,8 @@ def main (args : List String) : IO UInt32 :=
     Adder.Gen.main Control.twoPicksPlain.kernel "Control.twoPicksPlain.kernel" ["Control.Plain"] rest
   | "two-ways-plain" :: rest =>
     Adder.Gen.main Control.twoWaysPlain.kernel "Control.twoWaysPlain.kernel" ["Control.Plain"] rest
+  | "skip-way-plain" :: rest =>
+    Adder.Gen.main Control.skipWayPlain.kernel "Control.skipWayPlain.kernel" ["Control.Plain"] rest
   | _ => do
     IO.eprintln "usage: <kernel> ..., with <kernel> one of: pick, pow, rounds, gold-rounds, pow-plain, rounds-plain, two-powers, tower, two-picks, hash-rounds, two-hashes"
     return 1

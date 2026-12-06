@@ -111,6 +111,19 @@ pub struct Structured {
     pub memory_end: usize,
     /// Where its tables end in memory, or 0 where it has none.
     pub table_end: usize,
+    /// Each loop whose count is an input, the functions' among them: where
+    /// in `code` the JUMPI at the end of a turn lies, and a turn's gas.
+    pub loops_at: Vec<(usize, u32)>,
+}
+
+impl Structured {
+    /// What the model says the code costs, for a check against a run:
+    /// the costlier path with one turn of each loop, and a turn of each
+    /// loop with the place of the JUMPI that ends it.
+    pub fn model(&self) -> String {
+        let turns: String = self.loops_at.iter().map(|(at, gas)| format!("turn {at} {gas}\n")).collect();
+        format!("gas {}\n{turns}", self.gas)
+    }
 }
 
 /// A function of a kernel, laid out once: how many arguments it takes and
@@ -358,6 +371,12 @@ struct Emitter<'a> {
     /// Places holding a byte of a jump's table: how far the second label
     /// lies past the first.
     ways: Vec<(usize, usize, usize)>,
+    /// See `Structured::loops_at`.
+    loops_at: Vec<(usize, u32)>,
+    /// What every path needs first, where it is scheduled with the first
+    /// operations of the kernel and not before them: a kernel with a jump
+    /// by a table, whose table may then lie under a word loaded here.
+    lead: Vec<Op>,
 }
 
 /// A stretch of code with the places in it that hold or are an address.
@@ -844,6 +863,7 @@ impl<'a> Emitter<'a> {
         let depth = shape.order.iter().rev().position(|&slot| slot == size).expect("a shape has the counter");
         self.code.push(0x80 + depth as u8);
         self.push_label(body);
+        self.loops_at.push((self.code.len(), turned.cost + 18));
         self.code.push(0x57);
         self.turns[l] = turned.cost + 18;
         // Not taken: no turns are left, and what follows the loop is next.
@@ -855,7 +875,8 @@ impl<'a> Emitter<'a> {
 
     /// Lay out `region`, then `tail`.
     fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
-        let (at, mut pending) = self.steps_of(region, at, need, None, Vec::new())?;
+        let lead = if region == 0 { std::mem::take(&mut self.lead) } else { Vec::new() };
+        let (at, mut pending) = self.steps_of(region, at, need, None, lead)?;
         pending.extend(tail);
         match target {
             Some(layout) => {
@@ -989,7 +1010,7 @@ impl<'a> Emitter<'a> {
     /// byte 0 must stay the side of no test, so that side has to lie first
     /// and have a block.
     #[allow(clippy::too_many_arguments)]
-    fn switch(&mut self, switch: Switch, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
+    fn switch(&mut self, switch: Switch, pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
         let depth = switch.links.len();
         // Each side: its region, what gives its value the names of the
         // branches it lies in, and how deep in the chain it is.
@@ -1008,14 +1029,64 @@ impl<'a> Emitter<'a> {
         let first = if last == depth { None } else { Some(depth) };
         let order: Vec<usize> = first.into_iter().chain((0..sides.len()).filter(|&j| j != last && Some(j) != first)).chain([last]).collect();
 
-        // PUSH32 table, SWAP1, BYTE, PUSH2 the place of the side of no test, ADD or SUB.
-        let mut code = vec![0x7f];
-        code.extend([0u8; 32]);
-        code.extend([0x90, 0x1a, 0x61, 0, 0, if first.is_some() { 0x01 } else { 0x03 }]);
-        let length = code.len();
-        pending.push(Op { req: vec![switch.sel], imms: vec![], commutes: false, result: None, tail: code, gas: 15, wit: Some(switch.sel), places: vec![], more: vec![], call: None });
-        let at = self.run(&pending, at, need)?;
-        let (table_at, base_at) = (self.code.len() - length + 1, self.code.len() - 3);
+        // PUSH32 table, SWAP1, BYTE, PUSH2 the place of the side of no test,
+        // ADD or SUB. Or the table pushed before the operations that
+        // compute the node for this jump alone, so that the node comes to
+        // lie over it and nothing is swapped; or that with those
+        // operations run last, where nothing after them reads what they
+        // make. Whichever costs least, the earlier on a tie. The table is
+        // found again by its bytes, which are filled in below.
+        let fold = if first.is_some() { 0x01 } else { 0x03 };
+        let mark = [0xa5u8; 32];
+        let table_push: Vec<u8> = std::iter::once(0x7f).chain(mark).collect();
+        let op = |req: Vec<u32>, result: Option<u32>, tail: Vec<u8>, gas: u32, wit: Option<u32>| Op { req, imms: vec![], commutes: false, result, tail, gas, wit, places: vec![], more: vec![], call: None };
+        let mut swapped = pending.clone();
+        swapped.push(op(vec![switch.sel], None, table_push.iter().copied().chain([0x90, 0x1a, 0x61, 0, 0, fold]).collect(), 15, Some(switch.sel)));
+        // The operation that makes the node, with those just before it
+        // that make what this jump alone reads: the table goes before them.
+        let mut wanted = vec![switch.sel];
+        let made = pending.iter().rposition(|op| op.result == Some(switch.sel));
+        let mut from = made.map_or(pending.len(), |at| at + 1);
+        while from > 0 && pending[from - 1].result.is_some_and(|made| wanted.contains(&made)) && pending[from - 1].more.is_empty() && pending[from - 1].call.is_none() {
+            from -= 1;
+            wanted.extend(pending[from].values().filter(|&v| need[v as usize] == 1));
+        }
+        let push = op(vec![], Some(switch.table), table_push.clone(), 3, None);
+        let read = op(vec![switch.table, switch.sel], None, vec![0x1a, 0x61, 0, 0, fold], 9, Some(switch.sel));
+        let mut orders: Vec<Vec<Op>> = vec![swapped];
+        if let Some(made) = made.filter(|&at| from <= at) {
+            let (before, rest) = pending.split_at(from);
+            let (own, after) = rest.split_at(made + 1 - from);
+            orders.push(before.iter().chain([&push]).chain(own).chain(after).chain([&read]).cloned().collect());
+            let makes = |v: u32| own.iter().any(|op| op.result == Some(v));
+            if !after.is_empty() && !after.iter().any(|op| op.values().any(makes)) {
+                orders.push(before.iter().chain(after).chain([&push]).chain(own).chain([&read]).cloned().collect());
+            }
+        }
+        let start = self.code.len();
+        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, String> {
+            let beam = run_with(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None }], need, self.p, opt, false)?;
+            Ok(beam.into_iter().min_by_key(|s| s.cost).expect("beam is never empty here"))
+        };
+        let mut found: Option<(State, Vec<u32>)> = None;
+        let mut failed = None;
+        for (i, order) in orders.iter().enumerate() {
+            let mut left = need.clone();
+            left[switch.table as usize] += (i > 0) as u32;
+            match cheapest(order, &mut left) {
+                Ok(state) if found.as_ref().is_none_or(|(best, _)| state.cost < best.cost) => found = Some((state, left)),
+                Ok(_) => {}
+                Err(why) => failed = failed.or(Some(why)),
+            }
+        }
+        let Some((best, left)) = found else { return Err(failed.expect("an order was tried")) };
+        *need = left;
+        self.append(&best);
+        let at = At { stack: best.stack.clone(), cost: at.cost + best.cost };
+        let found = (start..self.code.len().saturating_sub(32)).rev().find(|&i| self.code[i] == 0x7f && self.code[i + 1..i + 33] == mark).expect("the table's PUSH32");
+        self.code[found + 1..found + 33].fill(0);
+        let (table_at, base_at) = (found + 1, self.code.len() - 3);
         self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
         let jump_at = self.code.len();
         self.code.push(0x56);
@@ -1242,6 +1313,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             main.code[start + at + 1] = target as u8;
         }
         main.calls.extend(function.built.calls.iter().map(|&(at, called)| (start + at, called)));
+        main.loops_at.extend(function.built.loops_at.iter().map(|&(at, gas)| (start + at, gas)));
         main.refs.extend(function.built.refs.iter().map(|&(at, offset)| (start + at, main.data.len() + offset)));
         main.data.extend(&function.built.data);
     }
@@ -1349,6 +1421,9 @@ struct Switch {
     links: Vec<(usize, usize, usize)>,
     /// The side taken where the node is none of those.
     default: usize,
+    /// The name the table has as a value on the stack, where it is pushed
+    /// before the node is computed.
+    table: u32,
     /// What the sides not taken compute beside the next test, each with
     /// the number of its test in the chain: no place lies between two
     /// tests, so every side past that test computes it for itself.
@@ -1423,7 +1498,7 @@ fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, 
         }
         inside.extend(links[1..].iter().map(|link| link.0));
         tests.extend(conds);
-        switches.insert(id, Switch { sel, links, default: arms[&cur].1, before });
+        switches.insert(id, Switch { sel, links, default: arms[&cur].1, table: 0, before });
     }
     (switches, inside, tests)
 }
@@ -1805,6 +1880,13 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     };
     ops.iter_mut().flatten().for_each(|op| site(op, &places.number, Some(&landed)));
     let mut values = b.values() as u32;
+    let mut switches = switches;
+    let mut chains: Vec<usize> = switches.keys().copied().collect();
+    chains.sort();
+    for id in chains {
+        switches.get_mut(&id).expect("a chain").table = values;
+        values += 1;
+    }
     // A function starts with its arguments on the stack, the first on top,
     // and the return address over them. It ends with its results in their
     // place, the first on top, under that address, and nothing else of its
@@ -2085,9 +2167,12 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         apart: Vec::new(),
         aside: Vec::new(),
         ways: Vec::new(),
+        loops_at: Vec::new(),
+        lead: Vec::new(),
     };
+    let prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     let mut need = vec![0u32; values as usize];
-    for op in prologue.iter().chain(&tail) {
+    for op in prologue.iter().chain(&e.lead).chain(&tail) {
         op.values().for_each(|v| need[v as usize] += 1);
     }
     e.reads(0, &mut need);
@@ -2167,5 +2252,5 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         };
         e.code[at] = offset;
     }
-    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end })
+    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at })
 }
