@@ -964,6 +964,7 @@ make -C examples/poseidon2 proofs      # Only their Lean files, after a checker 
 make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
 make -C examples/poseidon2 forms       # The sponge with the permutation called and in place: which is kept
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
+make -C examples/poseidon regen        # T3 and T4, each from its second graph too (about 14 minutes)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails

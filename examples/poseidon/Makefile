@@ -1,5 +1,6 @@
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
-# regen   rebuild them from the Lean sources.
+# regen   rebuild them from the Lean sources (about 14 minutes: T3 about two
+#         and a half, T4 about eleven).
 # proofs  rewrite only the Lean files that prove them.
 # consts  regenerate the constants from the Solidity baseline.
 
