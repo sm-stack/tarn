@@ -1,5 +1,5 @@
 # check     Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
-# regen     rebuild the proved artifacts from the Lean source (about 4 minutes).
+# regen     rebuild the proved artifacts from the Lean source (about 14 minutes).
 # proofs    rewrite only the Lean files that prove them, from the bytecode and
 #           witnesses already there (seconds); for a change to the checker.
 # evm       Rust-source path: straight-line and looped bytecode, no Lean proof.

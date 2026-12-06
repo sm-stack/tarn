@@ -39,8 +39,8 @@ The second permutation is in a branch that only the longer lengths take.
 | `hashUpTo5` | size | length 3 | length 5 | invalid length | proof |
 |---|---:|---:|---:|---:|---|
 | `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 4,514 B | 26,630 | 51,094 | 2,034 | none |
-| Adder, the permutation in place | 12,805 B | 13,276 | 26,638 | 77 | `sponge_bytecode` |
-| Adder, the permutation called | 6,589 B | 13,362 | 26,644 | 65 | `spongeCalled_bytecode` |
+| Adder, the permutation in place | 12,805 B | 13,287 | 26,627 | 77 | `sponge_bytecode` |
+| Adder, the permutation called | 6,589 B | 13,373 | 26,633 | 65 | `spongeCalled_bytecode` |
 
 All revert with the same four bytes. The first Adder build holds two copies
 of the permutation; in the second the permutation is a function of the
@@ -56,16 +56,22 @@ the interface of poseidon-solidity's `PoseidonT3.hash(uint256[2])` and
 function for each kind of round, folded over the tables of constants. The
 baseline is that library's code as it is deployed, hand-written in Yul:
 
-| Poseidon | gas | called through a contract | size | proof |
-|---|---:|---:|---:|---|
-| T3: poseidon-solidity, as deployed | 18,049 | 21,491 | 23,478 B | none |
-| T3: Adder | 11,922 | 15,364 | 13,287 B | `poseidonT3_bytecode` |
-| T4: poseidon-solidity, as deployed | 34,478 | 38,071 | 14,189 B | none |
-| T4: Adder | 16,021 | 19,614 | 18,427 B | `poseidonT4_bytecode` |
+| Poseidon | called directly | through a contract, first call | second call | size | proof |
+|---|---:|---:|---:|---:|---|
+| T3: poseidon-solidity, as deployed | 18,049 | 21,491 | 18,780 | 23,478 B | none |
+| T3: Adder | 11,922 | 15,364 | 12,653 | 13,287 B | `poseidonT3_bytecode` |
+| T4: poseidon-solidity, as deployed | 34,478 | 38,071 | 35,289 | 14,189 B | none |
+| T4: Adder | 16,021 | 19,614 | 16,832 | 18,427 B | `poseidonT4_bytecode` |
 
-The second column is a Solidity contract that hashes through the library
-linked at its address, with Adder's code put at that address: nothing in the
-caller changes. The deployed T3 writes every round out; the deployed T4
+The two columns in the middle are the same Solidity contract on both rows:
+it hashes through the library linked at its address, with the library's code
+or Adder's put at that address, and nothing in the caller changes. The first
+is the first call of a transaction, when the address is cold. The second is
+a second call in the same transaction: a contract that hashes twice, the
+second time what the first returned, less the contract that hashes once
+(measured with `evmrun call`; no `make` target runs it). The caller adds
+the same to both rows, 3,442 and 731 gas for T3 and 3,593 and 811 for T4.
+The deployed T3 writes every round out; the deployed T4
 keeps its state in memory and calls a function for each round.
 
 A partial round raises one lane to the fifth power and puts all of them
@@ -82,6 +88,27 @@ checker reads those sums as it reads any certificate. Nothing rests on
 the second graph: one with a constant changed gets no certificate, and
 the build from the source alone is kept (T3 16,333 gas and 10,722 B, T4
 27,670 and 16,328 B, which is what these were before).
+
+## Where it costs more
+
+Every path measured that costs more gas here than the best baseline for
+it, in one place (revm, Osaka, execution gas):
+
+| path | baseline | Adder |
+|---|---:|---:|
+| `mulDiv`, the long division (`examples/math`) | 414, hand-written Yul | 418 |
+| `isValidPublicKey` as one straight line, on a point off the curve, a coordinate raised by p, random words (`examples/babyjubjub`, `key`) | 690, 364, 537, solc | 747 each |
+| `hornerChecked` of no coefficient (`examples/calldata`) | 317, solc | 325 |
+| the one-time leaf with no step left in any chain (`examples/sphincs`) | 5,673, the verifier's statements | 5,883 |
+| a level of the tree, written out (`examples/sphincs`) | 165, the verifier's statements | 174 |
+| the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
+
+The key check has a build that ends early for those inputs (`key-early`,
+214 gas, and 769 for 747 on a key that passes). `hornerChecked` is laid out
+four turns at a time for arrays of 16, which is where the 8 gas go; with
+its loop as written it was 249. Sizes that are larger than the baseline's
+are in each table: the permutation and the sponge beside solc's, T4 beside
+the library as deployed, the loops taken four turns at a time.
 
 ## How it is trusted
 
@@ -485,8 +512,14 @@ one KECCAK256 and the next, the hash included:
 
 A call of eight levels is 1,690 gas with its statements and 1,459 here;
 of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 69, 149,
-212 and 255 (`make -C examples/sphincs gas`). The 9 gas a level that
-remain are arithmetic: solc folds the shifts and masks of the address
+212 and 255 (`make -C examples/sphincs gas`). Those totals do not compare
+the two codes: the verifier's statements sit behind a Solidity function of
+`Pieces.sol`, and its entry is in their figure, 529 gas before the first
+hash of the eight levels where the code here spends 230, and 252 against
+69 for a chain with no step. What compares them is the table: by the
+level written out the code here is 9 gas dearer, a chain's step costs
+the same, and the leaf with no step left is dearer too (5,883 for 5,673).
+The 9 gas a level that remain are arithmetic: solc folds the shifts and masks of the address
 into fewer instructions (`and(shl(3, leaf), 0x10)` for the place), where
 the code here computes in the order the source does. It was 11 while
 each level's place in the path was the last one's and 16 more; the
@@ -701,8 +734,8 @@ function returns values and the hash takes them.
 
 | `hashUpTo5` of the Poseidon2 example | size | one permutation | two | check |
 |---|---:|---:|---:|---|
-| the permutation in place | 12,805 B | 13,276 | 26,638 | 45 s, 1.8 GB |
-| the permutation called | 6,589 B | 13,362 | 26,644 | 24 s, 1.2 GB |
+| the permutation in place | 12,805 B | 13,287 | 26,627 | 45 s, 1.8 GB |
+| the permutation called | 6,589 B | 13,373 | 26,633 | 24 s, 1.2 GB |
 
 Execution gas in revm (`evmrun gas`), and the time and peak memory of the
 artifact's Lean file. The call costs 86 gas where one permutation runs
@@ -780,7 +813,7 @@ The root holds nothing specific to one kernel; `adder` reads a graph file.
 
     make check                             # everything below plus the library
     make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison, the cost model beside revm
-    make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 4 minutes)
+    make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 14 minutes)
     make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
     make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
 

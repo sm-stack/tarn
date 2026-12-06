@@ -959,7 +959,7 @@ make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
 make check                             # All of the above, then every example's check
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
-make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 4 minutes)
+make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 14 minutes)
 make -C examples/poseidon2 proofs      # Only their Lean files, after a checker change (seconds)
 make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
 make -C examples/poseidon2 forms       # The sponge with the permutation called and in place: which is kept
