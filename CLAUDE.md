@@ -958,6 +958,7 @@ features.
 make build                             # Optimizer, EVM runner, example crates
 make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
+make rules                             # Tests, the library, then the check of each kernel under tests/
 make check                             # All of the above, then every example's check
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
 make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 14 minutes)
@@ -969,7 +970,7 @@ make -C examples/poseidon regen        # T3 and T4, each from its second graph t
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
-make -C tests/control cost          # That check for one example's artifacts (part of its `check`)
+make -C tests/control cost             # That check for one directory's artifacts (part of its `check`)
 ```
 
 Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc
@@ -1026,15 +1027,7 @@ the Rust check (`lift.rs`) runs first.
   `poseidon2` (the permutation, straight-line and as a fixed loop, and
   written once more as ordinary functions; the sponge that branches and
   reverts with a custom error, in place and with the permutation a
-  function that is called), `control`
-  (a kernel that branches, one that loops on an input, one whose loop reads
-  a table, the two loops once more as ordinary functions, a table loop
-  written with `Build` over the Goldilocks prime, and kernels with
-  functions, with `Build` and as ordinary functions: one that holds a
-  loop and is called twice, a loop whose turn calls a function that
-  calls it, a function that branches, called twice, and one with a
-  chain of tests that is a jump by a table, `twoWaysPlain`, and that chain
-  in a kernel's own code with a side that has no code, `skipWayPlain`), `babyjubjub` (a public-key check with comparisons and
+  function that is called), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, one-line library functions, and the product in the
@@ -1079,6 +1072,18 @@ the Rust check (`lift.rs`) runs first.
   one digit changed, which both must refuse; and, in `model/`, the model
   of `Evm.lean` itself beside revm on codes assembled by hand, with
   EthLib's Keccak-256 for its hash: `make model`).
+- `tests/<name>/`: kernels written to take a rule of the checker or a path
+  of the optimizer, in the shape of an example, with its Makefile:
+  `control` (a loop that reads a table, as an ordinary function, whose
+  bytes each check compares with those of the same loop written with
+  `Build`, and a table loop written with `Build` over the Goldilocks
+  prime; kernels with functions: a loop whose turn calls a function that
+  calls twice a function that holds a loop, a function that branches,
+  called twice, a function called twice that is kept in place, one with
+  a chain of tests that is a jump by a table, `twoWaysPlain`, and that
+  chain in a kernel's own code with a side that has no code,
+  `skipWayPlain`; and functions that write memory, one called in every
+  turn of a loop that reads a table, one after the kernel's own hash).
 
 ### Compiler and Examples
 
@@ -1088,7 +1093,23 @@ kernel lives in `examples/<name>/`: its Lean source and statements
 its Solidity baseline (`baseline/`), its crate (`rust/`, a workspace member:
 any Rust-source variant and the example's generators), and its proved
 outputs (`artifacts/`). Never name a kernel, a constant table or a baseline
-contract in `src/`, `formal/Adder/` or `evmrun/`.
+contract in `src/`, `formal/Adder/` or `evmrun/`, an example's or a
+test's.
+
+`examples/` holds only what someone would deploy: a function that exists
+elsewhere, with a baseline that is not ours where there is one (a library
+as deployed, a verifier's own code). A kernel written to take a rule of
+the checker or a path of the optimizer is a test and lives in
+`tests/<name>/`, a directory of the same shape at the same depth, so that
+its Makefile and its Lake package read the root as an example's do. A
+test's baseline is a Solidity version written here. The README's tables
+of gas are made from `examples/` alone. `make rules` checks the library
+and the tests, and `make check` goes on to the examples: after a change
+to the checker, run the first before waiting for the second. `Cargo.toml`
+names `tests/*/rust` among the workspace's members once a test has a
+crate (cargo refuses a pattern that matches nothing), and sets
+`autotests = false`, since cargo would take `tests/` for the tests of the
+`adder` crate.
 
 `adder` reads a graph file and nothing else. A new source front end writes
 that text; it does not add a subcommand.
@@ -1284,8 +1305,14 @@ copy count and the contract size whenever a fragment has more than one caller.
   and `bits:` gives it every size in turn.
 - Test the checkers by attack: `adder mutants` and `adder inject` for the
   Rust check, `Gen.mutants` for the Lean one. A new checker rule needs a
-  mutant that it refuses. A tamper case proves two things: the mutant's
-  instruction table is honest, and the checker refuses the run.
+  mutant that it refuses, and a kernel under `tests/` or `examples/` whose
+  artifact passes through it: where only an example does, removing or
+  rewriting the example loses the rule's one use. A tamper case proves two
+  things: the mutant's instruction table is honest, and the checker
+  refuses the run. Rules no artifact passes through, by the names the
+  generated files use: `ways_to` and `forkVal_to` (a branch in a loop's
+  body is not laid out) and `forkVal_at` (no function that writes at an
+  address branches by a JUMPI).
 - Gas figures come from `evmrun` (revm, Osaka) and are execution gas, without
   the transaction's intrinsic cost. The baseline is solc 0.8.34, via-IR, 500
   runs, and `adder` takes the same number as `--runs` (500 unless given): a

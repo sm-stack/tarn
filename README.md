@@ -804,10 +804,14 @@ each build happened to be scheduled.
                        against a Solidity version
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
+`examples/` holds what someone would deploy, `tests/` kernels written to
+take a rule of the checker or a path of the optimizer, in directories of
+the same shape.
 
 ## Run
 
     make check                             # everything below plus the library
+    make rules                             # the library and the kernels under tests/ alone
     make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison, the cost model beside revm
     make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 14 minutes)
     make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
