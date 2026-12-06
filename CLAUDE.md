@@ -143,6 +143,49 @@ Decisions already made; do not reopen them without being asked:
   took 11 gas off `mulDiv` (418 to 407) and 21 off the key check, and put
   573 on the permutation (13,224 to 13,797) and lost its loop. Trying both
   and keeping the cheaper is open, at twice the search.
+- Numbers added to a word one after another may be added at once: `(p +
+  a) + b` is `p + (a + b)`, and the same where a step is a SUB of a
+  number (`FGraph::at_once`, `one_step`). The copy's node is the node the
+  steps start from and one number, added, or taken where that is the
+  shorter to push. A turn of a loop taken several turns at a time then
+  reads calldata at offsets from one pointer and moves the pointer once.
+  The number stands for no source node. The upper check has one rule for
+  it, an alternative of the rule for an instruction on words (`foldOk`,
+  in `Refine.lean`). Every fact about a word is still an `is` fact: no
+  entry says a word differs from a source node by a number. The rule
+  reads the source's own steps down to where they start (`peel`: a node
+  as a node and a number, as words, by its ADDs of a number and its SUBs
+  of one), asks that the word be exactly that node and that the number
+  be what the steps come to (for a SUB, what makes 2^256 or 0 with it),
+  and `peel_sound` and `foldOk_sound` say the instruction leaves the
+  source node's word. The lower check needed nothing: ADD and SUB are
+  word instructions. `tamper-facts` has what only this rule refuses:
+  such a fact said to be about the source's node a step before. The
+  copies with sums at once are two more ways to lay out the copy that
+  was kept, shared or as written: in its bodies alone, and in the
+  kernel's own nodes too (`AtOnce`, `Kernel::of`). One is taken, like
+  swaps to any depth, only where it is cheaper and no way through is
+  dearer, and the build's report says where a cheaper one that is not
+  taken is dearer; `--fold 0` leaves them out. Measured, a turn of four
+  in the model (the build's report now gives a turn of each loop): the
+  array sum 110 gas to 93, which is what the same turn written by hand
+  costs; a Merkle path 424 to 406 and by the leaf's index 448 to 436; the
+  eight levels of `climb8`, written out, 1,473 to 1,462 in all.
+  Not taken: Horner's rule, 216 for 214, where a step waits for the
+  modulus and `x` to be copied and not for the pointer, and the tree
+  loop of `examples/sphincs`, 822 for 813 (with the path's pointer
+  alone 812, with the level's alone 834), whose stack has no room for
+  two words that stay through a turn; `powPlain` adds no number. In the
+  kernel's own nodes the same costs a swap as often as not: there it
+  made a revert of `sumChecked` 3 gas dearer (119 for 116), which is why
+  the bodies are tried alone first. Not done: a number multiplied,
+  shifted or masked in steps, which is `peel` with another instruction;
+  a shift and a mask read as one of each (`x` shifted by a number either
+  way and masked is closed under SHL, SHR and AND with numbers), which
+  is 3 of the 9 gas a level of the leanSPHINCS tree still costs beside
+  solc's (174 for 165; 171 with the source written so, measured); the
+  other 6 want the lower check to take a word that is 0 or a power of
+  two for the bit that chooses a place.
 - Where the wide constants read more than once do not all fit on the
   stack beside the values, a straight-line build keeps the less read of
   them in memory, after the words it returns: stored once at the start,
@@ -332,10 +375,10 @@ Decisions already made; do not reopen them without being asked:
   `powPlain`, for the Merkle paths and for the tree loop of
   `examples/sphincs`, all kept four turns at a time. Measured, gas at
   0, 1, 3, 4, 16 and 32 turns: the array sum 70, 118, 214, 262, 838,
-  1,606 as written and 133, 181, 277, 243, 573, 1,013 by four (73 B and
-  165 B); `powPlain` 61, 107, 199, 245, 797, 1,533 and 123, 169, 261,
+  1,606 as written and 133, 181, 277, 226, 505, 877 by four (73 B and
+  159 B); `powPlain` 61, 107, 199, 245, 797, 1,533 and 123, 169, 261,
   214, 487, 851; a Merkle path 89, 213, 455, 576, 2,028, 3,964 and 146,
-  270, 512, 573, 1,845, 3,541 (96 B and 253 B; Solady's 318, 478, 726,
+  270, 512, 555, 1,773, 3,397 (96 B and 247 B; Solady's 318, 478, 726,
   850, 2,338, 4,322); the tree loop 133, 357, 799, 1,020, 3,672, 7,208
   and 227, 457, 911, 1,043, 3,482, 6,734 (175 B and 519 B). A call of
   fewer turns than are taken at a time pays for the second loop's

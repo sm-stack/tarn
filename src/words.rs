@@ -20,6 +20,16 @@ use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use ruint::aliases::U256;
 use std::collections::HashMap;
 
+/// Where numbers added to a word one after another are added at once
+/// (`FGraph::at_once`): in the bodies of loops and functions, or in the
+/// kernel's own nodes too.
+#[derive(Clone, Copy, PartialEq)]
+pub enum AtOnce {
+    Nowhere,
+    Bodies,
+    Everywhere,
+}
+
 /// A kernel as the optimizer lowers it, and where each source node went.
 pub struct Shared {
     pub graph: FGraph,
@@ -33,24 +43,28 @@ pub struct Shared {
 
 impl Shared {
     /// With `share`, equal nodes become one and constants are folded; without,
-    /// the copy is the source itself.
-    pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool) -> Shared {
+    /// the copy is the source itself. Where `fold` says, numbers added to a
+    /// word one after another are added at once in either.
+    pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Shared {
         // The shared copy is put in order from what the kernel needs of it.
-        let copy = |g: &FGraph, roots: &[u32]| {
-            if !share {
+        let copy = |g: &FGraph, roots: &[u32], fold: bool| {
+            if !share && !fold {
                 return (g.clone(), (0..g.nodes.len() as u32).collect::<Vec<u32>>());
             }
-            let (shared, to) = g.shared();
+            if !share {
+                return g.at_once(false);
+            }
+            let (shared, to) = if fold { g.at_once(true) } else { g.shared() };
             let roots: Vec<u32> = roots.iter().map(|&r| to[r as usize]).collect();
             let (ordered, moved) = shared.ordered(&roots);
             (ordered, to.iter().map(|&t| moved[t as usize]).collect())
         };
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
-        let (graph, to) = copy(source, &roots);
+        let (graph, to) = copy(source, &roots, fold == AtOnce::Everywhere);
         let (bodies, body_to) = bodies
             .iter()
             .map(|body| {
-                let (graph, to) = copy(&body.graph, &body.next);
+                let (graph, to) = copy(&body.graph, &body.next, fold != AtOnce::Nowhere);
                 (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), graph }, to)
             })
             .unzip();
@@ -287,6 +301,18 @@ impl Side<'_> {
         }
     }
 
+    /// The node source node `s` adds numbers to and takes them from, one
+    /// after another: itself where it is no such step. The second operand
+    /// first, as the checker reads it (`peel`).
+    fn start_of(&self, s: u32) -> u32 {
+        let num = |x: u32| matches!(self.source.nodes[x as usize], FNode::Num(_));
+        match self.source.nodes[s as usize] {
+            FNode::WAdd(a, b) | FNode::WSub(a, b) if num(b) => self.start_of(a),
+            FNode::WAdd(a, b) if num(a) => self.start_of(b),
+            _ => s,
+        }
+    }
+
     /// Whether each source node is computed from constants alone.
     fn constants(&self) -> Vec<bool> {
         let mut constant: Vec<bool> = Vec::with_capacity(self.source.nodes.len());
@@ -445,7 +471,19 @@ impl Side<'_> {
                         LOp::Pick(..) => cert.emit(format!("{w} val {s} {:x} |", low.modulus - U256::from(1))),
                         ref other => {
                             let (_, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
-                            let reads: Vec<String> = exact_args(source).iter().zip(&args).map(|(&x, &a)| cert.entry(x, a).to_string()).collect();
+                            let reads = exact_args(source);
+                            let same = reads.iter().zip(&args).all(|(&x, &a)| self.to[x as usize] == low.origin[a as usize]);
+                            let reads: Vec<String> = match (other, source) {
+                                // A number added or taken at once that the
+                                // source adds in steps: the node they start
+                                // from, and the number, which is no source node.
+                                (&LOp::WAdd(word, number) | &LOp::WSub(word, number), FNode::WAdd(..) | FNode::WSub(..)) if !same => {
+                                    let LOp::Num(c) = low.ops[number as usize] else { panic!("source node {s} is a sum the copy changed in a way no entry explains") };
+                                    let literal = *leaf.entry(number).or_insert_with(|| cert.emit(format!("{} lit {c:x} |", self.node[number as usize])));
+                                    vec![cert.entry(self.start_of(s), word).to_string(), literal.to_string()]
+                                }
+                                _ => reads.iter().zip(&args).map(|(&x, &a)| cert.entry(x, a).to_string()).collect(),
+                            };
                             cert.emit(format!("{w} is {s} | {}", reads.join(" ")))
                         }
                     }

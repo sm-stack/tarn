@@ -370,7 +370,58 @@ impl FGraph {
     /// where each node of this one went. The optimizer lowers the copy; the
     /// certificate says what each of its nodes is in this one.
     pub fn shared(&self) -> (FGraph, Vec<u32>) {
-        let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
+        self.copied(true, false)
+    }
+
+    /// A copy with numbers added to a word or taken from it one after
+    /// another added at once: `(p + a) + b` is `p + (a + b)`, and the same
+    /// with a SUB for any of the steps. Each step of a walk through
+    /// calldata is then an offset from where the walk began, and what the
+    /// steps before it computed is not kept for it. The number stands for
+    /// no node of this graph. With `share` the copy is the shared one;
+    /// without, every other node is kept as it is written.
+    pub fn at_once(&self, share: bool) -> (FGraph, Vec<u32>) {
+        self.copied(share, true)
+    }
+
+    /// A node as a node and a number added to it, as words, where it is a
+    /// sum with a number or a number taken from a node: the second operand
+    /// first, as the checker reads the source (`peel`).
+    fn step(&self, node: FNode) -> Option<(u32, U256)> {
+        let num = |x: u32| match self.nodes[x as usize] {
+            FNode::Num(c) => Some(c),
+            _ => None,
+        };
+        match node {
+            FNode::WAdd(x, y) => num(y).map(|c| (x, c)).or_else(|| num(x).map(|c| (y, c))),
+            FNode::WSub(x, y) => num(y).map(|c| (x, c.wrapping_neg())),
+            _ => None,
+        }
+    }
+
+    /// `node`, a step from a node that is a step itself, as one step: the
+    /// node the first starts from first, and the number added or, where
+    /// that is the shorter to push, taken.
+    fn one_step(&mut self, node: FNode) -> Option<u32> {
+        let (inner, outer) = self.step(node)?;
+        let (start, c) = self.step(self.nodes[inner as usize])?;
+        let total = outer.wrapping_add(c);
+        let back = total.wrapping_neg();
+        Some(if back.byte_len() < total.byte_len() {
+            let back = self.node(FNode::Num(back));
+            self.node(FNode::WSub(start, back))
+        } else {
+            let total = self.node(FNode::Num(total));
+            self.node(FNode::WAdd(start, total))
+        })
+    }
+
+    fn copied(&self, share: bool, fold: bool) -> (FGraph, Vec<u32>) {
+        let mut out = FGraph { tables: self.tables.clone(), faithful: !share, ..FGraph::over(self.modulus) };
+        let step = |out: &mut FGraph, node: FNode| match if fold { out.one_step(node) } else { None } {
+            Some(sum) => sum,
+            None => out.node(node),
+        };
         let mut to: Vec<u32> = Vec::with_capacity(self.nodes.len());
         for node in &self.nodes {
             let t = |x: u32| to[x as usize];
@@ -395,8 +446,8 @@ impl FGraph {
                 FNode::Lt(a, b) => out.node(FNode::Lt(t(a), t(b))),
                 FNode::IsZero(a) => out.node(FNode::IsZero(t(a))),
                 FNode::And(a, b) => out.node(FNode::And(t(a), t(b))),
-                FNode::WAdd(a, b) => out.node(FNode::WAdd(t(a), t(b))),
-                FNode::WSub(a, b) => out.node(FNode::WSub(t(a), t(b))),
+                FNode::WAdd(a, b) => step(&mut out, FNode::WAdd(t(a), t(b))),
+                FNode::WSub(a, b) => step(&mut out, FNode::WSub(t(a), t(b))),
                 FNode::WMul(a, b) => out.node(FNode::WMul(t(a), t(b))),
                 FNode::WDiv(a, b) => out.node(FNode::WDiv(t(a), t(b))),
                 FNode::WMod(a, b) => out.node(FNode::WMod(t(a), t(b))),
@@ -927,6 +978,40 @@ mod tests {
         let roots: Vec<u32> = parsed.outputs.iter().map(|&o| to[o as usize]).collect();
         let (ordered, moved) = shared.ordered(&roots);
         (ordered.nodes, roots.iter().map(|&r| moved[r as usize]).collect())
+    }
+
+    #[test]
+    fn numbers_added_one_after_another_are_added_at_once() {
+        // Arrange: p + 32 + 32 and 32 + (p + 32) - 96, p a calldata word.
+        let text = "W 4\nU 20\nwadd 0 1\nU 20\nwadd 2 3\nU 60\nwadd 1 2\nwsub 6 5\nO 4 7\n";
+        let parsed = parse(text);
+
+        // Act
+        let (copy, to) = parsed.graph.at_once(true);
+
+        // Assert: p + 64, and p - 32 where the source comes to p + 64 - 96.
+        let (word, at) = (|c: u64| FNode::Num(U256::from(c)), |s: u32| copy.nodes[to[s as usize] as usize]);
+        let p = to[0];
+        assert_eq!(at(2), FNode::WAdd(p, to[1]));
+        let FNode::WAdd(start, total) = at(4) else { panic!("no sum") };
+        assert_eq!((start, copy.nodes[total as usize]), (p, word(64)));
+        let FNode::WSub(start, back) = at(7) else { panic!("no difference") };
+        assert_eq!((start, copy.nodes[back as usize]), (p, word(32)));
+    }
+
+    #[test]
+    fn a_copy_as_written_with_sums_at_once_keeps_every_other_node() {
+        // Arrange: p + 32 + 32, the 32 written twice.
+        let text = "W 4\nU 20\nwadd 0 1\nU 20\nwadd 2 3\nO 4\n";
+        let parsed = parse(text);
+
+        // Act
+        let (copy, to) = parsed.graph.at_once(false);
+
+        // Assert: the source's five nodes in their order, and the 64 before its sum.
+        let word = |c: u64| FNode::Num(U256::from(c));
+        assert_eq!(copy.nodes, vec![FNode::Word(4), word(32), FNode::WAdd(0, 1), word(32), word(64), FNode::WAdd(0, 4)]);
+        assert_eq!(to, vec![0, 1, 2, 3, 5]);
     }
 
     #[test]

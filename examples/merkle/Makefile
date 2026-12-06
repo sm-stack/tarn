@@ -54,6 +54,7 @@ tamper: lean
 	grep -q "a hash over another length of memory" formal/PairTamper.lean
 	grep -q "a word of a hash stored in another place" formal/PairTamper.lean
 	grep -q "a hash said to be another source node" formal/VerifyFactsTamper.lean
+	grep -q "a number added said to make the node the source makes a step before" formal/VerifyFactsTamper.lean
 
 # Random words are no path that leads anywhere, so paths of every depth up
 # to 40 go first, most of them leading to their root.

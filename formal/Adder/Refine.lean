@@ -241,6 +241,64 @@ def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → Lis
       | none => false) && initsOk μ src T k inv xs ss pre
   | _, _, _, _ => false
 
+/-- A source node as a node and a number added to it, as words: where node
+    `r` is an ADD of a node and a number, or a SUB of a number from a node,
+    what that node is so, and the number more or 2^256 less; any other node
+    is itself and 0. `fuel` bounds the steps followed. -/
+def peel (src : Ctx) : Nat → Nat → Nat × Nat
+  | 0, r => (r, 0)
+  | fuel + 1, r =>
+    match src.node r with
+    | some (.op .add [a, b]) =>
+      if a < r ∧ b < r then
+        match src.node b with
+        | some (.num c) =>
+          match peel src fuel a with
+          | (root, c') => (root, (c' + c) % W)
+        | _ =>
+          match src.node a with
+          | some (.num c) =>
+            match peel src fuel b with
+            | (root, c') => (root, (c' + c) % W)
+          | _ => (r, 0)
+      else (r, 0)
+    | some (.op .sub [a, b]) =>
+      if a < r ∧ b < r then
+        match src.node b with
+        | some (.num c) =>
+          if c ≤ W then
+            match peel src fuel a with
+            | (root, c') => (root, (c' + (W - c)) % W)
+          else (r, 0)
+        | _ => (r, 0)
+      else (r, 0)
+    | _ => (r, 0)
+
+/-- An ADD of a word and a number, or a SUB of a number from a word, is the
+    source's node `r`, an ADD or a SUB too, where the source adds numbers
+    to a node and takes numbers from it in several steps to make `r`
+    (`peel`), the word is exactly that node, and the number is what those
+    steps come to: added, their sum, in either order; subtracted, what
+    with their sum makes 2^256 or 0. The number stands for no source node. -/
+def foldOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) (o : Op) (args : List Nat) (r : Nat) (pre : List Nat) : Bool :=
+  match args, pre, src.node r with
+  | [x, y], [i, j], some (.op so [a, b]) =>
+    match prem T k i, prem T k j, peel src r r with
+    | some fx, some fy, (root, c) =>
+      fx.w == x && fy.w == y && decide (a < r ∧ b < r) && decide (so = .add ∨ so = .sub) &&
+        (match o with
+          | .add =>
+            (exactIs μ src fx.tag root && decide (fy.tag = .lit c)) ||
+              (exactIs μ src fy.tag root && decide (fx.tag = .lit c))
+          | .sub =>
+            exactIs μ src fx.tag root &&
+              (match fy.tag with
+                | .lit d => decide (d ≤ W) && (c + d) % W == 0
+                | _ => false)
+          | _ => false)
+    | _, _, _ => false
+  | _, _, _ => false
+
 /-- The fact about lowered node `nd` follows from the facts it names. `src` is
     the context of the source kernel. A calldata word and a number are what
     they are. An ADD stands for a field sum if its operands stand for the
@@ -249,7 +307,8 @@ def initsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (k : Nat) : List Nat → Lis
     ADDMOD or a MULMOD by p stands for the sum or the product, reduced; a MOD by p stands for
     what its operand stands for, reduced; p minus a word that is at most p
     stands for a negation. An instruction on exact words stands for the same
-    instruction of the source. An `ite` stands for an `ite` whose condition
+    instruction of the source, or for numbers the source adds to a node one
+    after another (`foldOk`). An `ite` stands for an `ite` whose condition
     it has exactly: as a residue if its arms are residues, exactly if they
     are exact. In a loop's body, a component of the state stands for the
     source's within the frame's bound, and an entry of a table read by the
@@ -295,10 +354,10 @@ def ruleOk (μ : Nat) (F : Frame) (src : Ctx) (T : Trie Entry) (k : Nat) (f : Fa
         decide (bnd fx.tag ≤ μ) && b == μ
     | _, _, _ => false
   | .op o args, .is r, pre =>
-    match src.node r with
+    (match src.node r with
     | some (.op o' sargs) =>
       decide (o = o') && exactArgs μ src T k args sargs pre && allBelowB r sargs && decide (sargs.length = o.arity)
-    | _ => false
+    | _ => false) || foldOk μ src T k o args r pre
   | .ite c x y, .val r b, [ic, ix, iy] =>
     match prem T k ic, prem T k ix, prem T k iy, src.node r with
     | some fc, some fx, some fy, some (.ite sc sx sy) =>
@@ -766,6 +825,118 @@ theorem initsOk_sound [Modulus μ]
   | _ :: _, _ :: _, [], _, h => by simp [initsOk] at h
   | _ :: _, _ :: _, _ :: _, [], h => by simp [initsOk] at h
 
+/-- A node is the node `peel` gives and the number, as a word. -/
+theorem peel_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {src : Ctx} (hg : CtxOk g src) :
+    ∀ (fuel r : Nat), den μ cd L env g r % W =
+      (den μ cd L env g (peel src fuel r).1 + (peel src fuel r).2) % W
+  | 0, r => by simp [peel]
+  | fuel + 1, r => by
+      unfold peel
+      split
+      · rename_i a b hn
+        split
+        · rename_i hlt
+          have hr : den μ cd L env g r = (den μ cd L env g a + den μ cd L env g b) % W := by
+            rw [den_op μ cd L env g (ctx_node hg hn) ⟨hlt.1, hlt.2, trivial⟩]; rfl
+          split
+          · rename_i c hb
+            have ih := peel_sound (cd := cd) (L := L) (env := env) hg fuel a
+            split
+            rename_i root c' hp
+            rw [hp] at ih
+            simp only at ih ⊢
+            rw [hr, den_num μ cd L env g (ctx_node hg hb), Nat.mod_mod, ← Nat.mod_add_mod, ih, Nat.mod_add_mod,
+              Nat.add_mod_mod, Nat.add_assoc]
+          · split
+            · rename_i c ha
+              have ih := peel_sound (cd := cd) (L := L) (env := env) hg fuel b
+              split
+              rename_i root c' hp
+              rw [hp] at ih
+              simp only at ih ⊢
+              rw [hr, den_num μ cd L env g (ctx_node hg ha), Nat.mod_mod, Nat.add_comm, ← Nat.mod_add_mod, ih,
+                Nat.mod_add_mod, Nat.add_mod_mod, Nat.add_assoc]
+            · simp
+        · simp
+      · rename_i a b hn
+        split
+        · rename_i hlt
+          split
+          · rename_i c hb
+            split
+            · rename_i hc
+              have hr : den μ cd L env g r = (den μ cd L env g a + (W - c)) % W := by
+                rw [den_op μ cd L env g (ctx_node hg hn) ⟨hlt.1, hlt.2, trivial⟩]
+                show (den μ cd L env g a + W - den μ cd L env g b) % W = _
+                rw [den_num μ cd L env g (ctx_node hg hb), Nat.add_sub_assoc hc]
+              have ih := peel_sound (cd := cd) (L := L) (env := env) hg fuel a
+              split
+              rename_i root c' hp
+              rw [hp] at ih
+              simp only at ih ⊢
+              rw [hr, Nat.mod_mod, ← Nat.mod_add_mod, ih, Nat.mod_add_mod, Nat.add_mod_mod, Nat.add_assoc]
+            · simp
+          · simp
+        · simp
+      · simp
+
+/-- Taking `d` from a word is adding `c` to it, where the two make 2^256
+    or nothing. -/
+theorem sub_as_add {v c d : Nat} (hd : d ≤ W) (h : (c + d) % W = 0) : (v + W - d) % W = (v + c) % W := by
+  have e : v + W - d + (c + d) = v + c + W := by omega
+  have h1 : (v + W - d + (c + d)) % W = (v + W - d) % W := by
+    rw [Nat.add_mod, h, Nat.add_zero, Nat.mod_mod]
+  rw [← h1, e, Nat.add_mod_right]
+
+/-- The ADD or SUB `foldOk` accepts leaves the source node's word. -/
+theorem foldOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
+    (hg : CtxOk g src) {T : Trie Entry} {k : Nat}
+    (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
+    {o : Op} {args : List Nat} {r : Nat} {pre : List Nat} (h : foldOk μ src T k o args r pre = true) :
+    o.eval (args.map (den μ cd Li envi ir)) = den μ cd L env g r ∧ den μ cd L env g r < W := by
+  unfold foldOk at h
+  split at h
+  · rename_i x y i j so a b hn
+    split at h
+    · rename_i fx fy root c hfx hfy hp
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨hx, hy⟩, hlt⟩, hso⟩, hor⟩ := h
+      have hax := hpre i fx hfx
+      have hay := hpre j fy hfy
+      simp only [Fact.Holds] at hax hay
+      rw [hx] at hax
+      rw [hy] at hay
+      have hW : den μ cd L env g r < W := by
+        rw [den_op μ cd L env g (ctx_node hg hn) ⟨hlt.1, hlt.2, trivial⟩]
+        rcases hso with rfl | rfl <;> exact Nat.mod_lt _ (by decide)
+      have hpeel := peel_sound (μ := μ) (cd := cd) (L := L) (env := env) hg r r
+      rw [hp, Nat.mod_eq_of_lt hW] at hpeel
+      refine ⟨?_, hW⟩
+      split at hor
+      · show (den μ cd Li envi ir x + den μ cd Li envi ir y) % W = _
+        simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hor
+        rcases hor with ⟨hroot, hlit⟩ | ⟨hroot, hlit⟩
+        · rw [hlit] at hay
+          have hc : den μ cd Li envi ir y = c := hay
+          rw [(exactIs_sound hg hax hroot).1, hc, hpeel]
+        · rw [hlit] at hax
+          have hc : den μ cd Li envi ir x = c := hax
+          rw [(exactIs_sound hg hay hroot).1, hc, hpeel, Nat.add_comm]
+      · show (den μ cd Li envi ir x + W - den μ cd Li envi ir y) % W = _
+        simp only [Bool.and_eq_true] at hor
+        obtain ⟨hroot, hnum⟩ := hor
+        split at hnum
+        · rename_i d hlit
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hnum
+          rw [hlit] at hay
+          have hc : den μ cd Li envi ir y = d := hay
+          rw [(exactIs_sound hg hax hroot).1, hc, hpeel]
+          exact sub_as_add hnum.1 hnum.2
+        · cases hnum
+      · cases hor
+    · cases h
+  · cases h
+
 /-- One rule: a fact that follows from facts that hold, holds. -/
 theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src : Ctx}
     (hg : CtxOk g src) {F : Frame} (hE : EnvRel μ F.inv envi env)
@@ -911,19 +1082,26 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
     · cases h
   -- An instruction on exact words.
   · rename_i _ o args r
-    split at h
-    · rename_i o' sargs hn
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      obtain ⟨⟨⟨ho, hargs⟩, hbelow⟩, hlen⟩ := h
-      subst ho
-      obtain ⟨hmap, hlt⟩ := exactArgs_sound hg hpre args sargs pre hargs
+    rw [Bool.or_eq_true] at h
+    rcases h with h | h
+    · split at h
+      · rename_i o' sargs hn
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨⟨ho, hargs⟩, hbelow⟩, hlen⟩ := h
+        subst ho
+        obtain ⟨hmap, hlt⟩ := exactArgs_sound hg hpre args sargs pre hargs
+        have hv : den μ cd Li envi ir w = den μ cd L env g r := by
+          rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads),
+            den_op μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow), hmap]
+        refine ⟨hv, ?_⟩
+        rw [hv, den_op μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]
+        exact Op.eval_lt o (by simpa using hlen) hlt
+      · cases h
+    -- A number added that the source adds in steps.
+    · obtain ⟨e, l⟩ := foldOk_sound hg hpre h
       have hv : den μ cd Li envi ir w = den μ cd L env g r := by
-        rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads),
-          den_op μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow), hmap]
-      refine ⟨hv, ?_⟩
-      rw [hv, den_op μ cd L env g (ctx_node hg hn) (allBelowB_sound _ hbelow)]
-      exact Op.eval_lt o (by simpa using hlen) hlt
-    · cases h
+        rw [den_op μ cd Li envi ir hnd (allBelowB_sound _ hreads)]; exact e
+      exact ⟨hv, by rw [hv]; exact l⟩
   -- An `ite` of residues.
   · rename_i c x y r b ic ix iy
     split at h

@@ -45,6 +45,7 @@ tamper: lean
 	grep -q "a CALLDATASIZE turned into CALLVALUE" formal/PeekTamper.lean
 	grep -q "a component kept as a word" formal/HornerFactsTamper.lean
 	grep -q "a calldata word read said to be another source node" formal/SumFactsTamper.lean
+	grep -q "a number added said to make the node the source makes a step before" formal/SumFactsTamper.lean
 
 # Random words are no array, so calls laid out as Solidity's ABI lays an
 # array out go first, each with the answer.

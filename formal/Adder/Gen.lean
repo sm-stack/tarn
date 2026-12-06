@@ -779,6 +779,29 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
   let isSum (f : Fact) : Bool := match f.pre.head?.bind (entries[·]?) with
     | some (.lin _) => true
     | _ => false
+  -- A number added or subtracted that the source adds in steps: the node
+  -- it is added to is no operand of the source's, and only `foldOk` says
+  -- what it is. The source's node a step before.
+  let stepOf (f : Fact) : Option Nat := match f.tag, nodeOf f with
+    | .is r, some (.op o _) => match src.node r with
+      | some (.op so [a, b]) =>
+        let root := (peel src r r).1
+        if (o == .add || o == .sub) && (so == .add || so == .sub) && root != r && root != a && root != b then
+          (match so, src.node b with
+            | .add, some (.num _) => some a
+            | .add, _ => some b
+            | _, _ => some a)
+        else none
+      | _ => none
+    | _, _ => none
+  -- Such a fact is one `foldOk` accepts where the operands are not the
+  -- source's own.
+  let isFolded (f : Fact) : Bool := match stepOf f, nodeOf f, f.tag with
+    | some _, some (.op o args), .is r => numbered.any fun (g, at_) =>
+      g == f && foldOk μ src T at_ o args r f.pre && !(match src.node r with
+        | some (.op _ sargs) => exactArgs μ src T at_ args sargs f.pre
+        | _ => false)
+    | _, _, _ => false
   let lower (f : Fact) : Fact := match f.tag with
     | .val r b => { f with tag := .val r (b - 1) }
     | _ => f
@@ -799,6 +822,8 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     ("a negation with a bound below p", isOp .sub, lower),
     ("a reduction said to stand for another source node", isOp .mod, other),
     ("an instruction on words said to be another source node", isExact, other),
+    ("a number added said to make the node the source makes a step before", isFolded,
+      fun f => { f with tag := .is ((stepOf f).getD 0) }),
     ("a branch with its arms exchanged", isBranch, fun f => { f with pre := match f.pre with
       | [c, x, y] => [c, y, x]
       | pre => pre }),
@@ -855,7 +880,9 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     operands allow, said to stand for another source node, or resting on a
     fact about another node; a product whose modulus is not p, or left
     unreduced where its bound is not its operands'; an
-    instruction on words said to be another source node; a branch with its
+    instruction on words said to be another source node; a number added in
+    the place of several, said to make what the source makes a step before;
+    a branch with its
     arms exchanged; a loop's state or result within a smaller bound, or
     starting from another node or counting by one; a word of its state
     where the certificate marks none; a turn that leaves the state above its

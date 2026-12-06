@@ -34,7 +34,7 @@ use adder::graph::{parse, parse_contract, Parsed};
 use adder::lift;
 use adder::lower::{self, LOp};
 use adder::period;
-use adder::words::{words, Shared};
+use adder::words::{words, AtOnce, Shared};
 use adder::yul;
 use std::time::Instant;
 
@@ -148,24 +148,60 @@ fn cost(gas: u64, bytes: usize, runs: u64) -> u128 {
     gas as u128 * runs as u128 + 200 * bytes as u128
 }
 
+/// What a turn of each loop costs, for a build's report.
+fn turn_note(turns: &[u32]) -> String {
+    let costs: Vec<String> = turns.iter().filter(|&&turn| turn > 0).map(|turn| turn.to_string()).collect();
+    if costs.is_empty() { String::new() } else { format!(" (a turn: {})", costs.join(", ")) }
+}
+
 /// A kernel as read, and the copies of it to lower: with equal nodes shared
 /// and constants folded and, where that changed anything, as it is written.
 /// The cheaper build is kept, so sharing never costs: a value shared across
 /// the sides of a branch must be kept on the stack, which may cost more than
-/// computing it again, or not fit.
+/// computing it again, or not fit. Then the copy that was kept with
+/// numbers added to a word one after another added at once, where there
+/// are any: in its bodies, and in its own nodes too. One of those is kept
+/// only where it is cheaper and no way through the code is dearer: in a
+/// turn of a loop a walk through calldata is then offsets from one
+/// pointer, and before the loop the same costs a swap as often as not.
 struct Kernel {
     source: Parsed,
-    copies: Vec<(&'static str, Shared)>,
+    copies: Vec<Copy>,
+}
+
+/// A copy of a kernel to lower: what it is called in a build's report,
+/// whether its nodes are shared, whether its sums are at once, and the copy.
+struct Copy {
+    how: &'static str,
+    share: bool,
+    at_once: bool,
+    shared: Shared,
 }
 
 impl Kernel {
-    fn of(source: Parsed, share: bool) -> Kernel {
-        let copy = |share: bool| Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share);
-        let mut copies = vec![(if share { "shared" } else { "as written" }, copy(share))];
-        let changed = copies[0].1.graph.nodes != source.graph.nodes
-            || copies[0].1.bodies.iter().zip(&source.bodies).any(|(shared, written)| shared.graph.nodes != written.graph.nodes);
+    fn of(source: Parsed, Copies { share, fold }: Copies) -> Kernel {
+        let copy = |share: bool, fold: AtOnce| Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold);
+        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, shared: copy(share, AtOnce::Nowhere) }];
+        let differs = |copy: &Shared, nodes: &[adder::graph::FNode], bodies: &[adder::graph::Body]| {
+            copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
+        };
+        let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed {
-            copies.push(("as written", copy(false)));
+            copies.push(Copy { how: "as written", share: false, at_once: false, shared: copy(false, AtOnce::Nowhere) });
+        }
+        for at in 0..if fold { copies.len() } else { 0 } {
+            let share = copies[at].share;
+            let (inside, all) = (copy(share, AtOnce::Bodies), copy(share, AtOnce::Everywhere));
+            let within = differs(&inside, &copies[at].shared.graph.nodes, &copies[at].shared.bodies);
+            let beyond = differs(&all, &inside.graph.nodes, &inside.bodies);
+            if within {
+                let how = if share { "shared, sums at once in its bodies" } else { "as written, sums at once in its bodies" };
+                copies.push(Copy { how, share, at_once: true, shared: inside });
+            }
+            if beyond {
+                let how = if share { "shared, sums at once" } else { "as written, sums at once" };
+                copies.push(Copy { how, share, at_once: true, shared: all });
+            }
         }
         Kernel { source, copies }
     }
@@ -193,7 +229,17 @@ impl Kernel {
         let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
-        for (at, (how, shared)) in self.copies.iter().enumerate() {
+        let no_dearer = |new: &[u32], old: &[u32]| new.len() == old.len() && new.iter().zip(old).all(|(new, old)| new <= old);
+        // Cheaper, and no way through the code dearer.
+        let nowhere_dearer = |new: &codegen::Structured, kept: &codegen::Structured| {
+            price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
+        };
+        for (at, Copy { how, share, at_once, shared }) in self.copies.iter().enumerate() {
+            // Sums at once are tried of the copy that was kept alone.
+            if *at_once && best.as_ref().is_some_and(|(_, kept)| self.copies[*kept].share != *share) {
+                lowered.push(None);
+                continue;
+            }
             let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
             let words = self.words(shared, &low);
             let (built, spent) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base));
@@ -201,21 +247,38 @@ impl Kernel {
                 Ok(built) => {
                     // With its tables, as it would be alone.
                     println!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
-                    println!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop", built.linked().len(), built.gas);
+                    println!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop{}", built.linked().len(), built.gas, turn_note(&built.turns));
                     built.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
                     // Where two copies cost the same, the one whose other
                     // ways through cost less: its reverts, its branches.
                     let ways = |built: &codegen::Structured| built.paths.iter().chain(&built.turns).sum::<u32>();
-                    if best.as_ref().is_none_or(|(kept, _)| (price(&built), ways(&built)) < (price(kept), ways(kept))) {
-                        best = Some((built, at));
+                    // A copy with its sums at once is one more way to lay
+                    // out a copy that came before it: taken like swaps to
+                    // any depth, where no way through is dearer.
+                    let better = |kept: &codegen::Structured| match at_once {
+                        true => nowhere_dearer(&built, kept),
+                        false => (price(&built), ways(&built)) < (price(kept), ways(kept)),
+                    };
+                    // A cheaper copy that is not taken: say where it is dearer.
+                    let dearer = |what: &str, new: &[u32], old: &[u32]| -> Vec<String> {
+                        new.iter().zip(old).enumerate().filter(|(_, (new, old))| new > old).map(|(k, (new, old))| format!("{what} {k} {new} for {old}")).collect()
+                    };
+                    match &best {
+                        Some((kept, _)) if !better(kept) => {
+                            if *at_once && price(&built) < price(kept) {
+                                let ways = [dearer("way", &built.paths, &kept.paths), dearer("turn", &built.turns, &kept.turns)].concat();
+                                println!("  [{label}, {how}] cheaper by {} over {} calls, not taken: dearer on {}", price(kept) - price(&built), opt.runs, ways.join(", "));
+                            }
+                        }
+                        _ => best = Some((built, at)),
                     }
                 }
                 Err(why) => println!("  [{label}, {how}] not emitted: {why}"),
             }
-            lowered.push((low, words, spent));
+            lowered.push(Some((low, words, spent)));
         }
-        for (at, (how, _)) in self.copies.iter().enumerate() {
-            let (low, words, spent) = &lowered[at];
+        for (at, Copy { how, .. }) in self.copies.iter().enumerate() {
+            let Some((low, words, spent)) = &lowered[at] else { continue };
             let wide = match codegen::deeper(opt, *spent) {
                 Ok(wide) => wide,
                 Err(why) => {
@@ -223,11 +286,7 @@ impl Kernel {
                     continue;
                 }
             };
-            let no_dearer = |new: &[u32], old: &[u32]| new.len() == old.len() && new.iter().zip(old).all(|(new, old)| new <= old);
-            let better = |new: &codegen::Structured| match &best {
-                Some((kept, _)) => price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns),
-                None => true,
-            };
+            let better = |new: &codegen::Structured| best.as_ref().is_none_or(|(kept, _)| nowhere_dearer(new, kept));
             match codegen::worked(|| codegen::emit_structured(low, &words.places, &wide, base)).0 {
                 Ok(built) if better(&built) => {
                     println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, cheaper and no way through dearer: kept", built.linked().len(), built.gas);
@@ -238,14 +297,14 @@ impl Kernel {
             }
         }
         let (built, at) = best?;
-        Some((built, lowered.swap_remove(at).1))
+        Some((built, lowered.swap_remove(at)?.1))
     }
 }
 
 /// A contract of several functions: a dispatcher on the selector, then each
 /// function's code, entered with an empty stack. The plan gives the
 /// dispatcher's steps and each function's own plan.
-fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &codegen::Options, share: bool) {
+fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &codegen::Options, share: Copies) {
     // PUSH0 CALLDATALOAD PUSH1 224 SHR; a test of 11 bytes for each function; PUSH0 PUSH0 REVERT.
     let mut code = vec![0x5f, 0x35, 0x60, 0xe0, 0x1c];
     let mut at = code.len() + 11 * functions.len() + 3;
@@ -350,7 +409,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
 /// fact each of its nodes stands for in the source, and the witness: per
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: bool, placed: Option<&str>, first: &str, forms: &[(String, String)]) {
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)]) {
     let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
     std::fs::create_dir_all(outdir).expect("create outdir");
     if !functions.is_empty() {
@@ -422,7 +481,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: boo
     }
     let kernel = Kernel::of(read_graph(path), share);
     let source = &kernel.source;
-    println!("{name}: {} nodes, {} in the copy that is lowered", source.graph.nodes.len(), kernel.copies[0].1.graph.nodes.len());
+    println!("{name}: {} nodes, {} in the copy that is lowered", source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
 
     // A kernel with more than field arithmetic in a straight line: the code
     // comes with a plan of its pieces, which carries the witness. The Rust
@@ -433,7 +492,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: boo
         let code = built.linked();
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, guide: ("plan", built.plan.join("\n") + "\n") });
     } else {
-        for (how, shared) in &kernel.copies {
+        for Copy { how, shared, .. } in &kernel.copies {
             for build in straight(&kernel, how, shared, name, opt) {
                 match builds.iter_mut().find(|kept| kept.file == build.file) {
                     Some(kept) if cost(build.gas, build.code.len(), opt.runs) < cost(kept.gas, kept.code.len(), opt.runs) => *kept = build,
@@ -559,10 +618,19 @@ fn compile_yul(input: &str, out: &str) {
     println!("{out}: {} B", code.len() / 2);
 }
 
+/// Which copies of a kernel are lowered.
+#[derive(Clone, Copy)]
+struct Copies {
+    share: bool,
+    fold: bool,
+}
+
 /// `--share 0` lowers the source as it is written: for measuring what
-/// sharing equal nodes and folding constants gains.
-fn sharing(args: &[String]) -> bool {
-    !args.chunks(2).any(|pair| pair[0] == "--share" && pair[1] == "0")
+/// sharing equal nodes and folding constants gains. `--fold 0` leaves out
+/// the copy with numbers added to a word at once.
+fn sharing(args: &[String]) -> Copies {
+    let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
+    Copies { share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -586,7 +654,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" => {}
+            "--share" | "--fold" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.

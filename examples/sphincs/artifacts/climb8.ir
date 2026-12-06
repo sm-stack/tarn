@@ -2,9 +2,9 @@ U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 W 36
 W 68
 W 100
+W 132
 U 1
 U 8
-U 10
 U 30
 U 38
 U ff
@@ -13,43 +13,43 @@ W 4
 shrby 10 11
 U 3
 or 12 13
-W 132
 U 24
-wadd 15 16
-D 2 4
-shrby 4 2
-read 17
-D 19 9
-shlby 8 21
-shrby 5 19
-shlby 7 23
-or 22 24
+wadd 4 15
+D 2 5
+shrby 5 2
+read 16
+D 18 9
+shlby 8 20
+shrby 6 18
+shlby 7 22
+or 21 23
 U 1000000
-or 25 26
-or 14 27
-T 18 20 3
-T 18 3 20
+or 24 25
+or 14 26
+T 17 19 3
+T 17 3 19
 U 4
-shlby 31 18
+shlby 30 17
 U 28
-wadd 33 32
+wadd 32 31
 U 10
-xor 34 35
-hash 28:8:24 1:0:8 29:0:16 30:0:16
-wadd 17 6
-D 19 4
-shrby 4 19
+xor 33 34
+hash 27:8:24 1:0:8 28:0:16 29:0:16
+U 34
+wadd 4 37
+D 18 5
+shrby 5 18
 read 38
 D 40 9
 shlby 8 42
-shrby 5 40
+shrby 6 40
 shlby 7 44
 or 43 45
 U 2000000
 or 46 47
 or 14 48
-T 39 41 37
-T 39 37 41
+T 39 41 36
+T 39 36 41
 U 4
 shlby 52 39
 U 28
@@ -57,132 +57,138 @@ wadd 54 53
 U 10
 xor 55 56
 hash 49:8:24 1:0:8 50:0:16 51:0:16
-wadd 38 6
-D 40 4
-shrby 4 40
-read 59
-D 61 9
-shlby 8 63
-shrby 5 61
-shlby 7 65
-or 64 66
+U 44
+wadd 4 59
+D 40 5
+shrby 5 40
+read 60
+D 62 9
+shlby 8 64
+shrby 6 62
+shlby 7 66
+or 65 67
 U 3000000
-or 67 68
-or 14 69
-T 60 62 58
-T 60 58 62
+or 68 69
+or 14 70
+T 61 63 58
+T 61 58 63
 U 4
-shlby 73 60
+shlby 74 61
 U 28
-wadd 75 74
+wadd 76 75
 U 10
-xor 76 77
-hash 70:8:24 1:0:8 71:0:16 72:0:16
-wadd 59 6
-D 61 4
-shrby 4 61
-read 80
-D 82 9
-shlby 8 84
-shrby 5 82
-shlby 7 86
-or 85 87
+xor 77 78
+hash 71:8:24 1:0:8 72:0:16 73:0:16
+U 54
+wadd 4 81
+D 62 5
+shrby 5 62
+read 82
+D 84 9
+shlby 8 86
+shrby 6 84
+shlby 7 88
+or 87 89
 U 4000000
-or 88 89
-or 14 90
-T 81 83 79
-T 81 79 83
+or 90 91
+or 14 92
+T 83 85 80
+T 83 80 85
 U 4
-shlby 94 81
+shlby 96 83
 U 28
-wadd 96 95
+wadd 98 97
 U 10
-xor 97 98
-hash 91:8:24 1:0:8 92:0:16 93:0:16
-wadd 80 6
-D 82 4
-shrby 4 82
-read 101
-D 103 9
-shlby 8 105
-shrby 5 103
-shlby 7 107
-or 106 108
+xor 99 100
+hash 93:8:24 1:0:8 94:0:16 95:0:16
+U 64
+wadd 4 103
+D 84 5
+shrby 5 84
+read 104
+D 106 9
+shlby 8 108
+shrby 6 106
+shlby 7 110
+or 109 111
 U 5000000
-or 109 110
-or 14 111
-T 102 104 100
-T 102 100 104
+or 112 113
+or 14 114
+T 105 107 102
+T 105 102 107
 U 4
-shlby 115 102
+shlby 118 105
 U 28
-wadd 117 116
+wadd 120 119
 U 10
-xor 118 119
-hash 112:8:24 1:0:8 113:0:16 114:0:16
-wadd 101 6
-D 103 4
-shrby 4 103
-read 122
-D 124 9
-shlby 8 126
-shrby 5 124
-shlby 7 128
-or 127 129
+xor 121 122
+hash 115:8:24 1:0:8 116:0:16 117:0:16
+U 74
+wadd 4 125
+D 106 5
+shrby 5 106
+read 126
+D 128 9
+shlby 8 130
+shrby 6 128
+shlby 7 132
+or 131 133
 U 6000000
-or 130 131
-or 14 132
-T 123 125 121
-T 123 121 125
+or 134 135
+or 14 136
+T 127 129 124
+T 127 124 129
 U 4
-shlby 136 123
+shlby 140 127
 U 28
-wadd 138 137
+wadd 142 141
 U 10
-xor 139 140
-hash 133:8:24 1:0:8 134:0:16 135:0:16
-wadd 122 6
-D 124 4
-shrby 4 124
-read 143
-D 145 9
-shlby 8 147
-shrby 5 145
-shlby 7 149
-or 148 150
+xor 143 144
+hash 137:8:24 1:0:8 138:0:16 139:0:16
+U 84
+wadd 4 147
+D 128 5
+shrby 5 128
+read 148
+D 150 9
+shlby 8 152
+shrby 6 150
+shlby 7 154
+or 153 155
 U 7000000
-or 151 152
-or 14 153
-T 144 146 142
-T 144 142 146
+or 156 157
+or 14 158
+T 149 151 146
+T 149 146 151
 U 4
-shlby 157 144
+shlby 162 149
 U 28
-wadd 159 158
+wadd 164 163
 U 10
-xor 160 161
-hash 154:8:24 1:0:8 155:0:16 156:0:16
-wadd 143 6
-D 145 4
-shrby 4 145
-read 164
-D 166 9
-shlby 8 168
-shrby 5 166
-shlby 7 170
-or 169 171
+xor 165 166
+hash 159:8:24 1:0:8 160:0:16 161:0:16
+U 94
+wadd 4 169
+D 150 5
+shrby 5 150
+read 170
+D 172 9
+shlby 8 174
+shrby 6 172
+shlby 7 176
+or 175 177
 U 8000000
-or 172 173
-or 14 174
-T 165 167 163
-T 165 163 167
+or 178 179
+or 14 180
+T 171 173 168
+T 171 168 173
 U 4
-shlby 178 165
+shlby 184 171
 U 28
-wadd 180 179
+wadd 186 185
 U 10
-xor 181 182
-hash 175:8:24 1:0:8 176:0:16 177:0:16
+xor 187 188
+hash 181:8:24 1:0:8 182:0:16 183:0:16
 U ffffffffffffffffffffffffffffffff00000000000000000000000000000000
-D 184 185
-O 186
+D 190 191
+O 192

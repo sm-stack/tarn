@@ -371,11 +371,11 @@ gas`; all agree on 5,000 paths, and the build with Solidity's checks on
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Solady | 186 B | 318 | 478 | 1,346 | 2,338 | 4,322 | 125 |
 | OpenZeppelin | 195 B | 324 | 486 | 1,680 | 3,066 | 5,838 | 172 |
-| Adder, `verify_bytecode` | 253 B | 146 | 270 | 997 | 1,845 | 3,541 | 106 |
-| Adder, with Solidity's checks, `verifyChecked_bytecode` | 339 B | 307 | 431 | 1,158 | 2,006 | 3,702 | 106 |
+| Adder, `verify_bytecode` | 247 B | 146 | 270 | 961 | 1,773 | 3,397 | 102 |
+| Adder, with Solidity's checks, `verifyChecked_bytecode` | 333 B | 307 | 431 | 1,122 | 1,934 | 3,558 | 102 |
 
 The loop is kept four levels a turn, for 16 levels expected (see A loop
-several turns at a time): a level is then 106 gas on average. Laid out
+several turns at a time): a level is then 102 gas on average. Laid out
 as written `verify` is 96 B and 89, 213, 1,060, 2,028 and 3,964 gas, 121
 a level, and with Solidity's checks 185 B and 170 gas more.
 
@@ -397,7 +397,7 @@ a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
 | `verifyAt` | size | depth 0 | depth 16 | depth 32 | a level |
 |---|---:|---:|---:|---:|---:|
 | Solidity, solc 0.8.34 (a contract of this and one level) | 357 B | 350 | 4,246 | 8,106 | 241 |
-| Adder, `verifyAt_bytecode` | 278 B | 151 | 1,946 | 3,738 | 112 |
+| Adder, `verifyAt_bytecode` | 274 B | 151 | 1,898 | 3,642 | 109 |
 
 Four levels a turn here too; as written 103 B and 92, 2,175 and 4,255
 gas, 130 a level.
@@ -464,16 +464,19 @@ one KECCAK256 and the next, the hash included:
 
 | a hash of | the verifier's statements | Adder |
 |---|---:|---:|
-| a tree's level, written out | 165 (159 to 168) | 176 (174 to 176) |
+| a tree's level, written out | 165 (159 to 168) | 174 (173 to 174) |
 | a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 203 |
 | a chain's step after the first | 63 | 63 |
 
-A call of eight levels is 1,690 gas with its statements and 1,470 here;
+A call of eight levels is 1,690 gas with its statements and 1,459 here;
 of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 72, 152,
-215 and 258 (`make -C examples/sphincs gas`). The 11 gas a level that
+215 and 258 (`make -C examples/sphincs gas`). The 9 gas a level that
 remain are arithmetic: solc folds the shifts and masks of the address
 into fewer instructions (`and(shl(3, leaf), 0x10)` for the place), where
-the code here computes in the order the source does. An earlier figure
+the code here computes in the order the source does. It was 11 while
+each level's place in the path was the last one's and 16 more; the
+optimizer now adds those numbers at once (see A loop several turns at a
+time), as solc reads each level at its own offset. An earlier figure
 here of 154 for the verifier's level was the difference of a call of
 eight levels and one of four, divided by four; the call of four goes
 through one more test of the selector, so that difference is less than
@@ -568,8 +571,8 @@ expected plus 200 a byte.
 |---|---:|---:|---:|---:|---:|---:|---:|
 | the array sum, solc | 312 | 385 | 531 | 604 | 1,480 | 2,648 | 154 B |
 | as written | 70 | 118 | 214 | 262 | 838 | 1,606 | 73 B |
-| four turns at a time | 133 | 181 | 277 | 243 | 573 | 1,013 | 165 B |
-| eight (a build that is not kept) | 133 | 181 | 277 | 325 | 521 | 909 | 197 B |
+| four turns at a time | 133 | 181 | 277 | 226 | 505 | 877 | 159 B |
+| eight (a build that is not kept) | 129 | 177 | 273 | 321 | 441 | 753 | 184 B |
 
 Kept so, at 16 turns expected: the array sum and Horner's rule of
 `examples/calldata`, with and without Solidity's checks, `powPlain` of
@@ -578,10 +581,37 @@ Kept so, at 16 turns expected: the array sum and Horner's rule of
 around the number expected. A call of fewer turns than are taken at a
 time costs 57 to 112 gas more than it did. Where a turn is mostly a hash
 the gain is small: a Merkle path of 16 levels goes from 2,028 gas to
-1,845 (Solady's is 2,338) and of 32 from 3,964 to 3,541 (4,322), for
-253 B in place of 96; the tree loop of height 16 from 3,672 to 3,482,
+1,773 (Solady's is 2,338) and of 32 from 3,964 to 3,397 (4,322), for
+247 B in place of 96; the tree loop of height 16 from 3,672 to 3,482,
 for 519 B in place of 175. A loop whose step reads the turns left (a
 table's entry) is not unrolled, nor one written with `Build`.
+
+A turn of several steps walks through calldata: the source's step reads
+at a pointer and adds 32 to it, so four steps add four times and each
+sum is the next step's pointer. The optimizer also lays the kernel out
+with numbers added to a word one after another added at once, `(p + 32)
++ 32` as `p + 64`: the turn then reads at offsets from the pointer it
+began with and moves the pointer once. The checker has one rule for
+such a sum (`foldOk`, in `Refine.lean`): it reads the source's own
+steps down to the node they start from and compares the number with
+what they come to, so the code's sum is the source's node, as a word.
+That copy is kept only where it is cheaper and no way through the code
+is dearer. A turn of four, before and after:
+
+| a turn of four | steps added one by one | added at once | |
+|---|---:|---:|---|
+| the array sum | 110 | 93 | written by hand 93; solc's four elements 292 |
+| a Merkle path | 424 | 406 | Solady's four levels 496 |
+| a Merkle path by the leaf's index | 448 | 436 | |
+| Horner's rule | 214 | 216, not kept | |
+| the tree loop of `examples/sphincs` | 813 | 822, not kept | |
+| `powPlain` | 91 | no number is added | |
+
+Horner's rule waits for the modulus and `x`, which each step copies,
+and not for its pointer; the tree loop has no room on the stack for a
+pointer and a level that stay through a turn (with the pointer alone at
+once a turn is 812). The eight levels of `climb8`, which are written
+out and no loop, go from 542 B and 1,473 gas to 537 B and 1,462.
 
 ## Functions
 
@@ -852,12 +882,16 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
   what was meant (the curve's group law, the Solidity it follows) is checked
   only by running both.
 - A field element is still doubled with ADD, not SHL.
-- The optimizer has no rule that folds an expression of word operations:
-  it computes each shift and mask the source writes. On a level of the
-  leanSPHINCS tree that is 11 gas of 176 against solc's 165. Written in
-  the source with the address's fields each one shift and one mask of the
-  leaf's index, as solc folds them, the level is 171 (measured, the code
-  agreeing with the verifier's statements on 5,000 calls; not kept). The
+- Of expressions of word operations the optimizer folds one: numbers
+  added to a word one after another. It computes each shift and mask the
+  source writes. On a level of the leanSPHINCS tree that is 9 gas of 174
+  against solc's 165 (11 of 176 before those sums were at once). Written
+  in the source with the address's fields each one shift and one mask of
+  the leaf's index, as solc folds them, the level is 171 (measured, the
+  code agreeing with the verifier's statements on 5,000 calls; not
+  kept): 3 gas for reading a word shifted and masked in steps as one
+  shift and one mask of where the steps start, which is the rule for
+  sums with another instruction and a longer proof. The
   6 that remain are the place of the stored word, `0x28 + 16 * bit`: solc
   takes `and(shl(3, leaf), 0x10)` for the 16 or 0, where the checker's
   rule for such a place wants a node that is 0 or 1 and the code shifts
