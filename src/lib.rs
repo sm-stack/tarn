@@ -4,6 +4,7 @@
 pub mod codegen;
 pub mod field;
 pub mod graph;
+pub mod hint;
 pub mod lift;
 pub mod lower;
 pub mod period;

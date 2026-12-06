@@ -76,7 +76,13 @@ regen: tools
 	mkdir -p out
 	cd formal && lake build Poseidon.T3 Poseidon.T4
 	cd formal && $(EXPORT) t3 > ../out/t3.graph && $(EXPORT) t4 > ../out/t4.graph
-	$(ADDER) lean out/t3.graph artifacts t3
+	# The hash with its partial rounds written another way, a round 2t - 1
+	# products with a constant for t * t: a hint. `adder` builds from it
+	# too, and keeps that build only with a certificate that its words are
+	# the Lean source's, and where it is cheaper. The theorem is about the
+	# function as written either way.
+	$(EXAMPLE) sparse baseline/src/PoseidonT3.sol 3 > out/t3-sparse.graph
+	$(ADDER) lean out/t3.graph artifacts t3 --hint out/t3-sparse.graph
 	# T4's sixteen matrix entries do not all fit on the stack: the code
 	# generator keeps some in memory (about six minutes, for the tries).
 	$(ADDER) lean out/t4.graph artifacts t4

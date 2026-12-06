@@ -24,6 +24,12 @@
 //! `adder lean ... --placed <graph>` takes a second graph, the same kernel
 //! with its functions written in place where they are called, lays out both
 //! and keeps the cheaper; `<name>.form` then says `called` or `placed`.
+//! `adder lean ... --hint <graph>` takes a second graph of a kernel that is
+//! field arithmetic in a straight line: the same function computed another
+//! way, written by anyone. It is trusted for nothing. Its build is kept in
+//! the place of the kernel's own only where a certificate is found that its
+//! words are the source's (`hint.rs`) and it is cheaper over `--runs` calls
+//! plus 200 a byte; the report says which, and why not.
 //!
 //! search: --beam N --moves N --swap N --lookahead N --slack N
 //! and --runs N, the calls the contract is expected to get (500 unless
@@ -31,6 +37,7 @@
 
 use adder::codegen;
 use adder::graph::{parse, parse_contract, Parsed};
+use adder::hint;
 use adder::lift;
 use adder::lower::{self, LOp};
 use adder::period;
@@ -349,9 +356,9 @@ fn lean_contract(functions: Vec<(u32, Parsed)>, outdir: &str, name: &str, opt: &
 }
 
 /// The builds of field arithmetic in a straight line from one copy: flat,
-/// and with its repeated part as a loop if it has one. Each passes the Rust
-/// check against the source as read.
-fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codegen::Options) -> Vec<Build> {
+/// and, where `looped`, with its repeated part as a loop if it has one. Each
+/// passes the Rust check against the source as read.
+fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codegen::Options, looped: bool) -> Vec<Build> {
     let (source, g, outputs) = (&kernel.source, &shared.graph, &shared.outputs);
     // A turn of the loop build may take several of the repetitions found.
     let shapes = lower::graph_shapes(g);
@@ -360,7 +367,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
         k => period::check(&shapes, p.start, k * p.len, p.reps / k).map(|carried| period::Period { start: p.start, len: k * p.len, reps: p.reps / k, carried }),
     });
     let mut wanted = vec![("flat", None, name.to_string())];
-    if let Some(p) = found.as_ref() {
+    if let Some(p) = found.as_ref().filter(|_| looped) {
         wanted.push(("loop", Some(p), format!("{name}-loop")));
     }
     let mut builds = Vec::new();
@@ -407,12 +414,44 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
     builds
 }
 
+/// The flat build of a second graph of the kernel's function, with a
+/// certificate that its words are the source's, where one is found: the
+/// cheapest over the copies of that graph. The graph is a hint and no more:
+/// the Rust check compares the code with it, and the certificate, which
+/// Lean checks, is about the kernel as read. Why there is none is reported.
+fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share: Copies) -> Option<Build> {
+    let source = &kernel.source;
+    let other = Kernel::of(read_graph(path), share);
+    if !other.source.graph.plain() || !other.source.requires.is_empty() || other.source.graph.modulus != source.graph.modulus {
+        println!("  [hint] not used: it is not field arithmetic in a straight line over the kernel's modulus");
+        return None;
+    }
+    let mut best: Option<Build> = None;
+    for Copy { how, shared, .. } in &other.copies {
+        let how = format!("hint, {how}");
+        for mut build in straight(&other, &how, shared, name, opt, false) {
+            let begun = Instant::now();
+            match hint::certify(&source.graph, &source.outputs, &build.words) {
+                Ok((facts, tally)) => {
+                    println!("  [{how}] certificate: {tally}, {:.1} s", begun.elapsed().as_secs_f64());
+                    build.facts = facts;
+                    if best.as_ref().is_none_or(|kept| cost(build.gas, build.code.len(), opt.runs) < cost(kept.gas, kept.code.len(), opt.runs)) {
+                        best = Some(build);
+                    }
+                }
+                Err(why) => println!("  [{how}] not used: {why}"),
+            }
+        }
+    }
+    best
+}
+
 /// Bytecode for the Lean checker, straight-line and looped, each with what
 /// the checker needs: the kernel of words the code was laid out from, the
 /// fact each of its nodes stands for in the source, and the witness: per
 /// arithmetic instruction, in execution order, the node of that kernel it
 /// makes.
-fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)]) {
+fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
     let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
     std::fs::create_dir_all(outdir).expect("create outdir");
     if !functions.is_empty() {
@@ -476,7 +515,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         };
         println!("  [forms] kept: {}, over {} calls", if keep_called { "called" } else { "in place" }, opt.runs);
         std::fs::write(format!("{outdir}/{name}.form"), if keep_called { "called\n" } else { "placed\n" }).expect("write");
-        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[]) }) else { unreachable!() };
+        let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[], None) }) else { unreachable!() };
         std::fs::write(format!("{outdir}/{name}.gas"), built.model()).expect("write");
         std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
         std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
@@ -498,12 +537,26 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
         for Copy { how, shared, .. } in &kernel.copies {
-            for build in straight(&kernel, how, shared, name, opt) {
+            for build in straight(&kernel, how, shared, name, opt, true) {
                 match builds.iter_mut().find(|kept| kept.file == build.file) {
                     Some(kept) if cost(build.gas, build.code.len(), opt.runs) < cost(kept.gas, kept.code.len(), opt.runs) => *kept = build,
                     Some(_) => {}
                     None => builds.push(build),
                 }
+            }
+        }
+        // The same function computed another way, if a graph of it is given.
+        if let Some(build) = hint.and_then(|path| hinted(&kernel, path, name, opt, share)) {
+            let price = |build: &Build| cost(build.gas, build.code.len(), opt.runs);
+            let kept = builds.iter_mut().find(|kept| kept.file == build.file);
+            let told = |kept: &Build| format!("{} B and gas {} as the hint computes, cost {}, for {} B and gas {}, cost {}", build.code.len(), build.gas, price(&build), kept.code.len(), kept.gas, price(kept));
+            match kept {
+                Some(kept) if price(&build) < price(kept) => {
+                    println!("  [hint] kept: {}", told(kept));
+                    *kept = build;
+                }
+                Some(kept) => println!("  [hint] not kept: {}", told(kept)),
+                None => builds.push(build),
             }
         }
     }
@@ -650,6 +703,11 @@ fn forms(args: &[String]) -> Vec<(String, String)> {
     given.map(|pair| pair[1].split_once('=').map(|(label, graph)| (label.to_string(), graph.to_string())).expect("--form <label>=<graph>")).collect()
 }
 
+/// A second graph of the kernel's function, computed another way.
+fn hint_graph(args: &[String]) -> Option<&str> {
+    args.chunks(2).find(|pair| pair[0] == "--hint").map(|pair| pair[1].as_str())
+}
+
 /// The label of the graph given first, among the forms.
 fn first_form(args: &[String]) -> &str {
     args.chunks(2).find(|pair| pair[0] == "--as").map_or("called", |pair| pair[1].as_str())
@@ -657,7 +715,7 @@ fn first_form(args: &[String]) -> &str {
 
 fn options(args: &[String]) -> codegen::Options {
     let mut opt = codegen::Options::default();
-    for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as"].contains(&pair[0].as_str())) {
+    for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
             "--share" | "--fold" => {}
@@ -683,7 +741,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
-        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &forms(&args[5..])),
+        Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &forms(&args[5..]), hint_graph(&args[5..])),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("mutants") => mutants(&args[2], &args[3], count(4), &args[5]),

@@ -873,6 +873,46 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
       out := out ++ s!"example : linAt μ {" ".intercalate ((names.splitOn " ").drop 1)} {number} {lin l} = false := by\n"
       out := out ++ "  decide +kernel\n\n"
       count := count + 1
+  -- A number the kernel of words multiplies a sum by, one more: what a code
+  -- built from another computation of the function would hold, a constant
+  -- of it changed. The lower check ties the kernel of words to the code, so
+  -- the number is changed there. The entry about it as it is, in a kernel
+  -- of words that holds the new number, is refused; and where the entry is
+  -- made to say the new number, the sum that rests on it is, on a table of
+  -- the entries it rests on. To state that sum again is to change what the
+  -- next must be, until a word has to be a source node, which is the kind
+  -- above: a word said to stand for a source node its sum is not.
+  let scaled : Option (Lin × Nat × Nat × Fact × Nat) := sums.findSome? fun (l, at_) =>
+    match nodes[l.w]?, l.same, l.pre with
+    | some (.op .mulmod _), false, (i, _) :: _ =>
+      match entries[i]? with
+      | some (.node f) =>
+        match f.tag, nodes[f.w]? with
+        | .lit c, some (.num c') => if c == c' then some (l, at_, i, f, c) else none
+        | _, _ => none
+      | _ => none
+    | _, _, _ => none
+  match scaled with
+  | some (l, at_, i, f, c) =>
+    let parts := names.splitOn " "
+    let (frame, srcName, lowName, table) := (parts.getD 0 "", parts.getD 1 "", parts.getD 2 "", parts.getD 3 "")
+    let graph : Trie Node := set 64 .nil f.w (.num (c + 1))
+    if factAt μ F src ⟨graph, low.nodes, .nil, 0, [], []⟩ T i f then
+      throw "the upper check accepts an entry about a number that the kernel of words does not hold"
+    out := out ++ "/-! Refused: a number the kernel of words multiplies a sum by, one more, and the entry about it as it was. -/\n\n"
+    out := out ++ s!"example : factAt μ {frame} {srcName} ⟨{trie node graph}, {low.nodes}, .nil, 0, [], []⟩ {table} {i} {fact f} = false := by\n"
+    out := out ++ "  decide +kernel\n\n"
+    let said : Entry := .node { f with tag := .lit (c + 1) }
+    let rest : Trie Entry := l.pre.foldl (fun t (j, _) => match entries[j]? with
+      | some e => set 64 t j (if j == i then said else e)
+      | none => t) .nil
+    if linAt μ src low rest at_ l then
+      throw "the upper check accepts a sum that rests on an entry about another number"
+    out := out ++ "/-! Refused: the sum that number multiplies, where the entry is made to say the new number. -/\n\n"
+    out := out ++ s!"example : linAt μ {srcName} {lowName} {trie entry rest} {at_} {lin l} = false := by\n"
+    out := out ++ "  decide +kernel\n\n"
+    count := count + 2
+  | none => pure ()
   return (out, count)
 
 /-- A file stating that the upper check refuses corrupted facts, of each kind

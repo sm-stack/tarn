@@ -124,8 +124,60 @@ Decisions already made; do not reopen them without being asked:
   rewrite the sum without changing it. `convOk` reads a sum that is one
   node as that node. The generator computes each sum with the checker
   (`fillSums`), so the optimizer names only premises and equations.
-  Regrouping sums and multiplying by constants are in the rules but not yet
-  in the optimizer.
+  Regrouping sums and multiplying by constants are in the rules; the
+  optimizer does neither by itself, and reaches both through a second
+  graph of the function (next).
+- A kernel that is field arithmetic in a straight line may be given a
+  second graph of the same function, computed another way: `adder lean
+  ... --hint <graph>`. The graph is a hint, written by anyone and trusted
+  for nothing: the theorem states the function as written. `adder`
+  builds from it as from any graph (the Rust check compares that code
+  with the hint) and `hint.rs` writes the certificate that its words are
+  the source's. Every value, of the source and of the kernel of words,
+  is a sum of atoms modulo the modulus, an atom being a calldata word or
+  a product of two values that are no numbers. A product of the kernel
+  of words must be an atom of the source, the product of the same two
+  sums: its entry is the rule for a product, with its operands said to
+  be the source's own. Every other word is a sum of source nodes (`Lin`)
+  by its instruction. Where that sum has more terms than need be it is
+  written again: as one source node and a number, or over the nodes the
+  source computed since the last product the word depends on and before
+  the next (a stretch), by solving for their coefficients. The nodes
+  read past the stretch are tried first, since the source goes on from
+  them: with the latest first a partial sum was taken, each entry
+  unfolded two rounds of the source, and T3 had 7,615 equations for
+  2,389. The equations are the source's definitions, unfolded from the
+  latest node of the difference down. No rule of `Refine.lean` was
+  added: the entries are `Lin`, `convOk` and the rules for instructions.
+  Where no certificate is found the kernel's own build stands and the
+  report says why; the hint's build is kept only where it is cheaper
+  over `--runs` calls plus 200 a byte. Nothing in `src/` knows a matrix
+  or a round: `examples/poseidon`'s crate writes the hint (`poseidon-rs
+  sparse`, for any number of lanes: the lanes a partial round does not
+  raise are kept as `y` with `x[1..] = B y[1..] + o`, a round is then
+  `2t - 1` products with a number for `t * t`, `B` is applied once after
+  the last partial round and `o` goes into the constants of the round
+  that follows). Measured: T3 16,333 gas and 10,722 B to 11,922 and
+  13,287 B (the library as deployed 18,049 and 23,478 B); 1,432
+  entries, sums of at most 3 terms, 2,389 equations. A build with a
+  hint lays out the hint's copies too: T3 103 s to 142 s, with the
+  binary before and after run one after the other. T4 is not yet built
+  so. Out of reach: a product the source does not compute, as
+  Karatsuba's are (the source has no node for one); a product with a
+  number left unreduced (a `wmul` by a number has no `Lin` rule, so such
+  a build is refused); anything but field arithmetic in a straight line.
+  A sum is of a fixed size only while each stretch of the source spans
+  what the words hold there. A word that is no sum of a stretch's nodes,
+  because the source combines there what the hint keeps apart or
+  computes nothing more from a value the hint still holds, is said over
+  older nodes and gains a term at each product it takes in; T3 has
+  none. `tamper-facts` has a number that a sum is multiplied by,
+  one more, as a code built from a hint with a constant changed holds
+  it: the entry about it as it was is refused, and with the entry made
+  to say the new number, the sum that rests on it. From such a hint
+  `hint.rs` writes no certificate (T3 with one constant of the hint one
+  more: "a product the source does not compute", and the kernel's own
+  build is kept).
 - The shared copy is put in an order of its own (`FGraph::ordered`), so
   that where the source first wrote a constant or a calldata word, and
   which operand of a sum or a product it wrote first, do not reach the
@@ -957,7 +1009,9 @@ the Rust check (`lift.rs`) runs first.
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `words.rs` (the
-  kernel of words and its certificate), `codegen.rs`
+  kernel of words and its certificate), `hint.rs` (the certificate of a
+  kernel of words lowered from a second graph of the function, found by
+  linear algebra), `codegen.rs`
   (stack scheduling by beam search; standalone and fragment forms; its
   `structured` child lays out branches and input-counted loops and writes
   the plan), `lift.rs`
@@ -997,7 +1051,9 @@ the Rust check (`lift.rs`) runs first.
   `MerkleProofLib` and OpenZeppelin's `MerkleProof`, each behind one
   external function, and a Solidity loop written here for the path by the
   place of its leaf; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
-  library, T3 and T4, as ordinary functions; its baseline is the code
+  library, T3 and T4, as ordinary functions, T3 built from a second
+  graph its crate writes, the partial rounds with fewer products; its
+  baseline is the code
   deployed for poseidon-solidity's libraries, not a build of ours: solc
   0.7.6, which they are built with, does not run on this machine, and
   solc 0.8.34 via-IR makes the T3 source 58,278 gas and too large to
@@ -1127,6 +1183,13 @@ decides whether it runs at all. Measured on Lean 4.33:
   3.6 GB, then 24 s and 1.2 GB; Poseidon T3 of 10.7 KB 30 s and 5.6 GB,
   then 28 s and 2.7 GB; T4 of 16.3 KB 58 s and 7.7 GB, then 51 s and
   3.6 GB. The files are 0.4 to 1.1 MB.
+- A certificate of sums costs more to check than one of nodes. T3 built
+  from a second graph (13.3 KB, 1,432 entries, 786 of them sums with
+  2,389 equations, a file of 0.9 MB) takes 61 s and 2.7 GB where the
+  file before it took 50 s and 2.6 GB in the same run.
+  The entries are checked in 15 s where 1,606 entries about
+  nodes took 7.5 s; with 7,615 equations they took 24 s. The rest is two
+  more pieces of table.
 - A generated file is a `noncomputable section`: compiling the tries of a
   large kernel overflows Lean's compiler, and nothing in it is ever run.
 - An equation that holds by unfolding a long term is stated for the kernel

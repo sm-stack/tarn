@@ -59,7 +59,7 @@ baseline is that library's code as it is deployed, hand-written in Yul:
 | Poseidon | gas | called through a contract | size | proof |
 |---|---:|---:|---:|---|
 | T3: poseidon-solidity, as deployed | 18,049 | 21,491 | 23,478 B | none |
-| T3: Adder | 16,333 | 19,775 | 10,722 B | `poseidonT3_bytecode` |
+| T3: Adder | 11,922 | 15,364 | 13,287 B | `poseidonT3_bytecode` |
 | T4: poseidon-solidity, as deployed | 34,478 | 38,071 | 14,189 B | none |
 | T4: Adder | 27,670 | 31,263 | 16,328 B | `poseidonT4_bytecode` |
 
@@ -67,6 +67,21 @@ The second column is a Solidity contract that hashes through the library
 linked at its address, with Adder's code put at that address: nothing in the
 caller changes. The deployed T3 writes every round out; the deployed T4
 keeps its state in memory and calls a function for each round.
+
+A partial round raises one lane to the fifth power and puts all of them
+through the matrix: `t * t` products with a constant. Written another
+way, with the lanes that are not raised carried in other coordinates, a
+round is `2t - 1`. The Lean source does not write it so, and the theorem
+is about the source. The example's crate writes that other computation
+as a second graph (`poseidon-rs sparse`), for T3 so far, `adder lean --hint` builds
+from it, and the optimizer finds, by linear algebra modulo p, which sum
+of the source's nodes each word of that build is: products are paired
+with the source's products of the same two sums, and every other word
+gets a sum over the nodes the source computed between two products. The
+checker reads those sums as it reads any certificate. Nothing rests on
+the second graph: one with a constant changed gets no certificate, and
+the build from the source alone is kept (T3 16,333 gas and 10,722 B,
+which is what it was before).
 
 ## How it is trusted
 
@@ -719,6 +734,7 @@ each build happened to be scheduled.
       period.rs        finds a repeated segment (a loop)
       lower.rs         ADD vs ADDMOD from value bounds
       words.rs         the kernel of words, and the facts that it is the source
+      hint.rs          those facts for a build from a second graph of the function
       codegen.rs       beam search over stack layouts -> bytecode
       lift.rs          bytecode -> graph again, and the witness for Lean
       yul.rs           `verbatim` wrapper, IR function replacement, solc on Yul
@@ -784,6 +800,8 @@ not compared.
                                              --runs N for the calls expected, as solc's optimizer_runs (500)
                                              --beam, --moves, --swap, --lookahead, --slack widen the search;
                                              --spill N keeps N computed values in memory, --share 0 lowers as written
+                                             --hint <graph> builds from a second graph of the function too,
+                                             and keeps that build where it is proved and cheaper
     adder evm <graph> <outdir> <name>        cheapest bytecode, straight-line and looped
     adder fragment <graph> <outdir> <name>   body of a Yul `verbatim`, and a wrapper object
     adder mutants <graph> <hexfile> <count> <outdir>
@@ -864,8 +882,11 @@ not compared.
   optimizer minimizes gas alone.
 - The optimizer lowers a copy of the graph with equal nodes shared and
   constants folded, and the kernel as written too, and keeps the cheaper.
-  It does not regroup sums or multiply a sum through by a constant, though
-  the upper check has rules for both. Every kernel goes through both
+  It does not regroup sums or multiply a sum through by a constant by
+  itself, though the upper check has rules for both: it does where a
+  second graph of the function is given (`--hint`), for field arithmetic
+  in a straight line, and only with products the source computes too.
+  Every kernel goes through both
   checks, branches, requirements, loops, words and hashes included; only a
   contract's dispatcher is checked by the lower one alone, against nodes
   the generator writes for the selectors. What the upper check takes is a
