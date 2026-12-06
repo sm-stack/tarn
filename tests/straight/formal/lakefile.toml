@@ -1,0 +1,9 @@
+name = "straight"
+defaultTargets = ["Straight"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Straight"
