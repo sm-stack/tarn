@@ -228,7 +228,7 @@ Decisions already made; do not reopen them without being asked:
   modulus and `x` to be copied and not for the pointer, and the tree
   loop of `examples/sphincs`, 822 for 813 (with the path's pointer
   alone 812, with the level's alone 834), whose stack has no room for
-  two words that stay through a turn; `powPlain` adds no number. In the
+  two words that stay through a turn. In the
   kernel's own nodes the same costs a swap as often as not: there it
   made a revert of `sumChecked` 3 gas dearer (119 for 116), which is why
   the bodies are tried alone first. Not done: a number multiplied,
@@ -333,8 +333,10 @@ Decisions already made; do not reopen them without being asked:
   the two sources of the permutation are one function. It builds only
   while the two bytecodes are the same bytes, as they are while the two
   sources compute in the same order. Kernels read as the very nodes of
-  a `Build` kernel (`mulDivPlain`, `powPlain`, `roundsPlain`) are compared
-  by `cmp` alone.
+  a `Build` kernel (`mulDivPlain`, `roundsPlain`) are compared by `cmp`
+  alone. Of `rounds`, the `Build` kernel `roundsPlain` is compared with,
+  no artifact is kept: `tests/control`'s check lays it out again each
+  time.
 - A kernel may also be an ordinary Lean function of numbers, next to
   `Build`, which stays. The function is written with the arithmetic of
   `Plain.lean` (`wadd a b := (a + b) % 2 ^ 256`, `fmul a b := (a * b) % P`:
@@ -424,13 +426,12 @@ Decisions already made; do not reopen them without being asked:
   which, and the artifact's `function` states the function whichever it
   was. Without `--turns` a loop is priced at one turn, as every other
   choice here is, and nothing is unrolled: the turns expected are the
-  example's to say: 16 for the arrays of `examples/calldata`, for
-  `powPlain`, for the Merkle paths and for the tree loop of
+  example's to say: 16 for the arrays of `examples/calldata`, for the
+  Merkle paths and for the tree loop of
   `examples/sphincs`, all kept four turns at a time. Measured, gas at
   0, 1, 3, 4, 16 and 32 turns: the array sum 70, 118, 214, 262, 838,
   1,606 as written and 133, 181, 277, 226, 505, 877 by four (73 B and
-  159 B); `powPlain` 61, 107, 199, 245, 797, 1,533 and 123, 169, 261,
-  214, 487, 851; a Merkle path 89, 213, 455, 576, 2,028, 3,964 and 146,
+  159 B); a Merkle path 89, 213, 455, 576, 2,028, 3,964 and 146,
   270, 512, 555, 1,773, 3,397 (96 B and 247 B; Solady's 318, 478, 726,
   850, 2,338, 4,322); the tree loop 133, 357, 799, 1,020, 3,672, 7,208
   and 227, 457, 911, 1,043, 3,482, 6,734 (175 B and 519 B). A call of
@@ -674,8 +675,8 @@ Decisions already made; do not reopen them without being asked:
   no instruction; bringing each to the top to name it cost two swaps a
   turn. A hash is two operations, its stores and its KECCAK256, so that
   a turn may count down between them. The plan's `HEAD` line names the
-  slots for `Gen` (`headState`). Measured, a turn: `pow` 69 gas to 46,
-  the array sum 68 to 48, Horner's rule 100 to 73, `rounds` 129 to 110.
+  slots for `Gen` (`headState`). Measured, a turn: the array sum 68 gas
+  to 48, Horner's rule 100 to 73, `roundsPlain` 129 to 110.
 - `choose` on a bit takes no branch where its two results are the two
   words of a hash, each read by nothing else: `keccak [choose b o0 x,
   choose b x o1]` (`LOp::HashAt`, with `LOp::Sel` for the two, found in
@@ -862,7 +863,7 @@ Decisions already made; do not reopen them without being asked:
   generator proves what holds from the join first, inside the function's
   own proof (a `have`), where a kernel's join is a theorem of its own:
   `forkVal_to` and `choose_sound` are the rules, and no rule was added
-  (`twoPicks`, `twoPicksPlain` in `tests/control`).
+  (`twoPicks` in `tests/control`).
 - Still not laid out: a requirement in a function; a function of a
   contract of several functions. A requirement in a
   function needs a meaning in `Lang.lean` for what a call does where the

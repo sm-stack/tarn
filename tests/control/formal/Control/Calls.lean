@@ -3,12 +3,12 @@ Kernels with functions: a body of the kernel that is laid out once in the
 code and called, with a return address, from wherever its results are
 wanted.
 
-`power` holds a loop. `twoPowers` calls it twice. `both` is a function that
-calls a function, and `tower` calls `both` in every turn of a loop, so that
-a loop runs inside a loop, through a function.
+`power` holds a loop. `both` is a function that calls it twice, and `tower`
+calls `both` in every turn of a loop, so that a loop runs inside a loop,
+through a function. `picked` branches, and `hashed` writes memory.
 
-`inPlace` of either kernel is the same computation with each function
-written out where it is called, as a kernel with no call.
+`inPlace` of a kernel is the same computation with each function written
+out where it is called, as a kernel with no call.
 -/
 import Adder.Build
 import Control.Rounds
@@ -30,15 +30,6 @@ def power : K Fn :=
         | _ => pure s
       return (out.take 1, [])
     | _, _ => pure ([], [])
-
-/-- `x ^ n + (x + 1) ^ n`: one function, called twice. -/
-def twoPowers : K (List V) := do
-  let pw ← power
-  let x ← arg 0
-  let n ← argWord 1
-  let a ← pw.one [x] [n]
-  let b ← pw.one [← x + (← const 1)] [n]
-  return [← a + b]
 
 /-- `a ^ n + x ^ n`: a function that calls a function. -/
 def both (pw : Fn) : K Fn :=

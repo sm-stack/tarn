@@ -145,14 +145,12 @@ dispatcher is words already. For the permutation that is 1,191 facts and
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is
 checked once, and `loop_sound` covers every number of turns by induction.
-`tests/control` compiles three kernels with them, each against a Solidity
-version on 5,000 inputs:
+`tests/control` holds kernels written to take them, each against a Solidity
+version on 5,000 inputs. One is a loop that reads a table:
 
 | kernel | Adder | solc 0.8.34 | proof |
 |---|---:|---:|---|
-| `pick(c, x)`: `x * x` or `x + x`, by `c` | 61 B, 62 gas | 118 B, 197 gas | `pick_bytecode` |
-| `pow(x, n)`: a loop of `n` turns | 99 B, 46 gas a turn | 129 B, 76 gas a turn | `pow_spec`: returns `x ^ n mod p` for every `n` |
-| `rounds(x, n)`: `n` turns, at most 16, each with its constant from a table | 688 B, 302 gas and 110 a turn | 945 B, 565 gas and 169 a turn | `rounds_bytecode` |
+| `roundsPlain(x, n)`: `n` turns, at most 16, each with its constant from a table | 688 B, 302 gas and 110 a turn | 945 B, 565 gas and 169 a turn | `roundsPlain_bytecode` |
 
 The table is data after the code (544 of the 696 bytes). The code copies it
 into memory once, and the body reads the entry for the turns left; the
@@ -356,7 +354,7 @@ Lean's own `+` or `if` on one. So is a number of 2^256 or more.
 
 A loop is `iterate` on an argument:
 
-    def powPlain (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
+    def powerOf (x n : Nat) : Nat := iterate n 1 fun _ acc => fmul acc x
 
 `iterate n init step` is `step` applied `n` times, each told how many are
 left; `entryAt table r` is a table's entry for a turn, `table[r - 1]`. The
@@ -444,8 +442,9 @@ a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
 Four levels a turn here too; as written 103 B and 92, 2,175 and 4,255
 gas, 130 a level.
 
-`powPlain` and `roundsPlain` (`tests/control`) compile to the bytes of
-`pow` and `rounds`, 99 and 688 of them.
+`roundsPlain` (`tests/control`) compiles to the bytes of `rounds`, the same
+loop written with `Build`: 688 of them. No artifact is kept of `rounds`;
+each check lays it out again and compares.
 
 `examples/starknet` is the first piece of a verifier in use: a periodic
 column of StarkWare's STARK verifier for Cairo, which checks Starknet's
@@ -631,8 +630,8 @@ expected plus 200 a byte.
 | eight (a build that is not kept) | 129 | 177 | 273 | 321 | 441 | 753 | 184 B |
 
 Kept so, at 16 turns expected: the array sum and Horner's rule of
-`examples/calldata`, with and without Solidity's checks, `powPlain` of
-`tests/control`, the Merkle paths and the tree loop of
+`examples/calldata`, with and without Solidity's checks, the Merkle paths
+and the tree loop of
 `examples/sphincs`. Every form is priced on the same counts, the sixteen
 around the number expected. A call of fewer turns than are taken at a
 time costs 57 to 112 gas more than it did. Where a turn is mostly a hash
@@ -661,7 +660,6 @@ is dearer. A turn of four, before and after:
 | a Merkle path by the leaf's index | 448 | 436 | |
 | Horner's rule | 214 | 216, not kept | |
 | the tree loop of `examples/sphincs` | 813 | 822, not kept | |
-| `powPlain` | 91 | no number is added | |
 
 Horner's rule waits for the modulus and `x`, which each step copies,
 and not for its pointer; the tree loop has no room on the stack for a
@@ -699,7 +697,7 @@ written out; those are two kernels, each with its own theorem.
 What a function makes possible beyond size:
 
 - a loop inside a loop, as a loop in a function the outer loop's body
-  calls (`towerPlain`: a loop whose turn calls a function, which calls
+  calls (`tower` of `tests/control`: a loop whose turn calls a function, which calls
   twice the function that holds a loop);
 - a function that calls a function, to any depth: a body sees the bodies
   before it (`loopsBelow` in `Lang.lean`).

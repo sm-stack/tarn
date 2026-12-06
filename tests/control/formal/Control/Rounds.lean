@@ -3,6 +3,10 @@ A loop that reads a constant for each turn from a table: `rounds(x, n)` starts
 from `x` and, `n` times, adds the turn's constant and raises to the fifth
 power. A turn's constant is chosen by the turns left, so the last turn uses
 the first entry. `n` is required to be at most the table's length.
+
+No artifact is kept of `rounds` and nothing is proved of its code: the
+function is proved as `roundsPlain` (`Plain.lean`), and each check lays
+`rounds` out again and compares the bytes with that artifact's.
 -/
 import Adder.Build
 
