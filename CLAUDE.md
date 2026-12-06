@@ -106,7 +106,7 @@ Decisions already made; do not reopen them without being asked:
 - `ite` and `loop` are compiled and proved automatically: the optimizer lays
   out the branch or the loop and writes a plan of its pieces, and `Gen`
   follows the plan with the checker to write every state and the proof that
-  joins them (`examples/control`).
+  joins them (`tests/control`).
 - A graph read from Lean is kept node for node: the certificate names its
   nodes. The optimizer lowers a copy with equal nodes shared and constants
   folded (`FGraph::shared`) and, where that changed anything, the kernel as
@@ -621,7 +621,7 @@ Decisions already made; do not reopen them without being asked:
   no step pops the chain's address word (`SWAP4 SWAP2 POP`, 8 gas, and
   the 12 of its jump), and `chain`, whose count is any word and whose
   side of no test is the costliest and falls into the join.
-  `skipWayPlain` of `examples/control` has a side with no code where
+  `skipWayPlain` of `tests/control` has a side with no code where
   the node is any word.
   The table is pushed before the operations that compute the node for
   the jump alone, where that is cheaper: the node then comes to lie
@@ -637,7 +637,7 @@ Decisions already made; do not reopen them without being asked:
   leaf 18,251, 11,467 and 6,043 to 18,075, 11,291 and 5,883, 12,651 on
   average. Not where the node is a function's argument, which lies
   under the return address (`twoWaysPlain`, the same bytes).
-  `twoWaysPlain` of `examples/control` has the jump in a function, with
+  `twoWaysPlain` of `tests/control` has the jump in a function, with
   the side of no test first (`ways_in`); `chain` has it in a kernel's
   own code (`ways_sound`) and the leaf in a function that writes at an
   address (`ways_at`). No kernel reaches `ways_to` or `forkVal_to`: a
@@ -765,7 +765,7 @@ Decisions already made; do not reopen them without being asked:
   code does not see, a function's return address or a value read after
   the loop, so that only literals and calldata words lie under a loop's
   state as before. `Gen.tamperCalls` writes the five cases only these
-  rules refuse (`examples/control`, `make tamper`).
+  rules refuse (`tests/control`, `make tamper`).
 - A call leaves the caller's memory outside what the function may write.
   The checker only adds to the writes it remembers, and memory changes
   only where the writes added reach (`cstep_grew`, in `Frame.lean`: the
@@ -786,7 +786,7 @@ Decisions already made; do not reopen them without being asked:
   function may have written is hidden, not dropped, so that no older
   write shows again. `tamper-calls` has the case: the state after a call
   without those, where the caller's own word is found again
-  (`examples/control`, `twoHashes`). Each unit of code, the kernel and
+  (`tests/control`, `twoHashes`). Each unit of code, the kernel and
   each function, keeps its tables in memory of its own after the words
   any of them hashes, so that a loop whose turn calls a function reads
   its table after the call (`hashRounds`).
@@ -862,7 +862,7 @@ Decisions already made; do not reopen them without being asked:
   generator proves what holds from the join first, inside the function's
   own proof (a `have`), where a kernel's join is a theorem of its own:
   `forkVal_to` and `choose_sound` are the rules, and no rule was added
-  (`twoPicks`, `twoPicksPlain` in `examples/control`).
+  (`twoPicks`, `twoPicksPlain` in `tests/control`).
 - Still not laid out: a requirement in a function; a function of a
   contract of several functions. A requirement in a
   function needs a meaning in `Lang.lean` for what a call does where the
@@ -968,7 +968,7 @@ make -C examples/poseidon regen        # T3 and T4, each from its second graph t
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
-make -C examples/control cost          # That check for one example's artifacts (part of its `check`)
+make -C tests/control cost          # That check for one example's artifacts (part of its `check`)
 ```
 
 Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc

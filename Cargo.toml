@@ -2,6 +2,9 @@
 name = "adder"
 version = "0.0.0"
 edition = "2021"
+# `tests/` holds kernels, each a directory like an example: no Rust test
+# of this crate lives there.
+autotests = false
 
 [dependencies]
 ruint = "1.12"

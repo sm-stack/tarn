@@ -145,7 +145,7 @@ dispatcher is words already. For the permutation that is 1,191 facts and
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is
 checked once, and `loop_sound` covers every number of turns by induction.
-`examples/control` compiles three kernels with them, each against a Solidity
+`tests/control` compiles three kernels with them, each against a Solidity
 version on 5,000 inputs:
 
 | kernel | Adder | solc 0.8.34 | proof |
@@ -235,7 +235,7 @@ and 612 gas for the Solidity (`gold_bytecode`). `mixed` is one contract of
 modulus need not be prime: the proofs ask that it be above 0 and below
 2^256. A function that names two moduli is refused; `waddmod` and `wmulmod`
 on words take any. A kernel written with `Build` names its modulus with
-`modulo m` before any node: `goldRounds` in `examples/control` is a loop
+`modulo m` before any node: `goldRounds` in `tests/control` is a loop
 over a table of constants modulo the same prime, 417 B and 740 gas a call
 of one to eight turns against 372 B and 1,162 (`goldRounds_bytecode`).
 After a node `modulo` leaves the modulus 0, and nothing is exported,
@@ -444,7 +444,7 @@ a Solidity loop written here that calls OpenZeppelin's `efficientKeccak256`
 Four levels a turn here too; as written 103 B and 92, 2,175 and 4,255
 gas, 130 a level.
 
-`powPlain` and `roundsPlain` (`examples/control`) compile to the bytes of
+`powPlain` and `roundsPlain` (`tests/control`) compile to the bytes of
 `pow` and `rounds`, 99 and 688 of them.
 
 `examples/starknet` is the first piece of a verifier in use: a periodic
@@ -632,7 +632,7 @@ expected plus 200 a byte.
 
 Kept so, at 16 turns expected: the array sum and Horner's rule of
 `examples/calldata`, with and without Solidity's checks, `powPlain` of
-`examples/control`, the Merkle paths and the tree loop of
+`tests/control`, the Merkle paths and the tree loop of
 `examples/sphincs`. Every form is priced on the same counts, the sixteen
 around the number expected. A call of fewer turns than are taken at a
 time costs 57 to 112 gas more than it did. Where a turn is mostly a hash
@@ -790,12 +790,6 @@ each build happened to be scheduled.
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
-    examples/control/  a kernel that branches, one that loops on an input,
-                       one whose loop reads a table, and kernels with
-                       functions: one that holds a loop, a loop that calls
-                       one, a function that calls a function, one that
-                       branches; each against
-                       a Solidity version
     examples/algebra/  field arithmetic written plainly, for what sharing and
                        folding save; another modulus, and a contract of two
     examples/math/     word arithmetic only: the 512-bit mulDiv, log2,
@@ -806,6 +800,10 @@ each build happened to be scheduled.
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
                        functions, against the Solidity library it follows
+    tests/control/     kernels written to take the rules for control flow: one
+                       that branches, one that loops on an input, one whose
+                       loop reads a table, and kernels with functions; each
+                       against a Solidity version
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
 
