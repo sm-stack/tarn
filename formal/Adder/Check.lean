@@ -520,11 +520,30 @@ def wayVals (f : Nat → Nat) : Nat → Nat → List Nat
   | _, 0 => []
   | v, n + 1 => f v :: wayVals f (v + 1) n
 
+/-- How many values of node `sel` a jump by it tells apart: 33, the
+    indices 0 to 31 and what lies past them; or, where the node is an AND
+    with a number below 32, which it is then at most, that number and
+    one. -/
+def waysOf (c : Ctx) (sel : Nat) : Nat :=
+  match c.node sel with
+  | some (.op .and [a, b]) =>
+    if a < sel ∧ b < sel then
+      match c.node b with
+      | some (.num m) => if m < 32 then m + 1 else 33
+      | _ =>
+        match c.node a with
+        | some (.num m) => if m < 32 then m + 1 else 33
+        | _ => 33
+    else 33
+  | _ => 33
+
 /-- A word that is one of a few, by a node (`Tag.way`).
     BYTE of a literal at an index that is exactly node `sel`, which the
     witness names: the literal's byte for each index from 0 to 31, and
     for every index past them 0, which is what BYTE leaves there, so the
-    node may be any word and nothing is asked of it. ADD or SUB of a
+    node may be any word and nothing is asked of it. Where the node is an
+    AND with a number below 32 the bytes up to that number are all there
+    is (`waysOf`): the table need hold a place for those alone. ADD or SUB of a
     literal on top and such a word: the same of each of the few. So the
     place a JUMP goes to may be read from a table of bytes in the code,
     with no test of the node, and the checker knows the place for each of
@@ -533,7 +552,7 @@ def cway (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
   match i, s.tags, w with
   | .byte, t :: .lit x :: ts, sel :: w' =>
     if exactIs μ c t sel = true then
-      some (⟨next, .way sel (wayVals (fun v => Op.byte.eval [v, x]) 0 33) :: ts, s.mem⟩, w')
+      some (⟨next, .way sel (wayVals (fun v => Op.byte.eval [v, x]) 0 (waysOf c sel)) :: ts, s.mem⟩, w')
     else none
   | .add, .lit b :: .way sel ds :: ts, _ => some (⟨next, .way sel (ds.map fun d => Op.add.eval [b, d]) :: ts, s.mem⟩, w)
   | .sub, .lit b :: .way sel ds :: ts, _ => some (⟨next, .way sel (ds.map fun d => Op.sub.eval [b, d]) :: ts, s.mem⟩, w)

@@ -3332,8 +3332,8 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
               found := "branch" :: found
     -- A jump by a node to one of several places: the table's bytes for
     -- two of the node's values exchanged; every place one past its
-    -- JUMPDEST; and the witness naming another node than the one BYTE
-    -- takes its index from.
+    -- JUMPDEST; the witness naming another node than the one BYTE takes
+    -- its index from; and the mask of the node widened.
     let isWays : Plan → Bool := fun
       | .ways .. => true
       | _ => false
@@ -3407,6 +3407,28 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
               out := out ++ s!"example : refused μ ctx{j} {n} from{j} {numbers wit'} = true := by decide +kernel\n\n"
               j := j + 1
               found := "node" :: found
+          -- A table with a place for each value up to the number the node
+          -- is masked with, and the mask said to be a wider one, in the
+          -- code and in the kernel of words alike: the code still computes
+          -- the node, and the values past the number have no place.
+          if !found.contains "mask" then
+            if let some (.op .and [x, y]) := honest.node sel then
+              for k in [x, y] do
+                let some (.num m) := honest.node k | continue
+                let wide := 2 * m + 1
+                for q in (List.range (at_ - s.pc)).map (· + s.pc) do
+                  if found.contains "mask" || m ≥ 32 || code.getD q 0 != 0x60 || code.getD (q + 1) 0 != m then continue
+                  let c := ctxOf (nodes.set k (.num wide)) (code.set (q + 1) wide)
+                  if let .at _ at' _ := advance μ c steps 0 s wit then
+                    if (cways c at').isNone && segOk μ c n s at' wit then
+                      out := out ++ defs j "a jump by a table with a place for each value of a masked node, the mask a wider one" c
+                      out := out ++ s!"def from{j} : CState := {state s}\n\ndef at{j} : CState := {state at'}\n\n"
+                      out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit} = true := by decide +kernel\n\n"
+                      out := out ++ s!"/-- The node is at most {wide} now, and the table leads to a JUMPDEST up to {m}. -/\n"
+                      out := out ++ s!"example : waysOf ctx{j} {sel} = {waysOf c sel} := by decide +kernel\n\n"
+                      out := out ++ s!"example : cways ctx{j} at{j} = none := by decide +kernel\n\n"
+                      j := j + 1
+                      found := "mask" :: found
     -- A function that starts with a loop: what lies under the loop's own
     -- slots, the return address among it, is put aside while the loop is
     -- followed. It must come back as it was.

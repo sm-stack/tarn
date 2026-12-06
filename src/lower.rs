@@ -1055,6 +1055,36 @@ impl Lowered {
         own.chain(self.loops.iter().map(|l| l.body.scratch())).max().unwrap_or(0)
     }
 
+    /// The bytes of memory from offset 0 that hashing touches, here and in
+    /// the loop bodies, but for the hashes `skip` of this kernel's own:
+    /// what the code pays to have. `scratch` is where other memory may
+    /// start, and is more; this is each store as `Builder::hash_of` makes
+    /// it.
+    pub fn reach_without(&self, skip: &[usize]) -> usize {
+        let own = self.ops.iter().enumerate().filter(|(id, _)| !skip.contains(id)).filter_map(|(_, op)| match *op {
+            LOp::Hash(count, _) => Some(32 * count as usize),
+            LOp::HashAt(_) => Some(64),
+            LOp::HashOf(parts) | LOp::HashPair(parts, ..) => {
+                let cuts = parts.cuts();
+                let (start, at) = window(&cuts);
+                let pair = match *op {
+                    LOp::HashPair(_, first, _) => Some(first as usize),
+                    _ => None,
+                };
+                let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
+                let stores = (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && pair != Some(i.wrapping_sub(1))).map(|i| match cuts[i] {
+                    // The word a bit places, and the copy beside it.
+                    (_, len) if pair == Some(i) => at[i] + len as usize + 32,
+                    (31, 1) => at[i] + 1,
+                    (first, _) => at[i] - first as usize + 32,
+                });
+                Some(stores.max().unwrap_or(0).max(start + total))
+            }
+            _ => None,
+        });
+        own.chain(self.loops.iter().map(|l| l.body.reach_without(&[]))).max().unwrap_or(0)
+    }
+
     /// The recorded products that were left unreduced.
     fn lazy_products(&self) -> Vec<u32> {
         (0..self.ops.len()).filter(|&i| matches!(self.ops[i], LOp::Mul(..))).map(|i| self.origin[i]).collect()

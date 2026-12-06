@@ -2264,6 +2264,37 @@ theorem way_map [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
     exact hpos
   · rw [List.length_map, nth_map_at _ _ _ (by omega), ← hval]
 
+/-- A jump by a node tells apart at least one value and at most 33, and
+    where fewer the node is below that many. -/
+theorem waysOf_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) (sel : Nat) :
+    0 < waysOf c sel ∧ waysOf c sel ≤ 33 ∧ (waysOf c sel < 33 → den μ cd L env g sel < waysOf c sel) := by
+  unfold waysOf
+  split
+  · rename_i a b hn
+    split
+    · rename_i hlt
+      have hd : den μ cd L env g sel = Nat.land (den μ cd L env g a) (den μ cd L env g b) := by
+        rw [den_op μ cd L env g (ctx_node hc hn) ⟨hlt.1, hlt.2, trivial⟩]; rfl
+      split
+      · rename_i m hb
+        split
+        · rename_i hm
+          refine ⟨by omega, by omega, fun _ => ?_⟩
+          rw [hd, den_num μ cd L env g (ctx_node hc hb)]
+          exact Nat.lt_succ_of_le Nat.and_le_right
+        · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
+      · split
+        · rename_i m ha
+          split
+          · rename_i hm
+            refine ⟨by omega, by omega, fun _ => ?_⟩
+            rw [hd, den_num μ cd L env g (ctx_node hc ha)]
+            exact Nat.lt_succ_of_le Nat.and_le_left
+          · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
+        · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
+    · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
+  · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
+
 /-- The steps `cway` accepts: the machine takes the same step and the tags
     still describe it. -/
 theorem cway_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -2286,12 +2317,19 @@ theorem cway_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
       have ea := (exactIs_sound hc ha hex).1
       have ex : vx = x := hx
       subst ex
+      obtain ⟨hpos, hle, hbound⟩ := waysOf_sound (μ := μ) (cd := cd) (L := L) (env := env) hc sel
+      rw [← ea] at hbound
       refine ⟨⟨nxt, Op.byte.eval [a, vx] :: sl, mem⟩, execI_op cd c.code .byte nxt mpc [a, vx] sl mem rfl, rfl,
-        ⟨⟨by rw [wayVals_length]; decide, ?_, ?_⟩, hrest⟩, hm⟩
+        ⟨⟨by rw [wayVals_length]; exact hpos, ?_, ?_⟩, hrest⟩, hm⟩
       · rw [wayVals_length, nth_wayVals _ _ _ _ (by omega), Nat.zero_add, ← ea]
-        by_cases h32 : a < 32
+        by_cases hin : a < waysOf c sel
         · rw [Nat.min_eq_left (by omega)]
-        · rw [Nat.min_eq_right (by omega)]
+        · have h33 : waysOf c sel = 33 := by
+            by_cases hlt : waysOf c sel < 33
+            · exact absurd (hbound hlt) hin
+            · omega
+          have h32 : ¬ a < 32 := by omega
+          rw [Nat.min_eq_right (by omega), h33]
           simp [Op.eval, h32]
       · simp only [Op.eval]
         split

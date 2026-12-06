@@ -109,6 +109,8 @@ pub struct Structured {
     pub calls: Vec<(usize, usize)>,
     /// Where the memory it keeps its tables in ends.
     pub memory_end: usize,
+    /// Where its tables end in memory, or 0 where it has none.
+    pub table_end: usize,
 }
 
 /// A function of a kernel, laid out once: how many arguments it takes and
@@ -351,8 +353,11 @@ struct Emitter<'a> {
     /// the other side's code does not fall past.
     apart: Vec<Apart>,
     /// The code set aside while a piece is laid out apart, with how long
-    /// `placed`, `fixups` and `calls` were.
-    aside: Vec<(Vec<u8>, usize, usize, usize)>,
+    /// `placed`, `fixups`, `calls` and `ways` were.
+    aside: Vec<(Vec<u8>, usize, usize, usize, usize)>,
+    /// Places holding a byte of a jump's table: how far the second label
+    /// lies past the first.
+    ways: Vec<(usize, usize, usize)>,
 }
 
 /// A stretch of code with the places in it that hold or are an address.
@@ -361,6 +366,7 @@ struct Apart {
     placed: Vec<(usize, usize)>,
     fixups: Vec<(usize, usize)>,
     calls: Vec<(usize, usize)>,
+    ways: Vec<(usize, usize, usize)>,
 }
 
 /// Where the sides of a branch meet: the layout the first side to get there
@@ -436,17 +442,18 @@ impl<'a> Emitter<'a> {
 
     /// What is laid out from here on goes after the rest of the code.
     fn set_apart(&mut self) {
-        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len()));
+        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len()));
     }
 
     /// Back to where the code was left.
     fn rejoin(&mut self) {
-        let (code, placed, fixups, calls) = self.aside.pop().expect("code was set aside");
+        let (code, placed, fixups, calls, ways) = self.aside.pop().expect("code was set aside");
         let apart = Apart {
             code: std::mem::replace(&mut self.code, code),
             placed: self.placed.split_off(placed),
             fixups: self.fixups.split_off(fixups),
             calls: self.calls.split_off(calls),
+            ways: self.ways.split_off(ways),
         };
         self.apart.push(apart);
     }
@@ -461,6 +468,7 @@ impl<'a> Emitter<'a> {
             }
             self.fixups.extend(apart.fixups.into_iter().map(|(at, label)| (from + at, label)));
             self.calls.extend(apart.calls.into_iter().map(|(at, function)| (from + at, function)));
+            self.ways.extend(apart.ways.into_iter().map(|(at, base, to)| (from + at, base, to)));
         }
     }
 
@@ -741,7 +749,8 @@ impl<'a> Emitter<'a> {
             for i in 0..words {
                 self.data.extend(table.get(i).copied().unwrap_or_default().to_be_bytes::<32>());
             }
-            copied += 12 + 3 * words as u32 + memory_gas((place / 32 + words) as u64) as u32;
+            // What the memory costs is counted once, for the whole code.
+            copied += 12 + 3 * words as u32;
         }
         let at = At { stack: at.stack, cost: at.cost + copied };
         // What the loop starts from is under its state for good: moved, not copied.
@@ -968,6 +977,17 @@ impl<'a> Emitter<'a> {
     /// last (`fork`). Where that is the side of no test the others lie
     /// before it and the byte is subtracted from its place; else it comes
     /// first and the byte is added.
+    ///
+    /// A side that lays out nothing, the stack at the jump being the
+    /// layout the sides meet in, has no block: its byte leads to the
+    /// place they meet, which lies past every side. So the bytes are then
+    /// added to a place before the sides. Where the node is known to be
+    /// at most a number below 32 (`mask_of`) that place is the JUMP's own
+    /// and every value up to the number has its byte, the side of no test
+    /// like any other; a value past the number would find 0 and jump to
+    /// the JUMP, which is no JUMPDEST. Where the node may be any word the
+    /// byte 0 must stay the side of no test, so that side has to lie first
+    /// and have a block.
     #[allow(clippy::too_many_arguments)]
     fn switch(&mut self, switch: Switch, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
         let depth = switch.links.len();
@@ -997,7 +1017,11 @@ impl<'a> Emitter<'a> {
         let at = self.run(&pending, at, need)?;
         let (table_at, base_at) = (self.code.len() - length + 1, self.code.len() - 3);
         self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
+        let jump_at = self.code.len();
         self.code.push(0x56);
+        let bound = mask_of(self.low, switch.sel);
+        let (mut labels, mut direct) = (vec![0usize; sides.len()], vec![false; sides.len()]);
+        let leads = first.is_some();
 
         // What each side alone reads.
         let own: Vec<Vec<u32>> = sides
@@ -1013,10 +1037,9 @@ impl<'a> Emitter<'a> {
         for (nth, &j) in order.iter().enumerate() {
             self.plan.push(format!("CASE {j}"));
             let label = self.label();
-            if j == depth {
-                self.fixups.push((base_at, label));
-            }
+            labels[j] = label;
             targets[j] = self.code.len();
+            let (plan_from, fixups_from) = (self.plan.len(), self.fixups.len());
             self.place(label);
             // Not what the other sides read, nor the names of the branches
             // deeper in the chain than this side.
@@ -1040,7 +1063,42 @@ impl<'a> Emitter<'a> {
             // The JUMP, and the JUMPDEST the side starts at.
             let start = At { stack: at.stack.clone(), cost: at.cost + 9 };
             self.side(sides[j].0, start, &mut need_side, first, ends, join, falls && nth + 1 == order.len())?;
+            // A block that is its JUMPDEST and the jump to where the sides
+            // meet is left out: the table leads there.
+            let block = &self.code[targets[j]..];
+            let nothing = block.len() == 5 && block[0] == 0x5b && block[1] == 0x61 && block[4] == 0x56;
+            let only = self.plan.len() == plan_from + 1 && self.fixups.len() == fixups_from + 1;
+            if nothing && only && (bound.is_some() || (leads && j != depth)) {
+                self.code.truncate(targets[j]);
+                self.plan.truncate(plan_from);
+                self.fixups.truncate(fixups_from);
+                self.placed.pop();
+                *join.costs.last_mut().expect("the side's gas") -= 12;
+                direct[j] = true;
+            }
         }
+        if direct.iter().any(|&d| d) {
+            let to = |j: usize| if direct[j] { join.label } else { labels[j] };
+            let side_of = |value: usize| switch.links.iter().position(|link| link.1 == value).unwrap_or(depth);
+            let base = match bound {
+                Some(mask) => {
+                    let base = self.label();
+                    self.labels[base] = self.base + jump_at;
+                    self.placed.push((base, jump_at));
+                    self.code[base_at + 2] = 0x01;
+                    self.ways.extend((0..=mask).map(|value| (table_at + value, base, to(side_of(value)))));
+                    base
+                }
+                None => {
+                    self.ways.extend(switch.links.iter().map(|link| (table_at + link.1, labels[depth], to(side_of(link.1)))));
+                    labels[depth]
+                }
+            };
+            self.fixups.push((base_at, base));
+            self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+            return Ok(());
+        }
+        self.fixups.push((base_at, labels[depth]));
         for &(_, value, _) in &switch.links {
             let side = switch.links.iter().position(|link| link.1 == value).expect("a test of the chain");
             let apart = if first.is_some() { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
@@ -1297,6 +1355,20 @@ struct Switch {
     before: Vec<(usize, usize)>,
 }
 
+/// The number a node is at most, where it is an AND with a number below
+/// 32: the lower check then asks a place of the jump for each value up to
+/// that number alone (`waysOf`, in `Check.lean`).
+fn mask_of(low: &Lowered, sel: u32) -> Option<usize> {
+    let number = |x: u32| match low.ops[x as usize] {
+        LOp::Num(v) if v < U256::from(32) => Some(v.to::<usize>()),
+        _ => None,
+    };
+    match low.ops[sel as usize] {
+        LOp::And(a, b) => number(b).or(number(a)),
+        _ => None,
+    }
+}
+
 /// The chains of `low` that may be laid out so, by the branch each starts
 /// with; the branches inside them; and their tests, which then no
 /// instruction computes. A test is an `Eq` of the node and a number, read
@@ -1321,6 +1393,12 @@ fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, 
             continue;
         }
         let Some((sel, first)) = test(c) else { continue };
+        // A node known to be at most a number is tested against less: the
+        // number itself is the side of no test's, as the checker reads it.
+        let within = |k: usize| mask_of(low, sel).is_none_or(|mask| k < mask);
+        if !within(first) {
+            continue;
+        }
         let (mut links, mut conds, mut cur, mut next) = (vec![(id, first, arms[&id].0)], vec![c as usize], id, y);
         let mut before = Vec::new();
         loop {
@@ -1332,7 +1410,7 @@ fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, 
             let Some((sel2, k)) = test(c2) else { break };
             let beside: Vec<usize> = (0..n).filter(|&i| region[i] == other && i != next as usize && i != c2 as usize).collect();
             let alone = beside.iter().all(|&i| computes(&low.ops[i]));
-            if sel2 != sel || !alone || links.iter().any(|link| link.1 == k) {
+            if sel2 != sel || !alone || !within(k) || links.iter().any(|link| link.1 == k) {
                 break;
             }
             before.extend(beside.into_iter().map(|i| (i, links.len() - 1)));
@@ -2006,6 +2084,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         placed: Vec::new(),
         apart: Vec::new(),
         aside: Vec::new(),
+        ways: Vec::new(),
     };
     let mut need = vec![0u32; values as usize];
     for op in prologue.iter().chain(&tail) {
@@ -2017,6 +2096,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         need[e.p as usize] += 1;
     }
 
+    let table_end = if memory_top > fed_top { memory_top } else { 0 };
     let gas = match &frame {
         None => {
             let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
@@ -2025,7 +2105,15 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             e.code.extend([0x5f, 0xf3]);
             e.steps += 3;
             e.cut("END");
-            at.cost as u64 + 5 + memory_gas((kept_from + spill.len()).max(fed_top / 32) as u64)
+            // Memory is paid for up to the highest byte the code touches:
+            // the words returned, what it hashes, the values kept there,
+            // the hashes calls write into, and the tables, the functions'
+            // among them.
+            let kept = if spill.is_empty() { 0 } else { 32 * (kept_from + spill.len()) };
+            let fed_end = if fed.is_empty() { 0 } else { fed_top };
+            let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
+            let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(fed_end).max(tables);
+            at.cost as u64 + 5 + memory_gas(top.div_ceil(32) as u64)
         }
         Some((start, end)) => {
             // The entry is a JUMPDEST; the last piece ends at the JUMP back.
@@ -2070,5 +2158,11 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         e.code[at + 1] = target as u8;
         jumps.push(at);
     }
-    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top })
+    for (at, base, to) in e.ways {
+        let Some(Ok(offset)) = e.labels[to].checked_sub(e.labels[base]).map(u8::try_from) else {
+            return Err("the sides of a chain of tests lie too far apart for a table of bytes".into());
+        };
+        e.code[at] = offset;
+    }
+    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end })
 }

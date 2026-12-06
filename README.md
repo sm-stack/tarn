@@ -513,11 +513,11 @@ what the calls still need do not lie within a DUP's reach (`adder lean ...
 |---|---:|---:|
 | three steps left | 19,753 | 18,251 |
 | one step left | 11,353 | 11,467 |
-| none | 5,673 | 6,619 |
-| size | 9,734 B | 1,071 B |
+| none | 5,673 | 6,043 |
+| size | 9,734 B | 1,056 B |
 
 On 5,000 calls with any encoding word the two give the same word, at
-13,323 gas and 12,967 on average. solc makes a copy of `chainBlock` for
+13,323 gas and 12,823 on average. solc makes a copy of `chainBlock` for
 each of the 16 offsets it is called with, and calls each once; here it
 is one function.
 
@@ -534,10 +534,14 @@ state at each of the places. `evmrun split` says where the leaf's gas
 goes with three steps a chain: 640 of jumps against the verifier's
 2,676 (what computes the place of a jump by a table is counted as
 computing), 840 of SWAP, POP and copies nothing reads against 177, and
-4,940 of copies against 5,104. With no step left a chain is 103
-gas against 89: its side computes nothing and still jumps to the join,
-12 gas, and the count is computed and looked up where the verifier
-tests it once.
+4,940 of copies against 5,104. A side that computes nothing has no code:
+its byte of the table leads to the place the sides meet. The count of
+three chains of four is masked with 3, which the checker reads as "at
+most 3" and asks a place for those four values alone; the leaf with no
+step left went from 6,619 gas to 6,043 and from 1,071 B to 1,056, and is
+94 gas a chain against the verifier's 89. The fourth chain's count is a
+shift with no mask and its side still has code, as `chain`'s has, whose
+count is any word.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -611,7 +615,7 @@ Horner's rule waits for the modulus and `x`, which each step copies,
 and not for its pointer; the tree loop has no room on the stack for a
 pointer and a level that stay through a turn (with the pointer alone at
 once a turn is 812). The eight levels of `climb8`, which are written
-out and no loop, go from 542 B and 1,473 gas to 537 B and 1,462.
+out and no loop, go from 542 B and 1,470 gas to 537 B and 1,459.
 
 ## Functions
 
@@ -948,9 +952,10 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 - A chain of tests of one node against numbers below 32 is one JUMP by
   a table of 32 bytes in the code, 24 gas on every way where the tests
   were 22 to 64. The table is 32 bytes also where the node has four
-  values, a side that computes nothing still has a place of its own and
-  jumps from it to the join (12 gas), and the dispatcher of a contract
-  still tests the selector against each function's in turn.
+  values, a side that computes nothing goes straight to the join only
+  where the node is masked with a number below 32 or the side of no
+  test lies first, and the dispatcher of a contract still tests the
+  selector against each function's in turn.
 - Noted, not done: a function of a contract of several functions; one
   theorem that `inPlace K` and `K` mean the same, so that a kernel written
   with `Build` has one statement whichever is laid out; a plain function's

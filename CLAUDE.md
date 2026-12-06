@@ -170,7 +170,7 @@ Decisions already made; do not reopen them without being asked:
   in the model (the build's report now gives a turn of each loop): the
   array sum 110 gas to 93, which is what the same turn written by hand
   costs; a Merkle path 424 to 406 and by the leaf's index 448 to 436; the
-  eight levels of `climb8`, written out, 1,473 to 1,462 in all.
+  eight levels of `climb8`, written out, 1,470 to 1,459 in all.
   Not taken: Horner's rule, 216 for 214, where a step waits for the
   modulus and `x` to be copied and not for the pointer, and the tree
   loop of `examples/sphincs`, 822 for 813 (with the path's pointer
@@ -547,6 +547,29 @@ Decisions already made; do not reopen them without being asked:
   `tamper-calls` has what only these rules refuse: the table's bytes for
   two values exchanged (`table`), every place one past its JUMPDEST
   (`places`), and the index said to be another node (`node`).
+  A side that lays out nothing, the stack at the jump being the layout
+  the sides meet in, has no code: its byte leads to the join, which
+  lies past every side, so the bytes are then added to a place before
+  the sides. Where the node may be any word, byte 0 must stay the side
+  of no test, which then has to lie first and have code. Where the node
+  is an AND with a number below 32 the checker asks a place for each
+  value up to that number alone (`waysOf`, in `Check.lean`, with
+  `waysOf_sound`; the rest of `cway`, `cways` and the `ways_` rules is
+  as it was): every value has its byte, counted from the JUMP's own
+  place, and a value past the number would find 0 and jump to the JUMP,
+  no JUMPDEST. A chain that tests such a node against the number itself
+  or more is left a chain of tests (`find_switches`). Measured: the
+  leaf with no step left 6,619 to 6,043 (16 calls, three chains each,
+  12 gas), 12,823 on average, 1,056 B; the other two ways and every
+  other artifact are the same bytes. `tamper-calls` has `mask`: the
+  mask 3 said to be 7, in the code and in the kernel of words, which
+  asks a place of four values that have none. Not reached: the leaf's
+  fourth chain, whose count is a shift with no mask and whose side of
+  no step pops the chain's address word (`SWAP4 SWAP2 POP`, 8 gas, and
+  the 12 of its jump), and `chain`, whose count is any word and whose
+  side of no test is the costliest and falls into the join. No artifact
+  has a side with no code where the node is any word; it was run once,
+  to the theorem, on a function written for it.
   `twoWaysPlain` of `examples/control` has the jump in a function, with
   the side of no test first (`ways_in`); `chain` has it in a kernel's
   own code (`ways_sound`) and the leaf in a function that writes at an
@@ -555,10 +578,10 @@ Decisions already made; do not reopen them without being asked:
   not laid out. Not done:
   a table of as many bytes as the node has values, read at the node plus
   a number, where the node is an AND with a number (25 bytes less for 6
-  gas); a side that lays out nothing given the join's own place in the
-  table (12 gas a chain with no step left; the join lies past every
-  side, so the side of no test would have to come first, or the node be
-  known to be below 32); the dispatcher of a contract.
+  gas); a bound on a node that is no AND (a shift of a byte, as the
+  leaf's fourth count is); the table pushed before the index is
+  computed, where that is the instruction before (the `SWAP1` of each
+  jump, 3 gas); the dispatcher of a contract.
 - A turn of a loop is scheduled to the layout its head expects:
  of the
   schedules the search ends with, the one cheapest after the swaps that

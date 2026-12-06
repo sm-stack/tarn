@@ -320,7 +320,10 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
             return None;
         }
         fed.stores = order.iter().map(|&i| (i, cuts[i] == (31, 1))).collect();
-        fed.size = (start + total + 32).div_ceil(32) * 32;
+        // As far as the last store runs, in whole words: memory is paid
+        // for by that.
+        let reach = (0..held.len()).rev().find(|&k| held[k].is_some()).map_or(0, |k| k + 1);
+        fed.size = reach.max(start + total).div_ceil(32) * 32;
         (fed.start, fed.at) = (start, at);
     }
     feds.sort_by_key(|fed| fed.hash);
@@ -761,7 +764,6 @@ impl<'a> Builder<'a> {
                     if let Some(address) = fed {
                         call.req.insert(0, IMM | call.imms.len() as u32);
                         call.imms.push(U256::from(address));
-                        call.gas += 3;
                         let results: Vec<u32> = std::mem::take(&mut call.more).into_iter().rev().collect();
                         self.landed.insert(l, results);
                     }
@@ -791,7 +793,7 @@ impl<'a> Builder<'a> {
             // words.
             LOp::Hash(count, words) => {
                 let order: Vec<u32> = words[..count as usize].iter().rev().copied().collect();
-                self.emit(ops, &order, false, false, None, 0x52, 6 * count as u32, None);
+                self.emit(ops, &order, false, false, None, 0x52, 6 * count as u32 - 1, None);
                 let mut tail = Vec::new();
                 for i in 0..count as usize {
                     tail.extend(push_bytes(U256::from(32 * i)));

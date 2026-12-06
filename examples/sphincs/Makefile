@@ -61,10 +61,14 @@ lean:
 # The function and the chain each take a JUMP to one of several places,
 # by a table of bytes read at the count of steps. Of that: the table's
 # bytes for two counts exchanged, every place one past its JUMPDEST, and
-# the count the table is read at said to be another node.
+# the count the table is read at said to be another node. A chain with no
+# step left has no code in the function: its byte leads to where the
+# chains meet, since the count is masked with 3 and the table has a place
+# for each count up to 3. Of that: the mask widened to 7, in the code and
+# in the kernel of words (`mask`).
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region join table places node
+	cd formal && $(GEN) leaf tamper-calls Sphincs.LeafCallsTamper ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.plan LeafCallsTamper.lean beside bounds place region join table places node mask
 	cd formal && $(GEN) chain tamper-calls Sphincs.ChainWaysTamper ../artifacts/chain.hex ../artifacts/chain.ir ../artifacts/chain.plan ChainWaysTamper.lean table places node
 	cd formal && $(GEN) leaf tamper-facts Sphincs.LeafFactsTamper Sphincs.LeafArtifact ../artifacts/leaf.hex ../artifacts/leaf.ir ../artifacts/leaf.facts LeafFactsTamper.lean
 	cd formal && $(GEN) climb8 tamper Sphincs.Climb8Tamper Sphincs.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
