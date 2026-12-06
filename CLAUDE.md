@@ -163,7 +163,9 @@ Decisions already made; do not reopen them without being asked:
   entries, sums of at most 3 and 4 terms, 2,389 and 5,817 equations. A
   build with a hint lays out the hint's copies too: T3 103 s to 142 s,
   T4 347 s to 659 s, with the binary before and after run one after the
-  other. Out of reach: a product the source does not compute, as
+  other. T4 was measured while its artifact was kept; `examples/poseidon`
+  now holds T3 alone, and the crate reads that library only. Out of
+  reach: a product the source does not compute, as
   Karatsuba's are (the source has no node for one); a product with a
   number left unreduced (a `wmul` by a number has no `Lin` rule, so such
   a build is refused); anything but field arithmetic in a straight line.
@@ -329,8 +331,9 @@ Decisions already made; do not reopen them without being asked:
   a bit places checked as if none did.
 - A call of the model ends one way (`Runs.unique`, with `exec_more`, in
   `Sound.lean`), so two bytecode theorems about the same bytes are about
-  one outcome. `Poseidon2/Agree.lean` uses that for `permute_is_plain`:
-  the two sources of the permutation are one function. It builds only
+  one outcome. `Straight/Agree.lean` of `tests/straight` uses that for
+  `sixteenBuild_is_sixteen`: the two sources of sixteen rounds, with
+  `Build` and as a function, are one function. It builds only
   while the two bytecodes are the same bytes, as they are while the two
   sources compute in the same order. Kernels read as the very nodes of
   a `Build` kernel (`mulDivPlain`, `roundsPlain`) are compared by `cmp`
@@ -450,7 +453,9 @@ Decisions already made; do not reopen them without being asked:
   `--period k` makes a turn of a straight-line kernel's loop build `k`
   of the repetitions found: the permutation's, 3,894 B and 17,432 gas,
   is 3,949 B and 16,202 with two rounds a turn and 4,051 B and 15,250
-  with four (not adopted: `permute-loop` is as it was).
+  with four (not adopted; the permutation's artifacts are no longer
+  kept, and the loop of a fixed number of turns is `sixteen-loop` of
+  `tests/straight`).
 - A call brings its data, the length of that data and a value (`Call`, in
   `Lang.lean`). The data is bytes, a byte at each offset, and `cd o` is
   the word its 32 bytes from offset `o` make, big end first (`Call.word`,
@@ -858,7 +863,15 @@ Decisions already made; do not reopen them without being asked:
   `twoPowersPlain` is kept in place (172 B and 244 gas for 171 B and
   321). A function's body is lowered with the kernel's own search over
   its reductions (`lower_fn`): without it the permutation as a function
-  kept 194 ADDMODs for 92 and cost 1,000 gas more.
+  kept 194 ADDMODs for 92 and cost 1,000 gas more. Those two sponges
+  were written with `Build` and are no longer kept: `examples/poseidon2`
+  is the sponge as an ordinary function with `permutation` marked
+  `@[plain_fn]`, called: 6,593 B, 13,398 and 26,682 gas, 77 on a revert.
+  A function read from an ordinary function takes and returns words,
+  where the `Build` function took residues, so each call reduces what
+  it passes and gets: 25 gas a call here. In place that function is
+  27,072 B (the shared copy has no stack layout, and as written every
+  constant is pushed where it is read), which is not kept.
 - A function may branch: the sides meet before its one return. The
   generator proves what holds from the join first, inside the function's
   own proof (a `have`), where a kernel's join is a theorem of its own:
@@ -961,12 +974,13 @@ make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check                             # All of the above, then every example's check
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
-make -C examples/poseidon2 regen       # Rebuild the proved artifacts (about 14 minutes)
-make -C examples/poseidon2 proofs      # Only their Lean files, after a checker change (seconds)
+make -C examples/poseidon2 regen       # Rebuild the proved artifact (about half a minute)
+make -C examples/poseidon2 proofs      # Only its Lean file, after a checker change (seconds)
+make -C examples/poseidon2 huff        # A direct call beside the Huff contract as deployed
 make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
 make -C examples/poseidon2 forms       # The sponge with the permutation called and in place: which is kept
 make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
-make -C examples/poseidon regen        # T3 and T4, each from its second graph too (about 14 minutes)
+make -C examples/poseidon regen        # T3, from its second graph too (about two and a half minutes)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
@@ -1024,10 +1038,13 @@ the Rust check (`lift.rs`) runs first.
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs and calls across several contracts. Library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
-  `poseidon2` (the permutation, straight-line and as a fixed loop, and
-  written once more as ordinary functions; the sponge that branches and
-  reverts with a custom error, in place and with the permutation a
-  function that is called), `babyjubjub` (a public-key check with comparisons and
+  `poseidon2` (the Poseidon2 sponge of a Solidity library, an ordinary
+  function that branches and reverts with a custom error, its
+  permutation a function that is called; its baselines are that library
+  built by solc and, for two and three inputs, the Huff contract of
+  zemse/poseidon2-evm as deployed, each behind a Solidity caller; its
+  crate holds the permutation in Rust for the unproved `evm` and
+  `verbatim` targets), `babyjubjub` (a public-key check with comparisons and
   requirements, taken from a Solidity library, alone and as a contract),
   `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
   an ordinary function, one-line library functions, and the product in the
@@ -1047,11 +1064,11 @@ the Rust check (`lift.rs`) runs first.
   `MerkleProofLib` and OpenZeppelin's `MerkleProof`, each behind one
   external function, and a Solidity loop written here for the path by the
   place of its leaf; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
-  library, T3 and T4, as ordinary functions, each built from a second
+  library, T3, as an ordinary function, built from a second
   graph its crate writes, the partial rounds with fewer products; its
   baseline is the code
-  deployed for poseidon-solidity's libraries, not a build of ours: solc
-  0.7.6, which they are built with, does not run on this machine, and
+  deployed for poseidon-solidity's library, not a build of ours: solc
+  0.7.6, which it is built with, does not run on this machine, and
   solc 0.8.34 via-IR makes the T3 source 58,278 gas and too large to
   deploy), and `starknet` (a periodic column of the Cairo verifier,
   `PedersenHashPointsXColumn`: a polynomial of 512 coefficients modulo the
@@ -1074,6 +1091,16 @@ the Rust check (`lift.rs`) runs first.
   EthLib's Keccak-256 for its hash: `make model`).
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example, with its Makefile:
+  `straight` (field arithmetic in a straight line: `mix`, sixteen wide
+  constants each read twice, which do not all fit on the stack, so that
+  the less read are kept in memory, the one artifact that takes
+  `store_beyond`; `sixteen`, sixteen rounds written out, built
+  straight-line and, the round found again by `period.rs`, as a loop of
+  a fixed number of turns over a table, the one artifact that takes
+  that path; and `sixteenBuild`, the same rounds with `Build`, the same
+  bytes, for `Agree.lean`. A round there starts from products, so that
+  every turn is lowered alike: where the first reads calldata words the
+  loop is refused, "iterations lowered differently"),
   `control` (a loop that reads a table, as an ordinary function, whose
   bytes each check compares with those of the same loop written with
   `Build`, and a table loop written with `Build` over the Goldilocks
@@ -1162,7 +1189,9 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
 ### Checking in the Kernel
 
 `decide +kernel` is slow and keeps what it computes, so the shape of a check
-decides whether it runs at all. Measured on Lean 4.33:
+decides whether it runs at all. Measured on Lean 4.33 (some of the files
+named below are no longer kept, the permutation's, the sponges written
+with `Build` and T4's: the figures are of when they were):
 
 - Time and memory grow with the work one `decide` does. Never state one
   `decide` over a whole run: cut it into segments (400 steps costs about 0.3 s
@@ -1356,8 +1385,10 @@ copy count and the contract size whenever a fragment has more than one caller.
 - The repository is private, and `examples/poseidon2/baseline/` holds a copy
   of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
   Labs), as `examples/babyjubjub/baseline/` does of `LibBabyJubJub.sol`;
-  `examples/poseidon/baseline/` holds `PoseidonT3.sol` and `PoseidonT4.sol`
-  from poseidon-solidity (MIT) and the code deployed from them;
+  `examples/poseidon2/baseline/deployed/` the code deployed for the Huff
+  contract of zemse/poseidon2-evm (MIT);
+  `examples/poseidon/baseline/` holds `PoseidonT3.sol`
+  from poseidon-solidity (MIT) and the code deployed from it;
   `examples/merkle/baseline/` holds `MerkleProofLib.sol` from Solady (MIT)
   and `MerkleProof.sol` and `Hashes.sol` from OpenZeppelin Contracts
   (MIT); `examples/algebra/baseline/src/whir/` holds three field

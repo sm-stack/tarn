@@ -19,49 +19,53 @@ and proved. A
 loop's body may read a constant for its turn from a table. Several functions
 go into one contract behind a dispatcher on the selector.
 
-Worked example, `examples/poseidon2` (revm, Osaka). All three rows answer the
-Solidity call `permute(uint256,uint256,uint256,uint256)`:
-
-| Poseidon2 permutation (t = 4) | gas | size | proof |
-|---|---:|---:|---|
-| hand-written `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 28,378 | 4,625 B | Halmos, separate |
-| Adder, straight-line | 13,101 | 6,373 B | `permute_bytecode` |
-| Adder, the 56 partial rounds as a loop | 17,432 | 3,894 B | `permute_loop_bytecode` |
-
-A Solidity contract that calls the straight-line build at another address
-through an `interface` spends 17,157 gas on its first call in a transaction.
-
-The same example compiles the library's shared entry point,
-`hashUpTo5(len, a0, a1, a2, a3, a4)`: one permutation for a length of two or
-three, two for four or five, and `revert InvalidHashLength()` for any other.
-The second permutation is in a branch that only the longer lengths take.
+Worked example, `examples/poseidon2` (revm, Osaka): a library's shared entry
+point, `hashUpTo5(len, a0, a1, a2, a3, a4)`, the Poseidon2 sponge over the
+BN254 scalar field with a state of four. It runs one permutation for a
+length of two or three, two for four or five, and reverts with
+`InvalidHashLength()` for any other. The source is an ordinary Lean
+function. The permutation is a function it calls, laid out once in the
+code (see Functions below), and its second call is in a branch that only
+the longer lengths take.
 
 | `hashUpTo5` | size | length 3 | length 5 | invalid length | proof |
 |---|---:|---:|---:|---:|---|
 | `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 4,514 B | 26,630 | 51,094 | 2,034 | none |
-| Adder, the permutation in place | 12,805 B | 13,287 | 26,627 | 77 | `sponge_bytecode` |
-| Adder, the permutation called | 6,589 B | 13,373 | 26,633 | 65 | `spongeCalled_bytecode` |
+| Adder | 6,593 B | 13,398 | 26,682 | 77 | `hashUpTo5_bytecode` |
 
-All revert with the same four bytes. The first Adder build holds two copies
-of the permutation; in the second the permutation is a function of the
-kernel, laid out once and called (see Functions below). `make -C
-examples/poseidon2 forms` lays out both and says which the optimizer keeps:
-by gas over the calls expected plus 200 a byte, the called one at 500
-calls, and the one in place only from about 200,000 calls on.
+Both revert with the same four bytes. `make -C examples/poseidon2 forms`
+lays the kernel out with the permutation written out where it is called
+too, and says which the optimizer keeps: that one is 27,072 B and 27,207
+gas, and is not kept.
+
+The cheapest public Poseidon2 we know of is the Huff contract of
+zemse/poseidon2-evm, written by hand; its authors call it experimental,
+and it is not audited. It has the hash of two inputs and of three, which
+are the sponge at those lengths, and nothing longer. Beside the code
+deployed for it (`make -C examples/poseidon2 diff` and `huff`):
+
+| hash of two inputs | called directly | through a contract, first call | size | proof |
+|---|---:|---:|---:|---|
+| poseidon2-evm, Huff, as deployed | 14,869 | 17,942 | 13,513 B | none |
+| Adder, `hashUpTo5` at length two | 13,398 | 16,540 | 6,593 B | `hashUpTo5_bytecode` |
+
+The two agree on 5,000 inputs of two words and 5,000 of three. In the
+middle column each is called by a Solidity contract of its own, on the
+first call of a transaction; the sponge's caller sends six words where
+the other sends two. With three inputs the direct calls cost the same,
+and through a contract 17,936 and 16,517.
 
 `examples/poseidon` is the Poseidon that deployed protocols hash with: the
-BN254 hash of circom's library, with a state of three and of four, behind
-the interface of poseidon-solidity's `PoseidonT3.hash(uint256[2])` and
-`PoseidonT4.hash(uint256[3])`. Each source is an ordinary Lean function: a
-function for each kind of round, folded over the tables of constants. The
-baseline is that library's code as it is deployed, hand-written in Yul:
+BN254 hash of circom's library with a state of three, behind the interface
+of poseidon-solidity's `PoseidonT3.hash(uint256[2])`. The source is an
+ordinary Lean function: a function for each kind of round, folded over
+the tables of constants. The baseline is that library's code as it is
+deployed, hand-written in Yul, with every round written out:
 
 | Poseidon | called directly | through a contract, first call | second call | size | proof |
 |---|---:|---:|---:|---:|---|
 | T3: poseidon-solidity, as deployed | 18,049 | 21,491 | 18,780 | 23,478 B | none |
 | T3: Adder | 11,922 | 15,364 | 12,653 | 13,287 B | `poseidonT3_bytecode` |
-| T4: poseidon-solidity, as deployed | 34,478 | 38,071 | 35,289 | 14,189 B | none |
-| T4: Adder | 16,021 | 19,614 | 16,832 | 18,427 B | `poseidonT4_bytecode` |
 
 The two columns in the middle are the same Solidity contract on both rows:
 it hashes through the library linked at its address, with the library's code
@@ -70,9 +74,7 @@ is the first call of a transaction, when the address is cold. The second is
 a second call in the same transaction: a contract that hashes twice, the
 second time what the first returned, less the contract that hashes once
 (measured with `evmrun call`; no `make` target runs it). The caller adds
-the same to both rows, 3,442 and 731 gas for T3 and 3,593 and 811 for T4.
-The deployed T3 writes every round out; the deployed T4
-keeps its state in memory and calls a function for each round.
+the same to both rows, 3,442 and 731 gas.
 
 A partial round raises one lane to the fifth power and puts all of them
 through the matrix: `t * t` products with a constant. Written another
@@ -86,8 +88,8 @@ with the source's products of the same two sums, and every other word
 gets a sum over the nodes the source computed between two products. The
 checker reads those sums as it reads any certificate. Nothing rests on
 the second graph: one with a constant changed gets no certificate, and
-the build from the source alone is kept (T3 16,333 gas and 10,722 B, T4
-27,670 and 16,328 B, which is what these were before).
+the build from the source alone is kept (16,333 gas and 10,722 B, which
+is what this was before).
 
 ## Where it costs more
 
@@ -107,8 +109,8 @@ The key check has a build that ends early for those inputs (`key-early`,
 214 gas, and 769 for 747 on a key that passes). `hornerChecked` is laid out
 four turns at a time for arrays of 16, which is where the 8 gas go; with
 its loop as written it was 249. Sizes that are larger than the baseline's
-are in each table: the permutation and the sponge beside solc's, T4 beside
-the library as deployed, the loops taken four turns at a time.
+are in each table: the sponge beside solc's, the loops taken four turns at
+a time.
 
 ## How it is trusted
 
@@ -139,8 +141,8 @@ A loop stays a loop: the kernel of words carries its state as words within
 bounds the optimizer states, the body's facts are checked once from those
 bounds back to them, and induction covers every number of turns
 (`turns_rel`). In a contract each function has its own kernel of words; the
-dispatcher is words already. For the permutation that is 1,191 facts and
-20 s to check; for the sponge, 45 s.
+dispatcher is words already. For the sponge that is 1,233 facts, and its
+file takes 43 s to check.
 
 Control flow that depends on an input has its own rules. A branch is checked
 on both sides, which join by reaching the same checker state. A loop's body is
@@ -292,7 +294,7 @@ of `examples/algebra` from 856 gas to 726 and would take the quartic from
 its work, and the second kept only where it is cheaper and no way
 through the code costs more, a revert or a side of a branch included; a
 kernel whose search at the first depth
-is already long (the permutations, `gf128MulBits`, Horner's rule with its
+is already long (the Poseidon hashes, `gf128MulBits`, Horner's rule with its
 layouts) keeps the first. `--swap N` asks for one depth alone.
 
 `log2` is compared on words of every size, and `ints` on every pair of the
@@ -338,17 +340,17 @@ functions, pairs and structures of numbers, and a fold over a list of
 constants, which is written out. So the permutation is a state of four
 numbers, a function for each round, and
 
-    def permutePlain (a0 a1 a2 a3 : Nat) : List Nat :=
+    def permutation (a0 a1 a2 a3 : Nat) : Lanes :=
       let s := externalLayer (a0, a1, a2, a3)
-      let s := rcFullFirst.foldl fullRoundPlain s
-      let s := rcPartial.foldl (partialRoundPlain diag) s
-      let (o0, o1, o2, o3) := rcFullLast.foldl fullRoundPlain s
-      [o0, o1, o2, o3]
+      let s := rcFullFirst.foldl fullRound s
+      let s := rcPartial.foldl (partialRound diag) s
+      rcFullLast.foldl fullRound s
 
-`mulDivPlain` (`examples/math`) and `permutePlain` (`examples/poseidon2`)
-compile to the bytes of the kernels written with `Build`, 152 and 6,373 of
-them; each example's check compares the files. Reading `permutePlain` and
-proving it is the kernel takes 2 s. What depends on a number not known as
+`mulDivPlain` (`examples/math`) compiles to the bytes of the kernel written
+with `Build`, 152 of them, and `sixteen` of `tests/straight` to those of
+`sixteenBuild`; each check compares the files. Reading `hashUpTo5` of
+`examples/poseidon2` with its permutation, called and in place, and
+proving each is its kernel takes 9 s. What depends on a number not known as
 the function is read is refused: a `match` or a recursion on an argument,
 Lean's own `+` or `if` on one. So is a number of 2^256 or more.
 
@@ -730,15 +732,18 @@ call the caller's memory has those results at fixed offsets, and the rest
 of the region is no longer known. The source is the same either way: the
 function returns values and the hash takes them.
 
-| `hashUpTo5` of the Poseidon2 example | size | one permutation | two | check |
-|---|---:|---:|---:|---|
-| the permutation in place | 12,805 B | 13,287 | 26,627 | 45 s, 1.8 GB |
-| the permutation called | 6,589 B | 13,373 | 26,633 | 24 s, 1.2 GB |
-
-Execution gas in revm (`evmrun gas`), and the time and peak memory of the
-artifact's Lean file. The call costs 86 gas where one permutation runs
-and 6 where two do: the jumps there and back are 24, and the rest is how
-each build happened to be scheduled.
+`hashUpTo5` of the Poseidon2 example calls its permutation: 6,593 B,
+13,398 gas where one permutation runs and 26,682 where two do (`evmrun
+gas`), and its Lean file takes 43 s and 2.2 GB. With the permutation
+written out in both places the code is 27,072 B and 27,207 gas by the
+model (`make forms`): the copy with equal nodes shared has no stack
+layout, and the kernel as written pushes each constant where it is read.
+A function read from an ordinary function takes and returns words, so a
+call reduces what it passes and the function what it returns. The same
+sponge written with `Build`, its permutation a function of residues, was
+6,589 B, 13,373 and 26,633 gas and 24 s and 1.2 GB to check, and with the
+permutation in place 12,805 B, 13,287 and 26,627; neither is kept in the
+repository any more.
 
 ## Layout
 
@@ -771,13 +776,14 @@ each build happened to be scheduled.
       yul.rs           `verbatim` wrapper, IR function replacement, solc on Yul
     evmrun/            revm (Osaka) runner: prof, diff, gas, call, and the cost model beside a run
     examples/poseidon2/
-      formal/          Lean source, constants, artifacts, statements (own Lake package)
-      artifacts/       bytecode and witness of the proved builds
-      baseline/        forge harness around the unmodified Poseidon2T4.sol
-      rust/            the same kernel written in Rust (no Lean proof from here),
+      formal/          Lean source, constants, artifact, statements (own Lake package)
+      artifacts/       bytecode and plan of the proved build
+      baseline/        forge harness around the unmodified Poseidon2T4.sol,
+                       and the Huff contract of poseidon2-evm as deployed
+      rust/            the permutation written in Rust (no Lean proof from here),
                        and the generator for the constants
-    examples/poseidon/ the Poseidon of circom's library, T3 and T4, as
-                       ordinary functions, against the libraries deployed
+    examples/poseidon/ the Poseidon of circom's library, T3, as an
+                       ordinary function, against the library deployed
                        for it
     examples/calldata/ an array read from calldata: its sum and a polynomial
                        by Horner's rule, with Solidity's checks and without
@@ -798,6 +804,10 @@ each build happened to be scheduled.
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
                        functions, against the Solidity library it follows
+    tests/straight/    field arithmetic in a straight line: constants kept in
+                       memory, a round found again and built as a loop of a
+                       fixed number of turns, and two sources proved one
+                       function from their one bytecode
     tests/control/     kernels written to take the rules for control flow: one
                        that branches, one that loops on an input, one whose
                        loop reads a table, and kernels with functions; each
@@ -813,7 +823,8 @@ the same shape.
     make check                             # everything below plus the library
     make rules                             # the library and the kernels under tests/ alone
     make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison, the cost model beside revm
-    make -C examples/poseidon2 regen       # rebuild the proved artifacts from Lean (about 14 minutes)
+    make -C examples/poseidon2 regen       # rebuild the proved artifact from Lean (about half a minute)
+    make -C examples/poseidon2 huff        # a direct call beside the Huff contract as deployed
     make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
     make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
 
@@ -992,16 +1003,15 @@ not compared.
   (`examples/sphincs/model`).
 - The Lean source is not yet proved equal to a Poseidon2 specification.
 - A value deeper than 16 stack slots makes codegen fail. Constants read
-  more than once go to memory where the stack cannot hold them all (T4's
-  matrix), and so do computed values where a build fails without, both in
+  more than once go to memory where the stack cannot hold them all (`mix`
+  of `tests/straight`), and so do computed values where a build fails without, both in
   a straight-line build only.
 - The instruction table of a long code is checked a stretch of 1,024 bytes
   at a time; one evaluation over the whole code took about 2.4 GB for 6 KB
-  of bytecode and set the peak of every large file. The file that proves
-  the 12.8 KB sponge takes 45 s and 1.8 GB (6.6 GB before), with the
-  permutation called 24 s and 1.2 GB, and Poseidon T4, then of 16.3 KB, 51 s
-  and 3.6 GB (7.7 GB before). What sets the peak now is another single
-  evaluation, not yet found.
+  of bytecode and set the peak of every large file. The file that proved
+  a 12.8 KB sponge then took 45 s and 1.8 GB (6.6 GB before), and one of
+  16.3 KB 51 s and 3.6 GB (7.7 GB before). What sets the peak now is
+  another single evaluation, not yet found.
 - A function writes its results in memory only where every call of it is
   in the kernel's own code, with a literal address, and one hash reads
   each result once. Such a function holds no loop and calls nothing, and
@@ -1032,9 +1042,11 @@ not compared.
 `examples/poseidon2/baseline/src/hash/Poseidon2T4.sol` and
 `examples/babyjubjub/baseline/src/auth/LibBabyJubJub.sol` are copies from
 privacy-boost-backend (Apache-2.0, Sunnyside Labs).
-`examples/poseidon/baseline/src/PoseidonT3.sol` and `PoseidonT4.sol` are
-copies from poseidon-solidity (MIT), and `baseline/deployed/` holds the code
-at its addresses on Ethereum mainnet.
+`examples/poseidon2/baseline/deployed/Poseidon2Huff.hex` is the code
+deployed for the Huff contract of zemse/poseidon2-evm (MIT).
+`examples/poseidon/baseline/src/PoseidonT3.sol` is a
+copy from poseidon-solidity (MIT), and `baseline/deployed/` holds the code
+at its address on Ethereum mainnet.
 `examples/merkle/baseline/src/solady/MerkleProofLib.sol` is a copy from
 Solady (MIT), and `openzeppelin/MerkleProof.sol` and `Hashes.sol` are
 copies from OpenZeppelin Contracts (MIT).
