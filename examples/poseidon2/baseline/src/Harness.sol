@@ -49,26 +49,6 @@ contract SpongeHarness {
     }
 }
 
-/// The permutation behind a Solidity function: a selector, then four words.
-contract PermuteAbi {
-    function permute(uint256 a0, uint256 a1, uint256 a2, uint256 a3) external pure returns (uint256[4] memory) {
-        return Poseidon2T4.permutation([a0, a1, a2, a3]);
-    }
-}
-
-interface IPermute {
-    function permute(uint256 a0, uint256 a1, uint256 a2, uint256 a3) external pure returns (uint256[4] memory);
-}
-
-/// The same function, answered by a contract deployed elsewhere: how a
-/// Solidity contract uses a kernel compiled on its own.
-contract PermuteCaller {
-    IPermute internal constant KERNEL = IPermute(0x00000000000000000000000000000000000A11b5);
-
-    function permute(uint256 a0, uint256 a1, uint256 a2, uint256 a3) external pure returns (uint256[4] memory) {
-        return KERNEL.permute(a0, a1, a2, a3);
-    }
-}
 
 /// The shared sponge behind a Solidity function: a selector, then the length
 /// and five words.
@@ -79,5 +59,46 @@ contract SpongeAbi {
         returns (uint256)
     {
         return Poseidon2T4.hashUpTo5(len, a0, a1, a2, a3, a4);
+    }
+}
+
+interface ISponge {
+    function hashUpTo5(uint256 len, uint256 a0, uint256 a1, uint256 a2, uint256 a3, uint256 a4)
+        external
+        pure
+        returns (uint256);
+}
+
+/// The hash of two and of three inputs, answered by the sponge deployed
+/// elsewhere: how a Solidity contract uses a kernel compiled on its own.
+contract SpongeCaller {
+    ISponge internal constant KERNEL = ISponge(0x00000000000000000000000000000000000A11b5);
+
+    function hash2(uint256 x, uint256 y) external pure returns (uint256) {
+        return KERNEL.hashUpTo5(2, x, y, 0, 0, 0);
+    }
+
+    function hash3(uint256 x, uint256 y, uint256 z) external pure returns (uint256) {
+        return KERNEL.hashUpTo5(3, x, y, z, 0, 0);
+    }
+}
+
+/// The interface of zemse's poseidon2-evm contracts.
+interface IPoseidon2 {
+    function hash_2(uint256 x, uint256 y) external pure returns (uint256);
+    function hash_3(uint256 x, uint256 y, uint256 z) external pure returns (uint256);
+}
+
+/// The same two hashes, answered by the Huff contract of poseidon2-evm at
+/// the address it is deployed to.
+contract HuffCaller {
+    IPoseidon2 internal constant HUFF = IPoseidon2(0xB25421813D7d7B8001BB19d6b70642A277422eff);
+
+    function hash2(uint256 x, uint256 y) external pure returns (uint256) {
+        return HUFF.hash_2(x, y);
+    }
+
+    function hash3(uint256 x, uint256 y, uint256 z) external pure returns (uint256) {
+        return HUFF.hash_3(x, y, z);
     }
 }
