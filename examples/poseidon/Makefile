@@ -82,10 +82,12 @@ regen: tools
 	# the Lean source's, and where it is cheaper. The theorem is about the
 	# function as written either way.
 	$(EXAMPLE) sparse baseline/src/PoseidonT3.sol 3 > out/t3-sparse.graph
+	$(EXAMPLE) sparse baseline/src/PoseidonT4.sol 4 > out/t4-sparse.graph
 	$(ADDER) lean out/t3.graph artifacts t3 --hint out/t3-sparse.graph
 	# T4's sixteen matrix entries do not all fit on the stack: the code
-	# generator keeps some in memory (about six minutes, for the tries).
-	$(ADDER) lean out/t4.graph artifacts t4
+	# generator keeps some in memory (about six minutes, for the tries, and
+	# five more for the two copies of the hint).
+	$(ADDER) lean out/t4.graph artifacts t4 --hint out/t4-sparse.graph
 	# The partial rounds as a loop cost more than the library: not kept.
 	rm -f artifacts/t3-loop.* artifacts/t4-loop.*
 	$(MAKE) proofs

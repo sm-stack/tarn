@@ -158,11 +158,12 @@ Decisions already made; do not reopen them without being asked:
   `2t - 1` products with a number for `t * t`, `B` is applied once after
   the last partial round and `o` goes into the constants of the round
   that follows). Measured: T3 16,333 gas and 10,722 B to 11,922 and
-  13,287 B (the library as deployed 18,049 and 23,478 B); 1,432
-  entries, sums of at most 3 terms, 2,389 equations. A build with a
-  hint lays out the hint's copies too: T3 103 s to 142 s, with the
-  binary before and after run one after the other. T4 is not yet built
-  so. Out of reach: a product the source does not compute, as
+  13,287 B (the library as deployed 18,049 and 23,478 B), T4 27,670 and
+  16,328 B to 16,021 and 18,427 B (34,478 and 14,189 B); 1,432 and 1,918
+  entries, sums of at most 3 and 4 terms, 2,389 and 5,817 equations. A
+  build with a hint lays out the hint's copies too: T3 103 s to 142 s,
+  T4 347 s to 659 s, with the binary before and after run one after the
+  other. Out of reach: a product the source does not compute, as
   Karatsuba's are (the source has no node for one); a product with a
   number left unreduced (a `wmul` by a number has no `Lin` rule, so such
   a build is refused); anything but field arithmetic in a straight line.
@@ -170,8 +171,8 @@ Decisions already made; do not reopen them without being asked:
   what the words hold there. A word that is no sum of a stretch's nodes,
   because the source combines there what the hint keeps apart or
   computes nothing more from a value the hint still holds, is said over
-  older nodes and gains a term at each product it takes in; T3 has
-  none. `tamper-facts` has a number that a sum is multiplied by,
+  older nodes and gains a term at each product it takes in; neither
+  hash has one. `tamper-facts` has a number that a sum is multiplied by,
   one more, as a code built from a hint with a constant changed holds
   it: the entry about it as it was is refused, and with the entry made
   to say the new number, the sum that rests on it. From such a hint
@@ -1051,7 +1052,7 @@ the Rust check (`lift.rs`) runs first.
   `MerkleProofLib` and OpenZeppelin's `MerkleProof`, each behind one
   external function, and a Solidity loop written here for the path by the
   place of its leaf; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
-  library, T3 and T4, as ordinary functions, T3 built from a second
+  library, T3 and T4, as ordinary functions, each built from a second
   graph its crate writes, the partial rounds with fewer products; its
   baseline is the code
   deployed for poseidon-solidity's libraries, not a build of ours: solc
@@ -1186,8 +1187,9 @@ decides whether it runs at all. Measured on Lean 4.33:
 - A certificate of sums costs more to check than one of nodes. T3 built
   from a second graph (13.3 KB, 1,432 entries, 786 of them sums with
   2,389 equations, a file of 0.9 MB) takes 61 s and 2.7 GB where the
-  file before it took 50 s and 2.6 GB in the same run.
-  The entries are checked in 15 s where 1,606 entries about
+  file before it took 50 s and 2.6 GB in the same run, and T4 (18.4 KB,
+  1,918 entries, 5,817 equations, 1.6 MB) 89 s and 3.4 GB for 81 s and
+  3.3 GB. The entries are checked in 15 s where 1,606 entries about
   nodes took 7.5 s; with 7,615 equations they took 24 s. The rest is two
   more pieces of table.
 - A generated file is a `noncomputable section`: compiling the tries of a

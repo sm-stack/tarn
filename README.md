@@ -61,7 +61,7 @@ baseline is that library's code as it is deployed, hand-written in Yul:
 | T3: poseidon-solidity, as deployed | 18,049 | 21,491 | 23,478 B | none |
 | T3: Adder | 11,922 | 15,364 | 13,287 B | `poseidonT3_bytecode` |
 | T4: poseidon-solidity, as deployed | 34,478 | 38,071 | 14,189 B | none |
-| T4: Adder | 27,670 | 31,263 | 16,328 B | `poseidonT4_bytecode` |
+| T4: Adder | 16,021 | 19,614 | 18,427 B | `poseidonT4_bytecode` |
 
 The second column is a Solidity contract that hashes through the library
 linked at its address, with Adder's code put at that address: nothing in the
@@ -73,15 +73,15 @@ through the matrix: `t * t` products with a constant. Written another
 way, with the lanes that are not raised carried in other coordinates, a
 round is `2t - 1`. The Lean source does not write it so, and the theorem
 is about the source. The example's crate writes that other computation
-as a second graph (`poseidon-rs sparse`), for T3 so far, `adder lean --hint` builds
+as a second graph (`poseidon-rs sparse`), `adder lean --hint` builds
 from it, and the optimizer finds, by linear algebra modulo p, which sum
 of the source's nodes each word of that build is: products are paired
 with the source's products of the same two sums, and every other word
 gets a sum over the nodes the source computed between two products. The
 checker reads those sums as it reads any certificate. Nothing rests on
 the second graph: one with a constant changed gets no certificate, and
-the build from the source alone is kept (T3 16,333 gas and 10,722 B,
-which is what it was before).
+the build from the source alone is kept (T3 16,333 gas and 10,722 B, T4
+27,670 and 16,328 B, which is what these were before).
 
 ## How it is trusted
 
@@ -966,7 +966,7 @@ not compared.
   at a time; one evaluation over the whole code took about 2.4 GB for 6 KB
   of bytecode and set the peak of every large file. The file that proves
   the 12.8 KB sponge takes 45 s and 1.8 GB (6.6 GB before), with the
-  permutation called 24 s and 1.2 GB, and Poseidon T4, of 16.3 KB, 51 s
+  permutation called 24 s and 1.2 GB, and Poseidon T4, then of 16.3 KB, 51 s
   and 3.6 GB (7.7 GB before). What sets the peak now is another single
   evaluation, not yet found.
 - A function writes its results in memory only where every call of it is
