@@ -365,7 +365,7 @@ The ways to make a level cheaper, with what each gains:
 | `forsLevel`'s sibling first | 3 a FORS level, 504 in all | measured, done | 3 moved | none | rewritten |
 | a layer's levels from the leaf's index | 2 a level, 63 in all | measured, not taken | about 12 | none | rewritten |
 | a shift and a mask read as one | 3 a layer's level (174 to 171 as a piece, measured then); 78 in all | the whole is estimated | about 4 in the source; by the optimizer about 80 of Rust and 200 of Lean | `Refine.lean`, if the optimizer does it | either |
-| a word that is 0 or a power of two as the bit that chooses a place | 6 a FORS level, 1,296 in all; nothing for a layer's level as written | estimated | `Check.lean` about 40, `Sound.lean` 150 to 250, `Gen` 30, Rust 60, a mutant | `Check.lean`: a case of `placesOf` and `evalAt` | as it is |
+| a word that is 0 or a power of two as the bit that chooses a place | 6 a FORS level and 5 at a tree's first, 1,272 in all; nothing for a layer's level as written | counted from the instructions (below), not built | `Check.lean` about 40, `Sound.lean` 150 to 250, `Gen` 30, Rust 60, a mutant | `Check.lean`: a case of `placesOf` and `evalAt` | as it is |
 | a hash's stores made as each value is made | 4 a FORS level, 5 a layer's level, 1,000 in all | measured, done (below) | about 60 of Rust | none | as it is |
 | a last read moved and not copied | 1 a layer's level, 30 in all within the limit on the second build's work | measured, done (below) | about 60 of Rust | none | as it is |
 | a call | nothing to gain: 24 gas each, 1,824 for the verifier's 1,839 of calls and loop jumps | measured | | | |
@@ -591,6 +591,88 @@ search were measured and are not used, each losing what it was for:
 stopped at its first arrangement, or not made where the search as given
 finds an arrangement that leaves no copy, T3 does not change and the
 sponge gains 4 gas of the 180.
+
+## What remains at a level, by instruction
+
+Measured on 2026-12-07 with the two sections above built, on the
+verifier's first known answer: each stretch between two hashes listed
+instruction by instruction in both codes (`evmrun trace`, and the copy
+of the runner outside the repository that prints `split`'s classes for
+a stretch). Nothing here is built.
+
+A level of a FORS tree, the second of tree 1 (levels 2 to 8 are the
+same instructions; the first is 144 with a shift by zero, the ninth 151
+with the root's store):
+
+| What | Here | Gas | The verifier | Gas |
+|---|---|---|---|---|
+| the bit, and the place it chooses | `DUP6 PUSH1 SHR PUSH1 AND`, `PUSH1 SHL PUSH1 ADD` | 27 | `DUP2 DUP10 PUSH1 SHL AND PUSH1 ADD` | 21 |
+| the address's word, stored | `DUP4 PUSH1 SHR PUSH3 AND PUSH4 OR DUP7 OR PUSH0 MSTORE` | 32 | `PUSH4 PUSH3 DUP7 PUSH1 SHR AND DUP6 OR OR PUSH0 MSTORE` | 32 |
+| the node, stored at the place | `DUP3 DUP2 MSTORE`, and `SWAP3 POP` for the copy left | 14 | `SWAP1`, `DUP2 MSTORE` | 9 |
+| the sibling, copied beside it | `PUSH1 DUP7 ADD`, `PUSH1 XOR PUSH1 CALLDATACOPY` | 24 | `DUP2 PUSH1 DUP8 ADD SWAP2 XOR CALLDATACOPY` | 24 |
+| the hash | `PUSH1 PUSH1 KECCAK256` | 48 | `DUP3 PUSH1 PUSH1 KECCAK256` | 51 |
+| all | | 145 | | 137 |
+
+A level of a layer's tree, the second of the bottom layer (the levels
+after it are 172, the second 170):
+
+| What | Here | Gas | The verifier | Gas |
+|---|---|---|---|---|
+| the bit, and the place it chooses | `PUSH1 DUP6 AND`, `PUSH1 SHL PUSH1 ADD` | 21 | `DUP2 DUP6 PUSH1 SHL AND PUSH1 ADD` | 21 |
+| the index halved | `PUSH1 SHR` | 6 | none: its fields are cut from the leaf's index | 0 |
+| the address's word, stored | `PUSH1 DUP2 AND PUSH1 SHL DUP2 PUSH1 SHR PUSH1 SHL OR PUSH4 OR DUP6 OR PUSH0 MSTORE` | 50 | `PUSH4 PUSH6 NOT DUP5 PUSH1 SHL AND PUSH1 PUSH1 SHL DUP6 PUSH1 SHL AND OR DUP6 OR OR PUSH0 MSTORE` | 59 |
+| the node, stored at the place | `DUP7 DUP2 MSTORE`, and `SWAP6 POP` for the copy left | 14 | `SWAP1 DUP2 MSTORE` | 9 |
+| the sibling, copied beside it | `PUSH1 ADD`, `PUSH1 XOR DUP2 PUSH1 SWAP2 CALLDATACOPY` | 27 | `DUP2 PUSH2 DUP5 ADD SWAP2 XOR CALLDATACOPY` | 24 |
+| the index and the bit, moved | `SWAP5`, `SWAP5` | 6 | | 0 |
+| the hash | `PUSH1 PUSH1 KECCAK256` | 48 | `DUP2 PUSH1 PUSH1 KECCAK256` | 51 |
+| all | | 172 | | 164 |
+
+What the 8 gas of each are:
+
+- A word that is 0 or a power of two taken as the bit that chooses a
+  place (`Check.lean`: a case of `placesOf` and `evalAt`) is the 6 of
+  a FORS level's first row, and 5 at a tree's first level, where the
+  shift by zero goes too: 24 times 5 and 192 times 6, 1,272 gas a call,
+  counted from the instructions and not built. At a layer's level it is
+  nothing: the bit there is the index's lowest and both codes take 21.
+- The node is copied for its last read and the copy dropped, 5 a level
+  in both kinds (216 and 26 levels, 1,210 gas): the node is the hash
+  just made, on top of the stack; the code here builds the address's
+  word above it and then reaches under for it, where the verifier
+  computes the place first and swaps once. The second search of the
+  section above does not find this: it arranges the operands of one
+  operation and the order of operations is the kernel's. A way, not
+  tried: the stores made ahead of such a hash before the address's
+  word and not after. No rule of the checker.
+- At a layer's level two SWAP5 more, of the same kind (6, 156 a call),
+  and 3 in the copy, against 3 less in the address's arithmetic. The
+  verifier's hash is 3 more in both tables: a DUP of what it keeps for
+  the next level.
+
+With the bit's rule a FORS level would be 139 beside 137 and the call
+about 75,230 beside 74,458 (estimated).
+
+FORS tree 0's leaf, with the trees' entry, 693 beside 558: one MSTORE
+there costs 210, the first write at offset 2,208. The code here touches 3,072 bytes of memory in the call
+(96 words, 306 gas of expansion, the model's `memory 306`) and the
+verifier 1,184 (37 words, 113 gas): 193 gas a call more, and 207 of
+the 306 are paid at that store. Without them the stretch is 486
+beside 558. Each hash that calls write into
+has bytes of its own, one after another (`Builder::feed`), and what is
+kept in memory lies above them; the verifier's 37 words are fewer than
+the 26 of the FORS roots and the 33 of a layer's chain ends together,
+so it writes the two over the same bytes. A way, not tried:
+hashes that are not alive together given the same bytes. The checker
+follows the writes made and has no rule for where they are; up to 193
+gas a call (estimated).
+
+After the last hash, 73 beside 28: six values dropped before
+`accepts` returns (six SWAPs and six POPs, 30, where the verifier has
+one SWAP), three ANDs more (9: the three encodings' sums are tested
+here, where the verifier has returned at each), `PUSH16 NOT AND` for a
+mask where the verifier has it on the stack (6), a DUP (3). The drops
+are a function's exit, which `accepts` written out of its function
+would not have; that form is dearer elsewhere (below).
 
 ## Measured on 2026-12-07 and not built
 
