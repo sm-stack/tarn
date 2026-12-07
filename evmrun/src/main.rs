@@ -39,6 +39,11 @@
 //!                                                             turn after a call's first the second;
 //!                                                             anything else fails
 //!   evmrun trace <code> <calldata hex>                        every instruction run: offset, name, gas
+//!   evmrun stretches <code> <calldata hex> <opcode> <n> ...   the gas of one call in stretches, cut
+//!                                                             after the <n>-th run of <opcode> for
+//!                                                             each <n> in turn: up to and through
+//!                                                             the first cut, between cuts, and after
+//!                                                             the last. Fails if a cut is not reached
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!
@@ -493,6 +498,23 @@ fn main() {
                 println!("{pc} {} {gas}", OpCode::new(op).map_or("INVALID", |op| op.as_str()));
             }
         }
+        Some("stretches") => {
+            let (_, profile) = World::new(&load_code(&args[2])).profile(&from_hex(&args[3]));
+            let cuts: Vec<usize> = args[5..].iter().map(|n| n.parse().expect("a count")).collect();
+            let (mut seen, mut spent, mut stretches) = (0, 0u64, Vec::new());
+            for (_, op, gas) in profile.steps {
+                spent += gas;
+                if OpCode::new(op).is_some_and(|op| op.as_str() == args[4]) {
+                    seen += 1;
+                    if cuts.get(stretches.len()) == Some(&seen) {
+                        stretches.push(std::mem::take(&mut spent));
+                    }
+                }
+            }
+            assert!(stretches.len() == cuts.len(), "{seen} of {} run, and the cuts are {cuts:?}", args[4]);
+            stretches.push(spent);
+            println!("{}", stretches.iter().map(u64::to_string).collect::<Vec<_>>().join(" "));
+        }
         Some("gas") => {
             let outcome = world(&args[2], &args[4..]).call(&from_hex(&args[3]));
             if let Some(why) = &outcome.error {
@@ -501,6 +523,6 @@ fn main() {
             println!("{}", outcome.gas);
         }
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...]"),
+        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ..."),
     }
 }
