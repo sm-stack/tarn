@@ -378,3 +378,167 @@ address's arithmetic at their price, with two SWAPs. A layer's level
 178 to between 161 and 164. The whole call +3,578, now +3,052, and with
 all of these between -460 and +100 (estimated): level with the
 verifier, not ahead of it.
+
+## Measured on 2026-12-07 and not built
+
+Each of these was built outside the repository and run; none is in the
+tool. The figures are of the verifier's first known answer unless said,
+with `evmrun stretches`, and of every artifact's model (`<name>.gas`)
+where a table lists artifacts.
+
+### `accepts` written out of its function
+
+`verify` calls `accepts`, a function of its own. Written out in `verify`
+(before the sibling was read first: the function form was then 3,888 B
+and 78,036 gas): 3,878 B, an accepted call 78,014, the known answers
+77,921 on average for 77,943. The stretch after the last hash goes from
+71 to 40 and the entry from 503 to 479; the middle and top encodings go
+from 392 to 417. Every revert costs more, since seven instructions that
+push constants kept on the stack (`2 * 2^248` and four masks) now come
+before the checks, where the function pushed them after:
+
+| A call that reverts | Verifier | As a function | Written out |
+|---|---|---|---|
+| the decoder's five | 125, 171, 201, 238, 271 | 53, 82, 114, 149, 187 | 74, 103, 135, 170, 208 |
+| `Error("Invalid sig length")` | 367 | 275 | 293 |
+| `Error("Invalid public key")` | 401 | 328 | 346 |
+| a call of three bytes | 47 | 53 | 74 |
+
+18 to 21 gas a revert, so it was not taken. A layout that avoids it,
+about 15 lines of `structured.rs`: the constants no requirement reads
+are pushed after the last requirement. With it 3,860 B, every revert
+at the function form's price, an accepted call 77,971. What it does to
+the other artifacts that have both requirements and such constants was
+not measured.
+
+### Where a layer's first level and the top's last two cost more
+
+Split with the copy of the runner that prints `split`'s classes for a
+stretch (computing / copies no layout avoids / SWAP, POP and other
+copies):
+
+| Stretch | Verifier | Here |
+|---|---|---|
+| a layer's first level | 164 = 96 / 62 / 6 | 284 = 134 / 95 / 55 |
+| a layer's level 2 to 8 | 164 = 96 / 62 / 6 | 178 = 93 / 62 / 23 |
+| the top's level 9 | 167 = 96 / 65 / 6 | 225 = 102 / 71 / 43, and 9 of a return |
+| the top's level 10 | 149 = 96 / 41 / 12 | 178 = 93 / 53 / 32 |
+| the bottom encoding | 386 = 252 / 68 / 31, 26 of jumps, 9 of a call | 323 = 244 / 50 / 20, 9 of a call |
+| the middle encoding | 173 = 84 / 62 / 18, 9 | 186 = 90 / 68 / 19, 9 |
+| the top encoding | 170 = 87 / 59 / 15, 9 | 206 = 93 / 68 / 36, 9 |
+| from an encoding to the first step's hash | 400 and 467 | 310 and 367 |
+
+- The sum of an encoding's digits is 79 of a first level here (35 / 30 /
+  14), and its comparison 6 more where the function of eight levels
+  returns. The verifier sums them right after the encoding's hash, which
+  is the stretch that ends at the first step's hash: 90 (38 / 39, and 13
+  of a JUMPI). So the sum is no dearer here; it lies in another stretch,
+  and the verifier's chain steps carry 270 of it.
+- The rest of a first level is 205 for a later level's 178: the word of
+  the address that every level of the layer shares is made (an OR, 6)
+  and stored at 32 (9), where the later levels find it, and 12 more of
+  SWAP and POP.
+- Level 9 holds the return of the function of eight levels and the
+  comparison of the digits' sum (23, where the verifier's return is 12
+  and lies in its encoding's stretch), that word made and stored again
+  (15: the function's own is not its caller's, and memory after a call
+  is not known), and 9 more of moves. Level 10 is a level like the
+  others; the verifier's last is 15 less than its others, with nothing
+  to keep for a next.
+- The 377 of the two stretches beyond 14 a level: 237 the digits' sums,
+  81 the first levels' rest, 47 level 9, 15 the verifier's cheaper last
+  level, less 3.
+
+What would make them cheaper: nothing for the sum; level 9's word made
+again (15, once a call) needs the memory a function wrote to be known
+after the call, a rule of `Check.lean`, or the ten levels in one
+function, which is the source's to say; the moves are what the two
+measurements below gain (27 and 9 at the three first levels, 5 and 2
+at the top's two).
+
+### A hash's stores made as each value is made
+
+Today a hash of parts stores its parts at the hash's own node
+(`hash_of`), in an order where each part is written after every store
+that runs over it. The design: each of those stores (an MSTORE of the
+word a part is cut from, an MSTORE8, or the pair a bit puts in order,
+an MSTORE and a CALLDATACOPY) goes right after the node that makes the
+last value it reads. The rules it has to keep, all in the optimizer:
+
+- No further back than the last node that may write those bytes:
+  another hash of parts in the same region, a hash of whole words, a
+  call (`fn_writes`), a loop, the place where the sides of a branch
+  meet, a function's entry. A value older than that is stored there.
+- The order: the stores keep an order that is legal today, each given
+  the earliest node not before the store ahead of it. A part whose
+  bytes a later store would run over waits at the hash, as now.
+- `held` is brought up to date at the store, so the hash finds the part
+  in place and a hash between cannot take the bytes for its own.
+- The pair moves as one, when the word, both places and the data's
+  offset exist; the witness names go with the instructions.
+- A hash that calls write into (`Fed`) keeps its own rule, which
+  already stores the other parts before the first call. Parts in
+  memory when a turn starts (`pre`) are never due, so nothing changes
+  for them; no store crosses a loop's head.
+
+The checker needs nothing: its memory is the writes made, a store adds
+one when it runs, and KECCAK256 reads what the latest writes hold. The
+verifier built this way passed `Gen` and the kernel with `Check.lean`
+as it is (`lake env lean`, 30.8 s, 2.87 GB); its tamper files were not
+made. About 50 lines outside the repository, which move every store
+they may and do not reach a loop's body laid in place:
+
+| | Now | Stores early | Verifier |
+|---|---|---|---|
+| a FORS level, as most of a tree's nine are | 149 | 145 | 137 |
+| a layer's level | 178 | 173 | 164 |
+| FORS levels 2 to 9 of trees 1 to 23 | 27,485 | 26,818 | 25,001 |
+| a layer's first level (3) | 852 | 825 | 492 |
+| a layer's levels 2 to 8 (21) | 3,732 | 3,645 | 3,402 |
+| the middle and top encodings | 392 | 371 | 343 |
+| the first known answer | 77,532 | 76,532 | 74,458 |
+| the six known answers, the 200 signed | 77,439, 77,446 | 76,439, 76,446 | 74,387, 74,366 |
+| size, the model's costlier path | 3,881 B, 99,976 | 3,844 B, 98,976 | |
+| `climb8` of `tests/hash` | 537 B, 1,459 | 530 B, 1,433 | |
+
+All 5,038 calls agree with the verifier's code and with the model. Of
+the 54 codes the directories build, those two change. Not reached, and
+so not measured: `climb`, `chain3`, `hashRounds` and the Merkle loops,
+whose hashes are in a turn laid in place. The estimate above this
+section (6 a FORS level, 12 to 14 a layer's level, 1,600 in all) was
+too high: 4, 5 and 1,000.
+
+### A last read moved and not copied
+
+The search for one operation's operands stops a few moves past the
+first arrangement it finds, and a DUP of a value read for the last time
+is one move: the arrangement that swaps it up and leaves no dead copy
+is often never seen. Tried: the search made a second time with such a
+DUP forbidden, both sets given to the beam (about 30 lines). Of 54 codes 15
+change, by the model's costlier path:
+
+| Code | Gas | Size | Dearer |
+|---|---|---|---|
+| `verify` (`sphincs`) | 99,976 to 99,840 | 3,881 to 3,855 B | |
+| `t3` (`poseidon`) | 11,922 to 11,658 | 13,287 to 13,199 B | |
+| `sponge` (`poseidon2`) | 26,682 to 26,502 | 6,593 to 6,544 B | |
+| `gf128` (`math`) | 1,291 to 1,279 | 608 to 605 B | |
+| `key-require` (`babyjubjub`) | 768 to 765 | 322 to 321 B | a revert, 176 to 185 |
+| `horner` (`calldata`) | 455 to 469 | 236 to 241 B | a turn of four, 75 to 84 |
+| `horner-checked` | 611 to 631 | 321 to 328 B | turns 211 to 213, 75 to 84 |
+| `verify`, `verify-checked` (`merkle`) | 676 to 681, 837 to 842 | 247 to 249, 333 to 335 B | a turn 121 to 127 |
+| `mix` (`tests/straight`) | 915 to 927 | 797 to 801 B | the call |
+| `muldiv`, `muldiv-plain` (`math`) | 418 to 419 | 152 B | the long division |
+| `ext4`, `packed4` (`algebra`) | 472 to 473, 457 to 458 | 150 to 151, 196 B | the call |
+
+On the verifier's first known answer 77,532 to 77,396: a layer's levels
+2 to 8 from 3,732 to 3,642, nothing at a FORS level. With the strict
+search alone where it finds anything, the verifier is dearer (77,652).
+With the early stores as well: 3,829 B, 98,921 in the model, 76,477.
+The builds took, in seconds of processor time over the twelve
+directories, 803 as it is and 782 with the second search: more in ten
+directories (11 to 18 in `tests/straight`, 22 to 57 in `poseidon2`),
+less in `calldata` (230 to 89), whose searches then came under the
+limit past which a build at deeper swaps is not tried. So it is no rule
+to put in the search: it is a second build, to be kept where it is
+cheaper and no way through is dearer, as a build at deeper swaps is.
