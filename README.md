@@ -65,7 +65,7 @@ deployed, hand-written in Yul, with every round written out:
 | Poseidon | called directly | through a contract, first call | second call | size | proof |
 |---|---:|---:|---:|---:|---|
 | T3: poseidon-solidity, as deployed | 18,049 | 21,491 | 18,780 | 23,478 B | none |
-| T3: Adder | 11,922 | 15,364 | 12,653 | 13,287 B | `poseidonT3_bytecode` |
+| T3: Adder | 11,658 | 15,100 | 12,389 | 13,199 B | `poseidonT3_bytecode` |
 
 The two columns in the middle are the same Solidity contract on both rows:
 it hashes through the library linked at its address, with the library's code
@@ -101,13 +101,13 @@ it, in one place (revm, Osaka, execution gas):
 | `mulDiv`, the long division (`examples/math`) | 414, hand-written Yul | 418 |
 | `isValidPublicKey` as one straight line, on a point off the curve, a coordinate raised by p, random words (`examples/babyjubjub`, `key`) | 690, 364, 537, solc | 747 each |
 | `hornerChecked` of no coefficient (`examples/calldata`) | 317, solc | 325 |
-| a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 76,439 |
+| a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 76,409 |
 | of that, a FORS tree | 1,531 | 1,609 |
-| the first level of a layer's tree, without the sum of the encoding's digits | 164 | 196 |
-| a level after it | 164 | 173 |
+| the first level of a layer's tree, without the sum of the encoding's digits | 164 | 198 |
+| a level after it | 164 | 172 |
 | the hash of a layer's 64 chain ends | 273 | 316 |
-| a signature with one digit changed, which both refuse | 38,047 to 74,458 | 76,532 to 82,783 |
-| a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 79,836 |
+| a signature with one digit changed, which both refuse | 38,047 to 74,458 | 76,502 to 82,753 |
+| a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 79,806 |
 | a call of three bytes, a revert | 47 | 53 |
 | the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
 
@@ -305,6 +305,17 @@ kernel whose search at the first depth
 is already long (the Poseidon hashes, `gf128MulBits`, Horner's rule with its
 layouts) keeps the first. `--swap N` asks for one depth alone.
 
+A build is made a third time with the operands of each operation sought
+twice, the second time with no copy of a value read for the last time:
+the search stops soon after its first arrangement, and the one that
+swaps such a value up and leaves no dead copy is often past that. It is
+kept by the same rule, and tried where the first search looked at no
+more than 20 million layouts (`--again N`), which keeps every
+directory's builds under 1.7 times what they took. The verifier keeps
+it (30 gas), and T3 with `--again 50` in its Makefile (264 gas, 88
+bytes); the sponge would for 180 gas at 2.5 times its builds' time,
+and does not.
+
 `log2` is compared on words of every size, and `ints` on every pair of the
 edges of the signed range before any random word: what the signed
 instructions mean is written in `Lang.lean` and has no other check.
@@ -493,7 +504,7 @@ selector, a value sent, data shorter than 36 bytes: run on each).
 `examples/sphincs` is the leanSPHINCS verifier (`LeanSphincsLayeredAsm.sol`:
 12,395 B, 466 hashes on a signature it accepts), whole, as one function:
 `verify` of `Sphincs/Verify.lean`, written as the scheme has it, and
-proved. `verify_bytecode` says the 3,844 bytes do on every call what the
+proved. `verify_bytecode` says the 3,843 bytes do on every call what the
 function says. The scheme's hash is `keccak256(P ‖ A ‖ M)[0:16]`: a tree's
 level hashes 64 bytes, a chain's step 48, a one-time leaf 1,056 and the
 encoding that takes the 48 nodes the FORS trees leave 804. A function
@@ -565,25 +576,25 @@ changed, in every part of a signature, in the root and in the message,
 which both refuse. The signer is trusted for nothing: the verifier's code
 accepting its signatures is the check, and from the seeds of the six
 known answers it writes their signatures byte for byte. On the known
-answers the code here takes 76,280 to 76,596 gas where the verifier takes
-74,272 to 74,504, 2.8% more on average. By stretch of the first known answer, cut at the same hashes
+answers the code here takes 76,250 to 76,566 gas where the verifier takes
+74,272 to 74,504, 2.7% more on average. By stretch of the first known answer, cut at the same hashes
 in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`),
 and then by unit:
 
 | | the verifier | Adder |
 |---|---:|---:|
 | the entry, the checks and the digest | 522 | 503 |
-| the 24 FORS trees and the bottom layer's encoding | 37,382 | 39,321 |
-| the bottom layer | 11,914 | 11,881 |
-| the middle layer | 12,128 | 12,182 |
-| the top layer | 12,512 | 12,645 |
-| all | 74,458 | 76,532 |
+| the 24 FORS trees and the bottom layer's encoding | 37,382 | 39,320 |
+| the bottom layer | 11,914 | 11,870 |
+| the middle layer | 12,128 | 12,171 |
+| the top layer | 12,512 | 12,638 |
+| all | 74,458 | 76,502 |
 | a FORS tree, ten hashes | 1,531 | 1,609 |
-| the sum of an encoding's digits | 99 | 79, and 6 where it is tested |
+| the sum of an encoding's digits | 99 | 76, and 6 where it is tested |
 | the 64 steps of a layer's chains | 10,248 | 10,075 |
 | the hash of the chains' ends | 273 | 316 |
-| the first level of a layer's tree | 164 | 196 |
-| a level after it | 164 | 173 |
+| the first level of a layer's tree | 164 | 198 |
+| a level after it | 164 | 172 |
 
 A tree, the sum and a level cost the same on all six answers. The two
 codes sum an encoding's digits at different places, the verifier's own
@@ -594,7 +605,7 @@ counted with what the 64 chains do before and between them, 10,024 to
 10,377 gas over the six against 9,879 to 10,255; the hash of their ends
 with the chains that come after the last step, having none left, 262 to
 474 against 305 to 466. So the code here loses 78 gas at each of the 24
-trees, 32 at a layer's first level and 9 at each level after it, and
+trees, 34 at a layer's first level and 8 at each level after it, and
 gains at the chains and at the sum.
 
 A call the checks refuse costs less here: 27 gas for 95 with a value
@@ -603,11 +614,11 @@ a signature of another length and 328 for 401 on a key that is none; a
 call of three bytes costs more, 53 for 47. A signature that is refused
 costs more: the verifier returns `false` at the first encoding that is no
 codeword, and the function here computes every layer and says so at the
-end, 76,532 to 82,783 gas where the verifier takes 38,047 to 74,458. Of
+end, 76,502 to 82,753 gas where the verifier takes 38,047 to 74,458. Of
 the signatures with one bit changed the verifier's code stops at each of
 its three encodings and at its end, about a quarter each (70, 60, 60 and
 50 of the first 240), at 54,688 gas on average where the code here takes
-79,836.
+79,806.
 
 The theorem says nothing of EthLib's definition: that `verify` accepts
 what the scheme accepts rests on those runs, of which 206 are of
@@ -885,6 +896,7 @@ functions are not compared.
     adder lean <graph> <outdir> <name>       bytecode Lean can check, straight-line and looped, with witnesses;
                                              --runs N for the calls expected, as solc's optimizer_runs (500)
                                              --beam, --moves, --swap, --lookahead, --slack widen the search;
+                                             --again N tries no copy of a last read up to N million layouts (20)
                                              --spill N keeps N computed values in memory, --share 0 lowers as written
                                              --hint <graph> builds from a second graph of the function too,
                                              and keeps that build where it is proved and cheaper

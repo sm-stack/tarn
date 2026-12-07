@@ -52,7 +52,7 @@ make check                             # All of the above, then every example's 
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
 make -C examples/poseidon2 regen       # Rebuild the proved artifact (about half a minute)
 make -C examples/poseidon2 proofs      # Only its Lean file, after a checker change (seconds)
-make -C examples/poseidon regen        # T3, from its second graph too (about two and a half minutes)
+make -C examples/poseidon regen        # T3, from its second graph too (about three minutes)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n

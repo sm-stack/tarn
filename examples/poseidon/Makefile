@@ -1,5 +1,5 @@
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
-# regen   rebuild them from the Lean source (about two and a half minutes).
+# regen   rebuild them from the Lean source (about three minutes).
 # proofs  rewrite only the Lean files that prove them.
 # consts  regenerate the constants from the Solidity baseline.
 
@@ -8,6 +8,10 @@ ADDER   := $(ROOT)/target/release/adder
 EVMRUN  := $(ROOT)/target/release/evmrun
 EXAMPLE := $(ROOT)/target/release/poseidon-rs
 OUT     := baseline/out-r500/Harness.sol
+# The build is made once more with no copy of a last read past the limit
+# every kernel has: the hash's search looks at 48 million layouts, and
+# that build is 264 gas cheaper for 1.7 times the time of the builds.
+SEARCH  ?= --again 50
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
 # hash(uint256[2])
@@ -76,7 +80,7 @@ regen: tools
 	# the Lean source's, and where it is cheaper. The theorem is about the
 	# function as written either way.
 	$(EXAMPLE) sparse baseline/src/PoseidonT3.sol > out/t3-sparse.graph
-	$(ADDER) lean out/t3.graph artifacts t3 --hint out/t3-sparse.graph
+	$(ADDER) lean out/t3.graph artifacts t3 --hint out/t3-sparse.graph $(SEARCH)
 	# The partial rounds as a loop cost more than the library: not kept.
 	rm -f artifacts/t3-loop.*
 	$(MAKE) proofs

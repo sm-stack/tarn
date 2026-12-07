@@ -367,7 +367,7 @@ The ways to make a level cheaper, with what each gains:
 | a shift and a mask read as one | 3 a layer's level (174 to 171 as a piece, measured then); 78 in all | the whole is estimated | about 4 in the source; by the optimizer about 80 of Rust and 200 of Lean | `Refine.lean`, if the optimizer does it | either |
 | a word that is 0 or a power of two as the bit that chooses a place | 6 a FORS level, 1,296 in all; nothing for a layer's level as written | estimated | `Check.lean` about 40, `Sound.lean` 150 to 250, `Gen` 30, Rust 60, a mutant | `Check.lean`: a case of `placesOf` and `evalAt` | as it is |
 | a hash's stores made as each value is made | 4 a FORS level, 5 a layer's level, 1,000 in all | measured, done (below) | about 60 of Rust | none | as it is |
-| a last read moved and not copied | 5 a layer's level (130), and up to 10 at the end of each of 48 `chainBlock`s | estimated | the scheduler's ranking, every artifact may change | none | as it is |
+| a last read moved and not copied | 1 a layer's level, 30 in all within the limit on the second build's work | measured, done (below) | about 60 of Rust | none | as it is |
 | a call | nothing to gain: 24 gas each, 1,824 for the verifier's 1,839 of calls and loop jumps | measured | | | |
 | the leaf hash's +43 | the end of the last `chainBlock` before it: two POPs (10) and four results written at an address plus a number, where the verifier writes at literal offsets (about 33); with the row above | the split is measured | | | |
 
@@ -495,6 +495,103 @@ the rules on bytes of memory refuse (`byteMutants`, `storeMutants`:
 The estimate made before measuring (6 a FORS level, 12 to 14 a layer's
 level, 1,600 in all) was too high: 4, 5 and 1,000.
 
+## A last read moved and not copied
+
+The search for one operation's operands stops a few moves past the
+first arrangement it finds, and a DUP of a value read for the last time
+is one move: the arrangement that swaps it up and leaves no dead copy
+is often never seen. So a build is made once more with that search made
+twice at each operation, the second time with no copy of such a value,
+and both sets of arrangements given to the beam (`Options::strict`,
+`codegen::stricter`). It is a second build and no rule of the search:
+put in the search as given, 10 of 54 codes were dearer some way through
+(the table below). It is kept as a build at deeper swaps is: where it
+is cheaper by gas over `--runs` calls plus 200 a byte and no way
+through the code is dearer in the model (`nowhere_dearer`), and for a
+kernel in a straight line where it is cheaper and its gas no more.
+
+- It is tried of the copy that is kept alone, after the builds at
+  deeper swaps, and of each build of a kernel in a straight line.
+- Not at a call of more than four arguments: the search without a copy
+  goes there as deep as a call's may (for the verifier 37 of its 64
+  million layouts, for 25 gas more of the 55).
+- The limit is on work, the stack layouts looked at (`WORK`), so a build
+  is the same on any machine: the second search does two to three times
+  the first's, may do four times, and is not tried where the first
+  looked at more than `--again N` million layouts, 20 unless given.
+
+What it costs, each directory's builds with the binary before and the
+one after, one after the other and nothing else running, in seconds of
+processor time (`adder lean` alone, as `regen` runs it):
+
+| Directory | Before | After, 20 | At 50 |
+|---|---|---|---|
+| `tests/straight` | 7.8 | 9.2 | not timed (2.6 times the work) |
+| `tests/control` | 9.5 | 15.5 | |
+| `tests/hash` | 64.9 | 99.2 | |
+| `math` | 20.0 | 22.4 | |
+| `algebra` | 5.8 | 7.7 | |
+| `calldata` | 212.0 | 206.6 | |
+| `merkle` | 190.7 | 194.2 | |
+| `babyjubjub` | 11.6 | 15.9 | |
+| `starknet` | 32.5 | 36.1 | 62.8 |
+| `poseidon2` | 21.5 | 21.7 | 54.0 |
+| `poseidon` | 94.6 | 107.0 | 163.7 |
+| `sphincs` | 24.4 | 32.8 | |
+| all | 695 | 769 | |
+
+With no limit and every copy tried, the directories took 1.3 to 4.2
+times as long (built four at a time, so less exact). At 20 million
+none takes more than 1.62 times (`tests/control`), and at 50 million
+`poseidon2` takes 2.5 times, and `tests/straight` by its work 2.6
+times for nothing. So the limit is 20,
+and what that gains and loses:
+
+| Code | Costlier path | Size | |
+|---|---|---|---|
+| `verify` (`sphincs`) | 98,976 to 98,946 | 3,844 to 3,843 B | kept |
+| `climb8` (`tests/hash`) | 1,433 to 1,432 | 530 B | kept |
+| `t3` (`poseidon`) | 11,922 to 11,658 | 13,287 to 13,199 B | its search looks at 48 million layouts: kept by `--again 50` in the example's Makefile, 1.73 times its builds' time |
+| `sponge` (`poseidon2`) | 26,682 to 26,502 | 6,593 to 6,544 B | lost: 45 million layouts, and 2.5 times its directory's time |
+
+No way through any of the three kept is dearer: the verifier's eight
+reverts and its tables' ways are as they were. The other 51 codes are
+the same bytes. T3 is then 11,658 gas called directly beside the
+library's 18,049 as deployed, and 15,100 beside 21,491 through the
+Solidity contract that hashes with it (`evmrun gas`); the sponge stays
+at 13,398 for two inputs beside the Huff contract's 14,869.
+
+The verifier's first known answer goes from 76,532 to 76,502
+(`evmrun stretches`): a layer's levels 2 to 8 from 3,645 to 3,615, the
+first of a layer's levels 825 to 822, the top's last two 398 to 396,
+tree 0's leaf 696 to 693, and what follows the last hash 67 to 73. The
+six known answers 76,409 on average, the 200 signed 76,416, the 4,800
+changed 79,806.
+
+Tried first, before the early stores, as the search itself, with every
+directory's codes built and compared by the model's costlier path:
+
+| Code | Gas | Size | Dearer |
+|---|---|---|---|
+| `verify` (`sphincs`) | 99,976 to 99,840 | 3,881 to 3,855 B | |
+| `t3` (`poseidon`) | 11,922 to 11,658 | 13,287 to 13,199 B | |
+| `sponge` (`poseidon2`) | 26,682 to 26,502 | 6,593 to 6,544 B | |
+| `gf128` (`math`) | 1,291 to 1,279 | 608 to 605 B | |
+| `key-require` (`babyjubjub`) | 768 to 765 | 322 to 321 B | a revert, 176 to 185 |
+| `horner` (`calldata`) | 455 to 469 | 236 to 241 B | a turn of four, 75 to 84 |
+| `horner-checked` | 611 to 631 | 321 to 328 B | turns 211 to 213, 75 to 84 |
+| `verify`, `verify-checked` (`merkle`) | 676 to 681, 837 to 842 | 247 to 249, 333 to 335 B | a turn 121 to 127 |
+| `mix` (`tests/straight`) | 915 to 927 | 797 to 801 B | the call |
+| `muldiv`, `muldiv-plain` (`math`) | 418 to 419 | 152 B | the long division |
+| `ext4`, `packed4` (`algebra`) | 472 to 473, 457 to 458 | 150 to 151, 196 B | the call |
+
+`gf128` keeps its build at deeper swaps, 1,291, which the second build
+does not better as a build of its own. Two cheaper forms of the second
+search were measured and are not used, each losing what it was for:
+stopped at its first arrangement, or not made where the search as given
+finds an arrangement that leaves no copy, T3 does not change and the
+sponge gains 4 gas of the 180.
+
 ## Measured on 2026-12-07 and not built
 
 Each of these was built outside the repository and run; none is in the
@@ -577,38 +674,3 @@ after the call, a rule of `Check.lean`, or the ten levels in one
 function, which is the source's to say; the moves are what the two
 measurements below gain (27 and 9 at the three first levels, 5 and 2
 at the top's two).
-
-### A last read moved and not copied
-
-The search for one operation's operands stops a few moves past the
-first arrangement it finds, and a DUP of a value read for the last time
-is one move: the arrangement that swaps it up and leaves no dead copy
-is often never seen. Tried: the search made a second time with such a
-DUP forbidden, both sets given to the beam (about 30 lines). Of 54 codes 15
-change, by the model's costlier path:
-
-| Code | Gas | Size | Dearer |
-|---|---|---|---|
-| `verify` (`sphincs`) | 99,976 to 99,840 | 3,881 to 3,855 B | |
-| `t3` (`poseidon`) | 11,922 to 11,658 | 13,287 to 13,199 B | |
-| `sponge` (`poseidon2`) | 26,682 to 26,502 | 6,593 to 6,544 B | |
-| `gf128` (`math`) | 1,291 to 1,279 | 608 to 605 B | |
-| `key-require` (`babyjubjub`) | 768 to 765 | 322 to 321 B | a revert, 176 to 185 |
-| `horner` (`calldata`) | 455 to 469 | 236 to 241 B | a turn of four, 75 to 84 |
-| `horner-checked` | 611 to 631 | 321 to 328 B | turns 211 to 213, 75 to 84 |
-| `verify`, `verify-checked` (`merkle`) | 676 to 681, 837 to 842 | 247 to 249, 333 to 335 B | a turn 121 to 127 |
-| `mix` (`tests/straight`) | 915 to 927 | 797 to 801 B | the call |
-| `muldiv`, `muldiv-plain` (`math`) | 418 to 419 | 152 B | the long division |
-| `ext4`, `packed4` (`algebra`) | 472 to 473, 457 to 458 | 150 to 151, 196 B | the call |
-
-On the verifier's first known answer 77,532 to 77,396: a layer's levels
-2 to 8 from 3,732 to 3,642, nothing at a FORS level. With the strict
-search alone where it finds anything, the verifier is dearer (77,652).
-With the early stores as well: 3,829 B, 98,921 in the model, 76,477.
-The builds took, in seconds of processor time over the twelve
-directories, 803 as it is and 782 with the second search: more in ten
-directories (11 to 18 in `tests/straight`, 22 to 57 in `poseidon2`),
-less in `calldata` (230 to 89), whose searches then came under the
-limit past which a build at deeper swaps is not tried. So it is no rule
-to put in the search: it is a second build, to be kept where it is
-cheaper and no way through is dearer, as a build at deeper swaps is.

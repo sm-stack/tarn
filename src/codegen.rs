@@ -37,6 +37,17 @@ pub struct Options {
     /// Whether a build is made once more with swaps to any depth, and the
     /// cheaper of the two kept (`wider`).
     pub wide: bool,
+    /// The work of a search up to which the build is made once more with
+    /// `strict`, and kept where it is cheaper (`stricter`): 0 for never.
+    pub again: u64,
+    /// Whether the operands of an operation are sought a second time with
+    /// no copy of a value read for the last time, and both sets of
+    /// arrangements go to the beam: the search stops a few moves past the
+    /// first arrangement it finds, a DUP of such a value is one move, and
+    /// the arrangement that swaps it up and leaves no dead copy is often
+    /// never seen. Not the search as given: with it some kernels are
+    /// dearer, the beam being as wide as it was for twice the layouts.
+    pub strict: bool,
     /// The work past which a search gives up: see `WORK`.
     pub limit: u64,
     /// Whether a function may write its results where a hash takes them
@@ -61,7 +72,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false }
     }
 }
 
@@ -78,6 +89,11 @@ const WIDE_SWAP: usize = 16;
 /// did, and is not tried where that work was more than `WIDE_UP_TO`.
 const WIDE_TIMES: u64 = 8;
 const WIDE_UP_TO: u64 = 16_000_000;
+
+/// The search that moves a last read may do this many times the work the
+/// search as given did. It does two to three times as much, so it is not
+/// tried where that work was more than `Options::again`.
+const STRICT_TIMES: u64 = 4;
 
 /// What `build` gives, and the work the search did for it.
 pub fn worked<T>(build: impl FnOnce() -> T) -> (T, u64) {
@@ -102,37 +118,60 @@ pub fn deeper(opt: &Options, spent: u64) -> Result<Options, Option<&'static str>
     Ok(Options { max_swap: WIDE_SWAP, wide: false, limit: WIDE_TIMES * spent.max(100_000), ..*opt })
 }
 
-/// `build` at both depths: the second where `better` says so of it against
-/// the first; else the first, as where the second fails or runs past its
-/// limit. `note` is told what became of the second.
-pub fn wider<T>(opt: &Options, build: impl Fn(&Options) -> Result<T, String>, better: impl Fn(&T, &T) -> bool, note: impl Fn(&str)) -> Result<T, String> {
-    let (first, spent) = worked(|| build(opt));
-    let wide = match deeper(opt, spent) {
-        Ok(wide) => wide,
-        Err(why) => {
-            why.into_iter().for_each(&note);
-            return first;
-        }
-    };
-    match (first, worked(|| build(&wide)).0) {
-        (Ok(a), Ok(b)) if better(&b, &a) => {
-            note("swaps to any depth: cheaper, kept");
-            Ok(b)
-        }
-        (Ok(a), Ok(_)) => {
-            note("swaps to any depth: not cheaper");
-            Ok(a)
-        }
-        (Ok(a), Err(why)) => {
-            note(&format!("swaps to any depth: {why}"));
-            Ok(a)
-        }
-        (Err(_), Ok(b)) => {
-            note("swaps to any depth: the only build");
-            Ok(b)
-        }
-        (Err(why), Err(_)) => Err(why),
+/// The search that moves a last read (`Options::strict`), to follow one
+/// as given that did `spent` work: its options, with a limit on its own
+/// work; or why it is not tried. Like `deeper`, a second build for the
+/// caller to keep where it is the better one.
+pub fn stricter(opt: &Options, spent: u64) -> Result<Options, Option<&'static str>> {
+    if opt.again == 0 || opt.strict {
+        return Err(None);
     }
+    if spent > opt.again {
+        return Err(Some("no copy of a last read not tried: the search as given was past the limit for trying"));
+    }
+    Ok(Options { strict: true, wide: false, again: 0, limit: STRICT_TIMES * spent.max(100_000), ..*opt })
+}
+
+/// The builds to try after one as given that did `spent` work, each with
+/// what it is called: its options, or why it is not tried.
+pub fn others(opt: &Options, spent: u64) -> [(&'static str, Result<Options, Option<&'static str>>); 2] {
+    [("swaps to any depth", deeper(opt, spent)), ("no copy of a last read", stricter(opt, spent))]
+}
+
+/// `build` as given and then each of `others`: one of those where `better`
+/// says so of it against what is kept till then; else that, as where the
+/// other fails or runs past its limit. `note` is told what became of each.
+pub fn wider<T>(opt: &Options, build: impl Fn(&Options) -> Result<T, String>, better: impl Fn(&T, &T) -> bool, note: impl Fn(&str)) -> Result<T, String> {
+    let (mut kept, spent) = worked(|| build(opt));
+    for (what, other) in others(opt, spent) {
+        let other = match other {
+            Ok(other) => other,
+            Err(why) => {
+                why.into_iter().for_each(&note);
+                continue;
+            }
+        };
+        kept = match (kept, worked(|| build(&other)).0) {
+            (Ok(a), Ok(b)) if better(&b, &a) => {
+                note(&format!("{what}: cheaper, kept"));
+                Ok(b)
+            }
+            (Ok(a), Ok(_)) => {
+                note(&format!("{what}: not cheaper"));
+                Ok(a)
+            }
+            (Ok(a), Err(why)) => {
+                note(&format!("{what}: {why}"));
+                Ok(a)
+            }
+            (Err(_), Ok(b)) => {
+                note(&format!("{what}: the only build"));
+                Ok(b)
+            }
+            (Err(why), Err(_)) => Err(why),
+        };
+    }
+    kept
 }
 
 /// Gas to deploy one byte of code.
@@ -1276,9 +1315,25 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         }
         let soon: Vec<u32> = ops.get(i + 1).map(|o| o.values().collect()).unwrap_or_default();
 
+        // With `strict`, the arrangements that copy no value read for the
+        // last time come first, then those of the search as given. Not for
+        // a call of many arguments, whose search without a copy goes as
+        // deep as a call's may.
+        let strict = (opt.strict && !tidy && !(op.call.is_some() && op.req.len() > 4)).then(|| {
+            let mut strict = dup_ok.clone();
+            for v in op.values().filter(|&v| v != p) {
+                let used = op.req.iter().filter(|&&r| r == v).count() as u32;
+                strict[v as usize] = need[v as usize] > used || used > 1;
+            }
+            strict
+        });
+        let strict = strict.filter(|strict| *strict != dup_ok);
+
         let mut best: HashMap<Vec<u32>, State> = HashMap::new();
         for state in &beam {
-            for (mut stack, moves_cost, mut bytes) in arrangements(&state.stack, op, need, &dup_ok, opt, false) {
+            let moved = strict.as_ref().map_or(Vec::new(), |strict| arrangements(&state.stack, op, need, strict, opt, false));
+            let given = arrangements(&state.stack, op, need, &dup_ok, opt, false);
+            for (mut stack, moves_cost, mut bytes) in moved.into_iter().chain(given) {
                 stack.truncate(stack.len() - op.req.len());
                 if let Some(result) = op.result {
                     stack.push(result);

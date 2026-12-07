@@ -32,6 +32,9 @@
 //! plus 200 a byte; the report says which, and why not.
 //!
 //! search: --beam N --moves N --swap N --lookahead N --slack N
+//! and --again N: a build is made once more with no copy of a value read
+//! for the last time where its search looked at no more than N million
+//! layouts (20 unless given, 0 for never).
 //! and --runs N, the calls the contract is expected to get (500 unless
 //! given): the more, the less a byte of code counts against a unit of gas.
 
@@ -303,6 +306,22 @@ impl Kernel {
                 }
                 Ok(built) => println!("  [{label}, {how}] swaps to any depth: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
                 Err(why) => println!("  [{label}, {how}] swaps to any depth: {why}"),
+            }
+        }
+        // The copy that is kept, once more with no copy of a last read:
+        // of that copy alone, the search being three times the first's.
+        if let Some((low, words, spent)) = best.as_ref().and_then(|(_, at)| lowered[*at].as_ref()) {
+            let how = &self.copies[best.as_ref().expect("a copy").1].how;
+            match codegen::stricter(opt, *spent) {
+                Ok(strict) => match codegen::worked(|| codegen::emit_structured(low, &words.places, &strict, base)).0 {
+                    Ok(built) if best.as_ref().is_some_and(|(kept, _)| nowhere_dearer(&built, kept)) => {
+                        println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, cheaper and no way through dearer: kept", built.linked().len(), built.gas);
+                        best.as_mut().expect("a copy").0 = built;
+                    }
+                    Ok(built) => println!("  [{label}, {how}] no copy of a last read: {} B, modelled gas {}, not cheaper or dearer some way through", built.linked().len(), built.gas),
+                    Err(why) => println!("  [{label}, {how}] no copy of a last read: {why}"),
+                },
+                Err(why) => why.into_iter().for_each(|why| println!("  [{label}, {how}] {why}")),
             }
         }
         let (built, at) = best?;
@@ -723,6 +742,8 @@ fn options(args: &[String]) -> codegen::Options {
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
             "--swap" => (opt.max_swap, opt.wide) = (value, false),
+            // In millions of layouts.
+            "--again" => opt.again = 1_000_000 * value as u64,
             "--lookahead" => opt.lookahead = value,
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
