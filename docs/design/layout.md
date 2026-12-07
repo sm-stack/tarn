@@ -1,0 +1,241 @@
+# How the optimizer lays code out
+
+The order of the copy that is lowered, what is kept in memory, branches,
+a chain of tests as a jump by a table (with the checker's rule for it),
+the shape of a loop's turn, and the depth of swap.
+Moved from `CLAUDE.md` as it was written there; the figures are of when
+each was measured.
+
+## The order of the shared copy
+
+- The shared copy is put in an order of its own (`FGraph::ordered`), so
+  that where the source first wrote a constant or a calldata word, and
+  which operand of a sum or a product it wrote first, do not reach the
+  optimizer: a body's parameters first, then the constants and words read
+  from more than one place, by kind and value; one read from a single
+  place just before its reader, so that the constant of one turn of a
+  repetition stays inside the turn; a sum or a product names first the
+  operand that comes first. Before this the permutation written as
+  ordinary functions, whose diagonal constants are first read inside the
+  first partial round, lost a turn of its loop (55 for 56) and differed
+  from `permute` by tie-breaks. The nodes that compute keep the source's
+  order: that order is the schedule the code runs in, and it stays the
+  source's to give. Measured with the default search, ordering those too,
+  from what is returned back through what each instruction wants deepest,
+  took 11 gas off `mulDiv` (418 to 407) and 21 off the key check, and put
+  573 on the permutation (13,224 to 13,797) and lost its loop. Trying both
+  and keeping the cheaper is open, at twice the search.
+
+## Constants and values kept in memory
+
+- Where the wide constants read more than once do not all fit on the
+  stack beside the values, a straight-line build keeps the less read of
+  them in memory, after the words it returns: stored once at the start,
+  loaded with a PUSH and an MLOAD at each read, six gas for the three of a
+  DUP (`Builder::stored`, `store_beyond`). `emit` tries that only where
+  the build with all of them on the stack fails, with 0, 2, … 12 kept
+  there, and keeps the cheapest by gas and size, so no build that worked
+  before changes. The checkers needed nothing: both already follow an
+  MSTORE and an MLOAD at a literal offset. A kernel with no branch and no
+  loop that is not field arithmetic alone (`emit_structured`) does the
+  same with what it computes: where the build fails, the most read of
+  the computed values go to memory where each is computed, as few as
+  make a build (`Builder::spilled`; the quintic product, five). Memory
+  is the optimizer's: a source never reads or writes it.
+
+## Branches
+
+- A branch is laid out with the side not taken falling through the JUMPI
+  (`fork`, `side`, in `structured.rs`). Of its two sides the costlier
+  (`weight`) is the last code before the join and falls into it; the
+  other jumps there. Where the costlier is the side not taken, the side
+  taken is laid out apart, after the rest of the code (`Apart`): its
+  JUMPI goes there and it jumps back. A side that ends in a branch whose
+  value is its own does not come back from it: that branch's sides go
+  straight to the outer join, so a chain of branches costs a path one
+  jump at most, and its costliest path none. The plan is nested as
+  before, the inner join at the same place as the outer one; the
+  generator reads its state as the outer `ite` with `choose_sound` once
+  more, and no rule changed: `cforkVal` asks nothing of where a JUMPI
+  goes, and `choose_sound` moves no code. Measured: a WOTS chain with 0
+  to 3 steps left 61, 178, 267 and 331 gas, then 72, 177, 254 and 296;
+  `mulDiv` 418 to 407 on its costlier path and 151 to 162 on the other;
+  the sponge 26,638 to 26,627 with two permutations and 13,276 to
+  13,287 with one. The cheaper side pays the 11 gas the costlier saves.
+  Which way a call goes more often the tool does not know: `--fall-cheap
+  1` lays a kernel out with the cheaper side falling into the join
+  instead, and `mulDiv` is built so (151 and 418 again). A side that ends
+  in a branch still shares the outer join with it.
+  Not done: a JUMPI straight to the join where the side taken computes
+  nothing (it would have to leave the values only the other side reads
+  on the stack past the join), and the same for a side not taken, which
+  needs the fact about `iszero x` read as one about `x`.
+- A kernel that branches is laid out more ways than as written, and the
+  cheapest kept by gas on the costlier path over `--runs` calls plus 200 a byte
+  (`emit_unit`, `Variant`): with each operation that only computes run
+  just before the first that reads it, a reader inside a side counting as
+  its branch (`late_order`), so that what a later branch reads does not
+  lie on the stack through an earlier one; with a part that hashes on
+  more than one side take, the same word at the same place, stored once
+  before the first branch (`parts_ahead`); and with both. One that is
+  only smaller is not taken where it makes a way through dearer, and the
+  build's report names the ways a kept one makes dearer. The order as
+  written stays where the kernel has a requirement, a loop or a hash a
+  bit places, which are laid out by an operation's place. The reader
+  binds the arguments of every component of a tuple before the first
+  component's body, so `chainBlock` of `examples/sphincs` computed four
+  calldata words and four counts before its first branch: with the
+  later order and the tree's word stored ahead the function's costlier
+  path went from 1,307 gas to 1,235.
+
+## A chain of tests as a jump by a table
+
+- A chain of tests of one node against numbers below 32, `choose (weq n
+  0) x0 (choose (weq n 1) x1 ...)`, may be one JUMP to a place read from
+  a table (`Switch`, `Emitter::switch`, in `structured.rs`): `PUSH32
+  table, SWAP1, BYTE, PUSH2 place, ADD or SUB, JUMP`, 24 gas with the
+  JUMPDEST on every way, where a chain's tests cost 22, 43, 64 and 63.
+  The table is a literal of 32 bytes in the code: the byte at a number
+  tested is how far its side lies from the side of no test. BYTE leaves 0
+  at an index of 32 or more, so the node may be any word and nothing
+  tests it: 0 is the side of no test, which therefore lies first of the
+  sides (ADD) or last (SUB), last where it is the costlier and falls into
+  the join. What a side not taken computes beside the next test, each
+  side past that test computes for itself, since no place lies between
+  two tests. The lower check has one rule (`cway`, in `Check.lean`;
+  `cway_next`): a word tagged `Tag.way sel vals` is `vals` at node
+  `sel`'s value, and the last of them where the node is that many or
+  more. BYTE of a literal at an index that is exactly a node the witness
+  names gives the literal's 32 bytes and a 0; ADD or SUB of a literal on
+  top keeps the tag, each of the values changed. A JUMP on such a word
+  leads to a state at each place, all JUMPDESTs (`cways`, `waysOk`), and
+  `ways_sound` (with `ways_to`, `ways_in`, `ways_at`) says that what
+  holds from each, where the node is that state's number or at the last
+  that or more (`way_is`, `way_past`), holds from the jump. The table
+  and the place are numbers of the code alone: the kernel of words has no
+  node for them. The plan names the node and the chain's outermost `ite`
+  (`WAYS`, a `CASE` for each side, `JOIN`); the generator reads each test
+  as a fact from the node's value (`eqNum`, with `eqNum_hit`,
+  `eqNum_miss`, `eqNum_past`) and each side's end as the chain's value
+  with `choose_sound`, a test at a time from its own outwards. No rule
+  of the upper check changed. It is one more way a kernel that branches
+  is laid out (`Variant::ways`), tried with each of the others. Measured
+  on two pieces of the leanSPHINCS verifier that were kernels of their
+  own, a chain and a one-time leaf, no longer kept since the whole
+  verifier of `examples/sphincs` holds both (the figures here are of
+  when they were): `chain` with 0 to 3 steps left 72, 177, 254 and
+  296 gas, then 72, 152, 215 and 258, for 168 B in place of 152; the
+  one-time leaf with three steps a chain, one and none 20,779, 12,923
+  and 6,715, then 18,251, 11,467 and 6,619, and 12,967 on average where
+  the verifier's statements take 13,323, for 1,071 B in place of 965.
+  `tamper-calls` has what only these rules refuse: the table's bytes for
+  two values exchanged (`table`), every place one past its JUMPDEST
+  (`places`), and the index said to be another node (`node`).
+  A side that lays out nothing, the stack at the jump being the layout
+  the sides meet in, has no code: its byte leads to the join, which
+  lies past every side, so the bytes are then added to a place before
+  the sides. Where the node may be any word, byte 0 must stay the side
+  of no test, which then has to lie first and have code. Where the node
+  is an AND with a number below 32 the checker asks a place for each
+  value up to that number alone (`waysOf`, in `Check.lean`, with
+  `waysOf_sound`; the rest of `cway`, `cways` and the `ways_` rules is
+  as it was): every value has its byte, counted from the JUMP's own
+  place, and a value past the number would find 0 and jump to the JUMP,
+  no JUMPDEST. A chain that tests such a node against the number itself
+  or more is left a chain of tests (`find_switches`). Measured: the
+  leaf with no step left 6,619 to 6,043 (16 calls, three chains each,
+  12 gas), 12,823 on average, 1,056 B; the other two ways and every
+  other artifact are the same bytes. `tamper-calls` has `mask`: the
+  mask 3 said to be 7, in the code and in the kernel of words, which
+  asks a place of four values that have none. Not reached: the leaf's
+  fourth chain, whose count is a shift with no mask and whose side of
+  no step pops the chain's address word (`SWAP4 SWAP2 POP`, 8 gas, and
+  the 12 of its jump), and `chain`, whose count is any word and whose
+  side of no test is the costliest and falls into the join.
+  `skipWayPlain` of `tests/control` has a side with no code where
+  the node is any word.
+  The table is pushed before the operations that compute the node for
+  the jump alone, where that is cheaper: the node then comes to lie
+  over it and the `SWAP1` is not needed. `Emitter::switch` schedules
+  the jump three ways and keeps the cheapest, the first on a tie: as
+  above; with the table pushed before those operations; and with them
+  run last, where nothing after them reads what they make. So that a
+  word loaded at the start can be one of them, a kernel with such a
+  jump schedules what every path needs first together with its first
+  operations (`Emitter::lead`). The checker and the witness are as they
+  were: BYTE still finds the index on top of a literal. Measured:
+  `chain` 72, 152, 215 and 258 gas to 69, 149, 212 and 255, 167 B; the
+  leaf 18,251, 11,467 and 6,043 to 18,075, 11,291 and 5,883, 12,651 on
+  average. Not where the node is a function's argument, which lies
+  under the return address (`twoWaysPlain`, the same bytes).
+  `twoWaysPlain` of `tests/control` has the jump in a function, with
+  the side of no test first (`ways_in`); `skipWayPlain` has it in a
+  kernel's own code (`ways_sound`); `landWays` there has it in a
+  function that writes at an address (`ways_at`), on a masked node,
+  with a side that has no code, and so does the verifier of
+  `examples/sphincs`. No kernel reaches `ways_to` or `forkVal_to`: a
+  turn of a loop is followed with them, and a branch in a loop's body is
+  not laid out. Not done:
+  a table of as many bytes as the node has values, read at the node plus
+  a number, where the node is an AND with a number (25 bytes less for 6
+  gas); a bound on a node that is no AND (a shift of a byte, as the
+  leaf's fourth count is); the dispatcher of a contract.
+
+## Loops
+
+- A turn of a loop is scheduled to the layout its head expects:
+ of the
+  schedules the search ends with, the one cheapest after the swaps that
+  bring it there (`run_to`), the cheapest before them kept on a tie.
+  Taking the cheapest before and then settling cost Horner's rule 6 gas a
+  turn.
+- A loop tests its counter below its body and is entered by a jump to the
+  test: one jump a turn where a test at the top took two (11 gas a turn),
+  and nothing more for a call with no turn. The checker's head is the
+  test, and no rule changed: `loop_sound` asks only that the head forks
+  on the counter and the taken side comes back to it.
+- How a turn is laid out is searched (`Shape`, in `structured.rs`): which
+  stack slot each component of the state and the counter take at the test
+  (every order of up to three components and the counter; for more, the
+  counter at each depth over the state in either direction), and where in
+  the turn run the operations that only make what the next turn starts
+  from, which are the decrement and any next value that one instruction
+  makes and nothing else in the turn reads (`LoopIds::moved`). These are
+  tried together where that is at most 2,000 layouts. A layout is taken
+  only if neither a turn nor the call with one turn costs more than with
+  the state in its order under the counter and each operation where it
+  was written. This is the one place the optimizer moves a computing
+  step of the source: the order of the others is still the source's.
+  A next value takes its name where it lies on the stack (`named`), with
+  no instruction; bringing each to the top to name it cost two swaps a
+  turn. A hash is two operations, its stores and its KECCAK256, so that
+  a turn may count down between them. The plan's `HEAD` line names the
+  slots for `Gen` (`headState`). Measured, a turn: the array sum 68 gas
+  to 48, Horner's rule 100 to 73, `roundsPlain` 129 to 110.
+
+## Depth of swap
+
+- Every build is made at two depths of swap, six slots and all sixteen
+  (`codegen::deeper`). The deeper one is kept only where it is cheaper by
+  gas over `--runs` calls plus 200 a byte than the build kept without it,
+  and no way through the code costs more in the model: the costlier path,
+  a turn of a loop, the way to each revert, each side of each branch
+  (`Structured::paths`). Where two copies of a kernel, shared and as
+  written, cost the same, the one whose other ways cost less is kept:
+  taking the first made a revert of the key check 9 gas dearer, from the
+  commit that began to share until this rule. Neither is better everywhere: deeper swaps find
+  layouts the other misses and crowd others out of the beam (measured:
+  the quintic product 856 gas to 726, the product in GF(2^128) 1,364 to
+  1,291, the key check 750 to 747, and with its requirements 768 to 765
+  at 9 gas more on a revert, which is not taken; the quartic product would go from 472
+  to 480, and keeps the first). The second search has a limit on its
+  work, eight times what the first did, and is not tried where the first
+  did more than `WIDE_UP_TO`; work is the stack layouts looked at
+  (`WORK`), not time, so that a build is the same on any machine. Past
+  the limit the first build stands: the permutations, the Poseidon
+  hashes, `gf128MulBits` and Horner's rule, whose search is long with its
+  layouts. `--swap N` asks for one depth alone. With this no artifact
+  keeps a computed value in memory any more: the quintic product and
+  `gf128Mul` fit the stack with the deeper swaps. `Builder::spilled`
+  stays for a build that fails at both depths, and `--spill` to measure
+  it: on `gf128Mul` each value there adds about 22 gas.

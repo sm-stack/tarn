@@ -1,0 +1,195 @@
+# Modules, examples, tests, and code that is not ours
+
+The verifier the language grows toward, each module of the library and
+the optimizer, what each example and each test holds, and the code of
+others kept in the repository with its licence.
+Moved from `CLAUDE.md` as it was written there; the figures are of when
+each was measured.
+
+## What was decided first
+
+- The source language is Lean. We do not optimize existing Solidity or solc
+  bytecode.
+- The optimizer (Rust) is untrusted. A checker written in Lean is proved sound
+  once, and every artifact is checked with `decide +kernel`. We do not prove
+  the compiler.
+- The default output is a contract of its own, deployed once and called from
+  Solidity through an `interface` or an external `library` function. The
+  theorem then covers every deployed byte and solc is not involved.
+- The EVM model is our own, in Lean core. Proving it agrees with an existing
+  Lean model is later work, in a separate package.
+
+## The verifier the language grows toward
+
+- The verifier the language grows toward is the leanSPHINCS verifier
+  (`LeanSphincsLayeredAsm.sol` of partylikeits1983/leanSPHINCS, MIT; the
+  scheme is EthLib's, PR #152): one pure function with a Lean
+  specification, whose authors list as not proved what the checker here
+  proves of a code, where each value lies in memory and which bytes each
+  hash takes. The specification is EthLib's at commit `cad48a9`, the last
+  with the verifier's bytes, where the hash is a parameter
+  (`verifyWith H`): `examples/sphincs/spec` keeps its 18 modules
+  unchanged, a package of its own with no dependency, which builds on
+  Lean 4.33. That specification is no longer kept upstream: EthLib changed
+  the layout to FIPS 205's and then removed the module, the version that
+  lives is leanVM's, in that layout, and no EVM verifier follows it. So
+  this verifier is the benchmark problem, taken for the features it draws
+  out of the language. The whole verifier is one function here, proved
+  to be what its bytecode does (`examples/sphincs`); that the function is
+  that definition is not yet begun. StarkWare's verifier for Cairo is set aside after one
+  periodic column (`examples/starknet`); leanVM's WHIR verifier and the
+  SNARK verifiers are not targets.
+
+## Modules, crates, examples and tests
+
+- `formal/Adder/`: the Lean library. `Lang.lean` (the language and `eval`),
+  `Build.lean` (writing a kernel with `do`), `Export.lean` (graph text),
+  `Evm.lean` (opcode semantics with a program counter), `Trie.lean` (lookup
+  the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
+  (its soundness), `Refine.lean` (the upper check and its soundness),
+  `Loop.lean` (the rule for a loop with an input number of
+  turns), `Frame.lean` (what a stretch of checked code leaves of memory,
+  and the rules for a region), `Call.lean` (the rule for a call of a
+  function of the kernel, and what a function's code does as a statement
+  of its own),
+  `Dispatch.lean` (the rules for a contract of several functions),
+  `Plain.lean` (the arithmetic of a kernel written as a function),
+  `Expr.lean` (such a function as a body and as nodes, and that they
+  agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
+  `ReadTest.lean` (what the reader reads and what it refuses),
+  `PlainProps.lean` (what `Plain.lean`'s definitions come to, for proofs
+  about functions written with them, and a loop taken several turns at
+  a time),
+  `Gen.lean` (untrusted: writes artifact and tamper files).
+- `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
+  (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
+  detection), `lower.rs` (ADD vs ADDMOD from value bounds), `words.rs` (the
+  kernel of words and its certificate), `hint.rs` (the certificate of a
+  kernel of words lowered from a second graph of the function, found by
+  linear algebra), `codegen.rs`
+  (stack scheduling by beam search; standalone and fragment forms; its
+  `structured` child lays out branches and input-counted loops and writes
+  the plan), `lift.rs`
+  (bytecode back to a graph, the Rust check, the witness for Lean), `yul.rs`
+  (wrapper object, IR function replacement, driving solc on Yul).
+- `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
+  differential runs and calls across several contracts. Library and binary.
+- `examples/<name>/`: one worked example each, with its own Makefile:
+  `poseidon2` (the Poseidon2 sponge of a Solidity library, an ordinary
+  function that branches and reverts with a custom error, its
+  permutation a function that is called; its baselines are that library
+  built by solc and, for two and three inputs, the Huff contract of
+  zemse/poseidon2-evm as deployed, each behind a Solidity caller; its
+  crate holds the permutation in Rust for the unproved `evm` and
+  `verbatim` targets), `babyjubjub` (a public-key check with comparisons and
+  requirements, taken from a Solidity library, alone and as a contract),
+  `math` (word arithmetic only: the 512-bit `mulDiv`, with `Build` and as
+  an ordinary function, one-line library functions, and the product in the
+  binary field of 2^128 elements as leanVM writes it, a bit at a time and
+  by integer products, against a Solidity that follows the definition
+  and leanVM's vectors), `algebra`
+  (field arithmetic written plainly, for what sharing and folding save,
+  and as an ordinary function; a round over the Goldilocks prime, and a
+  contract of that and a BN254 function; the products in two extensions
+  of the KoalaBear field, as their definitions read and, on elements
+  packed in one word, as sol-whir-p3 computes them, beside that library), `calldata` (an array read from
+  calldata: its sum, a state of words, and a polynomial by Horner's rule, a
+  residue and a word, each with Solidity's checks and without; inputs laid
+  out as the ABI does come from its crate), `merkle` (a Merkle path of Keccak-256
+  read from calldata, its depth an input, with Solidity's checks and
+  without, and one hash of two words; its baselines are Solady's
+  `MerkleProofLib` and OpenZeppelin's `MerkleProof`, each behind one
+  external function, and a Solidity loop written here for the path by the
+  place of its leaf; its crate writes paths with the answer expected) and `poseidon` (the Poseidon of circom's
+  library, T3, as an ordinary function, built from a second
+  graph its crate writes, the partial rounds with fewer products; its
+  baseline is the code
+  deployed for poseidon-solidity's library, not a build of ours: solc
+  0.7.6, which it is built with, does not run on this machine, and
+  solc 0.8.34 via-IR makes the T3 source 58,278 gas and too large to
+  deploy), and `starknet` (a periodic column of the Cairo verifier,
+  `PedersenHashPointsXColumn`: a polynomial of 512 coefficients modulo the
+  Stark prime by Horner's rule, a fold over the table of coefficients,
+  with the theorem that it is the polynomial's value; its baseline is the
+  code at the column's address on mainnet, and its crate reads the
+  coefficients from the Solidity source; also as a contract that reverts
+  where the one deployed does) and `sphincs` (the leanSPHINCS verifier,
+  whole, as one function, `Sphincs/Verify.lean`, proved: the checks of
+  the verifier's code in its order, the decoder's and its own two
+  reverts with their bytes, then `accepts`, a function that is called,
+  with the scheme's own hashes, of 64, of 48, of 804 and of 1,056 bytes:
+  a FORS tree is a function called 24 times and a layer one called three
+  times, its 64 chains in a function of four that is called 16 times and
+  writes their ends where the leaf's hash takes them. `make diff` runs
+  it beside the verifier's own code, built with its settings, called
+  directly and from a Solidity contract: on the verifier's six known
+  answers, on eight signatures with one digit changed, on calls the
+  checks refuse, each with the bytes it must revert with, on 200
+  signatures the example's crate signs (`sign.rs`, a signer trusted for
+  nothing, which signs the known answers again from their seeds) and on
+  each of those 24 times with one bit changed, in every part of a
+  signature, the root and the message; `make gas` prints both by stretch and by unit
+  with `evmrun stretches`. It looks at no selector and has no early
+  `false`; that it is EthLib's definition is not proved, and no `cost`
+  compares it, since no call can be made to take its costlier path. In
+  `spec/` and `baseline/`, the definition and the verifier themselves,
+  which `make spec` runs on the known answers and on the eight
+  signatures both must refuse; and, in `model/`, the model of `Evm.lean`
+  itself beside revm on codes assembled by hand, with EthLib's
+  Keccak-256 for its hash: `make model`).
+- `tests/<name>/`: kernels written to take a rule of the checker or a path
+  of the optimizer, in the shape of an example, with its Makefile:
+  `straight` (field arithmetic in a straight line: `mix`, sixteen wide
+  constants each read twice, which do not all fit on the stack, so that
+  the less read are kept in memory, the one artifact that takes
+  `store_beyond`; `sixteen`, sixteen rounds written out, built
+  straight-line and, the round found again by `period.rs`, as a loop of
+  a fixed number of turns over a table, the one artifact that takes
+  that path; and `sixteenBuild`, the same rounds with `Build`, the same
+  bytes, for `Agree.lean`. A round there starts from products, so that
+  every turn is lowered alike: where the first reads calldata words the
+  loop is refused, "iterations lowered differently"),
+  `control` (a loop that reads a table, as an ordinary function, whose
+  bytes each check compares with those of the same loop written with
+  `Build`, and a table loop written with `Build` over the Goldilocks
+  prime; kernels with functions: a loop whose turn calls a function that
+  calls twice a function that holds a loop, a function that branches,
+  called twice, a function called twice that is kept in place, one with
+  a chain of tests that is a jump by a table, `twoWaysPlain`, and that
+  chain in a kernel's own code with a side that has no code,
+  `skipWayPlain`; functions that write memory, one called in every
+  turn of a loop that reads a table, one after the kernel's own hash;
+  and a function that writes its results where a hash takes them,
+  `landThen`, whose hash has a part after the results, `landIn`,
+  where the calls that write are made by a function's code, and
+  `landWays`, where the function that writes jumps by a table on a
+  masked node and its sides join with what both wrote), `hash`
+  (three pieces of the leanSPHINCS verifier, hashes of bytes of words,
+  of 64 bytes and of 48: a tree's climb written out, `climb8`, whose
+  tamper file has the cases only the rules on bytes of memory refuse,
+  and as a loop whose head keeps bytes of a word no turn changes,
+  `climb`, kept four turns at a time; and three steps of a chain in a
+  line, `chain3`; its baseline is the verifier's own statements for the
+  same pieces behind Solidity functions, `Pieces.sol`, built with the
+  verifier's settings, and its crate writes paths and chains).
+
+## Code of others in the repository
+
+- The repository is private, and `examples/poseidon2/baseline/` holds a copy
+  of `Poseidon2T4.sol` from privacy-boost-backend (Apache-2.0, Sunnyside
+  Labs), as `examples/babyjubjub/baseline/` does of `LibBabyJubJub.sol`;
+  `examples/poseidon2/baseline/deployed/` the code deployed for the Huff
+  contract of zemse/poseidon2-evm (MIT);
+  `examples/poseidon/baseline/` holds `PoseidonT3.sol`
+  from poseidon-solidity (MIT) and the code deployed from it;
+  `examples/merkle/baseline/` holds `MerkleProofLib.sol` from Solady (MIT)
+  and `MerkleProof.sol` and `Hashes.sol` from OpenZeppelin Contracts
+  (MIT); `examples/algebra/baseline/src/whir/` holds three field
+  libraries from sol-whir-p3 (MIT); `examples/starknet/baseline/` holds
+  `PedersenHashPointsXColumn.sol` (Apache-2.0, StarkWare) as verified at
+  its mainnet address, and the code deployed there;
+  `examples/sphincs/baseline/` holds `LeanSphincsLayeredAsm.sol`, its
+  interface and its known answers, and `tests/hash/baseline/` statements
+  of it in `Pieces.sol` (MIT, Nicolas Consigny); `examples/sphincs/spec/EthLib/` holds 18
+  modules of EthLib (CC0). Ask before
+  anything that would make them public.
