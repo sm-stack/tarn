@@ -872,7 +872,11 @@ Decisions already made; do not reopen them without being asked:
   each function computes (`Fns`) and whose nodes are `wcall`s; the
   arguments and results are words. `plain_kernel f` then declares a
   second kernel, `f.placed`, with every function written out, where
-  that can be read; both theorems state `f`. `adder lean ... --placed
+  that can be read; both theorems state `f`. `plain_kernel f called`
+  declares no second kernel: the leanSPHINCS verifier is read so, since
+  its kernel with every function written out, 24 trees and 48 blocks of
+  chains in a line, took 20 s and 2.5 GB to read and no build lays it
+  out. `adder lean ... --placed
   <graph>` lays out both and keeps the cheaper by gas over `--runs`
   calls plus 200 a byte, `<name>.form` says which, and the artifact
   file's `function` states the code by the function whichever it was
@@ -1283,10 +1287,9 @@ they were):
   longer list. A rule that drops a write a later one covers would be
   new in `Check.lean`, and is not built. The verifier's `tamper-calls`
   file, 13 cases with the code's whole table each, is 1.46 MB and takes
-  110 s and 3.6 GB, the peak of `make check` where the sources are
-  built. Reading `Verify.lean` takes 45 s and 4.8 GB, the peak where
-  they are not: 32 s and 2.5 GB of it declare `verify.placed`, the
-  kernel with every function written out, which no build uses.
+  110 s and 3.6 GB, the peak of `make check`. Reading `Verify.lean`
+  takes 5 s and 2.2 GB; with `verify.placed` declared too it took 25 s
+  and 4.5 to 4.9 GB, the peak of a `make check` that builds the sources.
 - Measured, a file's time and peak memory, before the table was cut and
   after: the permutation 20 s and 3.4 GB, then 20 s and 1.2 GB; its loop
   build 14 s and 2.2 GB, then 17 s and 1.3 GB; the 12.8 KB sponge 42 s and

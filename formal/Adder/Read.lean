@@ -26,7 +26,10 @@ kernel, `f.placed.kernel` with `f.placed.denote` or `f.placed.outcome`,
 where every function is written out where it is called, as with no mark:
 both theorems state `f`, so which kernel the bytes were laid out from does
 not show in what is proved of them. The optimizer lays out both and keeps
-the cheaper. A loop inside a loop is written as a loop in a function that
+the cheaper. `plain_kernel f called` declares the first alone, for a
+function whose second kernel is not wanted: reading that one costs what a
+kernel of its size costs, which may be many times the first. A loop inside
+a loop is written as a loop in a function that
 the outer loop's body calls.
 
 The function is written with the operations of `Plain.lean`, `let`, and
@@ -960,6 +963,14 @@ elab "plain_kernel " f:ident : command => do
     let saved ← get
     try discard <| declare name true catch _ => set saved
     if (← get).messages.hasErrors then set saved
+
+/-- `plain_kernel f called`: as `plain_kernel f`, with nothing under
+    `f.placed`. For a function that calls functions so often that the
+    kernel with each written out where it is called is many times its
+    size and would not be laid out: that kernel is then not read. -/
+elab "plain_kernel " f:ident &" called" : command => do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  discard <| declare name false
 
 /-- `plain_kernel f unrolled 4 8`: as `plain_kernel f`, and for each number
     given, a power of two, the same once more under `f.by4`, `f.by8`: the

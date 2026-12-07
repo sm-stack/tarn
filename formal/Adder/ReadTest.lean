@@ -589,6 +589,19 @@ example : sqTwice.placed.expr =
 example (cd : Call) : denote sqTwice.kernel cd = [sqTwice (cd 4) (cd 36)] := sqTwice.denote cd
 example (cd : Call) : denote sqTwice.placed.kernel cd = [sqTwice (cd 4) (cd 36)] := sqTwice.placed.denote cd
 
+/-- The same function once more, read with `called`: the kernel that calls
+    `sq`, and nothing under `placed`. -/
+def sqTwiceCalled (a b : Nat) : Nat := fmul (sq a 3) (sq b 5)
+
+plain_kernel sqTwiceCalled called
+
+example : sqTwiceCalled.expr = sqTwice.expr := rfl
+example (cd : Call) : denote sqTwiceCalled.kernel cd = [sqTwiceCalled (cd 4) (cd 36)] := sqTwiceCalled.denote cd
+
+/-- error: Unknown constant `Adder.ReadTest.sqTwiceCalled.placed.kernel` -/
+#guard_msgs in
+#check sqTwiceCalled.placed.kernel
+
 /-- A function that holds a loop. Its body is body 1 of the kernel, after
     the body of its loop. -/
 @[plain_fn] def squares (acc n : Nat) : Nat := iterate n acc fun _ b => fmul b b

@@ -231,6 +231,9 @@ def verify (cd : Call) (pkSeed pkRoot message off : Nat) : Outcome :=
   .require (wiszero (wor (wshl 128 pkSeed) (wshl 128 pkRoot))) (errorBytes publicKeyText) <|
   .returns [accepts cd pkSeed pkRoot message (wadd off 36)]
 
-plain_kernel verify
+/- Read with its functions called, and no kernel with each written out
+   where it is called: that one is 24 trees, 48 blocks of chains and three
+   layers in a line, and no build would lay it out. -/
+plain_kernel verify called
 
 end Sphincs
