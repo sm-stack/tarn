@@ -21,7 +21,9 @@ loop is `iterate`, whose state is a number or a tuple of numbers of any
 kind. A function may take the call itself and read its data at an offset it
 computes, its length and the value sent (`dataSize`, `callValue`), and
 hash words (`keccak`) or bytes of words (`keccakOf`).
-Not here: signed arithmetic.
+Signed arithmetic is not defined here: a function that needs it is written
+with `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`, and those four, with
+`signed`, `isNeg` and `mag` there, are then read with this file.
 -/
 import Adder.Lang
 

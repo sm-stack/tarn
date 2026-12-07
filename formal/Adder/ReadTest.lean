@@ -25,6 +25,24 @@ example : ordered.expr =
         (.req (.var 1) [0x12, 0x34, 0x56, 0x78]
           (.req (.var 0) [] (.ret [.var 0, .op2 .mul (.var 0) (.var 0)])))) := rfl
 
+/-- The signed operations are `Lang.lean`'s, each the instruction of its
+    name: a shift takes its amount first. -/
+def signedOnes (a b : Nat) : List Nat := [sdivW a b, smodW a b, sltW a b, sarW b a]
+
+plain_kernel signedOnes
+
+example : signedOnes.expr =
+    .ret [.op2 .sdiv (.arg 4) (.arg 36), .op2 .smod (.arg 4) (.arg 36), .op2 .slt (.arg 4) (.arg 36),
+      .op2 .sar (.arg 36) (.arg 4)] := rfl
+
+/-- One of known numbers is computed as the function is read: -7 by 2 is
+    -3, rounded toward zero. -/
+def signedKnown (x : Nat) : Nat := wadd x (sdivW (2 ^ 256 - 7) 2)
+
+plain_kernel signedKnown
+
+example : signedKnown.expr = .ret [.op2 .add (.arg 4) (.num (2 ^ 256 - 3))] := rfl
+
 /-- A pair, a function that takes one apart, and a fold over constants: the
     fold is three rounds, and what a round computes is bound once. -/
 def round (s : Nat × Nat) (c : Nat) : Nat × Nat :=
@@ -182,6 +200,13 @@ def bigKnown (x : Nat) : Nat := wadd x (wsub (2 ^ 256 + 5) 3)
 /-- error: the reader cannot read the number 115792089237316195423570985008687907853269984665640564039457584007913129639941: a word is below 2^256 -/
 #guard_msgs in
 plain_kernel bigKnown
+
+/-- A signed operation takes words too. -/
+def bigSigned (x : Nat) : Nat := wadd x (sarW 1 (2 ^ 256))
+
+/-- error: the reader cannot read the number 115792089237316195423570985008687907853269984665640564039457584007913129639936: a word is below 2^256 -/
+#guard_msgs in
+plain_kernel bigSigned
 
 def bigField (x : Nat) : Nat := fadd x (2 ^ 256)
 

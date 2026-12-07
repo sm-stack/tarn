@@ -142,6 +142,9 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
   `Lang.lean`. A function read from an ordinary Lean function adds
   nothing to read: `@[plain_fn]` is the reader's, and the theorem states
   the function that calls, as written.
+- An ordinary function that uses a signed operation adds to what is read
+  `sdivW`, `smodW`, `sltW` and `sarW` with `signed`, `isNeg` and `mag` in
+  `Lang.lean`: its `Statements.lean` names them.
 - A kernel's modulus is part of what is read: `Compiled.modulus` and its
   default in `Lang.lean`, the `Mod` operations in `Plain.lean`, and the
   `rfl` line in the example's `Statements.lean` that pins it.

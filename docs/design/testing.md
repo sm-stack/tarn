@@ -184,7 +184,7 @@ with `/usr/bin/time -l lake env lean`):
 |---|---|---|---|---|---|---|---|---|---|
 | `computeAddress` | an ordinary function | 3 | 1 | nothing | 0.15 s | 56 B | 1.0 s, 1.40 GB | 5,025 | yes |
 | `toTypedDataHash` | an ordinary function | 2 | 1 | nothing | under 0.01 s | 28 B | 0.9 s, 1.38 GB | 10,025 | yes |
-| `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 | yes |
+| `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 | no: the reason for signed operations in an ordinary function (2026-12-07, `language.md`) |
 | `getSqrtRatioAtTick` | an ordinary function | 29 | 1 | nothing | 0.04 s | 848 B | 2.9 s, 1.61 GB | 11,055, and 5,000 against v4's | yes |
 | `rpow` | an ordinary function | 29 | 1 | not gone on with | refused | | | | yes |
 | `computeSwapStep` | an ordinary function, eight called | 128 | 1 | requirements moved (below) | refused, 1.3 s | | | | no: the reason for where a call is made (2026-12-07, `calls.md`) |
@@ -330,7 +330,7 @@ have their function.
 | 1, done 2026-12-07 | a value and a condition chosen by one test, a call on a side | `computeSwapStep` (every function above `mulDivRoundingUp`) | none: no example has the shape; it is the difference between built and refused | the optimizer's layout at a join (`structured.rs`), a kernel under `tests/control` |
 | 2, evaluated 2026-12-07 (`verbatim.md`), not to build | an inlined form with a proof: arguments from the stack, requirements, a hash's memory | all four that were built: none pays for a call; by hand 302, 244, 506 and 1,069 for the library's 306, 257, 525 and 1,123 | not measured: every small kernel pays the same call from Solidity (`math`, `algebra`, `babyjubjub`); `poseidon2`'s `hash2` has the form, with no proof | `yul.rs`, the checker's statement of a fragment; packaging |
 | 3, evaluated 2026-12-07 (`calls.md`) | a requirement in a function or under a branch | `computeSwapStep` (14 hoisted to 3), `rpow` (a flag in the state) | none in gas | `Lang.lean` (trusted), `FnCode`, `FailsAt`, the reader |
-| 4, evaluated 2026-12-07 (`language.md`) | signed operations in `Plain.lean` | `expWad`, the tick, `computeSwapStep` | none in gas; `math`'s `ints` could be an ordinary function | `Plain.lean` (trusted), `Expr.lean` |
+| 4, done 2026-12-07 (`language.md`) | signed operations in `Plain.lean` | `expWad`, the tick, `computeSwapStep` | none in gas; `math`'s `ints` could be an ordinary function | `Plain.lean` (trusted), `Expr.lean` |
 | 5, evaluated 2026-12-07 (`layout.md`), not to build | a side that computes nothing, without its jump | the tick, 20 times: 8 gas less a clear bit and 2 more a set one, 861 to 701 at tick 0 and 934 to 964 at 19 bits (measured, scratch) | none: no code under `examples/` or `tests/` has such a side | the layout, and a rule of the upper check for `ite (iszero c) y x` |
 | 6 | a branch in a loop's body | `rpow` | none | a rule of `Check.lean`: one user |
 | 7 | a loop that runs while a word is not zero | `rpow` | none | the language |

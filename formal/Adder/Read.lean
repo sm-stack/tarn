@@ -79,7 +79,9 @@ def words : List (Name × Name) := [
   (``wadd, ``Op.add), (``wmul, ``Op.mul), (``wsub, ``Op.sub), (``wdiv, ``Op.div), (``wmod, ``Op.mod),
   (``waddmod, ``Op.addmod), (``wmulmod, ``Op.mulmod), (``wexp, ``Op.exp), (``wlt, ``Op.lt), (``weq, ``Op.eq),
   (``wiszero, ``Op.iszero), (``wand, ``Op.and), (``wor, ``Op.or), (``wxor, ``Op.xor), (``wnot, ``Op.not),
-  (``wshl, ``Op.shl), (``wshr, ``Op.shr), (``wbyte, ``Op.byte)]
+  (``wshl, ``Op.shl), (``wshr, ``Op.shr), (``wbyte, ``Op.byte),
+  -- The signed ones are `Lang.lean`'s own definitions, in arithmetic.
+  (``sdivW, ``Op.sdiv), (``smodW, ``Op.smod), (``sltW, ``Op.slt), (``sarW, ``Op.sar)]
 
 /-- The operations modulo a number they name first, each with the one of the
     same meaning modulo p. -/

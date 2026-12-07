@@ -143,12 +143,38 @@ each was measured.
   keeps no bound for a computed word, so the optimizer must not assume one
   there either.
 
-## Signed operations for an ordinary function: evaluated, not built
+## Signed operations for an ordinary function
 
-`Plain.lean` says "Not here: signed arithmetic", so `expWad` was
-written with `Build` and the tick and `computeSwapStep` read a sign as
-a word's top bit (`testing.md`). Evaluated on 2026-12-07; no trusted
-file was touched.
+Built on 2026-12-07, the smallest change of those below. What is
+trusted changes: an ordinary function may now be written with `sdivW`,
+`smodW`, `sltW` and `sarW`, and a kernel read from one that uses them
+has those four, with `signed`, `isNeg` and `mag`, all in `Lang.lean`,
+among what is read. Its `Statements.lean` names them (`CLAUDE.md`).
+No definition was added or changed: four pairs in the reader's table
+(`words`, `Read.lean`), and the sentence of `Plain.lean`'s head that
+said "Not here: signed arithmetic" now says where they are.
+`Lang.lean` and `Evm.lean` are as they were.
+
+- `ReadTest.lean` holds the cases: the four read as SDIV, SMOD, SLT
+  and SAR, a shift's amount first; one of known numbers computed as
+  the function is read (-7 by 2 is -3); an operand that is no word
+  refused.
+- `expWad`, the function held out that was the reason, written again
+  as an ordinary function (22 lines, statement for statement as the
+  `Build` one): read in 9.6 s, and `adder lean` gives the same 386
+  bytes as from `Build`, byte for byte. Its artifact file checks in
+  1.5 s and the theorem states the function, `Runs cd code (expWad
+  (cd 4))`, on `propext` and `Quot.sound`. Outside the repository.
+- The inputs of `math`'s `ints` already hold the four to revm on every
+  edge listed below: each of the least number, -1, the greatest, 0, 1,
+  7 and -7 against each of those and against 255 and 256 (63 pairs,
+  `EDGES` and `SHIFTS` in its Makefile), then 5,000 words, 5,000 with
+  a shift below 300 and 5,000 of every size. Nothing was missing, and
+  nothing was added.
+
+As it was evaluated before, `Plain.lean` then saying "Not here: signed
+arithmetic", `expWad` written with `Build` and the tick and
+`computeSwapStep` reading a sign as a word's top bit (`testing.md`):
 
 - What exists. `Lang.lean` defines `sdivW`, `smodW`, `sltW` and `sarW`
   with `isNeg`, `mag` and `signed`, 25 lines, in arithmetic on natural
@@ -165,8 +191,7 @@ file was touched.
   and what its reader reads grows by those 25 lines of `Lang.lean`,
   named in the list of what is read of it beside `W` and `Outcome`.
   They are already read by whoever reads `Evm.lean` for a code that
-  runs a signed instruction. By reading `words`, `bin` and `bin_eval`;
-  not tried.
+  runs a signed instruction.
 - The other way: `wsdiv`, `wsmod`, `wslt`, `wsar` in `Plain.lean`,
   defined a second time through integers (`Int.tdiv`, `Int.tmod`, a
   comparison, a floor division by a power of two), and four lemmas in
@@ -191,6 +216,7 @@ file was touched.
   SAR by 0, 1, 255, 256 and more of a word of each sign. `expWad`'s
   runs (5,000 a file, six files, `testing.md`) hold SDIV, SAR and SLT
   already on its own values.
-- Recommended: the table. It adds nothing to trust that is not read
-  today, and `math`'s `ints` rewritten as an ordinary function is its
-  user under `examples/`, with `expWad` the function held out.
+- Recommended, and what was built: the table. It adds nothing to trust
+  that is not read today. `math`'s `ints` could be rewritten as an
+  ordinary function and is not: it is the `Build` user of the same
+  nodes.
