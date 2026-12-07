@@ -12,7 +12,7 @@ generated artifact files need no review: Lean's kernel checks them.
 
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
-`landWays_bytecode` and `pickPair_bytecode` state ordinary Lean functions. To read them
+`landWays_bytecode`, `pickPair_bytecode` and `askTwice_bytecode` state ordinary Lean functions. To read them
 takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
@@ -38,6 +38,7 @@ import Control.LandThenArtifact
 import Control.LandInArtifact
 import Control.LandWaysArtifact
 import Control.PickPairArtifact
+import Control.AskTwiceArtifact
 
 open Adder
 
@@ -313,5 +314,26 @@ theorem pickPair_bytecode (cd : Call) :
 /-- info: 'Control.pickPair_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pickPair_bytecode
+
+/-! One condition required twice (`Control/Plain.lean`: `askTwice`, with
+    `checkedDiv`, a helper that requires and is given what follows it).
+    The helper is no function of the kernel: the theorem states
+    `askTwice` as written, the helper in it. That the code tests the
+    divisor twice is in no statement. A plain function of words: no
+    modulus is read. -/
+
+/-- The bytes compiled from `askTwice`. -/
+def askTwiceCode : List Nat := AskTwiceArtifact.code
+
+/-- On every call the code does what `askTwice` of the two argument
+    words says: it returns its word, or reverts with no data. -/
+theorem askTwice_bytecode (cd : Call) :
+    Runs cd askTwiceCode (askTwice (cd 4) (cd 36)) := by
+  have h : Runs cd askTwiceCode (outcome askTwice.kernel cd) := AskTwiceArtifact.runs cd
+  rwa [askTwice.outcome] at h
+
+/-- info: 'Control.askTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms askTwice_bytecode
 
 end Control

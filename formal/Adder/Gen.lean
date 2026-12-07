@@ -1825,6 +1825,13 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | none => throw s!"no REVERT the checker can read at code offset {atRevert.pc}"
         | _ => throw s!"the checker does not reach the REVERT of the requirement on node {cond}"
       addCheck s!"revert{i}" s!"revertOk μ ctx {revert} {nameE} [] {bytes data}"
+      -- A node this path has required already is not zero here: the
+      -- second test of it cannot fail, whatever it would revert with,
+      -- and tells the path nothing new.
+      if let some known := facts.find? fun f => f.node == cond && f.nz then
+        let restTerm ← follow μ c r facts atJoin rest sT nameT s!"h{i}"
+        return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun _ _ h{i} => {restTerm})\n" ++
+          s!"  (fun c{i} _ _ => absurd c{i} {known.name}))"
       let failing ← r.failsAt facts cond s!"c{i}"
       let restTerm ← follow μ c r (facts ++ [⟨s!"c{i}", cond, true⟩]) atJoin rest sT nameT s!"h{i}"
       return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++

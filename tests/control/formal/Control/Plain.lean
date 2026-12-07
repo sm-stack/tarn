@@ -164,4 +164,25 @@ def pickPair (t a b : Nat) : Outcome :=
 
 plain_kernel pickPair
 
+/-! ### A helper that requires, and one condition required twice
+
+A helper that is not `@[plain_fn]` is given what follows it and asks
+before it: the reader writes it out where it is called, and the function
+is one with a requirement a call. Called twice with one divisor it
+requires one node twice. The code tests it twice, and the second test
+cannot fail: the generator proves so from the first, where it used to
+look for a second requirement after the first and find none. -/
+
+/-- `a / b`, required not to be by zero: then what follows. -/
+def checkedDiv (a b : Nat) (rest : Nat → Outcome) : Outcome :=
+  .require (wlt 0 b) [] <| rest (wdiv a b)
+
+/-- `(a / b + 1) / b`, each quotient required to have a divisor. -/
+def askTwice (a b : Nat) : Outcome :=
+  checkedDiv a b fun q =>
+  checkedDiv (wadd q 1) b fun r =>
+  .returns [r]
+
+plain_kernel askTwice
+
 end Control

@@ -282,3 +282,18 @@ contract PickPair {
         }
     }
 }
+
+/// `(a / b + 1) / b`, each quotient by a function that requires its
+/// divisor not to be zero: it reverts with no data where `b` is zero.
+contract AskTwice {
+    function checkedDiv(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b > 0);
+        return a / b;
+    }
+
+    function askTwice(uint256 a, uint256 b) external pure returns (uint256) {
+        unchecked {
+            return checkedDiv(checkedDiv(a, b) + 1, b);
+        }
+    }
+}

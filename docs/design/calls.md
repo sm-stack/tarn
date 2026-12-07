@@ -295,10 +295,19 @@ was changed.
   for the choice, and that its meaning is the flat one), nothing in
   `Lang.lean`, `Check.lean` or `Sound.lean`, nothing trusted. It costs
   a branch and a test a requirement where the library tests once.
-- Found on the way, not fixed: two requirements on one condition
-  (`checkedDiv a b` twice with the same `b`) are laid out, both
-  tested, and the generator refuses the kernel: "the kernel has no
-  requirement on node 3".
+- Found on the way, and fixed the same day: two requirements on one
+  condition (`checkedDiv a b` twice with the same `b`) were laid out,
+  both tested, and the generator refused the kernel: "the kernel has
+  no requirement on node 3". At the second test the path already holds
+  that the node is not zero, and `failsAt` passed over both
+  requirements looking for one not yet known to hold. The generator
+  now proves the second test's failing side impossible from the first
+  (`absurd`), and adds no fact. `Gen.lean` alone, 7 lines; no rule.
+  `askTwice` of `tests/control` is the case, with the helper above: 39
+  B, 86 gas in the model, 5,000 calls and 5,000 with a divisor of 0 to
+  2 agree with Solidity (85 gas for 217). The code still tests the
+  node twice, 14 gas a call that the optimizer could drop; it does
+  not, and no function held out has asked.
 - Recommended: the choice between outcomes in the reader first. With
   the helper that takes what follows, it reads a library function
   whose inner functions require, with no trusted line; the way through
