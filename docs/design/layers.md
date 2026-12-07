@@ -158,10 +158,14 @@ each was measured.
   shifted or masked in steps, which is `peel` with another instruction;
   a shift and a mask read as one of each (`x` shifted by a number either
   way and masked is closed under SHL, SHR and AND with numbers), which
-  is 3 of the 9 gas a level of the leanSPHINCS tree still costs beside
-  solc's (174 for 165; 171 with the source written so, measured); the
-  other 6 want the lower check to take a word that is 0 or a power of
-  two for the bit that chooses a place.
+  took a level of the leanSPHINCS tree as a piece from 174 gas to 171
+  with the source written so (measured then, beside solc's 165). That
+  account said 3 of the 9 gas were this and the other 6 a word that is
+  0 or a power of two taken as the bit that chooses a place. Measured
+  on the whole verifier on 2026-12-06 it does not hold for a layer's
+  level: there the arithmetic is 3 gas less than the verifier's and
+  the whole difference is SWAPs and POPs; the 6 are a FORS level's
+  (`layout.md`, a level of a tree beside the verifier's own code).
 
 ## A loop's state in the upper check
 

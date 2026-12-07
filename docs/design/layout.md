@@ -267,3 +267,114 @@ each was measured.
   with swaps to any depth as before. Not done: never making such a copy
   where the read is the last (`tidy`, used only where a loop starts),
   which changes the rank of every schedule.
+
+## A level of a tree beside the verifier's own code
+
+Measured on the leanSPHINCS verifier's first known answer on 2026-12-06
+and 2026-12-07, with `evmrun stretches` at every one of the 466 hashes
+and, for the split of a stretch, a copy of the runner outside the
+repository that prints `split`'s classes for a stretch. "Before" is the
+artifact of `2014f4d` (3,888 B), "after" the one with a FORS level's
+sibling read first (3,881 B, below).
+
+| Stretch | Verifier | Before | After |
+|---|---|---|---|
+| entry and digest (2 hashes) | 522 | 503 | 503 |
+| FORS tree 0's leaf, with the trees' entry | 558 | 699 | 699 |
+| FORS leaves of trees 1 to 23 | 7,062 | 6,931 | 6,931 |
+| FORS levels of tree 0 (9) | 1,224 | 1,364 | 1,343 |
+| FORS level 1 of trees 1 to 23 (23) | 3,151 | 3,473 | 3,404 |
+| FORS levels 2 to 9 of trees 1 to 23 (184) | 25,001 | 27,899 | 27,485 |
+| bottom encoding | 386 | 323 | 323 |
+| middle and top encodings | 343 | 392 | 392 |
+| chain steps (192) | 31,154 | 30,446 | 30,446 |
+| a layer's leaf hash (3) | 819 | 948 | 948 |
+| a layer's first level (3) | 492 | 852 | 852 |
+| a layer's levels 2 to 8 (21) | 3,402 | 3,732 | 3,732 |
+| the top layer's levels 9 and 10 | 316 | 403 | 403 |
+| after the last hash | 28 | 71 | 71 |
+| all | 74,458 | 78,036 | 77,532 |
+
+So the 3,578 was not "135 a FORS tree and 14 a level": it was 15.6 gas
+at each of the 216 FORS levels (3,360), 15.7 at each of a layer's levels
+2 to 8 (330), 360 at the three first levels, 87 at the top's last two,
+129 at the leaf hashes, and 708 the other way at the chain steps.
+
+By class, the whole call (verifier, ours before, difference): computing
+38,553, 40,615, +2,062; copies needed 23,298, 25,511, +2,213; SWAP, POP
+and copies not needed 3,644, 6,895, +3,251; branches and loops 7,739,
+3,191, -4,548; calls 1,224, 1,824, +600 (76 calls of 24 gas: `forsTree`
+24, `chainBlock` 48, `layer8` 3, `accepts` 1; the verifier's FORS loop
+pays 615 in jumps where it calls nothing).
+
+One level, as computing, copies needed, SWAP and POP:
+
+| | Computing | Copies | SWAP, POP | All |
+|---|---|---|---|---|
+| FORS level, verifier | 81 | 50 | 6 | 137 |
+| FORS level, before | 84 | 53 | 15 | 152 |
+| FORS level, after | 84 | 53 | 12 | 149 |
+| a layer's level, verifier | 96 | 62 | 6 | 164 |
+| a layer's level, ours | 93 | 62 | 23 | 178 |
+| the same level as a piece (`climb8`) | 93 | 62 | 18 | 173 |
+
+No branch and no jump on either side. A layer's level computes 3 gas
+less than the verifier's (it keeps the index shifted from level to level
+where the verifier shifts the leaf's index anew), and the whole of its
++14 is SWAPs: the five operands of the hash (the address word, the node,
+its place, the other place and the calldata offset) are all computed
+before one operation that stores them, where the verifier stores each as
+it is made and has nothing waiting. A FORS level's +15 was 3 of
+computing (the bit taken and then shifted, where the verifier masks the
+index shifted into place: `and(shl(k, leaf), 0x10)`), 3 of a push and 9
+of three more SWAPs. In the whole a layer's level is 178 for the
+piece's 173: one DUP of the address word and a `SWAP5 POP` of what it
+was copied from, since under `layer8`'s own values the layout that only
+swaps is past the search's six slots and five moves.
+
+The order of a source's `let`s reaches the code: the operations that
+compute keep the source's order (above, the order of the shared copy).
+Measured, the verifier built with the three `let`s of `forsLevel` and
+the four of `level` in each order (B the bit, S the sibling, J the index
+halved, F the address's fields), a FORS level, a layer's level, and the
+mean over the six known answers:
+
+| `level` / `forsLevel` | FORS level | Layer's level | Mean | Size |
+|---|---|---|---|---|
+| B J S F / B S F (as it was) | 152 | 178 | 77,943 | 3,888 B |
+| B S J F / B F S | 155 | 178 | 78,663 | 3,898 B |
+| B J F S / S B F (kept) | 149 | 178 | 77,439 | 3,881 B |
+| S B J F / S F B | 152 | 178 | 77,943 | 3,888 B |
+| S J F B / F B S | 152 | 181 | 78,126 | 3,899 B |
+| J F B S / F S B | 155 | 181 | 78,774 | 3,908 B |
+| J F S B / B S F | 152 | 181 | 78,006 | 3,897 B |
+
+`forsLevel` now reads the sibling first, with a comment that says so.
+The mean falls by 504 and not by 3 at each of 216 levels: levels 1 to 8
+of a tree are 3 less (192 levels, 576) and the ninth, the last before
+the tree's two results, is 3 more (24 levels, 72). `level` is as it was:
+no order makes it cheaper. Also measured and not taken, to leave the
+source reading as the scheme does: a layer's eight levels written from
+the leaf's own index, each with its shift (2 gas a level less, 63 in
+all, 3,872 B with the sibling second).
+
+The ways to make a level cheaper, with what each gains:
+
+| Way | Gain | Measured or estimated | Lines | A rule | The source |
+|---|---|---|---|---|---|
+| `forsLevel`'s sibling first | 3 a FORS level, 504 in all | measured, done | 3 moved | none | rewritten |
+| a layer's levels from the leaf's index | 2 a level, 63 in all | measured, not taken | about 12 | none | rewritten |
+| a shift and a mask read as one | 3 a layer's level (174 to 171 as a piece, measured then); 78 in all | the whole is estimated | about 4 in the source; by the optimizer about 80 of Rust and 200 of Lean | `Refine.lean`, if the optimizer does it | either |
+| a word that is 0 or a power of two as the bit that chooses a place | 6 a FORS level, 1,296 in all; nothing for a layer's level as written | estimated | `Check.lean` about 40, `Sound.lean` 150 to 250, `Gen` 30, Rust 60, a mutant | `Check.lean`: a case of `placesOf` and `evalAt` | as it is |
+| a hash's stores made as each value is made | 6 a FORS level, 12 to 14 a layer's level, about 1,600 in all | estimated | 150 to 250 of Rust | none | as it is |
+| a last read moved and not copied | 5 a layer's level (130), and up to 10 at the end of each of 48 `chainBlock`s | estimated | the scheduler's ranking, every artifact may change | none | as it is |
+| a call | nothing to gain: 24 gas each, 1,824 for the verifier's 1,839 of calls and loop jumps | measured | | | |
+| the leaf hash's +43 | the end of the last `chainBlock` before it: two POPs (10) and four results written at an address plus a number, where the verifier writes at literal offsets (about 33); with the row above | the split is measured | | | |
+
+Where that leads: a FORS level 152, 149 (done), 143 with the stores as
+values are made, 137 with the bit's rule, the verifier's own figure,
+whose 81 of computing is the hash, two stores, the copy and the
+address's arithmetic at their price, with two SWAPs. A layer's level
+178 to between 161 and 164. The whole call +3,578, now +3,052, and with
+all of these between -460 and +100 (estimated): level with the
+verifier, not ahead of it.

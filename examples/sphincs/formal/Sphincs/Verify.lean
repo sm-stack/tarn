@@ -49,8 +49,9 @@ def either (bit x y : Nat) : Nat := wxor y (wand (wsub 0 bit) (wxor x y))
     the address of a FORS node at level `lam`. `w` is `u * 0x40004`, two
     copies of `u` from which the address's index is cut. -/
 def forsLevel (cd : Call) (treeAdrs u w treePtr : Nat) (lam mask : Nat) (node : Nat) : Nat :=
-  let bit := wand (wshr (lam - 1) u) 1
+  -- The code computes these in this order: the bit first costs 3 gas a level more.
   let sibling := cd (wadd treePtr (16 + 16 * lam))
+  let bit := wand (wshr (lam - 1) u) 1
   let fields := wor (wor 17 (wor (wshl 30 (lam % 4)) (wshl 16 (lam / 4)))) (wand (wshr lam w) mask)
   keccakOf cd [(wor treeAdrs fields, 8, 24), (0, 0, 8), (choose bit sibling node, 0, 16), (choose bit node sibling, 0, 16)]
 
