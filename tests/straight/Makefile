@@ -64,9 +64,13 @@ diff: tools harness
 	# builds only while they are.
 	cmp artifacts/sixteen.hex artifacts/sixteen-build.hex
 
-# The optimizer's cost model beside revm: the dearest call run must cost
-# exactly what `<name>.gas` says.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's.
+cost: diff
 	$(EVMRUN) cost artifacts/mix.hex artifacts/mix.gas 4 1000 $(MIX)
 	for k in sixteen sixteen-loop; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 1000 $(SIXTEEN) || exit 1; done
 

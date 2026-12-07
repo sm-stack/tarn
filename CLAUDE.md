@@ -221,8 +221,9 @@ is committed: it pins revm, and the gas figures depend on it.
   byte of code costs 200 gas once, spread over that many calls. The cost model in `codegen.rs` must agree with the measured gas; when
   it does not, the model is wrong.
 - That agreement is checked: `adder lean` writes `<name>.gas` beside each
-  code, and each example's `make cost`, part of its `check`, runs `evmrun
-  cost` on its `diff`'s inputs (`docs/design/testing.md`: what is compared).
+  code, `evmrun diff` holds every call of a code to the file beside it,
+  and each `make cost`, part of `check`, asks for a call on the costlier
+  path and a turn of each loop (`docs/design/testing.md`: what is compared).
 - Put EVM-level tests that need several contracts in Rust against the
   `evmrun` library, not in shell.
 - Write tests as Arrange, Act, Assert.

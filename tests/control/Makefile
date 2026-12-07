@@ -121,15 +121,15 @@ tamper: lean
 	cd formal && $(GEN) land-ways tamper-facts Control.LandWaysFactsTamper Control.LandWaysArtifact ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.facts LandWaysFactsTamper.lean
 	cd formal && lake env lean LandWaysCallsTamper.lean && lake env lean LandWaysFactsTamper.lean
 
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn. The counts
-# are those of `diff`; a chain of tests is run on words below 5, which
-# reach each of its sides, and the four counts of `landWays` on words below
-# 256, of which those that end in 255 hash three times in each.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's. The counts are those of `diff`; a chain of tests is run on words
+# below 5, which reach each of its sides, and the four counts of `landWays` on
+# words below 256, of which those that end in 255 hash three times in each.
+cost: diff
 	$(EVMRUN) cost artifacts/rounds-plain.hex artifacts/rounds-plain.gas 2 1000 $(ROUNDS) cap:1:17
 	$(EVMRUN) cost artifacts/gold-rounds.hex artifacts/gold-rounds.gas 2 1000 $(GOLD) cap:1:9
 	$(EVMRUN) cost artifacts/two-powers-plain.hex artifacts/two-powers-plain.gas 2 1000 $(TWO) cap:1:60

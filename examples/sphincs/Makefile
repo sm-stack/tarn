@@ -2,6 +2,7 @@
 # verifier's own code.
 #
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifact.
+# cost    the optimizer's cost model beside the runs of `diff`.
 # regen   rebuild it from the Lean source.
 # proofs  rewrite only the Lean file that proves it.
 # gas     each known answer by stretch, and each call the checks refuse,
@@ -38,9 +39,9 @@ CUTS    := 2 243 316 390
 # that layer's tree (311).
 UNITS   := 12 22 243 307 308 310 311
 
-.PHONY: check lean tamper diff gas regen proofs tools harness spec model
+.PHONY: check lean tamper diff cost gas regen proofs tools harness spec model
 
-check: lean tamper diff spec model
+check: lean tamper diff cost spec model
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -84,10 +85,6 @@ tamper: lean
 # of it, and its tests sign the six known answers again from their seeds.
 # Then the same behind a Solidity contract that asks a verifier at an
 # address.
-#
-# No `cost` compares the optimizer's model with these runs: the artifact's
-# costlier path is three steps left in every chain of every layer, and the
-# encodings are hashes, so no call can be made to take it.
 diff: tools harness
 	mkdir -p out
 	$(INPUTS) calls baseline/kat.txt 1 > out/verify-known.txt
@@ -109,6 +106,16 @@ diff: tools harness
 	$(EVMRUN) diff $(VERIFIER) artifacts/verify.hex 0 0 2bf6ed in:out/verify-bare.txt
 	for f in known forged refused signed changed; do $(EVMRUN) diff $(CALLERS)/VerifierCaller.json $(CALLERS)/KernelCaller.json 0 0 $(CHECK) $(VERIFIER_AT)=$(VERIFIER) $(KERNEL_AT)=artifacts/verify.hex in:out/verify-$$f.txt || exit 1; done
 	$(EVMRUN) diff $(CALLERS)/VerifierCaller.json $(CALLERS)/KernelCaller.json 0 0 $(CHECK) $(VERIFIER_AT)=$(VERIFIER) $(KERNEL_AT)=artifacts/verify.hex in:out/verify-sent.txt value:1
+
+# The optimizer's cost model beside revm. `adder` writes beside the code what
+# its model says a call costs (`verify.gas`), and `diff` holds each call of
+# the code to it at the price of the way the call took, a revert among them.
+# Here the most a call pays for memory must also be the model's, and every
+# way of the four jumps by a table is counted. `path:any`: the costlier path
+# is three steps left in every chain of every layer, and the encodings are
+# hashes, so no call can be made to take it.
+cost: diff
+	$(EVMRUN) cost artifacts/verify.hex artifacts/verify.gas 0 0 $(VERIFY) path:any $(foreach f,known forged refused signed changed,in:out/verify-$(f).txt)
 
 # `baseline/kat.txt` holds the verifier's six known answers, a line each:
 # the public key (root, then P), the message and the signature. The

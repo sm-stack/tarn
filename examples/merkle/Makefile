@@ -56,13 +56,13 @@ tamper: lean
 	grep -q "a hash said to be another source node" formal/VerifyFactsTamper.lean
 	grep -q "a number added said to make the node the source makes a step before" formal/VerifyFactsTamper.lean
 
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn. The paths
-# are of every depth up to 40.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's. The paths are of every depth up to 40.
+cost: diff
 	mkdir -p out
 	$(PATHS) paths 5000 > out/paths.txt
 	$(PATHS) paths-at 5000 > out/paths-at.txt

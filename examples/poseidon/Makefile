@@ -56,12 +56,13 @@ diff: tools harness
 	$(EVMRUN) diff baseline/deployed/PoseidonT3.hex artifacts/t3.hex 2 5000 $(T3) in:out/edges2.txt
 	$(EVMRUN) diff baseline/deployed/PoseidonT3.hex $(OUT)/Caller3.json 2 5000 $(T3) $(T3_AT)=artifacts/t3.hex
 
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's.
+cost: diff
 	$(EVMRUN) cost artifacts/t3.hex artifacts/t3.gas 2 1000 $(T3)
 
 regen: tools

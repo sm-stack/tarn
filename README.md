@@ -604,10 +604,10 @@ its three encodings and at its end, about a quarter each (70, 60, 60 and
 The theorem says nothing of EthLib's definition: that `verify` accepts
 what the scheme accepts rests on those runs, of which 206 are of
 signatures that are accepted. Nor of the selector, which the function
-does not look at: it is one function and no contract. No check compares
-the optimizer's cost model with a run of this code: its costlier path has
-three steps left in every chain, and an encoding is a hash, so no call is
-known to take it.
+does not look at: it is one function and no contract. No call is known
+to take the costlier path of this code, which has three steps left in
+every chain, an encoding being a hash: the optimizer's cost model is
+held to each of the 5,038 calls at the price of the way it took.
 
 Three pieces of the verifier are kernels of their own in `tests/hash`: a
 tree's climb written out and as a loop, and three steps of a chain, each
@@ -863,13 +863,15 @@ Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 (`SOLC=<path>`).
 
 The optimizer chooses by a cost model, and each example's `check` holds
-the model to the runs (`make cost`): `adder lean` writes `<name>.gas`
-beside a code, the gas of its costlier path with one turn of each loop
-and of a turn of each loop, and `evmrun cost` fails where the dearest
-call of the example's inputs, or any turn after a call's first, costs
-another number in revm. The other ways through a code, a revert and
-the cheaper side of a branch, and a contract of several functions are
-not compared.
+the model to the runs: `adder lean` writes `<name>.gas` beside a code,
+the gas of its costlier path with one turn of each loop, of a turn of
+each loop, and what a call costs less at each branch, jump by a table
+and requirement where it leaves that path. `evmrun diff` fails where a
+call of that code, a revert among them, or a turn of a loop costs
+another number in revm than the way it took does in the model, and
+`evmrun cost` (`make cost`) where no call takes the costlier path or a
+loop. What a revert's data pays for memory and a contract of several
+functions are not compared.
 
     adder lean <graph> <outdir> <name>       bytecode Lean can check, straight-line and looped, with witnesses;
                                              --runs N for the calls expected, as solc's optimizer_runs (500)

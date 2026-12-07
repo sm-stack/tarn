@@ -26,23 +26,49 @@ each was measured.
 
 ## The cost model beside the runs
 
-- That agreement is checked: `adder lean` writes `<name>.gas` beside each
-  code, `gas <n>` for the costlier path with one turn of each loop and
-  `turn <offset> <n>` for each loop whose count is an input (the JUMPI
-  that ends a turn, and a turn's gas), and each example's `make cost`,
-  part of its `check`, runs `evmrun cost` on the inputs of its `diff`:
-  the dearest call that returns, counted as one turn of each loop, must
-  cost exactly the first, and every turn after a call's first exactly
-  the second. A loop's first turn in a call is not compared alone, since
-  it may pay for memory. Where no call of `diff` takes the costlier
-  path the target names one that does; where none can be made to, as
-  for the leanSPHINCS verifier, whose costlier path has three steps left
-  in every chain of every layer, there is no such check. Not compared: the other ways through (a revert, the cheaper
-  side of a branch), which `Structured::paths` prices and the report
-  prints; a contract of several functions, which has no such file; and
-  an EXP, priced at an exponent of one byte (`ints` is run on exponents
-  below 256). It found one error when it was added: a kernel that
-  returns nothing ends in two PUSH0, 4 gas, and was priced at 5.
+- That agreement is checked on every call run, not on the dearest alone.
+  `adder lean` writes `<name>.gas` beside each code: `gas <n>` for the
+  costlier path with one turn of each loop; `memory <n>` for what of it
+  memory costs, up to the highest byte the code touches; `turn <offset>
+  <n>` for each loop whose count is an input (the JUMPI that ends a
+  turn, and a turn's gas); and a line for each jump where a call may
+  leave the costlier path (`Mark` in `structured.rs`): `side <offset> <n>
+  <m>` for the JUMPI of a branch, what a call costs less where it is
+  taken and where it is not; `ways <offset> <place>:<n> ...` for a JUMP
+  by a table, the same for each place it leads to; `revert <offset> <n>
+  <m>` for the JUMPI of a requirement, the gas of the costlier path up
+  to it and with it, and of the revert's own code.
+- `evmrun diff` holds each call of its second code to that file where
+  one lies beside it, so no input of a `diff` is left out: a call that
+  returns must cost the costlier path less what its sides and ways say,
+  with one turn counted for each time a loop is entered; every turn of
+  a loop, a call's first among them, must cost a turn; a call that
+  reverts must have cost, up to its requirement, what the model says,
+  and then the revert's figure. What a step pays for memory is taken
+  out of each (revm gives memory's length after every step), and what
+  a call pays for memory may not pass the model's.
+- `evmrun cost`, each directory's `make cost`, asks the rest, and
+  depends on `diff`: some call that returns takes the costlier path
+  (the target names inputs that do where those of `diff` do not), each
+  loop is taken a turn, and the most a call pays for memory is the
+  model's. `path:any` says no call can be made to take the costlier
+  path: the leanSPHINCS verifier's has three steps left in every chain
+  of every layer, and the encodings are hashes; its 5,038 calls are
+  each held to the way they took (16 ways at its four jumps by a
+  table, all taken; 8 requirements).
+- Not compared: the memory a revert's data pays for; a contract of
+  several functions, which has no such file; a code behind a Solidity
+  contract that calls it (the same inputs are run on it directly); and
+  an EXP, which the model prices at an exponent of one byte and the
+  check counts so whatever its exponent (each further byte is 50 gas).
+  That every way is taken is not asked either: `cost` prints how many
+  were not.
+- What it found. When `cost` was added, on the dearest call alone: a
+  kernel that returns nothing ends in two PUSH0, 4 gas, and was priced
+  at 5. When every call was held to the model (the sides, the ways and
+  the reverts, in all the directories' inputs): no error of the model.
+  The figures a choice leans on (`Join.costs`, `paths`) were right, so
+  no artifact changed by a byte.
 
 ## The verifier's corrupted calls, and the tests that hold them
 

@@ -1,1 +1,4 @@
 gas 768
+memory 0
+revert 147 172 4
+revert 314 763 4

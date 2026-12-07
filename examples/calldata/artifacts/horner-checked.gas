@@ -1,3 +1,10 @@
 gas 611
+memory 3
 turn 243 211
 turn 313 75
+revert 52 32 4
+revert 65 58 4
+revert 79 87 4
+revert 97 125 4
+revert 110 154 4
+revert 130 200 4

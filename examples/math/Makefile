@@ -73,14 +73,15 @@ tamper: lean
 # Against the Solidity and against the hand-written Yul: any three words (a
 # seventh revert), then small factors for the short division, then a small
 # divisor, where nearly all revert.
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn. The model
-# prices an EXP at an exponent of one byte, and each further byte is 50 gas
-# more: `ints` is run on exponents below 256.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's. The model prices an EXP at an exponent of one byte, each further
+# byte being 50 gas more, and the check counts every EXP so: `ints` is run on
+# exponents below 256.
+cost: diff
 	for k in muldiv muldiv-plain; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 3 1000 $(SELECT) || exit 1; done
 	$(EVMRUN) cost artifacts/words.hex artifacts/words.gas 3 1000 $(WORDS)
 	$(EVMRUN) cost artifacts/log2.hex artifacts/log2.gas 1 1000 $(LOG2) bits:0

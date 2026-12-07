@@ -82,11 +82,14 @@ huff: tools
 	echo "three inputs: Huff $$($(EVMRUN) gas $(HUFF) $(HUFF3)$$in3), sponge $$($(EVMRUN) gas artifacts/sponge.hex $(SPONGE)$$(printf '%064x' 3)$$in3$$zero$$zero)"; \
 	echo "sizes:        Huff $$(( $$(tr -d '\n' < $(HUFF) | wc -c) / 2 )) B, sponge $$(( $$(tr -d '\n' < artifacts/sponge.hex | wc -c) / 2 )) B"
 
-# The optimizer's cost model beside revm. `adder` writes beside the code
-# what its model says a call costs (`sponge.gas`: the costlier path), and
-# the dearest call run must cost exactly that. The sponge's costlier path
-# is a length of 4 or 5, which permutes twice.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's. The sponge's costlier path is a length of 4 or 5, which permutes
+# twice.
+cost: diff
 	$(EVMRUN) cost artifacts/sponge.hex artifacts/sponge.gas 6 1000 $(SPONGE) cap:0:8
 
 regen: tools

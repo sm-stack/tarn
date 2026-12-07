@@ -13,7 +13,11 @@
 //!                                                             second word follows: the output as hex,
 //!                                                             `revert` for a revert with no data, or
 //!                                                             `revert:<hex>` for one with that data;
-//!                                                             value:<n> sends that much with every call
+//!                                                             value:<n> sends that much with every
+//!                                                             call. Where a file named as <codeB>
+//!                                                             but ending in `.gas` lies beside it,
+//!                                                             each call of <codeB> is also held to
+//!                                                             that model, as `cost` holds one
 //!   evmrun split <code> <nwords> <count> [...]                where the gas goes, a mean over the
 //!                                                             inputs `diff` would run with the same
 //!                                                             arguments: instructions that compute;
@@ -31,13 +35,30 @@
 //!                                                             arguments. <gas file> is what `adder`
 //!                                                             wrote beside the code: `gas <n>`, the
 //!                                                             costlier path with one turn of each
-//!                                                             loop, and `turn <offset> <n>` for each
-//!                                                             loop, the JUMPI that ends a turn and a
-//!                                                             turn's gas. The dearest call that
-//!                                                             returns, counted as one turn of each
-//!                                                             loop, must cost the first, and every
-//!                                                             turn after a call's first the second;
-//!                                                             anything else fails
+//!                                                             loop; `memory <n>`, what of it memory
+//!                                                             costs; `turn <offset> <n>` for a loop,
+//!                                                             the JUMPI that ends a turn and a
+//!                                                             turn's gas; `side <offset> <n> <m>` for
+//!                                                             a branch, what a call costs less than
+//!                                                             the costlier path where its JUMPI is
+//!                                                             taken and where it is not; `ways
+//!                                                             <offset> <place>:<n> ...` for a JUMP by
+//!                                                             a table, the same for each place it
+//!                                                             goes; `revert <offset> <n> <m>` for a
+//!                                                             requirement, the gas up to its JUMPI
+//!                                                             not taken and of the revert after it.
+//!                                                             Every call must cost what the model
+//!                                                             says of the way it took, memory apart:
+//!                                                             one that returns the costlier path
+//!                                                             less its sides and ways, one that
+//!                                                             reverts the two figures of its
+//!                                                             requirement; every turn of a loop must
+//!                                                             cost a turn; the most a call pays for
+//!                                                             memory must be the model's. Some call
+//!                                                             must return on the costlier path, or
+//!                                                             `path:any` says none can, and some
+//!                                                             call must take each loop a turn.
+//!                                                             Anything else fails
 //!   evmrun trace <code> <calldata hex>                        every instruction run: offset, name, gas
 //!   evmrun stretches <code> <calldata hex> <opcode> <n> ...   the gas of one call in stretches, cut
 //!                                                             after the <n>-th run of <opcode> for
@@ -54,7 +75,7 @@
 use evmrun::{from_hex, load_code, to_hex, Outcome, World};
 use revm::bytecode::opcode::OpCode;
 use revm::primitives::{uint, Address, U256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// BN254 scalar field modulus: inputs cluster around it to hit reduction edges.
 const PRIME: U256 = uint!(0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001_U256);
@@ -365,82 +386,224 @@ fn split_runs(code: &str, words: usize, count: usize, rest: &[String]) {
     );
 }
 
-/// The model's figures for a code beside its runs: see the top of this
-/// file. A loop's first turn in a call is not compared alone, since it pays
-/// for the memory the turns touch; the whole call is.
-fn cost_model(code: &str, figures: &str, words: usize, count: usize, rest: &[String]) {
-    let text = std::fs::read_to_string(figures).expect("gas file");
-    let (mut said, mut loops): (Option<u64>, Vec<(usize, i64)>) = (None, Vec::new());
-    for line in text.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        match parts[..] {
-            ["gas", gas] => said = Some(gas.parse().expect("gas")),
-            ["turn", at, gas] => loops.push((at.parse().expect("offset"), gas.parse().expect("gas"))),
-            _ => panic!("{figures}: {line}"),
+/// What memory of `bytes` bytes has cost in all.
+fn memory_gas(bytes: usize) -> i64 {
+    let words = bytes.div_ceil(32) as i64;
+    3 * words + words * words / 512
+}
+
+/// The optimizer's figures for a code (`<name>.gas`): see the top of this
+/// file.
+struct Model {
+    figures: String,
+    gas: i64,
+    /// What of `gas` is memory's; with no such line `gas` is the whole call's.
+    memory: Option<i64>,
+    /// The JUMPI that ends a turn of each loop, and a turn's gas.
+    loops: Vec<(usize, i64)>,
+    /// By the place of a JUMPI on a branch: what a call costs less than
+    /// the costlier path where it is taken, and where it is not.
+    sides: HashMap<usize, (i64, i64)>,
+    /// By the place of a JUMP by a table, and then by where it goes.
+    ways: HashMap<usize, HashMap<usize, i64>>,
+    /// By the place of a requirement's JUMPI: the gas up to it and with
+    /// it, and of the revert that follows.
+    reverts: HashMap<usize, (i64, i64)>,
+}
+
+/// What the calls run so far came to beside a model.
+struct Tally {
+    returned: usize,
+    reverted: usize,
+    /// Calls that return on the costlier path.
+    dearest: usize,
+    /// The most a call that returns paid for memory.
+    memory: i64,
+    /// For each loop the cheapest and the dearest turn, and how many were compared.
+    turns: Vec<(i64, i64, usize)>,
+    /// The ways taken: a JUMPI with 1 where it was taken, a JUMP with where it went.
+    taken: HashSet<(usize, usize)>,
+    wrong: Vec<String>,
+}
+
+impl Model {
+    fn read(figures: &str) -> Model {
+        let text = std::fs::read_to_string(figures).expect("gas file");
+        let number = |word: &str| -> i64 { word.parse().unwrap_or_else(|_| panic!("{figures}: {word}")) };
+        let (mut gas, mut memory, mut loops) = (None, None, Vec::new());
+        let (mut sides, mut ways, mut reverts) = (HashMap::new(), HashMap::new(), HashMap::new());
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            match parts[..] {
+                ["gas", said] => gas = Some(number(said)),
+                ["memory", said] => memory = Some(number(said)),
+                ["turn", at, said] => loops.push((number(at) as usize, number(said))),
+                ["side", at, taken, other] => drop(sides.insert(number(at) as usize, (number(taken), number(other)))),
+                ["revert", at, upto, tail] => drop(reverts.insert(number(at) as usize, (number(upto), number(tail)))),
+                ["ways", at, ref places @ ..] => {
+                    let places = places.iter().map(|place| place.split_once(':').unwrap_or_else(|| panic!("{figures}: {line}")));
+                    ways.insert(number(at) as usize, places.map(|(place, less)| (number(place) as usize, number(less))).collect());
+                }
+                _ => panic!("{figures}: {line}"),
+            }
+        }
+        Model { figures: figures.to_string(), gas: gas.expect("a gas line"), memory, loops, sides, ways, reverts }
+    }
+
+    fn tally(&self) -> Tally {
+        Tally { returned: 0, reverted: 0, dearest: 0, memory: 0, turns: vec![(i64::MAX, 0, 0); self.loops.len()], taken: HashSet::new(), wrong: Vec::new() }
+    }
+
+    /// Call `n` beside the model: the gas of its steps, with what each
+    /// pays for memory taken out and an EXP counted at an exponent of
+    /// one byte, as the model prices it, must be the model's for the
+    /// way the call took. Each turn of a loop must cost a turn.
+    fn compare(&self, n: usize, outcome: &Outcome, profile: &evmrun::Profile, tally: &mut Tally) {
+        let figures = &self.figures;
+        if outcome.error.is_some() && !outcome.reverted {
+            tally.wrong.push(format!("call {n} ends in {}", outcome.error.as_deref().unwrap_or("an error")));
+            return;
+        }
+        // The gas so far without memory's; what the turns beyond one for
+        // each time a loop is entered come to; what the ways taken cost
+        // less than the costlier ones; and what memory has cost.
+        let (mut spent, mut beyond, mut less, mut paid) = (0i64, 0i64, 0i64, 0i64);
+        // Since the loop's JUMPI was last taken: `spent`, `beyond` and `less` then.
+        let mut open: Vec<Option<(i64, i64, i64)>> = vec![None; self.loops.len()];
+        // The requirement that failed: its place, the gas up to it at the
+        // costlier way's price, and the model's two figures.
+        let mut failed: Option<(usize, i64, i64, i64)> = None;
+        for (i, &(pc, op, gas)) in profile.steps.iter().enumerate() {
+            let memory = memory_gas(profile.memory[i]);
+            spent += if op == 0x0a { 60 } else { gas as i64 - (memory - paid) };
+            paid = memory;
+            let next = profile.steps.get(i + 1).map(|step| step.0);
+            let jumped = next.is_some_and(|next| next != pc + 1);
+            if let Some(&(taken, other)) = self.sides.get(&pc) {
+                assert_eq!(op, 0x57, "{figures}: offset {pc} is no JUMPI");
+                less += if jumped { taken } else { other };
+                tally.taken.insert((pc, jumped as usize));
+            }
+            if let Some(places) = self.ways.get(&pc) {
+                assert_eq!(op, 0x56, "{figures}: offset {pc} is no JUMP");
+                match next.and_then(|next| places.get(&next).map(|&gas| (next, gas))) {
+                    Some((next, gas)) => {
+                        less += gas;
+                        tally.taken.insert((pc, next));
+                    }
+                    None => tally.wrong.push(format!("call {n}: the jump at {pc} goes to {next:?}, a place the model has not")),
+                }
+            }
+            if let Some(&(upto, tail)) = self.reverts.get(&pc) {
+                assert_eq!(op, 0x57, "{figures}: offset {pc} is no JUMPI");
+                if !jumped {
+                    failed = Some((pc, spent - beyond + less, upto, tail));
+                }
+            }
+            let Some(l) = self.loops.iter().position(|&(at, _)| at == pc) else { continue };
+            assert_eq!(op, 0x57, "{figures}: offset {pc} is no JUMPI");
+            if let Some((then, was, lower)) = open[l].take() {
+                let turn = spent - then - (beyond - was) + (less - lower);
+                tally.turns[l] = (tally.turns[l].0.min(turn), tally.turns[l].1.max(turn), tally.turns[l].2 + 1);
+            }
+            beyond += if jumped { self.loops[l].1 } else { -self.loops[l].1 };
+            if jumped {
+                open[l] = Some((spent, beyond, less));
+            }
+        }
+        let path = spent - beyond + less;
+        if outcome.reverted {
+            tally.reverted += 1;
+            match failed {
+                Some((pc, upto, model, _)) if upto != model => tally.wrong.push(format!("call {n} reverts at {pc}: {upto} up to there at the costlier way's price, the model {model}")),
+                Some((pc, upto, _, tail)) if path - upto != tail => tally.wrong.push(format!("call {n} reverts at {pc}: the revert costs {}, the model {tail}", path - upto)),
+                Some(_) => {}
+                None => tally.wrong.push(format!("call {n} reverts where the model has no requirement")),
+            }
+            return;
+        }
+        tally.returned += 1;
+        tally.dearest += (less == 0) as usize;
+        tally.memory = tally.memory.max(paid);
+        // With no line for memory the model's figure is the whole call's.
+        let (run, model) = match self.memory {
+            Some(memory) => (path, self.gas - memory),
+            None => (path + paid, self.gas),
+        };
+        if run != model {
+            tally.wrong.push(format!("call {n} returns: {run} at the costlier way's price, the model {model} ({less} less by the ways it took, {beyond} for its turns)"));
+        }
+        if self.memory.is_some_and(|memory| paid > memory) {
+            tally.wrong.push(format!("call {n} pays {paid} for memory, the model {} at most", self.memory.unwrap_or(0)));
         }
     }
-    let said = said.expect("a gas line");
-    let Cases { selector, cases, others, sent } = cases(words, count, rest);
+
+    /// The turns compared; a loop whose turns were not all the model's is wrong.
+    fn turns(&self, tally: &mut Tally) -> usize {
+        for (&(pc, gas), &(least, most, compared)) in self.loops.iter().zip(&tally.turns) {
+            if compared > 0 && (least != gas || most != gas) {
+                tally.wrong.push(format!("a turn of the loop at {pc} is {gas} in the model and {least} to {most} in {compared} turns run"));
+            }
+        }
+        tally.turns.iter().map(|turn| turn.2).sum()
+    }
+
+    /// The ways the model prices, and how many of them no call took.
+    fn ways(&self, tally: &Tally) -> (usize, usize) {
+        let all: Vec<(usize, usize)> = self.sides.keys().flat_map(|&pc| [(pc, 0), (pc, 1)]).chain(self.ways.iter().flat_map(|(&pc, places)| places.keys().map(move |&place| (pc, place)))).collect();
+        (all.len(), all.iter().filter(|way| !tally.taken.contains(way)).count())
+    }
+}
+
+/// Say what differs from the model and stop, if anything does.
+fn refuse(code: &str, tally: &Tally) {
+    if tally.wrong.is_empty() {
+        return;
+    }
+    println!("MODEL: {code}: {} calls or loops differ from the model", tally.wrong.len());
+    tally.wrong.iter().take(12).for_each(|line| println!("MODEL:   {line}"));
+    std::process::exit(1);
+}
+
+/// The model's figures for a code beside its runs: see the top of this file.
+fn cost_model(code: &str, figures: &str, words: usize, count: usize, rest: &[String]) {
+    let model = Model::read(figures);
+    // `path:any` where no call can be made to take the costlier path.
+    let (any, rest): (Vec<String>, Vec<String>) = rest.iter().cloned().partition(|arg| arg == "path:any");
+    let Cases { selector, cases, others, sent } = cases(words, count, &rest);
     let mut at = world(code, &others);
     if !sent.is_zero() {
         at = at.sending(sent);
     }
-    // The dearest call, and for each loop the cheapest and the dearest
-    // turn with how many were compared.
-    let (mut dearest, mut runs) = (0i64, 0usize);
-    let mut turns: Vec<(i64, i64, usize)> = vec![(i64::MAX, 0, 0); loops.len()];
-    for (body, _) in &cases {
+    let mut tally = model.tally();
+    for (n, (body, _)) in cases.iter().enumerate() {
         let mut input = selector.clone();
         input.extend(body);
         let (outcome, profile) = at.profile(&input);
-        if outcome.error.is_some() {
-            continue;
-        }
-        runs += 1;
-        // Turns beyond one for each time a loop is entered, in gas.
-        let mut beyond = 0i64;
-        let mut spent = 0i64;
-        // Since the loop's JUMPI was last taken: the gas then and `beyond`.
-        let mut open: Vec<Option<(i64, i64)>> = vec![None; loops.len()];
-        let mut first = vec![true; loops.len()];
-        for (i, &(pc, op, gas)) in profile.steps.iter().enumerate() {
-            spent += gas as i64;
-            let Some(l) = loops.iter().position(|&(at, _)| at == pc) else { continue };
-            assert_eq!(op, 0x57, "{figures}: offset {pc} is no JUMPI");
-            let taken = profile.steps.get(i + 1).is_some_and(|next| next.0 != pc + 1);
-            if let Some((then, was)) = open[l].take() {
-                if !std::mem::take(&mut first[l]) {
-                    let turn = spent - then - (beyond - was);
-                    turns[l] = (turns[l].0.min(turn), turns[l].1.max(turn), turns[l].2 + 1);
-                }
-            }
-            beyond += if taken { loops[l].1 } else { -loops[l].1 };
-            if taken {
-                open[l] = Some((spent, beyond));
-            }
-        }
-        assert_eq!(spent, outcome.gas as i64, "the steps' gas is the call's");
-        dearest = dearest.max(spent - beyond);
+        model.compare(n, &outcome, &profile, &mut tally);
     }
-    let mut wrong = false;
-    if runs == 0 || dearest != said as i64 {
-        println!("MODEL: {code}: the costlier path is {said} in the model and {dearest} in the dearest of {runs} calls that return");
-        wrong = true;
-    }
-    for (&(pc, gas), &(least, most, compared)) in loops.iter().zip(&turns) {
-        if compared == 0 {
-            println!("MODEL: {code}: no call takes the loop at {pc} two turns");
-            wrong = true;
-        } else if least != gas || most != gas {
-            println!("MODEL: {code}: a turn of the loop at {pc} is {gas} in the model and {least} to {most} in {compared} turns run");
-            wrong = true;
+    let compared = model.turns(&mut tally);
+    for (&(pc, _), turn) in model.loops.iter().zip(&tally.turns) {
+        if turn.2 == 0 {
+            tally.wrong.push(format!("no call takes the loop at {pc} one turn"));
         }
     }
-    if wrong {
-        std::process::exit(1);
+    if tally.returned > 0 && model.memory.is_some_and(|memory| tally.memory != memory) {
+        tally.wrong.push(format!("memory is {} in the model and {} in the call that pays most for it", model.memory.unwrap_or(0), tally.memory));
     }
-    let compared: usize = turns.iter().map(|turn| turn.2).sum();
-    println!("the model agrees: gas {said} on the costlier path of {runs} calls that return, {compared} turns of {} loops", loops.len());
+    if tally.dearest == 0 && any.is_empty() {
+        tally.wrong.push(format!("no call that returns takes the costlier path, {} in the model", model.gas));
+    }
+    refuse(code, &tally);
+    let (ways, idle) = model.ways(&tally);
+    println!(
+        "the model agrees: gas {} on the costlier path; {} calls that return, {} of them on it, and {} that revert, each at the price of the way it took ({idle} ways of {ways} no call took); {compared} turns of {} loops",
+        model.gas,
+        tally.returned,
+        tally.dearest,
+        tally.reverted,
+        model.loops.len()
+    );
 }
 
 fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String]) {
@@ -450,11 +613,24 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
     if !sent.is_zero() {
         (a, b) = (a.sending(sent), b.sending(sent));
     }
+    // Where the optimizer's figures lie beside the second code, each of
+    // its calls is held to them as `cost` holds one.
+    let figures = std::path::Path::new(code_b).with_extension("gas");
+    let model = figures.is_file().then(|| Model::read(&figures.to_string_lossy()));
+    let mut tally = model.as_ref().map(Model::tally);
     let (mut gas_a, mut gas_b, mut reverts) = (0u64, 0u64, 0usize);
     for (round, (body, expected)) in cases.iter().enumerate() {
         let mut input = selector.clone();
         input.extend(body);
-        let (out_a, out_b) = (a.call(&input), b.call(&input));
+        let out_a = a.call(&input);
+        let out_b = match (&model, &mut tally) {
+            (Some(model), Some(tally)) => {
+                let (out_b, profile) = b.profile(&input);
+                model.compare(round, &out_b, &profile, tally);
+                out_b
+            }
+            _ => b.call(&input),
+        };
         // A revert on both sides agrees; running out of gas or a bad opcode never does.
         let halted = |out: &Outcome| out.error.is_some() && !out.reverted;
         let unexpected = expected.as_ref().is_some_and(|(reverts, want)| out_a.reverted != *reverts || *want != out_a.output);
@@ -472,9 +648,17 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
         gas_a += out_a.gas;
         gas_b += out_b.gas;
     }
+    let held = match (&model, &mut tally) {
+        (Some(model), Some(tally)) => {
+            model.turns(tally);
+            refuse(code_b, tally);
+            "; B at its model's price on each call"
+        }
+        _ => "",
+    };
     let count = cases.len().max(1);
     println!(
-        "{} inputs agree, {reverts} of them reverting. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3})",
+        "{} inputs agree, {reverts} of them reverting. sizes A={}B B={}B, mean gas A={} B={} (B/A={:.3}){held}",
         cases.len(),
         bytes_a.len(),
         bytes_b.len(),

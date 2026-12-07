@@ -83,12 +83,13 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
 
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's.
+cost: diff
 	mkdir -p out
 	$(INPUTS) climb8 5000 > out/climb8.txt
 	$(INPUTS) climb 5000 > out/climb.txt

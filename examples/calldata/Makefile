@@ -49,13 +49,14 @@ tamper: lean
 
 # Random words are no array, so calls laid out as Solidity's ABI lays an
 # array out go first, each with the answer.
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn. The calls
-# are arrays of many lengths, so each loop takes two turns in some.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's. The calls are arrays of many lengths, so each loop takes a turn in
+# some.
+cost: diff
 	mkdir -p out
 	$(INPUTS) sum 5000 > out/sum.txt
 	$(INPUTS) horner 5000 > out/horner.txt

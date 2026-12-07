@@ -54,13 +54,14 @@ diff: tools harness
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 5000 $(REQUIRE) in:out/points-require.txt
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 1000 deadbeef
 
-# The optimizer's cost model beside revm. `adder` writes beside each code
-# what its model says a call costs (`<name>.gas`: the costlier path with one
-# turn of each loop, and a turn of each loop), and the dearest call run,
-# counted as one turn of each loop, must cost exactly that, and every turn
-# run after a call's first what the model says of a turn. The costlier
-# path is a point on the curve, which the points written first reach.
-cost: tools
+# The optimizer's cost model beside revm. `adder` writes beside each code what
+# its model says a call costs (`<name>.gas`), and `diff` holds each call of a
+# code to it at the price of the way the call took, a revert and every turn of
+# a loop among them. Here some call must also return on the costlier path,
+# each loop be taken a turn, and the most a call pays for memory be the
+# model's. The costlier path is a point on the curve, which the points written
+# first reach.
+cost: diff
 	mkdir -p out
 	$(POINTS) 1000 > out/points.txt
 	$(POINTS) 1000 require > out/points-require.txt

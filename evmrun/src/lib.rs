@@ -9,7 +9,7 @@ use revm::context::{Context, TxEnv};
 use revm::database::{CacheDB, EmptyDB};
 use revm::inspector::inspectors::GasInspector;
 use revm::interpreter::interpreter::EthInterpreter;
-use revm::interpreter::interpreter_types::Jumps;
+use revm::interpreter::interpreter_types::{Jumps, MemoryTr};
 use revm::interpreter::Interpreter;
 use revm::primitives::hardfork::SpecId;
 use revm::primitives::{address, Address, Bytes, TxKind, U256};
@@ -39,6 +39,8 @@ pub struct Profile {
     pub ops: BTreeMap<&'static str, (u64, u64)>,
     /// Every instruction run, in order: its offset, its opcode, its gas.
     pub steps: Vec<(usize, u8, u64)>,
+    /// The length of memory after each of them, in bytes.
+    pub memory: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -64,6 +66,7 @@ impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
         entry.0 += gas.last_gas_cost();
         entry.1 += 1;
         self.profile.steps.push((self.pc, self.opcode, gas.last_gas_cost()));
+        self.profile.memory.push(interp.memory.size());
     }
 }
 

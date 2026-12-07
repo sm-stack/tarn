@@ -117,15 +117,55 @@ pub struct Structured {
     /// Each loop whose count is an input, the functions' among them: where
     /// in `code` the JUMPI at the end of a turn lies, and a turn's gas.
     pub loops_at: Vec<(usize, u32)>,
+    /// Each jump at which a call may leave the costlier path, the
+    /// functions' among them, by its place in `code`.
+    pub marks: Vec<(usize, Mark)>,
+    /// What of `gas` is paid for memory, up to the highest byte touched.
+    pub memory: u64,
+}
+
+/// What the model says of a jump where a call may go another way than the
+/// costlier path does. A place is an offset in the code.
+#[derive(Clone)]
+pub enum Mark {
+    /// The JUMPI of a branch: what a call that takes it costs less than
+    /// the costlier path, and one that does not.
+    Side(u32, u32),
+    /// A JUMP by a table: each place it leads to, with what a call that
+    /// goes there costs less. A label until the code is whole.
+    Ways(Vec<(usize, u32)>),
+    /// The JUMPI of a requirement: the gas of the costlier path up to it
+    /// and with it where it is not taken, and of the revert that follows.
+    Revert(u32, u32),
+}
+
+impl Mark {
+    /// The same in code that starts `by` bytes further on.
+    fn moved(&self, by: usize) -> Mark {
+        match self {
+            Mark::Ways(ways) => Mark::Ways(ways.iter().map(|&(place, less)| (place + by, less)).collect()),
+            other => other.clone(),
+        }
+    }
 }
 
 impl Structured {
     /// What the model says the code costs, for a check against a run:
-    /// the costlier path with one turn of each loop, and a turn of each
-    /// loop with the place of the JUMPI that ends it.
+    /// the costlier path with one turn of each loop and what of it is
+    /// memory's, a turn of each loop with the place of the JUMPI that
+    /// ends it, and each jump where a call may leave that path (`Mark`).
     pub fn model(&self) -> String {
         let turns: String = self.loops_at.iter().map(|(at, gas)| format!("turn {at} {gas}\n")).collect();
-        format!("gas {}\n{turns}", self.gas)
+        let marks: String = self
+            .marks
+            .iter()
+            .map(|(at, mark)| match mark {
+                Mark::Side(taken, other) => format!("side {at} {taken} {other}\n"),
+                Mark::Ways(ways) => format!("ways {at}{}\n", ways.iter().map(|(place, less)| format!(" {place}:{less}")).collect::<String>()),
+                Mark::Revert(upto, tail) => format!("revert {at} {upto} {tail}\n"),
+            })
+            .collect();
+        format!("gas {}\nmemory {}\n{turns}{marks}", self.gas, self.memory)
     }
 }
 
@@ -369,13 +409,15 @@ struct Emitter<'a> {
     /// the other side's code does not fall past.
     apart: Vec<Apart>,
     /// The code set aside while a piece is laid out apart, with how long
-    /// `placed`, `fixups`, `calls` and `ways` were.
-    aside: Vec<(Vec<u8>, usize, usize, usize, usize)>,
+    /// `placed`, `fixups`, `calls`, `ways` and `marks` were.
+    aside: Vec<(Vec<u8>, usize, usize, usize, usize, usize)>,
     /// Places holding a byte of a jump's table: how far the second label
     /// lies past the first.
     ways: Vec<(usize, usize, usize)>,
     /// See `Structured::loops_at`.
     loops_at: Vec<(usize, u32)>,
+    /// See `Structured::marks`: the places of a jump by a table are labels.
+    marks: Vec<(usize, Mark)>,
     /// What every path needs first, where it is scheduled with the first
     /// operations of the kernel and not before them: a kernel with a jump
     /// by a table, whose table may then lie under a word loaded here.
@@ -389,6 +431,7 @@ struct Apart {
     fixups: Vec<(usize, usize)>,
     calls: Vec<(usize, usize)>,
     ways: Vec<(usize, usize, usize)>,
+    marks: Vec<(usize, Mark)>,
 }
 
 /// Where the sides of a branch meet: the layout the first side to get there
@@ -408,6 +451,22 @@ fn instructions(bytes: &[u8]) -> usize {
         count += 1;
     }
     count
+}
+
+/// The gas of the code that reverts with a requirement's data, memory
+/// aside: its pushes, shifts and stores, 3 each and 2 for a PUSH0; REVERT
+/// is free.
+fn revert_gas(bytes: &[u8]) -> u32 {
+    let (mut at, mut gas) = (0, 0);
+    while at < bytes.len() {
+        gas += match bytes[at] {
+            0x5f => 2,
+            0xfd => 0,
+            _ => 3,
+        };
+        at += if (0x60..=0x7f).contains(&bytes[at]) { bytes[at] as usize - 0x5e } else { 1 };
+    }
+    gas
 }
 
 /// What the outputs reach, never following the edge from `skip.0` to its
@@ -464,18 +523,19 @@ impl<'a> Emitter<'a> {
 
     /// What is laid out from here on goes after the rest of the code.
     fn set_apart(&mut self) {
-        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len()));
+        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len(), self.marks.len()));
     }
 
     /// Back to where the code was left.
     fn rejoin(&mut self) {
-        let (code, placed, fixups, calls, ways) = self.aside.pop().expect("code was set aside");
+        let (code, placed, fixups, calls, ways, marks) = self.aside.pop().expect("code was set aside");
         let apart = Apart {
             code: std::mem::replace(&mut self.code, code),
             placed: self.placed.split_off(placed),
             fixups: self.fixups.split_off(fixups),
             calls: self.calls.split_off(calls),
             ways: self.ways.split_off(ways),
+            marks: self.marks.split_off(marks),
         };
         self.apart.push(apart);
     }
@@ -491,6 +551,7 @@ impl<'a> Emitter<'a> {
             self.fixups.extend(apart.fixups.into_iter().map(|(at, label)| (from + at, label)));
             self.calls.extend(apart.calls.into_iter().map(|(at, function)| (from + at, function)));
             self.ways.extend(apart.ways.into_iter().map(|(at, base, to)| (from + at, base, to)));
+            self.marks.extend(apart.marks.into_iter().map(|(at, mark)| (from + at, mark)));
         }
     }
 
@@ -671,6 +732,7 @@ impl<'a> Emitter<'a> {
         let holds = self.label();
         self.push_label(holds);
         self.cut(&format!("REQUIRE {}", self.position[id]));
+        let jumpi = self.code.len();
         self.code.push(0x57);
         // PUSH2 and the JUMPI not taken; what the revert itself costs is the data's.
         self.paths.push(at.cost + 13);
@@ -691,6 +753,7 @@ impl<'a> Emitter<'a> {
         self.code.push(0x5f);
         self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
         self.code.push(0xfd);
+        self.marks.push((jumpi, Mark::Revert(at.cost + 13, revert_gas(&self.code[before..]))));
         self.place(holds);
         // PUSH2, JUMPI and the JUMPDEST.
         Ok(At { stack: at.stack, cost: at.cost + 14 })
@@ -952,6 +1015,8 @@ impl<'a> Emitter<'a> {
         let to_taken = self.label();
         self.push_label(to_taken);
         self.cut(&format!("FORK {}", self.position[c as usize]));
+        let (mark, from) = (self.marks.len(), join.costs.len());
+        self.marks.push((self.code.len(), Mark::Side(0, 0)));
         self.code.push(0x57);
 
         // What each side still reads: everything ahead but the other side.
@@ -974,6 +1039,7 @@ impl<'a> Emitter<'a> {
         self.plan.push("ELSE".into());
         let start = At { stack: at.stack.clone(), cost: at.cost + 13 };
         self.side(other, start, &mut need_other, Vec::new(), ends(self, y), join, apart && falls)?;
+        let between = join.costs.len();
 
         self.plan.push("THEN".into());
         if apart {
@@ -985,6 +1051,12 @@ impl<'a> Emitter<'a> {
         if apart {
             self.rejoin();
         }
+        // What each side costs at most, to where the sides meet: a call
+        // that goes the cheaper way costs that much less than the model's.
+        let most = |costs: &[u32]| costs.iter().copied().max().expect("a side has a way through");
+        let (not_taken, is_taken) = (most(&join.costs[from..between]), most(&join.costs[between..]));
+        let top = not_taken.max(is_taken);
+        self.marks[mark].1 = Mark::Side(top - is_taken, top - not_taken);
 
         // Whether both sides hold a word as it is, or a field element.
         self.plan.push(format!("JOIN {}", self.position[id]));
@@ -1108,7 +1180,10 @@ impl<'a> Emitter<'a> {
             })
             .collect();
         let mut targets = vec![0usize; sides.len()];
+        // What each side costs at most, to where the sides meet.
+        let mut most = vec![0u32; sides.len()];
         for (nth, &j) in order.iter().enumerate() {
+            let from = join.costs.len();
             self.plan.push(format!("CASE {j}"));
             let label = self.label();
             labels[j] = label;
@@ -1150,7 +1225,11 @@ impl<'a> Emitter<'a> {
                 *join.costs.last_mut().expect("the side's gas") -= 12;
                 direct[j] = true;
             }
+            most[j] = join.costs[from..].iter().copied().max().expect("a side has a way through");
         }
+        let top = most.iter().copied().max().expect("a chain has sides");
+        let ways = (0..sides.len()).map(|j| (if direct[j] { join.label } else { labels[j] }, top - most[j])).collect();
+        self.marks.push((jump_at, Mark::Ways(ways)));
         if direct.iter().any(|&d| d) {
             let to = |j: usize| if direct[j] { join.label } else { labels[j] };
             let side_of = |value: usize| switch.links.iter().position(|link| link.1 == value).unwrap_or(depth);
@@ -1321,6 +1400,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         }
         main.calls.extend(function.built.calls.iter().map(|&(at, called)| (start + at, called)));
         main.loops_at.extend(function.built.loops_at.iter().map(|&(at, gas)| (start + at, gas)));
+        main.marks.extend(function.built.marks.iter().map(|(at, mark)| (start + at, mark.moved(start))));
         main.refs.extend(function.built.refs.iter().map(|&(at, offset)| (start + at, main.data.len() + offset)));
         main.data.extend(&function.built.data);
     }
@@ -2180,6 +2260,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         aside: Vec::new(),
         ways: Vec::new(),
         loops_at: Vec::new(),
+        marks: Vec::new(),
         lead: Vec::new(),
     };
     let prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
@@ -2196,6 +2277,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     // Where the memory of its own that it touches ends: its tables, and
     // the hashes its calls write into.
     let table_end = if memory_top > fed_top || !fed.is_empty() { memory_top } else { 0 };
+    let mut memory = 0;
     let gas = match &frame {
         None => {
             let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
@@ -2215,7 +2297,8 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             // The length and the offset pushed, the first a PUSH0 where
             // nothing is returned.
             let end = if low.outputs.is_empty() { 4 } else { 5 };
-            at.cost as u64 + end + memory_gas(top.div_ceil(32) as u64)
+            memory = memory_gas(top.div_ceil(32) as u64);
+            at.cost as u64 + end + memory
         }
         Some((start, end)) => {
             // The entry is a JUMPDEST; the last piece ends at the JUMP back.
@@ -2266,5 +2349,14 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         };
         e.code[at] = offset;
     }
-    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at })
+    // The places a jump by a table leads to, within this code.
+    let marks = e
+        .marks
+        .into_iter()
+        .map(|(at, mark)| match mark {
+            Mark::Ways(ways) => (at, Mark::Ways(ways.into_iter().map(|(label, less)| (e.labels[label] - e.base, less)).collect())),
+            mark => (at, mark),
+        })
+        .collect();
+    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory })
 }
