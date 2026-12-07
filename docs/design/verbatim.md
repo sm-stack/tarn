@@ -62,6 +62,18 @@ first. Not fixed.
 
 ## A fragment with a proof: the design, not built
 
+Decided on 2026-12-07: measured, and not to be built. Three reasons.
+Against a library solc inlines, the fragments made by hand differ from
+it by 1 to 5 in a hundred (below). The user's contract is then built
+from Yul, not from its Solidity source. And the statement covers the
+fragment alone: the rest of the contract, and how the fragment is
+reached and left, stay solc's. The tool's place is the function large
+enough that the price of a call is lost in it; the default form, a
+contract of its own, is the one that is worked on. What follows is
+kept as the record of what was measured and of the design that was
+weighed. `adder inline`'s counting of braces in comments (above) is
+left as it is.
+
 - What a fragment is. A function's code already has the statement
   wanted, `fn<i>_returns` (`calls.md`): entered with the arguments over
   anything, it comes to the return address with the results over the
