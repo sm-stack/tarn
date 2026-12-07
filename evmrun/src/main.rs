@@ -11,7 +11,8 @@
 //!                                                             in:<file> runs its inputs first, one a line
 //!                                                             as hex, each with what both must do if a
 //!                                                             second word follows: the output as hex,
-//!                                                             or `revert` for a revert with no data;
+//!                                                             `revert` for a revert with no data, or
+//!                                                             `revert:<hex>` for one with that data;
 //!                                                             value:<n> sends that much with every call
 //!   evmrun split <code> <nwords> <count> [...]                where the gas goes, a mean over the
 //!                                                             inputs `diff` would run with the same
@@ -144,8 +145,8 @@ fn prof(code: &str, input: &str) {
 struct Cases {
     selector: Vec<u8>,
     /// Each input's body, and what both sides must do when that is stated:
-    /// return these bytes, or (`None`) revert with no data.
-    cases: Vec<(Vec<u8>, Option<Option<Vec<u8>>>)>,
+    /// whether they revert, and the bytes they return or revert with.
+    cases: Vec<(Vec<u8>, Option<(bool, Vec<u8>)>)>,
     others: Vec<String>,
     sent: U256,
 }
@@ -166,13 +167,19 @@ fn cases(words: usize, count: usize, rest: &[String]) -> Cases {
     let sent = sent.first().map_or(U256::ZERO, |arg| U256::from(arg[6..].parse::<u64>().expect("value")));
     let (others, selector): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.contains('='));
     let selector = selector.first().map(|hex| from_hex(hex)).unwrap_or_default();
-    let mut cases: Vec<(Vec<u8>, Option<Option<Vec<u8>>>)> = Vec::new();
+    let mut cases: Vec<(Vec<u8>, Option<(bool, Vec<u8>)>)> = Vec::new();
     for file in &given {
         let text = std::fs::read_to_string(&file[3..]).expect("input file");
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let mut parts = line.split_whitespace();
             let body = from_hex(parts.next().expect("input"));
-            cases.push((body, parts.next().map(|want| (want != "revert").then(|| from_hex(want)))));
+            cases.push((
+                body,
+                parts.next().map(|want| match want.strip_prefix("revert") {
+                    Some(data) => (true, from_hex(data.trim_start_matches(':'))),
+                    None => (false, from_hex(want)),
+                }),
+            ));
         }
     }
     let mut rng = Rng(0x9e3779b97f4a7c15);
@@ -445,16 +452,13 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
         let (out_a, out_b) = (a.call(&input), b.call(&input));
         // A revert on both sides agrees; running out of gas or a bad opcode never does.
         let halted = |out: &Outcome| out.error.is_some() && !out.reverted;
-        let unexpected = match expected {
-            Some(Some(want)) => out_a.reverted || *want != out_a.output,
-            Some(None) => !out_a.reverted || !out_a.output.is_empty(),
-            None => false,
-        };
+        let unexpected = expected.as_ref().is_some_and(|(reverts, want)| out_a.reverted != *reverts || *want != out_a.output);
         if halted(&out_a) || halted(&out_b) || out_a.reverted != out_b.reverted || out_a.output != out_b.output || unexpected {
             println!("MISMATCH at {round}\n in={}\n A: {}\n B: {}", to_hex(&input), describe(&out_a), describe(&out_b));
             match expected {
-                Some(Some(want)) => println!(" expected: {}", to_hex(want)),
-                Some(None) => println!(" expected: a revert with no data"),
+                Some((false, want)) => println!(" expected: {}", to_hex(want)),
+                Some((true, want)) if want.is_empty() => println!(" expected: a revert with no data"),
+                Some((true, want)) => println!(" expected: a revert with {}", to_hex(want)),
                 None => {}
             }
             std::process::exit(1);
