@@ -222,6 +222,13 @@ each was measured.
   reader that loads. In a function the word is a parameter and the
   branch is laid out. Met in a piece cut from the trial, not in a
   function held out, whose tests are all computed.
+- The time to build, the binary before and the one after, one after the
+  other, each directory's `adder lean` commands, user seconds, twice:
+  `tests/control` 3.65 and 3.61, then 3.93 and 3.80; `examples/sphincs`
+  31.77 and 34.14, then 34.50 and 34.94; `examples/poseidon2` 54.69 and
+  54.30, then 58.72 and 55.54; `examples/math` 19.52 and 19.78, then
+  20.28 and 19.84. No difference above what two runs of one binary
+  differ by: the first run shared the machine with a compile.
 
 ## Not laid out
 
@@ -233,3 +240,67 @@ each was measured.
   function's (`FailsAt`), and the same in `FnRel` and in the reader.
   Until then a function gives the condition as a result and the caller
   requires it.
+
+## A requirement in a function: two ways, evaluated and not built
+
+Evaluated on 2026-12-07 with probes outside the repository; nothing
+was changed.
+
+- The way above. What it takes, estimated from the definitions named:
+  in `Lang.lean` a body with its own requirements and `outcomeOf`
+  going through a call's, body below body as `loopsBelow` does (35 to
+  50 lines, trusted for a kernel written with `Build`); `FnCode`'s
+  second way out and the same in `call_core`, `call_to` and `call_in`
+  (60 to 80 in `Call.lean`); `FailsAt` with a call among the
+  requirements and its three lemmas (25 in `Sound.lean`); `FnRel` and
+  a `reqsOk` for a body (60 to 100 in `Refine.lean`); `Prog.fn` with a
+  requirement and the reader (100 to 150 in `Expr.lean` and
+  `Read.lean`); the generator, which now throws "a requirement inside
+  a function or a turn of a loop" (40 to 60); the optimizer (80 to
+  150). About 400 to 600 lines. For a function read from an ordinary
+  one nothing trusted is added: the source is a function that takes
+  what follows it and returns an `Outcome`, as below, marked
+  `@[plain_fn]`.
+- A smaller way that works today. A helper that is not `@[plain_fn]`
+  takes the rest of the function and asks before it:
+
+      def checkedDiv (a b : Nat) (rest : Nat → Outcome) : Outcome :=
+        .require (wlt 0 b) [] <| rest (wdiv a b)
+
+      def twice (a b : Nat) : Outcome :=
+        checkedDiv a b fun q =>
+        checkedDiv b q fun r =>
+        .returns [r]
+
+  The reader writes the helper out where it is called and reads the
+  function as one with two requirements. Measured: read, laid out (39
+  B, model 88), the artifact file generated and checked (0.8 s). No
+  file changes and nothing is added to what is read: the function, as
+  written, is what the theorem states.
+- What that way does not do. The code is written out at each call:
+  no code is shared, as for any helper that is not `@[plain_fn]`. And
+  the helper cannot be called on one side of a choice: the reader has
+  no choice between two outcomes (`if t = 0 then .returns [a] else
+  checkedDiv a b ...` is refused: "the reader cannot read Nat.beq _ 0:
+  it recurses on what is not known"). `computeSwapStep` calls what
+  requires on one side of a test, in the amounts and in the next
+  price, so this way alone does not read it in the library's shape.
+- A choice between outcomes, read into what exists. Each requirement
+  of a side becomes one on `ite t c 1`, or on `ite t 1 c` for the
+  other side, the outputs an `ite` of the sides' outputs: at most one
+  side's requirements can fail, so their order across the sides is
+  free, and within a side it is kept. That is what `pickPair` is
+  written as by hand (above), done by the reader. Estimated: 40 to 80
+  lines of `Read.lean` and 50 to 100 of `Expr.lean` (a form of `Prog`
+  for the choice, and that its meaning is the flat one), nothing in
+  `Lang.lean`, `Check.lean` or `Sound.lean`, nothing trusted. It costs
+  a branch and a test a requirement where the library tests once.
+- Found on the way, not fixed: two requirements on one condition
+  (`checkedDiv a b` twice with the same `b`) are laid out, both
+  tested, and the generator refuses the kernel: "the kernel has no
+  requirement on node 3".
+- Recommended: the choice between outcomes in the reader first. With
+  the helper that takes what follows, it reads a library function
+  whose inner functions require, with no trusted line; the way through
+  `FnCode` is then for sharing the code of a function that requires,
+  a matter of size.

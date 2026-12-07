@@ -142,3 +142,55 @@ each was measured.
   matter: the fact about its node says so, with a bound. The lower check
   keeps no bound for a computed word, so the optimizer must not assume one
   there either.
+
+## Signed operations for an ordinary function: evaluated, not built
+
+`Plain.lean` says "Not here: signed arithmetic", so `expWad` was
+written with `Build` and the tick and `computeSwapStep` read a sign as
+a word's top bit (`testing.md`). Evaluated on 2026-12-07; no trusted
+file was touched.
+
+- What exists. `Lang.lean` defines `sdivW`, `smodW`, `sltW` and `sarW`
+  with `isNeg`, `mag` and `signed`, 25 lines, in arithmetic on natural
+  numbers with nothing of the kernel language in them. `Op.eval` and
+  `Evm.lean`'s SDIV, SMOD, SLT and SAR are those same definitions, and
+  `bin` in `Expr.lean` already maps the four instructions to them, so
+  `bin_eval` holds by `rfl` as it stands. `Sound.lean` has their bounds
+  (`sdivW_lt` and the rest).
+- The smallest change: four pairs in the reader's table `words`
+  (`Read.lean`, one line): `sdivW`, `smodW`, `sltW`, `sarW`. No
+  definition is added anywhere, `Expr.lean` needs nothing, and no
+  trusted file changes but the sentence of `Plain.lean`'s head that
+  says they are not there. A function is then written with `sdivW a b`,
+  and what its reader reads grows by those 25 lines of `Lang.lean`,
+  named in the list of what is read of it beside `W` and `Outcome`.
+  They are already read by whoever reads `Evm.lean` for a code that
+  runs a signed instruction. By reading `words`, `bin` and `bin_eval`;
+  not tried.
+- The other way: `wsdiv`, `wsmod`, `wslt`, `wsar` in `Plain.lean`,
+  defined a second time through integers (`Int.tdiv`, `Int.tmod`, a
+  comparison, a floor division by a power of two), and four lemmas in
+  `Expr.lean` that each is the `Lang.lean` one, in place of `rfl`.
+  About 20 lines more to read in `Plain.lean`, and 150 to 250 lines of
+  proof in Lean core without Mathlib (estimated from `sdivW_lt` to
+  `sarW_lt`, 25 lines for bounds alone; division and powers of two are
+  not `omega`'s). It buys a second definition to hold the first to. It
+  does not tie either to the EVM: both would still be checked against
+  revm by runs only.
+- Not there at all: SIGNEXTEND and SGT. SGT is SLT with its operands
+  exchanged, at no cost. SIGNEXTEND is a line in `Op`, `Op.arity`,
+  `Op.eval`, `instrOf` and `Evm.lean` and a case in `execI_op` and
+  `Op.eval_lt` (above): two trusted files. No held-out function needed
+  it: a narrow signed type arrives as a word with its sign spread.
+- Inputs to hold the definitions to revm, whichever way: the pairs
+  that `math`'s `ints` runs today on the edges of the signed range,
+  and as a function of its own: SDIV of -2^255 by -1 (the quotient
+  that does not fit: -2^255), by 0, of each sign by each; SMOD with
+  each sign of each operand (the sign of the first), by 0, of -2^255
+  by -1; SLT across the signs, of equal words, of -2^255 and 2^255-1;
+  SAR by 0, 1, 255, 256 and more of a word of each sign. `expWad`'s
+  runs (5,000 a file, six files, `testing.md`) hold SDIV, SAR and SLT
+  already on its own values.
+- Recommended: the table. It adds nothing to trust that is not read
+  today, and `math`'s `ints` rewritten as an ordinary function is its
+  user under `examples/`, with `expWad` the function held out.

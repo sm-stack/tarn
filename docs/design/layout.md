@@ -860,3 +860,79 @@ are the same bytes: its own region jumps by a table, so the rule does
 not reach it as it is. So it is not put in, and `accepts` stays a
 function: written out, the verifier's reverts are dearer without this
 (`accepts` written out, above).
+
+### A side of a branch that holds no code
+
+Evaluated and not built. A side of a branch that computes nothing still
+pays a jump: where it is the side not taken, `PUSH2 JUMP` over the
+other (11 gas) and the JUMPDEST it lands on.
+
+- Where it happens. No JUMPI of the 56 codes under `examples/` and
+  `tests/` has a side without code, taken or not (a scan of each code:
+  the bytes after a JUMPI and after the place it goes to). A side whose
+  region holds no operation, which many have, still pushes a constant
+  or drops what only the other side read. The one code with such sides
+  is the held-out tick, 20 of its 24 JUMPIs, each the side not taken:
+  `PUSH1 bit DUP3 AND PUSH2 JUMPI`, then `PUSH2 JUMP` on a clear bit
+  and `PUSH16 MUL PUSH1 SHR` at a JUMPDEST on a set one, 34 and 38 gas
+  (`evmrun trace`).
+- The side taken computes nothing. The JUMPI goes to the place the
+  sides meet and the other side falls into it. `cforkVal` asks nothing
+  of where a JUMPI goes and the generator follows a side of no steps
+  (`.seg` of 0), so by reading this is the optimizer alone, 50 to 80
+  lines of `structured.rs` (the scratch form is about 50 lines for both
+  cases, without the cost marks and without steering the layout so the
+  value lies on top). Not run through the checker: no code has the
+  shape.
+- The side not taken computes nothing. The test is turned round: ISZERO
+  before the JUMPI, which then goes to the place they meet, and the
+  side that computes falls through. Three layouts of one step of the
+  tick, none below the others on both paths:
+
+  | | clear bit | set bit |
+  |---|---|---|
+  | as laid out | 34 | 38 |
+  | ISZERO, the JUMPI to the join | 26 | 40 |
+  | the side that computes set apart (`--fall-cheap 1`) | 23 | 49 |
+
+  The checker need not change if the kernel of words has the turned
+  branch: a node `iszero c` and `ite (iszero c) y x` for the source's
+  `ite c x y`. The JUMPI is then a branch on a node as any other
+  (`forkValOk`), the join reads its slots as that `ite` (`chooseOk`),
+  and what is left is the upper check: a rule beside `ruleOk` that
+  takes `ite n y x`, with `n` an ISZERO of a node that is exactly the
+  source's condition, for the source's `ite`. Estimated, from the two
+  `ite` cases of `rule_sound` (27 lines each) and `convOk`: 55 to 70
+  lines of `Refine.lean`, none of `Check.lean` or `Sound.lean`, up to
+  10 of `Gen.lean` (a tamper case), 80 to 130 of the optimizer (the
+  layout, and the node and the fact in `words.rs`). The other way, a
+  rule in `Check.lean` that reads a JUMPI on `iszero x` as one on `x`
+  with the sides exchanged, is about 8 lines there, 60 to 80 in
+  `Sound.lean` and `Frame.lean` (four theorems beside `forkVal_sound`,
+  `forkVal_to`, `forkVal_at`, `forkVal_in`) and 30 in `Gen.lean`, and a
+  rule of `Check.lean` needs two users.
+- Measured, with the optimizer changed in a scratch copy (both cases,
+  taken where the value already lies on top) and the tick built from
+  its graph, 5,000 ticks in range agreeing with the library:
+
+  | | tick 0 | mean in range | tick 524287, 19 bits | tick 887272 | size | model |
+  |---|---|---|---|---|---|---|
+  | v3-core, behind its entry | 804 | 1,123 | 1,437 | 1,196 | 1,024 B | |
+  | v4-core, behind its entry | 725 | 1,024 | 1,326 | 1,073 | 918 B | |
+  | as laid out | 861 | 900 | 934 | 912 | 848 B | 948 |
+  | `--fall-cheap 1` | 630 | 888 | 1,121 | 923 | 848 B | |
+  | ISZERO, the JUMPI to the join | 701 | 834 | 964 | 862 | 768 B | 988 |
+
+  Ours are called directly and the libraries behind an entry of 185,
+  as in `testing.md`. The checker has not seen the scratch code.
+- What changes elsewhere: nothing. Every artifact of `examples/` and
+  `tests/` rebuilt with the scratch optimizer, for the first case and
+  for both: 296 files of 296 the same each time. So no path there gets
+  dearer and none gains.
+- By the rules: the second case gains on the tick, the code behind it,
+  and on nothing outside it, and the tick's own costliest path gets
+  dearer (934 to 964, the model 948 to 988). The first case has no
+  user. Neither goes in. If a second function with such sides comes,
+  the turned test is the one to build, by the upper check: it has the
+  best mean of the three, and what it costs the other path is 2 gas a
+  branch where setting the side apart costs 11.
