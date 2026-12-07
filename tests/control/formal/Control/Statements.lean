@@ -10,13 +10,15 @@ whose modulus is another: `modulo` in `Build.lean` names it, and
 opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
-`roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`
-and `skipWayPlain_bytecode` state ordinary Lean functions. To read them
+`roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
+`skipWayPlain_bytecode`, `landThen_bytecode` and `landIn_bytecode` state
+ordinary Lean functions. To read them
 takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
-(`formal/Adder/Plain.lean`: the arithmetic, `iterate` and `entryAt`; and
-`P`, `maskFor` and `Outcome` in `Lang.lean`), and `Evm.lean` with
-`Call` and `W`: nothing of the kernel language, and no loop of it.
+(`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
+`keccakOf`; and `P`, `maskFor`, `Outcome` and `Chain` in `Lang.lean`), and
+`Evm.lean` with `Call` and `W`: nothing of the kernel language, and no
+loop of it.
 -/
 import Adder.Sound
 import Control.Rounds
@@ -32,6 +34,8 @@ import Control.TwoWaysPlainArtifact
 import Control.SkipWayPlainArtifact
 import Control.HashRoundsArtifact
 import Control.TwoHashesArtifact
+import Control.LandThenArtifact
+import Control.LandInArtifact
 
 open Adder
 
@@ -219,5 +223,51 @@ theorem twoHashes_bytecode (cd : Call) : Returns cd twoHashesCode (denote twoHas
 /-- info: 'Control.TwoHashesArtifact.fn0_returns' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms TwoHashesArtifact.fn0_returns
+
+/-! Functions that write their results where a hash takes them
+    (`Control/Plain.lean`: `landThen`, and `landIn` with `landed`, each
+    with `bothOf`). Where the results lie in memory is the optimizer's
+    choice and is in no statement: the functions return values. In
+    `landThen` the hash has a part after the results, stored after the last
+    call; in `landIn` the calls that write are made by a function's code.
+    Plain functions of words: no modulus is read. Both theorems hold for
+    every hash function. -/
+
+/-- The bytes compiled from `landThen`. -/
+def landThenCode : List Nat := LandThenArtifact.code
+
+/-- On every call the code returns `landThen` of the call and its three
+    argument words. -/
+theorem landThen_bytecode (cd : Call) :
+    Returns cd landThenCode [landThen cd (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd landThenCode (denote landThen.kernel cd) := LandThenArtifact.returns cd
+  rwa [landThen.denote] at h
+
+/-- info: 'Control.landThen_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms landThen_bytecode
+
+/-- The bytes compiled from `landIn`. -/
+def landInCode : List Nat := LandInArtifact.code
+
+/-- On every call the code returns `landIn` of the call and its three
+    argument words. -/
+theorem landIn_bytecode (cd : Call) :
+    Returns cd landInCode [landIn cd (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd landInCode (denote landIn.kernel cd) := LandInArtifact.returns cd
+  rwa [landIn.denote] at h
+
+/-- info: 'Control.landIn_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms landIn_bytecode
+
+/-! `LandInArtifact.fn1_returns` is the code of `landed` alone: it comes
+    back with its result, and with memory as the caller had it outside
+    `LandInArtifact.region1`, which holds where `bothOf` wrote at the
+    addresses `landed` gave it. -/
+
+/-- info: 'Control.LandInArtifact.fn1_returns' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms LandInArtifact.fn1_returns
 
 end Control

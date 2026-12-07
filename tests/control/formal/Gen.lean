@@ -25,6 +25,8 @@ def main (args : List String) : IO UInt32 :=
     Adder.Gen.main Control.twoWaysPlain.kernel "Control.twoWaysPlain.kernel" ["Control.Plain"] rest
   | "skip-way-plain" :: rest =>
     Adder.Gen.main Control.skipWayPlain.kernel "Control.skipWayPlain.kernel" ["Control.Plain"] rest
+  | "land-then" :: rest => Adder.Gen.main Control.landThen.kernel "Control.landThen.kernel" ["Control.Plain"] rest
+  | "land-in" :: rest => Adder.Gen.main Control.landIn.kernel "Control.landIn.kernel" ["Control.Plain"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: gold-rounds, rounds-plain, tower, two-picks, hash-rounds, two-hashes, two-powers-plain-called, two-powers-plain-placed, two-ways-plain, skip-way-plain"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: gold-rounds, rounds-plain, tower, two-picks, hash-rounds, two-hashes, two-powers-plain-called, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in"
     return 1

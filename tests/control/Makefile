@@ -28,6 +28,10 @@ SKIP    := f27a368c
 HROUNDS := 49f411fd
 # twoHashes(uint256,uint256)
 HASHES  := a590b2c6
+# landThen(uint256,uint256,uint256)
+LTHEN   := 66387b6d
+# landIn(uint256,uint256,uint256)
+LIN     := 825d1b37
 
 .PHONY: check lean tamper diff cost regen proofs tools harness forms
 
@@ -85,6 +89,22 @@ tamper: lean
 	# again under what the function wrote, is refused.
 	cd formal && $(GEN) two-hashes tamper-calls Control.TwoHashesCallsTamper ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.plan TwoHashesCallsTamper.lean forgotten region return result
 	cd formal && lake env lean TwoHashesCallsTamper.lean
+	# A function that writes its results where a hash takes them, at an
+	# address each call gives it: the function writing a result one byte
+	# beside its place, a call that gives an address below the bound it
+	# asks, a state after the call that says the results lie elsewhere,
+	# and a region one byte short of what the function writes. The hash
+	# has a part stored after the last call, over what the last result's
+	# store left there.
+	cd formal && $(GEN) land-then tamper-calls Control.LandThenCallsTamper ../artifacts/land-then.hex ../artifacts/land-then.ir ../artifacts/land-then.plan LandThenCallsTamper.lean beside bounds place region return result
+	cd formal && $(GEN) land-then tamper-facts Control.LandThenFactsTamper Control.LandThenArtifact ../artifacts/land-then.hex ../artifacts/land-then.ir ../artifacts/land-then.facts LandThenFactsTamper.lean
+	cd formal && lake env lean LandThenCallsTamper.lean && lake env lean LandThenFactsTamper.lean
+	# The same where the calls that write are made by a function's code:
+	# the address below the bound, the results said to lie elsewhere, and
+	# the region one byte short.
+	cd formal && $(GEN) land-in tamper-calls Control.LandInCallsTamper ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.plan LandInCallsTamper.lean bounds place region return result
+	cd formal && $(GEN) land-in tamper-facts Control.LandInFactsTamper Control.LandInArtifact ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.facts LandInFactsTamper.lean
+	cd formal && lake env lean LandInCallsTamper.lean && lake env lean LandInFactsTamper.lean
 
 # The optimizer's cost model beside revm. `adder` writes beside each code
 # what its model says a call costs (`<name>.gas`: the costlier path with one
@@ -103,6 +123,8 @@ cost: tools
 	$(EVMRUN) cost artifacts/skip-way-plain.hex artifacts/skip-way-plain.gas 2 1000 $(SKIP) cap:0:5
 	$(EVMRUN) cost artifacts/hash-rounds.hex artifacts/hash-rounds.gas 2 1000 $(HROUNDS) cap:1:17
 	$(EVMRUN) cost artifacts/two-hashes.hex artifacts/two-hashes.gas 2 1000 $(HASHES)
+	$(EVMRUN) cost artifacts/land-then.hex artifacts/land-then.gas 3 1000 $(LTHEN)
+	$(EVMRUN) cost artifacts/land-in.hex artifacts/land-in.gas 3 1000 $(LIN)
 
 diff: tools harness
 	# The loop that reads a table, read from a plain function: up to the
@@ -146,13 +168,18 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/HashRounds.json artifacts/hash-rounds.hex 2 5000 $(HROUNDS) cap:1:17
 	$(EVMRUN) diff $(OUT)/HashRounds.json artifacts/hash-rounds.hex 2 1000 $(HROUNDS) cap:1:40
 	$(EVMRUN) diff $(OUT)/TwoHashes.json artifacts/two-hashes.hex 2 5000 $(HASHES)
+	# Functions that write their results where a hash takes them: in the
+	# kernel's own code, with a part of the hash after the results, and
+	# called by a function.
+	$(EVMRUN) diff $(OUT)/LandThen.json artifacts/land-then.hex 3 5000 $(LTHEN)
+	$(EVMRUN) diff $(OUT)/LandThen.json artifacts/land-in.hex 3 5000 $(LIN)
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
@@ -179,5 +206,7 @@ proofs:
 	cd formal && $(GEN) skip-way-plain structured Control.SkipWayPlainArtifact ../artifacts/skip-way-plain.hex ../artifacts/skip-way-plain.ir ../artifacts/skip-way-plain.facts ../artifacts/skip-way-plain.plan Control/SkipWayPlainArtifact.lean
 	cd formal && $(GEN) hash-rounds structured Control.HashRoundsArtifact ../artifacts/hash-rounds.hex ../artifacts/hash-rounds.ir ../artifacts/hash-rounds.facts ../artifacts/hash-rounds.plan Control/HashRoundsArtifact.lean
 	cd formal && $(GEN) two-hashes structured Control.TwoHashesArtifact ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.facts ../artifacts/two-hashes.plan Control/TwoHashesArtifact.lean
+	cd formal && $(GEN) land-then structured Control.LandThenArtifact ../artifacts/land-then.hex ../artifacts/land-then.ir ../artifacts/land-then.facts ../artifacts/land-then.plan Control/LandThenArtifact.lean
+	cd formal && $(GEN) land-in structured Control.LandInArtifact ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.facts ../artifacts/land-in.plan Control/LandInArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean
 	cd formal && $(GEN) rounds-plain structured Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.facts ../artifacts/rounds-plain.plan Control/RoundsPlainArtifact.lean

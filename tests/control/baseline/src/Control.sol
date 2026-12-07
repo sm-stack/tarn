@@ -206,3 +206,34 @@ contract TwoHashes {
         return uint256(keccak256(abi.encode(keccak256(abi.encode(a, b)), b)));
     }
 }
+
+/// The sum and the difference of two words, twice, in one hash of 92
+/// bytes: 24 of `a`, the first 16 of each of the four, and the first 4 of
+/// `c`.
+contract LandThen {
+    function landed(uint256 a, uint256 b, uint256 c) internal pure returns (uint256) {
+        unchecked {
+            return uint256(
+                keccak256(
+                    abi.encodePacked(
+                        bytes24(uint192(a)),
+                        bytes16(bytes32(a + b)),
+                        bytes16(bytes32(a - b)),
+                        bytes16(bytes32(b + c)),
+                        bytes16(bytes32(b - c)),
+                        bytes4(bytes32(c))
+                    )
+                )
+            );
+        }
+    }
+
+    function landThen(uint256 a, uint256 b, uint256 c) external pure returns (uint256) {
+        return landed(a, b, c);
+    }
+
+    /// That hash twice, the second with `a` and `c` exchanged.
+    function landIn(uint256 a, uint256 b, uint256 c) external pure returns (uint256) {
+        return landed(a, b, c) ^ landed(c, b, a);
+    }
+}

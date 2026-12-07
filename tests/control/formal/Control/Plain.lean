@@ -7,8 +7,9 @@ the bytes of the kernel written with `Build`, which each check compares.
 The turn's constant is `entryAt` of the turns left, so the last turn reads
 the first entry.
 
-The others are functions that call functions (`@[plain_fn]`), and chains
-of tests of one word.
+The others are functions that call functions (`@[plain_fn]`), chains of
+tests of one word, and functions that write their results where a hash
+takes them.
 -/
 import Adder.Read
 import Control.Rounds
@@ -66,5 +67,37 @@ def skipWayPlain (n x : Nat) : Nat :=
   wadd 7 <| choose (weq n 0) x <| choose (weq n 1) (wmul x 3) <| choose (weq n 2) (wxor x 5) (wnot x)
 
 plain_kernel skipWayPlain
+
+/-! ### Results written where a hash takes them
+
+The results of `bothOf` are each read once, as parts of one hash: the
+optimizer has the function write them where the hash reads them, at an
+address each call gives it, and leave nothing on the stack. -/
+
+/-- The sum and the difference of two words. -/
+@[plain_fn] def bothOf (a b : Nat) : Nat × Nat := (wadd a b, wsub a b)
+
+/-- A hash of 92 bytes: 24 of `a`, the first 16 of each result of two
+    calls, and the first 4 of `c`. A result is stored as a whole word, so
+    the last one's store runs over those 4 bytes: they are stored after
+    the last call, where every other part is stored before the first. -/
+def landThen (cd : Call) (a b c : Nat) : Nat :=
+  let (s0, d0) := bothOf a b
+  let (s1, d1) := bothOf b c
+  keccakOf cd [(a, 8, 24), (s0, 0, 16), (d0, 0, 16), (s1, 0, 16), (d1, 0, 16), (c, 0, 4)]
+
+plain_kernel landThen
+
+/-- The same hash in a function: the calls that write into it are made by
+    a function's code, and the hash's memory is that function's own. -/
+@[plain_fn] def landed (cd : Call) (a b c : Nat) : Nat :=
+  let (s0, d0) := bothOf a b
+  let (s1, d1) := bothOf b c
+  keccakOf cd [(a, 8, 24), (s0, 0, 16), (d0, 0, 16), (s1, 0, 16), (d1, 0, 16), (c, 0, 4)]
+
+/-- That function, called twice. -/
+def landIn (cd : Call) (a b c : Nat) : Nat := wxor (landed cd a b c) (landed cd c b a)
+
+plain_kernel landIn
 
 end Control
