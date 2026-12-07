@@ -596,6 +596,34 @@ leaf from 18,251, 11,467 and 6,043 gas to the figures above and `chain`
 from 72, 152, 215 and 258; with no step left the leaf is 92 gas a chain
 against the verifier's 89.
 
+The whole verifier is one function as well, `verify` of
+`Sphincs/Verify.lean`, written from those pieces. A FORS tree is a function
+called 24 times and a layer of the hypertree one called three times, with
+the 16 calls of `chainBlock`, the leaf and eight levels inside it; both
+write their results where a hash takes them. It is built and not yet
+proved (`make -C examples/sphincs whole`, into `out/`): 3,627 B where the
+verifier is 12,395, and on the verifier's six known answers 77,448 to
+77,764 gas where the verifier takes 74,272 to 74,504, 4.3% more on
+average. Both return 1 on each of the six and 0 on the eight signatures
+with a digit changed. By stretch of the first known answer, cut at the
+same hashes in both codes:
+
+| | the verifier | Adder |
+|---|---:|---:|
+| the entry and the digest | 522 | 234 |
+| the 24 FORS trees and the bottom layer's encoding | 37,382 | 40,676 |
+| the bottom layer | 11,914 | 11,918 |
+| the middle layer | 12,128 | 12,217 |
+| the top layer | 12,512 | 12,655 |
+| all | 74,458 | 77,700 |
+
+The entry is not the same work: the verifier's has Solidity's reading of
+its arguments and two checks that revert, which the function here does
+not have yet. Nor does it return `false` at the first encoding that is
+no codeword, as the verifier does: it computes every layer and says so
+at the end, so a forged signature costs 77,700 to 83,951 gas here and
+38,047 to 74,458 there.
+
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
 verifier's bytes, where the hash is a parameter (`verifyWith H`). It
@@ -722,7 +750,10 @@ stretches, where a write that is no longer known hides what was there
 A function may also write its results where it is told and leave none on
 the stack, which the optimizer chooses where every call's results are
 read once, as consecutive parts of one hash (`otsLeaf` in
-`examples/sphincs`). The function then takes an address after its return
+`examples/sphincs`). The calls may be made by another function's code,
+and the hash may have a part after the results, which is stored after
+the last call since a result's store runs over it (`landIn` and
+`landThen` of `tests/control`). The function then takes an address after its return
 address. It asks bounds of that address, at least the end of what it
 writes and reads at fixed offsets and far below the end of memory, and
 each call gives a literal within them; its region has a stretch past the

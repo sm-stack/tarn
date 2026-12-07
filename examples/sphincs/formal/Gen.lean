@@ -1,5 +1,6 @@
 import Adder.Gen
 import Sphincs.Pieces
+import Sphincs.Verify
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -14,6 +15,7 @@ def main (args : List String) : IO UInt32 :=
   | "chain" :: rest => Adder.Gen.main Sphincs.chain.kernel "Sphincs.chain.kernel" ["Sphincs.Pieces"] rest
   | "chain3" :: rest => Adder.Gen.main Sphincs.chain3.kernel "Sphincs.chain3.kernel" ["Sphincs.Pieces"] rest
   | "leaf" :: rest => Adder.Gen.main Sphincs.otsLeaf.kernel "Sphincs.otsLeaf.kernel" ["Sphincs.Pieces"] rest
+  | "verify" :: rest => Adder.Gen.main Sphincs.verify.kernel "Sphincs.verify.kernel" ["Sphincs.Verify"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb, climb8, chain, chain3, leaf"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb, climb8, chain, chain3, leaf, verify"
     return 1

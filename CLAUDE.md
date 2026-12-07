@@ -816,16 +816,29 @@ Decisions already made; do not reopen them without being asked:
   node (`landOk`, `memOk_land`), over the writes no longer known that
   cover the rest of the region. The generator reads what landed from
   the function's exit, byte by byte (`afterCall`). The optimizer makes a
-  function so where every call of it is in the kernel's own code and
+  function so where every call of it is made by code laid out once, the
+  kernel's own or another function's, and by no turn of a loop, and
   its results are each read once, as consecutive parts of one hash from
   their first byte (`Fed`, `fed_hashes`): the hash gets memory of its
-  own after every function's, the parts no call writes are stored
-  before the first call, and each result is stored as a whole word, the
-  first lowest, so what a store runs over is what the next result, the
-  next call or nothing of the hash writes. `examples/sphincs` has the
-  case, `otsLeaf`: 16 calls of `chainBlock` fill 1,024 of the 1,056
+  own in the memory of the code that calls, the parts no call writes
+  are stored before the first call, and each result is stored as a whole
+  word, the first lowest, so what a store runs over is what the next
+  result, the next call, a part stored later or nothing of the hash
+  writes. A part that a result's store runs over, one after the results
+  that is shorter than a word, is stored after the last call
+  (`Fed::late`): the four bytes of a counter after the 48 nodes of the
+  FORS trees. A part of the hash that is computed must be computed
+  before the first call, or the function is not made so: the source
+  binds it with a `let` before the calls. Neither needed a rule or a
+  change to the generator: a store after a call is a store, and a call
+  in a function's code is `call_in` with the same `callOk`, the region
+  of the function called inside the caller's (`regionSub`).
+  `examples/sphincs` has the case, `otsLeaf`: 16 calls of `chainBlock`
+  fill 1,024 of the 1,056
   bytes one hash takes, where 64 results on the stack cannot be laid out
-  (`--land 0`). `tamper-calls` has what only these rules refuse: the
+  (`--land 0`); `tests/control` has `landThen`, a hash with a part after
+  the results, and `landIn`, the same hash in a function that is called
+  twice. `tamper-calls` has what only these rules refuse: the
   function writing a result one byte beside its place, a call that gives
   an address below the bound, a state after the call that says the
   results lie elsewhere, a region one byte short. Not done: a call or a
@@ -1088,7 +1101,11 @@ the Rust check (`lift.rs`) runs first.
   answers, which `make spec` runs through both, and eight signatures with
   one digit changed, which both must refuse; and, in `model/`, the model
   of `Evm.lean` itself beside revm on codes assembled by hand, with
-  EthLib's Keccak-256 for its hash: `make model`).
+  EthLib's Keccak-256 for its hash: `make model`; and the whole verifier
+  as one function, `Sphincs/Verify.lean`, which `make whole` builds into
+  `out/` and runs beside the verifier's code on those answers and
+  signatures: not proved yet, no check reads its build, and it has
+  neither the verifier's two reverts nor its early `false`).
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example, with its Makefile:
   `straight` (field arithmetic in a straight line: `mix`, sixteen wide
@@ -1109,8 +1126,11 @@ the Rust check (`lift.rs`) runs first.
   called twice, a function called twice that is kept in place, one with
   a chain of tests that is a jump by a table, `twoWaysPlain`, and that
   chain in a kernel's own code with a side that has no code,
-  `skipWayPlain`; and functions that write memory, one called in every
-  turn of a loop that reads a table, one after the kernel's own hash).
+  `skipWayPlain`; functions that write memory, one called in every
+  turn of a loop that reads a table, one after the kernel's own hash;
+  and a function that writes its results where a hash takes them,
+  `landThen`, whose hash has a part after the results, and `landIn`,
+  where the calls that write are made by a function's code).
 
 ### Compiler and Examples
 

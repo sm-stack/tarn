@@ -5,6 +5,8 @@
 # spec    EthLib's definition, kept in `spec/`, and the verifier's bytecode on
 #         the verifier's known answers, and on eight signatures that are not.
 # model   the model of `Evm.lean` beside revm, on codes assembled by hand.
+# whole   the whole verifier as one function: built, not yet proved, and run
+#         beside the verifier's code on those answers and signatures.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -27,7 +29,7 @@ LEAF    := c7d8d8d2
 VERIFY  := 2bf6eda8
 VERIFIER := baseline/out-r200/LeanSphincsLayeredAsm.sol/LeanSphincsLayeredAsm.json
 
-.PHONY: check lean tamper diff cost gas regen proofs tools harness spec model
+.PHONY: check lean tamper diff cost gas regen proofs tools harness spec model whole
 
 check: lean tamper diff cost spec model
 
@@ -155,6 +157,39 @@ spec: tools harness
 	  [ "$$said" = false ] || exit 1; \
 	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000000\ *) ;; *) exit 1;; esac; \
 	done < out/forged.txt
+
+# `Sphincs/Verify.lean` is the whole verifier as one function. It is not
+# proved yet, so its build goes to `out/` and no check reads it: the code
+# is run beside the verifier's own on the six known answers, where both
+# must return 1, and on the eight forged signatures, where both must
+# return 0. A call is the selector and 247 words: the key's two halves,
+# the message, and the signature as `bytes`.
+whole: tools harness
+	mkdir -p out
+	cd formal && lake build Sphincs.Verify
+	cd formal && $(EXPORT) verify > ../out/verify.graph
+	$(ADDER) lean out/verify.graph out verify
+	$(INPUTS) forged baseline/kat.txt > out/forged.txt
+	cat baseline/kat.txt out/forged.txt | while read key message sig; do \
+	  zeros=00000000000000000000000000000000; root=$$(echo $$key | cut -c1-32); seed=$$(echo $$key | cut -c33-64); \
+	  echo $$seed$$zeros$$root$$zeros$$message$$(printf '%064x%064x' 128 7740)$${sig}00000000; \
+	done > out/verify-calls.txt
+	[ $$(wc -l < out/verify-calls.txt) -eq 14 ]
+	head -6 out/verify-calls.txt > out/verify-known.txt
+	tail -8 out/verify-calls.txt > out/verify-forged.txt
+	$(EVMRUN) diff $(VERIFIER) out/verify.hex 247 0 $(VERIFY) in:out/verify-known.txt
+	$(EVMRUN) diff $(VERIFIER) out/verify.hex 247 0 $(VERIFY) in:out/verify-forged.txt
+	while read call; do \
+	  ran=$$($(EVMRUN) call out/verify.hex $(VERIFY)$$call); \
+	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000001\ *) ;; *) exit 1;; esac; \
+	done < out/verify-known.txt
+	while read call; do \
+	  ran=$$($(EVMRUN) call out/verify.hex $(VERIFY)$$call); \
+	  case "$$ran" in ret=0000000000000000000000000000000000000000000000000000000000000000\ *) ;; *) exit 1;; esac; \
+	done < out/verify-forged.txt
+	@n=0; while read call; do n=$$((n + 1)); \
+	  echo "known answer $$n: verifier $$($(EVMRUN) gas $(VERIFIER) $(VERIFY)$$call), here $$($(EVMRUN) gas out/verify.hex $(VERIFY)$$call)"; \
+	done < out/verify-known.txt
 
 # `model/Cases.lean` runs the model on short codes that take the ways
 # through memory no artifact takes: stores that overlap, loads of what was
