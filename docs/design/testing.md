@@ -187,7 +187,7 @@ with `/usr/bin/time -l lake env lean`):
 | `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 | no: the reason for signed operations in an ordinary function (2026-12-07, `language.md`) |
 | `getSqrtRatioAtTick` | an ordinary function | 29 | 1 | nothing | 0.04 s | 848 B | 2.9 s, 1.61 GB | 11,055, and 5,000 against v4's | yes |
 | `rpow` | an ordinary function | 29 | 1 | not gone on with | refused | | | | yes |
-| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | requirements moved (below) | refused, 1.3 s | | | | no: the reason for where a call is made (2026-12-07, `calls.md`) |
+| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | requirements moved (below) | refused, 1.3 s | | | | no: the reason for where a call is made (2026-12-07, `calls.md`) and for a choice between outcomes (`reader.md`) |
 
 The reader took all five ordinary functions as first written (6 to 10
 seconds each to elaborate), and each code that was built ran at the
@@ -365,3 +365,101 @@ After the evaluations of 2026-12-07, each in the file its row names:
   `Expr.lean` and 73 of `Read.lean` where 50 to 100 and 40 to 80 were
   estimated, nothing trusted. `computeSwapStep` as its library writes
   it asked for it; what it gets of it is below.
+
+### `expWad` and `computeSwapStep` after signed operations and a choice between outcomes
+
+Looked at again on 2026-12-07 in `.context/heldout`, after the two
+changes they were the reasons for. Nothing here was built into the
+repository.
+
+- `expWad` as an ordinary function (`sltW`, `sdivW`, `sarW` for the
+  three signed instructions): read in 9.6 s, 386 B and 364 gas, the
+  same bytes as the code from `Build` (`cmp`), before and after the
+  choice between outcomes went in. Its theorem states the function, on
+  `propext` and `Quot.sound`.
+- `computeSwapStep` as its library writes it: each function requires
+  where it stands and is given what follows it, an `if` is an `if`,
+  and no function is marked `@[plain_fn]`, since one that requires
+  cannot be. How far each piece goes:
+
+  | Piece | Read | Ends | Laid out | Proof file |
+  |---|---|---|---|---|
+  | `mulDiv` | 0.9 s | 2 | 189 B, 476 gas | 1.3 s |
+  | `mulDiv`, requirement hoisted and value chosen (for comparison) | | 1 | 152 B, 407 gas | 1.1 s |
+  | `mulDivRoundingUp` | 1.2 s | 4 | 303 B, 676 gas | 1.7 s |
+  | `getNextSqrtPriceFromInput` | 1.5 s | 9 | refused: no stack arrangement within reach, operation 92 | |
+  | `computeSwapStep` | 32 s, with Lean's limit of steps lifted | 30,600 | not tried | |
+
+  The gas is the model's, on the costlier path; the three codes were
+  not run beside Solidity's, there being no harness for a piece.
+- It stops in three places.
+  1. A flag passed as a constant (`add`, `roundUp`) and taken by `if`:
+     Lean's kernel does not finish `f.link` (`reader.md`). Taken by
+     `match` on a `Bool` it does, and the pieces above are written so.
+  2. `getNextSqrtPriceFromInput`: read and tied to the function, and
+     not laid out. Its 15 requirements are 51 choices, and the stack
+     is out of reach as it was for the hoisted function
+     (`layout.md`).
+  3. The whole function: 30,600 ends, 30,599 choices, 31,761
+     requirements and 215,481 bindings. Every `if` of the library
+     whose sides go on with the same statements is a choice in the
+     middle of a body, and the reader has a choice only at the end: it
+     reads what follows once a side. The hoisted source is 128 lines
+     and one end.
+- So the library's shape is read function by function, and the whole
+  is not: what it needs next is a choice joined before what follows
+  it, and one branch for the choices of one test (`layout.md`, b and
+  d). The hoisted form stays the one that is nearest a build.
+
+## Candidates for the next functions to hold out
+
+Read on 2026-12-07, and only read: nothing was fetched into
+`.context/heldout`, written or built. The place of the tool is a function
+large enough to bury the cost of a call, so each candidate costs 10,000
+gas a call or more by its project's own figure, or by its size where the
+project gives none, and no two are of one nature. The sources were read
+through summaries of their pages, not line by line: a count of loops or
+branches below is what a summary said, and a gas figure is the project's,
+on its compiler and inputs, not a run here. "Today" is a judgement from
+the structure read; no function was written to try it.
+
+| | Function | Nature | Baseline and its gas | Written by hand for gas | In today's language | What stands in the way |
+|---|---|---|---|---|---|---|
+| A | the path of an incremental Merkle tree over Poseidon T3 (zk-kit `InternalBinaryIMT._verify`, poseidon-solidity `PoseidonT3`), root and depth as arguments | a Merkle path over a hash on a modulus | 21,124 a hash by the hash's README; twenty levels are then about 420,000, a product and no figure of the project's | the hash, in assembly; the loop is Solidity | yes: `examples/merkle`'s loop with `examples/poseidon`'s permutation as its hash | nothing; the function as deployed reads the root from storage |
+| B | `accumulateRelationEvaluations` of the Honk verifier (Aztec, `Relations.sol`) | a piece of a proof's verifier: about 700 lines of ADDMOD and MULMOD in a line, one modulus | none found; a second version of the whole verifier is one block of Yul from a template | that second version | yes for this function; the verifier around it, no | around it: four precompiles, arrays in memory |
+| C | `MiMCSponge` behind Tornado's `hashLeftRight` (circomlibjs) | a hash on a modulus, rounds written out | none found; the code is made by a script that writes opcodes | yes, by its generator | yes | nothing; close to the two Poseidons already under `examples/` |
+| D | P-256 verification (Daimo `P256Verifier`; FreshCryptoLib; SCL) | a signature's verifier, two moduli | 330,000 (Daimo, Solidity); 200,000 and 155,000 to 163,000 (FCL and SCL, by their papers and README) | FCL and SCL, in Yul with a table | no | the inverse is the modexp precompile; a turn of the loop adds a point or not by two bits; FCL's table is memory |
+| E | `ecMul` of witnet's `EllipticCurve` on secp256k1 | curve arithmetic with the modulus an argument | 350,939 on average by its README (solc 0.6.12) | no | no | `invMod` loops until a remainder is zero; a turn of `jacMul` adds or not by a bit |
+| F | `LogExpMath.pow` of Balancer V2 | signed fixed point: a logarithm and an exponential in a line | none found | no | yes since signed operations are read (`language.md`) | nothing known; each of about two dozen tests chooses two values at once (`layout.md`: one branch for the choices of one test) |
+| G | `StableMath._calculateInvariant` of Balancer, `getD` of Saddle | Newton's iteration over an array of balances | none found | no | no | the loop ends when two turns agree, within 255, and reverts if none do |
+| H | `SHA1.sol` of ENS's DNSSEC oracle | a hash over bytes of any length | about 38,000 a block of 64 bytes (solsha1's README) | yes, all assembly | no | the schedule of 80 words is memory the code writes; a state of 16 words and five more is beyond a stack's reach; the padding depends on the length |
+| I | `MerkleProof.processMultiProof` of OpenZeppelin | a Merkle proof of several leaves | none found; a hash a flag | no (made from a template) | no | each turn writes a hash into an array that a later turn reads |
+| J | the NTT of ZKNOX's ETHFALCON | arithmetic on 512 coefficients modulo 12,289 | 76,000 for one product of polynomials, 1.4 to 3.8 million a verification (its README) | yes, Yul | no | the coefficients are an array in memory rewritten in place; the table of roots is another contract's code |
+
+By what stands in the way, of the ten:
+
+| What | Functions | Count |
+|---|---|---|
+| nothing: writable today | A, B, C, F | 4 |
+| memory a kernel writes (an array, a schedule, a table) | H, I, J, and D as FCL has it | 3, and 1 in one form |
+| a branch in a loop's body | D, E | 2 |
+| a loop that ends on a condition | E, G | 2 |
+| a precompile | D (B's verifier, outside the function) | 1 |
+| a state beyond the stack's reach | H | 1 |
+| code or data outside the call | J (A as deployed: storage) | 1 |
+| signed operations | none since 2026-12-07 (F was) | 0 |
+
+- Left out, each for a reason: PRBMath's `pow` (6,635 gas on average
+  by its README, 10,637 at most: under the bar), Lyra's
+  `BlackScholes` (F's nature; no figure found), an Ed25519 verifier
+  (D's nature, with H's memory for SHA-512), StarkWare's
+  `HornerEvaluator` (a loop on one modulus, as `examples/starknet`
+  began).
+- What the four that are writable would show: A a large function made
+  of what two examples hold, against a hash in assembly; B a body of
+  some 700 lines in a line, where a stack out of reach is met by
+  values kept in memory, which a kernel that does not branch has; C
+  little the Poseidons do not; F signed arithmetic in an ordinary
+  function, and two values chosen by one test two dozen times.
+- The wall most candidates meet is memory a kernel writes: three of
+  ten outright. It is a goal the language names and has not begun.

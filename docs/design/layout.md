@@ -936,3 +936,103 @@ other (11 gas) and the JUMPDEST it lands on.
   the turned test is the one to build, by the upper check: it has the
   best mean of the three, and what it costs the other path is 2 gas a
   branch where setting the side apart costs 11.
+
+### A stack out of reach in a kernel that branches
+
+Evaluated on 2026-12-07 and not built. `computeSwapStep` with its
+requirements hoisted (`testing.md`) is refused at operation 3 of its
+shared copy, "no stack arrangement within reach".
+
+- What lies on the stack there (`ADDER_DBG` in a scratch copy of the
+  optimizer, which prints the stack with the reads each value has
+  left): 18 values, and every one is still to be read. None is dead:
+  the copies nothing reads are dropped first since `cleared`.
+
+  | What | Count | Which |
+  |---|---|---|
+  | calldata words, loaded once and kept | 5 | the two prices, the liquidity, the amount, the fee |
+  | computed from them and read on to the end | 5 | `zeroForOne`, `exactIn`, the amount negated, `reachedIn`, the fee left |
+  | results of calls already made, each read once, later | 8 | six conditions that wait for the requirements at the end, two values |
+
+- The operation is a call of four operands: a constant and three of
+  the calldata words, each read again later and so copied. They lie 8,
+  16 and 18 deep, and DUP reaches 16. The calls before it were made
+  early for the same reason this one is: a call whose results lie on
+  sides of different branches is made before those branches
+  (`calls.md`), and its results wait on the stack. The copy as written
+  fails one operation later with 21 values.
+- A second kernel meets the wall: `getNextSqrtPriceFromInput` as the
+  library writes it (nine ends, 15 requirements, 51 choices of which
+  31 are on six tests), at operation 92 shared and 126 as written.
+- Under `examples/` one source went around it: `accepts` of
+  `examples/sphincs` is a function that is called because, with the
+  checks of `verify` in the same code, "the words they read stay on
+  the stack under what this computes, out of reach" (`Verify.lean`).
+  With `computeSwapStep` that is two users, one an example.
+
+The ways, with what each touches. Lines are estimates: for the
+optimizer from the places in `structured.rs` that name an operand by
+its node without `Builder::emit` (a branch's test, the join of a choice,
+a call's operands, a result written at an address, a loop's state:
+about nine places), for `Gen.lean` from `commonWrites` and the facts of a branch.
+
+| | Way | Optimizer | `Gen.lean` | `Check.lean`, `Sound.lean` | Lines |
+|---|---|---|---|---|---|
+| a | values kept in memory in a kernel that branches or calls | every place that reads an operand, and which values to keep | none expected | none | 150 to 250 |
+| b | one branch for all the choices of one test | regions and arms by test, not by choice | the facts of a branch with several results | none expected | 120 to 170 |
+| c | a calldata word read again where it is needed, not kept | the same places as a, with CALLDATALOAD for MLOAD | none | none | 60 to 120 |
+| d | a choice in the middle of a body, joined before what follows (the reader, `reader.md`) | none | none | none; `Expr.lean` and `Read.lean` | 150 to 250 |
+
+- a. `Builder::spilled` stores a value where it is computed and reads
+  it by PUSH and MLOAD, and a straight-line kernel has it. The
+  checker's rules are already general: a store at a literal address
+  is `Seg.word` and a load `lookupWord`. At a join the state's memory
+  must be each side's or within it (`memSub` in `chooseOk`), and
+  `commonWrites` in `Gen.lean` already keeps what both sides wrote
+  alike: a value stored before the branch is in both, and one stored
+  on a side is dropped at the join, where nothing reads it, since a
+  node of an arm is read only there. A function writes within its
+  region (`writesIn`) and a caller's memory outside it is kept over
+  the call (`Kept`): the kernel's slots go above what it returns and
+  what its hashes take, outside every region, and a function that
+  keeps values of its own widens its region by them. What does not
+  carry over is which values to keep. A straight-line kernel keeps the
+  most read; here the stack is full of words read once, late, and of
+  calldata words. Tried in the scratch copy with the restriction
+  lifted: keeping the flags moves the failure from operation 3 to 4,
+  keeping calldata words and values read once moves it to 6, and with
+  a call's operand among them the build breaks at operation 0, since
+  a call takes its operands from the stack. So no code was built this
+  way. A read costs 6 gas where a DUP costs 3, and a store 6.
+- b. Today each choice is a branch of its own: k values chosen by one
+  test are k JUMPIs on it, with the values of the first waiting on
+  the stack through the others, and a call whose results lie on sides
+  of two of them made before all, on every path. In the hoisted
+  `computeSwapStep` 32 of 39 choices are on five tests, 22 on one. A
+  choice between outcomes is read as this shape (`reader.md`): on
+  `sideAsk` of `tests/control` three JUMPIs test one word. Measured
+  there, by hand and outside the checker: the same function with one
+  branch and each side's requirement inside it is 58 B for 95 B, and
+  on the 5,000 calls of each kind the mean is 79 and 72 gas for 145
+  and 143 (`evmrun diff` against Solidity's, all agreeing). `mulDiv`
+  alone as the library writes it is 189 B and 476 gas on the costlier
+  path by the model, and 152 B and 407 with its requirement hoisted:
+  what the three branches cost over one. Pairs chosen by a bit for a
+  hash (`examples/merkle`, `examples/sphincs`) are not this: they are
+  a store placed by the bit (`HashPair`), with no branch.
+- c. A calldata word costs PUSH and CALLDATALOAD, 6 gas, each time it
+  is read, where a copy costs 3; the checker reads
+  one at a literal offset already. It frees five of the 18 slots, and
+  at operation 3 the three operands out of reach are then loads. No
+  rule of memory is involved. Not tried: the same places of the
+  optimizer as a.
+- d. With requirements where the library has them, the six conditions
+  do not wait. The whole function written so is read as 30,600 ends
+  (`testing.md`): a choice is the last thing of a body. Joining the
+  sides before what follows them needs a form of `Prog` whose meaning
+  is still the function's `if`, and `asks_side` with what follows in
+  the place of its `X`.
+- Order, were they built: b first, since it is what a choice between
+  outcomes and a function that calls on a side both pay today, and it
+  takes values off the stack without a rule of memory; then c, the
+  smallest; a only if a kernel still does not build.
