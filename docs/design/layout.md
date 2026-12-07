@@ -434,6 +434,12 @@ copies):
   is the stretch that ends at the first step's hash: 90 (38 / 39, and 13
   of a JUMPI). So the sum is no dearer here; it lies in another stretch,
   and the verifier's chain steps carry 270 of it.
+- `make -C examples/sphincs gas` now prints the sum as a unit of its
+  own, cut by opcodes (`evmrun stretches`, `<n>+<opcode>+...`): 99 for
+  the verifier, from the JUMPDEST its hash returns to up to the JUMPI
+  that tests the sum, which is the 90 above and three SWAPs; 79 here,
+  with the test (6) where the eight levels end. The 64 steps without
+  it are 10,248 for 10,075, and a first level 164 for 205.
 - The rest of a first level is 205 for a later level's 178: the word of
   the address that every level of the layer shares is made (an OR, 6)
   and stored at 32 (9), where the later levels find it, and 12 more of

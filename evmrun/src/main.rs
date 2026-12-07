@@ -64,7 +64,10 @@
 //!                                                             after the <n>-th run of <opcode> for
 //!                                                             each <n> in turn: up to and through
 //!                                                             the first cut, between cuts, and after
-//!                                                             the last. Fails if a cut is not reached
+//!                                                             the last. <n>+<opcode>+... cuts later:
+//!                                                             after the first run of each opcode
+//!                                                             named, in turn, that follows the n-th.
+//!                                                             Fails if a cut is not reached
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!
@@ -684,18 +687,34 @@ fn main() {
         }
         Some("stretches") => {
             let (_, profile) = World::new(&load_code(&args[2])).profile(&from_hex(&args[3]));
-            let cuts: Vec<usize> = args[5..].iter().map(|n| n.parse().expect("a count")).collect();
-            let (mut seen, mut spent, mut stretches) = (0, 0u64, Vec::new());
+            // A cut: the run of the opcode it counts, and the opcodes to
+            // meet after it, in turn.
+            let cuts: Vec<(usize, Vec<&str>)> = args[5..]
+                .iter()
+                .map(|cut| {
+                    let mut parts = cut.split('+');
+                    (parts.next().and_then(|n| n.parse().ok()).expect("a count"), parts.collect())
+                })
+                .collect();
+            // Of the cut awaited: how many of its opcodes are met, once its run is.
+            let (mut seen, mut spent, mut stretches, mut met) = (0, 0u64, Vec::new(), None::<usize>);
             for (_, op, gas) in profile.steps {
                 spent += gas;
-                if OpCode::new(op).is_some_and(|op| op.as_str() == args[4]) {
-                    seen += 1;
-                    if cuts.get(stretches.len()) == Some(&seen) {
-                        stretches.push(std::mem::take(&mut spent));
-                    }
+                let name = OpCode::new(op).map_or("INVALID", |op| op.as_str());
+                seen += (name == args[4]) as usize;
+                let Some((run, then)) = cuts.get(stretches.len()) else { continue };
+                met = match met {
+                    None if name == args[4] && seen == *run => Some(0),
+                    Some(k) if then.get(k) == Some(&name) => Some(k + 1),
+                    other => other,
+                };
+                if met == Some(then.len()) {
+                    stretches.push(std::mem::take(&mut spent));
+                    // The next cut may count from the same run.
+                    met = cuts.get(stretches.len()).filter(|next| next.0 == seen).map(|_| 0);
                 }
             }
-            assert!(stretches.len() == cuts.len(), "{seen} of {} run, and the cuts are {cuts:?}", args[4]);
+            assert!(stretches.len() == cuts.len(), "{seen} of {} run, and the cuts are {:?}", args[4], &args[5..]);
             stretches.push(spent);
             println!("{}", stretches.iter().map(u64::to_string).collect::<Vec<_>>().join(" "));
         }

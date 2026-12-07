@@ -103,7 +103,8 @@ it, in one place (revm, Osaka, execution gas):
 | `hornerChecked` of no coefficient (`examples/calldata`) | 317, solc | 325 |
 | a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 77,439 |
 | of that, a FORS tree | 1,531 | 1,645 |
-| a level of a layer's tree | 164 | 178 |
+| the first level of a layer's tree, without the sum of the encoding's digits | 164 | 205 |
+| a level after it | 164 | 178 |
 | the hash of a layer's 64 chain ends | 273 | 316 |
 | a signature with one digit changed, which both refuse | 38,047 to 74,458 | 77,532 to 83,783 |
 | a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 80,836 |
@@ -578,16 +579,23 @@ and then by unit:
 | the top layer | 12,512 | 12,700 |
 | all | 74,458 | 77,532 |
 | a FORS tree, ten hashes | 1,531 | 1,645 |
-| the 64 steps of a layer's chains | 10,347 | 10,075 |
+| the sum of an encoding's digits | 99 | 79, and 6 where it is tested |
+| the 64 steps of a layer's chains | 10,248 | 10,075 |
 | the hash of the chains' ends | 273 | 316 |
-| a level of a layer's tree | 164 | 178 |
+| the first level of a layer's tree | 164 | 205 |
+| a level after it | 164 | 178 |
 
-A tree and that level cost the same on all six answers. The steps of a
-layer's chains are counted with what the 64 chains do before and between
-them, 10,123 to 10,476 gas over the six against 9,879 to 10,255; the hash
-of their ends with the chains that come after the last step, having none
-left, 262 to 474 against 305 to 466. So the code here loses 114 gas at
-each of the 24 trees and 14 at a level, and gains at the chains.
+A tree, the sum and a level cost the same on all six answers. The two
+codes sum an encoding's digits at different places, the verifier's own
+right after the encoding's hash and the code here after the hash of the
+chains' ends, so the sum is a row of its own, cut out of the steps there
+and out of the first level here. The steps of a layer's chains are
+counted with what the 64 chains do before and between them, 10,024 to
+10,377 gas over the six against 9,879 to 10,255; the hash of their ends
+with the chains that come after the last step, having none left, 262 to
+474 against 305 to 466. So the code here loses 114 gas at each of the 24
+trees, 41 at a layer's first level and 14 at each level after it, and
+gains at the chains and at the sum.
 
 A call the checks refuse costs less here: 27 gas for 95 with a value
 sent, 53 to 187 for 125 to 271 where the decoder refuses, 275 for 367 on

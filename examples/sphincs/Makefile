@@ -35,9 +35,18 @@ CUTS    := 2 243 316 390
 # And by unit, a stretch each: the second FORS tree, ten hashes (13 to 22);
 # the 64 steps of the bottom layer's chains (244 to 307), with what its 64
 # chains do beside them; the hash of their ends (308), with the chains
-# after the last step, which have none left; and a level in the middle of
-# that layer's tree (311).
-UNITS   := 12 22 243 307 308 310 311
+# after the last step, which have none left; the first level of that
+# layer's tree (309) and a level after it (311). The sum of the encoding's
+# digits is a stretch of its own, which the two codes have at different
+# places: the verifier's own after the encoding's hash, from the JUMPDEST
+# its hash returns to up to the JUMPI that tests the sum, in what would
+# be the steps'; the code here after the hash of the chains' ends, up to
+# the AND that follows its MUL, in what would be the first level's, with
+# its test (6 gas) where the eight levels end. A cut by opcodes takes
+# what the code has between them: a store laid among the sum's
+# instructions is counted with the sum.
+UNITS_VERIFIER := 12 22 243 243+JUMPDEST 243+MUL+JUMPI 307 308 309 310 311
+UNITS   := 12 22 243 307 308 308+MUL+AND 309 310 311
 
 .PHONY: check lean tamper diff cost gas regen proofs tools harness spec model
 
@@ -169,7 +178,7 @@ model: tools
 
 # The verifier's own code and the code here, a line each: the gas of every
 # known answer by stretch (`CUTS`, with `evmrun stretches`) and in all,
-# and by unit (`UNITS`); then of each call of `sphincs-rs refused`, with
+# and by unit (`UNITS`, the sum of the digits apart); then of each call of `sphincs-rs refused`, with
 # what the call must do, and of each forged signature.
 gas: tools harness
 	@mkdir -p out; $(INPUTS) calls baseline/kat.txt 1 > out/verify-known.txt; $(INPUTS) refused baseline/kat.txt > out/verify-refused.txt; \
@@ -180,10 +189,12 @@ gas: tools harness
 	    echo "known answer $$n: verifier $$($(EVMRUN) stretches $(VERIFIER) $(VERIFY)$$call KECCAK256 $(CUTS)); $$(spent $(VERIFIER) $$call)"; \
 	    echo "known answer $$n: ours     $$($(EVMRUN) stretches artifacts/verify.hex $(VERIFY)$$call KECCAK256 $(CUTS)); $$(spent artifacts/verify.hex $$call)"; \
 	  done < out/verify-known.txt; \
-	  unit() { set -- $$($(EVMRUN) stretches $$1 $(VERIFY)$$2 KECCAK256 $(UNITS)); echo "a FORS tree $$2, the 64 steps of a layer's chains $$4, the hash of their ends $$5, a level of its tree $$7"; }; \
+	  units() { echo "a FORS tree $$1, the sum of an encoding's digits $$2, the 64 steps of a layer's chains $$3, the hash of their ends $$4, the first level of its tree $$5, a level after it $$6"; }; \
+	  theirs() { set -- $$($(EVMRUN) stretches $(VERIFIER) $(VERIFY)$$1 KECCAK256 $(UNITS_VERIFIER)); units $$2 $$5 $$(($$4 + $$6)) $$7 $$8 $${10}; }; \
+	  ours() { set -- $$($(EVMRUN) stretches artifacts/verify.hex $(VERIFY)$$1 KECCAK256 $(UNITS)); units $$2 $$6 $$4 $$5 $$7 $$9; }; \
 	  n=0; while read call answer; do n=$$((n + 1)); \
-	    echo "known answer $$n, by unit: verifier $$(unit $(VERIFIER) $$call)"; \
-	    echo "known answer $$n, by unit: ours     $$(unit artifacts/verify.hex $$call)"; \
+	    echo "known answer $$n, by unit: verifier $$(theirs $$call)"; \
+	    echo "known answer $$n, by unit: ours     $$(ours $$call)"; \
 	  done < out/verify-known.txt; \
 	  n=0; while read call answer; do n=$$((n + 1)); \
 	    case $$answer in revert) what="a revert with no data";; *736967206c656e677468*) what="Invalid sig length";; revert:*) what="Invalid public key";; *1) what="accepted";; *) what="refused";; esac; \
