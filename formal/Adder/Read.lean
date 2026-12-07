@@ -364,7 +364,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
             (← side env args[2]!)
         modify fun s => { s with items := s.items.push (.req cond data) }
         return ← head env args[2]!
-      if name == ``_root_.ite && args.size == 5 then
+      -- A choice between outcomes by what is not known: one by what is
+      -- known is Lean's to take, below, whatever it is written with.
+      if name == ``_root_.ite && args.size == 5 && !known (args[1]!.instantiateRev env) then
         if (← whnf (args[0]!.instantiateRev env)).isConstOf ``Outcome then return ← choice env args
       if (← getEnv).find? name matches some (.ctorInfo _) then return e.instantiateRev env
       if let some info ← getMatcherInfo? name then return ← arm env name us info args
@@ -410,11 +412,10 @@ partial def side (env : Array Expr) (e : Expr) : ReadM Expr := do
     refuse v "a function that returns an Outcome ends in `.returns`"
   return mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (← items (← head #[] v.appArg!)))
 
-/-- A choice between outcomes by whether a number is zero, `args` being
-    those of the `ite`. Where the number is known Lean takes the side.
-    Else each side is read as one, the side where the number is not zero
-    first, and what is bound on the way joins the body before the
-    choice: a binding cannot fail. -/
+/-- A choice between outcomes by whether a number not known is zero,
+    `args` being those of the `ite`. Each side is read as one, the side
+    where the number is not zero first, and what is bound on the way
+    joins the body before the choice: a binding cannot fail. -/
 partial def choice (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let prop := args[1]!.instantiateRev env
   let how := "a choice between outcomes is by a number: `if t = 0` or `if t ≠ 0`"
@@ -428,7 +429,6 @@ partial def choice (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   unless (← whnf (← inferType t)).isConstOf ``Nat && known zero do refuse prop how
   unless (← number zero) == 0 do refuse prop how
   let (c, _) ← nat #[] t
-  if let some n := num? c then return ← head env (if (n != 0) == ne then args[3]! else args[4]!)
   -- The test under a name: each requirement of a side reads it.
   let c ← if c.isAppOf ``E.var || c.isAppOf ``E.arg then pure c else do
     let d := (← get).depth

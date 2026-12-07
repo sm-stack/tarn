@@ -213,6 +213,20 @@ requires, called on one side of an `if` (`testing.md`, `computeSwapStep`).
   different numbers of results; a choice by anything but a number
   against zero (`if a < b`: write `if wlt a b ≠ 0`); and a `match` on a
   number not known, as before.
+- A choice by what Lean knows as it reads (a flag a caller passes as a
+  constant) is no choice: Lean takes the side, as before, whatever the
+  `if` is written with (`choiceFlag` in `ReadTest.lean`; the first
+  form of this change refused a `Bool` there).
+- Found on the way, and older than the choice: where a choice Lean
+  takes is written with `if` and stands around a requirement or a
+  choice whose number is a `wsub`, Lean's kernel does not finish
+  `f.link` (120 s). It compares the function's `if`, known, with the
+  body's, not known, unfolds both, and works out the number the second
+  tests, `a + 2^256 - b` down from the constant. A requirement alone
+  under such an `if` does it too, with nothing of this change in the
+  function. Written with `match` on a `Bool` the same function is tied
+  in a second. Not fixed: the cause is in how the kernel compares, and
+  `wsub` is `Plain.lean`'s.
 - A choice is the last thing of a body. Where both sides go on with the
   same rest of the function (a helper that chooses, then calls what
   follows it), the rest is read once a side: n such choices in a row are
@@ -232,7 +246,8 @@ requires, called on one side of an `if` (`testing.md`, `computeSwapStep`).
 - `make check` with it: 769 s and 2.85 GB (649 s of user time), every
   Lean file rebuilt since `Read.lean` is under all of them; the same
   whole rebuild for the signed operations was 700 s of user time and
-  2.93 GB. `make proofs` in `tests/control`, `tests/straight`,
+  2.93 GB, and after a choice by what is known was left to Lean, 610 s
+  and 3.03 GB. `make proofs` in `tests/control`, `tests/straight`,
   `tests/hash` and six examples (`calldata`, `merkle`, `math`,
   `algebra`, `babyjubjub`, `poseidon2`) wrote every generated file as
   it was: what the reader reads of the functions already there is

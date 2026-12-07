@@ -105,6 +105,17 @@ plain_kernel choiceKnown
 
 example : choiceKnown.expr = .ret [.op2 .add (.arg 4) (.num 1)] := rfl
 
+/-- So is one by a flag the function is given as it is read, whatever
+    the flag is: the side taken is read where it stands. -/
+def flagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
+  if up then .require a [] <| rest (wadd a 1) else rest a
+
+def choiceFlag (a : Nat) : Outcome := flagged true a fun r => .returns [r]
+
+plain_kernel choiceFlag
+
+example : choiceFlag.expr = .req (.arg 4) [] (.let_ (.op2 .add (.arg 4) (.num 1)) (.ret [.var 0])) := rfl
+
 /-- A pair, a function that takes one apart, and a fold over constants: the
     fold is three rounds, and what a round computes is bound once. -/
 def round (s : Nat × Nat) (c : Nat) : Nat × Nat :=
