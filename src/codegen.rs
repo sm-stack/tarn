@@ -209,9 +209,11 @@ impl Op {
 /// functions called where the hash takes them: such a function is given an
 /// address and leaves nothing on the stack. Each result is stored as a
 /// whole word at its part's place, the first lowest, so a result's bytes
-/// past its part lie where the next result, the next call or nothing of
-/// the hash comes. The parts no call writes are stored before the first of
-/// the calls, since a word stored later would run over what a call wrote.
+/// past its part lie where the next result, the next call, a part stored
+/// after the calls or nothing of the hash comes. The parts no call writes
+/// are stored before the first of the calls, since a word stored later
+/// would run over what a call wrote; but a part that a result's store
+/// runs over is stored after the last call (`late`).
 #[derive(Clone)]
 pub(crate) struct Fed {
     pub hash: usize,
@@ -223,6 +225,10 @@ pub(crate) struct Fed {
     /// The other parts, in the order they are stored: each with whether it
     /// is one byte, stored with MSTORE8.
     pub stores: Vec<(usize, bool)>,
+    /// And those of them that are stored after the last call, since a
+    /// result's store runs over their bytes: a part that follows the
+    /// results and is shorter than a word.
+    pub late: Vec<(usize, bool)>,
     /// Where the bytes hashed begin and where each part's lie, from the
     /// start of the memory the hash is given; and how much of that memory
     /// the stores reach.
@@ -267,7 +273,7 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
                 fed.calls.push((l as u32, part));
                 fed.first = fed.first.min(made);
             }
-            None => feds.push(Fed { hash, calls: vec![(l as u32, part)], first: made, stores: vec![], start: 0, at: vec![], size: 0 }),
+            None => feds.push(Fed { hash, calls: vec![(l as u32, part)], first: made, stores: vec![], late: vec![], start: 0, at: vec![], size: 0 }),
         }
     }
     // A branch may run a call or not: the bytes are then not known to lie there.
@@ -283,43 +289,52 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
         fed.calls.sort_by_key(|&(l, _)| made(l));
         let count = |l: u32| low.loops[l as usize].body.outputs.len();
         let by_call = |i: usize| fed.calls.iter().any(|&(l, part)| part <= i && i < part + count(l));
-        // What a call does not write is stored before the first call: it
-        // has to be there by then.
-        let own: Vec<usize> = (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && !by_call(i)).collect();
-        let leaf = |w: u32| matches!(low.ops[w as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_));
-        if own.iter().any(|&i| !leaf(words[i]) && words[i] as usize >= fed.first) {
-            return None;
-        }
         // (the bytes a store runs over, the bytes it is to hold)
         let span = |i: usize| match cuts[i] {
             (31, 1) => (at[i], at[i] + 1, at[i], at[i] + 1),
             (from, len) => (at[i] - from as usize, at[i] - from as usize + 32, at[i], at[i] + len as usize),
         };
         let meet = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
-        let mut order: Vec<usize> = Vec::new();
-        while order.len() < own.len() {
-            let next = own.iter().copied().filter(|i| !order.contains(i)).find(|&i| {
-                own.iter().all(|&d| d == i || order.contains(&d) || !meet((span(d).0, span(d).1), (span(i).2, span(i).3)))
-            })?;
-            order.push(next);
+        // What a call does not write is stored before the first call, and
+        // has to be there by then; but a part that a result's store runs
+        // over is stored after the last call.
+        let written = |i: usize| (0..cuts.len()).filter(|&r| by_call(r)).any(|r| meet((at[r], at[r] + 32), (span(i).2, span(i).3)));
+        let (late, own): (Vec<usize>, Vec<usize>) = (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && !by_call(i)).partition(|&i| written(i));
+        let leaf = |w: u32| matches!(low.ops[w as usize], LOp::Const(_) | LOp::Num(_) | LOp::Input(_) | LOp::Word(_));
+        if own.iter().any(|&i| !leaf(words[i]) && words[i] as usize >= fed.first) {
+            return None;
         }
-        // Then the calls in their order, each result a whole word.
-        let mut held: Vec<Option<(u32, u8)>> = vec![None; start + total + 64];
-        for &i in &order {
-            match cuts[i] {
-                (31, 1) => held[at[i]] = Some((words[i], 31)),
-                (from, _) => (0..32).for_each(|j| held[at[i] - from as usize + j] = Some((words[i], j as u8))),
+        // Each after every other of its time that runs over what it holds.
+        let ordered = |parts: &[usize]| -> Option<Vec<usize>> {
+            let mut order: Vec<usize> = Vec::new();
+            while order.len() < parts.len() {
+                let next = parts.iter().copied().filter(|i| !order.contains(i)).find(|&i| {
+                    parts.iter().all(|&d| d == i || order.contains(&d) || !meet((span(d).0, span(d).1), (span(i).2, span(i).3)))
+                })?;
+                order.push(next);
             }
-        }
+            Some(order)
+        };
+        let (order, after) = (ordered(&own)?, ordered(&late)?);
+        // Then the calls in their order, each result a whole word, and
+        // then the parts stored late.
+        let mut held: Vec<Option<(u32, u8)>> = vec![None; start + total + 64];
+        let store = |i: usize, held: &mut Vec<Option<(u32, u8)>>| match cuts[i] {
+            (31, 1) => held[at[i]] = Some((words[i], 31)),
+            (from, _) => (0..32).for_each(|j| held[at[i] - from as usize + j] = Some((words[i], j as u8))),
+        };
+        order.iter().for_each(|&i| store(i, &mut held));
         for &(l, part) in &fed.calls {
             for i in part..part + count(l) {
                 (0..32).for_each(|j| held[at[i] + j] = Some((words[i], j as u8)));
             }
         }
+        after.iter().for_each(|&i| store(i, &mut held));
         if (0..cuts.len()).any(|i| (0..cuts[i].1 as usize).any(|j| held[at[i] + j] != Some((words[i], cuts[i].0 + j as u8)))) {
             return None;
         }
         fed.stores = order.iter().map(|&i| (i, cuts[i] == (31, 1))).collect();
+        fed.late = after.iter().map(|&i| (i, cuts[i] == (31, 1))).collect();
         // As far as the last store runs, in whole words: memory is paid
         // for by that.
         let reach = (0..held.len()).rev().find(|&k| held[k].is_some()).map_or(0, |k| k + 1);
@@ -461,13 +476,14 @@ impl<'a> Builder<'a> {
         next
     }
 
-    /// The parts of a hash that no call writes, stored before the first of
-    /// the calls that do.
-    fn feed_stores(&mut self, k: usize, ops: &mut Vec<Op>) {
+    /// The parts of a hash that no call writes: those stored before the
+    /// first of the calls that do, or with `late` those stored after the
+    /// last.
+    fn feed_stores(&mut self, k: usize, late: bool, ops: &mut Vec<Op>) {
         let (fed, base) = self.feeds[k].clone();
         let LOp::HashOf(parts) = self.low.ops[fed.hash] else { panic!("operation {} is no hash of parts", fed.hash) };
         let (words, cuts) = (parts.words(), parts.cuts());
-        for (i, byte) in fed.stores {
+        for (i, byte) in if late { fed.late } else { fed.stores } {
             if byte {
                 self.emit(ops, &[words[i]], false, false, None, 0x53, 3, Some(U256::from(base + fed.at[i])));
             } else {
@@ -614,8 +630,11 @@ impl<'a> Builder<'a> {
         let (words, cuts) = (parts.words(), parts.cuts());
         let (start, at) = window(&cuts);
         let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
-        // Calls wrote into it, and the rest was stored before them.
-        if let Some((_, base)) = self.feeds.iter().find(|(fed, _)| fed.hash == id) {
+        // Calls wrote into it, and the rest was stored before them, or is
+        // now where a result's store ran over it.
+        if let Some(k) = self.feeds.iter().position(|(fed, _)| fed.hash == id) {
+            self.feed_stores(k, true, ops);
+            let base = self.feeds[k].1;
             let mut tail = push_bytes(U256::from(total));
             tail.extend(push_bytes(U256::from(base + start)));
             tail.push(0x20);
@@ -737,7 +756,7 @@ impl<'a> Builder<'a> {
         }
         for k in 0..self.feeds.len() {
             if self.feeds[k].0.first == id {
-                self.feed_stores(k, ops);
+                self.feed_stores(k, false, ops);
             }
         }
         let before = ops.len();
