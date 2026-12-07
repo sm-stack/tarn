@@ -265,3 +265,20 @@ contract LandWays {
         );
     }
 }
+
+/// By the low bit of `t`: `a / b` where the rest of `t` is not zero and
+/// `a + b` where it is, or `b / a`. It reverts with no data where the
+/// quotient it takes has a divisor of zero.
+contract PickPair {
+    function pickPair(uint256 t, uint256 a, uint256 b) external pure returns (uint256) {
+        unchecked {
+            if (t & 1 != 0) {
+                if (t >> 1 == 0) return a + b;
+                require(b != 0);
+                return a / b;
+            }
+            require(a != 0);
+            return b / a;
+        }
+    }
+}

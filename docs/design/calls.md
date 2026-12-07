@@ -162,6 +162,67 @@ each was measured.
   `forkVal_to` and `choose_sound` are the rules, and no rule was added
   (`twoPicks` in `tests/control`).
 
+## A call whose results lie on sides of different branches
+
+- A call is one operation of the layout: it is made where the first of
+  its results stands and leaves them all. A side of a branch is what the
+  outputs reach only through one edge of its `ite`, node by node
+  (`emit_with`), so two results of one call can lie on sides of two
+  branches. A value and a condition chosen by one test are that: two
+  `ite`s, the call's value on a side of the first and its condition on
+  a side of the second. No side could then make the call. The side with
+  the first result left the other result on the stack where the other
+  side had nothing, and the two did not meet: `no swaps and pops reach
+  the stack layout a branch or loop needs` in a function, `no stack
+  arrangement within reach` in the kernel's own code.
+- Since 2026-12-07 such a call is made in the innermost region that
+  holds every result, and what it reads with it: before those branches,
+  whichever side is then taken. Only where the place of the first
+  result is not on the way to another's. A call whose first result is
+  outside a branch and whose others are on a side was laid out before,
+  from outside, and is laid out as it was.
+- No rule is added and `Check.lean`, `Sound.lean` and `Gen.lean` are as
+  they were: the code is two branches on one node, each a `forkValOk`
+  and two `chooseOk`.
+- The reason is a function that was held out, `computeSwapStep`
+  (`testing.md`): with requirements given as results, as the last
+  section says, every branch between a call and something else chooses
+  two results. `pickPair` of `tests/control` is the shape at its
+  smallest, in a function (`eitherOf`: a call on one side, a sum on the
+  other) and in the kernel's own code (a call on each side): 146 B,
+  where the tool before refuses function 1.
+- Every artifact is the same bytes: the 281 files of 55 codes that
+  `regen` builds, built again in scratch and compared. A first form of
+  the change moved every call whose results were not all in one place,
+  and changed one code: the sponge of `examples/poseidon2`, whose first
+  permutation has one result outside the branch and two on a side,
+  6,544 B to 6,541 and 26,502 gas to 26,497 with two permutations. That
+  is a change for gas and is not in: it was not measured path by path.
+- What it costs: a call is made on a path that does not read it.
+  `pickPair` takes 330 gas on any words where the Solidity written for
+  it takes 305, and 326 for 268 on small words (`make -C tests/control
+  diff`); `getAmount1Delta` as a kernel of its own is 326 B and 1,135
+  gas in the model, `mulDivRoundingUp` and `mulDiv` both on every call.
+  The model's costlier path of `pickPair` is one no call takes, two
+  branches on one test with opposite costlier sides: 349 for 346, and
+  its cost check says `path:any`.
+- Not done: one branch for every `ite` of one test, each side computing
+  its values and nothing of the other's. `chooseOk` already reads each
+  slot of the state where the sides meet as an `ite` on the node
+  (`slotChoose` over every slot), so `Check.lean` and `Sound.lean`
+  would stay. The plan's `JOIN` names one `ite` and `joinTag` gives
+  that name to every slot the sides differ in: `Gen.lean`, about 20
+  lines, and the optimizer, where a side is found per `ite`, about 100
+  to 150 (estimated from reading `follow`'s case for a branch, and
+  `fork` and `emit_with`; nothing was built).
+- Not done: a branch on an argument word as it is, in the kernel's own
+  code. `choose up x y` with `up` a word of the call's data is refused
+  (`no stack arrangement within reach`), by the tool before and after:
+  a word is loaded where its first reader is, and a branch is no
+  reader that loads. In a function the word is a parameter and the
+  branch is laid out. Met in a piece cut from the trial, not in a
+  function held out, whose tests are all computed.
+
 ## Not laid out
 
 - Still not laid out: a requirement in a function; a function of a

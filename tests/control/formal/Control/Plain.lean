@@ -8,8 +8,8 @@ The turn's constant is `entryAt` of the turns left, so the last turn reads
 the first entry.
 
 The others are functions that call functions (`@[plain_fn]`), chains of
-tests of one word, and functions that write their results where a hash
-takes them.
+tests of one word, functions that write their results where a hash
+takes them, and a value and a condition chosen by one test.
 -/
 import Adder.Read
 import Control.Rounds
@@ -133,5 +133,35 @@ def landWays (cd : Call) (n a b : Nat) : Nat :=
   keccakOf cd [(a, 8, 24), (s0, 0, 16), (d0, 0, 16), (s1, 0, 16), (d1, 0, 16)]
 
 plain_kernel landWays
+
+/-! ### A value and a condition one test chooses
+
+A function that requires gives what it requires as a result, and its
+caller asks (`calls.md`). So a branch between a call and something else
+chooses two results by one test, and they are two branches of the
+kernel, each with a side that reads one result of the call. A call
+leaves all its results at once: it is made before both, whichever side
+is then taken. -/
+
+/-- The quotient of two words, and whether there is one. -/
+@[plain_fn] def quotientOf (a b : Nat) : Nat × Nat := (wdiv a b, wlt 0 b)
+
+/-- By `t`, that quotient with its condition, or the sum, which asks
+    nothing: the two chosen in a function, a call on one side. -/
+@[plain_fn] def eitherOf (t a b : Nat) : Nat × Nat :=
+  let (q, ok) := quotientOf a b
+  (choose t q (wadd a b), choose t ok 1)
+
+/-- By the low bit of `t`, `eitherOf` of the rest of `t`, or `b / a`, and
+    it reverts with no data where the one chosen has no quotient: the two
+    chosen in the kernel's own code, a call on each side. -/
+def pickPair (t a b : Nat) : Outcome :=
+  let (x, okX) := eitherOf (wshr 1 t) a b
+  let (y, okY) := quotientOf b a
+  let low := wand t 1
+  .require (choose low okX okY) [] <|
+  .returns [choose low x y]
+
+plain_kernel pickPair
 
 end Control

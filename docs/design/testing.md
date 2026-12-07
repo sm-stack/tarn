@@ -88,12 +88,12 @@ the function that jumps back to its result), the imports 0.7 s and
 | a jump by a table to places that are no JUMPDEST (`places`) | `landWays`, `skipWayPlain`, `twoWaysPlain` |
 | a table read at a word said to be another node (`node`) | `landWays`, `skipWayPlain`, `twoWaysPlain` |
 | a place for each value of a masked node, the mask a wider one (`mask`) | `landWays` |
-| a call whose return address is no JUMPDEST (`return`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain` |
-| a call with an argument in the slot of another (`argument`) | `landIn`, `landThen`, `tower`, `twoPicks` |
-| a call whose result is said to be another node (`result`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain` |
+| a call whose return address is no JUMPDEST (`return`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain`, `pickPair` |
+| a call with an argument in the slot of another (`argument`) | `landIn`, `landThen`, `tower`, `twoPicks`, `pickPair` |
+| a call whose result is said to be another node (`result`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain`, `pickPair` |
 | a state after a call that says the results lie 16 bytes from where they were written (`place`) | `landIn`, `landThen`, `landWays` |
 | a call that gives an address below the bound the function asks (`bounds`) | `landIn`, `landThen`, `landWays` |
-| a function that jumps back to its result and not to its return address (`back`) | `landIn`, `tower`, `twoHashes` |
+| a function that jumps back to its result and not to its return address (`back`) | `landIn`, `tower`, `twoHashes`, `pickPair` |
 | a call after which a write the function may have written over is still remembered (`forgotten`) | `twoHashes` |
 | a join said to remember a write only one side of the branch made (`join`) | `landWays` |
 
@@ -187,7 +187,7 @@ with `/usr/bin/time -l lake env lean`):
 | `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 | yes |
 | `getSqrtRatioAtTick` | an ordinary function | 29 | 1 | nothing | 0.04 s | 848 B | 2.9 s, 1.61 GB | 11,055, and 5,000 against v4's | yes |
 | `rpow` | an ordinary function | 29 | 1 | not gone on with | refused | | | | yes |
-| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | requirements moved (below) | refused, 1.3 s | | | | yes |
+| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | requirements moved (below) | refused, 1.3 s | | | | no: the reason for where a call is made (2026-12-07, `calls.md`) |
 
 The reader took all five ordinary functions as first written (6 to 10
 seconds each to elaborate), and each code that was built ran at the
@@ -296,6 +296,24 @@ What was seen, with the message where the tool refused:
   returns the address of the low 20. The runs above are on arguments a
   decoder accepts.
 
+### `computeSwapStep` after the change it was the reason for
+
+With the tool at the commit that makes a call before the branches its
+results lie on, and the source as it was: the eight functions are laid
+out (27 s), and `adder lean` refuses the kernel's own code: `operation
+3: no stack arrangement within reach (spilling to memory is not
+implemented)`. There, at a call of three arguments and a constant, 18
+values are on the stack and an argument is the lowest of them (seen
+with a print added for the trial and taken out). A value and its
+condition are read under different tests in `computeSwapStep`, so
+nearly every call of the kernel is now made before its branches, and
+what they leave is alive together with the five arguments. A kernel in
+a straight line that does not fit the stack is given memory for its
+most read values; one that branches or calls is not. So the next wall
+is one of three: values in memory for a kernel that branches; a
+requirement in a function, which takes the pairs away; or one branch
+for every `ite` of a test (`calls.md`). Not gone on with.
+
 ### What to fix, from the five
 
 The order is a proposal, and nothing was built with it. "Gains" was
@@ -309,7 +327,7 @@ have their function.
 
 | | What | Met by | Artifacts under `examples/` that would gain | Needs |
 |---|---|---|---|---|
-| 1 | a value and a condition chosen by one test, a call on a side | `computeSwapStep` (every function above `mulDivRoundingUp`) | none: no example has the shape; it is the difference between built and refused | the optimizer's layout at a join (`structured.rs`), a kernel under `tests/control` |
+| 1, done 2026-12-07 | a value and a condition chosen by one test, a call on a side | `computeSwapStep` (every function above `mulDivRoundingUp`) | none: no example has the shape; it is the difference between built and refused | the optimizer's layout at a join (`structured.rs`), a kernel under `tests/control` |
 | 2 | an inlined form with a proof: arguments from the stack, requirements, a hash's memory | all four that were built: none pays for a call | not measured: every small kernel pays the same call from Solidity (`math`, `algebra`, `babyjubjub`); `poseidon2`'s `hash2` has the form, with no proof | `yul.rs`, the checker's statement of a fragment; packaging |
 | 3 | a requirement in a function or under a branch | `computeSwapStep` (14 hoisted to 3), `rpow` (a flag in the state) | none in gas | `Lang.lean` (trusted), `FnCode`, `FailsAt`, the reader |
 | 4 | signed operations in `Plain.lean` | `expWad`, the tick, `computeSwapStep` | none in gas; `math`'s `ints` could be an ordinary function | `Plain.lean` (trusted), `Expr.lean` |

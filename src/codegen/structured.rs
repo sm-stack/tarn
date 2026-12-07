@@ -1924,6 +1924,54 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         arms.insert(id, (regions - 2, regions - 1));
     }
 
+    // A call is one operation that leaves every result, made where the
+    // first of them is. Where another result lies on a side that place is
+    // not on the way to, as with a value and a condition one test chooses,
+    // no side can make the call: it is made in the innermost region that
+    // holds every result, whichever side is then taken, and what it reads
+    // with it.
+    let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
+    let up = |from: usize, region: &[usize]| -> Vec<usize> {
+        let mut chain = vec![from];
+        while let Some(&ite) = owner.get(chain.last().expect("it starts with one")) {
+            chain.push(region[ite]);
+        }
+        chain
+    };
+    let within = |a: usize, b: usize, region: &[usize]| -> usize {
+        let above = up(b, region);
+        up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
+    };
+    let mut moved = false;
+    for l in (0..low.loops.len() as u32).filter(|&l| low.loops[l as usize].count.is_none()) {
+        let results: Vec<usize> = (0..n).filter(|&i| all[i] && matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect();
+        let Some(made) = (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)) else { continue };
+        if results.iter().all(|&i| up(region[i], &region).contains(&region[made])) {
+            continue;
+        }
+        let home = results.iter().fold(region[made], |home, &i| within(home, region[i], &region));
+        region[made] = home;
+        results.iter().for_each(|&i| region[i] = home);
+        moved = true;
+    }
+    while moved {
+        moved = false;
+        for id in (0..n).rev().filter(|&id| all[id]) {
+            let reads: Vec<u32> = match low.ops[id] {
+                LOp::Ite(c, ..) => vec![c],
+                LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().copied().chain(low.loops[l as usize].count).collect(),
+                op => op.reads(low.word[id]).into_iter().map(|(x, _)| x).collect(),
+            };
+            for x in reads {
+                let home = within(region[x as usize], region[id], &region);
+                if home != region[x as usize] {
+                    region[x as usize] = home;
+                    moved = true;
+                }
+            }
+        }
+    }
+
     // An input is loaded where it is first read if every reader is a plain
     // operation of one region: then the first reader comes before the others
     // on every path. Any other input is loaded before everything.

@@ -11,8 +11,8 @@ opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
-`skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode` and
-`landWays_bytecode` state ordinary Lean functions. To read them
+`skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
+`landWays_bytecode` and `pickPair_bytecode` state ordinary Lean functions. To read them
 takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
@@ -37,6 +37,7 @@ import Control.TwoHashesArtifact
 import Control.LandThenArtifact
 import Control.LandInArtifact
 import Control.LandWaysArtifact
+import Control.PickPairArtifact
 
 open Adder
 
@@ -291,5 +292,26 @@ theorem landWays_bytecode (cd : Call) :
 /-- info: 'Control.landWays_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms landWays_bytecode
+
+/-! A value and a condition one test chooses, a call on a side
+    (`Control/Plain.lean`: `pickPair` with `eitherOf` and `quotientOf`),
+    in a function and in the kernel's own code. That the code makes each
+    call before the two branches that read its results, whichever side
+    is then taken, is in no statement. A plain function of words: no
+    modulus is read. -/
+
+/-- The bytes compiled from `pickPair`. -/
+def pickPairCode : List Nat := PickPairArtifact.code
+
+/-- On every call the code does what `pickPair` of the three argument
+    words says: it returns its word, or reverts with no data. -/
+theorem pickPair_bytecode (cd : Call) :
+    Runs cd pickPairCode (pickPair (cd 4) (cd 36) (cd 68)) := by
+  have h : Runs cd pickPairCode (outcome pickPair.kernel cd) := PickPairArtifact.runs cd
+  rwa [pickPair.outcome] at h
+
+/-- info: 'Control.pickPair_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms pickPair_bytecode
 
 end Control
