@@ -4,7 +4,8 @@
 #           plan already there (seconds); for a change to the checker.
 # forms     the sponge with the permutation called and in place: which is kept.
 # huff      gas of a direct call beside zemse's Huff contract as deployed.
-# evm       Rust-source path: straight-line and looped bytecode, no Lean proof.
+# evm       Rust-source path: straight-line and looped bytecode, no Lean proof
+#           (about 5 minutes).
 # verbatim  kernels as Yul `verbatim`: a wrapper object, and inlined into solc's IR.
 # marginal  baseline gas of a second permutation over loaded constants.
 # consts    regenerate both constant files from the Solidity baseline.

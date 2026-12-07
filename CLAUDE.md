@@ -52,16 +52,11 @@ make check                             # All of the above, then every example's 
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
 make -C examples/poseidon2 regen       # Rebuild the proved artifact (about half a minute)
 make -C examples/poseidon2 proofs      # Only its Lean file, after a checker change (seconds)
-make -C examples/poseidon2 huff        # A direct call beside the Huff contract as deployed
-make -C examples/poseidon2 evm         # Unproved flat and loop builds (about 5 minutes)
-make -C examples/poseidon2 forms       # The sponge with the permutation called and in place: which is kept
-make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into solc's IR
 make -C examples/poseidon regen        # T3, from its second graph too (about two and a half minutes)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
-make -C tests/control cost             # That check for one directory's artifacts (part of its `check`)
 ```
 
 Needs `cargo`, `lake` (Lean 4.33.0) and `forge`; `verbatim` also needs solc
@@ -72,7 +67,8 @@ The exception is anything that must run the checker itself, which is Lean
 `formal/`, `src/` or an artifact done. For documentation-only changes, build
 nothing.
 
-Ask before running anything much longer than `evm`.
+Each Makefile's head lists its other targets. Ask before running anything
+much longer than five minutes (`make -C examples/poseidon2 evm`).
 
 ## Architecture
 
@@ -113,11 +109,7 @@ its Makefile and its Lake package read the root as an example's do. A
 test's baseline is a Solidity version written here. The README's tables
 of gas are made from `examples/` alone. `make rules` checks the library
 and the tests, and `make check` goes on to the examples: after a change
-to the checker, run the first before waiting for the second. `Cargo.toml`
-names `tests/*/rust` among the workspace's members, since `tests/hash`
-has a crate (cargo refuses a pattern that matches nothing), and sets
-`autotests = false`, since cargo would take `tests/` for the tests of the
-`adder` crate.
+to the checker, run the first before waiting for the second.
 
 `adder` reads a graph file and nothing else. A new source front end writes
 that text; it does not add a subcommand.

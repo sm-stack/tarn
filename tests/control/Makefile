@@ -3,6 +3,8 @@
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
 # regen   rebuild them from the Lean sources.
 # proofs  rewrite only the Lean files that prove them.
+# cost    the optimizer's cost model beside the runs, for these artifacts
+#         (part of `check`).
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder

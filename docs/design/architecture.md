@@ -173,6 +173,14 @@ each was measured.
   same pieces behind Solidity functions, `Pieces.sol`, built with the
   verifier's settings, and its crate writes paths and chains).
 
+## The workspace's members
+
+`Cargo.toml`
+names `tests/*/rust` among the workspace's members, since `tests/hash`
+has a crate (cargo refuses a pattern that matches nothing), and sets
+`autotests = false`, since cargo would take `tests/` for the tests of the
+`adder` crate.
+
 ## Code of others in the repository
 
 - The repository is private, and `examples/poseidon2/baseline/` holds a copy
