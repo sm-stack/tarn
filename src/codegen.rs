@@ -412,6 +412,13 @@ struct Builder<'a> {
     /// `Lowered::loops`: what a hash of parts keeps of memory outside them
     /// is still there after a call.
     pub(crate) fn_writes: HashMap<u32, Vec<(usize, usize)>>,
+    /// For a hash of parts or of whole words, which stores what it takes
+    /// at its own node: where among that node's operations the stores
+    /// begin, and how many they are. `structured` runs each as soon as
+    /// what it reads is made (`stores_early`). Not a hash that calls write
+    /// into, nor one of two words a bit puts in order (`HashAt`), whose
+    /// stores have their place already (`ahead`).
+    pub(crate) stores: HashMap<usize, (usize, usize)>,
     runs: u64,
 }
 
@@ -460,6 +467,7 @@ impl<'a> Builder<'a> {
             feeds: Vec::new(),
             landed: HashMap::new(),
             fn_writes: HashMap::new(),
+            stores: HashMap::new(),
             runs: opt.runs,
         }
     }
@@ -703,6 +711,7 @@ impl<'a> Builder<'a> {
             let Some(next) = next else { panic!("the parts of the hash at operation {id} run over each other whatever the order they are stored in") };
             order.push(next);
         }
+        let first = ops.len();
         for w in order {
             match w {
                 Write::Word(i) => {
@@ -733,6 +742,7 @@ impl<'a> Builder<'a> {
         if !self.forgetful {
             self.held.insert(region, held);
         }
+        self.stores.insert(id, (first, ops.len() - first));
         let mut tail = push_bytes(U256::from(total));
         tail.extend(push_bytes(U256::from(start)));
         tail.push(0x20);
@@ -805,20 +815,17 @@ impl<'a> Builder<'a> {
             LOp::Input(_) | LOp::Const(_) | LOp::Ite(..) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) => {}
 
             LOp::Read(a) => self.emit(ops, &[a], false, false, r, 0x35, 3, None),
-            // The first word on top: each is stored in its turn from offset 0.
-            // Then the length and the offset, and KECCAK256: an operation of
-            // its own, which takes nothing from the stack, so that a loop may
-            // do between the two what it does best on a stack without the
-            // words.
+            // Each word stored at its place from offset 0, an operation each
+            // (`stores`). Then the length and the offset, and KECCAK256: an
+            // operation of its own, which takes nothing from the stack, so
+            // that a loop may do between the two what it does best on a
+            // stack without the words.
             LOp::Hash(count, words) => {
-                let order: Vec<u32> = words[..count as usize].iter().rev().copied().collect();
-                self.emit(ops, &order, false, false, None, 0x52, 6 * count as u32 - 1, None);
-                let mut tail = Vec::new();
+                let first = ops.len();
                 for i in 0..count as usize {
-                    tail.extend(push_bytes(U256::from(32 * i)));
-                    tail.push(0x52);
+                    self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(32 * i)));
                 }
-                ops.last_mut().expect("just pushed").tail = tail;
+                self.stores.insert(id, (first, ops.len() - first));
                 let mut tail = push_bytes(U256::from(32 * count as usize));
                 tail.extend([0x5f, 0x20]);
                 ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![], more: vec![], call: None });
@@ -921,6 +928,15 @@ impl<'a> Builder<'a> {
             tail.push(0x52);
             ops.push(Op { req: vec![id as u32], imms: vec![], commutes: false, result: None, tail, gas: 6, wit: None, places: vec![], more: vec![], call: None });
         }
+    }
+
+    /// Whether the operations of node `id` write memory that a hash takes
+    /// its bytes from, or read it: a hash, a call, a loop, the stores made
+    /// ahead of a hash.
+    pub(crate) fn writes(&self, id: usize) -> bool {
+        matches!(self.low.ops[id], LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_) | LOp::HashOf(_) | LOp::HashPair(..))
+            || self.ahead.contains_key(&(id as u32))
+            || self.feeds.iter().any(|(fed, _)| fed.first == id)
     }
 
     fn outputs(&mut self, ops: &mut Vec<Op>) {

@@ -366,7 +366,7 @@ The ways to make a level cheaper, with what each gains:
 | a layer's levels from the leaf's index | 2 a level, 63 in all | measured, not taken | about 12 | none | rewritten |
 | a shift and a mask read as one | 3 a layer's level (174 to 171 as a piece, measured then); 78 in all | the whole is estimated | about 4 in the source; by the optimizer about 80 of Rust and 200 of Lean | `Refine.lean`, if the optimizer does it | either |
 | a word that is 0 or a power of two as the bit that chooses a place | 6 a FORS level, 1,296 in all; nothing for a layer's level as written | estimated | `Check.lean` about 40, `Sound.lean` 150 to 250, `Gen` 30, Rust 60, a mutant | `Check.lean`: a case of `placesOf` and `evalAt` | as it is |
-| a hash's stores made as each value is made | 6 a FORS level, 12 to 14 a layer's level, about 1,600 in all | estimated | 150 to 250 of Rust | none | as it is |
+| a hash's stores made as each value is made | 4 a FORS level, 5 a layer's level, 1,000 in all | measured, done (below) | about 60 of Rust | none | as it is |
 | a last read moved and not copied | 5 a layer's level (130), and up to 10 at the end of each of 48 `chainBlock`s | estimated | the scheduler's ranking, every artifact may change | none | as it is |
 | a call | nothing to gain: 24 gas each, 1,824 for the verifier's 1,839 of calls and loop jumps | measured | | | |
 | the leaf hash's +43 | the end of the last `chainBlock` before it: two POPs (10) and four results written at an address plus a number, where the verifier writes at literal offsets (about 33); with the row above | the split is measured | | | |
@@ -378,6 +378,122 @@ address's arithmetic at their price, with two SWAPs. A layer's level
 178 to between 161 and 164. The whole call +3,578, now +3,052, and with
 all of these between -460 and +100 (estimated): level with the
 verifier, not ahead of it.
+
+## A hash's stores as each value is made
+
+A hash of parts stored its parts at the hash's own node (`hash_of`),
+and a hash of whole words its words: each word lay on the stack from
+the node that made it until then, under whatever was computed between,
+and was dug out at the hash. Now each such store runs right after the
+node that makes the last value it reads (`stores_early`, in
+`structured.rs`, over what `Builder::stores` names). The rules, all in
+the optimizer:
+
+- A store goes no further back than the last node before its hash that
+  writes or reads such memory (`Builder::writes`: another hash, a call
+  or a loop, the stores made ahead of a `HashAt`, the first call of a
+  hash that calls write into), a branch or a requirement's node. So it
+  runs on the same ways through the code as before, and memory holds at
+  each hash what it held.
+- The stores of one hash keep the order `hash_of` gave them, one that
+  runs over what another is to hold coming first: once one waits at the
+  hash, those after it wait too.
+- It is done in each region of the kernel and in each loop's body, a
+  turn being one stretch that runs in order. No store crosses a loop's
+  head: what is in memory when a turn starts (`pre`) is never due.
+- A hash of whole words makes one operation a word, where it made one
+  for all, so that each may move.
+- Left as they were: a hash of two words a bit puts in order
+  (`HashAt`), whose stores are ahead of the bit already (tried: the
+  Merkle loops do not change and `stepAt` changes bytes at the same
+  gas), and a hash that calls write into (`Fed`).
+
+The checker needs nothing: its memory is the writes made, in the order
+they are made, and KECCAK256 reads what the latest hold. `Check.lean`,
+`Sound.lean` and `Gen.lean` are as they were.
+
+It is put in without a condition: of the 54 codes the directories
+build five change and 49 are the same bytes, and of the five no way
+through any layout is dearer in the model (`<name>.gas`, held to every
+call of `evmrun diff`):
+
+| Code | Size | Costlier path | A turn | Reverts, a branch's ways |
+|---|---|---|---|---|
+| `verify` (`sphincs`) | 3,881 to 3,844 B | 99,976 to 98,976 | | the eight reverts and the savings of the four tables' ways as they were |
+| `climb8` (`tests/hash`) | 537 to 530 B | 1,459 to 1,433 | | |
+| `climb` (`tests/hash`), each form | by1 175 to 172 B, by4 519 to 509, by8 783 to 765 | by1 357 to 348, by4 1,270 to 1,238, by8 2,041 to 1,986 | by1 224 to 214; by4 813 to 788 and 227 to 220; by8 1,584 to 1,536 and 227 to 220 | |
+| `two-hashes` (`tests/control`) | 45 to 44 B | 183 to 180 | | |
+| `hash-rounds` (`tests/control`) | 664 B | 440 | 147 | the revert 34 + 4; other bytes, the same gas |
+
+`chain3`, `pair`, `step-at`, the Merkle loops (Solady's 2,338 and 4,322
+at 16 and 32 levels beside 1,773 and 3,397, and 1,934 and 3,558
+checked, before and after) and the codes that land results are the
+same bytes.
+
+One call does get dearer, by the rule that chooses a loop's form and
+not by a layout. Every form of `climb` is cheaper than it was, a turn
+as written by 10 and a turn of four by 25, and the rule (gas at 16
+turns over 500 calls, 200 a byte) now prices the form as written at
+1,759,900 below four at a time at 1,760,800, where it was 1,815,500
+above 1,811,800. So `climb` is kept a turn at a time, 172 B for 519.
+Measured (`evmrun gas`), by levels, the code kept before, the one kept
+now and the verifier's statements by solc:
+
+| Levels | Before, by four | Now, as written | The statements |
+|---|---|---|---|
+| 0 | 227 | 131 | 381 |
+| 1 | 457 | 348 | 658 |
+| 4 | 1,043 | 990 | 1,489 |
+| 8 | 1,856 | 1,846 | 2,597 |
+| 11 | 2,537 | 2,488 | |
+| 12 | 2,669 | 2,702 | 3,705 |
+| 16 | 3,482 | 3,558 | 4,813 |
+| 24 | 5,108 | 5,270 | 7,029 |
+
+Cheaper to 11 levels and dearer from 12, by 76 at 16 and 162 at 24, for
+347 bytes less.
+
+The verifier's first known answer, by `evmrun stretches` at each of the
+466 hashes:
+
+| Stretch | Verifier | Before | After |
+|---|---|---|---|
+| entry and digest (2 hashes) | 522 | 503 | 503 |
+| FORS tree 0's leaf, with the trees' entry | 558 | 699 | 696 |
+| FORS leaves of trees 1 to 23 | 7,062 | 6,931 | 6,862 |
+| FORS levels of tree 0 (9) | 1,224 | 1,343 | 1,310 |
+| FORS level 1 of trees 1 to 23 (23) | 3,151 | 3,404 | 3,312 |
+| FORS levels 2 to 9 of trees 1 to 23 (184) | 25,001 | 27,485 | 26,818 |
+| bottom encoding | 386 | 323 | 323 |
+| middle and top encodings | 343 | 392 | 371 |
+| chain steps (192) | 31,154 | 30,446 | 30,454 |
+| a layer's leaf hash (3) | 819 | 948 | 948 |
+| a layer's first level (3) | 492 | 852 | 825 |
+| a layer's levels 2 to 8 (21) | 3,402 | 3,732 | 3,645 |
+| the top layer's levels 9 and 10 | 316 | 403 | 398 |
+| after the last hash | 28 | 71 | 67 |
+| all | 74,458 | 77,532 | 76,532 |
+
+By unit (`make -C examples/sphincs gas`): a FORS tree 1,645 to 1,609
+beside 1,531; a layer's first level 205 to 196 and a level after it 178
+to 173, beside 164; the sum of an encoding's digits 79 beside 99, the
+64 steps 10,075 beside 10,248 and the hash of their ends 316 beside
+273, as they were. The six known answers 77,439 to 76,439 on average
+(the verifier 74,387: 2.8% more, from 4.1%), the 200 signed 76,446,
+the 4,800 changed 79,836; each revert as it was (53, 82, 114, 149,
+187, 275, 328). The copy kept is now the shared one without the sums
+at once in its bodies, so `verify.ir` and `verify.facts` differ too.
+
+The tamper files of the three directories were made again: 30 files,
+481 runs refused and 40 honest tables, as before but for
+`ClimbFactsTamper` (26 to 21, the kernel as written being smaller) and
+`VerifyFactsTamper` (43 to 41, the other copy). The cases that only
+the rules on bytes of memory refuse (`byteMutants`, `storeMutants`:
+`Climb8Tamper` 34, `Chain3Tamper` 12, `VerifyTamper` 4, `StepAtTamper`,
+`PairTamper`) are as many and each is refused.
+
+The estimate made before measuring (6 a FORS level, 12 to 14 a layer's
+level, 1,600 in all) was too high: 4, 5 and 1,000.
 
 ## Measured on 2026-12-07 and not built
 
@@ -461,58 +577,6 @@ after the call, a rule of `Check.lean`, or the ten levels in one
 function, which is the source's to say; the moves are what the two
 measurements below gain (27 and 9 at the three first levels, 5 and 2
 at the top's two).
-
-### A hash's stores made as each value is made
-
-Today a hash of parts stores its parts at the hash's own node
-(`hash_of`), in an order where each part is written after every store
-that runs over it. The design: each of those stores (an MSTORE of the
-word a part is cut from, an MSTORE8, or the pair a bit puts in order,
-an MSTORE and a CALLDATACOPY) goes right after the node that makes the
-last value it reads. The rules it has to keep, all in the optimizer:
-
-- No further back than the last node that may write those bytes:
-  another hash of parts in the same region, a hash of whole words, a
-  call (`fn_writes`), a loop, the place where the sides of a branch
-  meet, a function's entry. A value older than that is stored there.
-- The order: the stores keep an order that is legal today, each given
-  the earliest node not before the store ahead of it. A part whose
-  bytes a later store would run over waits at the hash, as now.
-- `held` is brought up to date at the store, so the hash finds the part
-  in place and a hash between cannot take the bytes for its own.
-- The pair moves as one, when the word, both places and the data's
-  offset exist; the witness names go with the instructions.
-- A hash that calls write into (`Fed`) keeps its own rule, which
-  already stores the other parts before the first call. Parts in
-  memory when a turn starts (`pre`) are never due, so nothing changes
-  for them; no store crosses a loop's head.
-
-The checker needs nothing: its memory is the writes made, a store adds
-one when it runs, and KECCAK256 reads what the latest writes hold. The
-verifier built this way passed `Gen` and the kernel with `Check.lean`
-as it is (`lake env lean`, 30.8 s, 2.87 GB); its tamper files were not
-made. About 50 lines outside the repository, which move every store
-they may and do not reach a loop's body laid in place:
-
-| | Now | Stores early | Verifier |
-|---|---|---|---|
-| a FORS level, as most of a tree's nine are | 149 | 145 | 137 |
-| a layer's level | 178 | 173 | 164 |
-| FORS levels 2 to 9 of trees 1 to 23 | 27,485 | 26,818 | 25,001 |
-| a layer's first level (3) | 852 | 825 | 492 |
-| a layer's levels 2 to 8 (21) | 3,732 | 3,645 | 3,402 |
-| the middle and top encodings | 392 | 371 | 343 |
-| the first known answer | 77,532 | 76,532 | 74,458 |
-| the six known answers, the 200 signed | 77,439, 77,446 | 76,439, 76,446 | 74,387, 74,366 |
-| size, the model's costlier path | 3,881 B, 99,976 | 3,844 B, 98,976 | |
-| `climb8` of `tests/hash` | 537 B, 1,459 | 530 B, 1,433 | |
-
-All 5,038 calls agree with the verifier's code and with the model. Of
-the 54 codes the directories build, those two change. Not reached, and
-so not measured: `climb`, `chain3`, `hashRounds` and the Merkle loops,
-whose hashes are in a turn laid in place. The estimate above this
-section (6 a FORS level, 12 to 14 a layer's level, 1,600 in all) was
-too high: 4, 5 and 1,000.
 
 ### A last read moved and not copied
 

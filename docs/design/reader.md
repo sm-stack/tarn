@@ -105,7 +105,10 @@ each was measured.
   choice here is, and nothing is unrolled: the turns expected are the
   example's to say: 16 for the arrays of `examples/calldata`, for the
   Merkle paths and for the tree loop of
-  `tests/hash`, all kept four turns at a time. Measured, gas at
+  `tests/hash`, all kept four turns at a time when this was measured
+  (the tree loop is kept as written since a hash's stores are made as
+  its values are, 172 B and 131, 348, 776, 990, 3,558, 6,982:
+  `layout.md`). Measured, gas at
   0, 1, 3, 4, 16 and 32 turns: the array sum 70, 118, 214, 262, 838,
   1,606 as written and 133, 181, 277, 226, 505, 877 by four (73 B and
   159 B); a Merkle path 89, 213, 455, 576, 2,028, 3,964 and 146,

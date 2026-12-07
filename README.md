@@ -101,13 +101,13 @@ it, in one place (revm, Osaka, execution gas):
 | `mulDiv`, the long division (`examples/math`) | 414, hand-written Yul | 418 |
 | `isValidPublicKey` as one straight line, on a point off the curve, a coordinate raised by p, random words (`examples/babyjubjub`, `key`) | 690, 364, 537, solc | 747 each |
 | `hornerChecked` of no coefficient (`examples/calldata`) | 317, solc | 325 |
-| a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 77,439 |
-| of that, a FORS tree | 1,531 | 1,645 |
-| the first level of a layer's tree, without the sum of the encoding's digits | 164 | 205 |
-| a level after it | 164 | 178 |
+| a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 76,439 |
+| of that, a FORS tree | 1,531 | 1,609 |
+| the first level of a layer's tree, without the sum of the encoding's digits | 164 | 196 |
+| a level after it | 164 | 173 |
 | the hash of a layer's 64 chain ends | 273 | 316 |
-| a signature with one digit changed, which both refuse | 38,047 to 74,458 | 77,532 to 83,783 |
-| a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 80,836 |
+| a signature with one digit changed, which both refuse | 38,047 to 74,458 | 76,532 to 82,783 |
+| a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 79,836 |
 | a call of three bytes, a revert | 47 | 53 |
 | the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
 
@@ -493,7 +493,7 @@ selector, a value sent, data shorter than 36 bytes: run on each).
 `examples/sphincs` is the leanSPHINCS verifier (`LeanSphincsLayeredAsm.sol`:
 12,395 B, 466 hashes on a signature it accepts), whole, as one function:
 `verify` of `Sphincs/Verify.lean`, written as the scheme has it, and
-proved. `verify_bytecode` says the 3,881 bytes do on every call what the
+proved. `verify_bytecode` says the 3,844 bytes do on every call what the
 function says. The scheme's hash is `keccak256(P ‖ A ‖ M)[0:16]`: a tree's
 level hashes 64 bytes, a chain's step 48, a one-time leaf 1,056 and the
 encoding that takes the 48 nodes the FORS trees leave 804. A function
@@ -565,25 +565,25 @@ changed, in every part of a signature, in the root and in the message,
 which both refuse. The signer is trusted for nothing: the verifier's code
 accepting its signatures is the check, and from the seeds of the six
 known answers it writes their signatures byte for byte. On the known
-answers the code here takes 77,280 to 77,596 gas where the verifier takes
-74,272 to 74,504, 4.1% more on average. By stretch of the first known answer, cut at the same hashes
+answers the code here takes 76,280 to 76,596 gas where the verifier takes
+74,272 to 74,504, 2.8% more on average. By stretch of the first known answer, cut at the same hashes
 in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`),
 and then by unit:
 
 | | the verifier | Adder |
 |---|---:|---:|
 | the entry, the checks and the digest | 522 | 503 |
-| the 24 FORS trees and the bottom layer's encoding | 37,382 | 40,185 |
-| the bottom layer | 11,914 | 11,919 |
-| the middle layer | 12,128 | 12,225 |
-| the top layer | 12,512 | 12,700 |
-| all | 74,458 | 77,532 |
-| a FORS tree, ten hashes | 1,531 | 1,645 |
+| the 24 FORS trees and the bottom layer's encoding | 37,382 | 39,321 |
+| the bottom layer | 11,914 | 11,881 |
+| the middle layer | 12,128 | 12,182 |
+| the top layer | 12,512 | 12,645 |
+| all | 74,458 | 76,532 |
+| a FORS tree, ten hashes | 1,531 | 1,609 |
 | the sum of an encoding's digits | 99 | 79, and 6 where it is tested |
 | the 64 steps of a layer's chains | 10,248 | 10,075 |
 | the hash of the chains' ends | 273 | 316 |
-| the first level of a layer's tree | 164 | 205 |
-| a level after it | 164 | 178 |
+| the first level of a layer's tree | 164 | 196 |
+| a level after it | 164 | 173 |
 
 A tree, the sum and a level cost the same on all six answers. The two
 codes sum an encoding's digits at different places, the verifier's own
@@ -593,8 +593,8 @@ and out of the first level here. The steps of a layer's chains are
 counted with what the 64 chains do before and between them, 10,024 to
 10,377 gas over the six against 9,879 to 10,255; the hash of their ends
 with the chains that come after the last step, having none left, 262 to
-474 against 305 to 466. So the code here loses 114 gas at each of the 24
-trees, 41 at a layer's first level and 14 at each level after it, and
+474 against 305 to 466. So the code here loses 78 gas at each of the 24
+trees, 32 at a layer's first level and 9 at each level after it, and
 gains at the chains and at the sum.
 
 A call the checks refuse costs less here: 27 gas for 95 with a value
@@ -603,11 +603,11 @@ a signature of another length and 328 for 401 on a key that is none; a
 call of three bytes costs more, 53 for 47. A signature that is refused
 costs more: the verifier returns `false` at the first encoding that is no
 codeword, and the function here computes every layer and says so at the
-end, 77,532 to 83,783 gas where the verifier takes 38,047 to 74,458. Of
+end, 76,532 to 82,783 gas where the verifier takes 38,047 to 74,458. Of
 the signatures with one bit changed the verifier's code stops at each of
 its three encodings and at its end, about a quarter each (70, 60, 60 and
 50 of the first 240), at 54,688 gas on average where the code here takes
-80,836.
+79,836.
 
 The theorem says nothing of EthLib's definition: that `verify` accepts
 what the scheme accepts rests on those runs, of which 206 are of
@@ -620,8 +620,8 @@ held to each of the 5,038 calls at the price of the way it took.
 Three pieces of the verifier are kernels of their own in `tests/hash`: a
 tree's climb written out and as a loop, and three steps of a chain, each
 beside the verifier's own statements of it behind a Solidity function,
-which it agrees with on 5,000 calls. Written out alone a level is 174 gas
-beside the statements' 165. In the loop the tree's word is stored once,
+which it agrees with on 5,000 calls. Written out alone a level is 169 gas
+beside the statements' 164. In the loop the tree's word is stored once,
 before the loop, and each turn's hash finds it in memory: the 8 bytes of
 it that no turn writes over are remembered at the loop's head as a
 component of the state that no turn changes.
@@ -662,15 +662,16 @@ expected plus 200 a byte.
 | eight (a build that is not kept) | 129 | 177 | 273 | 321 | 441 | 753 | 184 B |
 
 Kept so, at 16 turns expected: the array sum and Horner's rule of
-`examples/calldata`, with and without Solidity's checks, the Merkle paths
-and the tree loop of
-`tests/hash`. Every form is priced on the same counts, the sixteen
+`examples/calldata`, with and without Solidity's checks, and the Merkle
+paths. Every form is priced on the same counts, the sixteen
 around the number expected. A call of fewer turns than are taken at a
 time costs 57 to 112 gas more than it did. Where a turn is mostly a hash
 the gain is small: a Merkle path of 16 levels goes from 2,028 gas to
 1,773 (Solady's is 2,338) and of 32 from 3,964 to 3,397 (4,322), for
-247 B in place of 96; the tree loop of height 16 from 3,672 to 3,482,
-for 519 B in place of 175. A loop whose step reads the turns left (a
+247 B in place of 96. The tree loop of `tests/hash` is kept as written:
+at height 16 it is 3,558 gas in 172 B, and four turns at a time would
+be about 130 less (in the model) for 509 B, which the price of a byte
+does not pay for at 500 calls. A loop whose step reads the turns left (a
 table's entry) is not unrolled, nor one written with `Build`.
 
 A turn of several steps walks through calldata: the source's step reads
@@ -691,13 +692,13 @@ is dearer. A turn of four, before and after:
 | a Merkle path | 424 | 406 | Solady's four levels 496 |
 | a Merkle path by the leaf's index | 448 | 436 | |
 | Horner's rule | 214 | 216, not kept | |
-| the tree loop of `tests/hash` | 813 | 822, not kept | |
+| the tree loop of `tests/hash` | 788 | 791, not kept | |
 
 Horner's rule waits for the modulus and `x`, which each step copies,
 and not for its pointer; the tree loop has no room on the stack for a
-pointer and a level that stay through a turn (with the pointer alone at
-once a turn is 812). The eight levels of `climb8`, which are written
-out and no loop, go from 542 B and 1,470 gas to 537 B and 1,459.
+pointer and a level that stay through a turn. The eight levels of
+`climb8`, which are written out and no loop, go from 534 B and 1,445
+gas to 530 B and 1,433.
 
 ## Functions
 
@@ -1009,8 +1010,10 @@ functions are not compared.
 - Of expressions of word operations the optimizer folds one: numbers
   added to a word one after another. It computes each shift and mask the
   source writes. On a level of the leanSPHINCS tree written out alone
-  (`climb8` of `tests/hash`) that is 9 gas of 174 against solc's 165 (11
-  of 176 before those sums were at once). Written in the source with the
+  (`climb8` of `tests/hash`) that was 9 gas of 174 against solc's 165 (11
+  of 176 before those sums were at once; the level is 169 beside 164
+  now that a hash's stores are made as its values are, and what follows
+  is of the code before). Written in the source with the
   address's fields each one shift and one mask of the leaf's index, as
   solc folds them, the level is 171 (measured, the
   code agreeing with the verifier's statements on 5,000 calls; not

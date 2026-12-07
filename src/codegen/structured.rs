@@ -75,7 +75,7 @@
 
 use super::*;
 use crate::words::Places;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Structured {
     /// What was chosen between ways of laying it out, for whoever reads the
@@ -1721,6 +1721,40 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
     }
 }
 
+/// Each store of a hash is run as soon as the last value it reads is
+/// made, before the operation of `mine` that follows, and not at the hash:
+/// the word does not lie on the stack till then. `mine` is the operations
+/// of one stretch that runs in order, a region of the kernel or a loop's
+/// body. A store goes no further back than the last operation before its
+/// hash that writes or reads such memory (`Builder::writes`) or that
+/// `stays` names, a branch or a requirement, so it is run on the same ways
+/// through the code as before and memory holds at each hash what it held;
+/// and the stores of one hash keep their order, one that runs over what
+/// another is to hold coming first as `hash_of` put it. The checker has
+/// no rule for this: its memory is the writes made, in the order they
+/// are made.
+fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops: &mut [Vec<Op>]) {
+    for (at, &hash) in mine.iter().enumerate() {
+        let Some(&(first, count)) = b.stores.get(&hash) else { continue };
+        let floor = (0..at).rev().find(|&k| stays(mine[k]) || b.writes(mine[k])).map_or(0, |k| k + 1);
+        let made = |v: u32| mine[..at].iter().position(|&id| id == v as usize).map_or(0, |k| k + 1);
+        let (mut place, mut go, mut stay) = (floor, Vec::new(), Vec::new());
+        for op in ops[hash].drain(first..first + count).collect::<Vec<Op>>() {
+            place = op.values().map(made).fold(place, usize::max);
+            if place < at && stay.is_empty() {
+                go.push((place, op));
+            } else {
+                stay.push(op);
+            }
+        }
+        ops[hash].splice(first..first, stay);
+        // At the head of the operation each goes before, in their order.
+        for (k, op) in go.into_iter().rev() {
+            ops[mine[k]].insert(0, op);
+        }
+    }
+}
+
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
@@ -1959,6 +1993,12 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         return Err("no chain of tests of one node of few values".into());
     }
     tests.iter().for_each(|&test| ops[test].clear());
+    let regions: BTreeSet<usize> = region.iter().copied().collect();
+    for which in regions {
+        let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
+        let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id);
+        stores_early(&b, &mine, &stays, &mut ops);
+    }
     // Each call by its place among the calls, with the function's number.
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
     let landed = b.landed.clone();
@@ -2136,7 +2176,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         // The body is built as if memory held those parts; one that a store
         // of the turn runs over is stored in the turn after all, and is then
         // not stored before the loop.
-        let mut ops = Vec::new();
+        let mut ops: Vec<Op>;
         loop {
             let mut tried = Builder::new(&lp.body, &body_opt);
             tried.pin = false;
@@ -2152,10 +2192,13 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
                 tried.held.insert(0, held);
                 tried.seeded = seeds.iter().map(|&(word, at, ..)| (word, at)).collect();
             }
-            ops.clear();
+            let mut made: Vec<Vec<Op>> = vec![Vec::new(); nb as usize];
             for id in 0..nb as usize {
-                tried.node(id, &mut ops);
+                tried.node(id, &mut made[id]);
             }
+            let turn: Vec<usize> = (0..nb as usize).collect();
+            stores_early(&tried, &turn, &|_| false, &mut made);
+            ops = made.into_iter().flatten().collect();
             let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
             if found == seeds.len() {
                 inner = tried;

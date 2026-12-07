@@ -168,7 +168,7 @@ each was measured.
   of 64 bytes and of 48: a tree's climb written out, `climb8`, whose
   tamper file has the cases only the rules on bytes of memory refuse,
   and as a loop whose head keeps bytes of a word no turn changes,
-  `climb`, kept four turns at a time; and three steps of a chain in a
+  `climb`, kept a turn at a time; and three steps of a chain in a
   line, `chain3`; its baseline is the verifier's own statements for the
   same pieces behind Solidity functions, `Pieces.sol`, built with the
   verifier's settings, and its crate writes paths and chains).
