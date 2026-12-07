@@ -50,7 +50,7 @@ make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check                             # All of the above, then every example's check
 make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
-make -C examples/poseidon2 regen       # Rebuild the proved artifact (about half a minute)
+make -C examples/poseidon2 regen       # Rebuild the proved artifact (about a minute)
 make -C examples/poseidon2 proofs      # Only its Lean file, after a checker change (seconds)
 make -C examples/poseidon regen        # T3, from its second graph too (about three minutes)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
@@ -224,6 +224,9 @@ is committed: it pins revm, and the gas figures depend on it.
   code, `evmrun diff` holds every call of a code to the file beside it,
   and each `make cost`, part of `check`, asks for a call on the costlier
   path and a turn of each loop (`docs/design/testing.md`: what is compared).
+- An optimizer change goes in only if an artifact outside the example behind
+  it gains, a `Check.lean` rule only with two unrelated users: else record it.
+- No example's source is rewritten for gas: order that changes gas is a defect.
 - Put EVM-level tests that need several contracts in Rust against the
   `evmrun` library, not in shell.
 - Write tests as Arrange, Act, Assert.
