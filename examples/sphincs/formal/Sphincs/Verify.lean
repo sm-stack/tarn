@@ -14,11 +14,20 @@ them, the optimizer's choice: a FORS tree its pair of nodes into the
 bottom layer's encoding, 804 bytes, and `chainBlock` its four ends into
 the one-time leaf's 1,056.
 
+`verify` first requires what the verifier's code requires of a call, in
+that code's order: what the decoder solc made for `verify(bytes32,
+bytes32, bytes32, bytes)` checks, each a revert with no data, and then
+the verifier's own two, a signature that is not 7,740 bytes and a key
+whose low halves are not zero, each a revert with Solidity's
+`Error(string)`. Two things of that code are not here. The selector is
+not looked at: this is one function, not a contract, and a call with
+another selector is answered like any. And solc compares the data's
+length as a signed number where this compares it as it is, which is the
+same while a call's data is shorter than 2^255 bytes.
+
 Where the verifier ends the call with `false` as soon as an encoding is no
 codeword, this computes every layer and says so at the end: the same
-answer, at another cost for a signature that is refused. Nor are the
-verifier's two reverts here yet, for a signature of another length and a
-key whose low halves are not zero.
+answer, at another cost for a signature that is refused.
 
 What a word of the digest means, which bytes each hash takes and where
 the signature's fields lie are the verifier's, whose comments say them at
@@ -109,10 +118,11 @@ def forsLevel (cd : Call) (treeAdrs u w treePtr : Nat) (lam mask : Nat) (node : 
   let sum := wand (wshr 120 (wmul t 0x01010101010101010101010101010101)) 255
   ((iterate 8 (cur, leaf, wadd layerPtr 1028, 1) fun _ s => level cd (nodeWord pkSeed) tw s).1, weq sum 128)
 
-/-- `verify(bytes32 pkSeed, bytes32 pkRoot, bytes32 message, bytes sig)`:
-    1 where the signature is one of the message under the key, and 0. -/
-def verify (cd : Call) (pkSeed pkRoot message off : Nat) : Nat :=
-  let sig := wadd off 36
+/-- 1 where the 7,740 bytes of the call's data from `sig` on are a
+    signature of the message under the key, and 0. A function that is
+    called: with the checks of `verify` in the same code, the words they
+    read stay on the stack under what this computes, out of reach. -/
+@[plain_fn] def accepts (cd : Call) (pkSeed pkRoot message sig : Nat) : Nat :=
   let seed := wshr 64 pkSeed
   let rho := cd sig
   -- The digest, two hashes of 80 bytes.
@@ -181,6 +191,45 @@ def verify (cd : Call) (pkSeed pkRoot message off : Nat) : Nat :=
   let (node8, ok2) := layer8 cd pkSeed h2 leaf2 tw2 (wadd sig 6552)
   let root2 := (iterate 2 (node8, b3, wadd sig (6552 + 1028 + 128), 9) fun _ s => level cd (nodeWord pkSeed) tw2 s).1
   wand (wand ok0 ok1) (wand ok2 (weq (wand root2 high) pkRoot))
+
+/-- The bytes Solidity reverts with for `Error(string)`, of a text of at
+    most 32 characters: the selector, the offset 32, the length, and the
+    text in a word. The text is a list of characters and no `String`:
+    Lean's strings rest on an axiom, `Classical.choice`, that the theorem
+    about this function would then rest on too. -/
+def errorBytes (text : List Char) : List Nat :=
+  selectorBytes 0x08c379a0 ++ wordBytes 32 ++ wordBytes text.length ++
+    (text.map Char.toNat ++ List.replicate (32 - text.length) 0)
+
+/-- "Invalid sig length", the verifier's text for a signature that is not
+    7,740 bytes. -/
+def sigLengthText : List Char :=
+  ['I', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 's', 'i', 'g', ' ', 'l', 'e', 'n', 'g', 't', 'h']
+
+/-- "Invalid public key", its text for a key whose low halves are not zero. -/
+def publicKeyText : List Char :=
+  ['I', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'p', 'u', 'b', 'l', 'i', 'c', ' ', 'k', 'e', 'y']
+
+/-- `verify(bytes32 pkSeed, bytes32 pkRoot, bytes32 message, bytes sig)`:
+    1 where the signature is one of the message under the key, and 0;
+    `off` is the word where the ABI says the signature lies. Before that,
+    in the order of the verifier's code: no value is sent; the data holds
+    the four words; the signature's offset is below 2^64 and its length
+    lies within the data; the length is below 2^64 and the signature lies
+    within the data; the signature is 7,740 bytes; the low half of each
+    word of the key is zero. -/
+def verify (cd : Call) (pkSeed pkRoot message off : Nat) : Outcome :=
+  let size := dataSize cd
+  .require (wiszero (callValue cd)) [] <|
+  .require (wiszero (wlt size 132)) [] <|
+  .require (wlt off (2 ^ 64)) [] <|
+  .require (wlt (wadd off 35) size) [] <|
+  let len := cd (wadd off 4)
+  .require (wlt len (2 ^ 64)) [] <|
+  .require (wiszero (wlt size (wadd (wadd off len) 36))) [] <|
+  .require (weq len 7740) (errorBytes sigLengthText) <|
+  .require (wiszero (wor (wshl 128 pkSeed) (wshl 128 pkRoot))) (errorBytes publicKeyText) <|
+  .returns [accepts cd pkSeed pkRoot message (wadd off 36)]
 
 plain_kernel verify
 
