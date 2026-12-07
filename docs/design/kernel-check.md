@@ -56,7 +56,9 @@ they were):
   from the generator alone, gains nothing: that check by itself peaks at
   2.85 GB, since it looks up every byte of each write kept in the
   longer list. A rule that drops a write a later one covers would be
-  new in `Check.lean`, and is not built. The verifier's `tamper-calls`
+  new in `Check.lean`, and is not built (the user, 2026-12-06: no such
+  rule). The verifier's `tamper-calls` file is no longer written
+  (`testing.md`); the figures that follow are of when it was. The verifier's `tamper-calls`
   file, 13 cases with the code's whole table each, is 1.46 MB and takes
   110 s and 3.6 GB, the peak of `make check`. Reading `Verify.lean`
   takes 5 s and 2.2 GB; with `verify.placed` declared too it took 25 s

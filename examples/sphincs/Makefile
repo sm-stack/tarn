@@ -53,35 +53,19 @@ harness:
 lean:
 	cd formal && lake build
 
-# Each corrupted copy must be refused. Of the calls and what the checker
-# is told of them (`Gen.tamperCalls`): a call whose return address is no
-# JUMPDEST, with an argument in another's slot, or whose result is said to
-# be another node; a function that jumps back to its result; a function
-# said to write less of memory than its code does, and a call after which
-# a write the function may have written over is still remembered. Of a
-# function that writes its results where it is told: a state after the
-# call that says they lie elsewhere, and a call that gives an address below
-# the bound the function asks. Of the JUMP to one of several places by a
-# table of bytes read at a chain's count of steps: the table's bytes for
-# two counts exchanged, every place one past its JUMPDEST, the count the
-# table is read at said to be another node, and the mask of the count
-# widened from 3 to 7, in the code and in the kernel of words. And a join
-# said to remember a write only one side of the branch made. One case
-# this file has not: the function writing a result one byte beside its
-# place, which the generator writes only where the kernel's own code makes
-# the call (`land-then` of `tests/control`). It is the longest check here:
-# every corruption brings the whole code's table with it.
-#
-# Of the facts about the kernel of words, by the upper check, a revert
-# with other data among them; and of the code, each requirement never
-# tested or going on where it fails.
+# Each corrupted copy must be refused: of the facts about the kernel of
+# words, by the upper check, a revert with other data among them; and of
+# the code, each requirement never tested or going on where it fails.
+# The corrupted calls (`Gen.tamperCalls`) are not written for this code:
+# each of its thirteen cases is one a kernel of `tests/control` has, and
+# here each brought the whole code's table with it
+# (`docs/design/testing.md` names the test for each).
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) verify tamper-calls Sphincs.VerifyCallsTamper ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.plan VerifyCallsTamper.lean bounds place region join table places node mask return argument result back forgotten
 	cd formal && $(GEN) verify tamper-facts Sphincs.VerifyFactsTamper Sphincs.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts VerifyFactsTamper.lean
 	cd formal && $(GEN) verify tamper Sphincs.VerifyTamper Sphincs.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.plan VerifyTamper.lean
 	grep -q "a requirement that reverts with other data" formal/VerifyFactsTamper.lean
-	cd formal && for m in VerifyCalls VerifyFacts Verify; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && for m in VerifyFacts Verify; do lake env lean $${m}Tamper.lean || exit 1; done
 
 # Against the verifier's own code, each call with what both must do where
 # that is known (`sphincs-rs`): the six known answers, which both accept;

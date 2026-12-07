@@ -43,3 +43,34 @@ each was measured.
   an EXP, priced at an exponent of one byte (`ints` is run on exponents
   below 256). It found one error when it was added: a kernel that
   returns nothing ends in two PUSH0, 4 gas, and was priced at 5.
+
+## The verifier's corrupted calls, and the tests that hold them
+
+The leanSPHINCS verifier has no file of corrupted calls (`tamper-calls`)
+since 2026-12-07. It had thirteen cases, each with the whole code's table:
+1.46 MB, 74 to 75 s and 3.3 to 3.6 GB alone on an idle machine, the peak
+of `make check`, which took 306 s and 3.41 GB with it and 230 s and
+2.87 GB without (the peak then the verifier's artifact file). One case alone took 5.9 to 6.9 s and 2.65 GB (10 s for
+the function that jumps back to its result), the imports 0.7 s and
+1.34 GB. Every case is one the generator writes for a kernel of
+`tests/control`, by the files it wrote on 2026-12-06:
+
+| The verifier's case | Tests of `tests/control` that hold it |
+|---|---|
+| a function said to write less of memory than its code does (`region`) | `landIn`, `landThen`, `landWays`, `twoHashes` |
+| a table with the bytes for two values exchanged (`table`) | `landWays`, `skipWayPlain`, `twoWaysPlain` |
+| a jump by a table to places that are no JUMPDEST (`places`) | `landWays`, `skipWayPlain`, `twoWaysPlain` |
+| a table read at a word said to be another node (`node`) | `landWays`, `skipWayPlain`, `twoWaysPlain` |
+| a place for each value of a masked node, the mask a wider one (`mask`) | `landWays` |
+| a call whose return address is no JUMPDEST (`return`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain` |
+| a call with an argument in the slot of another (`argument`) | `landIn`, `landThen`, `tower`, `twoPicks` |
+| a call whose result is said to be another node (`result`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain` |
+| a state after a call that says the results lie 16 bytes from where they were written (`place`) | `landIn`, `landThen`, `landWays` |
+| a call that gives an address below the bound the function asks (`bounds`) | `landIn`, `landThen`, `landWays` |
+| a function that jumps back to its result and not to its return address (`back`) | `landIn`, `tower`, `twoHashes` |
+| a call after which a write the function may have written over is still remembered (`forgotten`) | `twoHashes` |
+| a join said to remember a write only one side of the branch made (`join`) | `landWays` |
+
+The kinds a Makefile names after `tamper-calls` are those the file must
+have, not a choice among them: the generator writes every case it can
+for the code. The verifier's own `tamper` and `tamper-facts` files stay.
