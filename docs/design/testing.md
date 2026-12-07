@@ -1,4 +1,4 @@
-# Testing: the rules no artifact takes, the cost check, what rests on one example
+# Testing: the rules no artifact takes, the cost check, what rests on one example, functions held out
 
 The two long items of Testing in `CLAUDE.md`, whole: which checker rules
 and tamper cases an artifact passes through, and what the check of the
@@ -150,3 +150,160 @@ are used by tests alone or by no build that is kept. By the rule that an
 optimizer change needs a better artifact outside the example behind
 it: the early stores have one, a test's, by 3 gas; the second build
 has two examples, each by its own limit.
+
+## Five functions held out
+
+Tried on 2026-12-07 with the tool at `cf94aeb`, to see what it does
+with functions it was not built against. Nothing of the trial is in
+the repository: the sources, the baselines as fetched and the outputs
+are under `.context/heldout/<name>/`, which git ignores (the libraries'
+licences are MIT, GPL-2.0-or-later and BUSL-1.1). The rules: `src/`,
+`formal/Adder/` and `evmrun/` are not touched; a source is written once
+from the baseline's source and not rewritten for gas; the flags are the
+defaults; where a code is built, `Gen`'s proof file is checked with
+`lake env lean` and the code is run against its baseline in revm on
+5,000 inputs or more, with inputs of each kind where random words miss
+a path; no tamper cases.
+
+| Function | From | At | Written by hand for gas |
+|---|---|---|---|
+| `Create2.computeAddress`, `MessageHashUtils.toTypedDataHash` | OpenZeppelin Contracts, `master` (5.7.0) | `39c69a7` | yes, assembly |
+| `FixedPointMathLib.expWad`, `rpow` | Solady, `main` | `ca783f2` | yes |
+| `TickMath.getSqrtRatioAtTick` | Uniswap v3-core, branch `0.8` | `6562c52` | no; v4-core's `getSqrtPriceAtTick` (`bea7f6d`) is |
+| `SwapMath.computeSwapStep`, with `SqrtPriceMath` and `FullMath` | Uniswap v3-core, branch `0.8` | `6562c52` | `mulDiv` alone |
+
+What happened to each (`adder lean` timed with `time`, the proof file
+with `/usr/bin/time -l lake env lean`):
+
+| Function | Written with | Lines | Attempts | Rewritten | `adder lean` | Size | Proof file | Calls that agree |
+|---|---|---|---|---|---|---|---|---|
+| `computeAddress` | an ordinary function | 3 | 1 | nothing | 0.15 s | 56 B | 1.0 s, 1.40 GB | 5,025 |
+| `toTypedDataHash` | an ordinary function | 2 | 1 | nothing | under 0.01 s | 28 B | 0.9 s, 1.38 GB | 10,025 |
+| `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 |
+| `getSqrtRatioAtTick` | an ordinary function | 29 | 1 | nothing | 0.04 s | 848 B | 2.9 s, 1.61 GB | 11,055, and 5,000 against v4's |
+| `rpow` | an ordinary function | 29 | 1 | not gone on with | refused | | | |
+| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | not gone on with | refused, 1.3 s | | | |
+
+The reader took all five ordinary functions as first written (6 to 10
+seconds each to elaborate), and each code that was built ran at the
+price its `.gas` file gives on every call. `expWad` is written with
+`Build` because `Plain.lean` has no signed operation: it needs SDIV,
+SAR and SLT. A library function is internal, so its baseline is the
+function behind one external function written here (solc 0.8.34,
+via-IR, 500 runs). "The entry" is the same external function returning
+an argument, and "from Solidity" the same external function asking the
+code compiled here at another address: a first call to it in a
+transaction, 2,600 gas, of which a later one pays 100. Gas, by path
+(`evmrun diff` for a mean, `evmrun gas` and `call` for one call):
+
+| Path | Baseline behind its entry | The entry | Baseline less the entry | Here, called directly | Here, from Solidity |
+|---|---|---|---|---|---|
+| `computeAddress` | 306 | 180 | 126 | 127 | 3,259 |
+| `toTypedDataHash` | 257 | 146 | 111 | 105 | 3,115 |
+| `expWad`, a result that is computed | 525 | 146 | 379 | 364 | 3,356 |
+| `expWad`, zero (x at most -41.4e18) | 209 | 146 | 63 | 92 | 3,084 |
+| `expWad`, `ExpOverflow()` | 211 | | | 53 | 2,881 |
+| a tick, on average over 5,000 in range | 1,123 | 185 | 938 | 900 | 3,956 |
+| tick 0 | 804 | 185 | 619 | 861 | 3,917 |
+| tick 524287, 19 bits set | 1,437 | 185 | 1,252 | 934 | 3,990 |
+| tick 887272, the greatest | 1,196 | 185 | 1,011 | 912 | 3,968 |
+| tick 887273, `T()` | 246 | | | 93 | |
+
+v4-core's `getSqrtPriceAtTick` returns what v3's does on each of 5,000
+ticks in range (it reverts with other data out of range, so only those
+are compared): 1,024 gas on average behind the same entry, 725 at tick
+0, 1,326 with 19 bits set, 1,073 at the greatest; less the entry 839,
+540, 1,141 and 888 where the code here takes 900, 861, 934 and 912.
+With `--fall-cheap 1` the code here takes 888 on average, 630 at tick
+0 and 1,121 with 19 bits set.
+
+So, of the four that were built: called directly each costs less than
+its baseline behind an entry; beside the baseline's body alone it is
+level (127 for 126, 105 for 111, 364 for 379, 900 for 938) and on some
+paths dearer (a zero `expWad` 92 for 63, tick 0 861 for 619, and v4's
+assembly on average, 900 for 839); and from a Solidity contract, which
+is where a library function is used, each costs several times the
+library inlined, 3,259 for 306 on the first call and about 759 on a
+later one.
+
+What was seen, with the message where the tool refused:
+
+- No form for a function too small to pay for a call. `adder fragment`
+  refuses all four: `opcode 0x35 at pc 2 is not allowed in a fragment`
+  for the two hashes (an argument word is read from calldata), and
+  `this kernel has requirements, which only adder lean compiles` for
+  `expWad` and the tick. A fragment has no Lean proof either.
+- A side of a branch that computes nothing pays a jump. Each of the
+  tick's twenty `if (absTick & bit != 0) ratio = ...` is laid out as
+  `JUMPI` to the product, and the side with nothing to do goes round it
+  by `PUSH2 JUMP`: 34 gas for a bit that is clear and 38 for one that is
+  set (`evmrun trace`), where v3's code pays 33 more for a bit that is
+  set than for one that is clear (1,437 and 804, 19 bits apart). With
+  the test turned round a clear bit would be about 26 and a set one 40
+  (estimated). `layout.md` has it as not done (a JUMPI straight to
+  the join). Of every artifact under `examples/` and `tests/`, none has
+  a JUMPI followed at once by `PUSH2 JUMP`; the tick's code has twenty.
+- `rpow` is refused by `adder lean`: `a branch inside a loop's body is
+  not laid out: there a choose may only put in order the two words of a
+  hash, on a comparison, an ISZERO or an AND with 1` (the body's `if
+  and(y, 1)`). Before that the source had already left the library's
+  shape twice, as the language has it: the loop runs while what is left
+  of `y` is not zero, and here a loop has a count, so the count is the
+  number of bits of `y / 2`, nine lines that compute it; and the loop
+  reverts from inside, which a body cannot, so whether a product
+  overflowed is part of the state and asked after the loop. The choice
+  written as arithmetic was not tried: the trial stops at a refusal.
+- `computeSwapStep` requires under branches and in the functions it
+  calls, 14 times. A requirement has no place there (`calls.md`: until
+  then a function gives the condition as a result and the caller
+  requires it), so each function returns what it requires beside its
+  value and `computeSwapStep` asks three things before it returns: what
+  the path taken requires before its one checked addition, that
+  addition (`Panic(0x11)`), and the rest. Written so, the reader takes
+  it and `adder lean` refuses: `function 2: no swaps and pops reach the
+  stack layout a branch or loop needs`, with the default flags and with
+  `--moves 40`, `--swap 16`, `--beam 64`, `--spill 1`, `--lookahead 8`,
+  `--slack 8` and the first three together. Function 2 is
+  `getAmount0Delta`. By pieces built as kernels of their own: `mulDiv`
+  called for a value and a condition builds (164 B), `mulDivRoundingUp`
+  calling it builds (198 B), one value chosen between two calls builds
+  (226 B); a value and a condition chosen by one test between two
+  calls, or between a call and what is computed in place, do not, in a
+  function (the message above) or in the kernel itself (`operation 0:
+  no stack arrangement within reach (spilling to memory is not
+  implemented)`). So the way `calls.md` gives for a requirement in a
+  function cannot be laid out where the function is on one side of a
+  branch.
+- Signed numbers in an ordinary function: `expWad` could not be one,
+  and the tick's sign is written as its top bit (`wshr 255`), its
+  magnitude as `wsub 0`, as is `computeSwapStep`'s amount.
+- What a Solidity decoder checks of an argument (an `address`, an
+  `int24`) the code here does not: it takes the word. On 20 calls with
+  other high bytes in the deployer the entry reverts and the code here
+  returns the address of the low 20. The runs above are on arguments a
+  decoder accepts.
+
+### What to fix, from the five
+
+Not built; the order is a proposal. "Gains" is by the rule that a
+change to the optimizer needs a better artifact outside the function
+behind it, and a rule of `Check.lean` two unrelated users.
+
+| | What | Met by | Artifacts under `examples/` that would gain | Needs |
+|---|---|---|---|---|
+| 1 | a value and a condition chosen by one test, a call on a side | `computeSwapStep` (every function above `mulDivRoundingUp`) | none: no example has the shape; it is the difference between built and refused | the optimizer's layout at a join (`structured.rs`), a kernel under `tests/control` |
+| 2 | an inlined form with a proof: arguments from the stack, requirements, a hash's memory | all four that were built: none pays for a call | not measured: every small kernel pays the same call from Solidity (`math`, `algebra`, `babyjubjub`); `poseidon2`'s `hash2` has the form, with no proof | `yul.rs`, the checker's statement of a fragment; packaging |
+| 3 | a requirement in a function or under a branch | `computeSwapStep` (14 hoisted to 3), `rpow` (a flag in the state) | none in gas | `Lang.lean` (trusted), `FnCode`, `FailsAt`, the reader |
+| 4 | signed operations in `Plain.lean` | `expWad`, the tick, `computeSwapStep` | none in gas; `math`'s `ints` could be an ordinary function | `Plain.lean` (trusted), `Expr.lean` |
+| 5 | a side that computes nothing, without its jump | the tick, 20 times: about 8 gas a clear bit, 861 to about 700 at tick 0 (estimated) | none by the count above | the layout, and the fact about `iszero x` read as one about `x` |
+| 6 | a branch in a loop's body | `rpow` | none | a rule of `Check.lean`: one user |
+| 7 | a loop that runs while a word is not zero | `rpow` | none | the language |
+| 8 | what a decoder checks, as requirements a reader writes | `computeAddress`, the tick, `computeSwapStep` | none | the reader, or a line in each source |
+
+Proposed order: 1 first, since it is the optimizer alone and without
+it a function that calls and requires is not built at all; then 2,
+which decides whether a library function is worth compiling here
+whatever its gas; then 3 and 4 together, as one change to what is
+trusted, asked for before it is made; 5 only with a second user, by
+the rule; 6 and 7 recorded until another function needs them; 8 is a
+few lines in a source and no change to the tool.
