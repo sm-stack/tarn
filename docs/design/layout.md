@@ -349,10 +349,12 @@ mean over the six known answers:
 | J F B S / F S B | 155 | 181 | 78,774 | 3,908 B |
 | J F S B / B S F | 152 | 181 | 78,006 | 3,897 B |
 
-`forsLevel` now reads the sibling first, with a comment that says so.
-The mean falls by 504 and not by 3 at each of 216 levels: levels 1 to 8
-of a tree are 3 less (192 levels, 576) and the ninth, the last before
-the tree's two results, is 3 more (24 levels, 72). `level` is as it was:
+`forsLevel` read the sibling first from here until 2026-12-07, with a
+comment that said so, and reads the bit first again since (below:
+where the verifier's gas stands). The mean falls by 504 and not by 3
+at each of 216 levels: levels 1 to 8 of a tree are 3 less (192 levels,
+576) and the ninth, the last before the tree's two results, is 3 more
+(24 levels, 72). `level` is as it was:
 no order makes it cheaper. Also measured and not taken, to leave the
 source reading as the scheme does: a layer's eight levels written from
 the leaf's own index, each with its shift (2 gas a level less, 63 in
@@ -362,7 +364,7 @@ The ways to make a level cheaper, with what each gains:
 
 | Way | Gain | Measured or estimated | Lines | A rule | The source |
 |---|---|---|---|---|---|
-| `forsLevel`'s sibling first | 3 a FORS level, 504 in all | measured, done | 3 moved | none | rewritten |
+| `forsLevel`'s sibling first | 3 a FORS level, 504 in all | measured; done, and undone on 2026-12-07: a source is not rewritten for gas | 3 moved | none | rewritten |
 | a layer's levels from the leaf's index | 2 a level, 63 in all | measured, not taken | about 12 | none | rewritten |
 | a shift and a mask read as one | 3 a layer's level (174 to 171 as a piece, measured then); 78 in all | the whole is estimated | about 4 in the source; by the optimizer about 80 of Rust and 200 of Lean | `Refine.lean`, if the optimizer does it | either |
 | a word that is 0 or a power of two as the bit that chooses a place | 6 a FORS level and 5 at a tree's first, 1,272 in all; nothing for a layer's level as written | counted from the instructions (below), not built | `Check.lean` about 40, `Sound.lean` 150 to 250, `Gen` 30, Rust 60, a mutant | `Check.lean`: a case of `placesOf` and `evalAt` | as it is |
@@ -683,8 +685,8 @@ the last stages followed the instructions of this one code, and the
 tool has no figure yet on a function it has not seen: what comes next
 is measured on functions held out, not on this one.
 
-As it is, on the six known answers 76,409 gas beside the verifier's
-74,387, 2.7% more, in 3,843 B beside 12,395; on the first, 76,502
+As it is, on the six known answers 76,913 gas beside the verifier's
+74,387, 3.4% more, in 3,850 B beside 12,395; on the first, 77,006
 beside 74,458, by stretch (`evmrun stretches` at each of the 466
 hashes):
 
@@ -693,9 +695,9 @@ hashes):
 | entry and digest (2 hashes) | 522 | 503 | -19 |
 | FORS tree 0's leaf, with the trees' entry | 558 | 693 | 135 |
 | FORS leaves of trees 1 to 23 | 7,062 | 6,864 | -198 |
-| FORS levels of tree 0 (9) | 1,224 | 1,310 | 86 |
-| FORS level 1 of trees 1 to 23 (23) | 3,151 | 3,312 | 161 |
-| FORS levels 2 to 9 of trees 1 to 23 (184) | 25,001 | 26,818 | 1,817 |
+| FORS levels of tree 0 (9) | 1,224 | 1,331 | 107 |
+| FORS level 1 of trees 1 to 23 (23) | 3,151 | 3,381 | 230 |
+| FORS levels 2 to 9 of trees 1 to 23 (184) | 25,001 | 27,232 | 2,231 |
 | bottom encoding | 386 | 323 | -63 |
 | middle and top encodings | 343 | 371 | 28 |
 | chain steps (192) | 31,154 | 30,454 | -700 |
@@ -704,7 +706,7 @@ hashes):
 | a layer's levels 2 to 8 (21) | 3,402 | 3,615 | 213 |
 | the top layer's levels 9 and 10 | 316 | 396 | 80 |
 | after the last hash | 28 | 73 | 45 |
-| all | 74,458 | 76,502 | 2,044 |
+| all | 74,458 | 77,006 | 2,548 |
 
 Not done, with what each is worth and where it is recorded:
 
@@ -718,16 +720,36 @@ Not done, with what each is worth and where it is recorded:
 | a shift and a mask read as one | 78 | estimated | the source, or `Refine.lean` |
 | a layer's first level (198 beside 164) and the top's last two (396 beside 316) | 182 is the difference; what a rule would gain of it is not measured | measured | memory a function wrote known after its call, a rule of `Check.lean`, or the source |
 | `accepts` out of its function | 30 after the last hash; every revert 18 to 21 dearer | measured | constants pushed late, which three other codes pay for |
-| a refused signature answered at the first encoding that is no codeword | 76,502 to 82,753 where the verifier takes 38,047 to 74,458 | measured | the source: it computes every layer |
+| the order of what nothing else orders, taken from the source | 504 | measured (below) | the optimizer's order |
+| a refused signature answered at the first encoding that is no codeword | 77,006 to 83,257 where the verifier takes 38,047 to 74,458 | measured | the source: it computes every layer |
 
-One line of the source is written as it is for gas: `forsLevel` reads
-the sibling before the bit. With the bit first again the code is
-3,850 B and 504 gas more on each of the six known answers (76,913 on
-average; built outside the repository on 2026-12-07 with the tool as
-it is, `evmrun call`). By the rule that a source is not rewritten for
-gas, that is a defect of the optimizer, which takes the order of what
-nothing else orders from the source, and not a thing for the source
-to say; whether the line goes back is not decided here.
+A defect of the optimizer, measured and left: the order of two lines
+of the source changes the code. `forsLevel` names its bit, then the
+sibling, then the address's fields, as the scheme reads. With the
+sibling named before the bit, and nothing else changed, the code is
+3,843 B for 3,850 and 504 gas less on each of the six known answers
+(76,409 on average for 76,913, 2.7% over the verifier's for 3.4%): a
+FORS level is 144 or 145 gas at levels 1 to 8 for 147 or 148 and 151
+at the ninth for 148, a tree 1,609 for 1,630. Nothing orders the two
+but the source: neither reads the other, and both are read by the
+hash's two parts and by nothing else. The optimizer takes the order
+of such values from the order they are written in and tries no other,
+so a function that says the same thing costs 504 gas more or less by
+how it was typed. The source
+read the sibling first from the stage that measured the orders (above:
+a level of a tree) until 2026-12-07, when the line went back: a source
+is not rewritten for gas, and the 504 are the optimizer's to find. The
+table of orders there is what a fix has to reach: of seven orders of
+`level` and `forsLevel` the mean runs from 77,439 to 78,774 as the
+tool was then.
+
+The sections from "A level of a tree" to "What remains at a level",
+and the one after this, were measured while `forsLevel` read the
+sibling first: their figures of a FORS level, of a tree and of the
+whole call are of that code, 3 less a level at levels 1 to 8, 3 more
+at the ninth, 21 less a tree and 504 less a call than the code now.
+What they say a way would gain is counted on instructions the two
+codes share and was not measured again.
 
 ## Measured on 2026-12-07 and not built
 

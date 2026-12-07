@@ -121,7 +121,7 @@ of the operation that needs them.
 | operations late, and parts stored before the first branch | 1: `sphincs` | `control` (`landWays`, the first alone) |
 | a hash's stores as each value is made | 1: `sphincs` | `hash` (`climb`, `climb8`), `control` (`two-hashes`, 3 gas) |
 | a cost check with no call on the costlier path (`path:any`) | 1: `sphincs` | none |
-| a source's order chosen for gas (`forsLevel`) | 1: `sphincs`, 504 gas | none |
+| a source's order chosen for gas (`forsLevel`) | none since 2026-12-07: the line reads as the scheme does, and the 504 gas it gave are the optimizer's defect (`layout.md`) | none |
 | a hash of whole words (`keccak`, `ccall`) | 1: `merkle` | `control` (`hash-rounds`, `two-hashes`) |
 | a word stored where a bit says, for that hash (`HashAt`, `cstore`) | 1: `merkle` | none |
 | signed operations, DIV, EXP | 1: `math` (`ints`) | none |
@@ -143,7 +143,7 @@ of the operation that needs them.
 | the Rust check of a straight line (`last_sound`) | 3: `algebra`, `poseidon`, `starknet` | `straight` |
 | requirements | 7 | `control` |
 
-So ten rows rest on the verifier alone among the examples, and where
+So nine rows rest on the verifier alone among the examples, and where
 a test shares one it is a piece of the same verifier or a kernel
 written for the rule. Four rest on one other example each, and four
 are used by tests alone or by no build that is kept. By the rule that an

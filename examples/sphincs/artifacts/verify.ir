@@ -31,175 +31,175 @@ U 10
 wadd 2 28
 read 29
 hash 27:8:24 4:0:8 30:0:16
-U 20
-wadd 2 32
-read 33
 shrby 4 1
-D 35 5
+D 32 5
+U 20
+wadd 2 34
+read 35
 shrby 5 16
 U fc0700
 D 37 38
 U 40000011
 or 40 39
 or 0 41
-T 36 34 31
-T 36 31 34
+T 33 36 31
+T 33 31 36
 U 4
-shlby 45 36
+shlby 45 33
 U 28
 wadd 47 46
 U 10
 xor 48 49
 hash 42:8:24 4:0:8 43:0:16 44:0:16
-U 30
-wadd 2 52
-read 53
 shrby 5 1
-D 55 5
+D 52 5
+U 30
+wadd 2 54
+read 55
 shrby 6 16
 U fc0300
 D 57 58
 U 80000011
 or 60 59
 or 0 61
-T 56 54 51
-T 56 51 54
+T 53 56 51
+T 53 51 56
 U 4
-shlby 65 56
+shlby 65 53
 U 28
 wadd 67 66
 U 10
 xor 68 69
 hash 62:8:24 4:0:8 63:0:16 64:0:16
-U 40
-wadd 2 72
-read 73
 shrby 6 1
-D 75 5
+D 72 5
+U 40
+wadd 2 74
+read 75
 shrby 7 16
 U fc0100
 D 77 78
 U c0000011
 or 80 79
 or 0 81
-T 76 74 71
-T 76 71 74
+T 73 76 71
+T 73 71 76
 U 4
-shlby 85 76
+shlby 85 73
 U 28
 wadd 87 86
 U 10
 xor 88 89
 hash 82:8:24 4:0:8 83:0:16 84:0:16
-U 50
-wadd 2 92
-read 93
 shrby 7 1
-D 95 5
+D 92 5
+U 50
+wadd 2 94
+read 95
 shrby 8 16
 D 97 14
 U 10011
 or 99 98
 or 0 100
-T 96 94 91
-T 96 91 94
+T 93 96 91
+T 93 91 96
 U 4
-shlby 104 96
+shlby 104 93
 U 28
 wadd 106 105
 U 10
 xor 107 108
 hash 101:8:24 4:0:8 102:0:16 103:0:16
-U 60
-wadd 2 111
-read 112
 shrby 8 1
-D 114 5
+D 111 5
+U 60
+wadd 2 113
+read 114
 shrby 9 16
 D 116 14
 U 40010011
 or 118 117
 or 0 119
-T 115 113 110
-T 115 110 113
+T 112 115 110
+T 112 110 115
 U 4
-shlby 123 115
+shlby 123 112
 U 28
 wadd 125 124
 U 10
 xor 126 127
 hash 120:8:24 4:0:8 121:0:16 122:0:16
-U 70
-wadd 2 130
-read 131
 shrby 9 1
-D 133 5
+D 130 5
+U 70
+wadd 2 132
+read 133
 shrby 10 16
 D 135 14
 U 80010011
 or 137 136
 or 0 138
-T 134 132 129
-T 134 129 132
+T 131 134 129
+T 131 129 134
 U 4
-shlby 142 134
+shlby 142 131
 U 28
 wadd 144 143
 U 10
 xor 145 146
 hash 139:8:24 4:0:8 140:0:16 141:0:16
-U 80
-wadd 2 149
-read 150
 shrby 10 1
-D 152 5
+D 149 5
+U 80
+wadd 2 151
+read 152
 shrby 11 16
 D 154 14
 U c0010011
 or 156 155
 or 0 157
-T 153 151 148
-T 153 148 151
+T 150 153 148
+T 150 148 153
 U 4
-shlby 161 153
+shlby 161 150
 U 28
 wadd 163 162
 U 10
 xor 164 165
 hash 158:8:24 4:0:8 159:0:16 160:0:16
-U 90
-wadd 2 168
-read 169
 shrby 11 1
-D 171 5
+D 168 5
+U 90
+wadd 2 170
+read 171
 shrby 12 16
 D 173 14
 U 20011
 or 175 174
 or 0 176
-T 172 170 167
-T 172 167 170
+T 169 172 167
+T 169 167 172
 U 4
-shlby 180 172
+shlby 180 169
 U 28
 wadd 182 181
 U 10
 xor 183 184
 hash 177:8:24 4:0:8 178:0:16 179:0:16
-U a0
-wadd 2 187
-read 188
 shrby 12 1
-D 190 5
+D 187 5
+U a0
+wadd 2 189
+read 190
 shrby 13 16
 D 192 14
 U 40020011
 or 194 193
 or 0 195
-T 191 189 186
-T 191 186 189
+T 188 191 186
+T 188 186 191
 U 4
-shlby 199 191
+shlby 199 188
 U 28
 wadd 201 200
 U 10
