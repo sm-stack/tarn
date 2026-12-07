@@ -90,10 +90,16 @@ tamper: lean
 # checks tell apart, a revert with no data, with `Error("Invalid sig
 # length")` or with `Error("Invalid public key")`, and the signature at
 # another place in the data; the known answers with a value sent; a call
-# of three bytes, and one of the selector alone; and 5,000 calls of a
-# signature's shape with any bytes, which both refuse (the verifier at its
-# first encoding, no codeword). Then the same behind a Solidity contract
-# that asks a verifier at an address.
+# of three bytes, and one of the selector alone. Then 200 signatures made
+# here, 8 keys signing 25 messages each, which both accept, and each of
+# them 24 times with one bit changed, which both refuse: in a FORS tree's
+# secret and its path, in each layer's counter, chain values and path, in
+# the root and in the message, so that the verifier's code stops at each of
+# its encodings and at its end. The signer is the crate's and is trusted
+# for nothing: that the verifier's code accepts what it signs is the check
+# of it, and its tests sign the six known answers again from their seeds.
+# Then the same behind a Solidity contract that asks a verifier at an
+# address.
 #
 # No `cost` compares the optimizer's model with these runs: the artifact's
 # costlier path is three steps left in every chain of every layer, and the
@@ -104,16 +110,20 @@ diff: tools harness
 	$(INPUTS) forged baseline/kat.txt > out/forged.txt
 	$(INPUTS) calls out/forged.txt 0 > out/verify-forged.txt
 	$(INPUTS) refused baseline/kat.txt > out/verify-refused.txt
-	$(INPUTS) shaped 5000 > out/verify-shaped.txt
+	$(INPUTS) signed 8 25 > out/signed.txt
+	$(INPUTS) calls out/signed.txt 1 > out/verify-signed.txt
+	$(INPUTS) changed out/signed.txt > out/changed.txt
+	$(INPUTS) calls out/changed.txt 0 > out/verify-changed.txt
 	sed 's/ .*/ revert/' out/verify-known.txt > out/verify-sent.txt
 	echo "ed revert" > out/verify-three.txt
 	echo "a8 revert" > out/verify-bare.txt
 	[ $$(wc -l < out/verify-known.txt) -eq 6 ] && [ $$(wc -l < out/verify-forged.txt) -eq 8 ] && [ $$(wc -l < out/verify-refused.txt) -eq 24 ]
-	for f in known forged refused shaped; do $(EVMRUN) diff $(VERIFIER) artifacts/verify.hex 0 0 $(VERIFY) in:out/verify-$$f.txt || exit 1; done
+	[ $$(wc -l < out/verify-signed.txt) -eq 200 ] && [ $$(wc -l < out/verify-changed.txt) -eq 4800 ]
+	for f in known forged refused signed changed; do $(EVMRUN) diff $(VERIFIER) artifacts/verify.hex 0 0 $(VERIFY) in:out/verify-$$f.txt || exit 1; done
 	$(EVMRUN) diff $(VERIFIER) artifacts/verify.hex 0 0 $(VERIFY) in:out/verify-sent.txt value:1
 	$(EVMRUN) diff $(VERIFIER) artifacts/verify.hex 0 0 2bf6 in:out/verify-three.txt
 	$(EVMRUN) diff $(VERIFIER) artifacts/verify.hex 0 0 2bf6ed in:out/verify-bare.txt
-	for f in known forged refused shaped; do $(EVMRUN) diff $(CALLERS)/VerifierCaller.json $(CALLERS)/KernelCaller.json 0 0 $(CHECK) $(VERIFIER_AT)=$(VERIFIER) $(KERNEL_AT)=artifacts/verify.hex in:out/verify-$$f.txt || exit 1; done
+	for f in known forged refused signed changed; do $(EVMRUN) diff $(CALLERS)/VerifierCaller.json $(CALLERS)/KernelCaller.json 0 0 $(CHECK) $(VERIFIER_AT)=$(VERIFIER) $(KERNEL_AT)=artifacts/verify.hex in:out/verify-$$f.txt || exit 1; done
 	$(EVMRUN) diff $(CALLERS)/VerifierCaller.json $(CALLERS)/KernelCaller.json 0 0 $(CHECK) $(VERIFIER_AT)=$(VERIFIER) $(KERNEL_AT)=artifacts/verify.hex in:out/verify-sent.txt value:1
 
 # `baseline/kat.txt` holds the verifier's six known answers, a line each:

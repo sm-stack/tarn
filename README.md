@@ -106,7 +106,7 @@ it, in one place (revm, Osaka, execution gas):
 | a level of a layer's tree | 164 | 178 |
 | the hash of a layer's 64 chain ends | 273 | 316 |
 | a signature with one digit changed, which both refuse | 38,047 to 74,458 | 78,036 to 84,287 |
-| a call of a signature's shape with any bytes, which both refuse | 38,047 | 84,189 on average |
+| a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 81,340 |
 | a call of three bytes, a revert | 47 | 53 |
 | the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
 
@@ -557,10 +557,15 @@ Solidity contract that asks a verifier at an address (`make -C
 examples/sphincs diff`): on the verifier's six known answers, which both
 accept; on eight signatures with a digit changed, which both refuse; on 24
 calls laid out the ways the checks tell apart, each with what a call must
-do, the bytes of a revert among them; with a value sent; and on 5,000
-calls of a signature's shape with any bytes. On the known answers it takes
-77,784 to 78,100 gas where the verifier takes 74,272 to 74,504, 4.8% more
-on average. By stretch of the first known answer, cut at the same hashes
+do, the bytes of a revert among them; with a value sent; on 200
+signatures a signer in the example's crate makes, 8 keys and 25 messages
+each, which both accept; and on each of those 24 times over with one bit
+changed, in every part of a signature, in the root and in the message,
+which both refuse. The signer is trusted for nothing: the verifier's code
+accepting its signatures is the check, and from the seeds of the six
+known answers it writes their signatures byte for byte. On the known
+answers the code here takes 77,784 to 78,100 gas where the verifier takes
+74,272 to 74,504, 4.8% more on average. By stretch of the first known answer, cut at the same hashes
 in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`),
 and then by unit:
 
@@ -590,13 +595,14 @@ a signature of another length and 328 for 401 on a key that is none; a
 call of three bytes costs more, 53 for 47. A signature that is refused
 costs more: the verifier returns `false` at the first encoding that is no
 codeword, and the function here computes every layer and says so at the
-end, 78,036 to 84,287 gas where the verifier takes 38,047 to 74,458. The
-5,000 calls of a signature's shape are all refused at the first encoding,
-38,047 gas, where the code here takes 84,189 on average: they compare
-that both return `false`, and no path past that encoding.
+end, 78,036 to 84,287 gas where the verifier takes 38,047 to 74,458. Of
+the signatures with one bit changed the verifier's code stops at each of
+its three encodings and at its end, about a quarter each (70, 60, 60 and
+50 of the first 240), at 54,688 gas on average where the code here takes
+81,340.
 
 The theorem says nothing of EthLib's definition: that `verify` accepts
-what the scheme accepts rests on those runs, of which six are of
+what the scheme accepts rests on those runs, of which 206 are of
 signatures that are accepted. Nor of the selector, which the function
 does not look at: it is one function and no contract. No check compares
 the optimizer's cost model with a run of this code: its costlier path has

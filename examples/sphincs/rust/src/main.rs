@@ -16,13 +16,22 @@
 //!                               a signature of another length and a key
 //!                               whose low halves are not zero, and 1
 //!                               where the signature lies at another place
-//!   sphincs-rs shaped <count>   calls of `verify` with a valid key's two
-//!                               words, any message and any 7,740 bytes
+//!   sphincs-rs signed <keys> <each>  signatures made here (`sign.rs`): so
+//!                               many keys, each signing so many messages
+//!   sphincs-rs changed <file>   each line of the file 24 times over, each
+//!                               with one bit changed: in a FORS tree's
+//!                               secret and in its path, in each layer's
+//!                               counter, chain values and path, twice
+//!                               each, and in the root and in the message
 //!
-//! A line of `calls`, `refused` and `shaped` is the call's data after the
-//! selector, as hex; one of `calls` and of `refused` ends in what the call
-//! must do, as `evmrun diff` reads it. A line of `forged` is a line of
-//! `kat.txt`: the key (the root, then the seed), the message, the signature.
+//! A line of `calls` and of `refused` is the call's data after the
+//! selector, as hex, and what the call must do, as `evmrun diff` reads it.
+//! A line of `forged`, `signed` and `changed` is a line of `kat.txt`: the
+//! key (the root, then the seed), the message, the signature.
+
+mod sign;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Rng(u64);
 
@@ -70,7 +79,7 @@ fn high(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// The length of a signature.
-const SIGNATURE: u64 = 7740;
+const SIGNATURE: u64 = sign::SIGNATURE as u64;
 
 /// A call of `verify` after its selector.
 struct VerifyCall {
@@ -184,6 +193,40 @@ fn refused(key: &[u8], message: &[u8], signature: &[u8]) {
     say(VerifyCall { offset: number(129), at: 129, tail: signature.to_vec(), ..usual() }, &accepted);
 }
 
+/// What `work` gives each of `count` numbers, in their order, computed on
+/// every processor.
+fn each<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let (next, workers) = (AtomicUsize::new(0), std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let run = || {
+        let mut done = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            if at >= count {
+                return done;
+            }
+            done.push((at, work(at)));
+        }
+    };
+    let mut all: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(run)).collect();
+        handles.into_iter().flat_map(|handle| handle.join().expect("a worker")).collect()
+    });
+    all.sort_by_key(|&(at, _)| at);
+    all.into_iter().map(|(_, value)| value).collect()
+}
+
+/// The stretches of a signature `changed` changes a bit in, each by its
+/// first byte and its length: of a FORS tree its secret and its path, and
+/// of each layer its counter, its 64 chain values and its path.
+fn stretches(tree: usize) -> Vec<(usize, usize)> {
+    let opening = 16 + 176 * tree;
+    let mut all = vec![(opening, 16), (opening + 16, 160)];
+    for (layer, path) in [(4240, 128), (5396, 128), (6552, 160)] {
+        all.extend([(layer, 4), (layer + 4, 1024), (layer + 1028, path)]);
+    }
+    all
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = args.get(2).and_then(|n| n.parse::<u64>().ok());
@@ -199,12 +242,33 @@ fn main() {
             let (key, message, signature) = answers(&args[2]).swap_remove(0);
             refused(&key, &message, &signature);
         }
-        (Some("shaped"), Some(count)) => {
-            for _ in 0..count {
-                let key = rng.word();
-                let message = rng.word();
-                let signature: Vec<u8> = (0..SIGNATURE.div_ceil(32)).flat_map(|_| rng.word()).take(SIGNATURE as usize).collect();
-                println!("{}", digits(&VerifyCall::standard(&key, &message, &signature).body()));
+        (Some("signed"), Some(keys)) => {
+            let per: usize = args[3].parse().expect("how many messages a key signs");
+            let seeds: Vec<[u8; 32]> = (0..keys).map(|_| rng.word()).collect();
+            let messages: Vec<[u8; 32]> = (0..keys as usize * per).map(|_| rng.word()).collect();
+            let keys = each(seeds.len(), |at| sign::Key::of(&seeds[at]));
+            let signatures = each(messages.len(), |at| keys[at / per].sign(&messages[at]));
+            for (at, signature) in signatures.iter().enumerate() {
+                println!("{} {} {}", digits(&keys[at / per].public()), digits(&messages[at]), digits(signature));
+            }
+        }
+        (Some("changed"), _) => {
+            for (key, message, signature) in answers(&args[2]) {
+                // The stretches of a signature, then the root and the message.
+                let places = stretches(rng.next() as usize % 24);
+                for turn in 0..24 {
+                    let (mut key, mut message, mut signature) = (key.clone(), message.clone(), signature.clone());
+                    let bit = 1u8 << (rng.next() % 8);
+                    match turn % (places.len() + 2) {
+                        place if place < places.len() => {
+                            let (from, length) = places[place];
+                            signature[from + rng.next() as usize % length] ^= bit;
+                        }
+                        place if place == places.len() => key[rng.next() as usize % 16] ^= bit,
+                        _ => message[rng.next() as usize % 32] ^= bit,
+                    }
+                    println!("{} {} {}", digits(&key), digits(&message), digits(&signature));
+                }
             }
         }
         (Some("forged"), _) => {
@@ -219,7 +283,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: sphincs-rs forged <file> | calls <file> <0|1> | refused <file> | shaped <count>");
+            eprintln!("usage: sphincs-rs forged <file> | calls <file> <0|1> | refused <file> | signed <keys> <each> | changed <file>");
             std::process::exit(1);
         }
     }

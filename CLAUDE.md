@@ -1107,8 +1107,11 @@ the Rust check (`lift.rs`) runs first.
   it beside the verifier's own code, built with its settings, called
   directly and from a Solidity contract: on the verifier's six known
   answers, on eight signatures with one digit changed, on calls the
-  checks refuse, each with the bytes it must revert with, and on 5,000 of
-  a signature's shape; `make gas` prints both by stretch and by unit
+  checks refuse, each with the bytes it must revert with, on 200
+  signatures the example's crate signs (`sign.rs`, a signer trusted for
+  nothing, which signs the known answers again from their seeds) and on
+  each of those 24 times with one bit changed, in every part of a
+  signature, the root and the message; `make gas` prints both by stretch and by unit
   with `evmrun stretches`. It looks at no selector and has no early
   `false`; that it is EthLib's definition is not proved, and no `cost`
   compares it, since no call can be made to take its costlier path. In

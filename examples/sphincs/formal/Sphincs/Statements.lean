@@ -27,8 +27,9 @@ What `verify_bytecode` does not say.
 - That `verify` is leanSPHINCS. Nothing here names EthLib's definition
   (`../../spec`), and no theorem joins the two: that the function accepts
   what the scheme accepts rests on runs, of this code beside the
-  verifier's own on the verifier's known answers, on signatures changed
-  in one digit, on calls its checks refuse and on random ones.
+  verifier's own on the verifier's known answers, on signatures a signer
+  written here makes, on those and the known ones changed in one place,
+  and on calls its checks refuse.
 - Anything of Keccak-256: that KECCAK256 on a real chain is the model's
   is checked only by those runs and by the model's own beside revm
   (`../../model`).
