@@ -100,4 +100,38 @@ def landIn (cd : Call) (a b c : Nat) : Nat := wxor (landed cd a b c) (landed cd 
 
 plain_kernel landIn
 
+/-! ### A jump by a table in a function that writes its results
+
+The function that writes where a hash takes its results holds a chain of
+tests of a count under a mask, which its code takes as one jump by a
+table: the count has four values and each has its place. The sides hash
+a different number of times, so where they meet, what each wrote of
+memory is no longer known. -/
+
+/-- The first 16 bytes of `x` hashed after those of `y`. -/
+def mixed (cd : Call) (y x : Nat) : Nat := keccakOf cd [(y, 0, 16), (x, 0, 16)]
+
+/-- `x` hashed so as many times as `n` says, three at most. -/
+def mixedBy (cd : Call) (y x n : Nat) : Nat :=
+  choose (weq n 0) x <|
+    choose (weq n 1) (mixed cd y x) <|
+      choose (weq n 2) (mixed cd y (mixed cd y x)) (mixed cd y (mixed cd y (mixed cd y x)))
+
+/-- The complements of two words, each hashed with the other word as
+    often as two bits of `n` say: bits 0 and 1 for the first, 2 and 3 for
+    the second. A complement is read by its chain alone, so the side that
+    hashes nothing has nothing to do. -/
+@[plain_fn] def twoMixed (cd : Call) (n a b : Nat) : Nat × Nat :=
+  (mixedBy cd b (wnot a) (wand n 3), mixedBy cd a (wnot b) (wand (wshr 2 n) 3))
+
+/-- A hash of 88 bytes: 24 of `a` and the first 16 of each result of two
+    calls, the second by the next four bits of `n` with the words
+    exchanged. -/
+def landWays (cd : Call) (n a b : Nat) : Nat :=
+  let (s0, d0) := twoMixed cd n a b
+  let (s1, d1) := twoMixed cd (wshr 4 n) b a
+  keccakOf cd [(a, 8, 24), (s0, 0, 16), (d0, 0, 16), (s1, 0, 16), (d1, 0, 16)]
+
+plain_kernel landWays
+
 end Control

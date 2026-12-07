@@ -32,6 +32,8 @@ HASHES  := a590b2c6
 LTHEN   := 66387b6d
 # landIn(uint256,uint256,uint256)
 LIN     := 825d1b37
+# landWays(uint256,uint256,uint256)
+LWAYS   := 53cd6516
 
 .PHONY: check lean tamper diff cost regen proofs tools harness forms
 
@@ -105,6 +107,17 @@ tamper: lean
 	cd formal && $(GEN) land-in tamper-calls Control.LandInCallsTamper ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.plan LandInCallsTamper.lean bounds place region return result
 	cd formal && $(GEN) land-in tamper-facts Control.LandInFactsTamper Control.LandInArtifact ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.facts LandInFactsTamper.lean
 	cd formal && lake env lean LandInCallsTamper.lean && lake env lean LandInFactsTamper.lean
+	# Such a function with a chain of tests of a count under a mask, a jump
+	# by a table whose side for no hash has no code: the mask 3 said to be
+	# 7, in the code and in the kernel of words, which asks a place of four
+	# values that have none; the table's bytes for two counts exchanged,
+	# every place one past its JUMPDEST, and the count said to be another
+	# node; and the join of the sides, which hashed a different number of
+	# times, said to remember a write only one of them made. With them the
+	# cases of a function that writes at an address.
+	cd formal && $(GEN) land-ways tamper-calls Control.LandWaysCallsTamper ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.plan LandWaysCallsTamper.lean join mask table places node beside bounds place region return result
+	cd formal && $(GEN) land-ways tamper-facts Control.LandWaysFactsTamper Control.LandWaysArtifact ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.facts LandWaysFactsTamper.lean
+	cd formal && lake env lean LandWaysCallsTamper.lean && lake env lean LandWaysFactsTamper.lean
 
 # The optimizer's cost model beside revm. `adder` writes beside each code
 # what its model says a call costs (`<name>.gas`: the costlier path with one
@@ -112,7 +125,8 @@ tamper: lean
 # counted as one turn of each loop, must cost exactly that, and every turn
 # run after a call's first what the model says of a turn. The counts
 # are those of `diff`; a chain of tests is run on words below 5, which
-# reach each of its sides.
+# reach each of its sides, and the four counts of `landWays` on words below
+# 256, of which those that end in 255 hash three times in each.
 cost: tools
 	$(EVMRUN) cost artifacts/rounds-plain.hex artifacts/rounds-plain.gas 2 1000 $(ROUNDS) cap:1:17
 	$(EVMRUN) cost artifacts/gold-rounds.hex artifacts/gold-rounds.gas 2 1000 $(GOLD) cap:1:9
@@ -125,6 +139,7 @@ cost: tools
 	$(EVMRUN) cost artifacts/two-hashes.hex artifacts/two-hashes.gas 2 1000 $(HASHES)
 	$(EVMRUN) cost artifacts/land-then.hex artifacts/land-then.gas 3 1000 $(LTHEN)
 	$(EVMRUN) cost artifacts/land-in.hex artifacts/land-in.gas 3 1000 $(LIN)
+	$(EVMRUN) cost artifacts/land-ways.hex artifacts/land-ways.gas 3 5000 $(LWAYS) cap:0:256
 
 diff: tools harness
 	# The loop that reads a table, read from a plain function: up to the
@@ -173,13 +188,16 @@ diff: tools harness
 	# called by a function.
 	$(EVMRUN) diff $(OUT)/LandThen.json artifacts/land-then.hex 3 5000 $(LTHEN)
 	$(EVMRUN) diff $(OUT)/LandThen.json artifacts/land-in.hex 3 5000 $(LIN)
+	# Such a function with a jump by a table: any word, whose low byte
+	# gives the four counts.
+	$(EVMRUN) diff $(OUT)/LandWays.json artifacts/land-ways.hex 3 5000 $(LWAYS)
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
@@ -208,5 +226,6 @@ proofs:
 	cd formal && $(GEN) two-hashes structured Control.TwoHashesArtifact ../artifacts/two-hashes.hex ../artifacts/two-hashes.ir ../artifacts/two-hashes.facts ../artifacts/two-hashes.plan Control/TwoHashesArtifact.lean
 	cd formal && $(GEN) land-then structured Control.LandThenArtifact ../artifacts/land-then.hex ../artifacts/land-then.ir ../artifacts/land-then.facts ../artifacts/land-then.plan Control/LandThenArtifact.lean
 	cd formal && $(GEN) land-in structured Control.LandInArtifact ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.facts ../artifacts/land-in.plan Control/LandInArtifact.lean
+	cd formal && $(GEN) land-ways structured Control.LandWaysArtifact ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.facts ../artifacts/land-ways.plan Control/LandWaysArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean
 	cd formal && $(GEN) rounds-plain structured Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.facts ../artifacts/rounds-plain.plan Control/RoundsPlainArtifact.lean

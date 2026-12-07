@@ -11,8 +11,8 @@ opcodes do, and what `Returns` says). The checker, its soundness proof and the
 generated artifact files need no review: Lean's kernel checks them.
 
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
-`skipWayPlain_bytecode`, `landThen_bytecode` and `landIn_bytecode` state
-ordinary Lean functions. To read them
+`skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode` and
+`landWays_bytecode` state ordinary Lean functions. To read them
 takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
@@ -36,6 +36,7 @@ import Control.HashRoundsArtifact
 import Control.TwoHashesArtifact
 import Control.LandThenArtifact
 import Control.LandInArtifact
+import Control.LandWaysArtifact
 
 open Adder
 
@@ -269,5 +270,26 @@ theorem landIn_bytecode (cd : Call) :
 /-- info: 'Control.LandInArtifact.fn1_returns' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms LandInArtifact.fn1_returns
+
+/-! A function that writes its results where a hash takes them and holds
+    a chain of tests of a count under a mask (`Control/Plain.lean`:
+    `landWays` with `twoMixed`). That its code takes the chain as one jump
+    by a table, and where the results lie, is in no statement. A plain
+    function of words: no modulus is read. The theorem holds for every
+    hash function. -/
+
+/-- The bytes compiled from `landWays`. -/
+def landWaysCode : List Nat := LandWaysArtifact.code
+
+/-- On every call the code returns `landWays` of the call and its three
+    argument words. -/
+theorem landWays_bytecode (cd : Call) :
+    Returns cd landWaysCode [landWays cd (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd landWaysCode (denote landWays.kernel cd) := LandWaysArtifact.returns cd
+  rwa [landWays.denote] at h
+
+/-- info: 'Control.landWays_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms landWays_bytecode
 
 end Control

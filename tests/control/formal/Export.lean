@@ -22,7 +22,8 @@ def main (args : List String) : IO UInt32 := do
   | ["skip-way-plain"] => Adder.exportGraph Control.skipWayPlain.kernel
   | ["land-then"] => Adder.exportGraph Control.landThen.kernel
   | ["land-in"] => Adder.exportGraph Control.landIn.kernel
+  | ["land-ways"] => Adder.exportGraph Control.landWays.kernel
   | _ =>
-    IO.eprintln "usage: <kernel>, one of: rounds, gold-rounds, rounds-plain, tower, tower-flat, two-picks, two-picks-flat, hash-rounds, two-hashes, two-powers-plain, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in"
+    IO.eprintln "usage: <kernel>, one of: rounds, gold-rounds, rounds-plain, tower, tower-flat, two-picks, two-picks-flat, hash-rounds, two-hashes, two-powers-plain, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways"
     return 1
   return 0

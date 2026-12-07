@@ -651,8 +651,10 @@ Decisions already made; do not reopen them without being asked:
   under the return address (`twoWaysPlain`, the same bytes).
   `twoWaysPlain` of `tests/control` has the jump in a function, with
   the side of no test first (`ways_in`); `skipWayPlain` has it in a
-  kernel's own code (`ways_sound`) and the verifier of `examples/sphincs`
-  in a function that writes at an address (`ways_at`). No kernel reaches `ways_to` or `forkVal_to`: a
+  kernel's own code (`ways_sound`); `landWays` there has it in a
+  function that writes at an address (`ways_at`), on a masked node,
+  with a side that has no code, and so does the verifier of
+  `examples/sphincs`. No kernel reaches `ways_to` or `forkVal_to`: a
   turn of a loop is followed with them, and a branch in a loop's body is
   not laid out. Not done:
   a table of as many bytes as the node has values, read at the node plus
@@ -1147,8 +1149,10 @@ the Rust check (`lift.rs`) runs first.
   `skipWayPlain`; functions that write memory, one called in every
   turn of a loop that reads a table, one after the kernel's own hash;
   and a function that writes its results where a hash takes them,
-  `landThen`, whose hash has a part after the results, and `landIn`,
-  where the calls that write are made by a function's code), `hash`
+  `landThen`, whose hash has a part after the results, `landIn`,
+  where the calls that write are made by a function's code, and
+  `landWays`, where the function that writes jumps by a table on a
+  masked node and its sides join with what both wrote), `hash`
   (three pieces of the leanSPHINCS verifier, hashes of bytes of words,
   of 64 bytes and of 48: a tree's climb written out, `climb8`, whose
   tamper file has the cases only the rules on bytes of memory refuse,
@@ -1402,9 +1406,12 @@ copy count and the contract size whenever a fragment has more than one caller.
   refuses the run. Rules no artifact passes through, by the names the
   generated files use: `ways_to` and `forkVal_to` (a branch in a loop's
   body is not laid out) and `forkVal_at` (no function that writes at an
-  address branches by a JUMPI). Through an example alone, the
-  leanSPHINCS verifier: `ways_at`, and the tamper cases `join` and
-  `mask`.
+  address branches by a JUMPI). None passes through an example alone:
+  `ways_at` and the tamper cases `join` and `mask`, which the
+  leanSPHINCS verifier alone had, are `landWays`'s of `tests/control`
+  too. `mask` can be written only where a side has no code: with code
+  on every side the table's byte 0 leads to a JUMPDEST, and the code
+  with a wider mask is still right.
 - Gas figures come from `evmrun` (revm, Osaka) and are execution gas, without
   the transaction's intrinsic cost. The baseline is solc 0.8.34, via-IR, 500
   runs, and `adder` takes the same number as `--runs` (500 unless given): a

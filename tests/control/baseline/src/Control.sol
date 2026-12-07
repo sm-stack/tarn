@@ -237,3 +237,31 @@ contract LandThen {
         return landed(a, b, c) ^ landed(c, b, a);
     }
 }
+
+/// The complements of two words, each hashed with the other word as often
+/// as two bits of `n` say, three times at most, and the same once more by
+/// the next four bits with the words exchanged, in one hash of 88 bytes:
+/// 24 of `a` and the first 16 of each of the four.
+contract LandWays {
+    function mixedBy(uint256 y, uint256 x, uint256 n) internal pure returns (uint256) {
+        for (uint256 i = 0; i < n; i++) {
+            x = uint256(keccak256(abi.encodePacked(bytes16(bytes32(y)), bytes16(bytes32(x)))));
+        }
+        return x;
+    }
+
+    function landWays(uint256 n, uint256 a, uint256 b) external pure returns (uint256) {
+        uint256 m = n >> 4;
+        return uint256(
+            keccak256(
+                abi.encodePacked(
+                    bytes24(uint192(a)),
+                    bytes16(bytes32(mixedBy(b, ~a, n & 3))),
+                    bytes16(bytes32(mixedBy(a, ~b, (n >> 2) & 3))),
+                    bytes16(bytes32(mixedBy(a, ~b, m & 3))),
+                    bytes16(bytes32(mixedBy(b, ~a, (m >> 2) & 3)))
+                )
+            )
+        );
+    }
+}

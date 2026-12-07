@@ -747,7 +747,8 @@ read once, as consecutive parts of one hash (a layer's leaf in
 `examples/sphincs`, `layer8`). The calls may be made by another function's code,
 and the hash may have a part after the results, which is stored after
 the last call since a result's store runs over it (`landIn` and
-`landThen` of `tests/control`). The function then takes an address after its return
+`landThen` of `tests/control`), and such a function may jump by a table
+(`landWays`). The function then takes an address after its return
 address. It asks bounds of that address, at least the end of what it
 writes and reads at fixed offsets and far below the end of memory, and
 each call gives a literal within them; its region has a stretch past the
