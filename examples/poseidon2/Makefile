@@ -1,5 +1,5 @@
 # check     Lean proof, tamper rejection and EVM comparison of the proved artifact.
-# regen     rebuild the proved artifact from the Lean source (about half a minute).
+# regen     rebuild the proved artifact from the Lean source (about a minute).
 # proofs    rewrite only the Lean file that proves it, from the bytecode and
 #           plan already there (seconds); for a change to the checker.
 # forms     the sponge with the permutation called and in place: which is kept.
@@ -17,6 +17,10 @@ EXAMPLE := $(ROOT)/target/release/poseidon2-rs
 HARNESS := baseline/out-r500/Harness.sol
 SOL     := baseline/src/hash/Poseidon2T4.sol
 SEARCH  ?= --slack 2 --beam 32
+# The sponge is built once more with no copy of a last read past the limit
+# every kernel has: its search looks at 45 million layouts, and that build
+# is 180 gas cheaper for 2.5 times the time of the builds.
+AGAIN   ?= --again 50
 SOLC    ?= $(HOME)/Library/Application Support/svm/0.8.34/solc-0.8.34
 export SOLC
 
@@ -99,7 +103,7 @@ regen: tools
 	cd formal && lake env lean --run Export.lean > ../out/lean/sponge.graph
 	# The default search, and the permutation called: `make forms` lays out
 	# the kernel with it in place too and says which the optimizer keeps.
-	$(ADDER) lean out/lean/sponge.graph artifacts sponge
+	$(ADDER) lean out/lean/sponge.graph artifacts sponge $(AGAIN)
 	$(MAKE) proofs
 
 # The sponge laid out both ways, with the permutation called and with it in
@@ -109,7 +113,7 @@ forms: tools
 	cd formal && lake build Poseidon2.Sponge
 	cd formal && lake env lean --run Export.lean > ../out/lean/sponge.graph
 	cd formal && lake env lean --run Export.lean placed > ../out/lean/sponge-placed.graph
-	$(ADDER) lean out/lean/sponge.graph out/forms sponge --placed out/lean/sponge-placed.graph
+	$(ADDER) lean out/lean/sponge.graph out/forms sponge --placed out/lean/sponge-placed.graph $(AGAIN)
 
 proofs:
 	$(MAKE) -C $(ROOT) lean

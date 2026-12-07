@@ -31,7 +31,7 @@ the longer lengths take.
 | `hashUpTo5` | size | length 3 | length 5 | invalid length | proof |
 |---|---:|---:|---:|---:|---|
 | `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 4,514 B | 26,630 | 51,094 | 2,034 | none |
-| Adder | 6,593 B | 13,398 | 26,682 | 77 | `hashUpTo5_bytecode` |
+| Adder | 6,544 B | 13,308 | 26,502 | 77 | `hashUpTo5_bytecode` |
 
 Both revert with the same four bytes. `make -C examples/poseidon2 forms`
 lays the kernel out with the permutation written out where it is called
@@ -47,13 +47,13 @@ deployed for it (`make -C examples/poseidon2 diff` and `huff`):
 | hash of two inputs | called directly | through a contract, first call | size | proof |
 |---|---:|---:|---:|---|
 | poseidon2-evm, Huff, as deployed | 14,869 | 17,942 | 13,513 B | none |
-| Adder, `hashUpTo5` at length two | 13,398 | 16,540 | 6,593 B | `hashUpTo5_bytecode` |
+| Adder, `hashUpTo5` at length two | 13,308 | 16,450 | 6,544 B | `hashUpTo5_bytecode` |
 
 The two agree on 5,000 inputs of two words and 5,000 of three. In the
 middle column each is called by a Solidity contract of its own, on the
 first call of a transaction; the sponge's caller sends six words where
 the other sends two. With three inputs the direct calls cost the same,
-and through a contract 17,936 and 16,517.
+and through a contract 17,936 and 16,427.
 
 `examples/poseidon` is the Poseidon that deployed protocols hash with: the
 BN254 hash of circom's library with a state of three, behind the interface
@@ -312,9 +312,9 @@ swaps such a value up and leaves no dead copy is often past that. It is
 kept by the same rule, and tried where the first search looked at no
 more than 20 million layouts (`--again N`), which keeps every
 directory's builds under 1.7 times what they took. The verifier keeps
-it (30 gas), and T3 with `--again 50` in its Makefile (264 gas, 88
-bytes); the sponge would for 180 gas at 2.5 times its builds' time,
-and does not.
+it (30 gas), and with `--again 50` in their Makefiles T3 (264 gas, 88
+bytes, 1.7 times its builds' time) and the sponge (180 gas, 49 bytes,
+2.5 times).
 
 `log2` is compared on words of every size, and `ints` on every pair of the
 edges of the signed range before any random word: what the signed
@@ -778,8 +778,8 @@ call the caller's memory has those results at fixed offsets, and the rest
 of the region is no longer known. The source is the same either way: the
 function returns values and the hash takes them.
 
-`hashUpTo5` of the Poseidon2 example calls its permutation: 6,593 B,
-13,398 gas where one permutation runs and 26,682 where two do (`evmrun
+`hashUpTo5` of the Poseidon2 example calls its permutation: 6,544 B,
+13,308 gas where one permutation runs and 26,502 where two do (`evmrun
 gas`), and its Lean file takes 43 s and 2.2 GB. With the permutation
 written out in both places the code is 27,072 B and 27,207 gas by the
 model (`make forms`): the copy with equal nodes shared has no stack

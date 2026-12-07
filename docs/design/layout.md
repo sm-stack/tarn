@@ -544,22 +544,24 @@ With no limit and every copy tried, the directories took 1.3 to 4.2
 times as long (built four at a time, so less exact). At 20 million
 none takes more than 1.62 times (`tests/control`), and at 50 million
 `poseidon2` takes 2.5 times, and `tests/straight` by its work 2.6
-times for nothing. So the limit is 20,
-and what that gains and loses:
+times for nothing. So the limit is 20, and two examples raise it for
+themselves:
 
 | Code | Costlier path | Size | |
 |---|---|---|---|
 | `verify` (`sphincs`) | 98,976 to 98,946 | 3,844 to 3,843 B | kept |
 | `climb8` (`tests/hash`) | 1,433 to 1,432 | 530 B | kept |
 | `t3` (`poseidon`) | 11,922 to 11,658 | 13,287 to 13,199 B | its search looks at 48 million layouts: kept by `--again 50` in the example's Makefile, 1.73 times its builds' time |
-| `sponge` (`poseidon2`) | 26,682 to 26,502 | 6,593 to 6,544 B | lost: 45 million layouts, and 2.5 times its directory's time |
+| `sponge` (`poseidon2`) | 26,682 to 26,502 | 6,593 to 6,544 B | 45 million layouts: kept by `--again 50` in the example's Makefile, 2.5 times its builds' time, which is the one directory past twice (taken on 2026-12-07, by decision) |
 
-No way through any of the three kept is dearer: the verifier's eight
-reverts and its tables' ways are as they were. The other 51 codes are
-the same bytes. T3 is then 11,658 gas called directly beside the
+No way through any of the four kept is dearer: the verifier's eight
+reverts and its tables' ways are as they were, and the sponge's revert;
+its side of one permutation goes from 13,284 less than the costlier
+path to 13,194. The other 50 codes are the same bytes. T3 is then 11,658 gas called directly beside the
 library's 18,049 as deployed, and 15,100 beside 21,491 through the
-Solidity contract that hashes with it (`evmrun gas`); the sponge stays
-at 13,398 for two inputs beside the Huff contract's 14,869.
+Solidity contract that hashes with it (`evmrun gas`); the sponge is
+13,308 for two inputs beside the Huff contract's 14,869, and 16,450
+beside 17,942 each behind a Solidity contract.
 
 The verifier's first known answer goes from 76,532 to 76,502
 (`evmrun stretches`): a layer's levels 2 to 8 from 3,645 to 3,615, the
