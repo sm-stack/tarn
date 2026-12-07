@@ -621,8 +621,8 @@ before the checks, where the function pushed them after:
 about 15 lines of `structured.rs`: the constants no requirement reads
 are pushed after the last requirement. With it 3,860 B, every revert
 at the function form's price, an accepted call 77,971. What it does to
-the other artifacts that have both requirements and such constants was
-not measured.
+the other artifacts was measured afterwards (the last section here):
+three are dearer where they return, so it is not put in.
 
 ### Where a layer's first level and the top's last two cost more
 
@@ -674,3 +674,30 @@ after the call, a rule of `Check.lean`, or the ten levels in one
 function, which is the source's to say; the moves are what the two
 measurements below gain (27 and 9 at the three first levels, 5 and 2
 at the top's two).
+
+### Constants no requirement reads, pushed after the last requirement
+
+A kernel's constants kept on the stack are pushed before its first
+operation, so every revert pays for all of them. Tried on 2026-12-07,
+on the tree with the two sections above built: those that nothing up to
+the last requirement reads are pushed after it is tested (about 15
+lines outside the repository, where the kernel's own region has
+requirements and no jump by a table). Every directory's codes built
+both ways and compared by each line of the model (`<name>.gas`):
+
+| Code | Costlier path | A turn, a side | Reverts |
+|---|---|---|---|
+| `horner-checked` (`calldata`) | 611 to 614 | a turn of four 211 to 214; the turn of one 75 | 32, 58, 87, 125, 154, 200 to 23, 49, 78, 116, 145, 191 |
+| `verify-checked` (`merkle`) | 837 to 843 | turns 406 and 121 | 29, 55, 84, 122, 151, 197 to 23, 49, 78, 116, 145, 191 |
+| `sponge` (`poseidon2`) | 26,682 to 26,685 | the side of one permutation 13,284 to 13,287 | 55 to 40 |
+| `gold-rounds`, `hash-rounds`, `rounds-plain` (`tests/control`) | 316, 440, 412 | turns 112, 147, 110 | 37, 34, 37 to 28 |
+| `checked` (`math`) | not laid out: no arrangement within reach | | |
+
+Three codes are dearer where they return, by 3 to 6 gas: a constant
+pushed late lies above what was computed before it, and is dug for.
+`checked` does not build, and the four codes built after it in its
+directory were not measured. The other 43, the verifier among them,
+are the same bytes: its own region jumps by a table, so the rule does
+not reach it as it is. So it is not put in, and `accepts` stays a
+function: written out, the verifier's reverts are dearer without this
+(`accepts` written out, above).
