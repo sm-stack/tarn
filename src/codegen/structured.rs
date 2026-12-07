@@ -53,15 +53,18 @@
 //! with that part of the stack put aside.
 //!
 //! A function may leave its results in memory and not on the stack: where
-//! every call of it is in the kernel's own code and its results are each
-//! read once, as consecutive parts of one hash from their first byte
-//! (`fed_hashes`). It is then given an address under its arguments and
-//! stores each result as a whole word at its place past it, the first
-//! lowest, at its end. The hash gets memory after every function's, its
-//! other parts are stored before the first of those calls, and the calls
-//! fill the rest: what many calls return need not lie on the stack
-//! together. The plan's `FN` line then ends in the bounds the function
-//! asks of the address and the bytes it may write from it.
+//! every call of it is made by code laid out once, the kernel's own or
+//! another function's, and its results are each read once, as consecutive
+//! parts of one hash from their first byte (`fed_hashes`). It is then
+//! given an address under its arguments and stores each result as a whole
+//! word at its place past it, the first lowest, at its end. The hash gets
+//! memory of its own in the memory of the code that calls, after every
+//! function's laid out before; its other parts are stored before the
+//! first of those calls, but for one a result's store runs over, which
+//! is stored after the last; and the calls fill the rest: what many
+//! calls return need not lie on the stack together. The plan's `FN` line
+//! then ends in the bounds the function asks of the address and the
+//! bytes it may write from it.
 //!
 //! Not done: an input read on both sides of a branch is loaded before it,
 //! even if one side could do without; a loop may not sit inside a branch.
@@ -1247,27 +1250,31 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     gather(low, places, &mut found);
     let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
     // A function writes its results where a hash takes them, and leaves
-    // none on the stack, where every call of it is made by the kernel's
-    // own code and is of that shape (`fed_hashes`): then what many calls
-    // return need not lie on the stack together.
+    // none on the stack, where every call of it is of that shape
+    // (`fed_hashes`) and is made by code laid out once, the kernel's own
+    // or another function's, and by no turn of a loop: then what many
+    // calls return need not lie on the stack together.
+    let units: Vec<(&Lowered, &Places)> = std::iter::once((low, places)).chain(found.values().map(|&(body, inside, _)| (body, inside))).collect();
     let mut into: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let lands = |into: &BTreeMap<usize, Vec<u8>>, l: u32| into.get(&places.number[l as usize]).cloned();
     let mut wanted: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
-    for &number in found.keys().filter(|_| opt.land) {
-        let called_inside = low.loops.iter().zip(&places.inner).any(|(lp, inner)| calls(&lp.body, inner, number));
-        let Some(l) = (0..low.loops.len()).find(|&l| low.loops[l].count.is_none() && places.number[l] == number) else { continue };
-        let Some(lens) = part_lengths(low, l as u32).filter(|_| !called_inside) else { continue };
-        wanted.insert(number, lens);
+    for &number in found.keys().filter(|&&number| opt.land && !turn_calls(low, places, number, false)) {
+        let sites = units.iter().flat_map(|&(unit, inside)| (0..unit.loops.len()).filter(move |&l| unit.loops[l].count.is_none() && inside.number[l] == number).map(move |l| part_lengths(unit, l as u32)));
+        let lens: Vec<Option<Vec<u8>>> = sites.collect();
+        if let Some(Some(first)) = lens.first().filter(|first| lens.iter().all(|other| other == *first)) {
+            wanted.insert(number, first.clone());
+        }
     }
     // All of them together, where that lays the bytes out: the results of
     // one function may lie beside another's in the same hash. Else one at
-    // a time, each kept if the hash still comes out with it.
-    if fed_hashes(low, &|l| lands(&wanted, l)).is_some() {
+    // a time, each kept if the hashes still come out with it.
+    let fits = |into: &BTreeMap<usize, Vec<u8>>| units.iter().all(|&(unit, inside)| fed_hashes(unit, &|l| into.get(&inside.number[l as usize]).cloned()).is_some());
+    if fits(&wanted) {
         into = wanted;
     } else {
         for (number, lens) in wanted {
             into.insert(number, lens);
-            if fed_hashes(low, &|l| lands(&into, l)).is_none() {
+            if !fits(&into) {
                 into.remove(&number);
             }
         }
@@ -1325,9 +1332,11 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     Ok(main)
 }
 
-/// Whether `low`, or a body inside it, calls function `number`.
-fn calls(low: &Lowered, places: &Places, number: usize) -> bool {
-    low.loops.iter().enumerate().any(|(l, lp)| (lp.count.is_none() && places.number[l] == number) || calls(&lp.body, &places.inner[l], number))
+/// Whether a turn of a loop calls function `number`: of a loop of `low`
+/// or of a body inside it, or `low` itself where it is a loop's body
+/// (`turn`).
+fn turn_calls(low: &Lowered, places: &Places, number: usize, turn: bool) -> bool {
+    low.loops.iter().enumerate().any(|(l, lp)| (turn && lp.count.is_none() && places.number[l] == number) || turn_calls(&lp.body, &places.inner[l], number, lp.count.is_some()))
 }
 
 /// The lengths of the parts of a hash that the results of call `l` are, if
@@ -1742,14 +1751,17 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     };
     b.fn_gas = cost_of(&places.number, &low.loops);
     b.fn_writes = writes_of(&places.number, &low.loops);
-    // The hashes that calls write into, in the kernel's own code alone.
+    // The hashes that calls write into, in this code alone: the kernel's
+    // own, or a function's.
     let lands = |l: u32| functions.get(&places.number[l as usize]).filter(|f| !f.into.is_empty()).map(|f| f.into.clone());
     let any_lands = (0..low.loops.len() as u32).any(|l| low.loops[l as usize].count.is_none() && lands(l).is_some());
-    let feeds = match (any_lands, function) {
-        (false, _) => Vec::new(),
-        (true, None) => fed_hashes(low, &lands).ok_or("a function that writes its results in memory is called where no hash takes them")?,
-        (true, Some(_)) => return Err("a function that writes its results in memory is called by another".into()),
+    let feeds = match any_lands {
+        false => Vec::new(),
+        true => fed_hashes(low, &lands).ok_or("a function that writes its results in memory is called where no hash takes them")?,
     };
+    if any_lands && function.is_some_and(|(_, lens)| !lens.is_empty()) {
+        return Err("a function that writes its results in memory calls another that does".into());
+    }
     let fed: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
     if function.is_some() {
         if low.ops.iter().any(|op| matches!(op, LOp::Turns)) {
@@ -2181,7 +2193,9 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         need[e.p as usize] += 1;
     }
 
-    let table_end = if memory_top > fed_top { memory_top } else { 0 };
+    // Where the memory of its own that it touches ends: its tables, and
+    // the hashes its calls write into.
+    let table_end = if memory_top > fed_top || !fed.is_empty() { memory_top } else { 0 };
     let gas = match &frame {
         None => {
             let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
