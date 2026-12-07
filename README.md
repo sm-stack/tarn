@@ -597,32 +597,48 @@ from 72, 152, 215 and 258; with no step left the leaf is 92 gas a chain
 against the verifier's 89.
 
 The whole verifier is one function as well, `verify` of
-`Sphincs/Verify.lean`, written from those pieces. A FORS tree is a function
-called 24 times and a layer of the hypertree one called three times, with
-the 16 calls of `chainBlock`, the leaf and eight levels inside it; both
-write their results where a hash takes them. It is built and not yet
-proved (`make -C examples/sphincs whole`, into `out/`): 3,627 B where the
-verifier is 12,395, and on the verifier's six known answers 77,448 to
-77,764 gas where the verifier takes 74,272 to 74,504, 4.3% more on
-average. Both return 1 on each of the six and 0 on the eight signatures
-with a digit changed. By stretch of the first known answer, cut at the
-same hashes in both codes:
+`Sphincs/Verify.lean`, written from those pieces, and it is proved:
+`verify_bytecode` says the 3,888 bytes do on every call what the function
+says, where the verifier is 12,395 bytes. The function first requires what
+the verifier's code requires of a call, in that code's order: what the
+decoder solc made checks, each a revert with no data, then a signature of
+7,740 bytes and a key whose low halves are zero, each a revert with the
+verifier's `Error(string)`. Then `accepts`, a function that is called: a
+FORS tree is a function called 24 times and a layer of the hypertree one
+called three times, with the 16 calls of `chainBlock`, the leaf and eight
+levels inside it; both write their results where a hash takes them.
+
+It is run beside the verifier's own code, called directly and from a
+Solidity contract that asks a verifier at an address (`make -C
+examples/sphincs diff`): on the verifier's six known answers, which both
+accept; on eight signatures with a digit changed, which both refuse; on 24
+calls laid out the ways the checks tell apart, each with what a call must
+do, the bytes of a revert among them; with a value sent; and on 5,000
+calls of a signature's shape with any bytes. On the known answers it takes
+77,784 to 78,100 gas where the verifier takes 74,272 to 74,504, 4.8% more
+on average. By stretch of the first known answer, cut at the same hashes
+in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`):
 
 | | the verifier | Adder |
 |---|---:|---:|
-| the entry and the digest | 522 | 234 |
-| the 24 FORS trees and the bottom layer's encoding | 37,382 | 40,676 |
-| the bottom layer | 11,914 | 11,918 |
-| the middle layer | 12,128 | 12,217 |
-| the top layer | 12,512 | 12,655 |
-| all | 74,458 | 77,700 |
+| the entry, the checks and the digest | 522 | 503 |
+| the 24 FORS trees and the bottom layer's encoding | 37,382 | 40,689 |
+| the bottom layer | 11,914 | 11,919 |
+| the middle layer | 12,128 | 12,225 |
+| the top layer | 12,512 | 12,700 |
+| all | 74,458 | 78,036 |
 
-The entry is not the same work: the verifier's has Solidity's reading of
-its arguments and two checks that revert, which the function here does
-not have yet. Nor does it return `false` at the first encoding that is
-no codeword, as the verifier does: it computes every layer and says so
-at the end, so a forged signature costs 77,700 to 83,951 gas here and
-38,047 to 74,458 there.
+A call the checks refuse costs less here: 27 gas for 95 with a value
+sent, 53 to 187 for 125 to 271 where the decoder refuses, 275 for 367 on
+a signature of another length and 328 for 401 on a key that is none. A
+signature that is refused costs more: the verifier returns `false` at the
+first encoding that is no codeword, and the function here computes every
+layer and says so at the end, 78,036 to 84,287 gas where the verifier
+takes 38,047 to 74,458.
+
+The theorem says nothing of EthLib's definition: that `verify` accepts
+what the scheme accepts rests on those runs. Nor of the selector, which
+the function does not look at: it is one function and no contract.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the

@@ -1102,10 +1102,15 @@ the Rust check (`lift.rs`) runs first.
   one digit changed, which both must refuse; and, in `model/`, the model
   of `Evm.lean` itself beside revm on codes assembled by hand, with
   EthLib's Keccak-256 for its hash: `make model`; and the whole verifier
-  as one function, `Sphincs/Verify.lean`, which `make whole` builds into
-  `out/` and runs beside the verifier's code on those answers and
-  signatures: not proved yet, no check reads its build, and it has
-  neither the verifier's two reverts nor its early `false`).
+  as one function, `Sphincs/Verify.lean`, proved: the checks of the
+  verifier's code in its order, the decoder's and its own two reverts
+  with their bytes, then `accepts`, a function that is called. `make
+  whole`, part of `diff`, runs it beside the verifier's code, called
+  directly and from a Solidity contract, on those answers and signatures,
+  on calls the checks refuse and on 5,000 of a signature's shape. It
+  looks at no selector and has no early `false`; that it is EthLib's
+  definition is not proved, and no `cost` compares it, since no call can
+  be made to take its costlier path).
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example, with its Makefile:
   `straight` (field arithmetic in a straight line: `mix`, sixteen wide
