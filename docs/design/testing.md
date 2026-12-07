@@ -1,4 +1,4 @@
-# Testing: the rules no artifact takes, and the cost check
+# Testing: the rules no artifact takes, the cost check, what rests on one example
 
 The two long items of Testing in `CLAUDE.md`, whole: which checker rules
 and tamper cases an artifact passes through, and what the check of the
@@ -100,3 +100,53 @@ the function that jumps back to its result), the imports 0.7 s and
 The kinds a Makefile names after `tamper-calls` are those the file must
 have, not a choice among them: the generator writes every case it can
 for the code. The verifier's own `tamper` and `tamper-facts` files stay.
+
+## What rests on one example
+
+Looked at on 2026-12-07, not to remove anything: for each feature and
+rule, the examples (of nine) and tests whose artifacts use it. From
+the rules the generated files name, the steps of each `.plan`, the
+operations of each kernel of words (`.ir`) and what each build's
+report says it kept. The rules inside a segment's check (`cstore`,
+`cbytes`, `ccall`) are not named by an artifact: their users are those
+of the operation that needs them.
+
+| Feature or rule | Examples | Tests |
+|---|---|---|
+| bytes of a word (`byte`) | 1: `sphincs` | none |
+| a hash of bytes of words (`keccakOf`, `cbytes`) | 1: `sphincs` | `hash` (pieces of the same verifier), `control` (`land*`) |
+| two parts a bit puts in order, in such a hash (`HashPair`) | 1: `sphincs` | `hash` (the same verifier's) |
+| results written where a hash takes them (`seg_at`, `call_in`) | 1: `sphincs` | `control` (`land*`, `tower`) |
+| a jump by a table (`ways_at`) | 1: `sphincs` | `control` (`landWays`); `ways_sound` and `ways_in` in tests alone |
+| operations late, and parts stored before the first branch | 1: `sphincs` | `control` (`landWays`, the first alone) |
+| a hash's stores as each value is made | 1: `sphincs` | `hash` (`climb`, `climb8`), `control` (`two-hashes`, 3 gas) |
+| a cost check with no call on the costlier path (`path:any`) | 1: `sphincs` | none |
+| a source's order chosen for gas (`forsLevel`) | 1: `sphincs`, 504 gas | none |
+| a hash of whole words (`keccak`, `ccall`) | 1: `merkle` | `control` (`hash-rounds`, `two-hashes`) |
+| a word stored where a bit says, for that hash (`HashAt`, `cstore`) | 1: `merkle` | none |
+| signed operations, DIV, EXP | 1: `math` (`ints`) | none |
+| a build from a second graph, with its certificate (`--hint`) | 1: `poseidon` | none |
+| no copy of a last read, at the limit every kernel has | 1: `sphincs` | `hash` (`climb8`, 1 gas) |
+| the same with `--again 50` | 3: `sphincs`, `poseidon`, `poseidon2` | |
+| a table's entry by the turns left (`pick`) | none | `control` (three) |
+| bytes kept in memory across a loop's head | none | `hash` (`climb`) |
+| a branch, a loop, a jump by a table in a function (`forkVal_in`, `loop_in`, `under_in`, `ways_in`) | none | `control` |
+| copies nothing reads dropped where no arrangement is in reach | none kept: two builds take it and lose | none |
+| functions (`call_to`, `seg_in`) | 2: `poseidon2`, `sphincs` | `control` |
+| loops (`loop_sound`, `loop_to`) | 2: `calldata`, `merkle` | `control`, `hash` |
+| a loop several turns at a time, kept | 2: `calldata`, `merkle` | none kept (`climb` as written) |
+| sums at once, kept | 2: `calldata`, `merkle` | `hash` (`climb8`) |
+| swaps to any depth, kept | 3: `algebra`, `babyjubjub`, `math` | none |
+| a calldata word at a computed offset | 3: `calldata`, `merkle`, `sphincs` | `hash` |
+| a branch by a JUMPI (`FORK`) | 3: `babyjubjub`, `math`, `poseidon2` | `control` |
+| a contract's dispatch | 3: `algebra`, `babyjubjub`, `starknet` | none |
+| the Rust check of a straight line (`last_sound`) | 3: `algebra`, `poseidon`, `starknet` | `straight` |
+| requirements | 7 | `control` |
+
+So ten rows rest on the verifier alone among the examples, and where
+a test shares one it is a piece of the same verifier or a kernel
+written for the rule. Four rest on one other example each, and four
+are used by tests alone or by no build that is kept. By the rule that an
+optimizer change needs a better artifact outside the example behind
+it: the early stores have one, a test's, by 3 gas; the second build
+has two examples, each by its own limit.

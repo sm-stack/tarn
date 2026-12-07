@@ -676,6 +676,59 @@ mask where the verifier has it on the stack (6), a DUP (3). The drops
 are a function's exit, which `accepts` written out of its function
 would not have; that form is dearer elsewhere (below).
 
+## Where the verifier's gas stands
+
+The work on the verifier's gas stops here (2026-12-07). The order of
+the last stages followed the instructions of this one code, and the
+tool has no figure yet on a function it has not seen: what comes next
+is measured on functions held out, not on this one.
+
+As it is, on the six known answers 76,409 gas beside the verifier's
+74,387, 2.7% more, in 3,843 B beside 12,395; on the first, 76,502
+beside 74,458, by stretch (`evmrun stretches` at each of the 466
+hashes):
+
+| Stretch | Verifier | Here | More |
+|---|---|---|---|
+| entry and digest (2 hashes) | 522 | 503 | -19 |
+| FORS tree 0's leaf, with the trees' entry | 558 | 693 | 135 |
+| FORS leaves of trees 1 to 23 | 7,062 | 6,864 | -198 |
+| FORS levels of tree 0 (9) | 1,224 | 1,310 | 86 |
+| FORS level 1 of trees 1 to 23 (23) | 3,151 | 3,312 | 161 |
+| FORS levels 2 to 9 of trees 1 to 23 (184) | 25,001 | 26,818 | 1,817 |
+| bottom encoding | 386 | 323 | -63 |
+| middle and top encodings | 343 | 371 | 28 |
+| chain steps (192) | 31,154 | 30,454 | -700 |
+| a layer's leaf hash (3) | 819 | 948 | 129 |
+| a layer's first level (3) | 492 | 822 | 330 |
+| a layer's levels 2 to 8 (21) | 3,402 | 3,615 | 213 |
+| the top layer's levels 9 and 10 | 316 | 396 | 80 |
+| after the last hash | 28 | 73 | 45 |
+| all | 74,458 | 76,502 | 2,044 |
+
+Not done, with what each is worth and where it is recorded:
+
+| Not done | Worth | How known | Needs |
+|---|---|---|---|
+| a word that is 0 or a power of two as the bit that chooses a place | 1,272 | counted from the instructions | a case of `Check.lean`, its proof, a mutant |
+| the node stored before the address's word, with no copy left | up to 1,210 | counted, not tried | the optimizer's order |
+| hashes that are not alive together given the same bytes | up to 193 | from the memory each code touches | `Builder::feed` |
+| a layer's two SWAP5 | 156 | counted | the same order |
+| a layer's levels from the leaf's index | 63 | measured | the source rewritten |
+| a shift and a mask read as one | 78 | estimated | the source, or `Refine.lean` |
+| a layer's first level (198 beside 164) and the top's last two (396 beside 316) | 182 is the difference; what a rule would gain of it is not measured | measured | memory a function wrote known after its call, a rule of `Check.lean`, or the source |
+| `accepts` out of its function | 30 after the last hash; every revert 18 to 21 dearer | measured | constants pushed late, which three other codes pay for |
+| a refused signature answered at the first encoding that is no codeword | 76,502 to 82,753 where the verifier takes 38,047 to 74,458 | measured | the source: it computes every layer |
+
+One line of the source is written as it is for gas: `forsLevel` reads
+the sibling before the bit. With the bit first again the code is
+3,850 B and 504 gas more on each of the six known answers (76,913 on
+average; built outside the repository on 2026-12-07 with the tool as
+it is, `evmrun call`). By the rule that a source is not rewritten for
+gas, that is a defect of the optimizer, which takes the order of what
+nothing else orders from the source, and not a thing for the source
+to say; whether the line goes back is not decided here.
+
 ## Measured on 2026-12-07 and not built
 
 Each of these was built outside the repository and run; none is in the
