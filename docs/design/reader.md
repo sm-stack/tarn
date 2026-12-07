@@ -1,8 +1,8 @@
 # A kernel read from an ordinary Lean function
 
 `plain_kernel` and what it reads: the arithmetic of `Plain.lean`, loops
-(`iterate`), a loop taken several turns at a time, and functions
-(`@[plain_fn]`).
+(`iterate`), a loop taken several turns at a time, functions
+(`@[plain_fn]`), and a choice between outcomes.
 Moved from `CLAUDE.md` as it was written there; the figures are of when
 each was measured.
 
@@ -168,3 +168,72 @@ each was measured.
   it passes and gets: 25 gas a call here. In place that function is
   27,072 B (the shared copy has no stack layout, and as written every
   constant is pushed where it is read), which is not kept.
+
+## A choice between outcomes
+
+Built on 2026-12-07 (`Read.lean`, `Expr.lean`; no trusted file changes).
+The reason is a function written as its library is: a helper that
+requires, called on one side of an `if` (`testing.md`, `computeSwapStep`).
+
+- What is read: `if t = 0 then B else A` and `if t ≠ 0 then A else B`
+  where the two sides are `Outcome`s and `t` is a number written with the
+  operations of `Plain.lean`. A side asks (`.require`), ends in
+  `.returns`, or chooses again. Where `t` is known as the function is
+  read, Lean takes the side and nothing of this is used.
+- The body: `Prog.choice ne t a b`, the last thing of a body. A side of
+  it holds only its requirements and what it returns. A binding, a loop
+  or a call met while a side is read joins the body before the choice:
+  each computes a number and cannot fail, so where it stands changes
+  nothing the function says, and the optimizer places it by who reads it.
+- Its meaning is the function's own `if`: `Prog.out` of a choice is
+  `if t = 0 then b.out else a.out` (`ne` says which of the two forms was
+  written, since Lean's kernel does not take one for the other with `t`
+  not known). So `f.link` is by unfolding alone as before, and a reading
+  with the sides exchanged, a requirement on the wrong side, two of a
+  side out of order or other bytes is refused there, by Lean's kernel.
+- Its nodes: the kernel language has no choice between outcomes. A
+  kernel's requirements are one list, and the first whose node is zero
+  reverts with its data (`outcomeOf` in `Lang.lean`). `Prog.comp` writes
+  a choice as that list: each requirement `c` of `a`, in `a`'s order, as
+  `ite t c 1`, then each of `b`, in `b`'s order, as `ite t 1 c`
+  (`guard`, `Prog.sideAsks`), and what is returned as `ite t x y` of the
+  two sides' results, pair by pair (`Prog.sideOuts`). A choice inside a
+  side is guarded by both tests.
+- Where the order and the data are proved the function's: `asks_side` in
+  `Expr.lean`, by induction on a side. On the side taken a guarded
+  requirement is the requirement, on the other it is 1 and never fails:
+  so the first of the list to fail is the first to fail on the side
+  taken, with its bytes, and with none failing the `ite`s return that
+  side's results (`sideOuts_den`). That `a`'s requirements stand before
+  `b`'s in the list is seen by no call, since one side's are all 1.
+  `compAsked_ok` says the nodes compute the list, the two make the case
+  of a choice in `Prog.comp_ok`, and `outcome_plain` states it of the
+  whole body, as for any other.
+- Refused still, each with a case in `ReadTest.lean`: sides that return
+  different numbers of results; a choice by anything but a number
+  against zero (`if a < b`: write `if wlt a b ≠ 0`); and a `match` on a
+  number not known, as before.
+- A choice is the last thing of a body. Where both sides go on with the
+  same rest of the function (a helper that chooses, then calls what
+  follows it), the rest is read once a side: n such choices in a row are
+  2^n ends, each written out. Joining the sides before the rest is not
+  built.
+- Measured on `sideAsk` of `tests/control` (one side divides by the
+  helper that requires, the other requires with an error): 95 B and 169
+  gas on the costlier path by the model, which every call met; 5,000
+  calls of any words agree with Solidity's (119 B; mean gas 145 for
+  225, 2,471 reverting), and 5,000 of numbers 0 to 3 (143 for 225, 966
+  reverting). The proof file checks in 1.4 s.
+- What the form costs, read from that code and not measured apart: the
+  test is branched on once for each requirement of a side and once for
+  the result, three JUMPIs on one word here, and the side not taken
+  pushes its 1 and jumps to the test of it. One branch for all the
+  choices of one test is `layout.md`'s, not built.
+- `make check` with it: 769 s and 2.85 GB (649 s of user time), every
+  Lean file rebuilt since `Read.lean` is under all of them; the same
+  whole rebuild for the signed operations was 700 s of user time and
+  2.93 GB. `make proofs` in `tests/control`, `tests/straight`,
+  `tests/hash` and six examples (`calldata`, `merkle`, `math`,
+  `algebra`, `babyjubjub`, `poseidon2`) wrote every generated file as
+  it was: what the reader reads of the functions already there is
+  unchanged.

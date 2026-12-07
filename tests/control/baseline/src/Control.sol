@@ -297,3 +297,24 @@ contract AskTwice {
         }
     }
 }
+
+/// Where `a < b`, `b / a` by a function that requires its divisor, which
+/// reverts with no data; else `a - b`, which reverts with an error where
+/// it is 1000 or more.
+contract SideAsk {
+    error TooBig();
+
+    function checkedDiv(uint256 a, uint256 b) internal pure returns (uint256) {
+        require(b > 0);
+        return a / b;
+    }
+
+    function sideAsk(uint256 a, uint256 b) external pure returns (uint256) {
+        unchecked {
+            if (a < b) return checkedDiv(b, a);
+            uint256 d = a - b;
+            if (d >= 1000) revert TooBig();
+            return d;
+        }
+    }
+}

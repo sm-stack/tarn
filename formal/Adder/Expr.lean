@@ -305,6 +305,11 @@ inductive Prog where
   | fn (idx k : Nat) (body rest : Prog)
   /-- A call of function `idx` on `args`: its `m` results are bound for `rest`. -/
   | call (idx : Nat) (args : List E) (m : Nat) (rest : Prog)
+  /-- The last thing of a body that may revert: `a` where `t` is not zero
+      and `b` where it is. A side is requirements, choices and what it
+      returns (`Prog.side`). `ne` is which the function says: `if t ≠ 0
+      then a else b`, or `if t = 0 then b else a`. -/
+  | choice (ne : Bool) (t : E) (a b : Prog)
 
 /-- What each function defined so far computes, by the number of its body:
     its results from its arguments. -/
@@ -419,6 +424,10 @@ def Prog.den (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat 
     rest.den μ cd (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) ctx d r
   | .call idx args m rest, F, ctx, d, r =>
     rest.den μ cd F (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r
+  | .choice true t a b, F, ctx, d, r =>
+    if t.den μ cd ctx r ≠ 0 then a.den μ cd F ctx d r else b.den μ cd F ctx d r
+  | .choice false t a b, F, ctx, d, r =>
+    if t.den μ cd ctx r = 0 then b.den μ cd F ctx d r else a.den μ cd F ctx d r
 
 /-- What a call of a body does. -/
 def Prog.out (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat → Outcome
@@ -433,6 +442,59 @@ def Prog.out (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat 
     rest.out μ cd (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) ctx d r
   | .call idx args m rest, F, ctx, d, r =>
     rest.out μ cd F (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r
+  -- A choice is the function's own `if`, in the form it was written.
+  | .choice true t a b, F, ctx, d, r =>
+    if t.den μ cd ctx r ≠ 0 then a.out μ cd F ctx d r else b.out μ cd F ctx d r
+  | .choice false t a b, F, ctx, d, r =>
+    if t.den μ cd ctx r = 0 then b.out μ cd F ctx d r else a.out μ cd F ctx d r
+
+/-! ### A choice between outcomes
+
+The kernel language has none: a kernel's requirements are one list, and the
+first whose node is zero reverts. A choice is written as that list, each
+requirement of a side asked only where the test takes that side. -/
+
+/-- A requirement asked only where the test `t` is as `yes` says: 1, which
+    never fails, where it is not. -/
+def guard (t : E) (yes : Bool) (c : E) : E :=
+  cond yes (.ite t c (.num 1)) (.ite t (.num 1) c)
+
+/-- The choice by `t` of each pair of results. -/
+def zipIte (t : E) : List E → List E → List E
+  | x :: xs, y :: ys => .ite t x y :: zipIte t xs ys
+  | _, _ => []
+
+/-- The requirements of a side, the first asked first, each under `g`: the
+    tests of the choices around it. -/
+def Prog.sideAsks (g : E → E) : Prog → List (E × List Nat)
+  | .req c data b => (g c, data) :: b.sideAsks g
+  | .choice _ t a b => a.sideAsks (fun c => g (guard t true c)) ++ b.sideAsks (fun c => g (guard t false c))
+  | _ => []
+
+/-- What a side returns. -/
+def Prog.sideOuts : Prog → List E
+  | .ret outs => outs
+  | .req _ _ b => b.sideOuts
+  | .choice _ t a b => zipIte t a.sideOuts b.sideOuts
+  | _ => []
+
+/-- A side of a choice: requirements, choices between sides that return as
+    many results, and what is returned. -/
+def Prog.side : Prog → Bool
+  | .ret _ => true
+  | .req _ _ b => b.side
+  | .choice _ _ a b => a.side && b.side && Nat.beq a.sideOuts.length b.sideOuts.length
+  | _ => false
+
+/-- Requirements in order, around what follows them. -/
+def asks : List (Nat × List Nat) → Outcome → Outcome
+  | [], X => X
+  | (v, data) :: l, X => .require v data (asks l X)
+
+/-- What follows an outcome that returns: one that reverts stays. -/
+def Outcome.next : Outcome → Outcome → Outcome
+  | .returns _, X => X
+  | .reverts data, _ => .reverts data
 
 /-! ### As nodes -/
 
@@ -550,6 +612,17 @@ def param (ws : List Bool) (k m j : Nat) : Node := cond (isWord ws k m j) (.wvar
 def result (ws : List Bool) (k m nb c : Nat) (init : List Nat) (j : Nat) : Node :=
   cond (isWord ws k m j) (.wloop nb c init j) (.loop nb c init j)
 
+/-- Requirements, then what is returned, as nodes: what `Prog.comp` makes
+    of `.req`s and a `.ret`, for a list. -/
+def compAsked (μ : Nat) : List (E × List Nat) → List E → Trie Nat → Nat → Nat → Flat
+  | [], outs, ctx, sz, n =>
+    let r := compOuts μ false outs ctx sz n
+    ⟨r.2, r.1, [], []⟩
+  | (c, data) :: l, outs, ctx, sz, n =>
+    let rc := Adder.comp μ c ctx sz n
+    let rb := compAsked μ l outs ctx sz (n + rc.2.length)
+    ⟨rc.2 ++ rb.nodes, rb.outs, (rc.1, data) :: rb.requires, []⟩
+
 /-- `d` bindings are around the body, its first node is node `n`, and `nb`
     loops come before it. A loop's nodes are its count, what it carries,
     words then residues, the state it starts from, then a node for each
@@ -594,6 +667,10 @@ def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat →
     let first := n + ra.2.length
     let rb := rest.comp μ (puts ctx d (List.range' first m)) (d + m) sz (first + m) nb
     ⟨ra.2 ++ ((List.range' 0 m).map (Node.wcall idx ra.1) ++ rb.nodes), rb.outs, rb.requires, rb.bodies⟩
+  -- A choice is the requirements of its sides, each under its test, then
+  -- the choice of what the sides return.
+  | .choice ne t a b, ctx, _, sz, n, _ =>
+    compAsked μ ((Prog.choice ne t a b).sideAsks fun c => c) (Prog.choice ne t a b).sideOuts ctx sz n
 
 /-! ### The check -/
 
@@ -721,6 +798,10 @@ def Prog.ok (μ : Nat) (lo hi : Nat) : Prog → Nat → List (Nat × Nat × Nat)
   -- A call is of a function defined before it, with as many arguments
   -- and results as that one has.
   | .call idx args m rest, nb, fs => args.all (strict lo hi) && hasDef fs idx args.length m && rest.ok μ lo hi nb fs
+  -- A choice has sides, and what they are written as passes.
+  | .choice ne t a b, _, _ =>
+    (Prog.choice ne t a b).side && ((Prog.choice ne t a b).sideAsks fun c => c).all (fun q => strict lo hi q.1)
+      && (Prog.choice ne t a b).sideOuts.all (strict lo hi)
 
 /-- What `denote_plain` asks of a function's body, and of its modulus: that
     it is above zero and a word. -/
@@ -1355,6 +1436,115 @@ theorem args_tied [Modulus μ] {cd : Call} {L : Loops} (nodes : List Node) (xs :
   rw [Nat.zero_add, nth_range' _ _ _ hj, Nat.zero_add]
   exact ⟨by simp only [List.length_append, List.length_map, List.length_range']; omega, by rw [hd], fun _ => hd⟩
 
+/-! ### A choice between outcomes, as requirements -/
+
+/-- The nodes of requirements and of what is returned compute them: the
+    first requirement that is zero reverts, with its data. -/
+theorem compAsked_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}
+    (ht : Tied (Bound μ cd L env G lo hi) cv ci) (outs : List E) (ho : outs.all (strict lo hi) = true) :
+    ∀ (l : List (E × List Nat)), l.all (fun q => strict lo hi q.1) = true →
+      ∀ (pre rest : List Node), G = pre ++ ((compAsked μ l outs ci sz pre.length).nodes ++ rest) →
+        (compAsked μ l outs ci sz pre.length).outs.map (den μ cd L env G) = denOuts μ cd outs cv r ∧
+          outcomeOf μ cd L env G (compAsked μ l outs ci sz pre.length).outs
+            (compAsked μ l outs ci sz pre.length).requires
+            = asks (l.map fun q => (q.1.den μ cd cv r, q.2)) (.returns (denOuts μ cd outs cv r))
+  | [], _, pre, rest, hG => by
+      simp only [compAsked] at hG ⊢
+      have h := compOuts_ok hs hr ht outs ho pre rest hG
+      exact ⟨h, by rw [outcomeOf, h]; rfl⟩
+  | (c, data) :: l, hl, pre, rest, hG => by
+      simp only [List.all_cons, Bool.and_eq_true] at hl
+      simp only [compAsked, List.append_assoc] at hG ⊢
+      obtain ⟨_, vc⟩ := comp_ok hs hr c cv ci ht hl.1 pre _ hG
+      have hb := compAsked_ok hs hr ht outs ho l hl.2 (pre ++ (comp μ c ci sz pre.length).2) rest
+        (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at hb
+      exact ⟨hb.1, by simp only [outcomeOf, vc, hb.2, List.map, asks, Outcome.require]⟩
+
+theorem asks_append (l l' : List (Nat × List Nat)) (X : Outcome) : asks (l ++ l') X = asks l (asks l' X) := by
+  induction l with
+  | nil => rfl
+  | cons q l ih => simp only [List.cons_append, asks, ih]
+
+/-- SIDES. The requirements of a side, each under the tests around it, ask
+    what the side asks where those tests take it, in its order and with its
+    data, and nothing where they do not: `g` is those tests, and `live`
+    whether they hold. -/
+theorem asks_side (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) :
+    ∀ (p : Prog), p.side = true → ∀ (g : E → E) (live : Bool),
+      (∀ c, (g c).den μ cd ctx r = cond live (c.den μ cd ctx r) 1) → ∀ (X : Outcome),
+        asks ((p.sideAsks g).map fun q => (q.1.den μ cd ctx r, q.2)) X
+          = cond live ((p.out μ cd F ctx d r).next X) X
+  | .ret outs, _, g, live, _, X => by cases live <;> rfl
+  | .req c data b, hp, g, live, hg, X => by
+      simp only [Prog.side] at hp
+      have ih := asks_side μ cd F ctx d r b hp g live hg X
+      simp only [Prog.sideAsks, List.map, asks, ih, hg c, Prog.out]
+      cases live
+      · simp [Outcome.require]
+      · simp only [cond, Outcome.require]
+        split <;> rfl
+  | .choice ne t a b, hp, g, live, hg, X => by
+      simp only [Prog.side, Bool.and_eq_true] at hp
+      have ha := asks_side μ cd F ctx d r a hp.1.1 (fun c => g (guard t true c))
+        (live && !decide (t.den μ cd ctx r = 0))
+        (by intro c; rw [hg]; cases live <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [guard, E.den, choose, h])
+      have hb := asks_side μ cd F ctx d r b hp.1.2 (fun c => g (guard t false c))
+        (live && decide (t.den μ cd ctx r = 0))
+        (by intro c; rw [hg]; cases live <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [guard, E.den, choose, h])
+      simp only [Prog.sideAsks, List.map_append, asks_append, ha, hb]
+      cases ne <;> cases live <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [Prog.out, h]
+  | .let_ _ _, hp, _, _, _, _ | .loop _ _ _ _ _ _ _, hp, _, _, _, _ | .fn _ _ _ _, hp, _, _, _, _
+  | .call _ _ _ _, hp, _, _, _, _ => by simp [Prog.side] at hp
+
+theorem zipIte_den (μ : Nat) (cd : Call) (t : E) (ctx : Trie Nat) (r : Nat) :
+    ∀ (xs ys : List E), xs.length = ys.length →
+      denOuts μ cd (zipIte t xs ys) ctx r
+        = if t.den μ cd ctx r = 0 then denOuts μ cd ys ctx r else denOuts μ cd xs ctx r
+  | [], [], _ => by
+      show denOuts μ cd [] ctx r = _
+      simp only [denOuts]
+      split <;> rfl
+  | x :: xs, y :: ys, h => by
+      have ih := zipIte_den μ cd t ctx r xs ys (Nat.succ.inj h)
+      simp only [zipIte, denOuts, E.den, choose, ih]
+      split <;> rfl
+  | [], _ :: _, h => absurd h.symm (Nat.succ_ne_zero _)
+  | _ :: _, [], h => absurd h (Nat.succ_ne_zero _)
+
+/-- What the sides are written to return is what the side taken returns. -/
+theorem sideOuts_den (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) :
+    ∀ (p : Prog), p.side = true → denOuts μ cd p.sideOuts ctx r = p.den μ cd F ctx d r
+  | .ret outs, _ => rfl
+  | .req c data b, hp => by
+      simp only [Prog.side] at hp
+      simp only [Prog.sideOuts, Prog.den, sideOuts_den μ cd F ctx d r b hp]
+  | .choice ne t a b, hp => by
+      simp only [Prog.side, Bool.and_eq_true] at hp
+      rw [Prog.sideOuts, zipIte_den μ cd t ctx r _ _ (Nat.eq_of_beq_eq_true hp.2), sideOuts_den μ cd F ctx d r a hp.1.1,
+        sideOuts_den μ cd F ctx d r b hp.1.2]
+      cases ne <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [Prog.den, h]
+  | .let_ _ _, hp | .loop _ _ _ _ _ _ _, hp | .fn _ _ _ _, hp | .call _ _ _ _, hp => by simp [Prog.side] at hp
+
+/-- A side that returns, returns what `den` says of it. -/
+theorem side_next (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) :
+    ∀ (p : Prog), p.side = true →
+      (p.out μ cd F ctx d r).next (.returns (p.den μ cd F ctx d r)) = p.out μ cd F ctx d r
+  | .ret outs, _ => rfl
+  | .req c data b, hp => by
+      simp only [Prog.side] at hp
+      have ih := side_next μ cd F ctx d r b hp
+      simp only [Prog.out, Prog.den, Outcome.require]
+      split
+      · rfl
+      · exact ih
+  | .choice ne t a b, hp => by
+      simp only [Prog.side, Bool.and_eq_true] at hp
+      have ha := side_next μ cd F ctx d r a hp.1.1
+      have hb := side_next μ cd F ctx d r b hp.1.2
+      cases ne <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [Prog.out, Prog.den, h, ha, hb]
+  | .let_ _ _, hp | .loop _ _ _ _ _ _ _, hp | .fn _ _ _ _, hp | .call _ _ _ _, hp => by simp [Prog.side] at hp
+
 /-- BODY. The nodes of a body that passes compute it, loops and all: what
     it returns where no requirement fails, and what a call of it does. -/
 theorem Prog.comp_ok [Modulus μ] (cd : Call) :
@@ -1393,6 +1583,17 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         (by rw [List.length_append]; exact hN)
       rw [List.length_append] at hb
       exact ⟨hb.1, by simp only [outcomeOf, vc, hb.2, Outcome.require]⟩
+  -- A choice: its nodes are its sides' requirements under their tests,
+  -- which ask what the side taken asks (`asks_side`).
+  | .choice ne t a b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, _, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, _, hok, hG,
+      _, _ => by
+      simp only [Prog.ok, Bool.and_eq_true] at hok
+      simp only [Prog.comp] at hG ⊢
+      obtain ⟨ho, hq⟩ := compAsked_ok hs hr ht _ hok.2 _ hok.1.2 pre rest hG
+      have hv := sideOuts_den μ cd F cv d r _ hok.1.1
+      have hside := asks_side μ cd F cv d r _ hok.1.1 (fun c => c) true (fun _ => rfl)
+        (.returns ((Prog.choice ne t a b).den μ cd F cv d r))
+      exact ⟨ho.trans hv, by rw [hq, hv, hside]; exact side_next μ cd F cv d r _ hok.1.1⟩
   -- A function: its body's nodes compute the body on any arguments, and
   -- what follows knows it so.
   | .fn idx k body rest', L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK,

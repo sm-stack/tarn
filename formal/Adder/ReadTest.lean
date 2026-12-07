@@ -43,6 +43,68 @@ plain_kernel signedKnown
 
 example : signedKnown.expr = .ret [.op2 .add (.arg 4) (.num (2 ^ 256 - 3))] := rfl
 
+/-- A helper that requires, then goes on with what it computed. -/
+def checkedDiv (a b : Nat) (rest : Nat → Outcome) : Outcome :=
+  .require (wlt 0 b) [1] <| rest (wdiv a b)
+
+/-- A choice between outcomes, one side of which asks, through a helper
+    too. What a side binds joins the body before the choice; the side
+    keeps its requirements, in its order, each with its bytes. -/
+def oneSide (a b : Nat) : Outcome :=
+  .require (wlt a 100) [9] <|
+  if wlt a b ≠ 0 then
+    checkedDiv b a fun q =>
+    .requireElse (wlt q 7) 0x12345678 <|
+    .returns [q, wsub b a]
+  else .returns [wsub a b, 0]
+
+plain_kernel oneSide
+
+example : oneSide.expr =
+    .req (.op2 .lt (.arg 4) (.num 100)) [9]
+      (.let_ (.op2 .lt (.arg 4) (.arg 36))
+        (.let_ (.op2 .div (.arg 36) (.arg 4))
+          (.let_ (.op2 .lt (.var 1) (.num 7))
+            (.choice true (.var 0)
+              (.req (.op2 .lt (.num 0) (.arg 4)) [1]
+                (.req (.var 2) [0x12, 0x34, 0x56, 0x78] (.ret [.var 1, .op2 .sub (.arg 36) (.arg 4)])))
+              (.ret [.op2 .sub (.arg 4) (.arg 36), .num 0]))))) := rfl
+
+/-- The theorem states the function as written, its `if` and all. -/
+example (cd : Call) : outcome oneSide.kernel cd = oneSide (cd 4) (cd 36) := oneSide.outcome cd
+
+/-- As nodes a side's requirement is asked only where the test takes the
+    side: three requirements, and each result a choice. -/
+example : (compile oneSide.kernel).requires.length = 3 ∧ (compile oneSide.kernel).outs.length = 2 := by decide
+
+/-- A choice in a side, and both ways of writing one: the side where the
+    number is not zero is the first of a `choice` either way. -/
+def twoChoices (a b c : Nat) : Outcome :=
+  if a = 0 then
+    .require b [2] <| .returns [wadd b c]
+  else if wlt b c ≠ 0 then
+    .require c [3] <| .returns [wmul b c]
+  else
+    checkedDiv a b fun q => .returns [q]
+
+plain_kernel twoChoices
+
+example : twoChoices.expr =
+    .let_ (.op2 .lt (.arg 36) (.arg 68))
+      (.let_ (.op2 .div (.arg 4) (.arg 36))
+        (.choice false (.arg 4)
+          (.choice true (.var 0) (.req (.arg 68) [3] (.ret [.op2 .mul (.arg 36) (.arg 68)]))
+            (.req (.op2 .lt (.num 0) (.arg 36)) [1] (.ret [.var 1])))
+          (.req (.arg 36) [2] (.ret [.op2 .add (.arg 36) (.arg 68)])))) := rfl
+
+/-- A choice by a number known as the function is read is no choice. -/
+def choiceKnown (a : Nat) : Outcome :=
+  if wadd 1 2 = 0 then .require a [] <| .returns [a] else .returns [wadd a 1]
+
+plain_kernel choiceKnown
+
+example : choiceKnown.expr = .ret [.op2 .add (.arg 4) (.num 1)] := rfl
+
 /-- A pair, a function that takes one apart, and a fold over constants: the
     fold is three rounds, and what a round computes is bound once. -/
 def round (s : Nat × Nat) (c : Nat) : Nat × Nat :=
@@ -269,6 +331,30 @@ def pair (x : Nat) : Nat × Nat := (x, x)
 /-- error: the reader cannot read Adder.ReadTest.pair: it returns neither a number, a list of numbers nor an Outcome -/
 #guard_msgs in
 plain_kernel pair
+
+/-- The sides of a choice between outcomes return as many numbers. -/
+def uneven (a : Nat) : Outcome := if a = 0 then .returns [a] else .returns [a, a]
+
+/-- error: the reader cannot read a choice between outcomes: one side returns 2 numbers and the other 1 -/
+#guard_msgs in
+plain_kernel uneven
+
+/-- Such a choice is by a number, zero or not: a comparison is `wlt`. -/
+def byOrder (a b : Nat) : Outcome := if a < b then .returns [a] else .returns [b]
+
+/-- error: the reader cannot read _ < _: a choice between outcomes is by a number: `if t = 0` or `if t ≠ 0` -/
+#guard_msgs in
+plain_kernel byOrder
+
+/-- A `match` on a number not known is refused between outcomes too. -/
+def byMatch (a b : Nat) : Outcome :=
+  match a with
+  | 0 => .returns [b]
+  | _ + 1 => .require b [] <| .returns [a]
+
+/-- error: the reader cannot read _: which arm of a match it takes is not known as the function is read -/
+#guard_msgs in
+plain_kernel byMatch
 
 def always (_x : Nat) : Outcome := .reverts [1]
 

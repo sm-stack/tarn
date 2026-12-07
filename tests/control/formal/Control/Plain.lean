@@ -185,4 +185,23 @@ def askTwice (a b : Nat) : Outcome :=
 
 plain_kernel askTwice
 
+/-! ### A choice between outcomes
+
+An `if` between two ways to end, each with a requirement of its own: one
+asked by the helper above, one with an error. The kernel language has no
+such choice. The reader writes each side's requirement as one asked only
+where the test takes that side, and what is returned as a choice of the
+two results (`docs/design/reader.md`). -/
+
+/-- Where `a < b` the quotient `b / a`, by the helper that requires its
+    divisor; else the difference, required to be below 1000. -/
+def sideAsk (a b : Nat) : Outcome :=
+  if wlt a b ≠ 0 then
+    checkedDiv b a fun q => .returns [q]
+  else
+    .requireElse (wlt (wsub a b) 1000) 0x8aa0e18c <|
+    .returns [wsub a b]
+
+plain_kernel sideAsk
+
 end Control

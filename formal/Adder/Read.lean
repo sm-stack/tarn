@@ -172,6 +172,9 @@ structure Reading where
   depth : Nat := 0
   /-- 1 where a loop's body is being read, 0 outside. -/
   level : Nat := 0
+  /-- A side of a choice between outcomes is being read: a requirement
+      is the side's, and no item of the body. -/
+  side : Bool := false
   /-- The modulus of the field arithmetic read so far, once some was. -/
   modulus : Option Nat := none
   /-- The numbers written where a loop's state must be a residue: checked
@@ -281,9 +284,9 @@ partial def numbersIn (type : Expr) : MetaM (Option Nat) := do
     if (← whnf first).isConstOf ``Nat then return (← numbersIn rest).map (· + 1)
   return none
 
-/-- A body from its items, in order, and what it returns: the `Prog`. -/
-def assemble (items : Array Item) (outs : List Expr) : MetaM Expr := do
-  let mut prog := mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs)
+/-- A body from its items, in order, and what it ends in: the `Prog`. -/
+def assembleOnto (items : Array Item) (last : Expr) : MetaM Expr := do
+  let mut prog := last
   for item in items.reverse do
     prog ← match item with
       | .bind value => pure (mkApp2 (mkConst ``Prog.let_) value prog)
@@ -297,6 +300,18 @@ def assemble (items : Array Item) (outs : List Expr) : MetaM Expr := do
         pure (mkApp4 (mkConst ``Prog.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
           (mkRawNatLit results) prog)
   return prog
+
+/-- A body from its items, in order, and what it returns. -/
+def assemble (items : Array Item) (outs : List Expr) : MetaM Expr := do
+  assembleOnto items (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs))
+
+/-- How many numbers a side of a choice returns: on its first way through,
+    the others having been held to as many. -/
+partial def returned (side : Expr) : Nat :=
+  if side.isAppOfArity ``Prog.ret 1 then (side.appArg!.listLit?.map (·.2.length)).getD 0
+  else if side.isAppOfArity ``Prog.req 3 then returned side.appArg!
+  else if side.isAppOfArity ``Prog.choice 4 then returned side.appFn!.appArg!
+  else 0
 
 /-- The constructor a value is built with, and the value. A known value is
     worked out by Lean first. -/
@@ -344,8 +359,13 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         let data ←
           try unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) bytes
           catch _ => refuse bytes
+        if (← get).side then
+          return mkApp3 (mkConst ``Prog.req) cond (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit))
+            (← side env args[2]!)
         modify fun s => { s with items := s.items.push (.req cond data) }
         return ← head env args[2]!
+      if name == ``_root_.ite && args.size == 5 then
+        if (← whnf (args[0]!.instantiateRev env)).isConstOf ``Outcome then return ← choice env args
       if (← getEnv).find? name matches some (.ctorInfo _) then return e.instantiateRev env
       if let some info ← getMatcherInfo? name then return ← arm env name us info args
       if known e then return e
@@ -380,6 +400,49 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         if let some (kept, term) := (← get).later[m]? then return ← enter kept term env args 0
       unless f.isLambda || f.getAppFn.isConst do refuse (mkAppN f (args.map (·.instantiateRev env)))
       head #[] (mkAppN f (args.map (·.instantiateRev env)))
+
+/-- A side of a choice between outcomes, as a `Prog`: its requirements,
+    then what it returns, or a choice again. -/
+partial def side (env : Array Expr) (e : Expr) : ReadM Expr := do
+  let v ← head env e
+  if v.isAppOf ``Prog.req || v.isAppOf ``Prog.choice then return v
+  unless v.isAppOfArity ``Outcome.returns 1 do
+    refuse v "a function that returns an Outcome ends in `.returns`"
+  return mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (← items (← head #[] v.appArg!)))
+
+/-- A choice between outcomes by whether a number is zero, `args` being
+    those of the `ite`. Where the number is known Lean takes the side.
+    Else each side is read as one, the side where the number is not zero
+    first, and what is bound on the way joins the body before the
+    choice: a binding cannot fail. -/
+partial def choice (env : Array Expr) (args : Array Expr) : ReadM Expr := do
+  let prop := args[1]!.instantiateRev env
+  let how := "a choice between outcomes is by a number: `if t = 0` or `if t ≠ 0`"
+  let equation (p : Expr) : Option (Expr × Expr) :=
+    if p.isAppOfArity ``Eq 3 then some (p.appFn!.appArg!, p.appArg!) else none
+  let (ne, sides) :=
+    if prop.isAppOfArity ``Ne 3 then (true, some (prop.appFn!.appArg!, prop.appArg!))
+    else if prop.isAppOfArity ``Not 1 then (true, equation prop.appArg!)
+    else (false, equation prop)
+  let some (t, zero) := sides | refuse prop how
+  unless (← whnf (← inferType t)).isConstOf ``Nat && known zero do refuse prop how
+  unless (← number zero) == 0 do refuse prop how
+  let (c, _) ← nat #[] t
+  if let some n := num? c then return ← head env (if (n != 0) == ne then args[3]! else args[4]!)
+  -- The test under a name: each requirement of a side reads it.
+  let c ← if c.isAppOf ``E.var || c.isAppOf ``E.arg then pure c else do
+    let d := (← get).depth
+    modify fun s => { s with items := s.items.push (.bind c), depth := d + 1 }
+    pure (mkApp (mkConst ``E.var) (mkRawNatLit d))
+  let was := (← get).side
+  modify fun s => { s with side := true }
+  let a ← side env (if ne then args[3]! else args[4]!)
+  let b ← side env (if ne then args[4]! else args[3]!)
+  modify fun s => { s with side := was }
+  unless returned a == returned b do
+    throwError "the reader cannot read a choice between outcomes: one side returns {returned a} numbers {""
+      }and the other {returned b}"
+  return mkApp4 (mkConst ``Prog.choice) (bool ne) c a b
 
 /-- The body of the function `f` (bound in `fenv`), its parameters bound to
     the arguments from number `i` on (bound in `aenv`). -/
@@ -429,7 +492,7 @@ partial def call (name : Name) (us : List Level) (args : Array Expr) : ReadM (Op
     | none =>
       -- The body, read on its own from parameters that are its first variables.
       let outer ← get
-      set { outer with items := #[], depth := k, level := 0, carried := #[], chosen := #[] }
+      set { outer with items := #[], depth := k, level := 0, side := false, carried := #[], chosen := #[] }
       let mut params := #[]
       for i in [:takes.size] do
         if takes[i]! then params := params.push args[i]!
@@ -616,7 +679,7 @@ partial def loop (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   let startField ← starts.mapM arithmetic
   -- The body, read on its own: the state is its first variables.
   let outer ← get
-  set { outer with items := #[], depth := k, level := 1, carried := #[], chosen := #[] }
+  set { outer with items := #[], depth := k, level := 1, side := false, carried := #[], chosen := #[] }
   let mut state := #[]
   for i in [:k] do state := state.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) true)
   let step := mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft false) (tuple state)
@@ -762,15 +825,11 @@ def readFunction (name : Name) (placed : Bool := false) : MetaM Expr := do
     for i in [:arity] do
       params := params.push (← newAtom (mkApp (mkConst ``E.arg) (mkRawNatLit (4 + 32 * i))) false)
     let call := mkAppN (mkConst name) params
-    let outs ← match kind with
-      | .number => pure [(← nat #[] call).1]
-      | .list => items (← head #[] call)
-      | .outcome =>
-        let v ← head #[] call
-        unless v.isAppOfArity ``Outcome.returns 1 do
-          refuse v "a function that returns an Outcome ends in `.returns`"
-        items (← head #[] v.appArg!)
-    let mut prog ← assemble (← get).items outs
+    let last ← match kind with
+      | .number => pure (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) [(← nat #[] call).1]))
+      | .list => pure (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (← items (← head #[] call))))
+      | .outcome => side #[] call
+    let mut prog ← assembleOnto (← get).items last
     -- The functions first, each after those it calls.
     for (_, idx, k, _, body) in (← get).fns.reverse do
       prog := mkApp4 (mkConst ``Prog.fn) (mkRawNatLit idx) (mkRawNatLit k) body prog

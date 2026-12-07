@@ -12,8 +12,8 @@ generated artifact files need no review: Lean's kernel checks them.
 
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
-`landWays_bytecode`, `pickPair_bytecode` and `askTwice_bytecode` state ordinary Lean functions. To read them
-takes the functions (`Control/Plain.lean`, with the constants of
+`landWays_bytecode`, `pickPair_bytecode`, `askTwice_bytecode` and
+`sideAsk_bytecode` state ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
 `keccakOf`; and `P`, `maskFor`, `Outcome` and `Chain` in `Lang.lean`), and
@@ -39,6 +39,7 @@ import Control.LandInArtifact
 import Control.LandWaysArtifact
 import Control.PickPairArtifact
 import Control.AskTwiceArtifact
+import Control.SideAskArtifact
 
 open Adder
 
@@ -335,5 +336,27 @@ theorem askTwice_bytecode (cd : Call) :
 /-- info: 'Control.askTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms askTwice_bytecode
+
+/-! A choice between outcomes (`Control/Plain.lean`: `sideAsk`, with
+    `checkedDiv`): an `if` between two ways to end, each with a
+    requirement of its own. The theorem states `sideAsk` as written, its
+    `if` in it. That the kernel asks a side's requirement as a choice of
+    the condition and 1 is the reader's, tied to the function by Lean's
+    kernel, and is in no statement. A plain function of words: no modulus
+    is read. -/
+
+/-- The bytes compiled from `sideAsk`. -/
+def sideAskCode : List Nat := SideAskArtifact.code
+
+/-- On every call the code does what `sideAsk` of the two argument words
+    says: it returns its word, or reverts with no data or with the error. -/
+theorem sideAsk_bytecode (cd : Call) :
+    Runs cd sideAskCode (sideAsk (cd 4) (cd 36)) := by
+  have h : Runs cd sideAskCode (outcome sideAsk.kernel cd) := SideAskArtifact.runs cd
+  rwa [sideAsk.outcome] at h
+
+/-- info: 'Control.sideAsk_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sideAsk_bytecode
 
 end Control

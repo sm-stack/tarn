@@ -1,0 +1,7 @@
+gas 169
+memory 3
+side 16 5 0
+revert 31 74 4
+side 40 0 6
+revert 50 120 19
+side 70 10 0

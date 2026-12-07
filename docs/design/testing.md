@@ -329,7 +329,7 @@ have their function.
 |---|---|---|---|---|
 | 1, done 2026-12-07 | a value and a condition chosen by one test, a call on a side | `computeSwapStep` (every function above `mulDivRoundingUp`) | none: no example has the shape; it is the difference between built and refused | the optimizer's layout at a join (`structured.rs`), a kernel under `tests/control` |
 | 2, evaluated 2026-12-07 (`verbatim.md`), not to build | an inlined form with a proof: arguments from the stack, requirements, a hash's memory | all four that were built: none pays for a call; by hand 302, 244, 506 and 1,069 for the library's 306, 257, 525 and 1,123 | not measured: every small kernel pays the same call from Solidity (`math`, `algebra`, `babyjubjub`); `poseidon2`'s `hash2` has the form, with no proof | `yul.rs`, the checker's statement of a fragment; packaging |
-| 3, evaluated 2026-12-07 (`calls.md`) | a requirement in a function or under a branch | `computeSwapStep` (14 hoisted to 3), `rpow` (a flag in the state) | none in gas | `Lang.lean` (trusted), `FnCode`, `FailsAt`, the reader |
+| 3, evaluated 2026-12-07 (`calls.md`); a choice between outcomes read since (`reader.md`) | a requirement in a function or under a branch | `computeSwapStep` (14 hoisted to 3), `rpow` (a flag in the state) | none in gas | `Lang.lean` (trusted), `FnCode`, `FailsAt`, the reader |
 | 4, done 2026-12-07 (`language.md`) | signed operations in `Plain.lean` | `expWad`, the tick, `computeSwapStep` | none in gas; `math`'s `ints` could be an ordinary function | `Plain.lean` (trusted), `Expr.lean` |
 | 5, evaluated 2026-12-07 (`layout.md`), not to build | a side that computes nothing, without its jump | the tick, 20 times: 8 gas less a clear bit and 2 more a set one, 861 to 701 at tick 0 and 934 to 964 at 19 bits (measured, scratch) | none: no code under `examples/` or `tests/` has such a side | the layout, and a rule of the upper check for `ite (iszero c) y x` |
 | 6 | a branch in a loop's body | `rpow` | none | a rule of `Check.lean`: one user |
@@ -360,4 +360,8 @@ After the evaluations of 2026-12-07, each in the file its row names:
 - 3 has a way that works today for a helper called on every path (it
   takes the rest of the function), and a choice between outcomes read
   by the reader, 90 to 180 lines and nothing trusted, covers the rest
-  short of sharing the helper's code.
+  short of sharing the helper's code. That choice was built the same
+  day (`reader.md`, "A choice between outcomes"): 201 lines of
+  `Expr.lean` and 73 of `Read.lean` where 50 to 100 and 40 to 80 were
+  estimated, nothing trusted. `computeSwapStep` as its library writes
+  it asked for it; what it gets of it is below.
