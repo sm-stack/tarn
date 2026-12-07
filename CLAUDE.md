@@ -36,8 +36,9 @@ Decisions already made; do not reopen them without being asked:
   the layout to FIPS 205's and then removed the module, the version that
   lives is leanVM's, in that layout, and no EVM verifier follows it. So
   this verifier is the benchmark problem, taken for the features it draws
-  out of the language. That an implementation here is that definition is
-  not yet begun. StarkWare's verifier for Cairo is set aside after one
+  out of the language. The whole verifier is one function here, proved
+  to be what its bytecode does (`examples/sphincs`); that the function is
+  that definition is not yet begun. StarkWare's verifier for Cairo is set aside after one
   periodic column (`examples/starknet`); leanVM's WHIR verifier and the
   SNARK verifiers are not targets.
 
@@ -225,10 +226,11 @@ Decisions already made; do not reopen them without being asked:
   in the model (the build's report now gives a turn of each loop): the
   array sum 110 gas to 93, which is what the same turn written by hand
   costs; a Merkle path 424 to 406 and by the leaf's index 448 to 436; the
-  eight levels of `climb8`, written out, 1,470 to 1,459 in all.
+  eight levels of `climb8` (`tests/hash`), written out, 1,470 to 1,459 in
+  all.
   Not taken: Horner's rule, 216 for 214, where a step waits for the
   modulus and `x` to be copied and not for the pointer, and the tree
-  loop of `examples/sphincs`, 822 for 813 (with the path's pointer
+  loop of `tests/hash`, 822 for 813 (with the path's pointer
   alone 812, with the level's alone 834), whose stack has no room for
   two words that stay through a turn. In the
   kernel's own nodes the same costs a swap as often as not: there it
@@ -431,7 +433,7 @@ Decisions already made; do not reopen them without being asked:
   choice here is, and nothing is unrolled: the turns expected are the
   example's to say: 16 for the arrays of `examples/calldata`, for the
   Merkle paths and for the tree loop of
-  `examples/sphincs`, all kept four turns at a time. Measured, gas at
+  `tests/hash`, all kept four turns at a time. Measured, gas at
   0, 1, 3, 4, 16 and 32 turns: the array sum 70, 118, 214, 262, 838,
   1,606 as written and 133, 181, 277, 226, 505, 877 by four (73 B and
   159 B); a Merkle path 89, 213, 455, 576, 2,028, 3,964 and 146,
@@ -514,7 +516,8 @@ Decisions already made; do not reopen them without being asked:
   body starts with the parts that are components of the state no turn
   changes and no store of a turn runs over, which are stored once
   before the loop: `LoopIds::pre`, 9 gas a turn off the tree loop of
-  `examples/sphincs`, 230 to 221, for 12 on a call of no turn); a part of one byte, the last of its word, is an
+  `tests/hash`, 230 to 221, for 12 on a call of no turn); a part of one
+  byte, the last of its word, is an
   MSTORE8; a word stored whole runs over what lies beside its part, so
   the stores go in an order where each part is written after every
   store that runs over it. Two parts that are a `choose` on a bit and
@@ -597,8 +600,11 @@ Decisions already made; do not reopen them without being asked:
   `eqNum_miss`, `eqNum_past`) and each side's end as the chain's value
   with `choose_sound`, a test at a time from its own outwards. No rule
   of the upper check changed. It is one more way a kernel that branches
-  is laid out (`Variant::ways`), tried with each of the others. Measured:
-  `chain` of `examples/sphincs` with 0 to 3 steps left 72, 177, 254 and
+  is laid out (`Variant::ways`), tried with each of the others. Measured
+  on two pieces of the leanSPHINCS verifier that were kernels of their
+  own, a chain and a one-time leaf, no longer kept since the whole
+  verifier of `examples/sphincs` holds both (the figures here are of
+  when they were): `chain` with 0 to 3 steps left 72, 177, 254 and
   296 gas, then 72, 152, 215 and 258, for 168 B in place of 152; the
   one-time leaf with three steps a chain, one and none 20,779, 12,923
   and 6,715, then 18,251, 11,467 and 6,619, and 12,967 on average where
@@ -644,9 +650,9 @@ Decisions already made; do not reopen them without being asked:
   average. Not where the node is a function's argument, which lies
   under the return address (`twoWaysPlain`, the same bytes).
   `twoWaysPlain` of `tests/control` has the jump in a function, with
-  the side of no test first (`ways_in`); `chain` has it in a kernel's
-  own code (`ways_sound`) and the leaf in a function that writes at an
-  address (`ways_at`). No kernel reaches `ways_to` or `forkVal_to`: a
+  the side of no test first (`ways_in`); `skipWayPlain` has it in a
+  kernel's own code (`ways_sound`) and the verifier of `examples/sphincs`
+  in a function that writes at an address (`ways_at`). No kernel reaches `ways_to` or `forkVal_to`: a
   turn of a loop is followed with them, and a branch in a loop's body is
   not laid out. Not done:
   a table of as many bytes as the node has values, read at the node plus
@@ -833,10 +839,10 @@ Decisions already made; do not reopen them without being asked:
   change to the generator: a store after a call is a store, and a call
   in a function's code is `call_in` with the same `callOk`, the region
   of the function called inside the caller's (`regionSub`).
-  `examples/sphincs` has the case, `otsLeaf`: 16 calls of `chainBlock`
-  fill 1,024 of the 1,056
-  bytes one hash takes, where 64 results on the stack cannot be laid out
-  (`--land 0`); `tests/control` has `landThen`, a hash with a part after
+  `examples/sphincs` has the case, a layer's leaf: 16 calls of
+  `chainBlock` fill 1,024 of the 1,056 bytes one hash takes, where 64
+  results on the stack cannot be laid out (`--land 0`, measured on the
+  leaf as a kernel of its own); `tests/control` has `landThen`, a hash with a part after
   the results, and `landIn`, the same hash in a function that is called
   twice. `tamper-calls` has what only these rules refuse: the
   function writing a result one byte beside its place, a call that gives
@@ -996,6 +1002,7 @@ make -C examples/poseidon2 verbatim    # Fragment, wrapper, and inlining into so
 make -C examples/poseidon regen        # T3, from its second graph too (about two and a half minutes)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
+./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
 ./target/release/evmrun cost <code> <gas file> <nwords> <count> [...]   # The optimizer's cost model beside the runs: any difference fails
 make -C tests/control cost             # That check for one directory's artifacts (part of its `check`)
 ```
@@ -1089,28 +1096,27 @@ the Rust check (`lift.rs`) runs first.
   with the theorem that it is the polynomial's value; its baseline is the
   code at the column's address on mainnet, and its crate reads the
   coefficients from the Solidity source; also as a contract that reverts
-  where the one deployed does) and `sphincs` (three pieces of the
-  leanSPHINCS verifier with the scheme's own hashes, of 64, of 48 and of
-  1,056 bytes: a tree's climb, written out and as a loop; one WOTS chain,
-  its steps written out for each count and three in a line; and a
-  one-time leaf, the 64 chains in a function of four that is called 16
-  times and writes their ends where the last hash takes them; beside the
-  verifier's own statements for the same pieces, built with its
-  settings, which they agree with on 5,000 calls each; and, in `spec/` and `baseline/`, the
-  definition and the verifier themselves with the verifier's six known
-  answers, which `make spec` runs through both, and eight signatures with
-  one digit changed, which both must refuse; and, in `model/`, the model
-  of `Evm.lean` itself beside revm on codes assembled by hand, with
-  EthLib's Keccak-256 for its hash: `make model`; and the whole verifier
-  as one function, `Sphincs/Verify.lean`, proved: the checks of the
-  verifier's code in its order, the decoder's and its own two reverts
-  with their bytes, then `accepts`, a function that is called. `make
-  whole`, part of `diff`, runs it beside the verifier's code, called
-  directly and from a Solidity contract, on those answers and signatures,
-  on calls the checks refuse and on 5,000 of a signature's shape. It
-  looks at no selector and has no early `false`; that it is EthLib's
-  definition is not proved, and no `cost` compares it, since no call can
-  be made to take its costlier path).
+  where the one deployed does) and `sphincs` (the leanSPHINCS verifier,
+  whole, as one function, `Sphincs/Verify.lean`, proved: the checks of
+  the verifier's code in its order, the decoder's and its own two
+  reverts with their bytes, then `accepts`, a function that is called,
+  with the scheme's own hashes, of 64, of 48, of 804 and of 1,056 bytes:
+  a FORS tree is a function called 24 times and a layer one called three
+  times, its 64 chains in a function of four that is called 16 times and
+  writes their ends where the leaf's hash takes them. `make diff` runs
+  it beside the verifier's own code, built with its settings, called
+  directly and from a Solidity contract: on the verifier's six known
+  answers, on eight signatures with one digit changed, on calls the
+  checks refuse, each with the bytes it must revert with, and on 5,000 of
+  a signature's shape; `make gas` prints both by stretch and by unit
+  with `evmrun stretches`. It looks at no selector and has no early
+  `false`; that it is EthLib's definition is not proved, and no `cost`
+  compares it, since no call can be made to take its costlier path. In
+  `spec/` and `baseline/`, the definition and the verifier themselves,
+  which `make spec` runs on the known answers and on the eight
+  signatures both must refuse; and, in `model/`, the model of `Evm.lean`
+  itself beside revm on codes assembled by hand, with EthLib's
+  Keccak-256 for its hash: `make model`).
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example, with its Makefile:
   `straight` (field arithmetic in a straight line: `mix`, sixteen wide
@@ -1135,7 +1141,15 @@ the Rust check (`lift.rs`) runs first.
   turn of a loop that reads a table, one after the kernel's own hash;
   and a function that writes its results where a hash takes them,
   `landThen`, whose hash has a part after the results, and `landIn`,
-  where the calls that write are made by a function's code).
+  where the calls that write are made by a function's code), `hash`
+  (three pieces of the leanSPHINCS verifier, hashes of bytes of words,
+  of 64 bytes and of 48: a tree's climb written out, `climb8`, whose
+  tamper file has the cases only the rules on bytes of memory refuse,
+  and as a loop whose head keeps bytes of a word no turn changes,
+  `climb`, kept four turns at a time; and three steps of a chain in a
+  line, `chain3`; its baseline is the verifier's own statements for the
+  same pieces behind Solidity functions, `Pieces.sol`, built with the
+  verifier's settings, and its crate writes paths and chains).
 
 ### Compiler and Examples
 
@@ -1158,8 +1172,8 @@ test's baseline is a Solidity version written here. The README's tables
 of gas are made from `examples/` alone. `make rules` checks the library
 and the tests, and `make check` goes on to the examples: after a change
 to the checker, run the first before waiting for the second. `Cargo.toml`
-names `tests/*/rust` among the workspace's members once a test has a
-crate (cargo refuses a pattern that matches nothing), and sets
+names `tests/*/rust` among the workspace's members, since `tests/hash`
+has a crate (cargo refuses a pattern that matches nothing), and sets
 `autotests = false`, since cargo would take `tests/` for the tests of the
 `adder` crate.
 
@@ -1216,7 +1230,8 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
 `decide +kernel` is slow and keeps what it computes, so the shape of a check
 decides whether it runs at all. Measured on Lean 4.33 (some of the files
 named below are no longer kept, the permutation's, the sponges written
-with `Build` and T4's: the figures are of when they were):
+with `Build`, T4's and the one-time leaf's: the figures are of when
+they were):
 
 - Time and memory grow with the work one `decide` does. Never state one
   `decide` over a whole run: cut it into segments (400 steps costs about 0.3 s
@@ -1251,9 +1266,24 @@ with `Build` and T4's: the figures are of when they were):
   background and 2.4 GB one check after another. What sets that 2.4 GB
   is the last piece's check of the hash of 1,056 bytes, each byte looked
   up among the hundred writes the 16 calls left (`byteTag`, 2.9 s and
-  0.7 GB): bytes hashed times writes remembered. That costs a few seconds where the checks
-  overlapped (T4 with the table cut: 46 s and 5.8 GB in the background,
-  50 s and 3.6 GB one after another).
+  0.7 GB): bytes hashed times writes remembered. That costs a few
+  seconds where the checks overlapped (T4 with the table cut: 46 s and
+  5.8 GB in the background, 50 s and 3.6 GB one after another).
+- The whole leanSPHINCS verifier's file (3,888 B of code, 631 KB, 314
+  checks) takes 44 s and 2.9 GB. The imports are 1.3 GB of that, the
+  tries and the table bring it to 1.85 GB, and one check takes it from
+  1.86 GB to 2.82 GB in 6 s: a layer's segment with the hash of 1,056
+  bytes, each byte looked up among the 98 writes remembered there. To
+  drop the 32 of them no later read finds, with `memSub` and `memOk_sub`
+  from the generator alone, gains nothing: that check by itself peaks at
+  2.85 GB, since it looks up every byte of each write kept in the
+  longer list. A rule that drops a write a later one covers would be
+  new in `Check.lean`, and is not built. The verifier's `tamper-calls`
+  file, 13 cases with the code's whole table each, is 1.46 MB and takes
+  110 s and 3.6 GB, the peak of `make check` where the sources are
+  built. Reading `Verify.lean` takes 45 s and 4.8 GB, the peak where
+  they are not: 32 s and 2.5 GB of it declare `verify.placed`, the
+  kernel with every function written out, which no build uses.
 - Measured, a file's time and peak memory, before the table was cut and
   after: the permutation 20 s and 3.4 GB, then 20 s and 1.2 GB; its loop
   build 14 s and 2.2 GB, then 17 s and 1.3 GB; the 12.8 KB sponge 42 s and
@@ -1366,7 +1396,9 @@ copy count and the contract size whenever a fragment has more than one caller.
   refuses the run. Rules no artifact passes through, by the names the
   generated files use: `ways_to` and `forkVal_to` (a branch in a loop's
   body is not laid out) and `forkVal_at` (no function that writes at an
-  address branches by a JUMPI).
+  address branches by a JUMPI). Through an example alone, the
+  leanSPHINCS verifier: `ways_at`, and the tamper cases `join` and
+  `mask`.
 - Gas figures come from `evmrun` (revm, Osaka) and are execution gas, without
   the transaction's intrinsic cost. The baseline is solc 0.8.34, via-IR, 500
   runs, and `adder` takes the same number as `--runs` (500 unless given): a
@@ -1381,8 +1413,9 @@ copy count and the contract size whenever a fragment has more than one caller.
   cost exactly the first, and every turn after a call's first exactly
   the second. A loop's first turn in a call is not compared alone, since
   it may pay for memory. Where no call of `diff` takes the costlier
-  path the target names one that does (the leaf with three steps a
-  chain). Not compared: the other ways through (a revert, the cheaper
+  path the target names one that does; where none can be made to, as
+  for the leanSPHINCS verifier, whose costlier path has three steps left
+  in every chain of every layer, there is no such check. Not compared: the other ways through (a revert, the cheaper
   side of a branch), which `Structured::paths` prices and the report
   prints; a contract of several functions, which has no such file; and
   an EXP, priced at an exponent of one byte (`ints` is run on exponents
@@ -1421,8 +1454,8 @@ copy count and the contract size whenever a fragment has more than one caller.
   `PedersenHashPointsXColumn.sol` (Apache-2.0, StarkWare) as verified at
   its mainnet address, and the code deployed there;
   `examples/sphincs/baseline/` holds `LeanSphincsLayeredAsm.sol`, its
-  interface, its known answers and, in `Pieces.sol`, statements of it
-  (MIT, Nicolas Consigny); `examples/sphincs/spec/EthLib/` holds 18
+  interface and its known answers, and `tests/hash/baseline/` statements
+  of it in `Pieces.sol` (MIT, Nicolas Consigny); `examples/sphincs/spec/EthLib/` holds 18
   modules of EthLib (CC0). Ask before
   anything that would make them public.
 

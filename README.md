@@ -101,8 +101,13 @@ it, in one place (revm, Osaka, execution gas):
 | `mulDiv`, the long division (`examples/math`) | 414, hand-written Yul | 418 |
 | `isValidPublicKey` as one straight line, on a point off the curve, a coordinate raised by p, random words (`examples/babyjubjub`, `key`) | 690, 364, 537, solc | 747 each |
 | `hornerChecked` of no coefficient (`examples/calldata`) | 317, solc | 325 |
-| the one-time leaf with no step left in any chain (`examples/sphincs`) | 5,673, the verifier's statements | 5,883 |
-| a level of the tree, written out (`examples/sphincs`) | 165, the verifier's statements | 174 |
+| a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 77,943 |
+| of that, a FORS tree | 1,531 | 1,666 |
+| a level of a layer's tree | 164 | 178 |
+| the hash of a layer's 64 chain ends | 273 | 316 |
+| a signature with one digit changed, which both refuse | 38,047 to 74,458 | 78,036 to 84,287 |
+| a call of a signature's shape with any bytes, which both refuse | 38,047 | 84,189 on average |
+| a call of three bytes, a revert | 47 | 53 |
 | the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
 
 The key check has a build that ends early for those inputs (`key-early`,
@@ -110,7 +115,9 @@ The key check has a build that ends early for those inputs (`key-early`,
 four turns at a time for arrays of 16, which is where the 8 gas go; with
 its loop as written it was 249. Sizes that are larger than the baseline's
 are in each table: the sponge beside solc's, the loops taken four turns at
-a time.
+a time. The leanSPHINCS verifier returns `false` at the first encoding
+that is no codeword; the function here has no early return and computes
+every layer.
 
 ## How it is trusted
 
@@ -482,11 +489,14 @@ the length of the call's data or a value sent; the contract does, and
 reverts with no data on the calls the deployed one reverts on (another
 selector, a value sent, data shorter than 36 bytes: run on each).
 
-`examples/sphincs` is three pieces of the leanSPHINCS verifier
-(`LeanSphincsLayeredAsm.sol`: 12,395 B, 74,381 gas on a signature of its
-known answers, 466 hashes), written as the scheme has them. Its hash is
-`keccak256(P ‖ A ‖ M)[0:16]`: a tree's level hashes 64 bytes and a chain's
-step 48. A function says which bytes of which words a hash takes:
+`examples/sphincs` is the leanSPHINCS verifier (`LeanSphincsLayeredAsm.sol`:
+12,395 B, 466 hashes on a signature it accepts), whole, as one function:
+`verify` of `Sphincs/Verify.lean`, written as the scheme has it, and
+proved. `verify_bytecode` says the 3,888 bytes do on every call what the
+function says. The scheme's hash is `keccak256(P ‖ A ‖ M)[0:16]`: a tree's
+level hashes 64 bytes, a chain's step 48, a one-time leaf 1,056 and the
+encoding that takes the 48 nodes the FORS trees leave 804. A function
+says which bytes of which words a hash takes:
 
     keccakOf cd [(wor base fields, 8, 24), (treeWord, 0, 8),
                  (choose bit sibling cur, 0, 16), (choose bit cur sibling, 0, 16)]
@@ -501,112 +511,46 @@ take no branch: the word is stored at `0x28 + 16 * bit` and the sibling's
 16 bytes are copied from calldata to the other place. A chain's later
 steps store one byte of the address, the value, and hash.
 
-Each piece gives the verifier's own statements' words on 5,000 calls
-(`make -C examples/sphincs diff`). In gas, by the instructions between
-one KECCAK256 and the next, the hash included:
+The function first requires what the verifier's code requires of a call,
+in that code's order: what the decoder solc made checks, each a revert
+with no data, then a signature of 7,740 bytes and a key whose low halves
+are zero, each a revert with the verifier's `Error(string)`. Then
+`accepts`, a function that is called: a FORS tree is a function called 24
+times and a layer of the hypertree one called three times.
 
-| a hash of | the verifier's statements | Adder |
-|---|---:|---:|
-| a tree's level, written out | 165 (159 to 168) | 174 (173 to 174) |
-| a tree's level, in a loop (its statements put in one here; it writes the levels out) | 277 | 203 |
-| a chain's step after the first | 63 | 63 |
-
-A call of eight levels is 1,690 gas with its statements and 1,459 here;
-of a chain with 0 to 3 steps left 252, 340, 417 and 462 against 69, 149,
-212 and 255 (`make -C examples/sphincs gas`). Those totals do not compare
-the two codes: the verifier's statements sit behind a Solidity function of
-`Pieces.sol`, and its entry is in their figure, 529 gas before the first
-hash of the eight levels where the code here spends 230, and 252 against
-69 for a chain with no step. What compares them is the table: by the
-level written out the code here is 9 gas dearer, a chain's step costs
-the same, and the leaf with no step left is dearer too (5,883 for 5,673).
-The 9 gas a level that remain are arithmetic: solc folds the shifts and masks of the address
-into fewer instructions (`and(shl(3, leaf), 0x10)` for the place), where
-the code here computes in the order the source does. It was 11 while
-each level's place in the path was the last one's and 16 more; the
-optimizer now adds those numbers at once (see A loop several turns at a
-time), as solc reads each level at its own offset. An earlier figure
-here of 154 for the verifier's level was the difference of a call of
-eight levels and one of four, divided by four; the call of four goes
-through one more test of the selector, so that difference is less than
-four levels.
-
-The tree's word is stored once, before the loop, and each turn's hash finds
-it in memory: the 8 bytes of it that no turn writes over are remembered
-at the loop's head as a component of the state that no turn changes.
-That took 9 gas off a turn (230 to 221) for 12 on a call of no level.
-The loop is kept four levels a turn, at 203 gas a level on average.
-
-The third piece is a one-time leaf: 64 chains, then one hash of their ends,
-1,056 bytes with its prefix. The verifier computes the chains four at a
-time in a function, `chainBlock`, and so does the source here:
+A layer is a one-time signature and a tree's climb: 64 chains, one hash of
+their ends, 1,056 bytes with its prefix, and eight levels. The verifier
+computes the chains four at a time in a function, `chainBlock`, and so
+does the source here:
 
     @[plain_fn] def chainBlock (cd : Call) (h chainAdrs tw wots off : Nat) : Nat × Nat × Nat × Nat := ...
 
-    def otsLeaf (cd : Call) (h pkSeed leaf treeWord off : Nat) : Nat :=
-      ...
-      let (e0, e1, e2, e3) := chainBlock cd h chainAdrs treeWord wots 0
-      ...
-      wand (keccakOf cd [(leafAdrs, 8, 24), (treeWord, 0, 8), (e0, 0, 16), ..., (e63, 0, 16)]) high
+    let (e0, e1, e2, e3) := chainBlock cd h chainAdrs tw wots 0
+    ...
+    keccakOf cd [(leafAdrs, 8, 24), (tw, 0, 8), (e0, 0, 16), ..., (e63, 0, 16)]
 
 The function returns four values and the hash takes 64 of them. In the
 code the function leaves nothing on the stack: it is given an address and
 stores its four results there, each a whole word 16 bytes after the one
 before, and the 16 calls fill the bytes the hash reads. That is the
-optimizer's choice and not the source's (see Functions below). With the
-results on the stack the kernel cannot be laid out at all: 64 values and
-what the calls still need do not lie within a DUP's reach (`adder lean ...
---land 0`: "no stack arrangement within reach").
-
-| a one-time leaf, each chain with | the verifier's statements | Adder |
-|---|---:|---:|
-| three steps left | 19,753 | 18,075 |
-| one step left | 11,353 | 11,291 |
-| none | 5,673 | 5,883 |
-| size | 9,734 B | 1,056 B |
-
-On 5,000 calls with any encoding word the two give the same word, at
-13,323 gas and 12,651 on average. solc makes a copy of `chainBlock` for
-each of the 16 offsets it is called with, and calls each once; here it
-is one function.
+optimizer's choice and not the source's (see Functions below). A FORS tree
+writes its two nodes the same way, where the bottom layer's encoding
+takes them. solc makes a copy of `chainBlock` for each of the 16 offsets
+it is called with, and calls each once; here it is one function.
 
 A chain's count of steps is tested against 0, 1 and 2, and the code
 takes no test: the count picks a byte of a table of 32 in the code, how
 far the count's side lies from the side of no test, and one JUMP goes
-there. BYTE leaves 0 past the 32 bytes, which is the side of no test, so
-the count may be any word, as `chain`'s is. That is 24 gas for every
-count where the tests were 22, 43, 64 and 63: the leaf was 20,779,
-12,923 and 6,715 gas and 965 B with them, and `chain` with 0 to 3 steps
-left 72, 177, 254 and 296. The checker has one rule for it: a word that
-is one of a few, by a node, and a JUMP on such a word, which leads to a
-state at each of the places. `evmrun split` says where the leaf's gas
-goes with three steps a chain: 640 of jumps against the verifier's
-2,676 (what computes the place of a jump by a table is counted as
-computing), 664 of SWAP, POP and copies nothing reads against 177, and
-4,940 of copies against 5,104. A side that computes nothing has no code:
-its byte of the table leads to the place the sides meet. The count of
-three chains of four is masked with 3, which the checker reads as "at
-most 3" and asks a place for those four values alone; the leaf with no
-step left went from 6,619 gas to 6,043 and from 1,071 B to 1,056. The
-fourth chain's count is a shift with no mask and its side still has
-code, as `chain`'s has, whose count is any word. The table is pushed
-before the count is computed, where the count is computed for the jump
-alone, so that no SWAP brings it under: 3 gas a jump, which took the
-leaf from 18,251, 11,467 and 6,043 gas to the figures above and `chain`
-from 72, 152, 215 and 258; with no step left the leaf is 92 gas a chain
-against the verifier's 89.
-
-The whole verifier is one function as well, `verify` of
-`Sphincs/Verify.lean`, written from those pieces, and it is proved:
-`verify_bytecode` says the 3,888 bytes do on every call what the function
-says, where the verifier is 12,395 bytes. The function first requires what
-the verifier's code requires of a call, in that code's order: what the
-decoder solc made checks, each a revert with no data, then a signature of
-7,740 bytes and a key whose low halves are zero, each a revert with the
-verifier's `Error(string)`. Then `accepts`, a function that is called: a
-FORS tree is a function called 24 times and a layer of the hypertree one
-called three times, with the 16 calls of `chainBlock`, the leaf and eight
-levels inside it; both write their results where a hash takes them.
+there, 24 gas for every count where the tests are 22, 43, 64 and 63. The
+checker has one rule for it: a word that is one of a few, by a node, and
+a JUMP on such a word, which leads to a state at each of the places. A
+side that computes nothing has no code: its byte of the table leads to
+the place the sides meet. The count of three chains of four is masked
+with 3, which the checker reads as "at most 3" and asks a place for
+those four values alone; the fourth's is a shift with no mask and its
+side still has code. The table is pushed before the count is computed,
+where the count is computed for the jump alone, so that no SWAP brings
+it under.
 
 It is run beside the verifier's own code, called directly and from a
 Solidity contract that asks a verifier at an address (`make -C
@@ -617,7 +561,8 @@ do, the bytes of a revert among them; with a value sent; and on 5,000
 calls of a signature's shape with any bytes. On the known answers it takes
 77,784 to 78,100 gas where the verifier takes 74,272 to 74,504, 4.8% more
 on average. By stretch of the first known answer, cut at the same hashes
-in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`):
+in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`),
+and then by unit:
 
 | | the verifier | Adder |
 |---|---:|---:|
@@ -627,18 +572,45 @@ in both codes (`make -C examples/sphincs gas`, with `evmrun stretches`):
 | the middle layer | 12,128 | 12,225 |
 | the top layer | 12,512 | 12,700 |
 | all | 74,458 | 78,036 |
+| a FORS tree, ten hashes | 1,531 | 1,666 |
+| the 64 steps of a layer's chains | 10,347 | 10,075 |
+| the hash of the chains' ends | 273 | 316 |
+| a level of a layer's tree | 164 | 178 |
+
+A tree and that level cost the same on all six answers. The steps of a
+layer's chains are counted with what the 64 chains do before and between
+them, 10,123 to 10,476 gas over the six against 9,879 to 10,255; the hash
+of their ends with the chains that come after the last step, having none
+left, 262 to 474 against 305 to 466. So the code here loses 135 gas at
+each of the 24 trees and 14 at a level, and gains at the chains.
 
 A call the checks refuse costs less here: 27 gas for 95 with a value
 sent, 53 to 187 for 125 to 271 where the decoder refuses, 275 for 367 on
-a signature of another length and 328 for 401 on a key that is none. A
-signature that is refused costs more: the verifier returns `false` at the
-first encoding that is no codeword, and the function here computes every
-layer and says so at the end, 78,036 to 84,287 gas where the verifier
-takes 38,047 to 74,458.
+a signature of another length and 328 for 401 on a key that is none; a
+call of three bytes costs more, 53 for 47. A signature that is refused
+costs more: the verifier returns `false` at the first encoding that is no
+codeword, and the function here computes every layer and says so at the
+end, 78,036 to 84,287 gas where the verifier takes 38,047 to 74,458. The
+5,000 calls of a signature's shape are all refused at the first encoding,
+38,047 gas, where the code here takes 84,189 on average: they compare
+that both return `false`, and no path past that encoding.
 
 The theorem says nothing of EthLib's definition: that `verify` accepts
-what the scheme accepts rests on those runs. Nor of the selector, which
-the function does not look at: it is one function and no contract.
+what the scheme accepts rests on those runs, of which six are of
+signatures that are accepted. Nor of the selector, which the function
+does not look at: it is one function and no contract. No check compares
+the optimizer's cost model with a run of this code: its costlier path has
+three steps left in every chain, and an encoding is a hash, so no call is
+known to take it.
+
+Three pieces of the verifier are kernels of their own in `tests/hash`: a
+tree's climb written out and as a loop, and three steps of a chain, each
+beside the verifier's own statements of it behind a Solidity function,
+which it agrees with on 5,000 calls. Written out alone a level is 174 gas
+beside the statements' 165. In the loop the tree's word is stored once,
+before the loop, and each turn's hash finds it in memory: the 8 bytes of
+it that no turn writes over are remembered at the loop's head as a
+component of the state that no turn changes.
 
 The definition the verifier follows is kept beside it, unchanged:
 `examples/sphincs/spec` is EthLib's leanSPHINCS at the last commit with the
@@ -678,7 +650,7 @@ expected plus 200 a byte.
 Kept so, at 16 turns expected: the array sum and Horner's rule of
 `examples/calldata`, with and without Solidity's checks, the Merkle paths
 and the tree loop of
-`examples/sphincs`. Every form is priced on the same counts, the sixteen
+`tests/hash`. Every form is priced on the same counts, the sixteen
 around the number expected. A call of fewer turns than are taken at a
 time costs 57 to 112 gas more than it did. Where a turn is mostly a hash
 the gain is small: a Merkle path of 16 levels goes from 2,028 gas to
@@ -705,7 +677,7 @@ is dearer. A turn of four, before and after:
 | a Merkle path | 424 | 406 | Solady's four levels 496 |
 | a Merkle path by the leaf's index | 448 | 436 | |
 | Horner's rule | 214 | 216, not kept | |
-| the tree loop of `examples/sphincs` | 813 | 822, not kept | |
+| the tree loop of `tests/hash` | 813 | 822, not kept | |
 
 Horner's rule waits for the modulus and `x`, which each step copies,
 and not for its pointer; the tree loop has no room on the stack for a
@@ -765,8 +737,8 @@ stretches, where a write that is no longer known hides what was there
 
 A function may also write its results where it is told and leave none on
 the stack, which the optimizer chooses where every call's results are
-read once, as consecutive parts of one hash (`otsLeaf` in
-`examples/sphincs`). The calls may be made by another function's code,
+read once, as consecutive parts of one hash (a layer's leaf in
+`examples/sphincs`, `layer8`). The calls may be made by another function's code,
 and the hash may have a part after the results, which is stored after
 the last call since a result's store runs over it (`landIn` and
 `landThen` of `tests/control`). The function then takes an address after its return
@@ -836,8 +808,9 @@ repository any more.
                        by Horner's rule, with Solidity's checks and without
     examples/starknet/ a periodic column of the STARK verifier for Cairo, against
                        the code deployed on mainnet
-    examples/sphincs/  three pieces of the leanSPHINCS verifier, its hashes of 64,
-                       48 and 1,056 bytes, against the verifier's own statements
+    examples/sphincs/  the leanSPHINCS verifier as one function, against the
+                       verifier's own code; EthLib's definition of it and the
+                       model beside revm
     examples/merkle/   a Merkle path of Keccak-256 checked, its depth an input,
                        against Solady's and OpenZeppelin's libraries, and
                        one by the place of its leaf
@@ -859,6 +832,10 @@ repository any more.
                        that branches, one that loops on an input, one whose
                        loop reads a table, and kernels with functions; each
                        against a Solidity version
+    tests/hash/        three pieces of the leanSPHINCS verifier, hashes of 64
+                       and of 48 bytes: a tree's climb, written out and as a
+                       loop, and three steps of a chain, against the
+                       verifier's own statements
 
 The root holds nothing specific to one kernel; `adder` reads a graph file.
 `examples/` holds what someone would deploy, `tests/` kernels written to
@@ -1014,10 +991,11 @@ not compared.
 - A field element is still doubled with ADD, not SHL.
 - Of expressions of word operations the optimizer folds one: numbers
   added to a word one after another. It computes each shift and mask the
-  source writes. On a level of the leanSPHINCS tree that is 9 gas of 174
-  against solc's 165 (11 of 176 before those sums were at once). Written
-  in the source with the address's fields each one shift and one mask of
-  the leaf's index, as solc folds them, the level is 171 (measured, the
+  source writes. On a level of the leanSPHINCS tree written out alone
+  (`climb8` of `tests/hash`) that is 9 gas of 174 against solc's 165 (11
+  of 176 before those sums were at once). Written in the source with the
+  address's fields each one shift and one mask of the leaf's index, as
+  solc folds them, the level is 171 (measured, the
   code agreeing with the verifier's statements on 5,000 calls; not
   kept): 3 gas for reading a word shifted and masked in steps as one
   shift and one mask of where the steps start, which is the rule for
@@ -1102,8 +1080,9 @@ from StarkWare (Apache-2.0), as verified at the contract's address on
 mainnet, and `baseline/deployed/` holds the code at that address.
 `examples/sphincs/baseline/` holds `LeanSphincsLayeredAsm.sol`, its
 interface and its known answers from leanSPHINCS (MIT, Nicolas Consigny),
-and statements of it in `Pieces.sol`; `examples/sphincs/spec/EthLib/` holds
-18 modules of EthLib at commit cad48a9 (CC0), unchanged.
+and `tests/hash/baseline/src/Pieces.sol` statements of that verifier;
+`examples/sphincs/spec/EthLib/` holds 18 modules of EthLib at commit
+cad48a9 (CC0), unchanged.
 `examples/algebra/baseline/src/whir/` holds `KoalaBear.sol`,
 `KoalaBearExt4.sol` and `KoalaBearExt5.sol` from sol-whir-p3 (MIT, commit
 b82359ec), and `examples/math/baseline/gf128-vectors.txt` the products in
