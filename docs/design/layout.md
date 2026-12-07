@@ -239,3 +239,31 @@ each was measured.
   `gf128Mul` fit the stack with the deeper swaps. `Builder::spilled`
   stays for a build that fails at both depths, and `--spill` to measure
   it: on `gf128Mul` each value there adds about 22 gas.
+
+## Copies nothing reads, where no arrangement is within reach
+
+- The search for one operation's operands (`arrangements`) takes the
+  cheapest moves: a value read for the last time from deep in the stack
+  is copied, 3 gas, and what it was copied from stays where it lay. A POP
+  is offered for the top alone, and `debt` counts such a copy at 5 (2 on
+  top), what a SWAP and a POP cost, so that dropping it never ranks
+  ahead; how far it pushes what lies under it is counted only for the
+  next operation's operands. Under enough of them a value still to be
+  read lies past a DUP16 and the build fails, "no stack arrangement
+  within reach". Where no arrangement is found the copies nothing reads
+  are now dropped first, the shallowest first (`cleared`, which `settle`
+  already did for a layout a branch or a loop needs), and the search is
+  made again from there (`run_with`). Only then: a build that found an
+  arrangement keeps it, so no artifact changed (2026-12-07: every
+  directory's `regen` with the new binary, 281 files, the same bytes).
+  The case was the leanSPHINCS verifier with its checks and what it
+  computes in one code: at operation 207 of the shared copy the stack
+  held 23 words, 11 of them read by nothing, and the seed word to read at
+  depth 22. That build was refused and the kernel as written was kept,
+  4,168 B and 102,785 gas in the model for 3,888 B and 100,480 with
+  `accepts` a function that is called, which is why it was one. Two
+  other builds take the new way, the six-slot builds of `gf128` and of
+  the quintic product (at operations 70 and 52); both lose to the build
+  with swaps to any depth as before. Not done: never making such a copy
+  where the read is the last (`tidy`, used only where a loop starts),
+  which changes the rank of every schedule.

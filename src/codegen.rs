@@ -1149,6 +1149,15 @@ fn settle(start: &[u32], need: &[u32], done: impl Fn(&[u32]) -> bool) -> Option<
     if let Some(found) = settle_search(start, need, &done) {
         return Some(found);
     }
+    let (stack, cost, mut bytes) = cleared(start, need);
+    let (stack, more, rest) = settle_search(&stack, need, &done)?;
+    bytes.extend(rest);
+    Some((stack, cost + more, bytes))
+}
+
+/// `start` with every copy nothing reads dropped, one at a time: the
+/// stack left, what the swaps and pops cost, and their bytes.
+fn cleared(start: &[u32], need: &[u32]) -> (Vec<u32>, u32, Vec<u8>) {
     let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0, Vec::new());
     loop {
         let dead = |at: usize| {
@@ -1167,9 +1176,7 @@ fn settle(start: &[u32], need: &[u32], done: impl Fn(&[u32]) -> bool) -> Option<
         bytes.push(0x50);
         cost += 2;
     }
-    let (stack, more, rest) = settle_search(&stack, need, &done)?;
-    bytes.extend(rest);
-    Some((stack, cost + more, bytes))
+    (stack, cost, bytes)
 }
 
 fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
@@ -1268,6 +1275,34 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                 }
                 let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit, call: op.call }));
                 best.insert(stack.clone(), State { stack, cost, code });
+            }
+        }
+        // Where none is within reach, the copies nothing reads are dropped
+        // first and the search is made again from there: the search for
+        // one operation's operands takes the cheapest moves and leaves
+        // what it copied for the last time where it lay, and under enough
+        // of those a value still to be read lies past a DUP16. Only then:
+        // a build that found an arrangement keeps it.
+        if best.is_empty() {
+            for state in &beam {
+                let (stack, spent, dropped) = cleared(&state.stack, need);
+                if spent == 0 {
+                    continue;
+                }
+                for (mut stack, moves_cost, moves) in arrangements(&stack, op, need, &dup_ok, opt, false) {
+                    stack.truncate(stack.len() - op.req.len());
+                    if let Some(result) = op.result {
+                        stack.push(result);
+                    }
+                    stack.extend(&op.more);
+                    let bytes: Vec<u8> = dropped.iter().chain(&moves).chain(&op.tail).copied().collect();
+                    let cost = state.cost + spent + moves_cost + op.gas;
+                    if best.get(&stack).is_some_and(|s| s.cost <= cost) {
+                        continue;
+                    }
+                    let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes, wit: op.wit, call: op.call }));
+                    best.insert(stack.clone(), State { stack, cost, code });
+                }
             }
         }
         // Where no arrangement is within the moves allowed for the state a
