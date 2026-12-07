@@ -31,6 +31,12 @@ KERNEL_AT := 0x00000000000000000000000000000000000A11b5
 # bottom's is counted before), 64 steps of chains, a leaf and eight levels.
 # What remains is the top layer and the answer.
 CUTS    := 2 243 316 390
+# And by unit, a stretch each: the second FORS tree, ten hashes (13 to 22);
+# the 64 steps of the bottom layer's chains (244 to 307), with what its 64
+# chains do beside them; the hash of their ends (308), with the chains
+# after the last step, which have none left; and a level in the middle of
+# that layer's tree (311).
+UNITS   := 12 22 243 307 308 310 311
 
 .PHONY: check lean tamper diff gas regen proofs tools harness spec model
 
@@ -162,8 +168,8 @@ model: tools
 
 # The verifier's own code and the code here, a line each: the gas of every
 # known answer by stretch (`CUTS`, with `evmrun stretches`) and in all,
-# then of each call of `sphincs-rs refused`, with what the call must do,
-# and of each forged signature.
+# and by unit (`UNITS`); then of each call of `sphincs-rs refused`, with
+# what the call must do, and of each forged signature.
 gas: tools harness
 	@mkdir -p out; $(INPUTS) calls baseline/kat.txt 1 > out/verify-known.txt; $(INPUTS) refused baseline/kat.txt > out/verify-refused.txt; \
 	  $(INPUTS) forged baseline/kat.txt > out/forged.txt; $(INPUTS) calls out/forged.txt 0 > out/verify-forged.txt; \
@@ -172,6 +178,11 @@ gas: tools harness
 	  n=0; while read call answer; do n=$$((n + 1)); \
 	    echo "known answer $$n: verifier $$($(EVMRUN) stretches $(VERIFIER) $(VERIFY)$$call KECCAK256 $(CUTS)); $$(spent $(VERIFIER) $$call)"; \
 	    echo "known answer $$n: ours     $$($(EVMRUN) stretches artifacts/verify.hex $(VERIFY)$$call KECCAK256 $(CUTS)); $$(spent artifacts/verify.hex $$call)"; \
+	  done < out/verify-known.txt; \
+	  unit() { set -- $$($(EVMRUN) stretches $$1 $(VERIFY)$$2 KECCAK256 $(UNITS)); echo "a FORS tree $$2, the 64 steps of a layer's chains $$4, the hash of their ends $$5, a level of its tree $$7"; }; \
+	  n=0; while read call answer; do n=$$((n + 1)); \
+	    echo "known answer $$n, by unit: verifier $$(unit $(VERIFIER) $$call)"; \
+	    echo "known answer $$n, by unit: ours     $$(unit artifacts/verify.hex $$call)"; \
 	  done < out/verify-known.txt; \
 	  n=0; while read call answer; do n=$$((n + 1)); \
 	    case $$answer in revert) what="a revert with no data";; *736967206c656e677468*) what="Invalid sig length";; revert:*) what="Invalid public key";; *1) what="accepted";; *) what="refused";; esac; \
