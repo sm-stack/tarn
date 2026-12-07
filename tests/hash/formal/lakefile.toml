@@ -1,0 +1,9 @@
+name = "hash"
+defaultTargets = ["Hashes"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Hashes"

@@ -14,4 +14,4 @@ serde_json = "1"
 debug = false
 
 [workspace]
-members = ["evmrun", "examples/*/rust"]
+members = ["evmrun", "examples/*/rust", "tests/*/rust"]
