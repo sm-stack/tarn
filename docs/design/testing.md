@@ -165,6 +165,11 @@ defaults; where a code is built, `Gen`'s proof file is checked with
 5,000 inputs or more, with inputs of each kind where random words miss
 a path; no tamper cases.
 
+A function is held out until it is used. Once it is the reason for a
+change to the tool, it is a function the tool was built against like
+any example: the table below says so in its last column, and what the
+function then does is no figure of a function not seen.
+
 | Function | From | At | Written by hand for gas |
 |---|---|---|---|
 | `Create2.computeAddress`, `MessageHashUtils.toTypedDataHash` | OpenZeppelin Contracts, `master` (5.7.0) | `39c69a7` | yes, assembly |
@@ -175,14 +180,14 @@ a path; no tamper cases.
 What happened to each (`adder lean` timed with `time`, the proof file
 with `/usr/bin/time -l lake env lean`):
 
-| Function | Written with | Lines | Attempts | Rewritten | `adder lean` | Size | Proof file | Calls that agree |
-|---|---|---|---|---|---|---|---|---|
-| `computeAddress` | an ordinary function | 3 | 1 | nothing | 0.15 s | 56 B | 1.0 s, 1.40 GB | 5,025 |
-| `toTypedDataHash` | an ordinary function | 2 | 1 | nothing | under 0.01 s | 28 B | 0.9 s, 1.38 GB | 10,025 |
-| `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 |
-| `getSqrtRatioAtTick` | an ordinary function | 29 | 1 | nothing | 0.04 s | 848 B | 2.9 s, 1.61 GB | 11,055, and 5,000 against v4's |
-| `rpow` | an ordinary function | 29 | 1 | not gone on with | refused | | | |
-| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | not gone on with | refused, 1.3 s | | | |
+| Function | Written with | Lines | Attempts | Rewritten | `adder lean` | Size | Proof file | Calls that agree | Still held out |
+|---|---|---|---|---|---|---|---|---|---|
+| `computeAddress` | an ordinary function | 3 | 1 | nothing | 0.15 s | 56 B | 1.0 s, 1.40 GB | 5,025 | yes |
+| `toTypedDataHash` | an ordinary function | 2 | 1 | nothing | under 0.01 s | 28 B | 0.9 s, 1.38 GB | 10,025 | yes |
+| `expWad` | `Build` | 22 | 1 | nothing | 0.06 s | 386 B | 0.9 s, 0.66 GB | 21,015 | yes |
+| `getSqrtRatioAtTick` | an ordinary function | 29 | 1 | nothing | 0.04 s | 848 B | 2.9 s, 1.61 GB | 11,055, and 5,000 against v4's | yes |
+| `rpow` | an ordinary function | 29 | 1 | not gone on with | refused | | | | yes |
+| `computeSwapStep` | an ordinary function, eight called | 128 | 1 | requirements moved (below) | refused, 1.3 s | | | | yes |
 
 The reader took all five ordinary functions as first written (6 to 10
 seconds each to elaborate), and each code that was built ran at the
@@ -253,18 +258,26 @@ What was seen, with the message where the tool refused:
   reverts from inside, which a body cannot, so whether a product
   overflowed is part of the state and asked after the loop. The choice
   written as arithmetic was not tried: the trial stops at a refusal.
-- `computeSwapStep` requires under branches and in the functions it
-  calls, 14 times. A requirement has no place there (`calls.md`: until
-  then a function gives the condition as a result and the caller
-  requires it), so each function returns what it requires beside its
-  value and `computeSwapStep` asks three things before it returns: what
-  the path taken requires before its one checked addition, that
-  addition (`Panic(0x11)`), and the rest. Written so, the reader takes
-  it and `adder lean` refuses: `function 2: no swaps and pops reach the
-  stack layout a branch or loop needs`, with the default flags and with
-  `--moves 40`, `--swap 16`, `--beam 64`, `--spill 1`, `--lookahead 8`,
-  `--slack 8` and the first three together. Function 2 is
-  `getAmount0Delta`. By pieces built as kernels of their own: `mulDiv`
+- `computeSwapStep` stops twice. In the library's shape it stops at
+  its first requirement: it requires under branches and in the
+  functions it calls, 14 times, and a requirement has no place there.
+  An ordinary function that requires is an `Outcome`, which no other
+  function can take a value from, so `FullMath.mulDiv` as written, the
+  first thing `computeSwapStep` calls, cannot be called. The way
+  `calls.md` gives was then taken, which moves every requirement and
+  leaves each call, branch and statement where it was: a function
+  gives the condition as a result and the caller requires it. Each
+  function returns what it requires beside its value, and
+  `computeSwapStep` asks three things before it returns: what the path
+  taken requires before its one checked addition, that addition
+  (`Panic(0x11)`), and the rest. Written so, the reader takes it and
+  `adder lean` stops at the layout of function 2: `function 2: no swaps
+  and pops reach the stack layout a branch or loop needs`, with the
+  default flags and with `--moves 40`, `--swap 16`, `--beam 64`,
+  `--spill 1`, `--lookahead 8`, `--slack 8` and the first three
+  together. Function 2 is `getAmount0Delta`. By seven pieces built as
+  kernels of their own, after the refusal and outside the trial's
+  function: `mulDiv`
   called for a value and a condition builds (164 B), `mulDivRoundingUp`
   calling it builds (198 B), one value chosen between two calls builds
   (226 B); a value and a condition chosen by one test between two
@@ -285,9 +298,14 @@ What was seen, with the message where the tool refused:
 
 ### What to fix, from the five
 
-Not built; the order is a proposal. "Gains" is by the rule that a
-change to the optimizer needs a better artifact outside the function
-behind it, and a rule of `Check.lean` two unrelated users.
+The order is a proposal, and nothing was built with it. "Gains" was
+written by the rule as it then was, that a change to the optimizer
+needs a better artifact outside the function behind it. Since
+2026-12-07 the rule is two: a change for gas needs an artifact of
+`examples/` or a held-out function outside the code behind it to gain,
+with no path dearer; a change that widens what builds needs a held-out
+function that does not build without it. By that, 1, 3, 4, 6 and 7 each
+have their function.
 
 | | What | Met by | Artifacts under `examples/` that would gain | Needs |
 |---|---|---|---|---|

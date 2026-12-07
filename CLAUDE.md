@@ -224,9 +224,11 @@ is committed: it pins revm, and the gas figures depend on it.
   code, `evmrun diff` holds every call of a code to the file beside it,
   and each `make cost`, part of `check`, asks for a call on the costlier
   path and a turn of each loop (`docs/design/testing.md`: what is compared).
-- An optimizer change goes in only if an artifact outside the example behind
-  it gains, a `Check.lean` rule only with two unrelated users: else record it.
-- No example's source is rewritten for gas: order that changes gas is a defect.
+- An optimizer change for gas goes in only if, outside the code behind it, an
+  artifact of `examples/` or a held-out function gains and no path gets dearer.
+- One that widens what builds goes in when a held-out function needs it.
+- A `Check.lean` rule needs two unrelated users. No source is rewritten for gas:
+  order that changes gas is a defect.
 - Put EVM-level tests that need several contracts in Rust against the
   `evmrun` library, not in shell.
 - Write tests as Arrange, Act, Assert.
