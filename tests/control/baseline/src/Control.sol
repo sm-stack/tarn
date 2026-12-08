@@ -303,6 +303,21 @@ contract PickApart {
     }
 }
 
+/// `blend` of its own result and `b`, where `blend(a, b)` is the square of
+/// `13 (3 a + 5 b) + 17 (7 a + 11 b)` modulo the prime.
+contract BlendTwice {
+    function blend(uint256 a, uint256 b) internal pure returns (uint256) {
+        uint256 x = addmod(mulmod(3, a, PRIME), mulmod(5, b, PRIME), PRIME);
+        uint256 y = addmod(mulmod(7, a, PRIME), mulmod(11, b, PRIME), PRIME);
+        uint256 z = addmod(mulmod(13, x, PRIME), mulmod(17, y, PRIME), PRIME);
+        return mulmod(z, z, PRIME);
+    }
+
+    function blendTwice(uint256 a, uint256 b) external pure returns (uint256) {
+        return blend(blend(a, b), b);
+    }
+}
+
 /// `(a / b + 1) / b`, each quotient by a function that requires its
 /// divisor not to be zero: it reverts with no data where `b` is zero.
 contract AskTwice {

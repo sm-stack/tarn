@@ -13,7 +13,8 @@ generated artifact files need no review: Lean's kernel checks them.
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
 `landWays_bytecode`, `pickPair_bytecode`, `pickApart_bytecode`,
-`askTwice_bytecode` and `sideAsk_bytecode` state ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
+`blendTwice_bytecode`, `askTwice_bytecode` and `sideAsk_bytecode` state
+ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
 `keccakOf`; and `P`, `maskFor`, `Outcome` and `Chain` in `Lang.lean`), and
@@ -39,6 +40,7 @@ import Control.LandInArtifact
 import Control.LandWaysArtifact
 import Control.PickPairArtifact
 import Control.PickApartArtifact
+import Control.BlendTwiceArtifact
 import Control.AskTwiceArtifact
 import Control.SideAskArtifact
 
@@ -336,6 +338,26 @@ theorem pickApart_bytecode (cd : Call) :
 /-- info: 'Control.pickApart_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pickApart_bytecode
+
+/-! A function the optimizer lays out as a second graph computes it
+    (`Control/Plain.lean`: `blendTwice` with `blend`; the graph is of
+    `blendHint`). The statement is of `blendTwice` as written: nothing
+    of the second graph is read, and that the code computes `blend` the
+    other way is in no statement. The modulus is `P`. -/
+
+/-- The bytes compiled from `blendTwice`. -/
+def blendTwiceCode : List Nat := BlendTwiceArtifact.code
+
+/-- On every call the code returns `blendTwice` of the two argument
+    words. -/
+theorem blendTwice_bytecode (cd : Call) :
+    Returns cd blendTwiceCode [blendTwice (cd 4) (cd 36)] := by
+  have h : Returns cd blendTwiceCode (denote blendTwice.kernel cd) := BlendTwiceArtifact.returns cd
+  rwa [blendTwice.denote] at h
+
+/-- info: 'Control.blendTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms blendTwice_bytecode
 
 /-! One condition required twice (`Control/Plain.lean`: `askTwice`, with
     `checkedDiv`, a helper that requires and is given what follows it).

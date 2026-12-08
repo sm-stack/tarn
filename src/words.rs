@@ -13,9 +13,14 @@
 //! several places is one body. A function's certificate has the bounds of
 //! its arguments and, on an `R` line, of its results.
 //!
+//! A function's body may be lowered from a second graph of the function,
+//! a hint, and not from the source's own (`Shared::with_hint`): no node of
+//! the source became a word of it, and its certificate is `hint.rs`'s.
+//!
 //! Nothing here is checked: the Lean checker reads what this writes.
 
 use crate::graph::{hashed, Body, FGraph, FNode};
+use crate::hint;
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
 use ruint::aliases::U256;
 use std::collections::HashMap;
@@ -31,6 +36,7 @@ pub enum AtOnce {
 }
 
 /// A kernel as the optimizer lowers it, and where each source node went.
+#[derive(Clone)]
 pub struct Shared {
     pub graph: FGraph,
     pub to: Vec<u32>,
@@ -39,6 +45,9 @@ pub struct Shared {
     /// The loop bodies, and for each where its source nodes went.
     pub bodies: Vec<Body>,
     pub body_to: Vec<Vec<u32>>,
+    /// The bodies that are a second graph of their function and not a copy
+    /// of the source's: its nodes went nowhere.
+    pub hinted: Vec<bool>,
 }
 
 impl Shared {
@@ -61,7 +70,7 @@ impl Shared {
         };
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
         let (graph, to) = copy(source, &roots, fold == AtOnce::Everywhere);
-        let (bodies, body_to) = bodies
+        let (bodies, body_to): (Vec<Body>, Vec<Vec<u32>>) = bodies
             .iter()
             .map(|body| {
                 let (graph, to) = copy(&body.graph, &body.next, fold != AtOnce::Nowhere);
@@ -73,9 +82,19 @@ impl Shared {
             requires: requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect(),
             graph,
             to,
+            hinted: vec![false; bodies.len()],
             bodies,
             body_to,
         }
+    }
+
+    /// This copy with body `number`, a function's, computed as `body` does.
+    pub fn with_hint(&self, number: usize, body: Body) -> Shared {
+        let mut copy = self.clone();
+        copy.bodies[number] = body;
+        copy.body_to[number] = Vec::new();
+        copy.hinted[number] = true;
+        copy
     }
 }
 
@@ -99,6 +118,8 @@ pub struct Words {
     pub node: Vec<u32>,
     /// The same for the bodies, as they nest, with the number of each.
     pub places: Places,
+    /// What to tell of it: the certificate of a body lowered from a hint.
+    pub notes: Vec<String>,
 }
 
 /// The instruction of an operation on exact words, by its name in the graph
@@ -497,13 +518,14 @@ impl Side<'_> {
 
 /// The kernel of words and its certificate. `source` is the kernel as read,
 /// with its outputs, bodies and requirements; `shared` the copy `low` was
-/// lowered from.
-pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], shared: &Shared, low: &Lowered) -> Words {
+/// lowered from. None where a body lowered from a hint has no certificate,
+/// with the reason.
+pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], shared: &Shared, low: &Lowered) -> Result<Words, String> {
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
-    let (mut graph, mut facts) = (String::new(), String::new());
+    let (mut graph, mut facts, mut notes) = (String::new(), String::new(), Vec::new());
     let numbers = Numbering::default().of(low);
     let mut written = 0;
-    let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts);
+    let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts, &mut notes)?;
     let (text, node) = nodes(low, 0, &numbers);
     let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify();
     graph += &text;
@@ -519,40 +541,52 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         graph += &format!("Q {}\n", reqs.join(" "));
         facts += &format!("Q {}\n", join(&mut requires.iter().zip(&low.requires).map(|((s, _), (r, _))| cert.entry(*s, *r))));
     }
-    Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside } }
+    Ok(Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside }, notes })
 }
 
 /// The bodies of `low`'s loops and functions, each after the bodies it
 /// holds, written once: a function called from several places has one
 /// body. Returns where the nodes of each went.
-fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, written: &mut usize, graph: &mut String, facts: &mut String) -> Vec<Places> {
+#[allow(clippy::too_many_arguments)]
+fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, written: &mut usize, graph: &mut String, facts: &mut String, notes: &mut Vec<String>) -> Result<Vec<Places>, String> {
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
     let mut out = Vec::new();
     for (l, lp) in low.loops.iter().enumerate() {
-        let deeper = inner(&lp.body, &numbers.inner[l], bodies, shared, written, graph, facts);
+        let deeper = inner(&lp.body, &numbers.inner[l], bodies, shared, written, graph, facts, notes)?;
         let number = lp.number as usize;
         let (text, node) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l]);
         if numbers.of[l] == *written {
             *written += 1;
-            let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
-            let cert = side.certify();
-            *graph += &format!("B\n{text}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
+            let leaves = format!("{text}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
+            // A result read as a word is one, and reduced.
+            let exact = |j: usize, o: u32| lp.body.word[o as usize] || lp.exact.get(j) == Some(&true);
+            let (lines, next) = if shared.hinted[number] {
+                let most: Vec<U256> = lp.body.outputs.iter().enumerate().map(|(j, &o)| if exact(j, o) { low.modulus - U256::from(1) } else { lp.body.bound[o as usize] }).collect();
+                let (lines, next, tally) = hint::certify_body(&bodies[number].graph, &bodies[number].next, &leaves, &lp.head, &most)?;
+                notes.push(format!("function {number} as the hint computes it, certificate: {tally}"));
+                (lines, join(&mut next.into_iter()))
+            } else {
+                let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
+                let cert = side.certify();
+                let next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
+                (cert.lines, next)
+            };
+            *graph += &format!("B\n{leaves}");
             // A component kept as a word has 2^256 for its bound: the mark of one.
             let mark = |bound: &U256, word: bool| if word { format!("1{}", "0".repeat(64)) } else { format!("{bound:x}") };
             let bounds: Vec<String> = lp.head.iter().zip(&lp.words).map(|(bound, &word)| mark(bound, word)).collect();
-            let next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
             // A function: the bounds of its results too.
             let results = if lp.count.is_none() {
                 // A result read as a word is one: its bound is the mark of a word.
-                let outs: Vec<String> = lp.body.outputs.iter().enumerate().map(|(j, &o)| mark(&lp.body.bound[o as usize], lp.body.word[o as usize] || lp.exact.get(j) == Some(&true))).collect();
+                let outs: Vec<String> = lp.body.outputs.iter().enumerate().map(|(j, &o)| mark(&lp.body.bound[o as usize], exact(j, o))).collect();
                 format!("R {}\n", outs.join(" "))
             } else {
                 String::new()
             };
-            *facts += &format!("B {number}\nI {}\n{results}{}\nN {next}\n", bounds.join(" "), cert.lines.join("\n"));
+            *facts += &format!("B {number}\nI {}\n{results}{}\nN {next}\n", bounds.join(" "), lines.join("\n"));
         }
         out.push(Places { node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
-    out
+    Ok(out)
 }
 

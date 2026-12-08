@@ -134,7 +134,7 @@ of the operation that needs them.
 | a hash of whole words (`keccak`, `ccall`) | 1: `merkle` | `control` (`hash-rounds`, `two-hashes`) |
 | a word stored where a bit says, for that hash (`HashAt`, `cstore`) | 1: `merkle` | none |
 | signed operations, DIV, EXP | 1: `math` (`ints`) | none |
-| a build from a second graph, with its certificate (`--hint`) | 1: `poseidon` | none |
+| a build from a second graph, with its certificate (`--hint`) | 1: `poseidon` | `control` (`blendTwice`: of a function's body; none of a kernel in a straight line) |
 | no copy of a last read, at the limit every kernel has | 1: `sphincs` | `hash` (`climb8`, 1 gas) |
 | the same with `--again 50` | 3: `sphincs`, `poseidon`, `poseidon2` | |
 | a table's entry by the turns left (`pick`) | none | `control` (three) |
@@ -519,7 +519,7 @@ times are of a machine doing four things):
 
 | | Written with | Lines | Attempts | Written again | `adder lean` | Size | Proof file | Calls that agree | Still held out |
 |---|---|---|---|---|---|---|---|---|---|
-| A | an ordinary function, the example's `poseidonT3` called once a turn | 23 | 2 | three choices in the loop's body, as arithmetic | 165 s | 11,041 B | 59 s, 2.05 GB | 6,354 | yes |
+| A | an ordinary function, the example's `poseidonT3` called once a turn | 23 | 2 | three choices in the loop's body, as arithmetic | 165 s (with the hash's hint, since: 158 s for 100 s without) | 11,041 B (13,613 B) | 59 s, 2.05 GB (42 s, 3.00 GB) | 6,354 | no: what a hint for a function's body was held to (2026-12-07, `layers.md`) |
 | C | an ordinary function, a fold over 219 constants | 14 and the constants | 2 | the constants, reduced (since built as they come: the same bytes) | 41 s | 11,082 B | 56 s, 2.35 GB | 10,343 | no: what a source constant not below the modulus was held to (2026-12-07, `layers.md`) |
 | F | an ordinary function, four called | 167 | 1 | nothing | 5.7 s | 2,469 B | 15 s, 1.81 GB | 40,506 | no: what one branch for the choices of one test was held to (2026-12-07, `layout.md`, where its figures after are) |
 | B | an ordinary function, its ten relations called, 77 calldata words | 501 (388 of code) | 2 | the fold that batches the 31 values | refused, 100 s | | | none (each relation alone: 9,001) | yes |
@@ -540,6 +540,15 @@ another address, the first call to it in a transaction.
 | A, both, at two levels: reverts (600) | 103,654 | | | 270,651 | 276,528 |
 | A, a leaf not below the modulus: reverts before any hash (400) | 550 | | | 50 | 5,855 |
 | A, a length or the depth that does not match: reverts before any hash (400 each) | 597 to 623 | | | 133 | 5,938 (the depth) |
+| A with its hash's hint, 1 level | 22,687 | 517 | 22,170 | 12,403 | 16,189 |
+| A with the hint, 16 levels | 314,192 | 517 | 313,675 | 194,818 | 200,842 |
+| A with the hint, 20 levels | 391,909 | 517 | 391,392 | 243,462 | 250,084 |
+| A with the hint, 32 levels | 624,918 | 517 | 624,401 | 389,394 | 397,810 |
+| A with the hint, an index neither 0 nor 1: reverts, and loses (400) | 145,244 | | | 197,002 | 202,856 |
+| A with the hint, a sibling not below the modulus: reverts, and loses (400) | 153,233 | | | 196,977 | 202,831 |
+| A with the hint, both, at two levels: reverts, and loses (600) | 103,654 | | | 198,934 | 204,812 |
+| A with the hint, a leaf not below the modulus (400) | 550 | | | 50 | 5,855 |
+| A with the hint, a length or the depth that does not match (400 each) | 597 to 623 | | | 133 | 5,938 (the depth) |
 | C, any words | 20,546 | none | 20,546 | 16,964 | 20,031 (the baseline from Solidity: 23,613) |
 | F, `_ln_36`, x = 1.05, y = 2 | 2,022 | 146 | 1,876 | 2,231 | 5,241 |
 | F, `_ln`, x = 2, y = 3 | 2,456 | 146 | 2,310 | 3,182 | 6,192 |
@@ -567,6 +576,21 @@ another address, the first call to it in a transaction.
   read, not run). So a level here gives up about 4,400 gas, and with
   the hint a path of 20 would be about 243,000 for the baseline's
   391,909 (estimated: 20 times 16,550 less 4,411).
+- A with the hint, built since (2026-12-07, `layers.md`: a hint for a
+  function's body; the source as it was, the flag and the example's
+  graph of T3 added to the command). A level is 12,161 for 16,550
+  (the slope from 16 to 20), and a path of 20 is 243,462, measured,
+  for the 243,000 estimated: 0.62 of the baseline called directly and
+  0.64 from Solidity, where it was 0.85 and 0.86. Every kind of input
+  agrees again with the library (6,354 calls directly and as many
+  from Solidity, each at its model's price). The three paths that
+  lose still lose, by less: a call the library reverts at a level
+  hashes every level here, 197,002 for 145,244, 196,977 for 153,233
+  and 198,934 for 103,654, which is 1.29 to 1.92 times the baseline
+  where it was 1.75 to 2.6. The two reverts before any hash are what
+  they were, 50 and 133: the copy taken by price alone had them 6 and
+  3 dearer, and a copy with a hint is now taken only where no way
+  through is dearer.
 - A, what the first writing was refused for: `a branch inside a loop's
   body is not laid out: there a choose may only put in order the two
   words of a hash, on a comparison, an ISZERO or an AND with 1`. The
@@ -693,6 +717,6 @@ By what stopped or cost each, of the four:
 | two branches for two values of one test, and what every side reads computed before any | F | the first, yes (`layout.md`, b); the second is the same change |
 | a requirement in a loop's body | A (a flag in the state, asked after the loop) | yes (`control-flow.md`) |
 | a choice in a loop's body | A (written as arithmetic) | yes, with its message |
-| a hint for a kernel that calls or loops | A (4,400 gas a hash) | no |
+| a hint for a kernel that calls or loops | A (4,400 gas a hash) | no; built since for a function's body |
 | a source constant not below the modulus | C (reduced by hand) | no: a defect, fixed since |
 | a fold Lean's kernel does not finish | B (written as the loop's state) | the message's case, but its remedy did not help here |

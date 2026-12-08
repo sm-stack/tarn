@@ -29,7 +29,11 @@
 //! way, written by anyone. It is trusted for nothing. Its build is kept in
 //! the place of the kernel's own only where a certificate is found that its
 //! words are the source's (`hint.rs`) and it is cheaper over `--runs` calls
-//! plus 200 a byte; the report says which, and why not.
+//! plus 200 a byte; the report says which, and why not. For a kernel that
+//! calls functions the graph is of one of them, of as many calldata words
+//! as it has arguments, in their order: each function that is field
+//! arithmetic in a straight line of that many is laid out as the graph
+//! computes it too, the kernel around it as it is, and kept likewise.
 //!
 //! search: --beam N --moves N --swap N --lookahead N --slack N
 //! and --again N: a build is made once more with no copy of a value read
@@ -182,24 +186,26 @@ struct Kernel {
 }
 
 /// A copy of a kernel to lower: what it is called in a build's report,
-/// whether its nodes are shared, whether its sums are at once, and the copy.
+/// whether its nodes are shared, whether its sums are at once, whether a
+/// function of it is computed as a hint does, and the copy.
 struct Copy {
     how: &'static str,
     share: bool,
     at_once: bool,
+    hinted: bool,
     shared: Shared,
 }
 
 impl Kernel {
     fn of(source: Parsed, Copies { share, fold }: Copies) -> Kernel {
         let copy = |share: bool, fold: AtOnce| Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold);
-        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, shared: copy(share, AtOnce::Nowhere) }];
+        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere) }];
         let differs = |copy: &Shared, nodes: &[adder::graph::FNode], bodies: &[adder::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed {
-            copies.push(Copy { how: "as written", share: false, at_once: false, shared: copy(false, AtOnce::Nowhere) });
+            copies.push(Copy { how: "as written", share: false, at_once: false, hinted: false, shared: copy(false, AtOnce::Nowhere) });
         }
         for at in 0..if fold { copies.len() } else { 0 } {
             let share = copies[at].share;
@@ -208,18 +214,87 @@ impl Kernel {
             let beyond = differs(&all, &inside.graph.nodes, &inside.bodies);
             if within {
                 let how = if share { "shared, sums at once in its bodies" } else { "as written, sums at once in its bodies" };
-                copies.push(Copy { how, share, at_once: true, shared: inside });
+                copies.push(Copy { how, share, at_once: true, hinted: false, shared: inside });
             }
             if beyond {
                 let how = if share { "shared, sums at once" } else { "as written, sums at once" };
-                copies.push(Copy { how, share, at_once: true, shared: all });
+                copies.push(Copy { how, share, at_once: true, hinted: false, shared: all });
             }
         }
         Kernel { source, copies }
     }
 
-    fn words(&self, shared: &Shared, low: &lower::Lowered) -> adder::words::Words {
+    fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<adder::words::Words, String> {
         words(&self.source.graph, &self.source.outputs, &self.source.bodies, &self.source.requires, shared, low)
+    }
+
+    /// More copies: each that is not of sums at once, with a function's
+    /// body computed as the graph at `path` does, a second graph of that
+    /// function. The graph is field arithmetic in a straight line of the
+    /// function's arguments, read as calldata words in their order. It is a
+    /// hint and no more: whether it computes the function is for the
+    /// certificate (`hint.rs`), found when such a copy is laid out, and
+    /// the copy is kept as one of sums at once is, where it is cheaper and
+    /// no way through the code is dearer.
+    fn hint(&mut self, path: &str) {
+        let other = read_graph(path);
+        let source = &self.source;
+        if !other.graph.plain() || !other.requires.is_empty() || other.graph.modulus != source.graph.modulus {
+            println!("  [hint] not used: it is not field arithmetic in a straight line over the kernel's modulus");
+            return;
+        }
+        // The functions: the bodies called, by the kernel or by a body.
+        let graphs = std::iter::once(&source.graph).chain(source.bodies.iter().map(|body| &body.graph));
+        let mut functions: Vec<usize> = graphs.flat_map(|g| g.loops.iter().filter(|l| l.count.is_none()).map(|l| l.body as usize)).collect();
+        functions.sort();
+        functions.dedup();
+        let fits = |body: &adder::graph::Body| {
+            use adder::graph::FNode::*;
+            let arithmetic = body.graph.nodes.iter().all(|node| matches!(node, WVar(_) | Var(_) | OfWord(_) | Const(_) | Add(..) | Mul(..) | Neg(_)));
+            let arguments = body.graph.nodes.iter().filter_map(|node| match node {
+                WVar(j) | Var(j) => Some(*j as usize + 1),
+                _ => None,
+            });
+            arithmetic && arguments.max() == Some(other.inputs.len()) && body.next.len() == other.outputs.len()
+        };
+        // The graph as a body: each calldata word is the argument of its
+        // place, a word read as a field element where the function takes
+        // it as a word.
+        let body_of = |share: bool, body: &adder::graph::Body| {
+            use adder::graph::FNode;
+            let copy = Shared::of(&other.graph, &other.outputs, &[], &[], share, AtOnce::Nowhere);
+            let words = body.params(other.inputs.len());
+            let mut graph = adder::graph::FGraph::over(source.graph.modulus);
+            let arguments: Vec<u32> = (0..other.inputs.len())
+                .map(|j| match words[j] {
+                    true => {
+                        let word = graph.node(FNode::WVar(j as u32));
+                        graph.node(FNode::OfWord(word))
+                    }
+                    false => graph.node(FNode::Var(j as u32)),
+                })
+                .collect();
+            let mut to: Vec<u32> = Vec::with_capacity(copy.graph.nodes.len());
+            for node in &copy.graph.nodes {
+                let at = match *node {
+                    FNode::Input(offset) => arguments[other.inputs.iter().position(|&read| read == offset).expect("a word the hint reads")],
+                    ref node => graph.node(node.reading(|x| to[x as usize])),
+                };
+                to.push(at);
+            }
+            adder::graph::Body { next: copy.outputs.iter().map(|&o| to[o as usize]).collect(), graph }
+        };
+        let mut more = Vec::new();
+        for number in functions.into_iter().filter(|&number| fits(&source.bodies[number])) {
+            for copy in self.copies.iter().filter(|copy| !copy.at_once) {
+                let how = if copy.share { "hint, shared" } else { "hint, as written" };
+                more.push(Copy { how, share: copy.share, at_once: false, hinted: true, shared: copy.shared.with_hint(number, body_of(copy.share, &source.bodies[number])) });
+            }
+        }
+        if more.is_empty() {
+            println!("  [hint] not used: no function of the kernel is field arithmetic in a straight line of {} arguments and {} results", other.inputs.len(), other.outputs.len());
+        }
+        self.copies.extend(more);
     }
 
     /// The cheapest layout among the copies of a kernel that branches, loops
@@ -246,17 +321,25 @@ impl Kernel {
         let nowhere_dearer = |new: &codegen::Structured, kept: &codegen::Structured| {
             price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
         };
-        for (at, Copy { how, share, at_once, shared }) in self.copies.iter().enumerate() {
+        for (at, Copy { how, share, at_once, hinted, shared }) in self.copies.iter().enumerate() {
             // Sums at once are tried of the copy that was kept alone.
             if *at_once && best.as_ref().is_some_and(|(_, kept)| self.copies[*kept].share != *share) {
                 lowered.push(None);
                 continue;
             }
             let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
-            let words = self.words(shared, &low);
+            let words = match self.words(shared, &low) {
+                Ok(words) => words,
+                Err(why) => {
+                    println!("  [{label}, {how}] not used: {why}");
+                    lowered.push(None);
+                    continue;
+                }
+            };
             let (built, spent) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base));
             match built {
                 Ok(built) => {
+                    words.notes.iter().for_each(|note| println!("  [{label}, {how}] {note}"));
                     // With its tables, as it would be alone.
                     println!("  [{label}, {how}] {} (model {})", op_counts(&low.ops), low.cost);
                     println!("  [{label}, {how}] {} B, modelled gas {} on the costlier path, one turn of each loop{}", built.linked().len(), built.gas, turn_note(&built.turns));
@@ -264,10 +347,12 @@ impl Kernel {
                     // Where two copies cost the same, the one whose other
                     // ways through cost less: its reverts, its branches.
                     let ways = |built: &codegen::Structured| built.paths.iter().chain(&built.turns).sum::<u32>();
-                    // A copy with its sums at once is one more way to lay
-                    // out a copy that came before it: taken like swaps to
-                    // any depth, where no way through is dearer.
-                    let better = |kept: &codegen::Structured| match at_once {
+                    // A copy with its sums at once, or with a function as a
+                    // hint computes it, is one more way to lay out a copy
+                    // that came before it: taken like swaps to any depth,
+                    // where no way through is dearer.
+                    let another = *at_once || *hinted;
+                    let better = |kept: &codegen::Structured| match another {
                         true => nowhere_dearer(&built, kept),
                         false => (price(&built), ways(&built)) < (price(kept), ways(kept)),
                     };
@@ -277,7 +362,7 @@ impl Kernel {
                     };
                     match &best {
                         Some((kept, _)) if !better(kept) => {
-                            if *at_once && price(&built) < price(kept) {
+                            if another && price(&built) < price(kept) {
                                 let ways = [dearer("way", &built.paths, &kept.paths), dearer("turn", &built.turns, &kept.turns)].concat();
                                 println!("  [{label}, {how}] cheaper by {} over {} calls, not taken: dearer on {}", price(kept) - price(&built), opt.runs, ways.join(", "));
                             }
@@ -416,7 +501,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
         println!("  [{tag}, {how}] check PASS, {} steps, witness of {} nodes", lifted.steps, made.len());
         // An instruction that ran makes the operation of its source node:
         // the reduced copy if it is a MOD, the operation itself if not.
-        let lowered = kernel.words(shared, &low);
+        let lowered = kernel.words(shared, &low).expect("a kernel in a straight line has no body");
         let mut of: std::collections::HashMap<(u32, bool), u32> = std::collections::HashMap::new();
         for (i, op) in low.ops.iter().enumerate() {
             of.entry((low.origin[i], matches!(op, LOp::Mod(_)))).or_insert(lowered.node[i]);
@@ -542,15 +627,19 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
         return;
     }
-    let kernel = Kernel::of(read_graph(path), share);
-    let source = &kernel.source;
-    println!("{name}: {} nodes, {} in the copy that is lowered", source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
+    let mut kernel = Kernel::of(read_graph(path), share);
+    println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
+    let straight_line = kernel.source.graph.plain() && kernel.source.requires.is_empty();
+    // A hint for a kernel that is more is a hint for one of its functions.
+    if let (false, Some(path)) = (straight_line, hint) {
+        kernel.hint(path);
+    }
 
     // A kernel with more than field arithmetic in a straight line: the code
     // comes with a plan of its pieces, which carries the witness. The Rust
     // check knows field arithmetic only and follows no branch on an input.
     let mut builds: Vec<Build> = Vec::new();
-    if !source.graph.plain() || !source.requires.is_empty() {
+    if !straight_line {
         let (built, lowered) = kernel.structured(opt, 0, "structured");
         let code = built.linked();
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });

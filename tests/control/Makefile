@@ -40,6 +40,8 @@ LWAYS   := 53cd6516
 PAIR    := d3e0b781
 # pickApart(uint256,uint256,uint256)
 APART   := ec9ae42d
+# blendTwice(uint256,uint256)
+BLEND   := 672c1030
 # askTwice(uint256,uint256)
 ASK     := 98c4cac9
 # sideAsk(uint256,uint256)
@@ -146,6 +148,12 @@ tamper: lean
 	cd formal && $(GEN) pick-apart tamper-calls Control.PickApartCallsTamper ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.plan PickApartCallsTamper.lean slots
 	cd formal && $(GEN) pick-apart tamper-facts Control.PickApartFactsTamper Control.PickApartArtifact ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.facts PickApartFactsTamper.lean
 	cd formal && lake env lean PickApartCallsTamper.lean && lake env lean PickApartFactsTamper.lean
+	# A function laid out as a second graph computes it: the cases of a
+	# call, and the facts of its body, which are sums of the source's
+	# nodes: a number that a sum is multiplied by, one more.
+	cd formal && $(GEN) blend-twice tamper-calls Control.BlendTwiceCallsTamper ../artifacts/blend-twice.hex ../artifacts/blend-twice.ir ../artifacts/blend-twice.plan BlendTwiceCallsTamper.lean return result back
+	cd formal && $(GEN) blend-twice tamper-facts Control.BlendTwiceFactsTamper Control.BlendTwiceArtifact ../artifacts/blend-twice.hex ../artifacts/blend-twice.ir ../artifacts/blend-twice.facts BlendTwiceFactsTamper.lean
+	cd formal && lake env lean BlendTwiceCallsTamper.lean && lake env lean BlendTwiceFactsTamper.lean
 	# One condition required twice: the facts of its kernel of words, a
 	# requirement said to be on another node among them.
 	cd formal && $(GEN) ask-twice tamper-facts Control.AskTwiceFactsTamper Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts AskTwiceFactsTamper.lean
@@ -185,6 +193,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/land-ways.hex artifacts/land-ways.gas 3 5000 $(LWAYS) cap:0:256
 	$(EVMRUN) cost artifacts/pick-pair.hex artifacts/pick-pair.gas 3 1000 $(PAIR) cap:0:4
 	$(EVMRUN) cost artifacts/pick-apart.hex artifacts/pick-apart.gas 3 1000 $(APART) cap:0:4 path:any
+	$(EVMRUN) cost artifacts/blend-twice.hex artifacts/blend-twice.gas 2 1000 $(BLEND)
 	$(EVMRUN) cost artifacts/ask-twice.hex artifacts/ask-twice.gas 2 1000 $(ASK) cap:1:3
 	$(EVMRUN) cost artifacts/side-ask.hex artifacts/side-ask.gas 2 1000 $(SIDE) cap:0:4 cap:1:4
 
@@ -249,6 +258,10 @@ diff: tools harness
 	# which a third has a quotient by zero.
 	$(EVMRUN) diff $(OUT)/PickApart.json artifacts/pick-apart.hex 3 5000 $(APART)
 	$(EVMRUN) diff $(OUT)/PickApart.json artifacts/pick-apart.hex 3 5000 $(APART) cap:0:4 cap:1:3 cap:2:3
+	# A function laid out as a second graph computes it, called twice: any
+	# words, then small ones.
+	$(EVMRUN) diff $(OUT)/BlendTwice.json artifacts/blend-twice.hex 2 5000 $(BLEND)
+	$(EVMRUN) diff $(OUT)/BlendTwice.json artifacts/blend-twice.hex 2 5000 $(BLEND) cap:0:3 cap:1:3
 	# One condition required twice, by a helper called twice: any words,
 	# then a divisor of 0 to 2, of which a third reverts.
 	$(EVMRUN) diff $(OUT)/AskTwice.json artifacts/ask-twice.hex 2 5000 $(ASK)
@@ -263,12 +276,16 @@ regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart blend-twice blend-hint ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
 	$(ADDER) lean out/two-powers-plain.graph artifacts two-powers-plain --placed out/two-powers-plain-placed.graph
+	# A kernel with a second graph of the function it calls, a hint: the
+	# function is laid out as that graph computes it where that is cheaper
+	# and a certificate is found.
+	$(ADDER) lean out/blend-twice.graph artifacts blend-twice --hint out/blend-hint.graph
 	$(MAKE) proofs
 
 # Each kernel with functions laid out both ways, with its functions called
@@ -296,6 +313,7 @@ proofs:
 	cd formal && $(GEN) land-ways structured Control.LandWaysArtifact ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.facts ../artifacts/land-ways.plan Control/LandWaysArtifact.lean
 	cd formal && $(GEN) pick-pair structured Control.PickPairArtifact ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.facts ../artifacts/pick-pair.plan Control/PickPairArtifact.lean
 	cd formal && $(GEN) pick-apart structured Control.PickApartArtifact ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.facts ../artifacts/pick-apart.plan Control/PickApartArtifact.lean
+	cd formal && $(GEN) blend-twice structured Control.BlendTwiceArtifact ../artifacts/blend-twice.hex ../artifacts/blend-twice.ir ../artifacts/blend-twice.facts ../artifacts/blend-twice.plan Control/BlendTwiceArtifact.lean
 	cd formal && $(GEN) ask-twice structured Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts ../artifacts/ask-twice.plan Control/AskTwiceArtifact.lean
 	cd formal && $(GEN) side-ask structured Control.SideAskArtifact ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.facts ../artifacts/side-ask.plan Control/SideAskArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean

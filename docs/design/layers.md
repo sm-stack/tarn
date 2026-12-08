@@ -116,6 +116,72 @@ each was measured.
   more: "a product the source does not compute", and the kernel's own
   build is kept).
 
+## A hint for a function's body
+
+Built on 2026-12-07 for a held-out function (A in `testing.md`: the path
+of a Merkle tree whose hash is the example's T3, a function of the
+kernel called once a level).
+
+- What stood in the way, three things in `src/` and none in Lean.
+  `main.rs` read `--hint` only where the kernel is field arithmetic in
+  a straight line: a kernel that loops or calls went another way and
+  the flag was not looked at. `hint.rs` knew one leaf, a calldata
+  word: a function's argument (`WV`, which the source holds as a word
+  read as a field element, or as a residue within a bound) had no
+  atom, and a body's results (`N`) were no outputs. `words.rs` wrote a
+  body's entries only from where each source node went in the copy,
+  and no node of the source goes anywhere in a second graph.
+- `Refine.lean` is as it was. An entry that is a sum (`linAt`) is
+  checked whatever the frame, a body's as a kernel's: an argument has
+  the entry every body's has (`.wvar`, with the frame's bound, or as
+  the word it is), `premForm` reads it as a sum of one node, and
+  `fnOk` asks of the results what it asks of any function's. One
+  equation that no certificate had used is used: an argument read as
+  a field element at two nodes of the source is one word, and the two
+  readings meet at it (`defn` of an `ofWord`, which `eqForm` had).
+- How it is taken. The graph is of one function: as many calldata
+  words as the function has arguments, in their order, and as many
+  outputs as it has results. Each function of the kernel that is field
+  arithmetic in a straight line of that many is tried: for each copy
+  of the kernel that is not of sums at once, one more copy with that
+  body as the graph computes it (`Kernel::hint`, `Shared::with_hint`),
+  lowered and laid out as any, its body's certificate from `hint.rs`
+  (`certify_body`). Where none is found the copy is not used and the
+  report says why. Such a copy is one more way to lay out a copy that
+  came before it: taken like sums at once, where it is cheaper over
+  `--runs` calls plus 200 a byte and no way through the code is
+  dearer. Taken as any copy is, by price alone, A's was the copy as
+  written, 3 gas cheaper a level, with its two reverts before the
+  loop 6 and 3 dearer than the code without a hint.
+- No rule of the checker is new, so no mutant is: the cases a body of
+  sums gives rise to are `tamper-facts`'s as they were (15 for the
+  test below, a number that a sum is multiplied by among them).
+- A, from its source as it is, `adder lean out/verify.graph ... --hint
+  <examples/poseidon>/out/t3-sparse.graph`: a level 16,550 to 12,161
+  (the certificate: 1,433 entries, 787 of them sums of at most 3
+  terms, 2,389 equations), 11,041 B to 13,613 B. The figures by path
+  are in `testing.md`. The build 99.8 s without the hint (the binary
+  before; this one without the flag 99.5 s and the same bytes) and
+  157.9 s with it, two more copies laid out; the proof file 43.5 s
+  and 2.41 GB to 42.2 s and 3.00 GB, each read alone.
+  `examples/poseidon`'s T3, which takes the flag as before, is the
+  same bytes, facts and witness.
+- The test is `blendTwice` of `tests/control`: a function that applies
+  two matrices one after the other and squares, called twice, and for
+  its hint the graph of `blendHint`, their product applied once. 140
+  B and 363 gas in the model without the flag, 116 B and 212 with it
+  (Solidity's 156 B: 510 a call for 212, `evmrun diff`, 5,000 calls
+  of any words and 5,000 of small ones). Its body reads each argument
+  at two nodes, which is what found the equation above.
+- Not done. A function with a loop, a branch or a call of its own has
+  no hint: the certificate is of field arithmetic in a straight line.
+  A residue argument (`var`) read at two nodes of the source has no
+  equation that joins them and such a hint is refused; no kernel here
+  has one, and that kind of argument is taken by `hint.rs`'s unit
+  test alone, not by an artifact. One graph is one function's: two
+  functions with a hint each would need the flag twice. A loop's
+  body, which is no function, has none.
+
 ## A source constant not below the modulus
 
 - The source's constant need not be below the modulus: `den` reduces

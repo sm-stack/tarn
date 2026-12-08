@@ -183,6 +183,35 @@ def pickApart (t a b : Nat) : List Nat :=
 
 plain_kernel pickApart
 
+/-! ### A function computed as a second graph says
+
+`adder lean --hint` takes a second graph of a function the kernel calls:
+the same function computed another way (`docs/design/layers.md`).
+`blend` applies two matrices one after the other; the graph is of
+`blendHint`, their product applied once. Nothing is stated of
+`blendHint`: the code is proved to compute `blendTwice`, whatever the
+graph was. -/
+
+/-- The square of `13 (3 a + 5 b) + 17 (7 a + 11 b)` in the field. -/
+@[plain_fn] def blend (a b : Nat) : Nat :=
+  let x := fadd (fmul 3 a) (fmul 5 b)
+  let y := fadd (fmul 7 a) (fmul 11 b)
+  let z := fadd (fmul 13 x) (fmul 17 y)
+  fmul z z
+
+/-- That function of its own result and `b`: one function, called twice. -/
+def blendTwice (a b : Nat) : Nat := blend (blend a b) b
+
+plain_kernel blendTwice
+
+/-- `blend` with the two matrices multiplied: the square of
+    `158 a + 252 b`. The optimizer's hint, read from its graph alone. -/
+def blendHint (a b : Nat) : Nat :=
+  let z := fadd (fmul 158 a) (fmul 252 b)
+  fmul z z
+
+plain_kernel blendHint
+
 /-! ### A helper that requires, and one condition required twice
 
 A helper that is not `@[plain_fn]` is given what follows it and asks

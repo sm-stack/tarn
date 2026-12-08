@@ -26,6 +26,11 @@
 //! takes in. Nothing here knows which kernel it reads: no matrix, no
 //! round.
 //!
+//! The same for the body of a function (`certify_body`): its arguments are
+//! the leaves, each the word it is given (`WV`), which the source reads as
+//! a field element or holds as a residue within a bound, and what it
+//! leaves are its results (`N`).
+//!
 //! Only field arithmetic in a straight line. Anything else is refused with
 //! a reason, and so are a product the source does not compute (another
 //! way to multiply, as Karatsuba's, is out of reach: the source has no
@@ -103,6 +108,8 @@ fn single(at: u32) -> Sum {
 enum Word {
     Num(U256),
     Data(u32),
+    /// An argument of the function this is the body of.
+    Var(u32),
     Add(u32, u32),
     AddMod(u32, u32, u32),
     MulMod(u32, u32, u32),
@@ -115,14 +122,15 @@ enum Word {
 impl Word {
     fn reads(self) -> Vec<u32> {
         match self {
-            Word::Num(_) | Word::Data(_) => vec![],
+            Word::Num(_) | Word::Data(_) | Word::Var(_) => vec![],
             Word::Add(a, b) | Word::Mul(a, b) | Word::Mod(a, b) | Word::Sub(a, b) => vec![a, b],
             Word::AddMod(a, b, p) | Word::MulMod(a, b, p) => vec![a, b, p],
         }
     }
 }
 
-/// The nodes of a kernel of words as `words` writes them, and its outputs.
+/// The nodes of a kernel of words as `words` writes them, and its outputs:
+/// of a body, what it leaves.
 fn parse(text: &str) -> Result<(Vec<Word>, Vec<u32>), String> {
     let (mut nodes, mut outputs) = (Vec::new(), Vec::new());
     for line in text.lines() {
@@ -131,13 +139,14 @@ fn parse(text: &str) -> Result<(Vec<Word>, Vec<u32>), String> {
         nodes.push(match (parts[0], parts.len()) {
             ("U", 2) => Word::Num(U256::from_str_radix(parts[1], 16).map_err(|_| format!("the kernel of words has the line `{line}`"))?),
             ("W", 2) => Word::Data(number(1)?),
+            ("WV", 2) => Word::Var(number(1)?),
             ("wadd", 3) => Word::Add(number(1)?, number(2)?),
             ("waddmod", 4) => Word::AddMod(number(1)?, number(2)?, number(3)?),
             ("wmulmod", 4) => Word::MulMod(number(1)?, number(2)?, number(3)?),
             ("wmul", 3) => Word::Mul(number(1)?, number(2)?),
             ("wmod", 3) => Word::Mod(number(1)?, number(2)?),
             ("wsub", 3) => Word::Sub(number(1)?, number(2)?),
-            ("O", _) => {
+            ("O" | "N", _) => {
                 outputs = (1..parts.len()).map(number).collect::<Result<_, _>>()?;
                 continue;
             }
@@ -159,6 +168,8 @@ struct Source<'a> {
     atoms: Vec<u32>,
     /// The atom a calldata word is, by its offset.
     data: HashMap<u32, u32>,
+    /// The atom an argument is, by its number.
+    vars: HashMap<u32, u32>,
     /// The atom a product is, by the sums it takes, the lesser first.
     product: HashMap<(Sum, Sum), u32>,
     /// The nodes whose sum has these terms, whatever its constant.
@@ -182,6 +193,7 @@ impl<'a> Source<'a> {
             constant: Vec::new(),
             atoms: Vec::new(),
             data: HashMap::new(),
+            vars: HashMap::new(),
             product: HashMap::new(),
             alike: HashMap::new(),
             since: Vec::new(),
@@ -192,8 +204,20 @@ impl<'a> Source<'a> {
         for (s, node) in graph.nodes.iter().enumerate() {
             let s = s as u32;
             node.reads().into_iter().for_each(|x| source.read[x as usize] = s);
+            // An argument as the word it is has no value here: only its
+            // reading as a field element has.
+            let word = |x: u32| matches!(graph.nodes[x as usize], FNode::WVar(_));
+            if !matches!(node, FNode::OfWord(_)) && node.reads().into_iter().any(word) {
+                return Err(format!("source node {s} takes an argument as the word it is"));
+            }
             let (value, constant) = match *node {
                 FNode::Const(c) => (field.constant(c), true),
+                FNode::WVar(_) => (Sum::default(), false),
+                FNode::Var(j) => (single(source.argument(j, s)), false),
+                FNode::OfWord(x) => match graph.nodes[x as usize] {
+                    FNode::WVar(j) => (single(source.argument(j, s)), false),
+                    ref other => return Err(format!("the source reads {other:?} as a field element, which is no field arithmetic in a straight line")),
+                },
                 FNode::Input(offset) => {
                     let known = source.data.get(&offset).copied();
                     let atom = known.unwrap_or_else(|| source.atom(s));
@@ -238,6 +262,14 @@ impl<'a> Source<'a> {
         self.atoms.push(node);
         self.since.push(Vec::new());
         self.atoms.len() as u32 - 1
+    }
+
+    /// The atom argument `j` is: node `s`, where that is the first of it.
+    fn argument(&mut self, j: u32, s: u32) -> u32 {
+        let known = self.vars.get(&j).copied();
+        let atom = known.unwrap_or_else(|| self.atom(s));
+        self.vars.insert(j, atom);
+        atom
     }
 
     /// The nodes computed since an atom and before the next product, in
@@ -300,6 +332,12 @@ impl<'a> Source<'a> {
                 FNode::Mul(x, y) if self.constant[y as usize] => {
                     put(&mut terms, x, d.mul_mod(self.value[y as usize].c0, p));
                     'm'
+                }
+                // An argument read as a field element is the word it is
+                // given: two readings of one argument meet there.
+                FNode::OfWord(x) => {
+                    put(&mut terms, x, d);
+                    'd'
                 }
                 // An atom: no equation says what it is.
                 _ => continue,
@@ -415,6 +453,8 @@ pub struct Tally {
 struct Writer<'a> {
     source: Source<'a>,
     words: Vec<Word>,
+    /// The bound of each argument, where the words are a function's body.
+    head: &'a [U256],
     lines: Vec<String>,
     known: Vec<Option<Known>>,
     /// The entry that says a word is a source node, by a tag.
@@ -456,7 +496,13 @@ impl Writer<'_> {
     /// The entry that says `w` is source node `r`, by a tag.
     fn tag(&mut self, w: u32, r: u32) -> Result<u32, String> {
         let known = self.known(w)?.clone();
-        let same_word = |a: u32, b: u32| matches!((self.source.graph.nodes[a as usize], self.source.graph.nodes[b as usize]), (FNode::Input(x), FNode::Input(y)) if x == y);
+        let nodes = &self.source.graph.nodes;
+        // A calldata word, or an argument as a word, read at two nodes: the
+        // entry is about the word.
+        let same_word = |a: u32, b: u32| match (nodes[a as usize], nodes[b as usize]) {
+            (FNode::Input(x), FNode::Input(y)) | (FNode::OfWord(x), FNode::OfWord(y)) => x == y,
+            _ => false,
+        };
         if let Said::Node(s) = known.said {
             if s == r || same_word(s, r) {
                 return Ok(known.entry);
@@ -464,6 +510,22 @@ impl Writer<'_> {
         }
         if let Some(&entry) = self.tagged.get(&(w, r)) {
             return Ok(entry);
+        }
+        // The same argument at another node of the source: an entry of its own.
+        if let Said::Node(s) = known.said {
+            let again = match (nodes[s as usize], nodes[r as usize]) {
+                (FNode::Var(a), FNode::Var(b)) if a == b => Some(format!("{w} val {r} {:x} |", known.bound)),
+                (FNode::OfWord(x), FNode::OfWord(y)) => match (nodes[x as usize], nodes[y as usize]) {
+                    (FNode::WVar(a), FNode::WVar(b)) if a == b => Some(format!("{w} is {y} |")),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(line) = again {
+                let entry = self.emit(line);
+                self.tagged.insert((w, r), entry);
+                return Ok(entry);
+            }
         }
         let (premise, have, bound) = self.premise(w)?;
         let from = if have == single(r) && matches!(known.said, Said::Sum(_)) {
@@ -535,6 +597,19 @@ impl Writer<'_> {
                 let entry = self.emit(format!("{w} word {offset} |"));
                 Known { entry, said: Said::Node(self.source.atoms[atom as usize]), bound: U256::MAX, value: single(atom) }
             }
+            Word::Var(j) => {
+                let atom = *self.source.vars.get(&j).ok_or(format!("the source reads no argument {j}"))?;
+                let s = self.source.atoms[atom as usize];
+                let (entry, bound) = match self.source.graph.nodes[s as usize] {
+                    // The word itself, which the source reads as a field element.
+                    FNode::OfWord(x) => (self.emit(format!("{w} is {x} |")), U256::MAX),
+                    _ => {
+                        let bound = *self.head.get(j as usize).ok_or(format!("argument {j} of the function has no bound"))?;
+                        (self.emit(format!("{w} val {s} {bound:x} |")), bound)
+                    }
+                };
+                Known { entry, said: Said::Node(s), bound, value: single(atom) }
+            }
             Word::MulMod(x, y, _) | Word::Mul(x, y) if !value_of(self, x)?.terms.is_empty() && !value_of(self, y)?.terms.is_empty() => {
                 let (vx, vy) = (value_of(self, x)?, value_of(self, y)?);
                 let key = if vx <= vy { (vx.clone(), vy.clone()) } else { (vy.clone(), vx.clone()) };
@@ -592,7 +667,7 @@ impl Writer<'_> {
                         (format!("{q}:0 {px}"), field.scale(minus, &fx), p, field.scale(minus, &value_of(self, x)?))
                     }
                     Word::Mul(..) => return Err(format!("node {w} of the kernel of words is a product with a number that is not reduced: no rule reads it as a sum")),
-                    Word::Num(_) | Word::Data(_) => unreachable!(),
+                    Word::Num(_) | Word::Data(_) | Word::Var(_) => unreachable!(),
                 };
                 let sum = self.fewer(&value, &by);
                 let equations = self.equations(&by, &sum)?;
@@ -610,6 +685,22 @@ impl Writer<'_> {
 /// The certificate that the kernel of words `ir` computes `outputs` of
 /// `source`, in the text `words` writes, or why none was found.
 pub fn certify(source: &FGraph, outputs: &[u32], ir: &str) -> Result<(String, Tally), String> {
+    // What a kernel returns is reduced.
+    let most = vec![source.modulus - U256::from(1); outputs.len()];
+    let (lines, paired, tally) = entries(source, outputs, ir, &[], &most)?;
+    let paired: Vec<String> = paired.iter().map(u32::to_string).collect();
+    Ok((format!("{}\nO {}\n", lines.join("\n"), paired.join(" ")), tally))
+}
+
+/// The same for the body of a function, whose words `ir` are: its entries
+/// and the entry about each of its results, `next` in `source`. `head` is
+/// the bound of each argument and `most` what each result may be at most.
+pub fn certify_body(source: &FGraph, next: &[u32], ir: &str, head: &[U256], most: &[U256]) -> Result<(Vec<String>, Vec<u32>, Tally), String> {
+    entries(source, next, ir, head, most)
+}
+
+/// The entries, and the entry about each output.
+fn entries(source: &FGraph, outputs: &[u32], ir: &str, head: &[U256], most: &[U256]) -> Result<(Vec<String>, Vec<u32>, Tally), String> {
     let (words, made) = parse(ir)?;
     if made.len() != outputs.len() {
         return Err(format!("the kernel of words returns {} words and the source {}", made.len(), outputs.len()));
@@ -632,6 +723,7 @@ pub fn certify(source: &FGraph, outputs: &[u32], ir: &str) -> Result<(String, Ta
         source: Source::of(source)?,
         known: vec![None; words.len()],
         words,
+        head,
         lines: Vec::new(),
         tagged: HashMap::new(),
         stretch: HashMap::new(),
@@ -642,18 +734,18 @@ pub fn certify(source: &FGraph, outputs: &[u32], ir: &str) -> Result<(String, Ta
         writer.write(w as u32)?;
     }
     let mut paired = Vec::new();
-    for (&o, &w) in outputs.iter().zip(&made) {
+    for ((&o, &w), &most) in outputs.iter().zip(&made).zip(most) {
         let known = writer.known(w)?;
         if known.value != writer.source.value[o as usize] {
             return Err("what the kernel of words returns is not what the source returns: the second graph computes another function".into());
         }
-        if known.bound >= p {
-            return Err(format!("node {w} of the kernel of words is returned and is not reduced"));
+        if known.bound > most {
+            return Err(format!("node {w} of the kernel of words is returned and is not {}", if most < p { "reduced" } else { "within its bound" }));
         }
-        paired.push(writer.tag(w, o)?.to_string());
+        paired.push(writer.tag(w, o)?);
     }
     writer.tally.entries = writer.lines.len();
-    Ok((format!("{}\nO {}\n", writer.lines.join("\n"), paired.join(" ")), writer.tally))
+    Ok((writer.lines, paired, writer.tally))
 }
 
 #[cfg(test)]
@@ -705,6 +797,58 @@ mod tests {
 
         // Act
         let refused = certify(&source, &outputs, &words(4));
+
+        // Assert
+        assert!(refused.is_err_and(|why| why.contains("a product the source does not compute")));
+    }
+
+    /// The same square as the body of a function of `a`, given as a word and
+    /// read as a field element, and `b`, a residue.
+    fn squared_body() -> (FGraph, Vec<u32>) {
+        let mut g = FGraph::over(P);
+        let word = g.node(FNode::WVar(0));
+        let (a, b) = (g.node(FNode::OfWord(word)), g.var(1));
+        let sum = g.add(a, b);
+        let two = g.constant(U256::from(2));
+        let twice = g.mul(sum, two);
+        let base = g.add(twice, a);
+        let square = g.mul(base, base);
+        (g, vec![square])
+    }
+
+    /// A body of words that squares `x * a + 2 * b` of its two arguments.
+    fn body_words(x: u64) -> String {
+        format!("WV 0\nWV 1\nU {P:x}\nU {x:x}\nU 2\nwmulmod 0 3 2\nwmulmod 1 4 2\nwaddmod 5 6 2\nwmulmod 7 7 2\nN 8\n")
+    }
+
+    #[test]
+    fn a_body_computed_another_way_has_its_arguments_for_leaves() {
+        // Arrange: the first argument is any word, the second below p.
+        let (source, next) = squared_body();
+        let (head, most) = ([U256::MAX, P - U256::from(1)], [P - U256::from(1)]);
+
+        // Act
+        let (lines, results, tally) = certify_body(&source, &next, &body_words(3), &head, &most).expect("a certificate");
+
+        // Assert: the word is the source's argument, which it reads as a
+        // field element; the residue is its node, within its bound; and
+        // the result is the source's product.
+        assert_eq!(lines[0], "0 is 0 |");
+        assert_eq!(lines[1], format!("1 val 2 {:x} |", P - U256::from(1)));
+        let last = lines.len() - 1;
+        assert!(lines[last].starts_with(&format!("8 val {} ", next[0])), "{lines:?}");
+        assert_eq!(results, vec![last as u32]);
+        assert_eq!(tally.widest, 1);
+    }
+
+    #[test]
+    fn a_body_that_computes_another_function_is_refused() {
+        // Arrange: the words square 4a + 2b.
+        let (source, next) = squared_body();
+        let (head, most) = ([U256::MAX, P - U256::from(1)], [P - U256::from(1)]);
+
+        // Act
+        let refused = certify_body(&source, &next, &body_words(4), &head, &most);
 
         // Assert
         assert!(refused.is_err_and(|why| why.contains("a product the source does not compute")));
