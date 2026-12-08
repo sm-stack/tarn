@@ -532,7 +532,11 @@ another address, the first call to it in a transaction.
 | A, 16 levels | 314,192 | 517 | 313,675 | 265,042 | 271,066 |
 | A, 20 levels | 391,909 | 517 | 391,392 | 331,242 | 337,864 |
 | A, 32 levels | 624,918 | 517 | 624,401 | 529,842 | 538,258 |
-| A, a level whose index is neither 0 nor 1 (mean of 400) | 145,244 | | | 268,017 | |
+| A, a level whose index is neither 0 nor 1: reverts (mean of 400, depths in turn) | 145,244 | | | 268,017 | 273,870 |
+| A, a sibling at a level not below the modulus: reverts (400) | 153,233 | | | 267,992 | 273,845 |
+| A, both, at two levels: reverts (600) | 103,654 | | | 270,651 | 276,528 |
+| A, a leaf not below the modulus: reverts before any hash (400) | 550 | | | 50 | 5,855 |
+| A, a length or the depth that does not match: reverts before any hash (400 each) | 597 to 623 | | | 133 | 5,938 (the depth) |
 | C, any words | 20,546 | none | 20,546 | 16,964 | 20,031 (the baseline from Solidity: 23,613) |
 | F, `_ln_36`, x = 1.05, y = 2 | 2,022 | 146 | 1,876 | 2,231 | 5,241 |
 | F, `_ln`, x = 2, y = 3 | 2,456 | 146 | 2,310 | 3,182 | 6,192 |
@@ -570,7 +574,8 @@ another address, the first call to it in a transaction.
   requirement in the loop's body is a number in the state (0, 1 or 2
   for the two errors), asked after the loop, so a call that the
   library reverts at a level hashes every level here first (268,017
-  for 145,244); `self.root` and `self.depth` are arguments, in the
+  for 145,244, 267,992 for 153,233 and 270,651 for 103,654: 1.75 to
+  2.6 times the baseline, the three rows of the table that lose); `self.root` and `self.depth` are arguments, in the
   harness too, so two SLOADs are not in the baseline's figure; nothing
   is checked of the call's data, and the runs are on data a decoder
   accepts.
