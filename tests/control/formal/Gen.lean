@@ -31,8 +31,16 @@ def main (args : List String) : IO UInt32 :=
   | "pick-pair" :: rest => Adder.Gen.main Control.pickPair.kernel "Control.pickPair.kernel" ["Control.Plain"] rest
   | "pick-apart" :: rest => Adder.Gen.main Control.pickApart.kernel "Control.pickApart.kernel" ["Control.Plain"] rest
   | "blend-twice" :: rest => Adder.Gen.main Control.blendTwice.kernel "Control.blendTwice.kernel" ["Control.Plain"] rest
+  -- Both forms of `lateSum` are kept: `artifacts/late-sum.form` says which
+  -- the first was laid out from, and `late-sum-called` is the one called.
+  | "late-sum-called" :: rest =>
+    Adder.Gen.main Control.lateSum.kernel "Control.lateSum.kernel" ["Control.Plain"] rest
+      (some "Control.lateSum.denote")
+  | "late-sum-placed" :: rest =>
+    Adder.Gen.main Control.lateSum.placed.kernel "Control.lateSum.placed.kernel" ["Control.Plain"] rest
+      (some "Control.lateSum.placed.denote")
   | "ask-twice" :: rest => Adder.Gen.main Control.askTwice.kernel "Control.askTwice.kernel" ["Control.Plain"] rest
   | "side-ask" :: rest => Adder.Gen.main Control.sideAsk.kernel "Control.sideAsk.kernel" ["Control.Plain"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: gold-rounds, rounds-plain, tower, two-picks, hash-rounds, two-hashes, two-powers-plain-called, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways, pick-pair, pick-apart, blend-twice, ask-twice, side-ask"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: gold-rounds, rounds-plain, tower, two-picks, hash-rounds, two-hashes, two-powers-plain-called, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways, pick-pair, pick-apart, blend-twice, late-sum-called, late-sum-placed, ask-twice, side-ask"
     return 1

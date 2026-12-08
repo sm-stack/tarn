@@ -304,8 +304,16 @@ impl Kernel {
     /// way through the code is dearer: not the costlier path, a turn of a
     /// loop, the way to a revert or a side of a branch. Cheaper on the
     /// costlier path alone, it made a revert of the key check 9 gas dearer.
+    /// Where no copy is laid out, all once more by need (`by_need`): only
+    /// then, so that a kernel that was laid out is laid out as it was, and
+    /// only where a stretch failed that it would try in another order.
     fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
-        self.laid_out(opt, base, label).unwrap_or_else(|| {
+        let again = || {
+            println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
+            self.laid_out(&by_need(opt), base, label)
+        };
+        codegen::order_untried();
+        self.laid_out(opt, base, label).or_else(|| codegen::order_untried().then(again).flatten()).unwrap_or_else(|| {
             eprintln!("{label}: no copy of the kernel could be laid out");
             std::process::exit(1)
         })
@@ -412,6 +420,12 @@ impl Kernel {
         let (built, at) = best?;
         Some((built, lowered.swap_remove(at)?.1))
     }
+}
+
+/// The search as given, with a stretch of no branch that fails in the
+/// order as written tried in the order of what is needed.
+fn by_need(opt: &codegen::Options) -> codegen::Options {
+    codegen::Options { by_need: true, ..*opt }
 }
 
 /// A contract of several functions: a dispatcher on the selector, then each
@@ -599,9 +613,15 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if let Some(placed) = placed {
         let price = |built: &Option<(codegen::Structured, adder::words::Words)>| built.as_ref().map(|(built, _)| cost(built.gas, built.linked().len(), opt.runs));
         println!("{name}: with its functions called");
-        let called = Kernel::of(read_graph(path), share).laid_out(opt, 0, "called");
+        codegen::order_untried();
+        let mut called = Kernel::of(read_graph(path), share).laid_out(opt, 0, "called");
         println!("{name}: with its functions in place");
-        let flat = Kernel::of(read_graph(placed), share).laid_out(opt, 0, "in place");
+        let mut flat = Kernel::of(read_graph(placed), share).laid_out(opt, 0, "in place");
+        if called.is_none() && flat.is_none() && codegen::order_untried() {
+            println!("{name}: neither form laid out: again, with each operation where it is first needed");
+            called = Kernel::of(read_graph(path), share).laid_out(&by_need(opt), 0, "called");
+            flat = Kernel::of(read_graph(placed), share).laid_out(&by_need(opt), 0, "in place");
+        }
         let tell = |built: &Option<(codegen::Structured, adder::words::Words)>| match built {
             Some((built, _)) => format!("{} B, modelled gas {}, cost {}", built.linked().len(), built.gas, cost(built.gas, built.linked().len(), opt.runs)),
             None => "not laid out".to_string(),

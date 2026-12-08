@@ -141,6 +141,7 @@ of the operation that needs them.
 | bytes kept in memory across a loop's head | none | `hash` (`climb`) |
 | a branch, a loop, a jump by a table in a function (`forkVal_in`, `loop_in`, `under_in`, `ways_in`) | none | `control` |
 | copies nothing reads dropped where no arrangement is in reach | none kept: two builds take it and lose | none |
+| each operation where it is first needed, where no copy is laid out (`needed_order`) | none | `control` (`lateSum`: written out, kept by `--placed`, and called) |
 | functions (`call_to`, `seg_in`) | 2: `poseidon2`, `sphincs` | `control` |
 | loops (`loop_sound`, `loop_to`) | 2: `calldata`, `merkle` | `control`, `hash` |
 | a loop several turns at a time, kept | 2: `calldata`, `merkle` | none kept (`climb` as written) |
@@ -522,7 +523,7 @@ times are of a machine doing four things):
 | A | an ordinary function, the example's `poseidonT3` called once a turn | 23 | 2 | three choices in the loop's body, as arithmetic | 165 s (with the hash's hint, since: 158 s for 100 s without) | 11,041 B (13,613 B) | 59 s, 2.05 GB (42 s, 3.00 GB) | 6,354 | no: what a hint for a function's body was held to (2026-12-07, `layers.md`) |
 | C | an ordinary function, a fold over 219 constants | 14 and the constants | 2 | the constants, reduced (since built as they come: the same bytes) | 41 s | 11,082 B | 56 s, 2.35 GB | 10,343 | no: what a source constant not below the modulus was held to (2026-12-07, `layers.md`) |
 | F | an ordinary function, four called | 167 | 1 | nothing | 5.7 s | 2,469 B | 15 s, 1.81 GB | 40,506 | no: what one branch for the choices of one test was held to (2026-12-07, `layout.md`, where its figures after are) |
-| B | an ordinary function, its ten relations called, 77 calldata words | 501 (388 of code) | 2 | the fold that batches the 31 values | refused, 100 s | | | none (each relation alone: 9,001) | yes |
+| B | an ordinary function, its ten relations called, 77 calldata words | 501 (388 of code) | 2 | the fold that batches the 31 values | refused, 100 s (since: 231 s written out, 138 s called) | (3,619 B written out, 4,114 B called) | (13 s, 2.00 GB and 15 s, 1.88 GB) | none (each relation alone: 9,001; since: 9,001 each form) | no: what the order by need was held to (2026-12-08, `layout.md`) |
 
 Gas. A library function is behind an entry written here, as before;
 `MiMCSponge` is a contract of its own and has no entry to take off.
@@ -557,7 +558,7 @@ another address, the first call to it in a transaction.
 | F, x = 0 | 227 | 146 | 81 | 1,818 | not run |
 | F, `BAL#006` (x out of range), the mean of its inputs | 320 | | | 1,600 | 4,458 |
 | F, `BAL#008` (the product out of range), the mean of its inputs | 1,688 | | | 1,738 | 4,596 |
-| B, the library's code called directly | 38,120 | 5,585 | 32,535 | no code | no code (the library asked by a contract, as its verifier does: 47,278) |
+| B, the library's code called directly | 38,120 | 5,585 | 32,535 | no code (since: 7,711 written out, 8,264 called) | no code (since: 16,869 and 17,422; the library asked by a contract, as its verifier does: 47,278) |
 
 - A, by level: the baseline pays 19,429 a level (the slope from 16 to
   20; the library alone is 18,049 as deployed, and the Solidity around
@@ -654,6 +655,23 @@ another address, the first call to it in a transaction.
   word (read from `structured.rs`, the stack at the operation was not
   printed). The second is `layout.md`'s way c, a calldata word read
   again where it is needed.
+- B, laid out since (2026-12-08, `layout.md`: each operation where it
+  is first needed; the source as it was). The stack was printed where
+  each build stopped, and what filled it was not the calldata words:
+  called, the 31 results of the ten calls, each read once by the batch
+  and all made before it; written out and as written, the same 31
+  values. The remedy is an order and no memory, tried only where no
+  copy is laid out. Written out it is 3,619 B and 7,711 gas, called
+  4,114 B and 8,264: 0.24 and 0.25 of the library less its entry
+  (32,535), 0.30 and 0.32 of the ten relations less theirs (25,458),
+  and 567 and 661 over the ten as kernels of their own (7,144 and
+  7,603 below), which is the batch. It has one path, and no input on
+  which it loses in gas. Where it differs from the library is what it
+  was: a word at or above the modulus, on which the function read
+  here is another (below), and those calls are not among the 9,001.
+  The shared copy of either form is still refused, so the code reads
+  a calldata word at each reader and shares nothing between
+  relations.
 - B, what was written again, and it was Lean's kernel that refused, not
   the reader. The library's loop that batches, `accumulator +
   evaluations[i] * challenges[i - 1]` over 30, was first a `foldl` over
@@ -701,7 +719,8 @@ another address, the first call to it in a transaction.
   CODECOPY and 3,760 on its 252 MULMODs and 218 ADDMODs (`evmrun
   prof`). Estimated and not measured: the whole function at about
   8,000, the ten above and the 30 products and sums of the batch,
-  if reaching the 77 words cost nothing.
+  if reaching the 77 words cost nothing. Measured since: 7,711
+  written out and 8,264 called.
 - Whether a call's cost is buried, of the three that built: A pays the
   first call to another address, 2,600, and what its contract copies,
   out of 20,000 a level; C pays 3,067 on 17,000 and stays 0.85 of its
@@ -713,7 +732,7 @@ By what stopped or cost each, of the four:
 
 | What | Function | Was it known |
 |---|---|---|
-| a stack out of reach where calldata words are many | B | yes for `computeSwapStep` (`layout.md`, a and c); B is a second function |
+| a stack out of reach where calldata words are many | B | yes for `computeSwapStep` (`layout.md`, a and c); B is a second function. Since: B's was the order of its operations, and it is laid out |
 | two branches for two values of one test, and what every side reads computed before any | F | the first, yes (`layout.md`, b); the second is the same change |
 | a requirement in a loop's body | A (a flag in the state, asked after the loop) | yes (`control-flow.md`) |
 | a choice in a loop's body | A (written as arithmetic) | yes, with its message |

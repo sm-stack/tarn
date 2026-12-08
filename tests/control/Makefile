@@ -42,6 +42,8 @@ PAIR    := d3e0b781
 APART   := ec9ae42d
 # blendTwice(uint256,uint256)
 BLEND   := 672c1030
+# lateSum(uint256)
+LATE    := 60ae2e0e
 # askTwice(uint256,uint256)
 ASK     := 98c4cac9
 # sideAsk(uint256,uint256)
@@ -154,6 +156,14 @@ tamper: lean
 	cd formal && $(GEN) blend-twice tamper-calls Control.BlendTwiceCallsTamper ../artifacts/blend-twice.hex ../artifacts/blend-twice.ir ../artifacts/blend-twice.plan BlendTwiceCallsTamper.lean return result back
 	cd formal && $(GEN) blend-twice tamper-facts Control.BlendTwiceFactsTamper Control.BlendTwiceArtifact ../artifacts/blend-twice.hex ../artifacts/blend-twice.ir ../artifacts/blend-twice.facts BlendTwiceFactsTamper.lean
 	cd formal && lake env lean BlendTwiceCallsTamper.lean && lake env lean BlendTwiceFactsTamper.lean
+	# A kernel laid out with each operation where it is first needed, in
+	# the form the optimizer kept and with its function called: the facts
+	# of each kernel of words, and of the second the cases of a call, its
+	# calls being made where the fold comes to them.
+	cd formal && $(GEN) late-sum-$$(cat ../artifacts/late-sum.form) tamper-facts Control.LateSumFactsTamper Control.LateSumArtifact ../artifacts/late-sum.hex ../artifacts/late-sum.ir ../artifacts/late-sum.facts LateSumFactsTamper.lean
+	cd formal && $(GEN) late-sum-called tamper-calls Control.LateSumCalledCallsTamper ../artifacts/late-sum-called.hex ../artifacts/late-sum-called.ir ../artifacts/late-sum-called.plan LateSumCalledCallsTamper.lean return result back
+	cd formal && $(GEN) late-sum-called tamper-facts Control.LateSumCalledFactsTamper Control.LateSumCalledArtifact ../artifacts/late-sum-called.hex ../artifacts/late-sum-called.ir ../artifacts/late-sum-called.facts LateSumCalledFactsTamper.lean
+	cd formal && lake env lean LateSumFactsTamper.lean && lake env lean LateSumCalledCallsTamper.lean && lake env lean LateSumCalledFactsTamper.lean
 	# One condition required twice: the facts of its kernel of words, a
 	# requirement said to be on another node among them.
 	cd formal && $(GEN) ask-twice tamper-facts Control.AskTwiceFactsTamper Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts AskTwiceFactsTamper.lean
@@ -194,6 +204,8 @@ cost: diff
 	$(EVMRUN) cost artifacts/pick-pair.hex artifacts/pick-pair.gas 3 1000 $(PAIR) cap:0:4
 	$(EVMRUN) cost artifacts/pick-apart.hex artifacts/pick-apart.gas 3 1000 $(APART) cap:0:4 path:any
 	$(EVMRUN) cost artifacts/blend-twice.hex artifacts/blend-twice.gas 2 1000 $(BLEND)
+	$(EVMRUN) cost artifacts/late-sum.hex artifacts/late-sum.gas 1 1000 $(LATE)
+	$(EVMRUN) cost artifacts/late-sum-called.hex artifacts/late-sum-called.gas 1 1000 $(LATE)
 	$(EVMRUN) cost artifacts/ask-twice.hex artifacts/ask-twice.gas 2 1000 $(ASK) cap:1:3
 	$(EVMRUN) cost artifacts/side-ask.hex artifacts/side-ask.gas 2 1000 $(SIDE) cap:0:4 cap:1:4
 
@@ -266,6 +278,12 @@ diff: tools harness
 	# then a divisor of 0 to 2, of which a third reverts.
 	$(EVMRUN) diff $(OUT)/AskTwice.json artifacts/ask-twice.hex 2 5000 $(ASK)
 	$(EVMRUN) diff $(OUT)/AskTwice.json artifacts/ask-twice.hex 2 5000 $(ASK) cap:1:3
+	# Twenty words each read once, long after they are made, in both forms:
+	# any word, then a number of 0 to 3.
+	$(EVMRUN) diff $(OUT)/LateSum.json artifacts/late-sum.hex 1 5000 $(LATE)
+	$(EVMRUN) diff $(OUT)/LateSum.json artifacts/late-sum.hex 1 5000 $(LATE) cap:0:4
+	$(EVMRUN) diff $(OUT)/LateSum.json artifacts/late-sum-called.hex 1 5000 $(LATE)
+	$(EVMRUN) diff $(OUT)/LateSum.json artifacts/late-sum-called.hex 1 5000 $(LATE) cap:0:4
 	# A choice between outcomes, each side with a requirement of its own:
 	# any words, of which the side that subtracts reverts with its error;
 	# then numbers of 0 to 3, where the side that divides reverts on 0.
@@ -276,7 +294,7 @@ regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart blend-twice blend-hint ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart blend-twice blend-hint late-sum late-sum-placed ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
@@ -286,6 +304,13 @@ regen: tools
 	# function is laid out as that graph computes it where that is cheaper
 	# and a certificate is found.
 	$(ADDER) lean out/blend-twice.graph artifacts blend-twice --hint out/blend-hint.graph
+	# A kernel no copy of which is laid out in the order as written, in
+	# either form: both are laid out again with each operation where it is
+	# first needed, and the cheaper kept (`late-sum.form`). Then the form
+	# that calls alone, which is not the one kept: the test of a call
+	# made where its results are needed.
+	$(ADDER) lean out/late-sum.graph artifacts late-sum --placed out/late-sum-placed.graph
+	$(ADDER) lean out/late-sum.graph artifacts late-sum-called
 	$(MAKE) proofs
 
 # Each kernel with functions laid out both ways, with its functions called
@@ -314,6 +339,8 @@ proofs:
 	cd formal && $(GEN) pick-pair structured Control.PickPairArtifact ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.facts ../artifacts/pick-pair.plan Control/PickPairArtifact.lean
 	cd formal && $(GEN) pick-apart structured Control.PickApartArtifact ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.facts ../artifacts/pick-apart.plan Control/PickApartArtifact.lean
 	cd formal && $(GEN) blend-twice structured Control.BlendTwiceArtifact ../artifacts/blend-twice.hex ../artifacts/blend-twice.ir ../artifacts/blend-twice.facts ../artifacts/blend-twice.plan Control/BlendTwiceArtifact.lean
+	cd formal && $(GEN) late-sum-$$(cat ../artifacts/late-sum.form) structured Control.LateSumArtifact ../artifacts/late-sum.hex ../artifacts/late-sum.ir ../artifacts/late-sum.facts ../artifacts/late-sum.plan Control/LateSumArtifact.lean
+	cd formal && $(GEN) late-sum-called structured Control.LateSumCalledArtifact ../artifacts/late-sum-called.hex ../artifacts/late-sum-called.ir ../artifacts/late-sum-called.facts ../artifacts/late-sum-called.plan Control/LateSumCalledArtifact.lean
 	cd formal && $(GEN) ask-twice structured Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts ../artifacts/ask-twice.plan Control/AskTwiceArtifact.lean
 	cd formal && $(GEN) side-ask structured Control.SideAskArtifact ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.facts ../artifacts/side-ask.plan Control/SideAskArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean

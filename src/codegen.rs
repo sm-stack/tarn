@@ -68,11 +68,15 @@ pub struct Options {
     /// Set by the layout of a kernel with more than one loop: the search
     /// for the state a loop starts from may go as deep as a call's.
     pub deep_entry: bool,
+    /// Set where no copy of a kernel was laid out: a stretch with no
+    /// branch that fails in the order as written is tried with each
+    /// operation where the first that reads it needs it (`needed_order`).
+    pub by_need: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false }
     }
 }
 
@@ -81,6 +85,25 @@ thread_local! {
     /// layouts it has looked at while arranging operands. A limit on this
     /// stands for a limit on time, and gives the same build on any machine.
     static WORK: Cell<u64> = const { Cell::new(0) };
+}
+
+thread_local! {
+    /// Whether a stretch failed that the order by need might lay out,
+    /// since this was last read: what `Options::by_need` would try.
+    static UNTRIED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes that a stretch failed which another order of its operations
+/// might lay out.
+fn untried() {
+    UNTRIED.with(|untried| untried.set(true));
+}
+
+/// Whether some stretch failed, since this was last asked, that
+/// `Options::by_need` would try in another order. Where none did, building
+/// again by need gives the same failure.
+pub fn order_untried() -> bool {
+    UNTRIED.with(|untried| untried.replace(false))
 }
 
 /// Swaps as deep as the EVM has.

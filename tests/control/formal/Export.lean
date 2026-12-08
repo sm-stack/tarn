@@ -27,9 +27,11 @@ def main (args : List String) : IO UInt32 := do
   | ["pick-apart"] => Adder.exportGraph Control.pickApart.kernel
   | ["blend-twice"] => Adder.exportGraph Control.blendTwice.kernel
   | ["blend-hint"] => Adder.exportGraph Control.blendHint.kernel
+  | ["late-sum"] => Adder.exportGraph Control.lateSum.kernel
+  | ["late-sum-placed"] => Adder.exportGraph Control.lateSum.placed.kernel
   | ["ask-twice"] => Adder.exportGraph Control.askTwice.kernel
   | ["side-ask"] => Adder.exportGraph Control.sideAsk.kernel
   | _ =>
-    IO.eprintln "usage: <kernel>, one of: rounds, gold-rounds, rounds-plain, tower, tower-flat, two-picks, two-picks-flat, hash-rounds, two-hashes, two-powers-plain, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways, pick-pair, pick-apart, blend-twice, blend-hint, ask-twice, side-ask"
+    IO.eprintln "usage: <kernel>, one of: rounds, gold-rounds, rounds-plain, tower, tower-flat, two-picks, two-picks-flat, hash-rounds, two-hashes, two-powers-plain, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways, pick-pair, pick-apart, blend-twice, blend-hint, late-sum, late-sum-placed, ask-twice, side-ask"
     return 1
   return 0

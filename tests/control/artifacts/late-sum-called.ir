@@ -1,0 +1,81 @@
+B
+WV 0
+WV 1
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+wadd 0 1
+xor 0 1
+wmul 3 4
+wmul 0 1
+wadd 6 1
+N 5 7
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 4
+U 3
+U 1
+wcall 0 0 1 3
+wcall 0 1 1 3
+U 2
+wcall 0 0 1 6
+wcall 0 1 1 6
+wcall 0 0 1 2
+wcall 0 1 1 2
+U 4
+wcall 0 0 1 11
+wcall 0 1 1 11
+U 5
+wcall 0 0 1 14
+wcall 0 1 1 14
+U 6
+wcall 0 0 1 17
+wcall 0 1 1 17
+U 7
+wcall 0 0 1 20
+wcall 0 1 1 20
+U 8
+wcall 0 0 1 23
+wcall 0 1 1 23
+U 9
+wcall 0 0 1 26
+wcall 0 1 1 26
+U a
+wcall 0 0 1 29
+wcall 0 1 1 29
+wmul 4 2
+wadd 32 5
+wmul 33 2
+wadd 34 7
+wmul 35 2
+wadd 36 8
+wmul 37 2
+wadd 38 9
+wmul 39 2
+wadd 40 10
+wmul 41 2
+wadd 42 12
+wmul 43 2
+wadd 44 13
+wmul 45 2
+wadd 46 15
+wmul 47 2
+wadd 48 16
+wmul 49 2
+wadd 50 18
+wmul 51 2
+wadd 52 19
+wmul 53 2
+wadd 54 21
+wmul 55 2
+wadd 56 22
+wmul 57 2
+wadd 58 24
+wmul 59 2
+wadd 60 25
+wmul 61 2
+wadd 62 27
+wmul 63 2
+wadd 64 28
+wmul 65 2
+wadd 66 30
+wmul 67 2
+wadd 68 31
+O 69

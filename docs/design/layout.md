@@ -515,6 +515,129 @@ old binary and then the new one, on a machine doing nothing else
   where the read is the last (`tidy`, used only where a loop starts),
   which changes the rank of every schedule.
 
+## Each operation where it is first needed, where no copy is laid out
+
+The Honk verifier's relations (B of `testing.md`) are arithmetic with no
+choice, and no copy of either kernel the reader writes was laid out.
+Diagnosed on 2026-12-08, before anything was built: the stack at each
+place a build stops (`ADDER_DBG` in a scratch copy of the optimizer,
+which prints the stack with the reads each value has left).
+
+- Why keeping values in memory (`Builder::spilled`, `--spill`) did not
+  save it. With the relations called it is never tried: `emit_shaped`
+  tries it for a kernel with no loop, no choice and that is no
+  function's body, and a call is a loop with no count, so neither the
+  kernel that calls nor a body is one. With the relations written out it
+  is tried, and takes none of what fills the stack: its candidates are
+  the values computed and read twice or more, the most read first, up
+  to sixteen. A calldata word and a value read once are not among them.
+- What lies on the stack where each stops:
+
+  | Form, copy | Stops at | On the stack | The operand out of reach |
+  |---|---|---|---|
+  | called, as written (the kernel's own code) | operation 20, the first of the batch | 32: the 31 results of the ten calls, each read once, and the modulus | the first result read, of the second call, 27 deep |
+  | called, shared (function 5, the relation of six results) | operation 34 of the body | 21: the argument, the return address, the modulus, a constant, 5 calldata words (4 read once more), 12 computed (6 read once more, 4 several times, 2 copies nothing reads) | the argument, read once, under the return address: 19 deep with the two copies dropped |
+  | written out, shared | operation 23, the first that is not a load or a reduction | 29: 12 calldata words with 4 to 23 reads left, the 11 reductions of calldata words, each read once, 4 constants, the modulus twice | a constant, 27 deep |
+  | written out, as written | operation 793, the first of the batch | 40: 31 computed values each read once (the 31 the batch sums), the modulus three times, a calldata word, 5 copies nothing reads | the first value the batch reads, 36 deep |
+
+- Which taken down would reach. Called: ten of the 31 results, but a
+  result arrives on the stack from the call, so each costs a store and
+  a load, 12 gas, where waiting costs nothing; or two of the 19 in the
+  body. Written out and shared: the eleven reductions, were they made
+  where they are read; the sixteen tries all stop at operation 23, for
+  by then nothing a candidate is has been computed. Written out as
+  written: fourteen or more of the 31, none a candidate; with one to sixteen
+  values kept the build stops at operation 708 or at 795 to 809, a
+  store further each time.
+- So the wall is not the number of values a path needs at once but the
+  order: in three of the four a value read once is made long before
+  its reader. The source says so: the library fills an array of 31 and
+  then batches it, and a relation computes its parts before it sums
+  them. The order there was (`Variant::late`, `late_order`) was not the
+  remedy as it stood: it is tried only for a kernel that branches, and
+  it moves an operation to before the branch or the call that reads
+  it, which in a kernel with neither moves nothing (tried: the same
+  two operations, 23 and 793).
+
+What was built, in `structured.rs` and `main.rs` alone:
+
+- `needed_order`: from the words returned back, each operation is run
+  where the first that reads it needs it, and of the operands of one
+  operation the one at the end of the longest chain first. The results
+  of a call are made together where the first is needed, so a call is
+  made where the batch comes to it. Not for a kernel with a
+  requirement, a loop, a choice or a hash, which are laid out by the
+  place of an operation.
+- It is tried only where no copy of the kernel was laid out
+  (`Options::by_need`, set by `Kernel::structured`, and by `--placed`
+  where neither form was): then every copy is laid out again, and a
+  stretch with no branch that fails in the order as written is tried in
+  this one. A kernel that was laid out is laid out as it was: a build
+  that failed at six slots and was made with swaps to any depth, or a
+  shared copy that failed beside one as written, does not come to be
+  and win. And only where some stretch failed that has such an order
+  (`order_untried`): a kernel refused for another reason is refused
+  once, in the time it took before.
+- `Check.lean`, `Sound.lean` and `Gen.lean` are not touched: the
+  checker follows the code in whatever order it computes.
+- The artifacts: every `regen` command's builds, with the binary of
+  `26acfc5` and with this one, one after the other. With this one all
+  62 codes kept are the bytes kept, and all 317 files beside them.
+  With the older one 58 are: `pickApart` and `blendTwice` are what
+  two changes since made them, and `lateSum` is refused. All the
+  builds took 921.7 s with the older and 1,006.4 s with this one: 74
+  of the 85 s are `lateSum`'s two, which the older refuses in 58 s
+  and this one lays out in 132. The rest is the machine: T3 was 168.7
+  and 177.9 in that run, and alone, with four binaries in turn and
+  the first again, 170.8, 171.5, 170.7, 169.3 and 169.2.
+- B, the source as it was, each form built alone (`adder lean`, the
+  binary before and after, one after the other; the proof file with
+  `/usr/bin/time -l lake env lean`):
+
+  | Form | Before | After | Proof file | Calls that agree |
+  |---|---|---|---|---|
+  | written out | refused, 124 s | 3,619 B, 7,711 gas, 231 s; the copy as written | 13.3 s, 2.00 GB | 9,001 |
+  | called | refused, 62 s | 4,114 B, 8,264 gas, 138 s; the copy as written | 14.6 s, 1.88 GB | 9,001 |
+
+  Each agrees with the library called directly on the 9,001 calls of
+  residues (38,120 gas there; 32,535 less its entry, which decodes the
+  77 words into memory), every call at its model's price, and from a
+  contract that asks it, 16,869 and 17,422 for the 47,278 of one that
+  asks the library. The theorem of each is of the function as written
+  and depends on `propext` and `Quot.sound`. On a word at or above the
+  modulus the function read here is not the library's, as before
+  (`testing.md`): the first of the 1,000 calls of any words differs.
+  The ten relations as kernels of their own came to 7,144 written out
+  and 7,603 called: the batch, 30 products and sums and what reaching
+  31 values costs, is 567 and 661 more.
+- What still does not build of B: the shared copy of either form.
+  Called, function 5 stops in the new order too, at operation 33 for
+  34 (its stack there was not printed). Written out, the
+  shared copy stops at operation 83 in the new order with 21 on the
+  stack: 13 calldata words, 12 of them kept for later reads, 4
+  constants, 3 values read once, and the modulus the operation needs
+  at the bottom. That is way c, a calldata word read again, which is
+  not in. So the code kept reads a calldata word where each reader
+  stands, 6 gas for the 3 of a copy, and shares nothing between
+  relations.
+- The others at the same wall, each built with the binary before and
+  after: `computeSwapStep` with its requirements hoisted is refused at
+  operations 3 and 4 as before, in 44 s for 44; `getNextSqrtPriceFromInput`
+  is refused at 92 and 126 as before, in 25 s for 25; the leanSPHINCS
+  `verify` with `accepts` written out is laid out as before, the same
+  bytes (3,833 B, 99,437 in the model). The first two branch, and a
+  kernel that branches is not tried in this order; the third has loops.
+- The tests are `lateSum` of `tests/control`, ten calls and then their
+  twenty results folded from the first: `late-sum`, by `--placed`,
+  where neither form is laid out, both are built again and the one
+  written out is kept (245 B, 628 gas, for 227 B and 1,005 called);
+  and `late-sum-called`, the form that calls, alone. The binary before
+  refuses both forms. Solidity's is 111 B and 1,453 gas a call.
+- Not done: the order by need as one more layout of a kernel that
+  builds as written, kept where it is cheaper. It would change
+  artifacts, and whether any gains was not measured. A kernel that
+  branches, requires or loops is not given this order.
+
 ## A level of a tree beside the verifier's own code
 
 Measured on the leanSPHINCS verifier's first known answer on 2026-12-06
@@ -1343,7 +1466,8 @@ of the tree again.
   is. The choice of one test in a region inside (below) and d are put
   off: both are for `computeSwapStep`, and a function of that size has
   nothing to gain as a contract of its own. The next wall taken is
-  B's.
+  B's, and it was not this one: "Each operation where it is first
+  needed" above. The row of B in the table is of its shared copy.
 - What the stack holds, and what would take it off, not built and not
   counted:
   - The results of calls made before the branches their results lie

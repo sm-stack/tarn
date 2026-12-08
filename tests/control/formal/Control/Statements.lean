@@ -13,7 +13,8 @@ generated artifact files need no review: Lean's kernel checks them.
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
 `landWays_bytecode`, `pickPair_bytecode`, `pickApart_bytecode`,
-`blendTwice_bytecode`, `askTwice_bytecode` and `sideAsk_bytecode` state
+`blendTwice_bytecode`, `lateSum_bytecode`, `lateSumCalled_bytecode`,
+`askTwice_bytecode` and `sideAsk_bytecode` state
 ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
@@ -41,6 +42,8 @@ import Control.LandWaysArtifact
 import Control.PickPairArtifact
 import Control.PickApartArtifact
 import Control.BlendTwiceArtifact
+import Control.LateSumArtifact
+import Control.LateSumCalledArtifact
 import Control.AskTwiceArtifact
 import Control.SideAskArtifact
 
@@ -358,6 +361,36 @@ theorem blendTwice_bytecode (cd : Call) :
 /-- info: 'Control.blendTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms blendTwice_bytecode
+
+/-! A function whose values are each read once, long after they are made
+    (`Control/Plain.lean`: `lateSum`, with `twoOf`), laid out with each
+    operation where the first that reads it needs it. Two codes, both
+    stated of `lateSum` as written: the first from whichever of the two
+    kernels the optimizer found cheaper, as `twoPowersPlain`'s, the
+    second from the kernel that calls `twoOf`. In what order a code
+    computes is in no statement. A plain function of words: no modulus. -/
+
+/-- The bytes compiled from `lateSum`, in the form the optimizer kept. -/
+def lateSumCode : List Nat := LateSumArtifact.code
+
+/-- On every call the code returns `lateSum` of the argument word. -/
+theorem lateSum_bytecode (cd : Call) : Returns cd lateSumCode [lateSum (cd 4)] :=
+  LateSumArtifact.function cd
+
+/-- info: 'Control.lateSum_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms lateSum_bytecode
+
+/-- The bytes compiled from `lateSum` with `twoOf` called. -/
+def lateSumCalledCode : List Nat := LateSumCalledArtifact.code
+
+/-- On every call that code too returns `lateSum` of the argument word. -/
+theorem lateSumCalled_bytecode (cd : Call) : Returns cd lateSumCalledCode [lateSum (cd 4)] :=
+  LateSumCalledArtifact.function cd
+
+/-- info: 'Control.lateSumCalled_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms lateSumCalled_bytecode
 
 /-! One condition required twice (`Control/Plain.lean`: `askTwice`, with
     `checkedDiv`, a helper that requires and is given what follows it).

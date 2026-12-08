@@ -1648,6 +1648,19 @@ fn part_lengths(low: &Lowered, l: u32) -> Option<Vec<u8>> {
 fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
     let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
     if !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+        // With no branch the order as written is the only one tried, until
+        // no copy of the kernel is laid out (`Options::by_need`): then, where
+        // it fails, each operation is run where the first that reads it
+        // needs it. A value read once, long after the source computes it,
+        // does not wait on the stack under what is computed between.
+        if as_written.is_err() && needed_order(low).is_some() {
+            if !opt.by_need {
+                super::untried();
+            } else if let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, Variant { needed: true, ..Variant::default() }) {
+                built.notes = vec!["laid out with each operation where it is first needed".into()];
+                return Ok(built);
+            }
+        }
         return as_written;
     }
     // A kernel that branches is laid out again with what a branch reads
@@ -1661,7 +1674,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
     let none_dearer = |new: &Structured, old: &Structured| new.paths.len() == old.paths.len() && new.paths.iter().zip(&old.paths).all(|(new, old)| new <= old);
     let mut best = as_written;
     let first: Option<(u64, Vec<u32>)> = best.as_ref().ok().map(|built| (built.gas, built.paths.clone()));
-    let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0, together: false });
+    let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0, ..Variant::default() });
     for variant in all {
         let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) else { continue };
         if best.as_ref().map_or(true, |kept| price(&built) < price(kept) && (built.gas < kept.gas || none_dearer(&built, kept))) {
@@ -1716,6 +1729,10 @@ struct Variant {
     /// reads it, and not where the source wrote it: what a later branch
     /// reads does not lie on the stack through an earlier one.
     late: bool,
+    /// Each operation is run where the first that reads it needs it, from
+    /// the words returned back (`needed_order`): for a kernel with no
+    /// branch, whose operations `late` leaves where they are.
+    needed: bool,
     /// A part that hashes on more than one side of the branches take, the
     /// same word at the same place, is stored once before the first
     /// branch: each side that hashes finds it, and a side that does not
@@ -1885,6 +1902,65 @@ fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usi
     }
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by_key(|&id| (anchor[id], id));
+    (order != (0..n).collect::<Vec<_>>()).then_some(order)
+}
+
+/// The order of `low`'s operations with each run where the first that reads
+/// it needs it, from the words returned back: of the operands of one
+/// operation, the one at the end of the longest chain first, so that the
+/// fewest values wait on the stack for the others. The results of a call
+/// are made together, where the first of them is needed. `late_order`
+/// moves an operation to before the branch or the call that reads it, and
+/// in a kernel with neither moves nothing. None where this is the order
+/// as written, or where the kernel has what is laid out by the place of
+/// an operation: a branch, a requirement, a loop, a hash.
+fn needed_order(low: &Lowered) -> Option<Vec<usize>> {
+    let n = low.ops.len();
+    let placed_by_order = |op: &LOp| {
+        matches!(op, LOp::Ite(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_) | LOp::Pick(..) | LOp::Turns)
+    };
+    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(placed_by_order) {
+        return None;
+    }
+    let reads = |id: usize| -> Vec<usize> {
+        match low.ops[id] {
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().map(|&x| x as usize).collect(),
+            op => op.reads(low.word[id]).into_iter().map(|(x, _)| x as usize).collect(),
+        }
+    };
+    let mut height = vec![0usize; n];
+    for id in 0..n {
+        height[id] = reads(id).iter().map(|&x| height[x] + 1).max().unwrap_or(0);
+    }
+    // What is read from the call or pushed is made where it is first read
+    // whatever its place (`Builder::load`): it keeps the place it has.
+    let leaf = |op: &LOp| matches!(op, LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::Word(_) | LOp::Num(_));
+    let mut placed: Vec<bool> = low.ops.iter().map(leaf).collect();
+    let mut order: Vec<usize> = (0..n).filter(|&id| placed[id]).collect();
+    let mut todo: Vec<(usize, bool)> = low.outputs.iter().rev().map(|&o| (o as usize, false)).collect();
+    while let Some((id, ready)) = todo.pop() {
+        if placed[id] {
+            continue;
+        }
+        if ready {
+            let together: Vec<usize> = match low.ops[id] {
+                LOp::LoopOut(l, _) => (0..n).filter(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect(),
+                _ => vec![id],
+            };
+            together.iter().for_each(|&i| placed[i] = true);
+            order.extend(together);
+            continue;
+        }
+        todo.push((id, true));
+        // The last pushed is the first made: the tallest, and of two as
+        // tall the one written first.
+        let mut operands = reads(id);
+        operands.reverse();
+        operands.sort_by_key(|&x| height[x]);
+        todo.extend(operands.into_iter().filter(|&x| !placed[x]).map(|x| (x, false)));
+    }
+    // What no word returned reads, after everything.
+    order.extend((0..n).filter(|&id| !placed[id]));
     (order != (0..n).collect::<Vec<_>>()).then_some(order)
 }
 
@@ -2428,9 +2504,10 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     if variant.together && (variant.late || variant.ways) {
         return Err("the choices of one test as one branch are laid out in the order as written, with no jump by a table".into());
     }
-    let order: Vec<usize> = match variant.late {
-        true => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
-        false => (0..n).collect(),
+    let order: Vec<usize> = match (variant.late, variant.needed) {
+        (true, _) => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
+        (false, true) => needed_order(low).ok_or("the order as written is the only one")?,
+        (false, false) => (0..n).collect(),
     };
     // Where each requirement is tested: after the operation that makes its
     // node, or inside the sides of the branch that chooses it.
