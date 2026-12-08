@@ -1,0 +1,262 @@
+# Packaging: a contract of its own, handed to a Solidity project
+
+A design, written on 2026-12-08, and nothing of it is built. What a user
+is given beside the code and its theorem, how the code gets to an
+address, how Solidity calls it, what says the code at the address is the
+code proved, and what the theorem covers of all that. The inlined form
+is `verbatim.md`'s and is not this.
+
+Every figure was measured in revm (Osaka) with `evmrun`, on the codes of
+`examples/mimc` (C), `examples/imt` (A) and the held-out Honk relations
+(B, `testing.md`), from contracts written for this evaluation under
+`.context/heldout/packaging`, which git ignores (solc 0.8.34, via-IR,
+500 runs). Nothing was sent to a chain or a testnet.
+
+## What a user is given
+
+1. The runtime code, `<name>.hex`: the bytes the theorem is about. It is
+   there today.
+2. The init code, `<name>.init.hex`: ten bytes and the runtime code.
+
+       61 LLLL   PUSH2 the length
+       80        DUP1
+       60 0a     PUSH1 10, where the runtime code begins
+       5f 39     PUSH0 CODECOPY
+       5f f3     PUSH0 RETURN
+
+3. A Solidity file, `I<Name>.sol`: the interface, the address the init
+   code gets by CREATE2 (below), the hash of the runtime code, and one
+   function that requires the code at the address to have that hash.
+4. The theorem: the example's `Statements.lean` and its artifact file,
+   as today.
+5. A forge script that deploys, and a forge test that deploys locally
+   and compares.
+
+## Who writes the init code, and what answers for it
+
+`adder` writes it, and `adder` is not trusted. Nothing has to answer for
+the init code itself: the theorem is about the runtime bytes, so the one
+thing to establish is that the code at the address is those bytes, by
+whatever road it came there.
+
+- The theorem's bytes and the file. The artifact file states the code
+  as one number written in hex, `codeNat`, with its length; the theorem
+  is about `bytesOf codeLen codeNat`. That literal and `<name>.hex` are
+  the same text, and `make pack` would compare them (`cmp`), as it
+  would compare the tail of the init code.
+- The file and the chain. EXTCODEHASH of the address equals the
+  Keccak-256 of `<name>.hex`. Three places it can be asked, and the
+  design gives all three:
+  - once, in the constructor of the contract that calls (or in its
+    initializer): nothing at run time;
+  - in the deploy script and the forge test, off the chain: `cast code`
+    beside the file is the same check by the bytes themselves;
+  - at each call: 122 gas over the call on C (20,153 for 20,031,
+    measured), since the hash's read pays the first access to the
+    address and the call that follows is warm. With another code at the
+    address the call reverts (run: the generator's code there, 2,750
+    gas).
+- Once is enough. A code at an address does not change: the code proved
+  has no instruction that writes state, calls or destroys (the model
+  has none, and the checker refuses a code that reaches a byte it does
+  not know), and since EIP-6780 no code is removed after the
+  transaction that made it.
+- What this rests on and no theorem says: that two codes do not share a
+  Keccak-256 (the hash is a parameter of every theorem here), the tool
+  or the person that computed the constant (anyone can again: `cast
+  keccak`), and the chain running the ten bytes as revm does.
+
+Run here: the init codes of C and A through CREATE2 from a contract, in
+revm. The code at the new address has the hash of the runtime file and
+its length, both: 11,082 B and 13,613 B. The creation took 2,251,169 and
+2,758,594 gas over the same call creating nothing, of which the 200 a
+byte are 2,216,400 and 2,722,600; a transaction adds its own 21,000 and
+its data.
+
+## Whether CREATE2 is needed
+
+Not for the proof: the hash check holds for a code at any address, and
+the caller can take the address as a constructor argument and keep it
+`immutable`, which costs a call what a constant costs.
+
+It is what makes the address a constant in the source:
+
+- Through the deterministic deployment proxy (`0x4e59...956C`;
+  poseidon-solidity's address is made this way, by its README, which
+  was not run here) with a fixed salt, the address
+  is a function of the init code alone: the same on every chain, known
+  before anything is deployed, and written into `I<Name>.sol` by the
+  tool. Anyone may deploy it; nobody can put other code there.
+- An external library function is linked at an address when the caller
+  is compiled, so that shape needs the address beforehand.
+- The address then answers for the code by itself, as far as the proxy
+  on that chain is the proxy. The hash check is still written: it costs
+  nothing at run time and does not rest on the proxy.
+
+So: CREATE2 through the proxy by default, the address and the hash both
+in the file, and a constructor argument where a chain has no proxy. A
+code must be at most 24,576 bytes and its init code 49,152 (EIP-170,
+EIP-3860); the largest here is 19,122. The codes use PUSH0 (12 in A's,
+2 in C's), so a chain before Shanghai does not run them.
+
+## How Solidity calls it
+
+Two shapes, the same code at the address for both.
+
+- An interface and the address: `I<Name>(ADDRESS).f(...)`, a STATICCALL
+  where the interface says `pure` or `view`.
+- An external library function: a `library` whose function has a body
+  that is never deployed, linked at the address, called as
+  `Lib.f(...)`: a DELEGATECALL. It is how `examples/poseidon` stands in
+  for poseidon-solidity's library with nothing changed in the caller.
+
+solc tests neither for code at the address; it requires an answer of
+the length the interface gives, so a call to an address with no code
+reverts in both (run: 3,018 gas each).
+
+Gas over the code called directly, and over the same external function
+of the caller doing nothing. "Later" is a second call in the same
+transaction: a contract that calls twice less the one that calls once
+and less the direct call. The first call to an address is 2,600 of each
+figure in the first row and a later one 100 of each in the second.
+
+| | C: three words in, two out | A: three words and two arrays of n | B: 77 words |
+|---|---|---|---|
+| interface, first call | 2,900 | 3,120 at n = 0, 3,269 at 1, 5,507 at 16, 6,105 at 20, 7,899 at 32 | 3,315 |
+| interface, later call | 580 | 931, 1,040, 2,675, 3,111, 4,419 | 649 |
+| library function, first call | 2,900 | the same five | 3,315 |
+| library function, later call | 616 | 925, 1,034, 2,669, 3,105, 4,413 | 665 |
+| what the function itself costs, called directly | 16,964 | 242, 12,403, 194,818, 243,462, 389,394 | 7,711 |
+
+- The two shapes cost the same on a first call, to the gas, and within
+  36 on a later one. The caller's code is 17 bytes longer with the
+  library here, which is a linked address of twenty bytes for the
+  test's of three.
+- Passing the arguments, which is the figure less the address: 300 for
+  three words; 715 for 77 words copied from the caller's calldata; 520
+  and 149 a level for A's two arrays on a first call (831 and 109 a
+  level on a later one, the memory being paid for). Where the level's
+  gas goes in solc's encoder was not traced.
+- Where the caller holds the words in memory already, as B's verifier
+  does, asking costs 129 over the direct call with the address warm and
+  nothing copied, and 902 with the 77 words copied (`testing.md`, the
+  verifier written by hand).
+- `examples/poseidon` has the library shape for `hash(uint256[2])`:
+  3,442 and 731.
+
+The interface is the shape to give by default. The library shape costs
+the same and has two things a user must know:
+
+- Under DELEGATECALL the code sees the value of the caller's own call.
+  A kernel that requires no value (`callValue`, the builds with
+  Solidity's checks) then reverts inside a `payable` function. The
+  theorem holds as it is stated, of the call the code is given.
+- The library needs a body in Solidity, which is never the code that
+  runs. Deploying the library the usual way puts the body at an
+  address, and nothing but the hash check says so.
+
+## The interface's types and the calldata the code reads
+
+The code does not look at the selector, and checks of the call's data
+only what the source requires. The theorem is about words: `verify cd
+(cd 4) (cd 36) ...`. The interface says `address`, `int24`, `uint8[]`,
+`bool`. Between them:
+
+- Written in two places: in `I<Name>.sol`, a comment on each parameter
+  saying what the code reads there (the word at its offset; for an
+  array, the offset word and what lies at it) and for which words the
+  function is the library's; and in `Statements.lean`, under what the
+  theorem does not say, as `examples/imt` has it.
+- What makes the promise hold for a call through the interface is solc:
+  its encoder writes every value in its type's canonical form (a
+  `uint8` below 256, an address of 160 bits, offsets and lengths that
+  agree). A caller that goes through the interface cannot give the code
+  a word the Solidity it replaces would have refused. That is a
+  property of solc and of the caller's source, and no theorem here.
+- What checks that the interface is the function's: runs. `make diff`
+  already calls each code from a Solidity contract through an interface
+  on 5,000 inputs; the packaged file would be the one it calls through.
+  One check the tool can add: the head of the signature has as many
+  words as the function takes from the call (five for `verify`), or
+  `adder pack` refuses.
+- A call that does not come through the interface (from outside, or
+  bytes forwarded by a low-level call) gets the function of the words
+  as they are. The code keeps no state and answers only its caller, so
+  such a call misleads nobody else. A project that forwards bytes it
+  has not decoded needs the source to require what a decoder would
+  (`examples/calldata`: 173 gas for the six of an array).
+- The selector. One function alone answers any selector, so a wrong
+  name in the interface still works. Where that matters the function
+  is packaged as a contract of one, with the dispatcher's test, 22 gas,
+  and the theorem covers it (`dispatch`).
+- The answer. solc decodes it by the interface's type and reverts on a
+  `bool` that is neither 0 nor 1. That the function's result is of its
+  type is not stated by the theorem today; for `verify` it is `weq`, 0
+  or 1 by definition.
+
+## Into a forge project
+
+What the user types, as designed:
+
+    make -C examples/imt regen            # the code and its theorem, today
+    adder pack artifacts/verify.hex \
+      'verify(uint256,uint256,uint256,uint256[],uint8[])(bool)' ImtVerify pkg/
+    cp pkg/IImtVerify.sol pkg/DeployImtVerify.s.sol pkg/ImtVerify.t.sol <project>/src ...
+    cp pkg/ImtVerify.init.hex pkg/ImtVerify.hex <project>/adder/
+    forge test --match-contract ImtVerifyTest
+    forge script DeployImtVerify --rpc-url <rpc> --broadcast
+    cast code <address> --rpc-url <rpc>   # beside ImtVerify.hex
+
+- The test runs locally: it sends the init code to the proxy, and
+  requires the address to be the file's constant and the code there to
+  be `ImtVerify.hex`, byte for byte.
+- The script does the same on a chain, and is the user's to run. It
+  does nothing where the code is already there.
+- Both read the hex files with `vm.readFile`, where a constant would
+  put the whole code in the script's own, so `foundry.toml` needs read
+  permission for that directory: a line the user adds.
+- In the user's contract: `import {IImtVerify, IMT_VERIFY, check} from
+  ...`, `check()` in the constructor, `IImtVerify(IMT_VERIFY).verify(...)`.
+
+## What the theorem covers, and what it does not
+
+Covers: every call of the runtime bytes, whatever its data and value,
+returns or reverts as the Lean function says, in the model of
+`Evm.lean`.
+
+Does not cover:
+
+- the Solidity that calls, and solc;
+- the ABI encoding of the arguments and the decoding of the answer, and
+  that the interface's types are what the function reads;
+- the init code, the proxy, the deployment, and that the code at the
+  address is the code proved: the hash check and `cast code` are for
+  that, and rest on Keccak-256;
+- gas: the model has none. A call given too little fails, and the
+  caller's high-level call reverts;
+- the chain's EVM being the model's: `evmrun` runs each code in revm
+  beside its baseline, and that is a test;
+- under DELEGATECALL, anything about the caller's storage: the code
+  has no instruction that reads or writes it, which the checker's table
+  of instructions shows and no theorem states as such.
+
+## Lines and stages, estimated
+
+Estimated, and counted from what is there: `yul.rs`, which writes the
+wrapper of the inlined form from text, is 171 lines; `evmrun`'s library
+is 231, and puts a code at an address without running any init code;
+the contracts written for this evaluation are 168 lines for three
+functions in two shapes and 39 for a deployment and a hash check; an
+example's Solidity caller is 13 to 104 lines.
+
+| Stage | What | Lines, estimated | Rests on |
+|---|---|---|---|
+| 1 | the init code, and `evmrun deploy`: the init code through the proxy's code in revm, printing the address, the hash and the gas; a Rust test that the code there is the file | 100 to 150 | revm; no dependency added |
+| 2 | `adder pack`: the interface from a signature, the constants, the comments on each parameter, the check of the head's words | 150 to 250 | Keccak-256 for the hash and the address, which `adder` does not have: taken from `evmrun deploy`'s output, or a dependency that would be asked for |
+| 3 | the forge script and test as templates; `make pack` in `examples/mimc`, `examples/imt` and `examples/poseidon`, each run locally; the README's output forms | 100 to 150, and 6 lines a Makefile | forge-std in the user's project |
+| 4, only if wanted | one function as a contract of one, for the selector | under 50 | `Gen.contract`, which is there |
+
+350 to 600 lines in all, none in `Lang.lean`, `Plain.lean`, `Evm.lean`
+or `Check.lean`, and no new rule. Not estimated: a proof about the init
+code. The model's RETURN gives whole words and it has no creation, so
+that would be a change to what is trusted, for ten bytes a run checks.

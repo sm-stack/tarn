@@ -1074,6 +1074,9 @@ functions are not compared.
   their selectors, gets a dispatcher: `dispatch` says a call runs the
   function its selector names and reverts if there is none. The theorem
   covers every byte, the dispatcher's included.
+  What a Solidity project would be handed with it (the init code, an
+  interface, the address and a check of the code's hash) is designed in
+  `docs/design/packaging.md` and not built.
 - A stack fragment for Yul `verbatim` (opt-in, for functions too small to pay
   for a call): inputs on the stack, outputs left in their place, no memory
   touched. `adder inline` replaces one function body in the Yul IR solc emits

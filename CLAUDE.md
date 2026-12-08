@@ -288,6 +288,7 @@ the file before changing what it covers:
 - `language.md`: a call's data, hashes, the modulus, residues and words.
 - `kernel-check.md`: what `decide +kernel` evaluates, a generated file.
 - `verbatim.md`: a fragment, `yul.rs`.
+- `packaging.md`: a contract handed to a Solidity project, designed, not built.
 - `testing.md`: the rules and tamper cases artifacts take, the cost check.
 - `architecture.md`: a module, an example or a test, code of others.
 
