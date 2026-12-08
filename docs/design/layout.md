@@ -627,15 +627,40 @@ What was built, in `structured.rs` and `main.rs` alone:
   `verify` with `accepts` written out is laid out as before, the same
   bytes (3,833 B, 99,437 in the model). The first two branch, and a
   kernel that branches is not tried in this order; the third has loops.
-- The tests are `lateSum` of `tests/control`, ten calls and then their
-  twenty results folded from the first: `late-sum`, by `--placed`,
+- The tests are `lateSum` of `tests/control`: `late-sum`, by `--placed`,
   where neither form is laid out, both are built again and the one
-  written out is kept (245 B, 628 gas, for 227 B and 1,005 called);
-  and `late-sum-called`, the form that calls, alone. The binary before
-  refuses both forms. Solidity's is 111 B and 1,453 gas a call.
+  written out is kept; and `late-sum-called`, the form that calls,
+  alone. The binary before refuses both forms.
+- The test made smaller, 2026-12-08. It was ten calls of a function of
+  five operations, 245 B and 628 gas written out, 227 B and 1,005
+  called, Solidity's 111 B and 1,453; its two builds took 131.9 s of
+  the 150.0 s of `tests/control`'s builds (`regen`, each command
+  timed), all but a second of it in the search with swaps to any depth:
+  sixteen of them, of two copies of four kernels each laid out twice,
+  4 to 15 s each to find no layout where a first build finds none in
+  0.1 s. It is now
+  nine calls of a function of two operations and their eighteen
+  results, built with `--swap 6`: 149 B and 368 gas written out, 200 B
+  and 707 called, Solidity's 105 B and 1,128, and the two builds take
+  1.6 s. The flag is needed and says so in the Makefile: with nine
+  calls the search with swaps to any depth lays the shared copy out
+  (167 B and 422 written out, 207 B and 731 called, dearer than the
+  order by need, which is then not tried), and a search that fails
+  takes as long with the smaller function (with nine calls, the one of
+  the copy as written: 8.2 to 9.6 s). A depth that is asked
+  for is the only one tried, so the path is the one a kernel past any
+  depth takes, without those searches.
+- Not done, and seen here: a search with swaps to any depth that finds
+  nothing takes seconds to say what a count would (a value below the
+  seventeenth place with nothing above it to drop is out of reach of
+  every move). An early answer there would change the work a build is
+  counted as having done, which sets the limits of the builds that
+  follow, so it needs every artifact built again and compared. How
+  much of B's 138 s and 231 s is such searches was not measured.
 - Not done: the order by need as one more layout of a kernel that
   builds as written, kept where it is cheaper. It would change
-  artifacts, and whether any gains was not measured. A kernel that
+  artifacts, and whether any gains was not measured: the one case seen
+  is the test above, 368 for the 422 of swaps to any depth. A kernel that
   branches, requires or loops is not given this order.
 
 ## A level of a tree beside the verifier's own code

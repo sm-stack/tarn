@@ -2,12 +2,9 @@ B
 WV 0
 WV 1
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-wadd 0 1
 xor 0 1
-wmul 3 4
-wmul 0 1
-wadd 6 1
-N 5 7
+wadd 0 1
+N 3 4
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 W 4
 U 3
@@ -37,45 +34,38 @@ wcall 0 1 1 23
 U 9
 wcall 0 0 1 26
 wcall 0 1 1 26
-U a
-wcall 0 0 1 29
-wcall 0 1 1 29
 wmul 4 2
-wadd 32 5
-wmul 33 2
-wadd 34 7
-wmul 35 2
-wadd 36 8
-wmul 37 2
-wadd 38 9
-wmul 39 2
-wadd 40 10
-wmul 41 2
-wadd 42 12
-wmul 43 2
-wadd 44 13
-wmul 45 2
-wadd 46 15
-wmul 47 2
-wadd 48 16
-wmul 49 2
-wadd 50 18
-wmul 51 2
-wadd 52 19
-wmul 53 2
-wadd 54 21
-wmul 55 2
-wadd 56 22
-wmul 57 2
-wadd 58 24
-wmul 59 2
-wadd 60 25
-wmul 61 2
-wadd 62 27
-wmul 63 2
-wadd 64 28
-wmul 65 2
-wadd 66 30
-wmul 67 2
-wadd 68 31
-O 69
+wadd 29 5
+wmul 30 2
+wadd 31 7
+wmul 32 2
+wadd 33 8
+wmul 34 2
+wadd 35 9
+wmul 36 2
+wadd 37 10
+wmul 38 2
+wadd 39 12
+wmul 40 2
+wadd 41 13
+wmul 42 2
+wadd 43 15
+wmul 44 2
+wadd 45 16
+wmul 46 2
+wadd 47 18
+wmul 48 2
+wadd 49 19
+wmul 50 2
+wadd 51 21
+wmul 52 2
+wadd 53 22
+wmul 54 2
+wadd 55 24
+wmul 56 2
+wadd 57 25
+wmul 58 2
+wadd 59 27
+wmul 60 2
+wadd 61 28
+O 62

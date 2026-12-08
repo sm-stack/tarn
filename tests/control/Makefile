@@ -278,7 +278,7 @@ diff: tools harness
 	# then a divisor of 0 to 2, of which a third reverts.
 	$(EVMRUN) diff $(OUT)/AskTwice.json artifacts/ask-twice.hex 2 5000 $(ASK)
 	$(EVMRUN) diff $(OUT)/AskTwice.json artifacts/ask-twice.hex 2 5000 $(ASK) cap:1:3
-	# Twenty words each read once, long after they are made, in both forms:
+	# Eighteen words each read once, long after they are made, in both forms:
 	# any word, then a number of 0 to 3.
 	$(EVMRUN) diff $(OUT)/LateSum.json artifacts/late-sum.hex 1 5000 $(LATE)
 	$(EVMRUN) diff $(OUT)/LateSum.json artifacts/late-sum.hex 1 5000 $(LATE) cap:0:4
@@ -308,9 +308,11 @@ regen: tools
 	# either form: both are laid out again with each operation where it is
 	# first needed, and the cheaper kept (`late-sum.form`). Then the form
 	# that calls alone, which is not the one kept: the test of a call
-	# made where its results are needed.
-	$(ADDER) lean out/late-sum.graph artifacts late-sum --placed out/late-sum-placed.graph
-	$(ADDER) lean out/late-sum.graph artifacts late-sum-called
+	# made where its results are needed. The depth of swap is asked for:
+	# the search with swaps to any depth would lay a copy out, and the
+	# order by need is tried only where none is.
+	$(ADDER) lean out/late-sum.graph artifacts late-sum --placed out/late-sum-placed.graph --swap 6
+	$(ADDER) lean out/late-sum.graph artifacts late-sum-called --swap 6
 	$(MAKE) proofs
 
 # Each kernel with functions laid out both ways, with its functions called

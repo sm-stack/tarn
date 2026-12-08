@@ -141,7 +141,7 @@ of the operation that needs them.
 | bytes kept in memory across a loop's head | none | `hash` (`climb`) |
 | a branch, a loop, a jump by a table in a function (`forkVal_in`, `loop_in`, `under_in`, `ways_in`) | none | `control` |
 | copies nothing reads dropped where no arrangement is in reach | none kept: two builds take it and lose | none |
-| each operation where it is first needed, where no copy is laid out (`needed_order`) | none | `control` (`lateSum`: written out, kept by `--placed`, and called) |
+| each operation where it is first needed, where no copy is laid out (`needed_order`) | none | `control` (`lateSum`, built with `--swap 6`: written out, kept by `--placed`, and called) |
 | functions (`call_to`, `seg_in`) | 2: `poseidon2`, `sphincs` | `control` |
 | loops (`loop_sound`, `loop_to`) | 2: `calldata`, `merkle` | `control`, `hash` |
 | a loop several turns at a time, kept | 2: `calldata`, `merkle` | none kept (`climb` as written) |

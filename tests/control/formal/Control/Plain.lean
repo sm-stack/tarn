@@ -214,19 +214,20 @@ plain_kernel blendHint
 
 /-! ### Values each read once, long after they are made
 
-Ten calls of one function, and then their twenty results folded from the
-first made. In the order as written the twenty lie on the stack when the
-fold begins and the first is twenty deep, past any DUP or SWAP: with the
-function called or written out where it is called, no copy is laid out.
-The optimizer then runs each operation where the first that reads it
-needs it (`docs/design/layout.md`), and a call is made, or a pair
-computed, where the fold comes to it. -/
+Nine calls of one function, and then their eighteen results folded from
+the first made. In the order as written the eighteen lie on the stack
+when the fold begins and the first is eighteen deep, past DUP16: with
+the function called or written out where it is called, no copy is laid
+out by the search the Makefile asks for (`--swap 6`: the one with swaps
+to any depth is not made, `docs/design/layout.md`). The optimizer then
+runs each operation where the first that reads it needs it, and a call
+is made, or a pair computed, where the fold comes to it. -/
 
 /-- Two words made of `x` and a number. -/
 @[plain_fn] def twoOf (x k : Nat) : Nat × Nat :=
-  (wmul (wadd x k) (wxor x k), wadd (wmul x k) k)
+  (wxor x k, wadd x k)
 
-/-- The twenty words of ten calls, as the digits of a number in base 3,
+/-- The eighteen words of nine calls, as the digits of a number in base 3,
     the first made the highest. -/
 def lateSum (x : Nat) : Nat :=
   let (a0, b0) := twoOf x 1
@@ -238,7 +239,6 @@ def lateSum (x : Nat) : Nat :=
   let (a6, b6) := twoOf x 7
   let (a7, b7) := twoOf x 8
   let (a8, b8) := twoOf x 9
-  let (a9, b9) := twoOf x 10
   let s := wadd (wmul a0 3) b0
   let s := wadd (wmul (wadd (wmul s 3) a1) 3) b1
   let s := wadd (wmul (wadd (wmul s 3) a2) 3) b2
@@ -247,8 +247,7 @@ def lateSum (x : Nat) : Nat :=
   let s := wadd (wmul (wadd (wmul s 3) a5) 3) b5
   let s := wadd (wmul (wadd (wmul s 3) a6) 3) b6
   let s := wadd (wmul (wadd (wmul s 3) a7) 3) b7
-  let s := wadd (wmul (wadd (wmul s 3) a8) 3) b8
-  wadd (wmul (wadd (wmul s 3) a9) 3) b9
+  wadd (wmul (wadd (wmul s 3) a8) 3) b8
 
 plain_kernel lateSum
 

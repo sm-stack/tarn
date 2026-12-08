@@ -318,18 +318,18 @@ contract BlendTwice {
     }
 }
 
-/// The twenty words of ten calls of `twoOf`, as the digits of a number in
+/// The eighteen words of nine calls of `twoOf`, as the digits of a number in
 /// base 3, the first made the highest: all modulo 2^256.
 contract LateSum {
     function twoOf(uint256 x, uint256 k) internal pure returns (uint256, uint256) {
         unchecked {
-            return ((x + k) * (x ^ k), x * k + k);
+            return (x ^ k, x + k);
         }
     }
 
     function lateSum(uint256 x) external pure returns (uint256 s) {
         unchecked {
-            for (uint256 k = 1; k <= 10; k++) {
+            for (uint256 k = 1; k <= 9; k++) {
                 (uint256 a, uint256 b) = twoOf(x, k);
                 s = (s * 3 + a) * 3 + b;
             }
