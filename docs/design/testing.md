@@ -517,7 +517,7 @@ times are of a machine doing four things):
 | | Written with | Lines | Attempts | Written again | `adder lean` | Size | Proof file | Calls that agree | Still held out |
 |---|---|---|---|---|---|---|---|---|---|
 | A | an ordinary function, the example's `poseidonT3` called once a turn | 23 | 2 | three choices in the loop's body, as arithmetic | 165 s | 11,041 B | 59 s, 2.05 GB | 6,354 | yes |
-| C | an ordinary function, a fold over 219 constants | 14 and the constants | 2 | the constants, reduced | 41 s | 11,082 B | 56 s, 2.35 GB | 10,343 | yes |
+| C | an ordinary function, a fold over 219 constants | 14 and the constants | 2 | the constants, reduced (since built as they come: the same bytes) | 41 s | 11,082 B | 56 s, 2.35 GB | 10,343 | no: what a source constant not below the modulus was held to (2026-12-07, `layers.md`) |
 | F | an ordinary function, four called | 167 | 1 | nothing | 5.7 s | 2,469 B | 15 s, 1.81 GB | 40,506 | no: what one branch for the choices of one test was held to (2026-12-07, `layout.md`, where its figures after are) |
 | B | an ordinary function, its ten relations called, 77 calldata words | 501 (388 of code) | 2 | the fold that batches the 31 values | refused, 100 s | | | none (each relation alone: 9,001) | yes |
 
@@ -591,8 +591,9 @@ another address, the first call to it in a transaction.
   constant as its residue, and `tagIs` in `Refine.lean` takes a
   literal for a source constant only where the two are equal. The
   constants were reduced by a script and the code came out the same
-  bytes. A source constant not below the modulus cannot be proved
-  today; not fixed here.
+  bytes. Fixed since (`layers.md`: a source constant not below the
+  modulus): from the constants as they come the code is the same
+  bytes and the proof file is written and checks.
 - C, what is not the baseline's: the generator's entry runs INVALID on
   another selector, and the code here answers any selector.
 - F builds as first written, and is dearer than its library on every
@@ -690,5 +691,5 @@ By what stopped or cost each, of the four:
 | a requirement in a loop's body | A (a flag in the state, asked after the loop) | yes (`control-flow.md`) |
 | a choice in a loop's body | A (written as arithmetic) | yes, with its message |
 | a hint for a kernel that calls or loops | A (4,400 gas a hash) | no |
-| a source constant not below the modulus | C (reduced by hand) | no: a defect |
+| a source constant not below the modulus | C (reduced by hand) | no: a defect, fixed since |
 | a fold Lean's kernel does not finish | B (written as the loop's state) | the message's case, but its remedy did not help here |

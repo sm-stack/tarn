@@ -913,6 +913,42 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
     out := out ++ "  decide +kernel\n\n"
     count := count + 2
   | none => pure ()
+  -- A sum or a product of the source with a constant, where the entry about
+  -- the number the kernel of words has for it is made to say one more. A
+  -- literal stands for any constant of its residue, the source's being
+  -- perhaps the number and the modulus more, and for no other: of these
+  -- the first whose constant is not below the modulus, if there is one.
+  let constants (r : Nat) : List Nat := match src.node r with
+    | some (.add x y) | some (.mul x y) => [x, y].filterMap fun s => match src.node s with
+      | some (.const k) => some k
+      | _ => none
+    | _ => []
+  let onConstant (big : Bool) : Option (Fact × Nat × Nat × Fact × Nat) := numbered.findSome? fun (f, at_) =>
+    match f.tag with
+    | .val r _ => f.pre.findSome? fun (i : Nat) => match (entries[i]? : Option Entry) with
+      | some (Entry.node about) => match about.tag with
+        | .lit c =>
+          if (constants r).any (fun k => k % μ == c % μ && (!big || μ ≤ k)) && factAt μ F src low T at_ f then
+            some (f, at_, i, about, c)
+          else none
+        | _ => none
+      | _ => none
+    | _ => none
+  match (onConstant true).orElse fun _ => onConstant false with
+  | some (f, at_, i, about, c) =>
+    let parts := names.splitOn " "
+    let (frame, srcName, lowName) := (parts.getD 0 "", parts.getD 1 "", parts.getD 2 "")
+    let said : Entry := .node { about with tag := .lit (c + 1) }
+    let rest : Trie Entry := f.pre.foldl (fun t j => match entries[j]? with
+      | some e => set 64 t j (if j == i then said else e)
+      | none => t) .nil
+    if factAt μ F src low rest at_ f then
+      throw "the upper check accepts an operation on a number that is no residue of the source's constant"
+    out := out ++ "/-! Refused: an operation on a constant of the source, where the entry about its number is made to say one more. -/\n\n"
+    out := out ++ s!"example : factAt μ {frame} {srcName} {lowName} {trie entry rest} {at_} {fact f} = false := by\n"
+    out := out ++ "  decide +kernel\n\n"
+    count := count + 1
+  | none => pure ()
   return (out, count)
 
 /-- A file stating that the upper check refuses corrupted facts, of each kind

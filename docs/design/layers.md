@@ -116,6 +116,36 @@ each was measured.
   more: "a product the source does not compute", and the kernel's own
   build is kept).
 
+## A source constant not below the modulus
+
+- The source's constant need not be below the modulus: `den` reduces
+  it. The optimizer writes the residue, and the kernel of words holds
+  that. `tagIs` took a literal for a constant of the source only where
+  the two were the same number, so a fact of an operation on such a
+  constant was refused and `Gen` stopped at "the upper check refuses a
+  fact": the code was right and could not be proved. `tagIs` now asks
+  that the two have the same residue (`k' % μ == k % μ`), which is all
+  `tagIs_sound` used of the equality. `Refine.lean` is not among what
+  is read; the rule is wider by this and its proof is the old one with
+  a `% μ` on each side.
+- Found by a held-out function (C in `testing.md`: a hash whose 220
+  constants are digests as they come, 169 of them not below the
+  modulus). The case kept is `tests/straight`'s `mix`: the last row of
+  its matrix is written with the modulus added to each constant. Its
+  code and its facts are the same bytes as before, the graph is not,
+  and `Gen` refused it until the rule changed. `tamper-facts` has an
+  operation on a constant of the source with the entry about that
+  constant made to say one more, refused: the wider rule still holds a
+  literal to its constant. It prefers a constant not below the modulus
+  and takes any where there is none, so every artifact of field
+  arithmetic on constants has the case.
+- C built again from the constants as its generator pushes them: the
+  code, the facts and the witness are the same bytes as from the
+  constants reduced by hand, and the proof file differs in one line,
+  the source's graph. Read alone, 47.7 s and 2.77 GB; the one of the
+  reduced constants, 48.0 s and 2.78 GB (`lake env lean` on each,
+  after the other).
+
 ## Numbers added at once
 
 - Numbers added to a word one after another may be added at once: `(p +

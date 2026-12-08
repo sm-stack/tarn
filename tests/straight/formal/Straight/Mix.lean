@@ -12,9 +12,12 @@ namespace Straight
 
 abbrev Four := Nat × Nat × Nat × Nat
 
-/-- The entry in row `i` and column `j`: a number of 31 bytes. -/
+/-- The entry in row `i` and column `j`: a number of 31 bytes, and in the
+    last row that number and the modulus more. A constant of the source
+    need not be below the modulus: the code holds its residue, and the
+    upper check takes a literal for a constant it is congruent to. -/
 def entry (i j : Nat) : Nat :=
-  (4 * i + j + 1) * 0x01030507090b0d0f11131517191b1d1f21232527292b2d2f31333537393b3d
+  (4 * i + j + 1) * 0x01030507090b0d0f11131517191b1d1f21232527292b2d2f31333537393b3d + (if i = 3 then P else 0)
 
 /-- A row of the matrix times the four. -/
 def row (i : Nat) (s : Four) : Nat :=

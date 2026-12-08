@@ -45,13 +45,16 @@ def viaWord (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
   | some (.ofWord y) => decide (y < x) && exactIs μ c t y
   | _ => false
 
-/-- The tagged word stands for node `x` as a field element: it is congruent to it. -/
+/-- The tagged word stands for node `x` as a field element: it is congruent
+    to it. A literal stands for a constant of the source with the same
+    residue: the source's need not be below the modulus, and the kernel of
+    words holds what it is reduced to. -/
 def tagIs (μ : Nat) (c : Ctx) (t : Tag) (x : Nat) : Bool :=
   match t with
   | .val i _ => i == x || viaWord μ c t x
   | .lit k =>
     match c.node x with
-    | some (.const k') => k' == k
+    | some (.const k') => k' % μ == k % μ
     | some (.ofWord y) => decide (y < x) && exactIs μ c t y
     | _ => false
   | .word o =>
@@ -91,9 +94,8 @@ theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
     simp only [tagIs] at h
     split at h
     · rename_i k' hk
-      have : k' = k := by simpa using h
-      subst this
-      rw [den_const μ cd L env g (ctx_node hc hk), hv]
+      have : k' % μ = k % μ := by simpa using h
+      rw [den_const μ cd L env g (ctx_node hc hk), hv, this]
     · rename_i y hn
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
       rw [den_ofWord μ cd L env g (ctx_node hc hn) h.1, (exactIs_sound hc ht h.2).1]
