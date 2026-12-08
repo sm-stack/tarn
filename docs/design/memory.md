@@ -116,3 +116,121 @@ each was measured.
   with it, where Solady's is 125 (`examples/merkle`; `verifyAt` there
   takes the bit from the leaf's index). Any other `choose` in a loop's
   body is refused with a message: a branch there has no rule.
+
+## Memory a kernel writes
+
+Evaluated on 2026-12-07; nothing is built, and what goes into
+`Lang.lean` is not decided here. Of the ten functions looked at for
+holding out (`testing.md`), three stop outright at memory their code
+writes and a fourth in one of its forms:
+
+| | What its code keeps in memory | Read and written how |
+|---|---|---|
+| H, SHA-1 | the schedule (a window of 16 words is enough) and a state of five | a round reads four words of the window at places that move with the round and writes one |
+| I, `processMultiProof` | the hashes made so far | turn i writes entry i; a turn reads two entries at places that flags move; the length is the call's |
+| J, the NTT | 512 coefficients | a turn reads two at places it computes and writes both back |
+| D as FCL has it | a table of points made before the loop | a turn reads one at a place made of bits of the scalar; no turn writes |
+
+Three shapes, from the least to the most.
+
+**1. A choice among values by a number.** A node `sel (args : List Nat)
+(x : Nat)`: the value of the node of `args` that the value of `x`
+counts to, and 0 where there is none (`nth (args.map (nth vals)) (nth
+vals x)`). Nothing is written: it is a value like `ite`.
+- `Lang.lean`: the constructor and its line of `evalNode`, three lines
+  to read. An ordinary function writes `l.getD i 0`.
+- The code stores the values once at literal places and reads one with
+  an MLOAD at a place that is a node. The checker has every piece but
+  that read: the stores are `Seg.word`, and a loop's head already keeps
+  words no turn writes (`memKept`). One rule, in the shape of `cstore`:
+  the offset is exactly a base and the index shifted by 5, the index's
+  bound is below the count, and each word of the stretch is found
+  exactly as its node of `args`. `cstore` and `cstore_next` are 13 and
+  61 lines; this is of that size.
+- It takes D's table and nothing of H, I or J. D stays stopped by a
+  branch in its loop's body and by the inverse.
+
+**2. Words of a loop's state kept in memory, at fixed places.** No
+change to the language: a state is a list of words already, and where
+a component lives is the optimizer's.
+- `Lang.lean`: nothing. Trusted: nothing.
+- The checker: `Place.lit` is enough for where, and a load and a store
+  at a literal offset are followed already. What is missing is at the
+  loop: its head keeps only writes that say the same a turn later
+  (`memKept`), and here a word is a component and says the next one. The
+  rule for a turn has to take such words with the stack's slots: at the
+  head each is the body's parameter, at the back edge what `next`
+  names. `Loop.lean`'s memory is 211 lines today (`retagOk`,
+  `memOk_retag`, `entry_keeps`, `loop_sound`); this is that again in
+  the other direction, 150 to 250 lines of proof and about 25 of check.
+- It takes a state beyond the stack's reach (H's 21 words, where a turn
+  is written so that its places are fixed), and is the goal `CLAUDE.md`
+  names: a value a turn computes kept in memory for the next. It takes
+  nothing that is read at a place computed: not I, not J.
+
+**3. An array in a loop's state, read and written at a number
+computed.** A stretch of `len` components of the state is an array. A
+body reads it with a node `wat (base len x : Nat)`: parameter `base +
+i`, `i` the value of `x`, and 0 where `i` is `len` or more. A body
+writes it with `puts : List (Nat × Nat × Nat × Nat)` beside `next`:
+after the turn's `next`, each `(base, len, x, v)` in order makes
+component `base + i` the value of `v`, and nothing where `i` is `len`
+or more. Every read of a turn sees the state the turn began with.
+- `Lang.lean`: the constructor and its line of `evalNode`, the field
+  of `Body`, a function that applies the writes (six lines) and `turn`
+  through it: about 25 lines to read, and `turn` is what every loop
+  means, so every theorem about a loop is restated through it (the same
+  where `puts` is empty). `Evm.lean`: nothing, MLOAD and MSTORE are
+  modelled at any offset. An ordinary function would hold a list in
+  its state with `getD` and `set`: `Tup`, `denTup` and `loopTup` in
+  `Expr.lean` are tuples of numbers, and that is its own piece of work
+  (not counted).
+- The checker needs what `Place` does not have. A fact about a
+  stretch: from an offset on lie `len` words, word k being parameter
+  `base + k`. As `len` writes at literal places it could be said
+  today, but a state would then be a list of 512 writes walked at
+  each read, against the rule for what the kernel evaluates. A read
+  at a place computed: the offset exactly a base and a node shifted
+  by 5, the node's bound below `len`, no write to the stretch yet in
+  this turn; it leaves the `wat` node. A write at a place computed:
+  the same of its offset, remembered in order and hiding the stretch
+  from later reads. The back edge: the writes remembered are the
+  body's `puts`, in order, and then the stretch is the next state's.
+  The end: word k of the stretch is component `base + k` of the loop's
+  result. The start: the array's first words, by a store each, or by
+  one CALLDATACOPY where they are calldata words in a row, which today
+  is followed only up to 32 bytes.
+- Its size, from what is there: the checker's memory is 173 lines of
+  `Check.lean` and its proofs about 1,470 (849 in `Sound.lean`, 211 in
+  `Loop.lean`, 286 in `Frame.lean`, 124 in `Call.lean`), written over
+  several stages. The rules above are a second kind of place with its
+  own read, write and loop: 80 to 120 lines of check and 400 to 700 of
+  proof, with the upper check to add (`Refine.lean`: a body's facts
+  with writes), `Gen.lean` and the optimizer. Counted from the sizes
+  named, not from a design of the proofs.
+- It takes J as one loop over the butterflies (the places and the root
+  from the turns left, the roots a `pick`, the modulus the kernel's);
+  I with the array's length fixed in the kernel, which is not the
+  library's, whose length is the call's; H's window, with its loop
+  over blocks, its padding and an array across a call still in the
+  way; and D's table as an array no turn writes.
+
+| | H | I | J | D's table | `Lang.lean` | Check and proof | New kind of place |
+|---|---|---|---|---|---|---|---|
+| 1. `sel` | no | no | no | yes | 3 lines | about 15 and 60 | no |
+| 2. state at fixed places | the state | no | no | no | 0 | about 25 and 150 to 250 | no |
+| 3. an array in the state | the window | with a fixed length | yes | yes | about 25 | 80 to 120 and 400 to 700 | yes |
+
+The smallest first step is 2: it changes nothing that is read, and its
+proof, a remembered word that a turn changes, carried round the loop, is
+the part of 3 that is hardest and that 3 cannot do without. Its second
+user (`Check.lean`: a rule needs two) has to be found before it is
+written: a kernel under `tests/` is one, and no example's loop has a
+state past the stack today.
+
+Recommended: 3 as the form the language takes, since it alone takes the
+functions that stop at this wall, built as 2 first and then the read and
+the write at a place computed, with J as the function to hold it to (a
+fixed length, one modulus, nothing else in its way but the table of
+roots, which `pick` holds). 1 is not worth a rule of its own: with 3 a
+table is an array no turn writes.

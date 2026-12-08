@@ -252,3 +252,144 @@ requires, called on one side of an `if` (`testing.md`, `computeSwapStep`).
   `algebra`, `babyjubjub`, `poseidon2`) wrote every generated file as
   it was: what the reader reads of the functions already there is
   unchanged.
+
+## A choice joined before what follows it
+
+Evaluated on 2026-12-07 and not built. The reason is a library read as
+it is written (`testing.md`, `computeSwapStep`: 30,600 ends, 215,481
+bindings), and what the reader does today with it was measured on a
+chain written for the purpose, in a copy of the library: `step t x k :=
+if wlt t x ≠ 0 then .require (wlt x 1000) [1] (k (wadd x t)) else k
+(wmul x 3)`, called n times in a row, each on what the one before gave.
+`plain_kernel` of it took 2.9 s at n = 4, 5.1 s at 6, 13.4 s at 8 and
+56.3 s at 10 (the whole file, 1.5 s of it Lean starting): twice for each
+choice more, 1,024 ends at 10.
+
+- The shape. `Prog` gets one constructor, `join ne t a b m rest`: `a`
+  where `t` is not zero and `b` where it is, each a side as today
+  (requirements, choices, and a `.ret` of `m` numbers), and `rest`, read
+  once, with those `m` numbers bound as its next variables. A choice at
+  the end of a body stays `choice`.
+- Its meaning is the function's own `if`, as for `choice`, so that the
+  body is tied to the function by unfolding. A side is given what
+  follows it: `Prog.outThen K` is `K` of the numbers at a `.ret`,
+  `.require c data` around the rest at a `.req`, and the `if` again at a
+  choice. `Prog.out` of a join is `if t ≠ 0 then a.outThen K else
+  b.outThen K` (or the other form, by `ne`) with `K vs := rest.out` on
+  the variables with `vs` bound; `Prog.den` likewise.
+- Its nodes are what a choice's are, and the kernel language does not
+  change: each requirement of a side as `ite t c 1` or `ite t 1 c`
+  (`sideAsks`), the `m` numbers as `ite t x y` pair by pair
+  (`sideOuts`), both by `compAsked` as it is; then `rest` with the `m`
+  nodes bound, its requirements after the sides'. The requirements and
+  the values are then several choices on one test in one region, which
+  is what `layout.md` lays out as one branch.
+- What of `Expr.lean` is used as it is: `guard`, `zipIte`, `sideAsks`,
+  `sideOuts`, `side`, `asks`, `Outcome.next`, `compAsked`, and the
+  proofs `compAsked_ok`, `asks_append`, `asks_side`, `zipIte_den`,
+  `sideOuts_den` (109 lines of proof with `side_next` and the case of
+  `Prog.comp_ok`). `asks_side` is already stated for any outcome that
+  follows the side (`X`), which is the rest here.
+- What is written: the constructor and `outThen` (14 lines); a case in
+  `Prog.den`, `Prog.out`, `Prog.comp` and `Prog.ok` (25); a line in
+  each of the five functions and proofs that list the constructors (5);
+  `outThen_next`, that a side given `K` is the side's outcome followed
+  by `K` of what it returns, after `side_next` (17 there); that the
+  outcome of two lists of requirements one after the other is the
+  first's asked around the second's (10); and the case of
+  `Prog.comp_ok`, which is the case of a choice (11 lines) before the
+  case of a call's, which binds `m` results and goes on (36 lines), and
+  some 15 to join the two. In all about 130 lines of `Expr.lean`,
+  counted from those cases and lemmas as they stand. The choice at the
+  end was 201 lines there, 87 in `Read.lean` and 86 in `ReadTest.lean`
+  (`09da6c3`), and the estimate before it was half of that: so 130 to
+  260.
+- The reader. A side is read up to where it gives numbers to what was
+  kept for later (`later`: the rest of a body that may revert, a
+  metavariable), and stops there with those numbers as its `.ret`. If
+  every way through both sides stops at the same one with as many
+  numbers, the choice is a join: an item of the body, the `m` numbers
+  bound, and what was kept is entered once. If not (a side ends, or
+  the sides go on differently) the reading is undone and the choice is
+  read as today. About 65 lines in `Read.lean`, counted from the 87 of
+  the choice at the end (`side`, `choice`, `returned`, the two places
+  `head` meets what was kept), and 60 of cases in `ReadTest.lean`.
+- What it does not make linear: `f.link`. It is one equation, and
+  Lean's kernel, comparing `K [x]` with the function's `k x` on one
+  side and `K [y]` with `k y` on the other, unfolds the rest once for
+  each: n joins in a row are 2^n comparisons of the last rest, though
+  the body, the nodes and the code are of the size of the function.
+  Reasoned from how the kernel compares, not measured apart; the 56 s
+  above are reading, link and check together.
+- Cutting the link, a second stage. For each join the reader writes the
+  function's own rest as a definition, closed over the numbers bound
+  around it (each is a metavariable the reader made and can name), and
+  one equation by `kernel_rfl` that `rest.out` on any such numbers is
+  that definition; a lemma of `Expr.lean` (a side given two things that
+  agree on every list of numbers gives the same, by induction on a
+  side, about 30 lines) carries it through the sides, and the equation
+  for what stands before the join is stated with the definition's name
+  where the rest was. Each rest is then compared once, with its numbers
+  not known. About 120 lines in `Read.lean`, counted from `unroll` and
+  `declare` (45 and 55 lines), which write definitions and theorems the
+  same way; less sure than the counts above.
+- The order: the join with one equation first, and `f.link` timed on
+  `computeSwapStep` as its library writes it before the second stage is
+  begun. Nothing trusted changes in either: `Prog` is the reader's, and
+  the theorem states the function.
+
+### Where a choice Lean takes stands around a `wsub`
+
+The defect found with the choice between outcomes (above), looked at
+again in a copy of the library on 2026-12-07. Not fixed here: the way
+that is one line is in `Plain.lean`.
+
+- It needs neither the reader nor a requirement. `∀ a b, (if a + 2^256
+  - b = 0 then 0 else 1) = if true = true then (if a + 2^256 - b = 0
+  then 0 else 1) else 2`, by `rfl`, does not end in Lean's kernel (6 s
+  allowed), nor with `% 2^256` on the number, which is `wsub`. With the
+  constant first, `(2^256 + a - b) % 2^256`, it ends at once, as it
+  does with `match true with` for the known `if`, and with `(a + b) %
+  2^256`, `(a - b) % 2^256` or `(a + 5 - b) % 7` for the number.
+- The cause, in two parts; the first measured with `Lean.Kernel.whnf`
+  called on the terms, the second reasoned from the cases above that
+  end and those that do not. First: the kernel's
+  reduction of `a + c`, `a` not known and `c` a literal, takes time by
+  the size of `c`: none at 12, 7.1 s for `a + 300000 - b`, no end at
+  2^256, and `a + 2^256` alone does not end; `c + a` stops at once,
+  since `Nat.add` recurses on its second operand and finds nothing to
+  take apart. (Why one step of the sum is not enough for it was not
+  read: the kernel's source is not in the toolchain.) Second: what
+  makes the kernel reduce the number at all. Both sides are `ite`, the
+  body's on a number not known and the function's on what is known;
+  with the same head it compares their arguments, which differ, and
+  then unfolds both at once. The body's `ite` unfolded is a recursor on
+  `Nat.decEq v 0`, which needs `v` taken apart, and `v` is the `wsub`.
+  Where the function's choice is a `match`, the heads differ, the
+  kernel unfolds one side at a time, the known choice goes away first,
+  and the two `ite`s that are left agree argument by argument with
+  nothing reduced.
+- So it is the first of these that any fix has to remove, and it is the
+  same thing `denTup` was written around and `kernel_rfl` warns of: a
+  sum with a large literal second.
+- The fix that was tried: `wsub a b := (2 ^ 256 + a - b) % 2 ^ 256`,
+  the constant first, in a second copy of the library. One line of
+  `Plain.lean`, which is trusted: the number is the same, by
+  `Nat.add_comm`. One proof stops being `rfl`, `bin_eval` in
+  `Expr.lean`, whose case for `sub` is then that commutation (two
+  lines); the library and `ReadTest.lean` build with nothing else
+  changed, and the function that did not end (`if up then .require
+  (wsub a b) [] ...`, the flag `true`) is tied in 1.5 s, its theorem on
+  `propext` and `Quot.sound`. Not run: `make check`, so whether a proof
+  under `examples/` or `tests/` unfolds `wsub` is not known.
+  `Lang.lean` and `Evm.lean` keep `(a + W - b) % W` and nothing there
+  is compared by unfolding against a function's text.
+- The way that touches nothing trusted: the reader gives the kernel
+  the function with its known choices already taken, a definition it
+  writes, and proves that definition the function by `if_pos` and
+  `if_neg` at each. It has to follow every definition the reader
+  entered to reach the choice; not counted, and more than the line
+  above by two orders.
+- `wnot`, `2 ^ 256 - 1 - a`, has its constant first already. A user's
+  own `wadd x c` with a large `c` second is the same defect in the
+  user's text; `kernel_rfl` says so when it gives up.
