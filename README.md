@@ -223,7 +223,11 @@ the code here called directly and asked at its address, cold:
 The library's cost goes with the bits that are set, 5,564 to 9,492 on
 the inputs above that reach `pow_2`; the code here is at 7,700 to 7,910
 on all of them. It wins where the call reverts or returns early and on
-the costliest inputs.
+the costliest inputs. The arithmetic is the same in both; what is lost
+is what a step pays to choose: two branches where one test chooses two
+values, and a jump where a step has nothing to do. The counts, and what
+would change it, none of it built: `docs/design/layout.md`, "Where the
+first user's `pow` loses to solc".
 
 At ten thousand gas and more the call is a small part. The three that
 were tried, each beside what it would replace (`make -C examples/mimc

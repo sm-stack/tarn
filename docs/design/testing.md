@@ -1022,7 +1022,8 @@ and on the costliest inputs, and loses on the rest: 4.7% on the mean of
 random arguments, and up to 48% where the baseline's branches are mostly
 not taken. The baseline's cost goes with the bits that are set, 5,564
 to 9,492 on the inputs above that reach `pow_2`; the code here is at
-7,700 to 7,910 on all of them. Why was not looked into. From Solidity it loses on every path
+7,700 to 7,910 on all of them. Why was not looked into then, and is
+below ("Why it loses to solc"). From Solidity it loses on every path
 that computes: the library is compiled into its caller, and a call of
 another contract costs more than this function saves. It is the README's
 "Where it fits" from the other side: a function of some 8,000 gas does
@@ -1098,3 +1099,40 @@ of the call as it is; 6 lines of `structured.rs`, nothing under
 - The source written around it builds to the bytes it had.
 - No kernel under `tests/` branches so: `make check` does not hold
   the path, and the one use of it is outside the repository.
+
+### Why it loses to solc, 2026-12-08
+
+Looked into and nothing built (`layout.md`: where the first user's
+`pow` loses to solc, with the counts by stage, the candidates and each
+call under each). The source written around the branch is the one
+measured, 7,422 B.
+
+- The arithmetic is the same: 81 MULs in both codes on the call
+  compared (`x` = 0x123456789abcdef, `y` = 3, `z` = 7). All that is
+  lost is what a step pays to choose: 194 JUMPIs for 131, 92 JUMPs for
+  60, 239 SWAP1s for 108.
+- The first cause is this function's among those held out. A step of
+  `log_2` chooses two values on one test, and the code has two branches
+  where solc's has one: 63 JUMPIs of the 63. The layout with one
+  branch is built by the optimizer, 6,682 B and 6,553 gas in the model
+  for 7,422 B and 8,169, and dropped: whether a way through it is
+  dearer is told by walking every way, and 121 tests that do not
+  decide each other are 2^121 ways.
+- The second is the tick's (tick 0, 861 for 619). A step with nothing
+  to do pays a jump over the side that computes: 34 gas a clear bit of
+  `pow_2` and 38 a set one, where solc's pays 23 to 29 and 55 to 61.
+  So this code's gas hardly follows the arguments and solc's does, and
+  the paths lost are those where few steps have something to do.
+- With the comparison left out in a scratch copy of the optimizer, the
+  code the checker has not seen is at 6,111 on the 5,000 triples
+  (0.820 of the baseline's 7,454, where the code built is 1.047), and
+  two of the five calls named above still lose: `x` = 1, `y` = `z` = 1
+  at 5,881 for 5,597 and `x` = 2 at 5,865 for 5,564.
+- Four candidates are in `layout.md` with what each is estimated to
+  take and what was measured of it: a comparison that does not walk
+  (A), the turned test of a side that holds no code (B), a value named
+  where it lies (C), and the flag there already (D). Of the functions
+  held out before, A changes none, B is the tick's (measured there on
+  2026-12-07: the mean 900 to 834, the costliest 934 to 964), C makes
+  `LogExpMath.pow` 73 B smaller and 38 to 105 gas cheaper on its three
+  means and leaves the tick and `expWad` as they are.

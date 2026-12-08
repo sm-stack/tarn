@@ -1548,3 +1548,135 @@ of the tree again.
     other's place and back where the join wants them as they are.
   - The function it was seen in is refused as before, at the same
     operations (3 and 4, the stack's depth, before any branch).
+
+## Where the first user's `pow` loses to solc (2026-12-08)
+
+Diagnosed and not built: the optimizer is as it was. The function is
+`Exp64x64.pow` (`testing.md`: a first user's path), whose code loses to
+solc's by 4.7% on random arguments and by up to 48% on a path. Its
+source is three folds: `log_2`'s seven steps that find the top bit,
+each choosing two values on one test (`lt`); its 57 squarings, each
+choosing two values on one test (`big`); and `pow_2`'s 57 steps, each
+choosing one value on a bit of the exponent. Every figure is of revm
+(Osaka), the baseline the library behind an external function (solc
+0.8.34, via-IR, 500 runs), both called directly. A figure of a layout
+this optimizer does not give is of a code built by a scratch copy of
+it, which agrees with the baseline on the same calls and costs on each
+what its model says, and which the checker has not seen.
+
+One call, `x` = 0x123456789abcdef, `y` = 3, `z` = 7, by `evmrun trace`
+(each step with its gas), cut before the first squaring and after the
+last:
+
+| | Before the squarings | The 57 squarings | After | The call |
+|---|---:|---:|---:|---:|
+| Gas, solc | 708 | 4,354 | 2,415 | 7,477 |
+| Gas, here (loses) | 720 | 4,920 | 2,124 | 7,764 |
+| Gas, one branch a test (scratch) | 537 | 3,512 | 2,124 | 6,173 |
+| JUMPI, solc | 16 | 57 | 58 | 131 |
+| JUMPI, here | 23 | 113 | 58 | 194 |
+| JUMP, solc | 5 | 31 | 24 | 60 |
+| JUMP, here | 7 | 51 | 34 | 92 |
+| SWAP1, solc | 3 | 56 | 49 | 108 |
+| SWAP1, here | 12 | 225 | 2 | 239 |
+
+MUL is 81 in both: the same arithmetic is done. The code here wins the
+last stage and loses the first two, and all of what it loses is what a
+step pays to choose.
+
+- The 63 JUMPIs more. 7 are the seven steps' and 56 the squarings': a
+  step's two choices on one test are two branches here and one in
+  solc's code. The last squaring's choice of `b` is read by nothing and
+  is not there, so 113 is twice 57 less 1. `pow_2` chooses one value a
+  step and has the same 58 in both.
+- The 32 JUMPs more, 2 and 20 and 10. A branch here is left by a jump
+  on the side that computes nothing: two a squaring whose test fails,
+  one a clear bit of `pow_2`. solc sets the side that computes apart
+  and jumps back from it: one a squaring whose test holds, one a set
+  bit.
+- Whether one branch for the choices of one test (above) applies. It
+  does, and is not kept. The groups form (one home, one test), the
+  layout is built, and it is 6,682 B and 6,553 gas in the model where
+  the one kept is 7,422 B and 8,169. It is then dropped by
+  `no_way_dearer`, which walks every way through both layouts within
+  2^20 and 2^24 steps and answers no where it runs out. The kernel has
+  121 tests none of which decides another, 2^121 ways: it runs out
+  and tells nothing, and the layout that is cheaper on every call made
+  is refused for want of a comparison. Under `examples/` and `tests/`
+  the walk never runs out: 52 comparisons finish, and the 4 layouts
+  dropped there have a way that is dearer.
+- SWAP1, twice solc's. In the squarings it is 4 a step: the test is
+  copied and lies under the first branch for the second, and `b` and
+  `l` take turns on top around the two. With one branch (scratch) 175
+  are left, about 3 a step: a side's value takes the choice's name by being
+  brought to the top (`arm_end`), so `SWAP1 SWAP1` on the side that
+  sets the bit, and a SWAP1 before the other side's JUMP and one after
+  the join.
+- Why the gas here hardly follows the arguments (5,947 to 7,905 on the
+  calls that reach `pow_2`, solc's 4,022 to 9,492). No work is skipped
+  by one and done by the other. A step with nothing to do costs solc
+  one JUMPI fallen through, and costs this code as much as a step with
+  something to do:
+
+  | A step, gas | Nothing to do | Something to do |
+  |---|---:|---:|
+  | a squaring, solc | 54 | 91 to 97 |
+  | a squaring, here | 91 | 83 |
+  | a squaring, one branch (scratch) | 57 | 65 |
+  | a squaring, one branch and a name taken in place (scratch) | 51 | 59 |
+  | a bit of `pow_2`, solc | 23 to 29 | 55 to 61 |
+  | a bit of `pow_2`, here | 34 | 38 |
+
+  A squaring whose test fails pays two JUMPIs taken and two JUMPs
+  around two sides that compute nothing; a clear bit pays `PUSH2 JUMP`
+  and a JUMPDEST over the other side. So this code is ahead where most
+  steps have something to do and behind where few have.
+- Whether tick 0 (861 for 619, `testing.md`) is the same. It is the
+  second cause and not the first. The tick's step is `pow_2`'s, 34 and
+  38 gas: a side that holds no code pays the jump over the other (a
+  side of a branch that holds no code, above). The tick has no two
+  choices of one test, nor has `expWad`; `LogExpMath.pow` has, within
+  what the walk can count, and is laid out so already.
+
+### Candidates
+
+None is built. "Scratch" is measured on a code a changed copy of the
+optimizer gave, in revm, the checker not having seen it; the patches
+are `.context/exp64/out/one-branch-forced.patch` (the comparison left
+out, as a stand-in for A) and `rename-in-place.patch` (C), against
+`cde9b68`.
+
+| | What changes | Lines, estimated, and counted from | `pow` here | Tick, `LogExpMath.pow`, `expWad` | Paths that get dearer | Artifacts under `examples/` and `tests/` that change |
+|---|---|---|---|---|---|---|
+| A | `no_way_dearer` compares without walking where it can: a test whose sides hold no other test is counted alone, the worse of its two ways added, so 121 such tests are 242 comparisons | 60 to 90 of `structured.rs`, from `ways` (44 lines) and `no_way_dearer` (19); a kernel under `tests/` that the walk cannot count | scratch: 6,682 B for 7,422, the mean 6,111 for 7,807 (solc 7,454), every call below | none, by count and not by a build: no walk runs out in the three (the tick and `expWad` have no two choices of one test; `pow` of the logarithms has its one branch already) | none seen: each kind of step is cheaper both ways, 57 and 65 for 91 and 83. No proof of it but the comparison A would make | none, by count and not by a build: no walk runs out there (52 comparisons, each finished), and a comparison that answers as the walk does where the walk ends changes no code |
+| B | A side that holds no code: ISZERO before the JUMPI, which goes to the join, the side that computes falling through ("a side of a branch that holds no code", above) | 80 to 130 of the optimizer, 55 to 70 of `Refine.lean`, up to 10 of `Gen.lean`: that section's estimate, from the two `ite` cases of `rule_sound` | estimated: 8 less a clear bit of `pow_2` and 2 more a set one, about 210 less on the call above | measured there on 2026-12-07: the tick's mean 900 to 834 and tick 0 861 to 701. The other two: not measured | measured: the tick's costliest 934 to 964. Estimated: 2 a set bit here, up to 114 on a call with every bit of `pow_2` set | measured on 2026-12-07: none, 296 files of 296 |
+| C | A value read for the last time takes its choice's name where it lies, and is not brought to the top for it | 11 in scratch, in `run_with`; what `Gen` must then follow was not looked at | scratch: 7,299 B, the mean 7,435 (0.997 of solc's). With A: 6,479 B, the mean 5,735 (0.769) | scratch: `LogExpMath.pow` 2,052 to 1,979 B, its means 1,756 to 1,718, 2,378 to 2,273 and 2,404 to 2,301; the tick and `expWad` the same bytes | none seen on the calls below; the paths of the eight codes were not compared one by one | scratch: 8 of 64, each smaller and cheaper on the model's costlier path: `babyjubjub` 4 (`contract` 685 to 681 B, `key` 308 B and 747 gas to 305 and 739, `key-early` 329 and 769 to 327 and 763, `key-require` 322 and 768 to 320 and 762), `imt`'s `verify` 13,613 and 12,403 to 13,606 and 12,381, `poseidon2`'s `sponge` 6,544 and 26,502 to 6,533 and 26,432, `tests/control`'s `blend-twice` 116 and 212 to 113 and 196 and `pick-apart` 114 and 283 to 108 and 273 |
+| D | Nothing in the optimizer: `--fall-cheap 1` in the function's Makefile, the side that computes set apart as solc does | 0 | measured: the mean 7,714 for 7,807, still above solc's; with A (scratch) 6,067 | measured on 2026-12-07: the tick's mean 888 and tick 0 630 | measured: the costliest call here 7,700 to 9,427, with A 6,436 to 7,613; the tick's 934 to 1,121 | none: a flag of one kernel |
+
+Each call named in `testing.md`, and the mean of 5,000 triples of 128
+bits. A figure in brackets loses to solc's:
+
+| Call | solc | As built | D | A | A and D | C | A and C |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `x` = 2^128 - 1, `y` = `z` = 1 | 9,492 | 7,700 | 9,427 | 6,436 | 7,613 | 7,658 | 6,064 |
+| `x` = 1, `y` = 2^128 - 1, `z` = 1 | 4,022 | [5,947] | [4,847] | 3,923 | 3,373 | [5,269] | 3,515 |
+| `x` = 1, `y` = `z` = 1 | 5,597 | [7,905] | [6,200] | [5,881] | 4,726 | [7,227] | 5,473 |
+| `x` = 2, `y` = `z` = 1 | 5,564 | [7,910] | [6,161] | [5,865] | 4,688 | [7,226] | 5,463 |
+| `x` = 0x123456789abcdef, `y` = 3, `z` = 7 | 7,477 | [7,764] | [7,797] | 6,173 | 6,140 | 7,440 | 5,783 |
+| the mean of 5,000 | 7,454 | [7,807] | [7,714] | 6,111 | 6,067 | 7,435 | 5,735 |
+| the 82 edges, 24 of them reverts, the mean | 3,979 | [4,421] | [4,169] | 3,314 | 3,233 | [4,107] | 3,076 |
+| Size | 5,485 B | 7,422 B | 7,422 B | 6,682 B | 6,682 B | 7,299 B | 6,479 B |
+
+- A is the one this function turns on: it alone takes the mean below
+  solc's, and it changes no code that is kept. With it two of the five
+  calls still lose, by 5%, where few steps have something to do; C
+  with it leaves none of them losing.
+- B's case was "if a second function with such sides comes": this is
+  one, for `pow_2`, and what B gives it is an estimate.
+- By the rule for a change for gas, C has artifacts under `examples/`
+  that gain by the model, and nothing here says no path of theirs gets
+  dearer: that is what would be measured first.
+- Not a matter of gas, seen on the way: the function's shared copy is
+  not laid out at all, 65 values on the stack at its first operation,
+  constants read in more than one region being loaded before
+  everything. The copy as written is the one built.
