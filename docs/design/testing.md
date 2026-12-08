@@ -417,6 +417,28 @@ repository.
   it, and one branch for the choices of one test (`layout.md`, b and
   d). The hoisted form stays the one that is nearest a build.
 
+### The pieces after one branch for the choices of one test
+
+Built again on 2026-12-07 with the old binary (`5843c99`) and the one
+with b in (`26acfc5`), one after the other, sources as they were. The
+gas is the model's, on the costlier path.
+
+| Piece | Before | `adder lean` | After | `adder lean` |
+|---|---|---|---|---|
+| `mulDiv` | 189 B, 476 | 0.2 s | the same bytes | 0.6 s |
+| `mulDiv`, requirement hoisted | 152 B, 407 | 0.2 s | the same bytes | 0.2 s |
+| `mulDivRoundingUp` | 303 B, 676 | 0.7 s | 230 B, 467 | 1.2 s |
+| `getNextSqrtPriceFromInput` | refused, operation 92 | 34.2 s | refused, operation 92 | 35.6 s |
+| `computeSwapStep`, requirements hoisted | refused, operation 3 | 31.6 s | refused, operation 3 | 45.4 s |
+
+- `mulDivRoundingUp`: its four reverts went from 428, 490, 544 and
+  613 gas with their data to 385, 431, 395 and 444, and its proof
+  file is checked in 2.4 s and 1.68 GB.
+- The two that are refused are refused as before, and a calldata
+  word read again where it is needed (c), written and tried, lays
+  out neither: what fills the stack is computed, not loaded
+  (`layout.md`, "After b, and c tried").
+
 ## Candidates for the next functions to hold out
 
 Read on 2026-12-07, and only read: nothing was fetched into

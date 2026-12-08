@@ -167,7 +167,10 @@ and measured follows it.
 - Not done: `late` with it (the order just before a first reader
   would have to know the groups); a choice joining a group whose
   leader comes before something it reads, by moving that; a group
-  among the tests of a jump by a table.
+  among the tests of a jump by a table; a choice of the same test in
+  a region inside the group's, and a member left in its group after
+  a call's result moved out of its side ("After b, and c tried"
+  below has both).
 
 ### Built and measured
 
@@ -1280,3 +1283,86 @@ about nine places), for `Gen.lean` from `commonWrites` and the facts of a branch
   outcomes and a function that calls on a side both pay today, and it
   takes values off the stack without a rule of memory; then c, the
   smallest; a only if a kernel still does not build.
+
+### After b, and c tried: the stack is full of what is computed
+
+On 2026-12-07, with b in (`26acfc5`, "One branch for the choices of
+one test" above), the two kernels were built again, sources as they
+were: both are refused at the same operations (`testing.md` has the
+pieces before and after). Then c was written and tried, and taken out
+of the tree again.
+
+- What was written. An immediate of an operation was a number pushed
+  or a word kept in memory (`Op::places`); it is now also a calldata
+  word, read by a PUSH of its offset and CALLDATALOAD (`Kept::Data`),
+  at 5 or 6 gas where a copy is 3. A layout `again` gives every
+  calldata word so whose readers all take their operands through
+  `Builder::emit` (an operation of one instruction, a call, a word
+  returned) or are a choice it is a side of; a word that a test, a
+  requirement, a hash or a function's result reads stays loaded once
+  and kept, and a kernel with a loop keeps them all. It is tried only
+  where nothing else is laid out, in each of the layouts there are,
+  the cheapest kept. 107 lines added and 27 taken out of `codegen.rs`
+  and `structured.rs`; `Gen.lean`, `Check.lean` and `Sound.lean` not
+  touched.
+- The checker follows it as it is. A probe written for it, twenty
+  words each read twice with a requirement between and a choice at
+  the end: its shared copy is refused without c (operation 38) and
+  with c is 223 B and 452 gas (`adder lean` 12.6 s and 13.1 s); the
+  proof file `Gen` writes for that
+  code is checked in 2.0 s and 1.58 GB, and 2,000 calls in revm are
+  each at the model's price (`evmrun cost`).
+- What it gave the three functions that meet the wall: none is laid
+  out. Where each stops, with what lies on the stack there (a print
+  added for the trial and taken out):
+
+  | | Without c | With c | On the stack where it stops |
+  |---|---|---|---|
+  | `computeSwapStep`, requirements hoisted | operation 3 (shared), 4 (as written) | operation 2 of the layout with words read again | 17 values, none a calldata word: three computed first and read to the end, nine results of calls and five computed from them, twelve of the fourteen read once more. The call's operand is the lowest, 17 deep |
+  | `getNextSqrtPriceFromInput` as its library writes it | 92, 126 | 100 | 21 values, one a calldata word that is kept; and the operation is a branch on a calldata word as it is, which no layout loads (`calls.md`, not done) |
+  | B, the verifier's relations written out (`testing.md`) | 23 | 124 | 25 values: the modulus twice, 17 values each read once more, later |
+
+- Why it changes so little: the copy as written already reads a word
+  where each reader stands. There every occurrence of a word is a
+  node of its own, loaded where its reader is: the probe's code has
+  43 CALLDATALOADs from the old binary and from the new, 224 B and
+  455 gas as written against 223 B and 452 shared with c. So c is the
+  shared copy's way to what the other copy had, and the wall was not
+  the five words: with them gone the next operation meets what is
+  computed and waits. The estimate above ("at operation 3 the three
+  operands out of reach are then loads") was right about operation 3
+  and said nothing of the next.
+- The artifacts with it: all 58 codes of the `regen` targets come out
+  as the bytes kept (`cmp` of each), as they must where each was laid
+  out without it. A kernel that is refused takes longer to be: B
+  written out about 364 s for 186, the hoisted function 60 s for 45.
+- Not put in. A change that widens what builds goes in when a
+  held-out function needs it, and none is laid out by it. The change
+  is `.context/heldout/swapstep/read-again.patch`, against `26acfc5`.
+- What the stack holds, and what would take it off, not built and not
+  counted:
+  - The results of calls made before the branches their results lie
+    on. In the hoisted function a call returns a value and a
+    condition; the value is chosen by a test in the kernel's own
+    region and the condition by the same test inside a side of
+    another branch. One branch for the choices of one test takes the
+    choices of one region, so the two are not one branch and both
+    calls are made before, on every path. Eight of its twelve calls
+    are four such pairs: a path reads one of each pair and both are
+    made.
+    A choice of the same test in a region inside, whose sides only
+    name values, could join the branch outside at no cost: each call
+    would then be made on its side, four calls and eight results
+    fewer on a path.
+  - With requirements where the library has them the conditions do
+    not wait at all: d, the reader's join (`reader.md`).
+  - Values in memory, a: not done by decision.
+- A defect of b seen on the way, not fixed. Where a member of a group
+  has for a side a call's result, and the call is then placed outside
+  the side because another of its results is read elsewhere, the
+  member stays in the group though its side now reads what is
+  computed after the leader. The design says it starts a group of its
+  own. The layout is refused ("no stack arrangement within reach" at
+  the operation that names the value, the hoisted function's second
+  choice on its first test), so no wrong code comes of it, and the
+  kernel is laid out without b as before.
