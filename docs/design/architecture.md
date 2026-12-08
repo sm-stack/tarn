@@ -71,7 +71,9 @@ each was measured.
   `structured` child lays out branches and input-counted loops and writes
   the plan), `lift.rs`
   (bytecode back to a graph, the Rust check, the witness for Lean), `yul.rs`
-  (wrapper object, IR function replacement, driving solc on Yul).
+  (wrapper object, IR function replacement, driving solc on Yul), `pack.rs`
+  (the init code and the Solidity file a project takes of a code, as
+  text: `packaging.md`).
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
   differential runs, calls across several contracts and a code deployed
   through the deterministic deployment proxy (`packaging.md`). Library and

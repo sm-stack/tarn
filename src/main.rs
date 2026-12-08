@@ -14,6 +14,16 @@
 //!   adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
 //!                                                     replace one function body in solc's IR by a `verbatim`
 //!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
+//!   adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
+//!                                                     a code made ready for a Solidity project:
+//!                                                     <Name>.hex, the init code <Name>.init.hex, and
+//!                                                     I<Name>.sol with an interface, the address, the
+//!                                                     hash and a check of it. <signature> is
+//!                                                     `name(type [name], ...)(type, ...)`; the hash and
+//!                                                     the address are what `evmrun deploy` printed.
+//!                                                     Refuses a code of more than 24,576 bytes, and a
+//!                                                     signature whose head is not the words the kernel
+//!                                                     of words beside the code (`.ir`) takes from a call
 //!
 //! `adder lean ... --form <label>=<graph>`, as many times as there are forms,
 //! takes other graphs of the same kernel, each read from a function that is
@@ -47,6 +57,7 @@ use adder::graph::{parse, parse_contract, Parsed};
 use adder::hint;
 use adder::lift;
 use adder::lower::{self, LOp};
+use adder::pack;
 use adder::period;
 use adder::words::{words, AtOnce, Shared};
 use adder::yul;
@@ -812,6 +823,33 @@ struct Copies {
     fold: bool,
 }
 
+/// What follows `name` among the arguments, if it is there.
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+/// The files a Solidity project takes of a code, or the reason there are none.
+fn pack_code(hexfile: &str, signature: &str, name: &str, outdir: &str, hash: &str, address: &str, rest: &[String]) {
+    let refuse = |why: String| -> ! {
+        eprintln!("{name} is not packed: {why}");
+        std::process::exit(1)
+    };
+    let code = from_hex(&read(hexfile));
+    let kernel = std::path::Path::new(hexfile).with_extension("ir");
+    let kernel = std::fs::read_to_string(&kernel).unwrap_or_else(|_| refuse(format!("no kernel of words beside the code, {}", kernel.display())));
+    let init = pack::init_code(&code).unwrap_or_else(|why| refuse(why));
+    let signature = pack::Signature::parse(signature).unwrap_or_else(|why| refuse(why));
+    pack::head_agrees(&signature, &kernel).unwrap_or_else(|why| refuse(why));
+    let known = pack::Known { address, hash, theorem: flag(rest, "--theorem"), statements: flag(rest, "--statements") };
+    let interface = pack::interface(name, &signature, &code, &known).unwrap_or_else(|why| refuse(why));
+    std::fs::create_dir_all(outdir).expect("create outdir");
+    std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code) + "\n").expect("write");
+    std::fs::write(format!("{outdir}/{name}.init.hex"), to_hex(&init) + "\n").expect("write");
+    std::fs::write(format!("{outdir}/I{name}.sol"), interface).expect("write");
+    let (fork, ..) = pack::needs(&code);
+    println!("{name}: {} bytes, an init code of {}, needs {fork}; {outdir}/I{name}.sol", code.len(), init.len());
+}
+
 /// `--share 0` lowers the source as it is written: for measuring what
 /// sharing equal nodes and folding constants gains. `--fold 0` leaves out
 /// the copy with numbers added to a word at once.
@@ -878,6 +916,7 @@ fn main() {
         Some("inject") => inject(&args[2], count(3), &args[4]),
         Some("inline") => inline(&args[2], &args[3], &args[4], &args[5]),
         Some("yul") => compile_yul(&args[2], &args[3]),
-        _ => eprintln!("usage: adder lean|evm|fragment|mutants|inject|inline|yul ...; see the top of src/main.rs"),
+        Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
+        _ => eprintln!("usage: adder lean|evm|fragment|mutants|inject|inline|yul|pack ...; see the top of src/main.rs"),
     }
 }

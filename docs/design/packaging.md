@@ -303,3 +303,85 @@ Changed from the design: the salt is zero and not an argument; `deploy`
 builds the init code itself unless given one, so that the hash and the
 address exist before `adder pack` runs, and takes `init:` and `at:` to
 hold the file `adder pack` writes to the same address.
+
+## Built: stage 2, `adder pack` (2026-12-08)
+
+    adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address>
+               [--theorem <name>] [--statements <file>]
+
+- `src/pack.rs`. It writes `<Name>.hex`, the init code `<Name>.init.hex`
+  and `I<Name>.sol`: the interface, `address constant <NAME>`, `bytes32
+  constant <NAME>_CODEHASH`, the error `<Name>CodeMismatch(address at,
+  bytes32 found)` and the free function `check<Name>()`, which reverts
+  with it unless the address's code hash is the constant.
+- The hash and the address are arguments, as `evmrun deploy` printed
+  them: `adder` computes no Keccak-256 and has no new dependency. The
+  file therefore holds whatever it was given; what holds the two to the
+  code is `evmrun deploy ... init:<file> at:<address>` after it, and
+  stage 3's forge test.
+- The signature is `name(type [name], ...)(type, ...)`, cast's form with
+  names allowed. The types are the ABI's words, `bytes`, `string` and
+  arrays of them; a tuple is refused, since it would need a struct
+  declared.
+- The head. The kernel of words beside the code (`.ir`, which `adder
+  lean` writes) names each calldata word it reads at a fixed offset
+  (`W <offset>`). `pack` requires that the offsets below the head's end
+  are exactly 4, 36, ... one for each head word of the signature, that
+  an offset past the head is read only where some argument is dynamic,
+  and, where the answer has no dynamic type, that the signature returns
+  as many words as the kernel. A word read at a computed offset (`read`)
+  is not looked at: an array's own data.
+- The fork. The code is read from its first byte as instructions of the
+  model of `Evm.lean`, up to the first byte that is none (what follows
+  is data: a table of jumps, the bytes of an error), and the latest
+  fork of any is the one needed: REVERT is Byzantium's, SHL, SHR and SAR
+  Constantinople's, PUSH0 Shanghai's. The comment lists each instruction
+  that is not Frontier's with its count. The table of opcodes is a
+  second copy of the model's list, in Rust: an instruction added to
+  `Evm.lean` and not here stops the scan early and is not counted.
+- The comments say only what the tool has: for each parameter its type
+  and the offset of its word (or words, or of the offset to its data),
+  and that no decoder checks it; in the head of the file, that the
+  selector is not examined, that the canonical form of a value is the
+  calling encoder's, and the theorem and the `Statements.lean` to read
+  for which inputs the function is the one it stands in for.
+- No library shape, and `examples/poseidon`'s own harness is as it was.
+
+Refused, each with exit code 1 and `<Name> is not packed: ...` (run on
+`examples/mimc`'s code, whose kernel reads the words at 4, 36 and 68 and
+returns two):
+
+| Given | Refused with |
+|---|---|
+| a signature of two words | `the signature's head is 2 words and no argument has data after it, and the kernel reads 1 more: at 68` |
+| a signature of four words | `the signature's head is 4 words, at offsets 4, 36, 68, 100, and of those the kernel reads 3: at 4, 36, 68` |
+| one word returned | `the signature returns 1 words and the kernel 2` |
+| `uint` for `uint256` | `` `uint` is no type of the ABI as a signature writes it (`uint256`, not `uint`) `` |
+| a code of 24,577 bytes | `the code is 24577 bytes, and a contract may have 24576` |
+| a code with no `.ir` beside it | `no kernel of words beside the code, <path>.ir` |
+| `mimc` as the name, a hash of four digits | `` `mimc` is no name for a contract ... ``, `` `0x1234` is no hash: 0x and 64 digits `` |
+
+Measured: the three files written for `examples/mimc`'s `sponge`,
+`examples/imt`'s `verify` (`verify(uint256 root, uint256 depth, uint256
+leaf, uint256[] proofSiblings, uint8[] proofPathIndices)(bool)`) and
+`examples/poseidon`'s `t3` (`hash(uint256[2] inputs)(uint256)`) compile
+with solc 0.8.34 (`forge build`). All three need Shanghai: `sponge` for
+2 PUSH0; `verify` has REVERT 4 times, SHL 4 and PUSH0 12.
+
+Changed from the design:
+
+- `check` is `check<Name>` and the constants carry the name, so that a
+  project that takes two codes imports both.
+- The interface's function is `pure`: a call through it is a
+  STATICCALL. The design did not say.
+- The head check is stronger than a count of words: the offsets
+  themselves, and the words returned.
+- The fork comment is new (asked for after the design), and is from
+  every instruction and not PUSH0 alone.
+- No comment says for which inputs the function is the library's: the
+  tool does not know, and points to `Statements.lean`.
+- Lines: 570 in `src/pack.rs` and 40 in `src/main.rs`, against 150 to
+  250 estimated. Of the 570, 136 are twelve tests, about 130 the types
+  and the signature, 75 the instructions and the fork, 50 the head, and
+  125 the text of the file. The estimate had a signature as a string to
+  copy and no fork.

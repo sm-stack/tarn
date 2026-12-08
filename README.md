@@ -970,6 +970,7 @@ repository any more.
       codegen.rs       beam search over stack layouts -> bytecode
       lift.rs          bytecode -> graph again, and the witness for Lean
       yul.rs           `verbatim` wrapper, IR function replacement, solc on Yul
+      pack.rs          the init code and the Solidity file a project takes of a code
     evmrun/            revm (Osaka) runner: prof, diff, gas, call, the cost model beside a run,
                        and a code deployed through the deterministic deployment proxy
     examples/poseidon2/
@@ -1061,6 +1062,10 @@ functions are not compared.
     adder inject <graph> <count> <outdir>
     adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
     adder yul <in.yul> <out.hex>
+    adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address>
+                                             what a Solidity project takes of a code: the init code and
+                                             I<Name>.sol (interface, address, hash, check); the last two
+                                             arguments are what `evmrun deploy` prints
 
     evmrun prof <code> <nwords>|cd:<calldata hex>
     evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
@@ -1077,9 +1082,10 @@ functions are not compared.
   their selectors, gets a dispatcher: `dispatch` says a call runs the
   function its selector names and reverts if there is none. The theorem
   covers every byte, the dispatcher's included.
-  What a Solidity project would be handed with it (the init code, an
-  interface, the address and a check of the code's hash) is designed in
-  `docs/design/packaging.md` and not built.
+  `adder pack` writes what a Solidity project takes of it: the init code,
+  and a file with an interface, the address the deterministic deployment
+  proxy gives the code, its hash and a check of that hash. No theorem is
+  about any of those (`docs/design/packaging.md`).
 - A stack fragment for Yul `verbatim` (opt-in, for functions too small to pay
   for a call): inputs on the stack, outputs left in their place, no memory
   touched. `adder inline` replaces one function body in the Yul IR solc emits

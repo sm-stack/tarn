@@ -7,6 +7,7 @@ pub mod graph;
 pub mod hint;
 pub mod lift;
 pub mod lower;
+pub mod pack;
 pub mod period;
 pub mod words;
 pub mod yul;
