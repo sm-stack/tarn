@@ -81,3 +81,248 @@ each was measured.
   about the count first. The optimizer loads a count that is a calldata
   word where the loop starts, as before; one that is computed it moves
   there (`enter`, scheduled so that no dead copy stays under the state).
+
+## A loop that ends early: two shapes, evaluated and not built
+
+Evaluated on 2026-12-08. Nothing was changed; no probe was built. The
+definitions below are proposals and no Lean was run on them.
+
+What meets it:
+
+| | Shape | As it is written today | What that costs |
+|---|---|---|---|
+| A's Merkle path (`testing.md`), a level the library reverts at | i | the error of the first such level is a word of the state, required after the loop | every level is hashed first: 197,002 for 145,244, 196,977 for 153,233, 198,934 for 103,654 (measured, with the hint: 1.29 to 1.92 times the library) |
+| `rpow`, a product that overflows | i | the same, and not gone on with | not built |
+| `rpow`, while what is left of `y` is not zero | ii | a count, computed in nine lines | not built |
+| E, `invMod` until a remainder is zero | ii | not written | |
+| G, Newton's iteration until two turns agree, within 255 | ii | not written; that none agreed is a requirement after the loop, which exists | |
+| the leanSPHINCS verifier, a refused signature | neither alone | every layer is computed and the flags are joined at the end | 77,006 to 83,257 where the verifier takes 38,047 to 74,458 (`layout.md`) |
+
+The verifier's case is a third thing: it answers 0 at the first
+encoding that is no codeword, which is a return and not a revert, from
+a function a loop's body calls. It needs shape i with an outcome that
+returns, and a requirement in a function (`calls.md`), besides.
+`rpow` and E also choose in the body by a bit, which is its own wall
+(`testing.md`). So of the six, shape i alone opens A's three paths and
+shape ii alone opens G.
+
+### i. A body that requires
+
+- The meaning, in `Lang.lean`. Values stay total: `turns` is as it is,
+  and a `loop` node has a value whether or not a turn's requirement
+  held. Only the outcome learns of the loop.
+
+      structure Body where
+        nodes : List Node
+        next : List Nat
+        requires : List (Nat × List Nat) := []
+
+      /-- The data of the first of `reqs` whose node is zero. -/
+      def firstFail (v : Nat → Nat) : List (Nat × List Nat) → Option (List Nat)
+        | [] => none
+        | (r, data) :: reqs => if v r = 0 then some data else firstFail v reqs
+
+      /-- The same over `r` turns from `σ`: of the first turn that has one. -/
+      def turnsFail … (reqs : List (Nat × List Nat)) (size : Nat) : Nat → List Nat → Option (List Nat)
+        | 0, _ => none
+        | r + 1, σ =>
+          match firstFail (den μ cd inner (loopEnv size σ (r + 1)) body) reqs with
+          | some data => some data
+          | none => turnsFail … r (turn μ cd inner body next size (r + 1) σ)
+
+      inductive Req where
+        | node (r : Nat) (data : List Nat)
+        | turns (b count : Nat) (init : List Nat)
+
+  `Loops` gets a third field, `failed`, which `loopsBelow` defines by
+  `turnsFail` as it defines `turned` by `turns`, and `outcomeOf` a
+  third case: at `.turns b count init` the call reverts with what
+  `L.failed b` gives of the count's and the state's values, and goes on
+  if it gives nothing.
+- The order of requirements stays a list, and that is the whole of it:
+  a `.turns` item stands where the loop stands among the kernel's
+  requirements. Those before it are asked before the loop, then each
+  turn's in the body's order, turn by turn, then those after. A body's
+  requirements with no item naming the loop are not asked; `Build` and
+  the reader write the item with the loop.
+- What is read more. For a kernel written with `Build`, about 30 lines
+  of `Lang.lean`: `firstFail` 5, `turnsFail` 9, `Req` 4, the field of
+  `Loops` with its two places 10, `outcomeOf` 3 (counted from `turn`,
+  `turns`, `loopsBelow` and `outcomeOf` as they stand: 3, 4, 16 and 4
+  lines). For a function read from an ordinary one nothing of that is
+  read, and `Plain.lean` gets 6 lines:
+
+      /-- `iterate` with a step that may revert: a step is given what
+          follows it, as a helper that requires is. -/
+      def iterateAsk {σ : Type} : Nat → σ → (Nat → σ → (σ → Outcome) → Outcome) → (σ → Outcome) → Outcome
+        | 0, s, _, rest => rest s
+        | n + 1, s, step, rest => step (n + 1) s fun s => iterateAsk n s step rest
+
+  A's level is then the library's: two `.requireElse` and the next
+  state given to `rest`, no `err`.
+- The checker. No rule of `Check.lean` is expected: a failing side in
+  a turn is a `forkValOk` and a `revertOk`, as the kernel's is.
+  `loop_sound` and `loop_to` (`Loop.lean`) take a second continuation,
+  that the outcome is the revert wherever `turnsFail r σ` gives data,
+  and the first only where it gives none; the induction is the one
+  there, with `turnsFail` unfolded a turn at a time. 60 to 90 lines,
+  counted from the two rules (22 and 23) and `FailsAt`'s three lemmas
+  (25). `Sound.lean`: `FailsAt`, `Held`, `outcomeOf_failsAt` and
+  `last_held` over `Req`, 30 to 40. `Call.lean`, where `Loops` are
+  built and compared: 20 to 40. `Refine.lean`: a body's requirements
+  tied to the source body's, and `turnsFail` of one the other's as
+  `turns_rel` does for `turns`: 60 to 100, from the 72 lines of its
+  section on a loop.
+- `Gen.lean` follows a requirement in a turn where it now throws ("a
+  requirement inside a function or a turn of a loop"), 40 to 60. The
+  optimizer carries a body's requirements (`lower.rs`), lays a test
+  in a turn (`Asking`, which places the kernel's) and prices a revert
+  from a turn: 100 to 160.
+- The reader: `Prog.loop` with a step that asks, and the companion of
+  `turns_ok`, that `iterateAsk` is `rest` of `iterate` where no turn
+  fails and the revert of the first that does. 120 to 180 lines of
+  `Expr.lean`, counted from the loop's case of `Prog.comp_ok` (about
+  140) and `turns_ok` (16); 50 to 70 of `Read.lean` from its `loop`
+  (90); 60 of cases in `ReadTest.lean`.
+- In all 480 to 740 lines that are not trusted, 30 that are for a
+  `Build` kernel and 6 for a function.
+- What it would give A, estimated from the turn's price (12,161 with
+  the hint): a path that fails at level k costs about k turns, where
+  the library costs k of its own, so the three rows that lose would
+  stand near the 0.62 of the rows that win. Not known: the accepted
+  path. A level loses `err`, a word of the state, with the seven
+  operations that make `here` and keep `err` (25 gas and their moves),
+  and gains two tests, a PUSH2 and a JUMPI each, 26: by count about
+  even on 12,161, and not measured.
+
+### i, with no trusted file: the flag stays in the state
+
+Asked: with `err` in the state as today, is code that leaves the loop
+once `err` is set provable? Yes, under two conditions the checker
+would have to decide by the shape of nodes.
+
+- The flag keeps a value that is not zero. A's is
+  `wadd err (wmul (wiszero err) here)`: a check of that shape, or of
+  `ite (var e) (var e) x`, and a lemma by induction that a flag not
+  zero at one turn is the same word after any number more.
+- Each requirement on the flag after the loop reads the flag alone,
+  and is the next in the kernel's order after those known to hold
+  where the loop starts. Then the test in a turn is the same
+  operations over the turn's value of the flag as the requirement's
+  over the loop's component (a walk of the two cones), so the
+  requirement's node is zero, those before it hold on this path, and
+  `FailsAt` gives the revert as the kernel's outcome.
+
+  The rule's induction is `loop_to`'s with that fact carried. Nothing
+  of `Lang.lean`, `Plain.lean` or `Evm.lean`: the kernel means what it
+  means today, every turn computed.
+- What it takes: the check of the flag and its lemma, 40 to 60 lines;
+  the two cones and that they agree, 80 to 120; the rule, 50 to 80;
+  `Gen.lean` 30 to 60; the optimizer, which has to find the flag and
+  its requirements and lay their tests in the turn, 100 to 160. 300 to
+  480, counted from `stepOk` with `slotStep_sound` (74 lines) for a
+  check of slots by shape and from the two loop rules.
+- Why it is not the smaller way it looks. The source keeps the flag,
+  so a requirement still cannot be written where the library has it.
+  Which source gets the exit depends on how one line is written: a
+  flag kept by `wor` is not kept by value, and the rule would pass it
+  by, which is a source's shape deciding gas. The checks are rules
+  with one user that is built (A; `rpow` is not). And the accepted
+  path pays the test on top of the arithmetic that keeps the flag, 16
+  gas a level and nothing saved, unless a further rule lets the head
+  hold the flag as the literal 0: dearer on the path that returns,
+  which a change for gas may not be.
+- Between the two: `iterateAsk` in `Plain.lean` (6 trusted lines), read
+  into today's kernel as the flag and its requirements in the one
+  shape the rule knows. `Lang.lean` is untouched and the source says
+  what the library says, for the reader's lowering (150 to 230 lines)
+  on top of the 300 to 480. A kernel written with `Build` gains
+  nothing.
+
+### ii. The remaining turns skipped
+
+- The meaning, in `Lang.lean`. A body names a node that stops the
+  loop, and `turns` asks it before each turn:
+
+      structure Body where
+        …
+        stop : Option Nat := none
+
+      def turns … : Nat → List Nat → List Nat
+        | 0, σ => σ
+        | r + 1, σ =>
+          if stopped … (loopEnv size σ (r + 1)) then σ
+          else turns … r (turn … (r + 1) σ)
+
+  where `stopped` is false for `none` and "the node is not zero" for
+  `some s`. The state where it stops is the loop's value: nothing of
+  the turns not taken is in it, no flag and no choice. `outcomeOf` and
+  the order of requirements are untouched: the loop is still a total
+  function of its count and its first state. With shape i, a turn that
+  stops asks nothing, and `turnsFail` makes the same test first.
+- What is read more: about 8 lines of `Lang.lean`, but in `turns`,
+  which every loop's meaning goes through: each proof that unfolds it
+  (`loop_sound`, `turns_ok`, `turns_rel`, `Call.lean`) meets the new
+  `if` and needs a line that `none` never stops. The other way, a
+  second `turnsUntil` and two more kinds of node, leaves `turns` as it
+  is and adds a case to every match on `Node` (about 25 places). For a
+  function, 5 lines of `Plain.lean`:
+
+      /-- `iterate`, ending before the first step for which `go` is zero. -/
+      def iterateWhile {σ : Type} : Nat → σ → (Nat → σ → Nat) → (Nat → σ → σ) → σ
+        | 0, s, _, _ => s
+        | n + 1, s, go, step =>
+          if go (n + 1) s = 0 then s else iterateWhile n (step (n + 1) s) go step
+
+  `rpow`'s nine lines of a count are then `iterateWhile 256` on what
+  is left of `y`, and G's loop `iterateWhile 255` on whether two turns
+  differ by more than 1.
+- The checker. The head forks twice, on the counter (`forkOk`) and on
+  the stop node (`forkValOk`), both to the exit. The exit's state has
+  the counter as the literal 0 today (`cfork`'s `toZero`), so the side
+  that stops drops its counter first. `loop_sound` and `loop_to` take
+  the case in the same induction, 40 to 70 lines from their 22 and 23;
+  `exit_transfer` as it is. No rule of `Check.lean` expected.
+  `Refine.lean`: the lowered body's stop node is zero where the
+  source's is, in `turn_rel` and `turns_rel`, 40 to 70.
+- `Gen.lean` 30 to 50. The optimizer: the head with a second test,
+  and a loop whose turns are not its count, which the cost check
+  (`turn` lines of `.gas`) has to count as they are run: 60 to 100.
+- The reader: `turns_ok` with a step that may stop (20 to 30),
+  `Prog.loop` in its six places (30 to 50), `Read.lean` (30 to 40),
+  `ReadTest.lean` (40).
+- In all 270 to 450 lines that are not trusted, 8 that are for a
+  `Build` kernel and 5 for a function.
+- With no trusted file: a word of the state that says done, and every
+  component, that word among them, `ite (var d) (var j) x`. A check
+  of that shape and a lemma that a state with the word set is every
+  later state; the head tests the word and leaves, and on the side
+  that goes on each choice is read as its arm by `chooseOk`, which
+  exists, so the body is laid out with no branch. 150 to 250 lines and
+  80 to 130 in the optimizer. Provable, and heavier on the source than
+  the flag of shape i: a `choose` for each component in every body,
+  and the condition a turn late, since it must be in the state.
+
+### What the counts are of, and the order
+
+Every count above is of the definitions and lemmas named with it, as
+they stand, plus the cases a new form adds to each match. The last
+estimate made this way (a choice at the end, `reader.md`) was half of
+what was written, 374 lines for about 190. Doubled, shape i is 1,000
+to 1,500 lines and shape ii 550 to 900. No count is of a probe.
+
+| Way | Trusted, `Build` | Trusted, a function | Not trusted, counted | The source |
+|---|---|---|---|---|
+| i, a body that requires | 30 | 6 | 480 to 740 | the library's shape |
+| i, the flag and a rule by shape | 0 | 0 | 300 to 480 | the flag, in the one shape |
+| i, `iterateAsk` read as the flag | 0 | 6 | 450 to 710 | the library's shape |
+| ii, a node that stops | 8 | 5 | 270 to 450 | the library's shape |
+| ii, a word that says done | 0 | 0 | 230 to 380 | a choice for each component |
+
+Were one built: shape i as a body that requires, first. It has the one
+user that is built and measured, its meaning leaves every value total
+and the order of requirements a list, and for a function the 6 lines
+are all that is read. The ways with no trusted file spend more lines on
+rules by shape than the trusted ones they save, and leave gas to how a
+line is written. Shape ii has no user that it alone opens but G, which
+is not written.

@@ -343,7 +343,7 @@ have their function.
 | 4, done 2026-12-07 (`language.md`) | signed operations in `Plain.lean` | `expWad`, the tick, `computeSwapStep` | none in gas; `math`'s `ints` could be an ordinary function | `Plain.lean` (trusted), `Expr.lean` |
 | 5, evaluated 2026-12-07 (`layout.md`), not to build | a side that computes nothing, without its jump | the tick, 20 times: 8 gas less a clear bit and 2 more a set one, 861 to 701 at tick 0 and 934 to 964 at 19 bits (measured, scratch) | none: no code under `examples/` or `tests/` has such a side | the layout, and a rule of the upper check for `ite (iszero c) y x` |
 | 6 | a branch in a loop's body | `rpow` | none | a rule of `Check.lean`: one user |
-| 7 | a loop that runs while a word is not zero | `rpow` | none | the language |
+| 7, evaluated 2026-12-08 (`control-flow.md`: a loop that ends early, shape ii), not built | a loop that runs while a word is not zero | `rpow` | none | the language |
 | 8 | what a decoder checks, as requirements a reader writes | `computeAddress`, the tick, `computeSwapStep` | none | the reader, or a line in each source |
 
 Proposed order: 1 first, since it is the optimizer alone and without
@@ -734,7 +734,7 @@ By what stopped or cost each, of the four:
 |---|---|---|
 | a stack out of reach where calldata words are many | B | yes for `computeSwapStep` (`layout.md`, a and c); B is a second function. Since: B's was the order of its operations, and it is laid out |
 | two branches for two values of one test, and what every side reads computed before any | F | the first, yes (`layout.md`, b); the second is the same change |
-| a requirement in a loop's body | A (a flag in the state, asked after the loop) | yes (`control-flow.md`) |
+| a requirement in a loop's body | A (a flag in the state, asked after the loop) | yes (`control-flow.md`); evaluated there since, 2026-12-08: shape i, not built |
 | a choice in a loop's body | A (written as arithmetic) | yes, with its message |
 | a hint for a kernel that calls or loops | A (4,400 gas a hash) | no; built since for a function's body |
 | a source constant not below the modulus | C (reduced by hand) | no: a defect, fixed since |
