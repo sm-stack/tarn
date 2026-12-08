@@ -210,7 +210,8 @@ const FORKS: [&str; 4] = ["Frontier", "Byzantium", "Constantinople", "Shanghai"]
 
 /// An opcode the model of `Evm.lean` has: its name, how many bytes follow
 /// it, and the fork it came with as an index of `FORKS`. Nothing for any
-/// other byte. When the model learns an instruction, so must this.
+/// other byte. When the model learns an instruction, so must this:
+/// `opcodes` below is held to the model's list.
 fn instruction(op: u8) -> Option<(String, usize, usize)> {
     let plain = |name: &str, fork: usize| Some((name.to_string(), 0, fork));
     match op {
@@ -257,6 +258,13 @@ fn instruction(op: u8) -> Option<(String, usize, usize)> {
         0xfd => plain("REVERT", 1),
         _ => None,
     }
+}
+
+/// Each opcode `instruction` knows, with the bytes its instruction takes, a
+/// line each: what `formal/Opcodes.lean` prints of the model. `make rules`
+/// requires the two to be equal, so that a code is read here as there.
+pub fn opcodes() -> String {
+    (0..=255u8).filter_map(|op| instruction(op).map(|(_, pushed, _)| format!("{op} {}\n", 1 + pushed))).collect()
 }
 
 /// What the code needs of a chain: the latest fork any of its instructions

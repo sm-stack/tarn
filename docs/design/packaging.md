@@ -349,6 +349,12 @@ hold the file `adder pack` writes to the same address.
   that is not Frontier's with its count. The table of opcodes is a
   second copy of the model's list, in Rust: an instruction added to
   `Evm.lean` and not here stops the scan early and is not counted.
+  Since 2026-12-08 `make rules` holds the two to each other:
+  `formal/Opcodes.lean` prints each byte `decode` reads with the bytes
+  it takes, `adder opcodes` the same of the table, and `diff` must find
+  them equal (29 lines in all). With SAR taken out of the table and
+  MCOPY put in, it fails on both lines. The names and the forks are in
+  the table alone and are not compared.
 - The comments say only what the tool has: for each parameter its type
   and the offset of its word (or words, or of the offset to its data),
   and that no decoder checks it; in the head of the file, that the

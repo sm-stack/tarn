@@ -26,6 +26,8 @@
 //!                                                     Refuses a code of more than 24,576 bytes, and a
 //!                                                     signature whose head is not the words the kernel
 //!                                                     of words beside the code (`.ir`) takes from a call
+//!   adder opcodes                                     the opcodes `adder pack` reads a code by, for
+//!                                                     `make rules` to hold to the model's
 //!
 //! `adder lean ... --form <label>=<graph>`, as many times as there are forms,
 //! takes other graphs of the same kernel, each read from a function that is
@@ -927,7 +929,8 @@ fn main() {
         Some("inject") => inject(&args[2], count(3), &args[4]),
         Some("inline") => inline(&args[2], &args[3], &args[4], &args[5]),
         Some("yul") => compile_yul(&args[2], &args[3]),
+        Some("opcodes") => print!("{}", pack::opcodes()),
         Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
-        _ => eprintln!("usage: adder lean|evm|fragment|mutants|inject|inline|yul|pack ...; see the top of src/main.rs"),
+        _ => eprintln!("usage: adder lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs"),
     }
 }

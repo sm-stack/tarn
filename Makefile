@@ -19,7 +19,10 @@ test:
 lean:
 	cd formal && lake build
 
+# The opcodes `adder pack` reads a code by are the model's.
 rules: build test lean
+	./target/release/adder opcodes > target/opcodes.txt
+	cd formal && lake env lean --run Opcodes.lean | diff ../target/opcodes.txt -
 	for dir in $(TESTS); do $(MAKE) -C $$dir check || exit 1; done
 
 check: rules

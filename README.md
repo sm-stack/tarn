@@ -1065,6 +1065,8 @@ functions are not compared.
     adder inject <graph> <count> <outdir>
     adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
     adder yul <in.yul> <out.hex>
+    adder opcodes                            the opcodes `adder pack` reads a code by; `make rules` holds
+                                             them to the model's (`formal/Opcodes.lean`)
     adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address>
                                              what a Solidity project takes of a code, as a tree: the code,
                                              its init code, src/I<Name>.sol (interface, address, hash,
