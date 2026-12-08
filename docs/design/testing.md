@@ -161,7 +161,7 @@ optimizer change needs a better artifact outside the example behind
 it: the early stores have one, a test's, by 3 gas; the second build
 has two examples, each by its own limit.
 
-## Five functions held out
+## Six functions held out
 
 Tried on 2026-12-07 with the tool at `cf94aeb`, to see what it does
 with functions it was not built against. Nothing of the trial is in
@@ -324,7 +324,7 @@ is one of three: values in memory for a kernel that branches; a
 requirement in a function, which takes the pairs away; or one branch
 for every `ite` of a test (`calls.md`). Not gone on with.
 
-### What to fix, from the five
+### What to fix, from the six
 
 The order is a proposal, and nothing was built with it. "Gains" was
 written by the rule as it then was, that a change to the optimizer
@@ -499,7 +499,7 @@ By what stands in the way, of the ten:
 ## Four of the candidates, held out
 
 Tried on 2026-12-07 with the tool at `5843c99`, before anything that
-follows was changed, by the rules of the five above: `src/`,
+follows was changed, by the rules of the six above: `src/`,
 `formal/Adder/` and `evmrun/` not touched, the baseline's source read
 line by line and the Lean source written once, the default flags, and
 nothing in the repository (`.context/heldout/<name>/`; the licences are
@@ -822,12 +822,9 @@ tamper cases, the comparison from a Solidity contract in `make diff`,
   (`imt-rs`: thirteen kinds, depths 0 to 32 in turn, the hashes by the
   deployed library run in revm), not the trial's, so the rows that
   revert are means over other calls than the table above.
-- A has `tamper-facts` alone, 30 cases. `Gen.tamper` refuses the
-  kernel ("tamper cases need a kernel with no branch on an input
-  before its first loop": it requires before its loop), and no kind of
-  `tamper-calls` is written for a kernel whose calls are made from a
-  loop's body. Each case those would give is one a kernel of
-  `tests/control` has. C has `tamper` and `tamper-facts`.
+- A has `tamper-facts` alone, 30 cases: `Gen.tamper` and every kind of
+  `tamper-calls` stop on its plan (why, and what each would take, is
+  the section after this one). C has `tamper` and `tamper-facts`.
 
 Gas (`make -C examples/imt gas`, `make -C examples/mimc diff`; a row
 that reverts is a mean of 400 calls):
@@ -881,3 +878,49 @@ Time and memory, on one machine, the earlier figure first
 | `make -C examples/imt regen`, likewise | | 161.10 s, 1.40 GB |
 
 The peak of a check is now A's proof file where it is rebuilt.
+
+## Why `examples/imt` has no tamper file of its code, 2026-12-08
+
+Evaluated only: read from `Gen.lean` and from the two commands run on
+the artifact, nothing changed. The plan of `verify` is two
+requirements, a loop whose turn calls function 0 (the hash), two more
+requirements and the end; function 0 is one piece and calls nothing.
+
+- `tamper` on a plan. `Gen.corrupted` sends every plan that has a LOOP
+  to `tamperLoop`, and a plan without one to `tamperRequire`.
+  `tamperLoop`'s four cases are all of a loop that reads a table (an
+  entry, the mask, the shift, the table's place), and `firstLoop`, which
+  finds the loop, knows a loop whose turn is one piece (`.loop`) and
+  not one whose turn is a plan of its own (`.turns`, a turn that
+  calls). It passes the two requirements and stops at the loop with
+  "tamper cases need a kernel with no branch on an input before its
+  first loop", which names a branch where there is none. Past that it
+  would stop at "the loop's body reads no table". The cases of a first
+  requirement, which this code begins with, are not tried for a plan
+  with a loop.
+- `tamper-calls`. It looks for the first call a code makes from
+  straight pieces, in the kernel's own plan and in each function's
+  (`reach`), and `reach` passes pieces, calls and branches and stops at
+  a requirement or a loop. The kernel's own plan starts with a
+  requirement and its one call is in the turn; function 0 makes no
+  call. So `return`, `argument` and `result` find no call, `under` is
+  of a function that starts with a loop, and `back`, of a function's
+  last move before its JUMP, wrote nothing for function 0 (why was not
+  looked into). Each kind asked for ends in "no tamper case of the kind
+  ... could be written for this kernel".
+
+What each would take, estimated from the code read, with nothing
+written or run:
+
+| | What | Where | Lines | What it adds |
+|---|---|---|---|---|
+| i | the first requirement's cases for a plan whose loop reads no table: the JUMPI made a JUMP, the REVERT made a JUMPDEST, a bit of the error's selector, an LT made an EQ | `corrupted` chooses by the first loop's kind and not by the word LOOP; a message that names what stopped it; two lines of the Makefile | 5 to 10 | no rule's first mutant: `forkValOk` and `revertOk` have these cases in `examples/babyjubjub` (`key-require`) and `examples/math`. Seconds to check, the mutant's table being honest only up to the first REVERT |
+| ii | `return`, `argument` and `result` of a call made in a loop's turn | `reach` passes a requirement that holds (as `firstLoop` does, about 6 lines) and goes into a `.turns` loop at the state a turn starts from (the head's state, the pieces to its JUMPI, the side taken: about 12, as `tamperLoop` has for a table), with the loop's body as the nodes the turn is checked against (about 10); and the mutant's table checked in stretches (`tableProof`, which `tamper` uses and `tamperCalls` does not), about 10 | 30 to 50 | no rule's first mutant either: it is `callOk`, which `tower`, `twoHashes`, `blendTwice` and the others of `tests/control` have from a call in straight code. New would be that the call is in a turn. Each case holds a table of the whole 13.6 KB code: 10 to 20 s a case is a guess from the artifact's own file (37 s with all its checks), not measured |
+| iii | the loop's own entry and exit where the turn calls: a state at the head said to hold other nodes, a state after the loop said to be other than its results (`entryOk`, `exitOk`) | `tamper-facts` given the plan writes these two for a loop of one piece (`roundsPlain`, `goldRounds`); it finds the loop by `firstLoop` too, and stops with the same message on this plan and on `tower`'s (both run, into a scratch file). `firstLoop` would give back a `.turns` loop's head and its steps to the exit, the turn's plan left aside | 10 to 20 | a first: no tamper case is of the entry or the exit of a loop whose turn calls, in `tower` either, whose call cases come from the call one function makes of another. Seconds on `tower` |
+
+Neither i nor ii is a reason to write generator for one example: by the
+rule a tamper case is for a rule of the checker, and each rule these
+would reach has its mutant under `tests/` or in another example. iii
+is the one with something to say, and belongs to `tests/control`'s
+`tower`, which is small, before it belongs here; the checks are the
+same two a loop of one piece has mutants for.

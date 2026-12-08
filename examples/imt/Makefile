@@ -41,9 +41,8 @@ lean:
 # by the upper check: of the hash as the hint computes it, of the loop and
 # its state, of a calldata word read at a computed offset, of a revert's
 # data. The corrupted calls (`Gen.tamperCalls`) and the corrupted code of a
-# loop are not written for this kernel, which calls from a loop's body and
-# requires before its loop: each of their cases is one a kernel of
-# `tests/control` has (`docs/design/testing.md` names the test for each).
+# loop are not written for this kernel, whose one call is made in a loop's
+# turn: why, and what each would take, is in `docs/design/testing.md`.
 tamper: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) verify tamper-facts Imt.VerifyFactsTamper Imt.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts VerifyFactsTamper.lean

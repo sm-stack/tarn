@@ -137,11 +137,12 @@ reverts is the mean of 400 calls, their depths 0 to 32 in turn):
 | an array whose length is not the depth, a revert before any hash: costs more asked | 44,087 | 44,192 and 44,166 | 49,506 and 49,523 | 133 |
 | a depth that is not the arrays' length, likewise | 44,734 | 44,813 | 50,152 | 133 |
 
-The entry's 44,734 gas are mostly its two stores. Less the entry, a
-path of 20 levels is 391,488 gas in the library, 249,564 asked from the
-contract and 243,462 called directly, and a level 19,466 and 12,161 (the
-slope from 16 levels to 20): the library's hash is 18,049 a call as deployed
-and the one here 11,658. The code agrees with the library on 5,000 calls
+The entry's 44,734 gas are the harness's: it stores the root and the
+depth each call gives it, where a contract that holds its own tree only
+reads the two. Less the entry, a path of 20 levels is 391,488 gas in the
+library, 249,564 asked from the contract and 243,462 called directly,
+and a level 19,466 and 12,161 (the slope from 16 levels to 20): the
+library's hash is 18,049 a call as deployed and the one here 11,658. The code agrees with the library on 5,000 calls
 of thirteen kinds, 3,041 of them reverting, called directly and asked
 (`verify_bytecode`).
 
