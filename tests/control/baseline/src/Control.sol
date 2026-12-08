@@ -283,6 +283,26 @@ contract PickPair {
     }
 }
 
+/// By the low bit of `t`: `a + 1`, `a / b` and `b - 1`, or `3 a`, `b / a`
+/// and `b ^ a`; and whether both quotients have a divisor. A quotient by
+/// zero is zero, as DIV gives it.
+contract PickApart {
+    function pickApart(uint256 t, uint256 a, uint256 b) external pure returns (uint256 x, uint256 y, uint256 z, bool both) {
+        unchecked {
+            both = a != 0 && b != 0;
+            if (t & 1 != 0) {
+                x = a + 1;
+                y = b == 0 ? 0 : a / b;
+                z = b - 1;
+            } else {
+                x = a * 3;
+                y = a == 0 ? 0 : b / a;
+                z = b ^ a;
+            }
+        }
+    }
+}
+
 /// `(a / b + 1) / b`, each quotient by a function that requires its
 /// divisor not to be zero: it reverts with no data where `b` is zero.
 contract AskTwice {

@@ -3318,7 +3318,14 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     return (← followed code).regions
   let regions ← followedWith code
   let lasts := (← followed code).lasts
-  let forks := (← followed code).forks
+  -- The joins of the functions, and of the kernel's own code where its
+  -- plan is followed with no requirement known.
+  let own : GenM Unit := do
+    for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
+    discard <| follow μ (a.context code) reading [] (fun _ _ _ _ => throw "JOIN outside a branch") main ⟨0, [], []⟩ "s" "h"
+  let forks ← match own.run {} with
+    | .ok (_, written) => pure written.forks
+    | .error _ => (·.forks) <$> followed code
   let mut out := header t ["Adder.Call"] ++ modulusDef μ
   let mut j := 0
   let mut found : List String := []

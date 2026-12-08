@@ -12,8 +12,8 @@ generated artifact files need no review: Lean's kernel checks them.
 
 `roundsPlain_bytecode`, `twoPowersPlain_bytecode`, `twoWaysPlain_bytecode`,
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
-`landWays_bytecode`, `pickPair_bytecode`, `askTwice_bytecode` and
-`sideAsk_bytecode` state ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
+`landWays_bytecode`, `pickPair_bytecode`, `pickApart_bytecode`,
+`askTwice_bytecode` and `sideAsk_bytecode` state ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
 `keccakOf`; and `P`, `maskFor`, `Outcome` and `Chain` in `Lang.lean`), and
@@ -38,6 +38,7 @@ import Control.LandThenArtifact
 import Control.LandInArtifact
 import Control.LandWaysArtifact
 import Control.PickPairArtifact
+import Control.PickApartArtifact
 import Control.AskTwiceArtifact
 import Control.SideAskArtifact
 
@@ -315,6 +316,26 @@ theorem pickPair_bytecode (cd : Call) :
 /-- info: 'Control.pickPair_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pickPair_bytecode
+
+/-! Three choices of one test, one of them between results of calls made
+    outside its sides (`Control/Plain.lean`: `pickApart` with
+    `quotientOf`). That the code has one branch for the other two and
+    one for this is in no statement. A plain function of words: no
+    modulus is read. -/
+
+/-- The bytes compiled from `pickApart`. -/
+def pickApartCode : List Nat := PickApartArtifact.code
+
+/-- On every call the code returns the four words of `pickApart` of the
+    three argument words. -/
+theorem pickApart_bytecode (cd : Call) :
+    Returns cd pickApartCode (pickApart (cd 4) (cd 36) (cd 68)) := by
+  have h : Returns cd pickApartCode (denote pickApart.kernel cd) := PickApartArtifact.returns cd
+  rwa [pickApart.denote] at h
+
+/-- info: 'Control.pickApart_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms pickApart_bytecode
 
 /-! One condition required twice (`Control/Plain.lean`: `askTwice`, with
     `checkedDiv`, a helper that requires and is given what follows it).

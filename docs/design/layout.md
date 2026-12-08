@@ -1362,12 +1362,40 @@ of the tree again.
   - With requirements where the library has them the conditions do
     not wait at all: d, the reader's join (`reader.md`).
   - Values in memory, a: not done by decision.
-- A defect of b seen on the way, not fixed. Where a member of a group
+- A defect of b seen on the way. Where a member of a group
   has for a side a call's result, and the call is then placed outside
   the side because another of its results is read elsewhere, the
-  member stays in the group though its side now reads what is
+  member stayed in the group though its side now read what is
   computed after the leader. The design says it starts a group of its
-  own. The layout is refused ("no stack arrangement within reach" at
+  own. The layout was refused ("no stack arrangement within reach" at
   the operation that names the value, the hoisted function's second
-  choice on its first test), so no wrong code comes of it, and the
-  kernel is laid out without b as before.
+  choice on its first test), so no wrong code came of it, and the
+  kernel was laid out without b as before.
+- Fixed since (2026-12-07). The groups were made from the regions as
+  the sides give them, and the calls were placed after. The placing
+  is now one function (`settled`), and `grouped` takes its regions
+  each time round, as `emit_with` does once the groups stay: a member
+  whose side is a call's result made outside reads it there, after
+  the leader, and starts a group of its own. Nothing else is changed:
+  every other code is the same bytes (below).
+  - The case is `pickApart` of `tests/control`: three choices of one
+    test, the second between the quotients of two calls whose
+    conditions are read whichever side is taken. Before, the shared
+    copy's one branch was refused and the copy as written was kept,
+    122 B and 284 in the model (its nodes are in another order, and
+    the calls come before the first choice); after, the shared copy
+    with the first and the third as one branch and the second as its
+    own, 114 B and 283. From Solidity's 208 B: 415 and 274 a call on
+    any words, 385 and 274 on small ones (`evmrun diff`, 5,000 of
+    each, all agreeing).
+  - Its two branches test one node and each is dearer on another
+    side. The model's costlier path takes the costlier side of each,
+    283, and no call does: the dearest is 276. `make cost` says so
+    with `path:any`, and each call is held to the way it took. The
+    model does not know that two branches test one node; before b
+    `pickPair` and `sideAsk` had the same mark for it.
+  - Seen in its code and left: each side of the one branch ends in
+    `SWAP1 SWAP1` (6 gas a call, 4 B), the two values put in each
+    other's place and back where the join wants them as they are.
+  - The function it was seen in is refused as before, at the same
+    operations (3 and 4, the stack's depth, before any branch).

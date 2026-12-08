@@ -2016,16 +2016,70 @@ fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> (Vec<usize>, Has
     (region, arms)
 }
 
+/// The regions once each call is where it can be made. A call is one
+/// operation that leaves every result, made where the first of them is.
+/// Where another result lies on a side that place is not on the way to,
+/// as with a value and a condition one test chooses, no side can make the
+/// call: it is made in the innermost region that holds every result,
+/// whichever side is then taken, and what it reads with it.
+fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>) -> Vec<usize> {
+    let n = low.ops.len();
+    let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
+    let up = |from: usize, region: &[usize]| -> Vec<usize> {
+        let mut chain = vec![from];
+        while let Some(&ite) = owner.get(chain.last().expect("it starts with one")) {
+            chain.push(region[ite]);
+        }
+        chain
+    };
+    let within = |a: usize, b: usize, region: &[usize]| -> usize {
+        let above = up(b, region);
+        up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
+    };
+    let mut moved = false;
+    for l in (0..low.loops.len() as u32).filter(|&l| low.loops[l as usize].count.is_none()) {
+        let results: Vec<usize> = (0..n).filter(|&i| all[i] && matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect();
+        let Some(made) = (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)) else { continue };
+        if results.iter().all(|&i| up(region[i], &region).contains(&region[made])) {
+            continue;
+        }
+        let home = results.iter().fold(region[made], |home, &i| within(home, region[i], &region));
+        region[made] = home;
+        results.iter().for_each(|&i| region[i] = home);
+        moved = true;
+    }
+    while moved {
+        moved = false;
+        for id in (0..n).rev().filter(|&id| all[id]) {
+            let reads: Vec<u32> = match low.ops[id] {
+                LOp::Ite(c, ..) => vec![c],
+                LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().copied().chain(low.loops[l as usize].count).collect(),
+                op => op.reads(low.word[id]).into_iter().map(|(x, _)| x).collect(),
+            };
+            for x in reads {
+                let home = within(region[x as usize], region[id], &region);
+                if home != region[x as usize] {
+                    region[x as usize] = home;
+                    moved = true;
+                }
+            }
+        }
+    }
+    region
+}
+
 /// The choices of one test in one region as one branch, laid where the
 /// first of them is: a choice joins the first group of its test and region
 /// whose leader comes after everything its sides read of that region. The
-/// regions are those the groups so far give, so this is done again till
-/// the groups stay; none where they do not, or do not end in one region
-/// each.
+/// regions are those the groups so far give, with each call where it is
+/// made (`settled`: a side that is a call's result made outside reads it
+/// there), so this is done again till the groups stay; none where they do
+/// not, or do not end in one region each.
 fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>) -> Option<Vec<Vec<usize>>> {
     let mut groups = alone;
     for _ in 0..8 {
         let (region, arms) = sides(low, all, &groups);
+        let region = settled(low, all, region, &arms);
         let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
         let mut next: Vec<Vec<usize>> = Vec::new();
         let mut open: HashMap<(usize, u32), Vec<usize>> = HashMap::new();
@@ -2321,55 +2375,8 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         true => grouped(low, &all, alone).ok_or("the choices of one test do not settle into branches")?,
         false => alone,
     };
-    let (mut region, arms) = sides(low, &all, &groups);
-
-    // A call is one operation that leaves every result, made where the
-    // first of them is. Where another result lies on a side that place is
-    // not on the way to, as with a value and a condition one test chooses,
-    // no side can make the call: it is made in the innermost region that
-    // holds every result, whichever side is then taken, and what it reads
-    // with it.
-    let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
-    let up = |from: usize, region: &[usize]| -> Vec<usize> {
-        let mut chain = vec![from];
-        while let Some(&ite) = owner.get(chain.last().expect("it starts with one")) {
-            chain.push(region[ite]);
-        }
-        chain
-    };
-    let within = |a: usize, b: usize, region: &[usize]| -> usize {
-        let above = up(b, region);
-        up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
-    };
-    let mut moved = false;
-    for l in (0..low.loops.len() as u32).filter(|&l| low.loops[l as usize].count.is_none()) {
-        let results: Vec<usize> = (0..n).filter(|&i| all[i] && matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect();
-        let Some(made) = (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)) else { continue };
-        if results.iter().all(|&i| up(region[i], &region).contains(&region[made])) {
-            continue;
-        }
-        let home = results.iter().fold(region[made], |home, &i| within(home, region[i], &region));
-        region[made] = home;
-        results.iter().for_each(|&i| region[i] = home);
-        moved = true;
-    }
-    while moved {
-        moved = false;
-        for id in (0..n).rev().filter(|&id| all[id]) {
-            let reads: Vec<u32> = match low.ops[id] {
-                LOp::Ite(c, ..) => vec![c],
-                LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().copied().chain(low.loops[l as usize].count).collect(),
-                op => op.reads(low.word[id]).into_iter().map(|(x, _)| x).collect(),
-            };
-            for x in reads {
-                let home = within(region[x as usize], region[id], &region);
-                if home != region[x as usize] {
-                    region[x as usize] = home;
-                    moved = true;
-                }
-            }
-        }
-    }
+    let (region, arms) = sides(low, &all, &groups);
+    let region = settled(low, &all, region, &arms);
 
     if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
         return Err("the choices of one branch do not lie in one region".into());

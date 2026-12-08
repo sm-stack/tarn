@@ -38,6 +38,8 @@ LIN     := 825d1b37
 LWAYS   := 53cd6516
 # pickPair(uint256,uint256,uint256)
 PAIR    := d3e0b781
+# pickApart(uint256,uint256,uint256)
+APART   := ec9ae42d
 # askTwice(uint256,uint256)
 ASK     := 98c4cac9
 # sideAsk(uint256,uint256)
@@ -136,6 +138,14 @@ tamper: lean
 	cd formal && $(GEN) pick-pair tamper-calls Control.PickPairCallsTamper ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.plan PickPairCallsTamper.lean branch return result asked slots
 	cd formal && $(GEN) pick-pair tamper-facts Control.PickPairFactsTamper Control.PickPairArtifact ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.facts PickPairFactsTamper.lean
 	cd formal && lake env lean PickPairCallsTamper.lean && lake env lean PickPairFactsTamper.lean
+	# Three choices of one test, the second between results of calls made
+	# outside the sides: the first and the third one branch, the second
+	# its own. The join of the one branch said to hold its two choices in
+	# each other's slot, and the facts of the kernel of words. Its calls
+	# come after a join, where no case of a call is written.
+	cd formal && $(GEN) pick-apart tamper-calls Control.PickApartCallsTamper ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.plan PickApartCallsTamper.lean slots
+	cd formal && $(GEN) pick-apart tamper-facts Control.PickApartFactsTamper Control.PickApartArtifact ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.facts PickApartFactsTamper.lean
+	cd formal && lake env lean PickApartCallsTamper.lean && lake env lean PickApartFactsTamper.lean
 	# One condition required twice: the facts of its kernel of words, a
 	# requirement said to be on another node among them.
 	cd formal && $(GEN) ask-twice tamper-facts Control.AskTwiceFactsTamper Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts AskTwiceFactsTamper.lean
@@ -157,7 +167,9 @@ tamper: lean
 # below 5, which reach each of its sides, and the four counts of `landWays` on
 # words below 256, of which those that end in 255 hash three times in each.
 # `pickPair` and `sideAsk` have one branch for the choices of one test, so a
-# call takes the costlier side of all of them at once.
+# call takes the costlier side of all of them at once. `pickApart` has two
+# branches on one test, each dearer on another side: no call takes the
+# costlier side of both (`path:any`), and each is held to the way it took.
 cost: diff
 	$(EVMRUN) cost artifacts/rounds-plain.hex artifacts/rounds-plain.gas 2 1000 $(ROUNDS) cap:1:17
 	$(EVMRUN) cost artifacts/gold-rounds.hex artifacts/gold-rounds.gas 2 1000 $(GOLD) cap:1:9
@@ -172,6 +184,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/land-in.hex artifacts/land-in.gas 3 1000 $(LIN)
 	$(EVMRUN) cost artifacts/land-ways.hex artifacts/land-ways.gas 3 5000 $(LWAYS) cap:0:256
 	$(EVMRUN) cost artifacts/pick-pair.hex artifacts/pick-pair.gas 3 1000 $(PAIR) cap:0:4
+	$(EVMRUN) cost artifacts/pick-apart.hex artifacts/pick-apart.gas 3 1000 $(APART) cap:0:4 path:any
 	$(EVMRUN) cost artifacts/ask-twice.hex artifacts/ask-twice.gas 2 1000 $(ASK) cap:1:3
 	$(EVMRUN) cost artifacts/side-ask.hex artifacts/side-ask.gas 2 1000 $(SIDE) cap:0:4 cap:1:4
 
@@ -231,6 +244,11 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/PickPair.json artifacts/pick-pair.hex 3 5000 $(PAIR)
 	$(EVMRUN) diff $(OUT)/PickPair.json artifacts/pick-pair.hex 3 5000 $(PAIR) cap:0:4
 	$(EVMRUN) diff $(OUT)/PickPair.json artifacts/pick-pair.hex 3 5000 $(PAIR) cap:0:4 cap:1:3 cap:2:3
+	# Three choices of one test, one between results of calls made outside
+	# the sides: any words, then a `t` of 0 to 3 with words of 0 to 2, of
+	# which a third has a quotient by zero.
+	$(EVMRUN) diff $(OUT)/PickApart.json artifacts/pick-apart.hex 3 5000 $(APART)
+	$(EVMRUN) diff $(OUT)/PickApart.json artifacts/pick-apart.hex 3 5000 $(APART) cap:0:4 cap:1:3 cap:2:3
 	# One condition required twice, by a helper called twice: any words,
 	# then a divisor of 0 to 2, of which a third reverts.
 	$(EVMRUN) diff $(OUT)/AskTwice.json artifacts/ask-twice.hex 2 5000 $(ASK)
@@ -245,8 +263,8 @@ regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair ask-twice side-ask; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
@@ -277,6 +295,7 @@ proofs:
 	cd formal && $(GEN) land-in structured Control.LandInArtifact ../artifacts/land-in.hex ../artifacts/land-in.ir ../artifacts/land-in.facts ../artifacts/land-in.plan Control/LandInArtifact.lean
 	cd formal && $(GEN) land-ways structured Control.LandWaysArtifact ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.facts ../artifacts/land-ways.plan Control/LandWaysArtifact.lean
 	cd formal && $(GEN) pick-pair structured Control.PickPairArtifact ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.facts ../artifacts/pick-pair.plan Control/PickPairArtifact.lean
+	cd formal && $(GEN) pick-apart structured Control.PickApartArtifact ../artifacts/pick-apart.hex ../artifacts/pick-apart.ir ../artifacts/pick-apart.facts ../artifacts/pick-apart.plan Control/PickApartArtifact.lean
 	cd formal && $(GEN) ask-twice structured Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts ../artifacts/ask-twice.plan Control/AskTwiceArtifact.lean
 	cd formal && $(GEN) side-ask structured Control.SideAskArtifact ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.facts ../artifacts/side-ask.plan Control/SideAskArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean

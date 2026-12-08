@@ -164,6 +164,25 @@ def pickPair (t a b : Nat) : Outcome :=
 
 plain_kernel pickPair
 
+/-! ### A choice whose sides are made outside it
+
+Three choices of one test, the second between the quotients of two calls
+whose conditions are read whichever side is taken. Each call is then
+made outside the sides, after the first choice, and the second choice
+reads there what the first cannot wait for: the first and the third are
+one branch and the second is its own. -/
+
+/-- By the low bit of `t`: `a + 1`, `a / b` and `b - 1`, or `3 a`,
+    `b / a` and `b xor a`; and whether both quotients have a divisor. -/
+def pickApart (t a b : Nat) : List Nat :=
+  let low := wand t 1
+  let x := choose low (wadd a 1) (wmul a 3)
+  let (q, okQ) := quotientOf a b
+  let (r, okR) := quotientOf b a
+  [x, choose low q r, choose low (wsub b 1) (wxor b a), wand okQ okR]
+
+plain_kernel pickApart
+
 /-! ### A helper that requires, and one condition required twice
 
 A helper that is not `@[plain_fn]` is given what follows it and asks

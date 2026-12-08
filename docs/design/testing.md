@@ -93,7 +93,7 @@ the function that jumps back to its result), the imports 0.7 s and
 | a call whose result is said to be another node (`result`) | `landIn`, `landThen`, `landWays`, `tower`, `twoHashes`, `twoPicks`, `twoWaysPlain`, `pickPair` |
 | a state after a call that says the results lie 16 bytes from where they were written (`place`) | `landIn`, `landThen`, `landWays` |
 | a call that gives an address below the bound the function asks (`bounds`) | `landIn`, `landThen`, `landWays` |
-| a function that jumps back to its result and not to its return address (`back`) | `landIn`, `tower`, `twoHashes`, `pickPair` |
+| a function that jumps back to its result and not to its return address (`back`) | `landIn`, `tower`, `twoHashes`, `pickPair`, `pickApart` |
 | a call after which a write the function may have written over is still remembered (`forgotten`) | `twoHashes` |
 | a join said to remember a write only one side of the branch made (`join`) | `landWays` |
 
@@ -105,7 +105,10 @@ Two kinds are not the verifier's: they come only of one branch for the
 choices of one test (`layout.md`). `asked`, a side that tests another
 word than the requirement it is to test, is `pickPair`'s and
 `sideAsk`'s; `slots`, a join that says each of two choices lies in the
-other's slot, is `pickPair`'s.
+other's slot, is `pickPair`'s, of a function's branch, and
+`pickApart`'s, of the kernel's own: the generator follows the kernel's
+own plan for its joins where it can with no requirement known. No case
+of a call is written for `pickApart`, whose calls come after a join.
 
 ## What rests on one example
 
@@ -126,7 +129,7 @@ of the operation that needs them.
 | a jump by a table (`ways_at`) | 1: `sphincs` | `control` (`landWays`); `ways_sound` and `ways_in` in tests alone |
 | operations late, and parts stored before the first branch | 1: `sphincs` | `control` (`landWays`, the first alone) |
 | a hash's stores as each value is made | 1: `sphincs` | `hash` (`climb`, `climb8`), `control` (`two-hashes`, 3 gas) |
-| a cost check with no call on the costlier path (`path:any`) | 1: `sphincs` | none |
+| a cost check with no call on the costlier path (`path:any`) | 1: `sphincs` | `control` (`pickApart`: two branches on one test, each dearer on another side) |
 | a source's order chosen for gas (`forsLevel`) | none since 2026-12-07: the line reads as the scheme does, and the 504 gas it gave are the optimizer's defect (`layout.md`) | none |
 | a hash of whole words (`keccak`, `ccall`) | 1: `merkle` | `control` (`hash-rounds`, `two-hashes`) |
 | a word stored where a bit says, for that hash (`HashAt`, `cstore`) | 1: `merkle` | none |
