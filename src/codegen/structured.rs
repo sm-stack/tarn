@@ -159,51 +159,74 @@ fn raise(steps: &mut [Step], by: u32) {
     }
 }
 
-/// Every way through `steps` and then through the lists of `rest`, the
-/// last of them first, that agrees with `known`, how each test already met
-/// went: `found` is given how the tests went, what the way saves on the
-/// costlier path, and what failing each requirement it passed costs. A
-/// test not met before is taken both ways. False where a jump by a table
-/// is met or `left` runs out.
-#[allow(clippy::too_many_arguments)]
-fn ways<'a>(steps: &'a [Step], rest: &mut Vec<&'a [Step]>, known: &mut Vec<(u32, bool)>, less: i64, reverts: &mut Vec<(usize, i64)>, left: &mut usize, found: &mut dyn FnMut(&[(u32, bool)], i64, &[(usize, i64)])) -> bool {
-    if *left == 0 {
+/// A walk through a trace (`ways`): where it stands, and what is left of
+/// the steps it may take.
+struct Walk<'a> {
+    /// The lists of steps still to go through, the last of them first.
+    rest: Vec<&'a [Step]>,
+    /// How each test met went, but for the tests counted apart.
+    known: Vec<(u32, bool)>,
+    /// Each requirement passed: which, what failing it costs by the tests
+    /// of `known`, and how many branches of `apart` lie before it.
+    reverts: Vec<(usize, i64, usize)>,
+    /// Each branch met on a test counted apart: the test, and what a call
+    /// saves where it is taken and where it is not.
+    apart: Vec<(u32, (u32, u32))>,
+    /// The tests counted apart (`alone`).
+    alone: &'a HashSet<u32>,
+    left: usize,
+}
+
+/// Every way through `steps` and then through the lists of `walk.rest`
+/// that agrees with `walk.known`, how each test already met went: `found`
+/// is given the walk as it stands at the way's end, and what the way saves
+/// on the costlier path. A test not met before is taken both ways, but one
+/// counted apart, whose branches are noted and passed by. False where a
+/// jump by a table is met or `left` runs out.
+fn ways<'a>(steps: &'a [Step], walk: &mut Walk<'a>, less: i64, found: &mut dyn FnMut(&Walk, i64)) -> bool {
+    if walk.left == 0 {
         return false;
     }
-    *left -= 1;
+    walk.left -= 1;
     let Some((step, more)) = steps.split_first() else {
-        let Some(next) = rest.pop() else {
-            found(known, less, reverts);
+        let Some(next) = walk.rest.pop() else {
+            found(walk, less);
             return true;
         };
-        let whole = ways(next, rest, known, less, reverts, left, found);
-        rest.push(next);
+        let whole = ways(next, walk, less, found);
+        walk.rest.push(next);
         return whole;
     };
     match step {
         Step::Ways => false,
         Step::Revert { asked, upto, tail } => {
-            reverts.push((*asked, *upto as i64 + *tail as i64 - less));
-            let whole = ways(more, rest, known, less, reverts, left, found);
-            reverts.pop();
+            walk.reverts.push((*asked, *upto as i64 + *tail as i64 - less, walk.apart.len()));
+            let whole = ways(more, walk, less, found);
+            walk.reverts.pop();
+            whole
+        }
+        Step::Fork { test, less: by, .. } if walk.alone.contains(test) => {
+            walk.apart.push((*test, *by));
+            let whole = ways(more, walk, less, found);
+            walk.apart.pop();
             whole
         }
         Step::Fork { test, less: by, taken, other } => {
-            let fixed = known.iter().find(|(seen, _)| seen == test).map(|&(_, went)| went);
+            let fixed = walk.known.iter().find(|(seen, _)| seen == test).map(|&(_, went)| went);
             let mut whole = true;
             for went in [true, false] {
                 if fixed.is_some_and(|fixed| fixed != went) {
                     continue;
                 }
                 if fixed.is_none() {
-                    known.push((*test, went));
+                    walk.known.push((*test, went));
                 }
-                rest.push(more);
+                walk.rest.push(more);
                 let (side, by) = if went { (taken, by.0) } else { (other, by.1) };
-                whole &= ways(side, rest, known, less + by as i64, reverts, left, found);
-                rest.pop();
+                whole &= ways(side, walk, less + by as i64, found);
+                walk.rest.pop();
                 if fixed.is_none() {
-                    known.pop();
+                    walk.known.pop();
                 }
             }
             whole
@@ -211,27 +234,77 @@ fn ways<'a>(steps: &'a [Step], rest: &mut Vec<&'a [Step]>, known: &mut Vec<(u32,
     }
 }
 
+/// For each test of `steps`, whether every branch on it holds no step
+/// inside either side.
+fn bare(steps: &[Step], tests: &mut HashMap<u32, bool>) {
+    for step in steps {
+        if let Step::Fork { test, taken, other, .. } = step {
+            *tests.entry(*test).or_insert(true) &= taken.is_empty() && other.is_empty();
+            bare(taken, tests);
+            bare(other, tests);
+        }
+    }
+}
+
+/// The least, over how the tests counted apart may go, of what `new` saves
+/// by its branches on them less what `old` saves by its own: a test goes
+/// one way in both, and the sum's least is the sum of each test's.
+fn slack(new: &[(u32, (u32, u32))], old: &[(u32, (u32, u32))]) -> i64 {
+    if new.is_empty() && old.is_empty() {
+        return 0;
+    }
+    let mut more: HashMap<u32, (i64, i64)> = HashMap::new();
+    for (sign, branches) in [(1, new), (-1, old)] {
+        for &(test, (taken, other)) in branches {
+            let at = more.entry(test).or_default();
+            *at = (at.0 + sign * taken as i64, at.1 + sign * other as i64);
+        }
+    }
+    more.values().map(|&(taken, other)| taken.min(other)).sum()
+}
+
 /// Whether no call costs more in `new` than in `old`, two layouts of one
 /// kernel: for each way through `new`, a call that returns and one that
-/// fails each requirement on the way cost no more than the cheapest call
-/// of `old` whose tests go the same; and no turn of a loop costs more.
-/// False where that cannot be told.
+/// fails each requirement on the way cost no more than any call of `old`
+/// whose tests go the same; and no turn of a loop costs more. False where
+/// that cannot be told.
+///
+/// A test whose every branch, in both, holds no step inside it is not
+/// walked both ways (`alone`): which of its branches a call meets is then
+/// settled by the other tests, so for each pair of ways through those the
+/// least of the difference over such tests is a sum, one term a test
+/// (`slack`). The answer is the walk's (`docs/design/layout.md`).
 fn no_way_dearer(new: &Structured, old: &Structured) -> bool {
     if new.turns.len() != old.turns.len() || new.turns.iter().zip(&old.turns).any(|(new, old)| new > old) {
         return false;
     }
-    let (mut left, mut left_old, mut fine) = (1usize << 20, 1usize << 24, true);
-    let whole = ways(&new.trace, &mut Vec::new(), &mut Vec::new(), 0, &mut Vec::new(), &mut left, &mut |known, less, reverts| {
-        let (mut most, mut least): (Option<i64>, HashMap<usize, i64>) = (None, HashMap::new());
-        let whole = ways(&old.trace, &mut Vec::new(), &mut known.to_vec(), 0, &mut Vec::new(), &mut left_old, &mut |_, less, reverts| {
-            most = most.max(Some(less));
-            for &(asked, cost) in reverts {
-                let at = least.entry(asked).or_insert(cost);
-                *at = cost.min(*at);
+    let mut tests = HashMap::new();
+    bare(&new.trace, &mut tests);
+    bare(&old.trace, &mut tests);
+    let alone: HashSet<u32> = tests.into_iter().filter(|&(_, bare)| bare).map(|(test, _)| test).collect();
+    none_dearer((new.gas as i64, &new.trace), (old.gas as i64, &old.trace), &alone)
+}
+
+/// `no_way_dearer` of two traces, each with the gas of its costlier path,
+/// the tests of `alone` counted apart: with those `bare` finds, or with
+/// none of them, the answer is the same where both walks end.
+fn none_dearer(new: (i64, &[Step]), old: (i64, &[Step]), alone: &HashSet<u32>) -> bool {
+    let (mut left_old, mut fine) = (1usize << 24, true);
+    let mut walk = Walk { rest: Vec::new(), known: Vec::new(), reverts: Vec::new(), apart: Vec::new(), alone, left: 1 << 20 };
+    let whole = ways(new.1, &mut walk, 0, &mut |way, less| {
+        let mut met = false;
+        let mut walk = Walk { rest: Vec::new(), known: way.known.clone(), reverts: Vec::new(), apart: Vec::new(), alone, left: left_old };
+        let whole = ways(old.1, &mut walk, 0, &mut |was, less_old| {
+            met = true;
+            fine &= (new.0 - less) - (old.0 - less_old) <= slack(&way.apart, &was.apart);
+            for &(asked, cost, before) in &way.reverts {
+                for &(_, cost_old, before_old) in was.reverts.iter().filter(|(old, ..)| *old == asked) {
+                    fine &= cost - cost_old <= slack(&way.apart[..before], &was.apart[..before_old]);
+                }
             }
         });
-        let returns = most.is_some_and(|most| new.gas as i64 - less <= old.gas as i64 - most);
-        fine &= whole && returns && reverts.iter().all(|(asked, cost)| least.get(asked).is_none_or(|old| cost <= old));
+        left_old = walk.left;
+        fine &= whole && met;
     });
     whole && fine
 }
@@ -2978,4 +3051,59 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         })
         .collect();
     Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps") })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The next number below `below` of a fixed sequence.
+    fn next(seed: &mut u64, below: u64) -> u32 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed % below) as u32
+    }
+
+    /// A few steps over six tests and three requirements: branches, some
+    /// with steps inside them down to `depth`, and requirements.
+    fn steps(seed: &mut u64, depth: usize) -> Vec<Step> {
+        let mut steps = Vec::new();
+        for _ in 0..next(seed, 5) {
+            let inside = |seed: &mut u64| if depth > 0 && next(seed, 3) == 0 { self::steps(seed, depth - 1) } else { Vec::new() };
+            steps.push(match next(seed, 4) {
+                0 => Step::Revert { asked: next(seed, 3) as usize, upto: next(seed, 200), tail: next(seed, 50) },
+                _ => Step::Fork { test: next(seed, 6), less: (next(seed, 20), next(seed, 20)), taken: inside(seed), other: inside(seed) },
+            });
+        }
+        steps
+    }
+
+    #[test]
+    fn tests_counted_apart_give_the_answer_of_the_walk() {
+        // Arrange: pairs of traces, the second's costlier path dearer by
+        // up to 60, so that some pairs have a way that is dearer and some
+        // have none.
+        let mut seed = 0x2545f4914f6cdd1d;
+        let pairs: Vec<(Vec<Step>, Vec<Step>, i64)> = (0..4000).map(|_| (steps(&mut seed, 2), steps(&mut seed, 2), next(&mut seed, 60) as i64)).collect();
+
+        // Act: each pair compared with its bare tests counted apart, and
+        // with every test walked both ways.
+        let answers: Vec<(bool, bool, usize)> = pairs
+            .iter()
+            .map(|(new, old, more)| {
+                let mut tests = HashMap::new();
+                bare(new, &mut tests);
+                bare(old, &mut tests);
+                let alone: HashSet<u32> = tests.into_iter().filter(|&(_, bare)| bare).map(|(test, _)| test).collect();
+                (none_dearer((1000, new), (1000 + more, old), &alone), none_dearer((1000, new), (1000 + more, old), &HashSet::new()), alone.len())
+            })
+            .collect();
+
+        // Assert: the same answer for every pair, with both answers and
+        // tests counted apart among them.
+        assert!(answers.iter().all(|(apart, walked, _)| apart == walked));
+        assert!(answers.iter().filter(|(_, walked, alone)| *walked && *alone > 0).count() > 100);
+        assert!(answers.iter().filter(|(_, walked, alone)| !*walked && *alone > 0).count() > 100);
+    }
 }

@@ -1640,7 +1640,7 @@ step pays to choose.
 
 ### Candidates
 
-None is built. "Scratch" is measured on a code a changed copy of the
+None was built when this was written; A is since (below). "Scratch" is measured on a code a changed copy of the
 optimizer gave, in revm, the checker not having seen it; the patches
 are `.context/exp64/out/one-branch-forced.patch` (the comparison left
 out, as a stand-in for A) and `rename-in-place.patch` (C), against
@@ -1680,3 +1680,113 @@ bits. A figure in brackets loses to solc's:
   not laid out at all, 65 values on the stack at its first operation,
   constants read in more than one region being loaded before
   everything. The copy as written is the one built.
+
+### A, built: two layouts compared a test at a time (2026-12-08)
+
+Built as a defect put right and not as a layout: the code with one
+branch for a test was made already and dropped, because the comparison
+gave up. B and D are not put in: each makes a measured path dearer
+(the tick's costliest 934 to 964; this function's 7,700 to 9,427).
+
+- What changed, in `no_way_dearer` of `structured.rs` and nowhere
+  else. A test is counted apart where every branch on it, in both
+  layouts, holds no step inside either side: no branch, no
+  requirement, no jump by a table (`bare`). The walk does not take
+  such a test both ways. It notes each branch on one that it passes,
+  with what a call saves there either way, and where a way through
+  the new layout meets one through the old, the least of what the new
+  saves on those tests less what the old does is added to the
+  comparison: for each test the lesser of its two ways, summed
+  (`slack`). A requirement is compared with the branches noted before
+  it. 109 lines added and 36 taken out, and a test of 55.
+- Why it cannot answer yes where the walk would answer no. The walk
+  compares the two layouts on every call, a call being how each test
+  goes; it takes a test it has not met both ways, so any combination
+  is a call to it. A layout's price of a call is its costlier path
+  less what each branch the call meets saves by the side it takes.
+  - How a test counted apart goes decides nothing else. Nothing lies
+    inside its branches, so no other branch and no requirement is met
+    or missed by it; and its own branches lie inside branches on
+    other tests only, since a branch with one inside it is not bare.
+    Which of its branches a call meets, and which requirements with
+    which of them before, is settled by the other tests alone.
+  - So with the other tests fixed, one way through each layout, the
+    old price less the new is a number plus one term for each test
+    counted apart, a term that depends on that test alone: what the
+    new layout's branches on it save less what the old's save, as it
+    goes. The tests go as they will, each without the others, so the
+    least of the sum is the sum of each term's least.
+  - That least is what the walk finds by going both ways at each of
+    those tests, computed and not bounded: the answer is the walk's
+    wherever the walk ends. A test with a step inside a branch is
+    walked as before, and where that walk runs out, or meets a jump
+    by a table, the answer is no as before.
+- Held to the walk by a unit test: 4,000 pairs of small traces from a
+  fixed sequence, branches to two deep and requirements, each pair
+  compared with its bare tests apart and with every test walked, to
+  the same answer; more than a hundred pairs of each answer have a
+  test apart. Two wrong versions fail it: the greater of a test's two
+  ways for the lesser, and a requirement compared with no branch
+  before it.
+- The artifacts: every file the `regen` targets write comes out as
+  the bytes kept, 322 files of the 65 codes there were (`cmp` of
+  each), built one at a time, the largest process 1.54 GB (the
+  SPHINCS verifier), 1,088 s in all.
+- A kernel that the walk cannot count, `bitPairs` of `tests/control`:
+  18 bits of a word, each a test that chooses two values. 18 is the
+  least: the walk's 2^20 steps are steps and not ways, and with 17
+  tests it ends, both binaries giving the same 460 B.
+
+  | | Solidity | The binary before | This one |
+  |---|---:|---:|---:|
+  | Size | 118 B | 640 B | 488 B |
+  | Branches | | 36 | 18 |
+  | The model's costlier path | | 1,261 | 918 |
+  | 5,000 words, the mean | 1,881 | 1,203 | 830 |
+  | no bit set | 1,459 | 1,261 | 748 |
+  | the first bit alone | 1,506 | 1,247 | 744 |
+  | every bit set | 2,305 | 1,145 | 914 |
+  | every bit but the first | 2,258 | 1,159 | 918 |
+
+  Its theorem, three tampered copies refused (two facts, and a join
+  that says the two choices lie in each other's slot) and the cost
+  check with a call on the costlier path are in `make rules`.
+- The first user's `pow` with it, the source written around the
+  branch as above, beside the scratch build that left the comparison
+  out: the same bytes. So no group fell out of the comparison. The
+  theorem builds (43 s, the largest process 2.28 GB), two tampered
+  codes are refused, the six comparisons agree and each call is at
+  its model's price; `evmrun cost` passes with `path:any`.
+
+  | Call | solc | Before | Scratch | Built |
+  |---|---:|---:|---:|---:|
+  | `x` = 2^128 - 1, `y` = `z` = 1 | 9,492 | 7,700 | 6,436 | 6,436 |
+  | `x` = 1, `y` = 2^128 - 1, `z` = 1 | 4,022 | [5,947] | 3,923 | 3,923 |
+  | `x` = 1, `y` = `z` = 1 | 5,597 | [7,905] | [5,881] | [5,881] |
+  | `x` = 2, `y` = `z` = 1 | 5,564 | [7,910] | [5,865] | [5,865] |
+  | `x` = 0x123456789abcdef, `y` = 3, `z` = 7 | 7,477 | [7,764] | 6,173 | 6,173 |
+  | the mean of 5,000 | 7,454 | [7,807] | 6,111 | 6,111 |
+  | the 82 edges, 24 of them reverts, the mean | 3,979 | [4,421] | 3,314 | 3,314 |
+  | `x` zero: returns zero | 463 | 268 | | 235 |
+  | `x` and `y` zero: reverts | 416 | 222 | | 211 |
+  | `z` zero: reverts | 333 | 172 | | 172 |
+  | Size, and the model's costlier path | 5,485 B | 7,422 B, 8,169 | 6,682 B, 6,553 | 6,682 B, 6,553 |
+
+  Two calls still lose to solc, by 5%: those where few steps have
+  something to do, the second cause above.
+- What `adder lean` takes, the binary before and this one in turn,
+  twice, one process at a time (seconds, and the most memory the
+  process held):
+
+  | | Before | After | Before | After |
+  |---|---|---|---|---|
+  | this `pow` | 2 s, 688 MB | 2 s, 628 MB | 3 s, 686 MB | 2 s, 629 MB |
+  | `examples/poseidon`, T3 | 174 s, 1,306 MB | 172 s, 1,361 MB | 169 s, 1,357 MB | 175 s, 1,223 MB |
+  | `examples/imt`, `verify` | 167 s, 1,156 MB | 164 s, 1,354 MB | 166 s, 1,108 MB | 158 s, 965 MB |
+
+  The two of `examples/` are its longest builds, and their codes are
+  the same from both. Memory is sampled twice a second and varies by
+  more than the binaries differ.
+- Noted and not changed: this function's shared copy is not laid out
+  at all (65 values on the stack at its first operation). The copy as
+  written is the one built, before and after.

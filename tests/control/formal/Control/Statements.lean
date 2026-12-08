@@ -14,7 +14,8 @@ generated artifact files need no review: Lean's kernel checks them.
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
 `landWays_bytecode`, `pickPair_bytecode`, `pickApart_bytecode`,
 `blendTwice_bytecode`, `lateSum_bytecode`, `lateSumCalled_bytecode`,
-`askTwice_bytecode`, `sideAsk_bytecode` and `pickWord_bytecode` state
+`askTwice_bytecode`, `sideAsk_bytecode`, `pickWord_bytecode` and
+`bitPairs_bytecode` state
 ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
@@ -47,6 +48,7 @@ import Control.LateSumCalledArtifact
 import Control.AskTwiceArtifact
 import Control.SideAskArtifact
 import Control.PickWordArtifact
+import Control.BitPairsArtifact
 
 open Adder
 
@@ -454,5 +456,24 @@ theorem pickWord_bytecode (cd : Call) :
 /-- info: 'Control.pickWord_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms pickWord_bytecode
+
+/-! Eighteen tests that each choose two values (`Control/Plain.lean`:
+    `bitPairs`). The code has one branch for a test; that it was kept
+    over the code with two is the optimizer's, and is in no statement. A
+    plain function of words: no modulus is read. -/
+
+/-- The bytes compiled from `bitPairs`. -/
+def bitPairsCode : List Nat := BitPairsArtifact.code
+
+/-- On every call the code returns the two words of `bitPairs` of the
+    argument word. -/
+theorem bitPairs_bytecode (cd : Call) :
+    Returns cd bitPairsCode (bitPairs (cd 4)) := by
+  have h : Returns cd bitPairsCode (denote bitPairs.kernel cd) := BitPairsArtifact.returns cd
+  rwa [bitPairs.denote] at h
+
+/-- info: 'Control.bitPairs_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms bitPairs_bytecode
 
 end Control

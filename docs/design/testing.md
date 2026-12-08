@@ -1136,3 +1136,16 @@ measured, 7,422 B.
   2026-12-07: the mean 900 to 834, the costliest 934 to 964), C makes
   `LogExpMath.pow` 73 B smaller and 38 to 105 gas cheaper on its three
   means and leaves the tick and `expWad` as they are.
+
+### The comparison put right, 2026-12-08
+
+Of the four candidates, A is built (`layout.md`: two layouts compared a
+test at a time) and B and D are not put in. The function's code, from
+the source written around the branch, is then 6,682 B for 7,422: the
+bytes the scratch copy gave. On the 5,000 triples it is at 6,111, 0.820
+of the baseline's 7,454, where it was 1.047. Two of the calls named
+above still lose to solc, `x` = 1, `y` = `z` = 1 at 5,881 for 5,597 and
+`x` = 2 at 5,865 for 5,564. The theorem, the tampered codes and the six
+comparisons were run again on it. Every code kept is the bytes it was,
+and `bitPairs` of `tests/control` is the kernel that holds the path:
+the binary before gives it 640 B and this one 488 B.

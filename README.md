@@ -226,8 +226,9 @@ on all of them. It wins where the call reverts or returns early and on
 the costliest inputs. The arithmetic is the same in both; what is lost
 is what a step pays to choose: two branches where one test chooses two
 values, and a jump where a step has nothing to do. The counts, and what
-would change it, none of it built: `docs/design/layout.md`, "Where the
-first user's `pow` loses to solc".
+would change it: `docs/design/layout.md`, "Where the first user's `pow`
+loses to solc". The first of the two is put right since, and the
+figures here are from before it.
 
 At ten thousand gas and more the call is a small part. The three that
 were tried, each beside what it would replace (`make -C examples/mimc

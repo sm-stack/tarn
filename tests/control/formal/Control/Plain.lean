@@ -301,4 +301,21 @@ def pickWord (c x y : Nat) : Nat := choose c x y
 
 plain_kernel pickWord
 
+/-! ### Many tests, each choosing two values
+
+Bits of one word, each a test of its own that chooses two values. One
+branch for a test is cheaper than two whichever way the test goes, and
+there are more ways through the tests than can be walked one by one: the
+two layouts are compared a test at a time (`docs/design/layout.md`). -/
+
+/-- For each of the low bits of `x` that is set, `a` grows by the bit's
+    place and `b` is tripled. -/
+def bitPairs (x : Nat) : List Nat :=
+  let (a, b) := (List.range 18).foldl (fun ((a, b) : Nat × Nat) i =>
+    let bit := wand x (2 ^ i)
+    (choose bit (wadd a (i + 1)) a, choose bit (wmul b 3) b)) (x, 1)
+  [a, b]
+
+plain_kernel bitPairs
+
 end Control

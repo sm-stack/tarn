@@ -379,3 +379,20 @@ contract PickWord {
         return c != 0 ? x : y;
     }
 }
+
+/// For each of the low 18 bits of `x` that is set, `a` grows by the bit's
+/// place and `b` is tripled: 18 tests that each choose two values.
+contract BitPairs {
+    function bitPairs(uint256 x) external pure returns (uint256 a, uint256 b) {
+        unchecked {
+            a = x;
+            b = 1;
+            for (uint256 i = 0; i < 18; ++i) {
+                if (x & (1 << i) != 0) {
+                    a += i + 1;
+                    b *= 3;
+                }
+            }
+        }
+    }
+}
