@@ -1,4 +1,5 @@
-# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
+# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts,
+#         then `pack`.
 # regen   rebuild them from the Lean source (about three minutes).
 # proofs  rewrite only the Lean files that prove them.
 # consts  regenerate the constants from the Solidity baseline.
@@ -30,7 +31,7 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
 
 .PHONY: check lean tamper diff cost regen proofs consts pack tools harness
 
-check: lean tamper diff cost
+check: lean tamper diff cost pack
 
 tools:
 	$(MAKE) -C $(ROOT) build

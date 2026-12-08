@@ -274,4 +274,7 @@ has a crate (cargo refuses a pattern that matches nothing), and sets
   LGPL-3.0 the more, since what is given out with it takes on its
   terms. `evmrun/src/lib.rs` holds the 69 bytes of code at the
   deterministic deployment proxy's address on mainnet (Arachnid's
-  `deterministic-deployment-proxy`; its licence was not looked up).
+  `deterministic-deployment-proxy`, a fork of Zoltu's: its `LICENSE`
+  is The Unlicense, a release into the public domain, as read at
+  `master` on 2026-12-08). The proxy's address and the hash of those
+  bytes are also in the forge files `adder pack` writes.

@@ -1,4 +1,5 @@
-# check   Lean proofs, tamper rejection and EVM comparison of the proved artifact.
+# check   Lean proofs, tamper rejection and EVM comparison of the proved artifact,
+#         then `pack`.
 # gas     the library and the code at some depths, and on the calls that revert.
 # regen   rebuild the artifact from the Lean source (about three minutes).
 # proofs  rewrite only the Lean file that proves it.
@@ -28,7 +29,7 @@ HERE    := 0x00000000000000000000000000000000000A11b5=artifacts/verify.hex
 
 .PHONY: check lean tamper diff cost gas regen proofs pack tools harness
 
-check: lean tamper diff cost
+check: lean tamper diff cost pack
 
 tools:
 	$(MAKE) -C $(ROOT) build

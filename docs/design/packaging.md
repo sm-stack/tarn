@@ -507,12 +507,12 @@ Not done, and not covered:
 - Nothing was sent to a chain or a testnet, and the script was never
   given an `--rpc-url`. That a chain has the proxy at its address with
   the code forge has is what the script's first `require` tests there.
-- `make pack` is not part of `check`. It takes 0.6 to 0.9 seconds an
-  example, 2.1 for the three, beside a `make check` of about 290, and
-  needs nothing `check` does not (forge, solc 0.8.34). It is the one
-  place the Solidity `adder pack` writes is compiled and run, and where
-  the address `evmrun` computes is held to forge's proxy. Proposed: each
-  of the three `check`s takes `pack` as its last step.
+- `make pack` was not part of `check` when this stage was committed.
+  It takes 0.6 to 0.9 seconds an example, 2.1 for the three, and needs
+  nothing `check` does not (forge, solc 0.8.34). It is the one place
+  the Solidity `adder pack` writes is compiled and run, and where the
+  address `evmrun` computes is held to forge's proxy. Since 2026-12-08
+  it is the last step of each of the three `check`s.
 - No theorem is about any of this stage: the forge tests are runs.
 
 `make check` before and after the three stages (`/usr/bin/time -l`,
@@ -537,4 +537,5 @@ machine.
 
 Decided on 2026-12-08: stage 4, one function as a contract of one for
 its selector, is not built until someone needs it; `adder` takes no
-dependency for Keccak-256; no library shape is written.
+dependency for Keccak-256; no library shape is written; the files
+`adder pack` writes say `SPDX-License-Identifier: MIT`.
