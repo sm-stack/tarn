@@ -1,12 +1,3 @@
-| after stage 3, again | then | 475.17 | 362.64 | 2.86 GB | 5.70 at its end |
-| before stage 1, again | then | 602.22 | 333.71 | 2.94 GB | 15.64 at its end |
-
-The same tree took 292 and 602 seconds on one day, so these say nothing
-of the stages beyond what the list of what runs says: the difference is
-the machine's. A before and an after to compare want a quiet machine.| Tree | When | Seconds | User | Peak memory | Load average |
-|---|---|---:|---:|---:|---:|
-| before stage 1 (`dde05fe`) | before the work | 292.43 | 229.56 | 2.98 GB | not read |
-| after stage 3 | after it | 483.86 | 368.91 | 2.86 GB | 8.72 midway |
 # Packaging: a contract of its own, handed to a Solidity project
 
 A design, written on 2026-12-08. Its stages 1 to 3 are built: each is
@@ -529,17 +520,38 @@ reports at 0.00 seconds for each crate. The machine ran other work at
 times that day, so the commit before stage 1 was timed again after the
 last:
 
-| Tree | When | Seconds | User | Peak memory | Load average at the end |
+| Tree | When | Seconds | User | Peak memory | Load average |
 |---|---|---:|---:|---:|---:|
 | before stage 1 (`dde05fe`) | before the work | 292.43 | 229.56 | 2.98 GB | not read |
-| after stage 3 | after it | 483.86 | 368.91 | 2.86 GB | about 9 |
-| after stage 3, again | then | 475.17 | 362.64 | 2.86 GB | 5.70 |
-| before stage 1, again | then | 602.22 | 333.71 | 2.94 GB | 15.64 |
+| after stage 3 | after it | 483.86 | 368.91 | 2.86 GB | 8.72 midway |
+| after stage 3, again | then | 475.17 | 362.64 | 2.86 GB | 5.70 at its end |
+| before stage 1, again | then | 602.22 | 333.71 | 2.94 GB | 15.64 at its end |
 
-The same tree took 292 and 602 seconds four hours apart, so these say
-nothing of the stages beyond what the list of what runs says: the time
-is the machine's. A figure for the README's 290 seconds wants a quiet
-machine.
+The same tree took 292 and 602 seconds on one day, so these say nothing
+of the stages beyond what the list of what runs says: the difference is
+the machine's. A before and an after to compare want a quiet machine.
+
+Timed again later that day with the machine quiet (a script waited
+until the load average of the last minute was under 6 and no process
+above one core, then ran `/usr/bin/time -l make check`; the two
+commits turn about, the binaries of each built before its run). The
+later tree is the branch at `6b3b66a`: the three stages, `pack` as the
+last step of three examples' `check`, and the comparison of opcodes in
+`make rules`.
+
+| Tree | Run | Seconds | User | Peak memory | Load average before, after |
+|---|---|---:|---:|---:|---|
+| before stage 1 (`dde05fe`) | second of four | 283.83 | 224.37 | 2.98 GB | 4.10, 5.96 |
+| before stage 1 | fourth | 277.52 | 221.52 | 2.90 GB | 4.64, 3.57 |
+| after (`6b3b66a`) | first | 292.11 | 222.35 | 2.98 GB | 5.30, 3.85 |
+| after | third | 279.35 | 221.38 | 2.89 GB | 5.65, 3.94 |
+
+The means are 280.7 and 285.7 seconds: 5 more, where two runs of one
+tree are 6 and 13 apart, and the user time is the same within a second
+and a half. What the later tree runs that the earlier does not, timed
+alone: `make pack` three times, 2.1 seconds, the two lines that compare
+the opcodes, 2.0, and 22 unit tests. The peak of memory is a Lean
+process's in both.
 
 Decided on 2026-12-08: stage 4, one function as a contract of one for
 its selector, is not built until someone needs it; `adder` takes no
