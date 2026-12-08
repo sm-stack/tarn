@@ -463,3 +463,199 @@ By what stands in the way, of the ten:
   function, and two values chosen by one test two dozen times.
 - The wall most candidates meet is memory a kernel writes: three of
   ten outright. It is a goal the language names and has not begun.
+
+## Four of the candidates, held out
+
+Tried on 2026-12-07 with the tool at `5843c99`, before anything that
+follows was changed, by the rules of the five above: `src/`,
+`formal/Adder/` and `evmrun/` not touched, the baseline's source read
+line by line and the Lean source written once, the default flags, and
+nothing in the repository (`.context/heldout/<name>/`; the licences are
+MIT, GPL-3.0 and Apache-2.0). What had to be written again because the
+reader or `adder lean` refused it is listed, each with the message. The
+candidates are A, C, F and B of the table above.
+
+| | Function | From | At | Written by hand for gas |
+|---|---|---|---|---|
+| A | `InternalBinaryIMT._verify` over `PoseidonT3`, root and depth as arguments | zk-kit.solidity, `main` (`imt.sol` 2.0.0-beta.12); poseidon-solidity 0.0.5 as `examples/poseidon/baseline` has it | `d76931c` | the hash, in assembly |
+| C | `MiMCSponge` | circomlibjs 0.1.8, `mimcsponge_gencontract.js` | `48b3ab3` | written in opcodes by its generator |
+| F | `LogExpMath.pow`, with `exp`, `_ln` and `_ln_36` | balancer-v2-monorepo | `e91a2b6` | no |
+| B | `accumulateRelationEvaluations` | aztec-packages, `barretenberg/sol/src/honk` (`Relations.sol`, `Fr.sol`) | `10ed5e2` | no; a second verifier of the project is Yul |
+
+What happened to each (`adder lean` with `time`, the proof file with
+`/usr/bin/time -l lake env lean`; the four were run at once, so the
+times are of a machine doing four things):
+
+| | Written with | Lines | Attempts | Written again | `adder lean` | Size | Proof file | Calls that agree | Still held out |
+|---|---|---|---|---|---|---|---|---|---|
+| A | an ordinary function, the example's `poseidonT3` called once a turn | 23 | 2 | three choices in the loop's body, as arithmetic | 165 s | 11,041 B | 59 s, 2.05 GB | 6,354 | yes |
+| C | an ordinary function, a fold over 219 constants | 14 and the constants | 2 | the constants, reduced | 41 s | 11,082 B | 56 s, 2.35 GB | 10,343 | yes |
+| F | an ordinary function, four called | 167 | 1 | nothing | 5.7 s | 2,469 B | 15 s, 1.81 GB | 40,506 | yes |
+| B | an ordinary function, its ten relations called, 77 calldata words | 501 (388 of code) | 2 | the fold that batches the 31 values | refused, 100 s | | | none (each relation alone: 9,001) | yes |
+
+Gas. A library function is behind an entry written here, as before;
+`MiMCSponge` is a contract of its own and has no entry to take off.
+"From Solidity" is a contract written here that asks the code at
+another address, the first call to it in a transaction.
+
+| Path | Baseline behind its entry | The entry | Baseline less the entry | Here, called directly | Here, from Solidity |
+|---|---|---|---|---|---|
+| A, a path of 1 level | 22,687 | 517 | 22,170 | 16,792 | 20,578 |
+| A, 16 levels | 314,192 | 517 | 313,675 | 265,042 | 271,066 |
+| A, 20 levels | 391,909 | 517 | 391,392 | 331,242 | 337,864 |
+| A, 32 levels | 624,918 | 517 | 624,401 | 529,842 | 538,258 |
+| A, a level whose index is neither 0 nor 1 (mean of 400) | 145,244 | | | 268,017 | |
+| C, any words | 20,546 | none | 20,546 | 16,964 | 20,031 (the baseline from Solidity: 23,613) |
+| F, `_ln_36`, x = 1.05, y = 2 | 2,022 | 146 | 1,876 | 2,231 | 5,241 |
+| F, `_ln`, x = 2, y = 3 | 2,456 | 146 | 2,310 | 3,182 | 6,192 |
+| F, `_ln`, x = 1e-9, y = 1.5 | 3,078 | 146 | 2,932 | 3,197 | not run |
+| F, y = 0 | 209 | 146 | 63 | 1,741 | 4,751 |
+| F, x = 0 | 227 | 146 | 81 | 1,818 | not run |
+| F, `BAL#006` (x out of range), the mean of its inputs | 320 | | | 1,600 | 4,458 |
+| F, `BAL#008` (the product out of range), the mean of its inputs | 1,688 | | | 1,738 | 4,596 |
+| B, the library's code called directly | 38,120 | 5,585 | 32,535 | no code | no code (the library asked by a contract, as its verifier does: 47,278) |
+
+- A, by level: the baseline pays 19,429 a level (the slope from 16 to
+  20; the library alone is 18,049 as deployed, and the Solidity around
+  it about 1,380), the code here 16,550 called directly and 16,700
+  from Solidity. Asked from Solidity it is 0.91 of the baseline at one
+  level and 0.86 at 16 and at 20: the call is paid for by the first
+  hash. The contract that asks pays 3,786 over the direct call at one
+  level and 6,622 at 20, the 2,600 of a first call and about 150 a
+  level for the two arrays it copies and checks.
+- A and the hint. `examples/poseidon`'s T3 is 11,658 gas because it is
+  built from a second graph (`--hint`, `layers.md`); the same graph
+  without it is 16,333 with the default flags, and with it 11,922
+  (measured here, both). `adder lean` takes a hint only for a kernel
+  that is modular arithmetic in a straight line: a kernel with a loop
+  or a function goes another way and the flag is not read (`main.rs`;
+  read, not run). So a level here gives up about 4,400 gas, and with
+  the hint a path of 20 would be about 243,000 for the baseline's
+  391,909 (estimated: 20 times 16,550 less 4,411).
+- A, what the first writing was refused for: `a branch inside a loop's
+  body is not laid out: there a choose may only put in order the two
+  words of a hash, on a comparison, an ISZERO or an AND with 1`. The
+  body chose three times: which error a level has, which of the hash's
+  two words comes first, and whether an earlier error is kept. Each
+  was written again as arithmetic (`x + b * (y - x)`), nothing else.
+- A, where the first writing had already left the library: a
+  requirement in the loop's body is a number in the state (0, 1 or 2
+  for the two errors), asked after the loop, so a call that the
+  library reverts at a level hashes every level here first (268,017
+  for 145,244); `self.root` and `self.depth` are arguments, in the
+  harness too, so two SLOADs are not in the baseline's figure; nothing
+  is checked of the call's data, and the runs are on data a decoder
+  accepts.
+- C: the code here is 0.83 of the generator's called directly and 0.85
+  from Solidity (11,082 B for 11,698): 375 of its 659 ADDMODs are ADDs,
+  and the stack is moved less. By default `adder lean` also wrote the
+  loop form, 7,139 B and 25,285 gas, dearer than the baseline; no
+  proof file was made of it.
+- C, a defect of the tool. The generator's constants are raw digests
+  and 169 of 218 are not below the modulus. Written so, the reader
+  takes them, `adder lean` builds, its Rust check passes, and `Gen`
+  stops: `the upper check refuses a fact`. The optimizer writes a
+  constant as its residue, and `tagIs` in `Refine.lean` takes a
+  literal for a source constant only where the two are equal. The
+  constants were reduced by a script and the code came out the same
+  bytes. A source constant not below the modulus cannot be proved
+  today; not fixed here.
+- C, what is not the baseline's: the generator's entry runs INVALID on
+  another selector, and the code here answers any selector.
+- F builds as first written, and is dearer than its library on every
+  path: by 150 to 870 gas where the power is computed, and by 1,500
+  to 1,700 where the library returns or reverts at once. Two things,
+  both from how a choice is laid out. The logarithm is computed on
+  every path, before the tests of `y == 0` and `x == 0` and the two
+  bounds: its value is read on a side of each of several choices, so
+  it lies in no side (17 SDIVs at `y = 0` where the library runs
+  none). And an `if` that assigns two values is two branches: 63
+  JUMPIs at `x = 2, y = 3` for the library's 39, with the same 42
+  SDIVs. Of its 60 choices 48 are on a test that has more than one.
+  From Solidity it is 2.1 to 2.4 times the library: 3,010 for the
+  call on a function of 2,000 to 3,000.
+- F, where the first writing left the library: `exp` and `_ln` call
+  themselves once on a side, and what follows that `if` is a function
+  the side calls; solc's check of a divisor against zero is not
+  written (`sdivW` gives 0; no input run reaches one). The library is
+  solc 0.7's: the baseline is its source under 0.8.34 with the pragma
+  changed and each body in `unchecked`, since no solc 0.7 runs here.
+- B is read and not laid out, in either of the two kernels the reader
+  writes. With the relations called (162 nodes, 100 s): `[structured,
+  shared] not emitted: function 5: operation 34: no stack arrangement
+  within reach (spilling to memory is not implemented)`, and as
+  written `operation 20`, the same. With them written out (904 nodes,
+  287 s): `[structured, shared] not emitted: operation 23`, and as
+  written `operation 793`, the same message. Called, the kernel holds
+  the 31 results of ten calls until they are batched; written out, it
+  reads 77 calldata words, and what a kernel with a negation keeps in
+  memory is only what it computes and reads twice, never a calldata
+  word (read from `structured.rs`, the stack at the operation was not
+  printed). The second is `layout.md`'s way c, a calldata word read
+  again where it is needed.
+- B, what was written again, and it was Lean's kernel that refused, not
+  the reader. The library's loop that batches, `accumulator +
+  evaluations[i] * challenges[i - 1]` over 30, was first a `foldl` over
+  the list zipped with the challenges: `Lean's kernel did not finish an
+  equation in 120 s` (302 s of wall time, 10.5 GB alone). On copies:
+  each relation alone is tied in 3 s, the ten calls with no fold in 5.6
+  s, a fold of two values where one holds `x - 3` does not finish, and
+  the same sum written out is tied in 2 s. The remedy the message
+  names, the constant first, was tried on a copy (14 lines) and did
+  not help. Written with the loop's own state, the pair of the
+  accumulator and `i`, it is read in 4.4 s. A limit of 30 s took about
+  120 s to stop the kernel.
+- B, where the first writing left the library: the library fills an
+  array of 31 in memory and a relation writes its entries, where here
+  a relation returns them; and `Fr` is read as a residue, `a - b` as
+  `fadd a (fneg b)`, where the library's `addmod(a, P - b, P)` wraps for
+  a `b` above `P`. Its verifier loads every evaluation through a check
+  that it is below the modulus, so no such call reaches the function
+  there.
+- B, each relation as a kernel of its own, made after the refusal and
+  outside the trial's rule of one writing: all ten are laid out in both
+  forms and proved (20 files, 2.8 to 5.6 s and 1.5 to 1.75 GB each;
+  the axioms printed for two), and each agrees with the library's
+  relation on 9,001 calls of residues, every call at its model's
+  price. On words at or above the modulus nine of the ten differ from
+  the library, as said above, and those calls are left out. The
+  library's relation is behind an entry of the library's kind, which
+  decodes the 77 words into memory: 5,926 gas alone.
+
+  | Relation | Library behind that entry | Less the entry | Here, written out | Here, called |
+  |---|---|---|---|---|
+  | arithmetic | 1,112 B, 7,410 | 1,484 | 311 B, 471 | 356 B, 503 |
+  | permutation | 1,266 B, 8,202 | 2,276 | 264 B, 795 | 311 B, 832 |
+  | lookup | 1,295 B, 8,215 | 2,289 | 254 B, 678 | 302 B, 716 |
+  | delta range | 1,562 B, 7,942 | 2,016 | 317 B, 646 | 369 B, 702 |
+  | elliptic | 1,660 B, 9,209 | 3,283 | 304 B, 944 | 352 B, 979 |
+  | memory | 2,407 B, 10,847 | 4,921 | 459 B, 1,231 | 706 B, 1,330 |
+  | ROM | 911 B, 7,122 | 1,196 | 184 B, 346 | 230 B, 382 |
+  | non-native field | 1,695 B, 9,236 | 3,310 | 357 B, 823 | 404 B, 861 |
+  | Poseidon, external | 1,302 B, 8,304 | 2,378 | 256 B, 735 | 307 B, 784 |
+  | Poseidon, internal | 1,422 B, 8,231 | 2,305 | 310 B, 475 | 357 B, 514 |
+  | all ten | | 25,458 | 3,016 B, 7,144 | 3,694 B, 7,603 |
+
+  The library spends 10,249 of its 38,120 on MLOAD, MSTORE and
+  CODECOPY and 3,760 on its 252 MULMODs and 218 ADDMODs (`evmrun
+  prof`). Estimated and not measured: the whole function at about
+  8,000, the ten above and the 30 products and sums of the batch,
+  if reaching the 77 words cost nothing.
+- Whether a call's cost is buried, of the three that built: A pays the
+  first call to another address, 2,600, and what its contract copies,
+  out of 20,000 a level; C pays 3,067 on 17,000 and stays 0.85 of its
+  baseline; F pays 3,010 on 2,000 to 3,000 and is twice its library.
+  B's baseline is itself asked by its verifier across a call, 9,158
+  over the direct figure.
+
+By what stopped or cost each, of the four:
+
+| What | Function | Was it known |
+|---|---|---|
+| a stack out of reach where calldata words are many | B | yes for `computeSwapStep` (`layout.md`, a and c); B is a second function |
+| two branches for two values of one test, and what every side reads computed before any | F | the first, yes (`layout.md`, b); the second is the same change |
+| a requirement in a loop's body | A (a flag in the state, asked after the loop) | yes (`control-flow.md`) |
+| a choice in a loop's body | A (written as arithmetic) | yes, with its message |
+| a hint for a kernel that calls or loops | A (4,400 gas a hash) | no |
+| a source constant not below the modulus | C (reduced by hand) | no: a defect |
+| a fold Lean's kernel does not finish | B (written as the loop's state) | the message's case, but its remedy did not help here |
