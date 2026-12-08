@@ -326,3 +326,9 @@ are all that is read. The ways with no trusted file spend more lines on
 rules by shape than the trusted ones they save, and leave gas to how a
 line is written. Shape ii has no user that it alone opens but G, which
 is not written.
+
+Decided on 2026-12-08: neither shape is built. What shape i alone opens
+is A's three paths that revert, and it changes `Lang.lean`; shape ii
+alone opens nothing that is written. The design stays here as it is,
+and is looked at again when a second function needs it, with the
+memory a kernel writes (`memory.md`), which waits on the same.

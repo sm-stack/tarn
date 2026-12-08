@@ -238,4 +238,5 @@ table is an array no turn writes.
 Decided on 2026-12-07: no shape is taken now, and nothing is built. The
 array is the one shape that opens a function whole and that function is
 J alone, while it changes what a turn means. The design stays here and
-is looked at again when a second function needs it.
+is looked at again when a second function needs it. A loop that ends
+early waits on the same since 2026-12-08 (`control-flow.md`).
