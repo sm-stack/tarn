@@ -260,3 +260,46 @@ example's Solidity caller is 13 to 104 lines.
 or `Check.lean`, and no new rule. Not estimated: a proof about the init
 code. The model's RETURN gives whole words and it has no creation, so
 that would be a change to what is trusted, for ten bytes a run checks.
+
+## Built: stage 1, the init code and `evmrun deploy` (2026-12-08)
+
+- `evmrun`'s library has the proxy's address and its code, `init_code`
+  (the ten bytes and the code), `create2_address`, and `World::create`:
+  a salt and an init code sent to the proxy, the state kept, so that the
+  contract is there for the calls that follow. The proxy's code is the
+  69 bytes at its address on Ethereum mainnet, read with `eth_getCode`
+  from a public node on 2026-12-08 (the request held the address and
+  nothing else).
+- `evmrun deploy <code> [init:<file>] [at:<address>]` sends the init
+  code with a salt of zero and prints the address, the Keccak-256 of
+  the code there, its length, the gas, and the init code's length and
+  hash. It fails unless the code at the address is the file's, byte for
+  byte, and the address the one given where one is. `cast create2`
+  gives the same address from the proxy, the salt and the init code's
+  hash (run for C).
+- Eight tests in `evmrun`, on codes of a few bytes: the code at the
+  address is the runtime code and the address is CREATE2's; a code of
+  more than 255 bytes comes back whole; a second creation at the same
+  address and a code over 24,576 bytes are errors; a check of the hash
+  written in bytes passes on the code deployed, and reverts on another
+  code at the address and on no code; a call of an address with no
+  code succeeds and brings back nothing. The same of the Solidity that
+  stage 2 writes is stage 3's forge test.
+
+Measured (`evmrun deploy`, revm, Osaka; the gas is the proxy's call
+without the transaction's 21,000 and its data):
+
+| Code | Address | Length | Gas |
+|---|---|---|---|
+| `examples/mimc`, `sponge` | `0xd561fA906F96D480a3344d4676B84a0cC45298B1` | 11,082 | 2,255,907 |
+| `examples/imt`, `verify` | `0x0d2FA2Aaaec2495b068CfdB34752eceaA551c868` | 13,613 | 2,763,925 |
+| `examples/poseidon`, `t3` | `0xF4037e7972a582F66D6af2A1d939B7C9CaE51664` | 13,199 | 2,680,823 |
+
+The design's 2,251,169 and 2,758,594 were a CREATE2 from a contract
+written for the evaluation, less the same call creating nothing; these
+are the proxy's whole call, 4,738 and 5,331 more.
+
+Changed from the design: the salt is zero and not an argument; `deploy`
+builds the init code itself unless given one, so that the hash and the
+address exist before `adder pack` runs, and takes `init:` and `at:` to
+hold the file `adder pack` writes to the same address.

@@ -970,7 +970,8 @@ repository any more.
       codegen.rs       beam search over stack layouts -> bytecode
       lift.rs          bytecode -> graph again, and the witness for Lean
       yul.rs           `verbatim` wrapper, IR function replacement, solc on Yul
-    evmrun/            revm (Osaka) runner: prof, diff, gas, call, and the cost model beside a run
+    evmrun/            revm (Osaka) runner: prof, diff, gas, call, the cost model beside a run,
+                       and a code deployed through the deterministic deployment proxy
     examples/poseidon2/
       formal/          Lean source, constants, artifact, statements (own Lake package)
       artifacts/       bytecode and plan of the proved build
@@ -1065,6 +1066,7 @@ functions are not compared.
     evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
     evmrun cost <code> <gas file> <nwords> <count> [...]
+    evmrun deploy <code> [init:<file>] [at:<address>]
 
 ## Output forms
 

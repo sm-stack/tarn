@@ -73,7 +73,9 @@ each was measured.
   (bytecode back to a graph, the Rust check, the witness for Lean), `yul.rs`
   (wrapper object, IR function replacement, driving solc on Yul).
 - `evmrun/`: a workspace crate over revm (Osaka) for gas profiles,
-  differential runs and calls across several contracts. Library and binary.
+  differential runs, calls across several contracts and a code deployed
+  through the deterministic deployment proxy (`packaging.md`). Library and
+  binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
   `poseidon2` (the Poseidon2 sponge of a Solidity library, an ordinary
   function that branches and reverts with a custom error, its
@@ -258,4 +260,6 @@ has a crate (cargo refuses a pattern that matches nothing), and sets
   `Constants.sol` UNLICENSED). Ask before
   anything that would make them public: the code under GPL-3.0 or
   LGPL-3.0 the more, since what is given out with it takes on its
-  terms.
+  terms. `evmrun/src/lib.rs` holds the 69 bytes of code at the
+  deterministic deployment proxy's address on mainnet (Arachnid's
+  `deterministic-deployment-proxy`; its licence was not looked up).

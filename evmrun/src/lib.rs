@@ -14,7 +14,7 @@ use revm::interpreter::Interpreter;
 use revm::primitives::hardfork::SpecId;
 use revm::primitives::{address, Address, Bytes, TxKind, U256};
 use revm::state::AccountInfo;
-use revm::{ExecuteEvm, InspectEvm, Inspector, MainBuilder, MainContext};
+use revm::{DatabaseCommit, ExecuteEvm, InspectEvm, Inspector, MainBuilder, MainContext};
 use std::collections::BTreeMap;
 
 /// Where the contract under test lives.
@@ -22,6 +22,25 @@ pub const TARGET: Address = address!("0x000000000000000000000000000000000000c0de
 
 const CALLER: Address = address!("0x00000000000000000000000000000000000ca11e");
 const GAS_LIMIT: u64 = 10_000_000;
+
+/// The deterministic deployment proxy: at this address on every chain that
+/// has it. A call's data is a salt of 32 bytes and an init code; it makes the
+/// contract by CREATE2 and returns its address, so the address depends on the
+/// salt and the init code alone.
+pub const PROXY: Address = address!("0x4e59b44847b379578588920cA78FbF26c0B4956C");
+
+/// The code at that address on Ethereum mainnet.
+pub const PROXY_CODE: &str = "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
+
+/// What a deployment through the proxy left.
+pub struct Deployed {
+    pub at: Address,
+    /// The code at that address.
+    pub code: Vec<u8>,
+    /// Execution gas of the call of the proxy: the creation and what the
+    /// proxy's own code burns, without the transaction's intrinsic cost.
+    pub gas: u64,
+}
 
 pub struct Outcome {
     pub output: Vec<u8>,
@@ -112,11 +131,43 @@ impl World {
         self.db.insert_account_info(at, AccountInfo::default().with_code(bytecode));
     }
 
+    /// Send `init` to the deployment proxy with `salt`, and keep what it
+    /// makes: the contract is in this world afterwards. An error where the
+    /// proxy reverts, which is what it does when the creation fails.
+    pub fn create(&mut self, salt: &[u8; 32], init: &[u8]) -> Result<Deployed, String> {
+        self.deploy(PROXY, &from_hex(PROXY_CODE));
+        let calldata = [&salt[..], init].concat();
+        let context = Context::mainnet().with_db(self.db.clone()).modify_cfg_chained(|cfg| cfg.spec = SpecId::OSAKA);
+        let mut evm = context.build_mainnet();
+        let result = evm.transact_one(self.tx_to(PROXY, &calldata)).expect("transaction is valid");
+        // What the transaction did to its sender is not kept: the next one is
+        // again its first.
+        let mut state = evm.finalize();
+        state.remove(&CALLER);
+        let outcome = outcome(result, &calldata);
+        if let Some(why) = outcome.error {
+            return Err(format!("the proxy made no contract: {why}"));
+        }
+        self.db.commit(state);
+        let at = Address::from_slice(&outcome.output);
+        Ok(Deployed { at, code: self.code_at(at), gas: outcome.gas })
+    }
+
+    /// The code at an address: nothing where there is no contract.
+    pub fn code_at(&mut self, at: Address) -> Vec<u8> {
+        let account = self.db.load_account(at).expect("an account");
+        account.info.code.as_ref().map_or(vec![], |code| code.original_byte_slice().to_vec())
+    }
+
     fn tx(&self, calldata: &[u8]) -> TxEnv {
+        self.tx_to(TARGET, calldata)
+    }
+
+    fn tx_to(&self, to: Address, calldata: &[u8]) -> TxEnv {
         TxEnv::builder()
             .caller(CALLER)
             .value(self.value)
-            .kind(TxKind::Call(TARGET))
+            .kind(TxKind::Call(to))
             .data(Bytes::copy_from_slice(calldata))
             .gas_limit(GAS_LIMIT)
             .build()
@@ -138,6 +189,23 @@ impl World {
         let result = evm.inspect_one_tx(self.tx(calldata)).expect("transaction is valid");
         (outcome(result, calldata), std::mem::take(&mut evm.inspector.profile))
     }
+}
+
+/// An init code for `runtime`: ten bytes that return what follows them.
+/// PUSH2 length, DUP1, PUSH1 10, PUSH0, CODECOPY, PUSH0, RETURN.
+pub fn init_code(runtime: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(runtime.len()).expect("a code of fewer than 65,536 bytes");
+    let mut init = vec![0x61, (length >> 8) as u8, length as u8, 0x80, 0x60, 0x0a, 0x5f, 0x39, 0x5f, 0xf3];
+    init.extend_from_slice(runtime);
+    init
+}
+
+/// The address CREATE2 gives a contract made by `maker` with `salt` from
+/// `init`: the last 20 bytes of the hash of 0xff, the maker, the salt and
+/// the init code's hash.
+pub fn create2_address(maker: Address, salt: &[u8; 32], init: &[u8]) -> Address {
+    let preimage = [&[0xff][..], maker.as_slice(), &salt[..], &keccak(init)[..]].concat();
+    Address::from_slice(&keccak(&preimage)[12..])
 }
 
 /// Keccak-256, as the EVM's KECCAK256 computes it: for inputs whose answer
@@ -216,6 +284,110 @@ mod tests {
         // Per call: four PUSH0 (8), PUSH20 (3), GAS (2); then 2600 cold, 100 warm.
         assert!(outcome.error.is_none());
         assert_eq!(outcome.gas, 2 * 13 + 2600 + 100);
+    }
+
+    /// Reverts unless the code at `at` has the hash `hash`: PUSH32 hash,
+    /// PUSH20 at, EXTCODEHASH, EQ, PUSH1 62, JUMPI, PUSH0, PUSH0, REVERT,
+    /// JUMPDEST, STOP.
+    fn hash_check(at: Address, hash: [u8; 32]) -> Vec<u8> {
+        from_hex(&format!("7f{}73{}3f14603e575f5ffd5b00", to_hex(&hash), to_hex(at.as_slice())))
+    }
+
+    #[test]
+    fn the_proxy_puts_the_runtime_code_at_the_create2_address() {
+        let runtime = from_hex(RETURN_42);
+        let init = init_code(&runtime);
+        let mut world = World::new(&[]);
+
+        let deployed = world.create(&[0; 32], &init).expect("a contract");
+
+        assert_eq!(deployed.code, runtime);
+        assert_eq!(deployed.at, create2_address(PROXY, &[0; 32], &init));
+        assert_eq!(world.code_at(deployed.at), runtime);
+    }
+
+    #[test]
+    fn a_code_of_more_than_255_bytes_comes_back_whole() {
+        // STOP, then bytes that are never run.
+        let runtime: Vec<u8> = (0..0x1234u32).map(|i| if i == 0 { 0 } else { (i % 251) as u8 }).collect();
+        let mut world = World::new(&[]);
+
+        let deployed = world.create(&[0; 32], &init_code(&runtime)).expect("a contract");
+
+        assert_eq!(deployed.code, runtime);
+    }
+
+    #[test]
+    fn a_second_creation_at_the_same_address_is_an_error() {
+        let init = init_code(&from_hex(RETURN_42));
+        let mut world = World::new(&[]);
+        world.create(&[0; 32], &init).expect("a contract");
+
+        let again = world.create(&[0; 32], &init);
+
+        assert!(again.is_err());
+    }
+
+    #[test]
+    fn a_code_over_the_size_limit_is_not_created() {
+        let runtime = vec![0; 24_577];
+        let mut world = World::new(&[]);
+
+        let deployed = world.create(&[0; 32], &init_code(&runtime));
+
+        assert!(deployed.is_err());
+    }
+
+    #[test]
+    fn a_check_of_the_hash_passes_on_the_code_deployed() {
+        let runtime = from_hex(RETURN_42);
+        let init = init_code(&runtime);
+        let at = create2_address(PROXY, &[0; 32], &init);
+        let mut world = World::new(&hash_check(at, keccak(&runtime)));
+        world.create(&[0; 32], &init).expect("a contract");
+
+        let outcome = world.call(&[]);
+
+        assert!(outcome.error.is_none());
+    }
+
+    #[test]
+    fn a_check_of_the_hash_reverts_on_another_code_at_the_address() {
+        let runtime = from_hex(RETURN_42);
+        let at = create2_address(PROXY, &[0; 32], &init_code(&runtime));
+        let mut world = World::new(&hash_check(at, keccak(&runtime)));
+        // The same code but for the number it returns.
+        world.deploy(at, &from_hex("602b5f5260205ff3"));
+
+        let outcome = world.call(&[]);
+
+        assert!(outcome.reverted);
+    }
+
+    #[test]
+    fn a_check_of_the_hash_reverts_where_no_code_is_at_the_address() {
+        let runtime = from_hex(RETURN_42);
+        let at = create2_address(PROXY, &[0; 32], &init_code(&runtime));
+        let world = World::new(&hash_check(at, keccak(&runtime)));
+
+        let outcome = world.call(&[]);
+
+        assert!(outcome.reverted);
+    }
+
+    #[test]
+    fn a_call_of_an_address_with_no_code_succeeds_with_no_answer() {
+        // STATICCALL(gas, 0xb0b, 0, 0, 0, 0), then its result and the length
+        // of what came back, each a word. A caller that wants an answer has
+        // to look at the length: the call itself does not fail.
+        let call = "5f5f5f5f73".to_string() + &"00".repeat(18) + "0b0b" + "5afa";
+        let world = World::new(&from_hex(&format!("{call}5f523d60205260405ff3")));
+
+        let outcome = world.call(&[]);
+
+        assert!(outcome.error.is_none());
+        assert_eq!(outcome.output[..32], U256::from(1).to_be_bytes::<32>());
+        assert_eq!(outcome.output[32..], U256::ZERO.to_be_bytes::<32>());
     }
 
     #[test]

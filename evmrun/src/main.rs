@@ -70,12 +70,22 @@
 //!                                                             Fails if a cut is not reached
 //!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
+//!   evmrun deploy <code> [init:<file>] [at:<address>]         the code put at an address as a chain would
+//!                                                             have it: an init code sent to the
+//!                                                             deterministic deployment proxy with a
+//!                                                             salt of zero. The init code is ten bytes
+//!                                                             that return <code>, or the file's.
+//!                                                             Prints the address, the Keccak-256 of
+//!                                                             the code there, its length and the gas.
+//!                                                             Fails unless the code at the address is
+//!                                                             <code> byte for byte, and the address
+//!                                                             the one given, if one is
 //!
 //! <code> is a forge artifact JSON or a file holding runtime hex. It is placed
 //! at 0xc0de; each <address>=<code> adds another contract. Inputs are <nwords>
 //! 32-byte words, after the selector if one is given.
 
-use evmrun::{from_hex, load_code, to_hex, Outcome, World};
+use evmrun::{from_hex, init_code, keccak, load_code, to_hex, Outcome, World};
 use revm::bytecode::opcode::OpCode;
 use revm::primitives::{uint, Address, U256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -671,6 +681,39 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
     );
 }
 
+/// The code through the deployment proxy, and what is at the address after.
+fn deploy(code: &str, rest: &[String]) {
+    let runtime = load_code(code);
+    let mut init = init_code(&runtime);
+    let mut expected = None;
+    for argument in rest {
+        if let Some(file) = argument.strip_prefix("init:") {
+            init = from_hex(&std::fs::read_to_string(file).unwrap_or_else(|why| panic!("read {file}: {why}")));
+        } else if let Some(address) = argument.strip_prefix("at:") {
+            expected = Some(address.parse::<Address>().expect("address"));
+        } else {
+            panic!("expected init:<file> or at:<address>, not {argument}");
+        }
+    }
+    let deployed = World::new(&[]).create(&[0; 32], &init).unwrap_or_else(|why| {
+        eprintln!("{why}");
+        std::process::exit(1)
+    });
+    if deployed.code != runtime {
+        eprintln!("the code at {} is not {code}: {} bytes there, {} in the file", deployed.at, deployed.code.len(), runtime.len());
+        std::process::exit(1);
+    }
+    if expected.is_some_and(|address| address != deployed.at) {
+        eprintln!("the init code goes to {}, not to the address given", deployed.at);
+        std::process::exit(1);
+    }
+    println!("address {}", deployed.at);
+    println!("codehash 0x{}", to_hex(&keccak(&deployed.code)));
+    println!("length {}", deployed.code.len());
+    println!("gas {}", deployed.gas);
+    println!("init {} bytes, hash 0x{}", init.len(), to_hex(&keccak(&init)));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let number = |i: usize| args[i].parse::<usize>().expect("number");
@@ -725,7 +768,8 @@ fn main() {
             }
             println!("{}", outcome.gas);
         }
+        Some("deploy") => deploy(&args[2], &args[3..]),
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),
-        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ..."),
+        _ => eprintln!("usage: evmrun prof <code> <nwords>|cd:<calldata hex> | diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] | gas|call <code> <calldata hex> [<address>=<code> ...] | split <code> <nwords> <count> [...] | cost <code> <gas file> <nwords> <count> [...] | trace <code> <calldata hex> | stretches <code> <calldata hex> <opcode> <n> ... | deploy <code> [init:<file>] [at:<address>]"),
     }
 }
