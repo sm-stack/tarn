@@ -41,6 +41,7 @@ def main (args : List String) : IO UInt32 :=
       (some "Control.lateSum.placed.denote")
   | "ask-twice" :: rest => Adder.Gen.main Control.askTwice.kernel "Control.askTwice.kernel" ["Control.Plain"] rest
   | "side-ask" :: rest => Adder.Gen.main Control.sideAsk.kernel "Control.sideAsk.kernel" ["Control.Plain"] rest
+  | "pick-word" :: rest => Adder.Gen.main Control.pickWord.kernel "Control.pickWord.kernel" ["Control.Plain"] rest
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: gold-rounds, rounds-plain, tower, two-picks, hash-rounds, two-hashes, two-powers-plain-called, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways, pick-pair, pick-apart, blend-twice, late-sum-called, late-sum-placed, ask-twice, side-ask"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: gold-rounds, rounds-plain, tower, two-picks, hash-rounds, two-hashes, two-powers-plain-called, two-powers-plain-placed, two-ways-plain, skip-way-plain, land-then, land-in, land-ways, pick-pair, pick-apart, blend-twice, late-sum-called, late-sum-placed, ask-twice, side-ask, pick-word"
     return 1

@@ -48,6 +48,8 @@ LATE    := 60ae2e0e
 ASK     := 98c4cac9
 # sideAsk(uint256,uint256)
 SIDE    := 9d9467ce
+# pickWord(uint256,uint256,uint256)
+WORD    := ded45d10
 
 .PHONY: check lean tamper diff cost regen proofs tools harness forms
 
@@ -175,6 +177,9 @@ tamper: lean
 	cd formal && $(GEN) side-ask tamper-facts Control.SideAskFactsTamper Control.SideAskArtifact ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.facts SideAskFactsTamper.lean
 	cd formal && $(GEN) side-ask tamper-calls Control.SideAskCallsTamper ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.plan SideAskCallsTamper.lean asked
 	cd formal && lake env lean SideAskFactsTamper.lean && lake env lean SideAskCallsTamper.lean
+	# A branch on a word of the call as it is: the upper check's cases.
+	cd formal && $(GEN) pick-word tamper-facts Control.PickWordFactsTamper Control.PickWordArtifact ../artifacts/pick-word.hex ../artifacts/pick-word.ir ../artifacts/pick-word.facts PickWordFactsTamper.lean
+	cd formal && lake env lean PickWordFactsTamper.lean
 
 # The optimizer's cost model beside revm. `adder` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
@@ -208,6 +213,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/late-sum-called.hex artifacts/late-sum-called.gas 1 1000 $(LATE)
 	$(EVMRUN) cost artifacts/ask-twice.hex artifacts/ask-twice.gas 2 1000 $(ASK) cap:1:3
 	$(EVMRUN) cost artifacts/side-ask.hex artifacts/side-ask.gas 2 1000 $(SIDE) cap:0:4 cap:1:4
+	$(EVMRUN) cost artifacts/pick-word.hex artifacts/pick-word.gas 3 1000 $(WORD) cap:0:2
 
 diff: tools harness
 	# The loop that reads a table, read from a plain function: up to the
@@ -289,13 +295,17 @@ diff: tools harness
 	# then numbers of 0 to 3, where the side that divides reverts on 0.
 	$(EVMRUN) diff $(OUT)/SideAsk.json artifacts/side-ask.hex 2 5000 $(SIDE)
 	$(EVMRUN) diff $(OUT)/SideAsk.json artifacts/side-ask.hex 2 5000 $(SIDE) cap:0:4 cap:1:4
+	# A branch on an argument word as it is, read by nothing before: any
+	# words, then a test that is 0 for half the calls.
+	$(EVMRUN) diff $(OUT)/PickWord.json artifacts/pick-word.hex 3 5000 $(WORD)
+	$(EVMRUN) diff $(OUT)/PickWord.json artifacts/pick-word.hex 3 5000 $(WORD) cap:0:2
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
 	cd formal && lake build Control.Rounds Control.GoldRounds Control.Plain Control.Calls
-	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart blend-twice blend-hint late-sum late-sum-placed ask-twice side-ask; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && for k in gold-rounds rounds-plain tower two-powers-plain two-powers-plain-placed two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart blend-twice blend-hint late-sum late-sum-placed ask-twice side-ask pick-word; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in gold-rounds rounds-plain tower two-picks two-ways-plain skip-way-plain hash-rounds two-hashes land-then land-in land-ways pick-pair pick-apart ask-twice side-ask pick-word; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# A plain function that calls functions has two kernels, one with them
 	# called and one with them in place: the optimizer keeps the cheaper, and
 	# `two-powers-plain.form` says which, for the proof to be written against.
@@ -345,5 +355,6 @@ proofs:
 	cd formal && $(GEN) late-sum-called structured Control.LateSumCalledArtifact ../artifacts/late-sum-called.hex ../artifacts/late-sum-called.ir ../artifacts/late-sum-called.facts ../artifacts/late-sum-called.plan Control/LateSumCalledArtifact.lean
 	cd formal && $(GEN) ask-twice structured Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts ../artifacts/ask-twice.plan Control/AskTwiceArtifact.lean
 	cd formal && $(GEN) side-ask structured Control.SideAskArtifact ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.facts ../artifacts/side-ask.plan Control/SideAskArtifact.lean
+	cd formal && $(GEN) pick-word structured Control.PickWordArtifact ../artifacts/pick-word.hex ../artifacts/pick-word.ir ../artifacts/pick-word.facts ../artifacts/pick-word.plan Control/PickWordArtifact.lean
 	cd formal && $(GEN) gold-rounds structured Control.GoldRoundsArtifact ../artifacts/gold-rounds.hex ../artifacts/gold-rounds.ir ../artifacts/gold-rounds.facts ../artifacts/gold-rounds.plan Control/GoldRoundsArtifact.lean
 	cd formal && $(GEN) rounds-plain structured Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.facts ../artifacts/rounds-plain.plan Control/RoundsPlainArtifact.lean

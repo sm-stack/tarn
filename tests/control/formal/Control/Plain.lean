@@ -291,4 +291,14 @@ def sideAsk (a b : Nat) : Outcome :=
 
 plain_kernel sideAsk
 
+/-! ### A branch on a word of the call as it is
+
+A choice whose test is an argument word that nothing reads before it: the
+branch itself loads the word (`docs/design/calls.md`). -/
+
+/-- `x` where `c` is not zero, else `y`. -/
+def pickWord (c x y : Nat) : Nat := choose c x y
+
+plain_kernel pickWord
+
 end Control

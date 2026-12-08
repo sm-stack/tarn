@@ -307,12 +307,18 @@ user's function met it (`testing.md`) and was written around it.
   and kept, and its copy as written was refused with this message. It
   is laid out now (2,954 B, 2,881 gas in the model) and the shared one
   is still the one kept, to the same bytes.
-- Not done: no kernel under `tests/` takes the path, so `make check`
-  does not hold it; the one use is that function, outside the
-  repository. A kernel of `tests/control` for it is some 60 lines
-  written by hand (counted from what `sideAsk` takes there: its source,
-  statement, baseline, and its lines of the Makefile, `Export.lean` and
-  `Gen.lean`), beside the files `Gen` writes.
+- Held by a kernel since (the commit after): `pickWord` of
+  `tests/control`, `choose c x y` of three argument words, the least
+  there is: the binary before the change refuses it (`operation 0: no
+  stack arrangement within reach: it reads a value that is not among
+  the 2 on the stack`) and this one gives 28 B and 61 gas, 48 on any
+  words where the Solidity written for it takes 168 (78 B). Its
+  theorem, one tampered fact refused, two comparisons of 5,000 calls
+  and the cost check are in `make rules`. 55 lines written by hand, 5 of them lines changed
+  (the estimate was 60), and `Gen`'s file of 155. `make -C
+  tests/control regen` took 59 s before it and 54 s with it, one run
+  each on a machine doing other work, the largest process 1.30 GB and
+  1.37 GB.
 
 ## Not laid out
 

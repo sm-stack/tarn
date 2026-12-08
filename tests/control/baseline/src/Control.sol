@@ -372,3 +372,10 @@ contract SideAsk {
         }
     }
 }
+
+/// `x` where `c` is not zero, else `y`: a branch on an argument as it is.
+contract PickWord {
+    function pickWord(uint256 c, uint256 x, uint256 y) external pure returns (uint256) {
+        return c != 0 ? x : y;
+    }
+}

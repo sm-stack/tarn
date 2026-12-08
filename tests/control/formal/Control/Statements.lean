@@ -14,7 +14,7 @@ generated artifact files need no review: Lean's kernel checks them.
 `skipWayPlain_bytecode`, `landThen_bytecode`, `landIn_bytecode`,
 `landWays_bytecode`, `pickPair_bytecode`, `pickApart_bytecode`,
 `blendTwice_bytecode`, `lateSum_bytecode`, `lateSumCalled_bytecode`,
-`askTwice_bytecode` and `sideAsk_bytecode` state
+`askTwice_bytecode`, `sideAsk_bytecode` and `pickWord_bytecode` state
 ordinary Lean functions. To read them takes the functions (`Control/Plain.lean`, with the constants of
 `Control/Rounds.lean`), what they are written with
 (`formal/Adder/Plain.lean`: the arithmetic, `iterate`, `entryAt` and
@@ -46,6 +46,7 @@ import Control.LateSumArtifact
 import Control.LateSumCalledArtifact
 import Control.AskTwiceArtifact
 import Control.SideAskArtifact
+import Control.PickWordArtifact
 
 open Adder
 
@@ -434,5 +435,24 @@ theorem sideAsk_bytecode (cd : Call) :
 /-- info: 'Control.sideAsk_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sideAsk_bytecode
+
+/-! A branch on a word of the call as it is (`Control/Plain.lean`:
+    `pickWord`): the test of the choice is the first argument, which
+    nothing reads before the branch. A plain function of words: no
+    modulus is read. -/
+
+/-- The bytes compiled from `pickWord`. -/
+def pickWordCode : List Nat := PickWordArtifact.code
+
+/-- On every call the code returns `pickWord` of the three argument
+    words. -/
+theorem pickWord_bytecode (cd : Call) :
+    Returns cd pickWordCode [pickWord (cd 4) (cd 36) (cd 68)] := by
+  have h : Returns cd pickWordCode (denote pickWord.kernel cd) := PickWordArtifact.returns cd
+  rwa [pickWord.denote] at h
+
+/-- info: 'Control.pickWord_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms pickWord_bytecode
 
 end Control

@@ -1097,8 +1097,8 @@ of the call as it is; 6 lines of `structured.rs`, nothing under
   the average and on the paths the table above marks, by 12 gas less
   on each.
 - The source written around it builds to the bytes it had.
-- No kernel under `tests/` branches so: `make check` does not hold
-  the path, and the one use of it is outside the repository.
+- No kernel under `tests/` branched so then; `pickWord` of
+  `tests/control` does since (`calls.md`).
 
 ### Why it loses to solc, 2026-12-08
 
