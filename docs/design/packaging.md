@@ -539,3 +539,80 @@ Decided on 2026-12-08: stage 4, one function as a contract of one for
 its selector, is not built until someone needs it; `adder` takes no
 dependency for Keccak-256; no library shape is written; the files
 `adder pack` writes say `SPDX-License-Identifier: MIT`.
+
+## Measured: `pack` on every other example's code (2026-12-08)
+
+Measured only, at `c08b291`; nothing was changed for it and nothing of
+it is kept (a script under `/tmp`). For each code under `artifacts/` of
+`poseidon2`, `babyjubjub`, `math`, `algebra`, `calldata`, `merkle`,
+`starknet` and `sphincs`: the signature is the baseline's, read from the
+ABI of the contract `make diff` compares the code with, by the selector
+of that line (for `starknet`, from the Solidity source beside the code
+deployed); then `evmrun deploy`, `adder pack`, `evmrun deploy ... init:
+at:`, and in a project of five lines of `foundry.toml`, `forge test` and
+`forge script`. A code compared under two selectors is run with each:
+35 codes, 37 runs.
+
+| Example | Codes | Bytes | Packed, four tests and the script pass | Refused |
+|---|---:|---|---:|---:|
+| `poseidon2` | 1 | 6,543 | 1 | |
+| `babyjubjub` | 4 | 307 to 684 | 4 | 1, of `contract` |
+| `math` | 8 | 59 to 2,009 | 8 | |
+| `algebra` | 8 | 58 to 239 | 8 | 1, of `mixed` |
+| `calldata` | 6 | 24 to 320 | 6 | |
+| `merkle` | 5 | 29 to 332 | 5 | |
+| `starknet` | 2 | 19,076 and 19,121 | 2 | |
+| `sphincs` | 1 | 3,849 | 1 | |
+
+The signatures were of one to ten words of head and none to seven
+returned, with `uint256[]`, `bytes32[]`, `uint256[4]`, `uint256[5]`,
+`bytes`, `bytes32`, `int256` and `bool`; none had a type `pack` does not
+know, and none a tuple.
+
+The two refusals, and whether they are right:
+
+| Code, signature | Refused with | Right? |
+|---|---|---|
+| `algebra`'s `mixed`, `both(uint256 x, uint256 y)(uint256, uint256)` | `the signature's head is 2 words and no argument has data after it, and the kernel reads 1 more: at 68` | No. The signature is the function's. The code is a contract of two functions, and `pack` held it to the words both read together. |
+| `babyjubjub`'s `contract`, `isValidPublicKey(uint256 x, uint256 y)(bool)` | `the signature returns 1 words and the kernel 0` | No. The signature is the function's: `pack` held it to what the contract's other function returns. |
+
+Three of the 35 that were packed should not have been as they were:
+`mixed` with `goldRound`'s signature, `contract` with
+`requireValidPublicKey`'s, and `starknet`'s `column`. Each is a
+contract behind a dispatcher: its `.ir` begins each function with `X
+<selector>` (two, two and one). `pack` does not read those lines, so:
+
+- the file it writes says "The code does not look at the selector",
+  which is false of the three;
+- for the two contracts of two functions the interface has one of them,
+  and the head and the answer were held to a mixture: every `W` of the
+  file, and the last `O`;
+- nothing holds the name in the signature to the selector the code
+  tests. For `column` the selector of `compute(uint256)` is the code's
+  (`make diff` calls it so), but a signature named otherwise would
+  have been packed, and every call through it would revert.
+
+Near the limit: `starknet`'s two codes, 19,121 and 19,076 bytes, 78% of
+24,576; the next is `poseidon2`'s 6,543. None is refused for size.
+Forks: every code needs Shanghai for PUSH0 and none a later one, as
+must be, since the model has no instruction later than Shanghai's. No
+code has data after its instructions.
+
+Gas of the deployment through the proxy (`evmrun deploy`): 37,131 for
+24 bytes to 3,869,853 for 19,121; `forge script`'s figure for `run()`
+is about 41,000 to 482,000 more, the reading of two files among it.
+
+To fix, proposed and not done (lines estimated from `reads` and
+`head_agrees`, 13 and 30 lines today, the tests at 12 to 15 each, and
+the template's tests at 6 to 10 each):
+
+| | What | Lines, estimated |
+|---|---|---|
+| 1 | Read `X <selector>` in the `.ir`: cut the file into its functions, and hold a signature to the reads and the answer of its own function | 25 to 35, and two tests |
+| 2 | Several signatures for a contract of several functions, one for each `X`, into one interface; refuse a count that differs | 20 to 30, and a test |
+| 3 | The head comment by what the `.ir` says: "does not look at the selector" only where there is no `X`; otherwise that a call whose selector is none of the functions' reverts | 10 |
+| 4 | The selector: `adder` has no Keccak-256, so the generated forge test requires `I<Name>.f.selector` to be the `X` of the `.ir`, written into the test as a constant; solc computes it | 10 to 15 in the template, and a test |
+| 5 | `make pack` in an example that has a contract behind a dispatcher (`babyjubjub` or `starknet`), so that 1 to 4 are run | a `pack/` of about 65 lines and 20 of Makefile, as the three have |
+
+Until then `adder pack` is right only for a code that is one function
+with no dispatcher, which the three examples with `make pack` are.
