@@ -155,7 +155,72 @@ any hash it has spent 32 to 105 gas over the entry, and the contract
 that asks 5,335 to 5,436, of which 2,600 are the first call to an
 address; a path of no level is 262 and 3,359.
 
-## Where it costs more
+## Where it fits
+
+Ten functions the tool was not built against were written for it from
+libraries as they are published, and none written again for gas
+(`docs/design/testing.md` has every trial; two of them are now
+`examples/mimc` and `examples/imt`, and the others are not in the
+repository). Eight were built and proved, and two refused. What they and
+the examples say of where a function compiled here pays for itself:
+
+The code is a contract of its own, and a Solidity contract reaches it by
+a call: 2,600 gas for the first call to an address in a transaction and
+100 for a later one, and what the caller spends laying out the arguments
+and reading the answer. A library function compiled into its caller pays
+none of that.
+
+A function of a few hundred gas does not get past the call. Each
+library function below is behind one external function written for the
+trial, which is also the contract that asks the code here at another
+address (solc 0.8.34, via-IR, 500 runs; `evmrun gas`, `call` and `diff`):
+
+| function | the library, inlined by solc | Adder, called directly | Adder, asked from Solidity, first call | a fragment in the caller, made by hand |
+|---|---:|---:|---:|---:|
+| `Create2.computeAddress` (OpenZeppelin) | 306 | 127 | 3,259 | 302 |
+| `MessageHashUtils.toTypedDataHash` (OpenZeppelin) | 257 | 105 | 3,115 | 244 |
+| `FixedPointMathLib.expWad` (Solady), a result that is computed | 525 | 364 | 3,356 | 506 |
+| `TickMath.getSqrtRatioAtTick` (Uniswap v3), the mean of 5,000 ticks | 1,123 | 900 | 3,956 | 1,069 |
+| `LogExpMath.pow` (Balancer V2), x = 2 and y = 3 | 2,456 | 2,293 | | |
+
+Called directly each costs less than the library, whose figure has 146
+to 185 gas of its external function in it; without those the two are
+level. From Solidity each costs several times the library: 3,259 for
+306, and about 759 on a later call of the transaction. `pow` asked from
+Solidity was 3,010 over its direct call when it was measured, before a
+change to how its choices are laid out. The last column is the form that
+would remove the call, the code as a Yul `verbatim` in the caller's own.
+It was measured with fragments made by hand and is not built: it gains 1
+to 5 in a hundred over the library as solc inlines it, for four stages
+of work and a contract that is then built from Yul and not from its
+Solidity source (`docs/design/verbatim.md`). `adder fragment` makes
+that form with no proof, and refuses all four: a fragment reads no
+calldata and requires nothing.
+
+At ten thousand gas and more the call is a small part. The three that
+were tried, each beside what it would replace (`make -C examples/mimc
+diff`, `make -C examples/imt gas`; the Honk relations are held out, and
+their runs are in `docs/design/testing.md`):
+
+| function | baseline | Adder, called directly | Adder, asked from Solidity, first call |
+|---|---:|---:|---:|
+| MiMCSponge of circomlibjs, any words | 20,546 called directly, 23,613 asked from Solidity | 16,964 | 20,031 |
+| a path of 20 levels in zk-kit's tree over Poseidon | 436,222, of which the contract's entry is 44,734 | 243,462 | 294,298, with the same entry |
+| that path, refused at a level: costs more | 143,221 to 198,454 | 193,026 to 193,050 | 242,405 to 242,429 |
+| that path, refused before any hash, or of no level: costs more asked | 44,119 to 44,813, and 25,096 | 50 to 133, and 242 | 49,422 to 50,152, and 28,193 |
+| the relations of Aztec's Honk verifier, 77 words: the Solidity library | 38,120 called directly, of which its entry is 5,585 | 7,711 | 16,869 |
+| the same in the verifier written by hand: the stretch that computes them, its inputs in memory | 9,791 | 7,711 | |
+| that verifier asking the code here in the stretch's place: costs more | 9,791 | | 10,340 to 11,113 |
+| the same where the address is warm | 9,791 | | 7,840 to 8,613 |
+
+Against the Solidity library of the relations the code here is a
+quarter of the cost, 7,711 gas for the 32,535 that are not the library's
+entry. Against code written by hand it is 0.62 (a level of the tree,
+whose hash is assembly: 12,161 for 19,466), 0.79 (the verifier's Yul)
+and 0.83 (the generator's opcodes), before the call. A verifier that
+would call it once a proof for 9,791 gas of its own loses the gain to
+the first call of an address; a function called once for hundreds of
+thousands does not.
 
 Every path measured that costs more gas here than the best baseline for
 it, in one place (revm, Osaka, execution gas):
@@ -177,6 +242,10 @@ it, in one place (revm, Osaka, execution gas):
 | a path zk-kit's tree refuses at a level, the contract that asks beside the library: an index neither 0 nor 1, a sibling not below the modulus, both (`examples/imt`) | 198,454, 189,523, 143,221 | 242,429, 242,405, 242,415 |
 | a call it refuses before any hash, asked from a contract | 44,119 to 44,813 | 49,422 to 50,152 |
 | a path of no level, asked from a contract | 25,096 | 28,193 |
+| a library function of a few hundred gas asked from a Solidity contract: `computeAddress`, `toTypedDataHash`, `expWad`, the tick (held out) | 306, 257, 525, 1,123, the library inlined | 3,259, 3,115, 3,356, 3,956 |
+| `expWad` of a number that gives zero, and tick 0, called directly (held out) | 209 and 804, with an entry of 146 and of 185 | 92 and 861 |
+| `LogExpMath.pow` of a zero exponent or base, called directly (held out) | 209 and 227, with an entry of 146 | 79 and 97 |
+| the Honk relations asked by the verifier written by hand in its stretch's place, the address cold (held out) | 9,791 | 10,340 to 11,113 |
 
 The key check has a build that ends early for those inputs (`key-early`,
 214 gas, and 769 for 747 on a key that passes). `hornerChecked` is laid out
@@ -186,6 +255,19 @@ are in each table: the sponge beside solc's, the loops taken four turns at
 a time. The leanSPHINCS verifier returns `false` at the first encoding
 that is no codeword; the function here has no early return and computes
 every layer.
+
+What cannot be written yet, with the functions read or tried that wait
+for each. Of the functions named, `rpow` and `computeSwapStep` were
+written, and refused; the others were read, in summaries of their
+projects' sources, and not tried:
+
+| not in the language | functions that wait for it |
+|---|---|
+| memory a kernel writes: an array, a schedule, a table filled in | `SHA1.sol` of ENS's DNSSEC oracle (a schedule of 80 words), `MerkleProof.processMultiProof` of OpenZeppelin (a turn writes a hash a later turn reads), the NTT of ZKNOX's ETHFALCON (512 coefficients rewritten in place), FreshCryptoLib's P-256 (a table of points) |
+| a loop that ends on a condition, or reverts from a turn | `FixedPointMathLib.rpow` of Solady (while the exponent is not zero), `StableMath._calculateInvariant` of Balancer and `getD` of Saddle (until two turns agree), `invMod` of witnet's `EllipticCurve` (until a remainder is zero); and the paths `examples/imt` loses, which the library refuses at a level |
+| a branch in a loop's body | `rpow`, refused for it; the scalar products of P-256 and of secp256k1 (a turn adds a point or not by bits of the scalar). `examples/imt` writes its three choices as arithmetic |
+| a precompile | P-256 verification (its inverse is the modexp precompile), and the Honk verifier around its relations (four precompiles) |
+| a requirement in a function that is called, or values kept in memory where a kernel branches and calls | `SwapMath.computeSwapStep` of Uniswap v3: with its 14 requirements moved to its caller it is read, and its layout refused, the stack out of reach |
 
 ## How it is trusted
 
