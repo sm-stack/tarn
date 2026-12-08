@@ -284,3 +284,74 @@ arithmetic", `expWad` written with `Build` and the tick and
   that is not read today. `math`'s `ints` could be rewritten as an
   ordinary function and is not: it is the `Build` user of the same
   nodes.
+
+## Solidity's decoder as names of the library
+
+Designed on 2026-12-08 and not built. A source that is to agree with an
+external Solidity function on every call writes what solc's decoder
+requires as requirements of its own (`starting-an-example.md`): five
+sources under `examples/` do, each by hand, and the first user's `pow`
+did (`testing.md`). The proposal is names for them.
+
+- Where they live: a file of its own, `formal/Adder/Decoder.lean`, of
+  ordinary definitions over `Plain.lean`'s. Not `Plain.lean`: a name
+  there is read for every theorem about an ordinary function, used or
+  not, and `Plain.lean` is one of the three files. The reader works
+  through a function a source calls as it does through `log2` under
+  `pow`, so the names need no entry in its table and no attribute, and
+  the theorem states the function with them. What is read does grow,
+  for the kernels that use them and no other: the definitions used are
+  part of the function. Each such `Statements.lean` names the file, as
+  one with a signed operation names `sdivW` (`CLAUDE.md` would say so).
+  `Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` do not change.
+- The shape: words that are 1 or 0, given to `.require ... []`, so that
+  a source still shows each requirement and its order; and nothing that
+  hides a requirement inside a name.
+
+  | Name | Is 1 where | solc 0.8.34 reverts with no data otherwise |
+  |---|---|---|
+  | `notPayable cd` | `callValue cd = 0` | first, in a function not `payable` |
+  | `holdsHead cd n` | `dataSize cd` is at least `4 + 32 * n` | the data shorter than the head of `n` words |
+  | `isUint bits x`, `bits` below 256 | `x < 2 ^ bits` | a `uintN` with a bit above its width; `uint256` asks nothing |
+  | `isInt bits x` | `sarW k (wshl k x) = x`, `k = 256 - bits` | an `intN` that is not its own sign extension. SIGNEXTEND is not in the model, so it is written with the shift |
+  | `isAddress x` | `x < 2 ^ 160` | an `address` |
+  | `isBool x` | `x < 2` | a `bool` |
+  | `isBytes n x`, `n` below 32 | the low `32 - n` bytes of `x` are zero | a `bytesN`; `bytes32` asks nothing |
+  | `isOffset x`, `isLength x` | `x < 2 ^ 64` | the offset of an array or of `bytes`, and its length |
+  | `holdsLength cd start` | `start + 31 < dataSize cd` | the length's word not within the data |
+  | `holdsItems cd first n width` | `first + n * width <= dataSize cd` | the elements, or the bytes, not within the data |
+
+  A fixed array in the head is its elements, each asked as its type. An
+  element of a `calldata` array of a narrow type is checked by solc
+  where the function reads it, not at the call: a source reads it the
+  same way, in the turn. An `enum` is `x < count`, the count the
+  source's.
+- What says they are solc's decoder: runs, and no theorem. solc is not
+  modelled, so "this is what solc 0.8.34 requires" can only be compared:
+  a kernel under `tests/` whose one function takes an argument of each
+  type and returns a word of them, beside a Solidity function of the
+  same signature, with `evmrun diff` on inputs that fail each check
+  alone (a value sent, each length of data from 0 to the head's, each
+  argument one past its bound, an offset and a length at 2^64 and at
+  the data's end). That is one compiler version and one pipeline
+  (via-IR); the names' doc comments would say so. Today the same
+  comparison is made example by example, for the types each happens to
+  have: an array or `bytes` in four, and a `uint128` in none under
+  `examples/`.
+- Which sources would be written again with them: `sumChecked` and
+  `hornerChecked` (`examples/calldata`), `verifyChecked`
+  (`examples/merkle`), `verify` (`examples/sphincs`, `bytes`) and the
+  column (`examples/starknet`, no value and the head). Each must come
+  out as the bytes kept: the reader works a name out to what is written
+  there today, and a code that differed would be a defect of the
+  reader. Their theorems' statements would change in text, not in
+  meaning. `examples/imt`'s `verify` writes none of the decoder's
+  checks, its requirements being the library's own, and is left.
+- Lines, estimated: 30 to 40 of `Decoder.lean` (ten definitions with a
+  doc comment each, from `powChecked`'s five requirements and
+  `sumChecked`'s six); the test kernel about 90 (25 of source, 20 of
+  Solidity, 20 of statement, 25 of Makefile, from `tests/control`'s
+  `sideAsk`); the five sources 3 to 8 lines each.
+- Not decided here: whether to build it. It is names for what is
+  written by hand in six places, and what it would add is the test of
+  every type against solc, which no example has.

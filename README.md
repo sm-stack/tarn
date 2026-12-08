@@ -158,12 +158,14 @@ address; a path of no level is 262 and 3,359.
 
 ## Where it fits
 
-Ten functions the tool was not built against were written for it from
-libraries as they are published, and none written again for gas
+Eleven functions the tool was not built against were written for it
+from libraries as they are published, and none written again for gas
 (`docs/design/testing.md` has every trial; two of them are now
 `examples/mimc` and `examples/imt`, and the others are not in the
-repository). Eight were built and proved, and two refused. What they and
-the examples say of where a function compiled here pays for itself:
+repository). Ten were written by whoever built the tool; the eleventh
+by an agent given the repository and nothing else. Nine were built and
+proved, and two refused. What they and the examples say of where a
+function compiled here pays for itself:
 
 The code is a contract of its own, and a Solidity contract reaches it by
 a call: 2,600 gas for the first call to an address in a transaction and
@@ -197,6 +199,31 @@ of work and a contract that is then built from Yul and not from its
 Solidity source (`docs/design/verbatim.md`). `adder fragment` makes
 that form with no proof, and refuses all four: a fragment reads no
 calldata and requires nothing.
+
+Between the two, a function of some 8,000 gas does not get past the
+call either, and called directly it loses to solc on most inputs:
+`Exp64x64.pow(uint128, uint128, uint128)` of Yield's yieldspace-tv, the
+eleventh function, with solc's decoder written as its requirements
+(`docs/design/testing.md`, "A first user's path"). The library behind
+one external function, and compiled into a contract that asks, beside
+the code here called directly and asked at its address, cold:
+
+| path | the library, called directly | Adder, called directly | the library, inlined in a caller | Adder, asked from Solidity, first call |
+|---|---:|---:|---:|---:|
+| 5,000 random triples of 128 bits, the mean: costs more, 1.047 | 7,454 | 7,807 | 7,986 | 12,106 |
+| `x` = 1, `y` = 2^128 - 1, `z` = 1, a zero past the logarithm: costs more, 1.48, the worst found | 4,022 | 5,947 | 4,380 | 10,246 |
+| `x` = 1, `y` = `z` = 1: costs more, 1.41 | 5,597 | 7,905 | 6,584 | 12,204 |
+| `x` = 2, `y` = `z` = 1: costs more, 1.42 | 5,564 | 7,910 | 6,553 | 12,209 |
+| `x` = 0x123456789abcdef, `y` = 3, `z` = 7: costs more, 1.04 | 7,477 | 7,764 | 8,027 | 12,063 |
+| `x` = 2^128 - 1, `y` = `z` = 1: costs more asked | 9,492 | 7,700 | 9,559 | 11,999 |
+| `x` zero, a zero returned: costs more asked | 463 | 268 | 1,078 | 4,567 |
+| `z` zero, a revert: costs more asked | 333 | 172 | 778 | 3,979 |
+| an argument of 2^128 or more, a revert | 266 | 155 | 651 | 651 |
+
+The library's cost goes with the bits that are set, 5,564 to 9,492 on
+the inputs above that reach `pow_2`; the code here is at 7,700 to 7,910
+on all of them. It wins where the call reverts or returns early and on
+the costliest inputs.
 
 At ten thousand gas and more the call is a small part. The three that
 were tried, each beside what it would replace (`make -C examples/mimc
@@ -246,6 +273,8 @@ it, in one place (revm, Osaka, execution gas):
 | a library function of a few hundred gas asked from a Solidity contract: `computeAddress`, `toTypedDataHash`, `expWad`, the tick (held out) | 306, 257, 525, 1,123, the library inlined | 3,259, 3,115, 3,356, 3,956 |
 | `expWad` of a number that gives zero, and tick 0, called directly (held out) | 209 and 804, with an entry of 146 and of 185 | 92 and 861 |
 | `LogExpMath.pow` of a zero exponent or base, called directly (held out) | 209 and 227, with an entry of 146 | 79 and 97 |
+| `Exp64x64.pow` called directly (held out): the mean of 5,000 random triples of 128 bits; `x` = 1, `y` = 2^128 - 1, `z` = 1; `x` = 1, `y` = `z` = 1; `x` = 2, `y` = `z` = 1; `x` = 0x123456789abcdef, `y` = 3, `z` = 7 | 7,454; 4,022; 5,597; 5,564; 7,477, the library behind its external function | 7,807; 5,947; 7,905; 7,910; 7,764 |
+| the same asked from a Solidity contract, on every path measured but an argument of 2^128 or more, where the two are 651 (held out) | 778 to 9,559, the library inlined | 3,979 to 12,209 |
 | the Honk relations asked by the verifier written by hand in its stretch's place, the address cold (held out) | 9,791 | 10,340 to 11,113 |
 
 The key check has a build that ends early for those inputs (`key-early`,
@@ -1038,6 +1067,10 @@ the same shape.
     make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
     make -C examples/mimc pack             # what a Solidity project takes of the code, run in forge on no chain
 
+To start an example of one's own, the files it is made of, the order of
+its Makefile's targets and how its theorem is stated:
+`docs/starting-an-example.md`.
+
 Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 (`SOLC=<path>`).
 
@@ -1067,18 +1100,19 @@ functions are not compared.
     adder yul <in.yul> <out.hex>
     adder opcodes                            the opcodes `adder pack` reads a code by; `make rules` holds
                                              them to the model's (`formal/Opcodes.lean`)
-    adder pack <code.hex> <signatures> <Name> <outdir> <codehash> <address>
+    adder pack <code.hex> <signatures> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
                                              what a Solidity project takes of a code, as a tree: the code,
                                              its init code, src/I<Name>.sol (interface, address, hash,
                                              check), a forge test and a script; one signature, or for a
                                              contract one for each function with `;` between, in the
                                              order of its selectors; the last two arguments are what
-                                             `evmrun deploy` prints
+                                             `evmrun deploy` prints, and the two flags name the
+                                             theorem and its file in the interface's comment
 
     evmrun prof <code> <nwords>|cd:<calldata hex>
-    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
+    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
-    evmrun cost <code> <gas file> <nwords> <count> [...]
+    evmrun cost <code> <gas file> <nwords> <count> [what diff takes ...] [path:any]
     evmrun deploy <code> [init:<file>] [at:<address>]
 
 ## Output forms

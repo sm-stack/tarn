@@ -409,21 +409,22 @@ fn wrapped(text: &str, lead: &str) -> String {
 }
 
 /// What the interface says of one parameter: where the code reads it, and
-/// that no decoder stands before it. Only what follows from the signature.
+/// that Solidity's decoder is not in the code while the source's own
+/// requirements are. Only what follows from the signature.
 fn parameter_note(param: &Param, word: usize) -> String {
     let at = 4 + 32 * word;
     let read = match &param.ty {
         ty if ty.dynamic() => format!(
-            "`{}`: the word at offset {at} of the call's data, which the ABI makes the place of its data, counted from offset 4. No decoder checks that word or what lies there: the code tests of them only what its source requires.",
+            "`{}`: the word at offset {at} of the call's data, which the ABI makes the place of its data, counted from offset 4. Solidity's decoder is not in the code: what the code tests of that word and of what lies there is what its source requires, no more and no less.",
             ty.text()
         ),
         ty if ty.head_words() > 1 => format!(
-            "`{}`: the {} words from offset {at} of the call's data, as they are. No decoder checks them: the code tests of them only what its source requires.",
+            "`{}`: the {} words from offset {at} of the call's data, as they are. Solidity's decoder is not in the code: what the code tests of them is what its source requires, no more and no less.",
             ty.text(),
             ty.head_words()
         ),
         ty => format!(
-            "`{}`: the word at offset {at} of the call's data, as it is. No decoder checks it: the code tests of it only what its source requires.",
+            "`{}`: the word at offset {at} of the call's data, as it is. Solidity's decoder is not in the code: what the code tests of it is what its source requires, no more and no less.",
             ty.text()
         ),
     };
@@ -824,6 +825,8 @@ mod tests {
         assert!(text.contains(&format!("bytes32 constant TWO_WORDS_CODEHASH = {hash};")));
         assert!(text.contains("function hash(uint256[2] calldata inputs) external pure returns (uint256);"));
         assert!(text.contains("the 2 words from offset 4"));
+        let note = text.replace("\n    /// ", " ");
+        assert!(note.contains("Solidity's decoder is not in the code: what the code tests of them is what its source requires"));
         assert!(text.contains("Needs Shanghai or a later fork."));
         assert!(text.contains("function checkTwoWords() view {"));
         assert!(text.contains("The code does not look at the selector"));

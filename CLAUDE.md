@@ -292,6 +292,7 @@ the file before changing what it covers:
 - `packaging.md`: a contract handed to a Solidity project: `deploy`, `pack`.
 - `testing.md`: the rules and tamper cases artifacts take, the cost check.
 - `architecture.md`: a module, an example or a test, code of others.
+- `docs/starting-an-example.md` is the guide to a new example, no record.
 
 This file holds rules, commands and where things go, and changes only when
 one of those does. The record of a stage (what was built, what was measured,

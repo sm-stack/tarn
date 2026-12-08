@@ -1,11 +1,13 @@
 //! Gas profiles and differential runs of contract bytecode (revm, Osaka).
 //!
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
-//!   evmrun prof <code> cd:<calldata hex>                      the same on this call
+//!   evmrun prof <code> cd:<calldata hex>                      the same on this call; one that reverts
+//!                                                             is profiled too, with `err=` after its gas
 //!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>]
 //!                                                             same output on <count> inputs, or both
 //!                                                             reverting with the same data, and mean gas;
-//!                                                             cap:<word>:<n> keeps input <word> below <n>;
+//!                                                             cap:<word>:<n> keeps input <word> below <n>,
+//!                                                             a word, decimal or 0x and hex;
 //!                                                             bits:<word> shifts input <word> right by
 //!                                                             0 to 256 bits in turn, for every size;
 //!                                                             in:<file> runs its inputs first, one a line
@@ -68,7 +70,8 @@
 //!                                                             after the first run of each opcode
 //!                                                             named, in turn, that follows the n-th.
 //!                                                             Fails if a cut is not reached
-//!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call
+//!   evmrun gas <code> <calldata hex> [<address>=<code> ...]   gas of one call, and `err=` with why
+//!                                                             after it where the call reverts
 //!   evmrun call <code> <calldata hex> [<address>=<code> ...]  return data and gas of one call
 //!   evmrun deploy <code> [init:<file>] [at:<address>]         the code put at an address as a chain would
 //!                                                             have it: an init code sent to the
@@ -158,10 +161,9 @@ fn prof(code: &str, input: &str) {
         None => inputs(&mut Rng(0x9e3779b97f4a7c15), input.parse().expect("number of words, or cd:<calldata hex>"), 100),
     };
     let (outcome, profile) = World::new(&bytes).profile(&calldata);
-    if let Some(why) = &outcome.error {
-        panic!("{why}");
-    }
-    println!("runtime={}B gas={} ret={}B", bytes.len(), outcome.gas, outcome.output.len());
+    // A call that reverts is profiled like any other, and said to revert.
+    let failed = outcome.error.as_ref().map_or(String::new(), |why| format!(" err={why}"));
+    println!("runtime={}B gas={} ret={}B{failed}", bytes.len(), outcome.gas, outcome.output.len());
     let mut groups: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
     for (name, (gas, count)) in &profile.ops {
         let entry = groups.entry(group(name)).or_default();
@@ -196,7 +198,8 @@ fn cases(words: usize, count: usize, rest: &[String]) -> Cases {
         .iter()
         .map(|cap| {
             let parts: Vec<&str> = cap.split(':').collect();
-            (parts[1].parse().expect("word"), U256::from(parts[2].parse::<u64>().expect("cap")))
+            // A word: decimal, or hex after 0x.
+            (parts[1].parse().expect("word"), parts[2].parse::<U256>().expect("cap: a word, decimal or 0x and hex"))
         })
         .collect();
     let (sized, rest): (Vec<String>, Vec<String>) = rest.into_iter().partition(|arg| arg.starts_with("bits:"));
@@ -605,7 +608,7 @@ fn cost_model(code: &str, figures: &str, words: usize, count: usize, rest: &[Str
         tally.wrong.push(format!("memory is {} in the model and {} in the call that pays most for it", model.memory.unwrap_or(0), tally.memory));
     }
     if tally.dearest == 0 && any.is_empty() {
-        tally.wrong.push(format!("no call that returns takes the costlier path, {} in the model", model.gas));
+        tally.wrong.push(format!("no call that returns takes the costlier path, {} in the model: give inputs that take it, or `path:any` where none can", model.gas));
     }
     refuse(code, &tally);
     let (ways, idle) = model.ways(&tally);
@@ -763,10 +766,11 @@ fn main() {
         }
         Some("gas") => {
             let outcome = world(&args[2], &args[4..]).call(&from_hex(&args[3]));
-            if let Some(why) = &outcome.error {
-                panic!("{why}");
+            // The gas of a call that reverts too, with why after it, as `call` writes it.
+            match &outcome.error {
+                Some(why) => println!("{} err={why}", outcome.gas),
+                None => println!("{}", outcome.gas),
             }
-            println!("{}", outcome.gas);
         }
         Some("deploy") => deploy(&args[2], &args[3..]),
         Some("call") => println!("{}", describe(&world(&args[2], &args[4..]).call(&from_hex(&args[3])))),

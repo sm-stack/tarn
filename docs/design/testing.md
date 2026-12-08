@@ -1059,3 +1059,22 @@ Met at the first attempt and not a matter of words: a branch on an
 argument word as it is (`if x = 0` on `cd 4`) is not laid out. The source
 was rewritten to pass, which the rules allow (it is not for gas) and the
 theorem then states. `calls.md` has it as not done.
+
+### Fixed from the list, 2026-12-08
+
+1 to 7 are done, 8 is not, and 9 is a design.
+
+| | What was done | Seen on |
+|---|---|---|
+| 1 | The message says what the operation reads and where it lies: `operation 0: no stack arrangement within reach: it reads a value that is not among the 2 on the stack (spilling to memory is not implemented)`, or `what it reads lies up to 65 deep among the 65 values on the stack`. It does not name the branch: the place that fails lays out operations and knows no kernel. 8 lines of `codegen.rs` | the first source (`out/Pow.attempt1.lean`), whose two copies give the two |
+| 2 | `cap:<word>:<n>` takes a word, decimal or `0x` and hex | 2,000 triples below 2^128 by three `cap:`s: mean 7,444 and 7,791, where the file of 5,000 gave 7,454 and 7,807 |
+| 3 | `evmrun gas` prints the gas of a call that reverts with `err=` and why after it, as `call` does; `evmrun prof` profiles such a call and says so on its first line. Both panicked | `z` zero: `172 err=execution reverted`, and `333` for the baseline, the figures of the table above |
+| 4 | The message ends `give inputs that take it, or 'path:any' where none can` (backticks in the tool's text); the README's line for `cost` lists `[path:any]`, and its line for `diff` the `[value:<n>]` it lacked | `make cost` of the trial |
+| 5 | The README's line for `adder pack` lists `[--theorem <name>] [--statements <file>]` | |
+| 6 | A parameter's comment ends `Solidity's decoder is not in the code: what the code tests of it is what its source requires, no more and no less.` | the three forms, one asserted in a test |
+| 7 | `docs/starting-an-example.md`, 155 lines, pointed to from the README's "Run": the files and what each is for, the Makefile's targets in order, the final theorem with `Returns` and with `Runs`, the decoder's checks as requirements, a branch on a word of the call, the three kinds of tamper file and when each applies, inputs of a width and `path:any` | not tried on a second agent |
+| 9 | Designed in `language.md`, "Solidity's decoder as names of the library": a file of its own and not `Plain.lean`, ten names that are words given to `.require`, a kernel under `tests/` with every type beside solc as what confirms them, five sources that would be written again to the same bytes | not built |
+
+Every code of the 64 the `regen` targets write came out of the binary
+with 1 as the bytes kept (`cmp` of each; `examples/` and `tests/`, 14
+directories).

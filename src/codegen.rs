@@ -1423,7 +1423,14 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
             }
         }
         if best.is_empty() {
-            return Err(format!("operation {i}: no stack arrangement within reach (spilling to memory is not implemented)"));
+            // What the operation reads, as the first layout tried has it.
+            let stack = beam.first().map_or(&[][..], |state| &state.stack[..]);
+            let depth = |v: u32| stack.iter().rposition(|&s| s == v).map(|at| stack.len() - at);
+            let reads = match op.values().map(depth).collect::<Option<Vec<usize>>>() {
+                None => format!("it reads a value that is not among the {} on the stack", stack.len()),
+                Some(depths) => format!("what it reads lies up to {} deep among the {} values on the stack", depths.iter().max().unwrap_or(&0), stack.len()),
+            };
+            return Err(format!("operation {i}: no stack arrangement within reach: {reads} (spilling to memory is not implemented)"));
         }
         for v in op.values() {
             need[v as usize] -= 1;
