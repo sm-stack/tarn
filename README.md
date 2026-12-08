@@ -91,6 +91,70 @@ the second graph: one with a constant changed gets no certificate, and
 the build from the source alone is kept (16,333 gas and 10,722 B, which
 is what this was before).
 
+`examples/mimc` is MiMCSponge of circomlib, 220 rounds of a fifth power
+and a constant, written out. The source is an ordinary Lean function, a
+fold over the constants. The baseline is the code circomlibjs's
+generator writes, opcode by opcode: a contract of its own. The two agree
+on 5,000 inputs and on the 343 triples of the edges of the modulus and of
+a word:
+
+| `MiMCSponge(xL, xR, k)` | called directly | through a contract, first call | size | proof |
+|---|---:|---:|---:|---|
+| circomlibjs 0.1.8, as generated | 20,546 | 23,613 | 11,698 B | none |
+| Adder | 16,964 | 20,031 | 11,082 B | `mimcSponge_bytecode` |
+
+In the middle column each is asked by a Solidity contract of 234 bytes,
+the same but for the address. The generator's code stops with INVALID on
+another selector, and the code here does not look at the selector. Laid
+out as a loop over a table of the constants the rounds are 7,139 B and
+25,285 gas, more than the baseline: that build is not kept.
+
+`examples/imt` is the check of a path in an incremental Merkle tree,
+`InternalBinaryIMT._verify` of zk-kit: a loop of a level a turn, each a
+Poseidon hash of two words. The hash is the function of
+`examples/poseidon`, called by the loop's body and laid out once, from
+that example's second graph. The library reads the tree's root and
+depth from storage, which no kernel does: here they are arguments. So
+the baseline is the library's file, unchanged, behind a contract that
+stores the two and calls it, hashing with poseidon-solidity's library as
+deployed; "the entry" is that contract with no library behind it, and
+the third column the same contract asking the code here at an address,
+the first call of a transaction (`make -C examples/imt gas`; a row that
+reverts is the mean of 400 calls, their depths 0 to 32 in turn):
+
+| `verify(root, depth, leaf, siblings, indices)` | the entry alone | zk-kit's library behind the entry | the entry asking Adder | Adder, called directly |
+|---|---:|---:|---:|---:|
+| size | 186 B | 986 B, and the hash's 23,478 B | 517 B, and 13,613 B | 13,613 B |
+| a path of 1 level | 44,734 | 66,855 | 60,403 | 12,403 |
+| 16 levels | 44,734 | 358,360 | 245,056 | 194,818 |
+| 20 levels | 44,734 | 436,222 | 294,298 | 243,462 |
+| 32 levels | 44,734 | 669,086 | 442,024 | 389,394 |
+| no level: costs more asked | 24,834 | 25,096 | 28,193 | 242 |
+| an index that is neither 0 nor 1 at a level, a revert: costs more | 44,087 | 198,454 | 242,429 | 193,050 |
+| a sibling not below the modulus at a level, a revert: costs more | 44,087 | 189,523 | 242,405 | 193,026 |
+| both, at two levels, a revert: costs more | 44,087 | 143,221 | 242,415 | 193,036 |
+| a leaf not below the modulus, a revert before any hash: costs more asked | 44,087 | 44,119 | 49,422 | 50 |
+| an array whose length is not the depth, a revert before any hash: costs more asked | 44,087 | 44,192 and 44,166 | 49,506 and 49,523 | 133 |
+| a depth that is not the arrays' length, likewise | 44,734 | 44,813 | 50,152 | 133 |
+
+The entry's 44,734 gas are mostly its two stores. Less the entry, a
+path of 20 levels is 391,488 gas in the library, 249,564 asked from the
+contract and 243,462 called directly, and a level 19,466 and 12,161 (the
+slope from 16 levels to 20): the library's hash is 18,049 a call as deployed
+and the one here 11,658. The code agrees with the library on 5,000 calls
+of thirteen kinds, 3,041 of them reverting, called directly and asked
+(`verify_bytecode`).
+
+Where it costs more. The library reverts at the level it finds at fault.
+The function here has no requirement in a loop's body: it keeps the
+first error in the loop's state and requires after the loop, the same
+error with the same bytes, having hashed every level, 193,050 gas where
+the library less its entry takes 154,367, 145,436 and 99,134. And a call
+that does little pays for being asked: where the library refuses before
+any hash it has spent 32 to 105 gas over the entry, and the contract
+that asks 5,335 to 5,436, of which 2,600 are the first call to an
+address; a path of no level is 262 and 3,359.
+
 ## Where it costs more
 
 Every path measured that costs more gas here than the best baseline for
@@ -110,6 +174,9 @@ it, in one place (revm, Osaka, execution gas):
 | a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 80,310 |
 | a call of three bytes, a revert | 47 | 53 |
 | the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
+| a path zk-kit's tree refuses at a level, the contract that asks beside the library: an index neither 0 nor 1, a sibling not below the modulus, both (`examples/imt`) | 198,454, 189,523, 143,221 | 242,429, 242,405, 242,415 |
+| a call it refuses before any hash, asked from a contract | 44,119 to 44,813 | 49,422 to 50,152 |
+| a path of no level, asked from a contract | 25,096 | 28,193 |
 
 The key check has a build that ends early for those inputs (`key-early`,
 214 gas, and 769 for 747 on a key that passes). `hornerChecked` is laid out
@@ -833,6 +900,10 @@ repository any more.
                        for it
     examples/calldata/ an array read from calldata: its sum and a polynomial
                        by Horner's rule, with Solidity's checks and without
+    examples/mimc/     MiMCSponge of circomlib, against the code its
+                       generator writes
+    examples/imt/      a path of zk-kit's incremental Merkle tree over that
+                       Poseidon, against the library and the hash deployed
     examples/starknet/ a periodic column of the STARK verifier for Cairo, against
                        the code deployed on mainnet
     examples/sphincs/  the leanSPHINCS verifier as one function, against the
@@ -1119,3 +1190,8 @@ cad48a9 (CC0), unchanged.
 `KoalaBearExt4.sol` and `KoalaBearExt5.sol` from sol-whir-p3 (MIT, commit
 b82359ec), and `examples/math/baseline/gf128-vectors.txt` the products in
 leanVM's tests (MIT or Apache-2.0, commit 93a082ff).
+`examples/mimc/baseline/generated/MiMCSponge.hex` is the code the
+generator of circomlibjs 0.1.8 writes (commit 48b3ab3; GPL-3.0 by its
+`package.json`, LGPL-3.0 or later by the generator file's header), and
+`examples/imt/baseline/src/zk-kit/` holds `InternalBinaryIMT.sol` and
+`Constants.sol` of zk-kit.solidity (MIT, commit d76931c), unchanged.

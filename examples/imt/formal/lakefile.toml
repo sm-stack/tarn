@@ -1,0 +1,15 @@
+name = "imt"
+defaultTargets = ["Imt"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+# The hash of a level is the function of `examples/poseidon`, as it is
+# proved there: no copy of it is kept here.
+[[require]]
+name = "poseidon"
+path = "../../poseidon/formal"
+
+[[lean_lib]]
+name = "Imt"

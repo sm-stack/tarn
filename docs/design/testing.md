@@ -793,3 +793,91 @@ By what stopped or cost each, of the four:
 | a hint for a kernel that calls or loops | A (4,400 gas a hash) | no; built since for a function's body |
 | a source constant not below the modulus | C (reduced by hand) | no: a defect, fixed since |
 | a fold Lean's kernel does not finish | B (written as the loop's state) | the message's case, but its remedy did not help here |
+
+## A and C brought into `examples/`, 2026-12-08
+
+`examples/imt` is A and `examples/mimc` is C, each in the shape of an
+example. The sources are the trial's files as they were: the graphs
+exported, the codes and the proof files `Gen` writes are the same bytes
+as the trial's last builds (`cmp`), and a `regen` of each gives them
+again. What an example has and the trial had not: a `Statements.lean`,
+tamper cases, the comparison from a Solidity contract in `make diff`,
+`make cost`, a crate.
+
+- C's baseline is the generator's code as bytes
+  (`baseline/generated/MiMCSponge.hex`, 11,698 B, the loader in front
+  of it cut), and the constants in `Consts.lean` are read out of those
+  bytes by the example's crate: the 219 words pushed right before an
+  ADDMOD, in order. Whether a contract deployed somewhere has those
+  bytes was not checked: two searches found no address of the
+  three-argument hasher (the one Tornado Cash's pools use is of an
+  older generator, with two), and nothing was fetched from a chain.
+- A's baseline is no longer a copy of the library with the root and
+  the depth turned into arguments. It is zk-kit's file as it is,
+  behind a contract that stores the two where the library reads them
+  (`Library` of `Harness.sol`); `Entry` is that contract with no
+  library, and `Asks` the same contract asking the code here. So "less
+  the entry" is one command's figure less another's, and the two SLOADs
+  are in the library's figure. The calls are the example's crate's
+  (`imt-rs`: thirteen kinds, depths 0 to 32 in turn, the hashes by the
+  deployed library run in revm), not the trial's, so the rows that
+  revert are means over other calls than the table above.
+- A has `tamper-facts` alone, 30 cases. `Gen.tamper` refuses the
+  kernel ("tamper cases need a kernel with no branch on an input
+  before its first loop": it requires before its loop), and no kind of
+  `tamper-calls` is written for a kernel whose calls are made from a
+  loop's body. Each case those would give is one a kernel of
+  `tests/control` has. C has `tamper` and `tamper-facts`.
+
+Gas (`make -C examples/imt gas`, `make -C examples/mimc diff`; a row
+that reverts is a mean of 400 calls):
+
+| Path | The entry alone | Library behind the entry | The entry asking the code here | The code here, called directly |
+|---|---|---|---|---|
+| A, no level: loses asked | 24,834 | 25,096 | 28,193 | 242 |
+| A, 1 level | 44,734 | 66,855 | 60,403 | 12,403 |
+| A, 2 | 44,734 | 86,356 | 72,713 | 24,564 |
+| A, 4 | 44,734 | 125,503 | 97,333 | 48,886 |
+| A, 8 | 44,734 | 202,928 | 146,574 | 97,530 |
+| A, 16 | 44,734 | 358,360 | 245,056 | 194,818 |
+| A, 20 | 44,734 | 436,222 | 294,298 | 243,462 |
+| A, 32 | 44,734 | 669,086 | 442,024 | 389,394 |
+| A, an index neither 0 nor 1 at a level, reverts: loses | 44,087 | 198,454 | 242,429 | 193,050 |
+| A, a sibling not below the modulus, reverts: loses | 44,087 | 189,523 | 242,405 | 193,026 |
+| A, both, at two levels, reverts: loses | 44,087 | 143,221 | 242,415 | 193,036 |
+| A, a leaf not below the modulus, reverts: loses asked | 44,087 | 44,119 | 49,422 | 50 |
+| A, the siblings' length not the depth, reverts: loses asked | 44,087 | 44,192 | 49,506 | 133 |
+| A, the indices' length not the depth, reverts: loses asked | 44,087 | 44,166 | 49,523 | 133 |
+| A, the depth not the arrays' length, reverts: loses asked | 44,734 | 44,813 | 50,152 | 133 |
+| A, the mean of the 5,000 calls of `make diff`, 3,041 reverting | | 195,246 | 169,335 | 119,782 |
+| C, any words (the generator's code in the library's place: 20,546 direct, 23,613 asked) | | | 20,031 | 16,964 |
+
+- A level is 19,466 in the library and 12,161 here (the slope from 16
+  to 20), 0.62; 20 levels less the entry are 391,488, and 249,564
+  asked (0.64) or 243,462 direct (0.62).
+- What asking costs over the direct call, less the entry: 3,266 at one
+  level, 5,504 at 16, 6,102 at 20 and 7,896 at 32, so about 150 a
+  level for the two arrays over some 3,100, of which 2,600 are the
+  first call to an address; 3,117 at no level.
+- The rows that lose. At a level at fault the library stops and the
+  function hashes on: less the entry 154,367, 145,436 and 99,134 for
+  193,050 direct. Where little is done the call is what costs: the
+  library is 32 to 105 over the entry on a call refused before any
+  hash and 262 on a path of no level, and the contract that asks 5,335
+  to 5,436 and 3,359.
+
+Time and memory, on one machine, the earlier figure first
+(`/usr/bin/time -l`):
+
+| What | Before | After |
+|---|---|---|
+| `make check`, every Lean build up to date | 263.25 s, 2.96 GB | 292.43 s, 2.98 GB |
+| `make check`, every file built on `Read.lean` rebuilt | 581.88 s, 3.04 GB (run for the stage before) | 773 s, 3.11 GB: that run and the two below, added, not one run |
+| `make -C examples/mimc check`, its package's build removed | | 79.83 s, 2.88 GB |
+| `make -C examples/imt check`, its package's build removed | | 111.36 s, 3.11 GB |
+| the proof file alone, `lake env lean` | | C 30.4 s, 2.78 GB; A 37.4 s, 3.07 GB |
+| every `adder lean` of the Makefiles, one after another | 1,006.4 s as recorded, 876 less `lateSum`'s 130.3 (`layout.md`) | 1,066: the 876 and the two below, added |
+| `make -C examples/mimc regen`, the graph and the proof file with it | | 28.42 s, 1.39 GB |
+| `make -C examples/imt regen`, likewise | | 161.10 s, 1.40 GB |
+
+The peak of a check is now A's proof file where it is rebuilt.

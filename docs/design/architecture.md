@@ -136,7 +136,19 @@ each was measured.
   which `make spec` runs on the known answers and on the eight
   signatures both must refuse; and, in `model/`, the model of `Evm.lean`
   itself beside revm on codes assembled by hand, with EthLib's
-  Keccak-256 for its hash: `make model`).
+  Keccak-256 for its hash: `make model`), `mimc` (MiMCSponge of
+  circomlib, 220 rounds written out, an ordinary function that is a
+  fold over the constants; its baseline is the code circomlibjs's
+  generator writes, kept as bytes, a contract of its own written opcode
+  by opcode, and its crate reads the constants out of those bytes) and
+  `imt` (the check of a path of zk-kit's incremental Merkle tree,
+  `InternalBinaryIMT._verify`, over the Poseidon of `examples/poseidon`:
+  a loop whose turn calls the hash, a function of the kernel built from
+  that example's second graph; its baseline is the library's file as it
+  is behind a contract that stores a root and a depth, hashing with
+  poseidon-solidity's library as deployed; its crate writes calls of
+  thirteen kinds with the answer expected, the library's own code run
+  in revm for the hashes).
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example, with its Makefile:
   `straight` (field arithmetic in a straight line: `mix`, sixteen wide
@@ -173,6 +185,37 @@ each was measured.
   same pieces behind Solidity functions, `Pieces.sol`, built with the
   verifier's settings, and its crate writes paths and chains).
 
+## An example that uses another's
+
+`examples/imt` hashes with `examples/poseidon`'s T3, and holds no copy
+of it. Decided on 2026-12-08, each tie a path from one directory to the
+other:
+
+- Lean: `examples/imt/formal/lakefile.toml` requires the package
+  `poseidon` at `../../poseidon/formal`, and `Imt/Verify.lean` imports
+  `Poseidon.T3`. Lake builds the modules imported (the function, its
+  S-box and its constants) in that package's own `.lake`, once for both;
+  the other example's artifact and statements are not built for this
+  one. The theorem of `imt` then states a function whose hash is the
+  other example's source, which its `Statements.lean` names among what
+  is read.
+- The baseline: `baseline/foundry.toml` reads `PoseidonT3.sol` through a
+  remapping to `../../poseidon/baseline/src/`, linked at the address the
+  library has on every chain, and the runs put the code of
+  `../poseidon/baseline/deployed/` there.
+- The hint: `regen` asks `poseidon-rs sparse` for the second graph of
+  the hash, from the same library file. The crate `imt-rs` depends on
+  `evmrun` and `ruint` and on no other example's crate.
+
+What this costs: `examples/poseidon` cannot be removed or its function
+renamed without `examples/imt`, and a change to `Poseidon/T3.lean`
+rebuilds both. A copy of the function was not taken, since two copies of
+one hash are two things to read; a third package for what examples share
+was not made for one user. Nothing under `formal/Adder/`, `src/` or
+`evmrun/` names either. `make check` takes the examples in the order of
+their names, so `imt` builds the three modules of `poseidon` before that
+example's own check does.
+
 ## The workspace's members
 
 `Cargo.toml`
@@ -199,5 +242,20 @@ has a crate (cargo refuses a pattern that matches nothing), and sets
   `examples/sphincs/baseline/` holds `LeanSphincsLayeredAsm.sol`, its
   interface and its known answers, and `tests/hash/baseline/` statements
   of it in `Pieces.sol` (MIT, Nicolas Consigny); `examples/sphincs/spec/EthLib/` holds 18
-  modules of EthLib (CC0). Ask before
-  anything that would make them public.
+  modules of EthLib (CC0);
+  `examples/mimc/baseline/generated/MiMCSponge.hex` is the code
+  circomlibjs's generator returned (`createCode("mimcsponge", 220)` of
+  `src/mimcsponge_gencontract.js`, circomlibjs 0.1.8 at commit
+  `48b3ab3`): the package's `package.json` says GPL-3.0, the generator
+  file's own header "License: LGPL-3.0+", and the commit has no licence
+  file at its root; the generator itself is not in the repository, and
+  `examples/mimc/formal/Mimc/Consts.lean` is 219 constants read out of
+  those bytes; `examples/imt/baseline/src/zk-kit/` holds
+  `InternalBinaryIMT.sol` and `Constants.sol` of zk-kit.solidity
+  (`packages/imt/contracts`, `imt.sol` 2.0.0-beta.12 at commit
+  `d76931c`), unchanged, with the repository's `LICENSE` beside them
+  (MIT; the SPDX line of `InternalBinaryIMT.sol` says MIT and that of
+  `Constants.sol` UNLICENSED). Ask before
+  anything that would make them public: the code under GPL-3.0 or
+  LGPL-3.0 the more, since what is given out with it takes on its
+  terms.

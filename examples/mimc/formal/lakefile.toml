@@ -1,0 +1,9 @@
+name = "mimc"
+defaultTargets = ["Mimc"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+[[lean_lib]]
+name = "Mimc"
