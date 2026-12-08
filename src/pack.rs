@@ -157,7 +157,8 @@ impl Signature {
 
 /// The offsets of the calldata words a kernel of words reads at a literal
 /// offset, and the number of words it returns: `W <offset>` and the last
-/// `O ...` of the file `adder lean` writes beside a code.
+/// `O ...` among the lines of one function (`functions` below) of the file
+/// `adder lean` writes beside a code.
 pub fn reads(kernel: &str) -> (BTreeSet<usize>, Option<usize>) {
     let mut offsets = BTreeSet::new();
     let mut returned = None;
@@ -203,6 +204,79 @@ pub fn head_agrees(signature: &Signature, kernel: &str) -> Result<(), String> {
         return Err(format!("the signature returns {answer} words and the kernel {returned}"));
     }
     Ok(())
+}
+
+/// The kernels of words in the file beside a code, one for each function:
+/// a contract behind a dispatcher has an `X <selector>` line before each,
+/// in the order the code tests them, and a code that is one function has
+/// none. With each its selector, if it has one.
+pub fn functions(kernel: &str) -> Vec<(Option<&str>, String)> {
+    let mut out: Vec<(Option<&str>, String)> = vec![(None, String::new())];
+    for line in kernel.lines() {
+        match line.strip_prefix("X ") {
+            Some(selector) if out.len() == 1 && out[0].1.is_empty() => out[0].0 = Some(selector.trim()),
+            Some(selector) => out.push((Some(selector.trim()), String::new())),
+            None => {
+                let lines = &mut out.last_mut().expect("a function").1;
+                *lines += line;
+                lines.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// A function of the code: its signature, and the selector the code answers
+/// it under where the code looks at one.
+#[derive(Debug, PartialEq)]
+pub struct Function {
+    pub selector: Option<String>,
+    pub signature: Signature,
+}
+
+/// The functions of the code as `signatures` names them: one signature, or
+/// one for each function of a contract with `;` between, in the order of
+/// the code's selectors. Each is held to its own function's kernel of
+/// words. That a name and its types give the selector is not known here,
+/// where nothing computes Keccak-256: solc says so in the test `forge_test`
+/// writes.
+pub fn matched(signatures: &str, kernel: &str) -> Result<Vec<Function>, String> {
+    let kernels = functions(kernel);
+    let texts: Vec<&str> = signatures.split(';').map(str::trim).filter(|text| !text.is_empty()).collect();
+    let selectors: Vec<&str> = kernels.iter().filter_map(|(selector, _)| *selector).collect();
+    if selectors.len() != kernels.len() && kernels.len() > 1 {
+        return Err("the kernel of words has lines before its first selector".into());
+    }
+    if let Some(bad) = selectors.iter().find(|s| s.len() != 8 || !s.chars().all(|c| c.is_ascii_hexdigit())) {
+        return Err(format!("`{bad}` in the kernel of words is no selector: 8 digits"));
+    }
+    if texts.len() != kernels.len() {
+        let given = match texts.len() {
+            1 => "1 signature is given".to_string(),
+            n => format!("{n} signatures are given"),
+        };
+        return Err(match selectors.len() {
+            0 => format!("the code is one function and looks at no selector, and {given}"),
+            n => format!(
+                "the code answers {n} selector{} ({}), and {given}: one for each, in that order, with `;` between",
+                if n == 1 { "" } else { "s" },
+                selectors.join(", ")
+            ),
+        });
+    }
+    let mut out: Vec<Function> = vec![];
+    for (text, (selector, lines)) in texts.iter().zip(&kernels) {
+        let signature = Signature::parse(text)?;
+        head_agrees(&signature, lines).map_err(|why| match selector {
+            Some(selector) => format!("`{}`, held to the function under the selector {selector}: {why}", signature.name),
+            None => why,
+        })?;
+        if out.iter().any(|known| known.signature.name == signature.name) {
+            return Err(format!("two functions are named `{}`: the test of the selectors tells them apart by name", signature.name));
+        }
+        out.push(Function { selector: selector.map(str::to_string), signature });
+    }
+    Ok(out)
 }
 
 /// The forks, in order, an instruction of the code may have come with.
@@ -357,7 +431,7 @@ fn parameter_note(param: &Param, word: usize) -> String {
 }
 
 /// The Solidity file: the interface, the address, the hash and the check.
-pub fn interface(name: &str, signature: &Signature, code: &[u8], known: &Known) -> Result<String, String> {
+pub fn interface(name: &str, functions: &[Function], code: &[u8], known: &Known) -> Result<String, String> {
     if !identifier(name) || !name.starts_with(|c: char| c.is_ascii_uppercase()) {
         return Err(format!("`{name}` is no name for a contract: a capital, then letters and digits"));
     }
@@ -398,28 +472,44 @@ pub fn interface(name: &str, signature: &Signature, code: &[u8], known: &Known) 
         "/// ",
     );
     text += "///\n";
+    let chooses = if functions.iter().any(|f| f.selector.is_some()) {
+        "The code answers each function below under the selector written with it, the first four bytes of a call's data (zeros where the data ends sooner), and reverts with no data on a call under any other. Of the rest of the data it checks only what its source requires."
+    } else {
+        "The code does not look at the selector, and checks of a call's data only what its source requires."
+    };
     text += &wrapped(
-        "The code does not look at the selector, and checks of a call's data only what its source requires. It reads each argument as the words the ABI puts in its place. That a word is a value of the type written here (a `uint8` below 256, an `address` of 160 bits, an offset that points into the data) is the calling encoder's doing: solc's writes every value so, and a call made another way gets the function of the words as they are.",
+        &format!(
+            "{chooses} It reads each argument as the words the ABI puts in its place. That a word is a value of the type written here (a `uint8` below 256, an `address` of 160 bits, an offset that points into the data) is the calling encoder's doing: solc's writes every value so, and a call made another way gets the function of the words as they are."
+        ),
         "/// ",
     );
     text += "///\n";
     text += &wrapped(&format!("{instructions}{data}"), "/// ");
     text += &format!("interface I{name} {{\n");
-    let mut word = 0;
-    for param in &signature.inputs {
-        text += &parameter_note(param, word);
-        word += param.ty.head_words();
+    for (i, Function { selector, signature }) in functions.iter().enumerate() {
+        if i > 0 {
+            text.push('\n');
+        }
+        if let Some(selector) = selector {
+            text += &wrapped(&format!("@notice The code answers this under the selector 0x{selector}."), "    /// ");
+        }
+        let mut word = 0;
+        for param in &signature.inputs {
+            text += &parameter_note(param, word);
+            word += param.ty.head_words();
+        }
+        if !signature.outputs.is_empty() {
+            text += &wrapped(
+                "@dev The answer is the words the code returns. solc reads them as the types below and reverts where a word is no value of its type.",
+                "    /// ",
+            );
+        }
+        let inputs: Vec<String> = signature.inputs.iter().map(|p| format!("{} {}", p.ty.declared("calldata"), p.name)).collect();
+        let outputs: Vec<String> = signature.outputs.iter().map(|p| p.ty.declared("memory")).collect();
+        let returns = if outputs.is_empty() { String::new() } else { format!(" returns ({})", outputs.join(", ")) };
+        text += &format!("    function {}({}) external pure{returns};\n", signature.name, inputs.join(", "));
     }
-    if !signature.outputs.is_empty() {
-        text += &wrapped(
-            "@dev The answer is the words the code returns. solc reads them as the types below and reverts where a word is no value of its type.",
-            "    /// ",
-        );
-    }
-    let inputs: Vec<String> = signature.inputs.iter().map(|p| format!("{} {}", p.ty.declared("calldata"), p.name)).collect();
-    let outputs: Vec<String> = signature.outputs.iter().map(|p| p.ty.declared("memory")).collect();
-    let returns = if outputs.is_empty() { String::new() } else { format!(" returns ({})", outputs.join(", ")) };
-    text += &format!("    function {}({}) external pure{returns};\n}}\n\n", signature.name, inputs.join(", "));
+    text += "}\n\n";
     text += &wrapped(
         &format!(
             "Where the init code `adder/{name}.init.hex` puts the code when it is sent to the deterministic deployment proxy (0x4e59b44847b379578588920cA78FbF26c0B4956C) with a salt of zero: the same address on every chain that has the proxy."
@@ -501,7 +591,7 @@ contract <Name>Test is <Name>Deployed {
     /// A call through the interface, every argument the zero of its type.
     function ask() external pure {
 <ask>    }
-
+<selectors>
     function test_the_init_code_puts_the_code_at_the_address() public {
         address at = deploy<Name>();
 
@@ -581,15 +671,31 @@ contract Deploy<Name> {
 /// The forge test of what `interface` wrote: the init code goes to the
 /// address, the code there is the file's and has the hash, the check
 /// reverts on another code and on none, and a call reverts where no code
-/// is. What the code answers is not tested: nothing here knows it.
-pub fn forge_test(name: &str, signature: &Signature) -> String {
+/// is. Where the code looks at a selector, that solc gives each function of
+/// the interface the selector the code answers it under. What the code
+/// answers is not tested: nothing here knows it. The call asked is of the
+/// first function.
+pub fn forge_test(name: &str, functions: &[Function]) -> String {
+    let signature = &functions[0].signature;
+    let mut selectors = String::new();
+    for Function { selector, signature } in functions {
+        if let Some(selector) = selector {
+            let called = &signature.name;
+            selectors += &format!(
+                "        require(I<Name>.{called}.selector == bytes4(0x{selector}), \"the code answers {called} under another selector\");\n"
+            );
+        }
+    }
+    if !selectors.is_empty() {
+        selectors = format!("\n    function test_the_selectors_are_the_codes() public pure {{\n{selectors}    }}\n");
+    }
     let mut ask = String::new();
     for param in &signature.inputs {
         ask += &format!("        {} {};\n", param.ty.declared("memory"), param.name);
     }
     let names: Vec<&str> = signature.inputs.iter().map(|p| p.name.as_str()).collect();
     ask += &format!("        I<Name>(<NAME>).{}({});\n", signature.name, names.join(", "));
-    named(&format!("{HEAD}{}", TEST.replace("<proxy>", PROXY).replace("<ask>", &ask)), name)
+    named(&format!("{HEAD}{}", TEST.replace("<proxy>", PROXY).replace("<ask>", &ask).replace("<selectors>", &selectors)), name)
 }
 
 /// The forge script that deploys the code, or finds it deployed.
@@ -707,12 +813,12 @@ mod tests {
 
     #[test]
     fn the_file_names_the_address_and_the_hash_it_was_given() {
-        let signature = Signature::parse("hash(uint256[2] inputs)(uint256)").unwrap();
+        let functions = matched("hash(uint256[2] inputs)(uint256)", "W 4\nW 36\nO 2\n").unwrap();
         let address = format!("0x{}", "aB".repeat(20));
         let hash = format!("0x{}", "01".repeat(32));
         let known = Known { address: &address, hash: &hash, theorem: Some("hash_bytecode"), statements: None };
 
-        let text = interface("TwoWords", &signature, &[0x5f, 0x5f, 0xfd], &known).expect("a file");
+        let text = interface("TwoWords", &functions, &[0x5f, 0x5f, 0xfd], &known).expect("a file");
 
         assert!(text.contains(&format!("address constant TWO_WORDS = {address};")));
         assert!(text.contains(&format!("bytes32 constant TWO_WORDS_CODEHASH = {hash};")));
@@ -720,18 +826,103 @@ mod tests {
         assert!(text.contains("the 2 words from offset 4"));
         assert!(text.contains("Needs Shanghai or a later fork."));
         assert!(text.contains("function checkTwoWords() view {"));
+        assert!(text.contains("The code does not look at the selector"));
     }
 
     #[test]
     fn the_test_asks_with_an_argument_of_each_type() {
-        let signature = Signature::parse("verify(uint256 root, uint8[] path, bytes32[2] pair)(bool)").unwrap();
+        let kernel = "W 4\nW 36\nW 68\nW 100\nO 5\n";
+        let functions = matched("verify(uint256 root, uint8[] path, bytes32[2] pair)(bool)", kernel).unwrap();
 
-        let text = forge_test("ImtVerify", &signature);
+        let text = forge_test("ImtVerify", &functions);
 
         assert!(text.contains("        uint256 root;\n        uint8[] memory path;\n        bytes32[2] memory pair;\n"));
         assert!(text.contains("        IImtVerify(IMT_VERIFY).verify(root, path, pair);\n"));
         assert!(text.contains("contract ImtVerifyTest is ImtVerifyDeployed {"));
         assert!(text.contains("fileImtVerify(\"adder/ImtVerify.init.hex\")"));
+        assert!(!text.contains("selector"));
+        assert!(!text.contains('<'));
+    }
+
+    /// Two functions behind a dispatcher: of two words that return one, and
+    /// of three that return none.
+    const TWO: &str = "X 0a1b2c3d\nW 4\nW 36\nO 2\nX 00ff00ff\nU 7\nW 4\nW 36\nW 68\nO \nQ 3\n";
+
+    #[test]
+    fn a_kernel_is_cut_at_each_selector() {
+        let cut = functions(TWO);
+
+        assert_eq!(cut.len(), 2);
+        assert_eq!((cut[0].0, cut[0].1.as_str()), (Some("0a1b2c3d"), "W 4\nW 36\nO 2\n"));
+        assert_eq!((cut[1].0, cut[1].1.as_str()), (Some("00ff00ff"), "U 7\nW 4\nW 36\nW 68\nO \nQ 3\n"));
+        assert_eq!(functions("W 4\nO 0\n"), [(None, "W 4\nO 0\n".to_string())]);
+    }
+
+    #[test]
+    fn each_signature_is_held_to_its_own_function() {
+        let both = "pair(uint256 x, uint256 y)(uint256); triple(uint256 a, uint256 b, uint256 c)()";
+        let turned = "triple(uint256 a, uint256 b, uint256 c)(); pair(uint256 x, uint256 y)(uint256)";
+
+        let (taken, refused) = (matched(both, TWO), matched(turned, TWO));
+
+        let taken = taken.expect("two functions");
+        assert_eq!(taken[0].selector.as_deref(), Some("0a1b2c3d"));
+        assert_eq!((taken[1].selector.as_deref(), taken[1].signature.name.as_str()), (Some("00ff00ff"), "triple"));
+        let why = refused.expect_err("the first function reads two words");
+        assert!(why.contains("`triple`, held to the function under the selector 0a1b2c3d"), "{why}");
+        assert!(why.contains("of those the kernel reads 2"), "{why}");
+    }
+
+    #[test]
+    fn a_number_of_signatures_that_is_not_the_functions_is_refused() {
+        let one = "pair(uint256 x, uint256 y)(uint256)";
+        let two = "pair(uint256 x, uint256 y)(uint256); other(uint256 x, uint256 y)(uint256)";
+
+        let refused = [matched(one, TWO), matched(two, "W 4\nW 36\nO 2\n"), matched("", TWO)];
+
+        assert!(refused[0].as_ref().is_err_and(|why| why.contains("answers 2 selectors (0a1b2c3d, 00ff00ff), and 1 signature is given")));
+        assert!(refused[1].as_ref().is_err_and(|why| why.contains("looks at no selector, and 2 signatures are given")));
+        assert!(refused[2].as_ref().is_err_and(|why| why.contains("and 0 signatures are given")));
+    }
+
+    #[test]
+    fn two_functions_of_one_name_are_refused() {
+        let kernel = "X 0a1b2c3d\nW 4\nO 0\nX 00ff00ff\nW 4\nW 36\nO 0\n";
+
+        let refused = matched("f(uint256)(uint256); f(uint256,uint256)(uint256)", kernel);
+
+        assert!(refused.is_err_and(|why| why.contains("two functions are named `f`")));
+    }
+
+    #[test]
+    fn a_contract_gets_one_interface_that_says_the_code_reads_the_selector() {
+        let functions = matched("pair(uint256 x, uint256 y)(uint256); triple(uint256 a, uint256 b, uint256 c)()", TWO).unwrap();
+        let address = format!("0x{}", "aB".repeat(20));
+        let hash = format!("0x{}", "01".repeat(32));
+        let known = Known { address: &address, hash: &hash, theorem: None, statements: None };
+
+        let text = interface("Both", &functions, &[0x5f, 0x5f, 0xfd], &known).expect("a file");
+
+        assert_eq!(text.matches("interface IBoth {").count(), 1);
+        assert!(text.contains("    /// @notice The code answers this under the selector 0x0a1b2c3d.\n"));
+        assert!(text.contains("    function pair(uint256 x, uint256 y) external pure returns (uint256);\n\n"));
+        assert!(text.contains("selector 0x00ff00ff.\n"));
+        assert!(text.contains("    function triple(uint256 a, uint256 b, uint256 c) external pure;\n}\n"));
+        assert!(text.contains("reverts with no data on a call under any other"));
+        assert!(!text.contains("does not look at the selector"));
+    }
+
+    #[test]
+    fn the_test_holds_each_selector_to_the_codes() {
+        let functions = matched("pair(uint256 x, uint256 y)(uint256); triple(uint256 a, uint256 b, uint256 c)()", TWO).unwrap();
+
+        let text = forge_test("Both", &functions);
+
+        assert!(text.contains("    function test_the_selectors_are_the_codes() public pure {\n"));
+        assert!(text.contains("        require(IBoth.pair.selector == bytes4(0x0a1b2c3d), \"the code answers pair under another selector\");\n"));
+        assert!(text.contains("        require(IBoth.triple.selector == bytes4(0x00ff00ff), "));
+        assert!(text.contains("        IBoth(BOTH).pair(x, y);\n"));
+        assert!(!text.contains("IBoth(BOTH).triple("));
         assert!(!text.contains('<'));
     }
 
@@ -749,11 +940,11 @@ mod tests {
 
     #[test]
     fn an_address_or_a_hash_of_another_length_is_refused() {
-        let signature = Signature::parse("f(uint256)(uint256)").unwrap();
+        let functions = matched("f(uint256)(uint256)", "W 4\nO 0\n").unwrap();
         let hash = format!("0x{}", "01".repeat(32));
         let known = Known { address: "0x1234", hash: &hash, theorem: None, statements: None };
 
-        let refused = interface("Name", &signature, &[0x00], &known);
+        let refused = interface("Name", &functions, &[0x00], &known);
 
         assert!(refused.is_err_and(|why| why.contains("no address")));
     }

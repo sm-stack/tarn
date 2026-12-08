@@ -1067,11 +1067,13 @@ functions are not compared.
     adder yul <in.yul> <out.hex>
     adder opcodes                            the opcodes `adder pack` reads a code by; `make rules` holds
                                              them to the model's (`formal/Opcodes.lean`)
-    adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address>
+    adder pack <code.hex> <signatures> <Name> <outdir> <codehash> <address>
                                              what a Solidity project takes of a code, as a tree: the code,
                                              its init code, src/I<Name>.sol (interface, address, hash,
-                                             check), a forge test and a script; the last two arguments
-                                             are what `evmrun deploy` prints
+                                             check), a forge test and a script; one signature, or for a
+                                             contract one for each function with `;` between, in the
+                                             order of its selectors; the last two arguments are what
+                                             `evmrun deploy` prints
 
     evmrun prof <code> <nwords>|cd:<calldata hex>
     evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
@@ -1093,9 +1095,13 @@ functions are not compared.
   interface, the address the deterministic deployment proxy gives the
   code, its hash and a check of that hash, a forge test that the init
   code puts the code there, and a script that deploys it. They need no
-  library of forge's. `make pack` in `examples/mimc`, `examples/imt` and
-  `examples/poseidon` writes them and runs a project that uses them, on
-  no chain. No theorem is about any of those
+  library of forge's. A contract of several functions gets one
+  interface of them all, and its test requires solc's selector of each
+  to be the one the code answers it under. `make pack` in
+  `examples/mimc`, `examples/imt`, `examples/poseidon` and, for a
+  contract behind a dispatcher, `examples/babyjubjub` writes them and
+  runs a project that uses them, on no chain. No theorem is about any
+  of those
   (`docs/design/packaging.md`).
 - A stack fragment for Yul `verbatim` (opt-in, for functions too small to pay
   for a call): inputs on the stack, outputs left in their place, no memory

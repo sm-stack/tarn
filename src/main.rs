@@ -14,18 +14,21 @@
 //!   adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
 //!                                                     replace one function body in solc's IR by a `verbatim`
 //!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
-//!   adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
+//!   adder pack <code.hex> <signatures> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
 //!                                                     a code made ready for a Solidity project, as
 //!                                                     a tree to copy into one: src/I<Name>.sol (an
 //!                                                     interface, the address, the hash and a check of
 //!                                                     it), test/<Name>.t.sol and
 //!                                                     script/Deploy<Name>.s.sol for forge, and under
-//!                                                     adder/ the code and its init code. <signature> is
-//!                                                     `name(type [name], ...)(type, ...)`; the hash and
-//!                                                     the address are what `evmrun deploy` printed.
-//!                                                     Refuses a code of more than 24,576 bytes, and a
-//!                                                     signature whose head is not the words the kernel
-//!                                                     of words beside the code (`.ir`) takes from a call
+//!                                                     adder/ the code and its init code. A signature is
+//!                                                     `name(type [name], ...)(type, ...)`: one, or for a
+//!                                                     contract behind a dispatcher one for each
+//!                                                     function, `;` between, in the order of the
+//!                                                     selectors in the kernel of words beside the code
+//!                                                     (`.ir`). The hash and the address are what
+//!                                                     `evmrun deploy` printed. Refuses a code of more
+//!                                                     than 24,576 bytes, and a signature whose head is
+//!                                                     not the words its function takes from a call
 //!   adder opcodes                                     the opcodes `adder pack` reads a code by, for
 //!                                                     `make rules` to hold to the model's
 //!
@@ -833,7 +836,7 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 /// The files a Solidity project takes of a code, or the reason there are none.
-fn pack_code(hexfile: &str, signature: &str, name: &str, outdir: &str, hash: &str, address: &str, rest: &[String]) {
+fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &str, address: &str, rest: &[String]) {
     let refuse = |why: String| -> ! {
         eprintln!("{name} is not packed: {why}");
         std::process::exit(1)
@@ -842,19 +845,20 @@ fn pack_code(hexfile: &str, signature: &str, name: &str, outdir: &str, hash: &st
     let kernel = std::path::Path::new(hexfile).with_extension("ir");
     let kernel = std::fs::read_to_string(&kernel).unwrap_or_else(|_| refuse(format!("no kernel of words beside the code, {}", kernel.display())));
     let init = pack::init_code(&code).unwrap_or_else(|why| refuse(why));
-    let signature = pack::Signature::parse(signature).unwrap_or_else(|why| refuse(why));
-    pack::head_agrees(&signature, &kernel).unwrap_or_else(|why| refuse(why));
+    let functions = pack::matched(signatures, &kernel).unwrap_or_else(|why| refuse(why));
     let known = pack::Known { address, hash, theorem: flag(rest, "--theorem"), statements: flag(rest, "--statements") };
-    let interface = pack::interface(name, &signature, &code, &known).unwrap_or_else(|why| refuse(why));
+    let interface = pack::interface(name, &functions, &code, &known).unwrap_or_else(|why| refuse(why));
     let files = [
         (format!("src/I{name}.sol"), interface),
-        (format!("test/{name}.t.sol"), pack::forge_test(name, &signature)),
+        (format!("test/{name}.t.sol"), pack::forge_test(name, &functions)),
         (format!("script/Deploy{name}.s.sol"), pack::forge_script(name)),
         (format!("adder/{name}.hex"), format!("0x{}\n", to_hex(&code))),
         (format!("adder/{name}.init.hex"), format!("0x{}\n", to_hex(&init))),
     ];
     let (fork, ..) = pack::needs(&code);
-    println!("{name}: {} bytes, an init code of {}, needs {fork}", code.len(), init.len());
+    let selectors: Vec<&str> = functions.iter().filter_map(|f| f.selector.as_deref()).collect();
+    let answers = if selectors.is_empty() { String::new() } else { format!(", answers under {}", selectors.join(" and ")) };
+    println!("{name}: {} bytes, an init code of {}, needs {fork}{answers}", code.len(), init.len());
     for (file, text) in files {
         let path = std::path::Path::new(outdir).join(file);
         std::fs::create_dir_all(path.parent().expect("a directory")).expect("create outdir");

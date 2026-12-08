@@ -1,7 +1,10 @@
-# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
+# check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts,
+#         then `pack`.
 # regen   rebuild them from the Lean source.
 # proofs  rewrite only the Lean files that prove them.
 # gas     gas on usable keys, the path a caller pays for.
+# pack    what a Solidity project takes of the contract of both functions,
+#         and `pack/`, a project that takes it, run in forge on no chain.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -15,9 +18,9 @@ SELECT  := 3e99c395
 # requireValidPublicKey(uint256,uint256)
 REQUIRE := a91e37a2
 
-.PHONY: check lean tamper diff cost gas regen proofs tools harness
+.PHONY: check lean tamper diff cost gas regen proofs pack tools harness
 
-check: lean tamper diff cost
+check: lean tamper diff cost pack
 
 tools:
 	$(MAKE) -C $(ROOT) build
@@ -78,6 +81,30 @@ gas: tools harness
 	$(EVMRUN) diff $(KEY) artifacts/key-require.hex 2 0 $(REQUIRE) in:out/valid-require.txt
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 0 $(SELECT) in:out/valid.txt
 	$(EVMRUN) diff $(KEY) artifacts/contract.hex 2 0 $(REQUIRE) in:out/valid-require.txt
+
+# The contract's functions as Solidity declares them, in the order of the
+# selectors in `artifacts/contract.ir`.
+SIGNATURES := isValidPublicKey(uint256 x, uint256 y)(bool); requireValidPublicKey(uint256 x, uint256 y)()
+
+# What a Solidity project takes of the contract, the code behind a
+# dispatcher: `evmrun deploy` puts it at its address in revm and prints the
+# address and the code's hash; `adder pack` holds each signature to its own
+# function's kernel of words and writes one interface of both; the second
+# `deploy` holds the init code written to that address. Then `pack/`, a
+# contract that calls each function and its test, with the tree beside it:
+# in forge's own EVM solc's selector of each function is the one the code
+# answers it under, the init code puts the code at the address the file
+# names, and a contract that checks gets the library's answers. The script
+# is run against no chain and sends nothing (`docs/design/packaging.md`).
+pack: tools
+	rm -rf out/pack && mkdir -p out && cp -R pack out/pack
+	$(EVMRUN) deploy artifacts/contract.hex > out/pack/deployed.txt
+	$(ADDER) pack artifacts/contract.hex '$(SIGNATURES)' BabyJubJub out/pack \
+	  $$(awk '/^codehash/ {h = $$2} /^address/ {a = $$2} END {print h, a}' out/pack/deployed.txt) \
+	  --theorem contract_bytecode --statements examples/babyjubjub/formal/BabyJubJub/Statements.lean
+	$(EVMRUN) deploy artifacts/contract.hex init:out/pack/adder/BabyJubJub.init.hex \
+	  at:$$(awk '/^address/ {print $$2}' out/pack/deployed.txt)
+	cd out/pack && forge test && forge script script/DeployBabyJubJub.s.sol
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean

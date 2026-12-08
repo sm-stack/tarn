@@ -573,14 +573,19 @@ at:`, and in a project of five lines of `foundry.toml`, `forge test` and
 
 | Example | Codes | Bytes | Packed, four tests and the script pass | Refused |
 |---|---:|---|---:|---:|
-| `poseidon2` | 1 | 6,543 | 1 | |
-| `babyjubjub` | 4 | 307 to 684 | 4 | 1, of `contract` |
-| `math` | 8 | 59 to 2,009 | 8 | |
-| `algebra` | 8 | 58 to 239 | 8 | 1, of `mixed` |
-| `calldata` | 6 | 24 to 320 | 6 | |
-| `merkle` | 5 | 29 to 332 | 5 | |
-| `starknet` | 2 | 19,076 and 19,121 | 2 | |
-| `sphincs` | 1 | 3,849 | 1 | |
+| `poseidon2` | 1 | 6,544 | 1 | |
+| `babyjubjub` | 4 | 308 to 685 | 4 | 1, of `contract` |
+| `math` | 8 | 60 to 2,010 | 8 | |
+| `algebra` | 8 | 59 to 240 | 8 | 1, of `mixed` |
+| `calldata` | 6 | 25 to 321 | 6 | |
+| `merkle` | 5 | 30 to 333 | 5 | |
+| `starknet` | 2 | 19,077 and 19,122 | 2 | |
+| `sphincs` | 1 | 3,850 | 1 | |
+
+(The bytes as first recorded here were each one too few: the script
+halved the file's length less one, and a `.hex` ends with no newline.
+Corrected with the rerun below, against the `length` `evmrun deploy`
+prints.)
 
 The signatures were of one to ten words of head and none to seven
 returned, with `uint256[]`, `bytes32[]`, `uint256[4]`, `uint256[5]`,
@@ -610,14 +615,14 @@ contract behind a dispatcher: its `.ir` begins each function with `X
   (`make diff` calls it so), but a signature named otherwise would
   have been packed, and every call through it would revert.
 
-Near the limit: `starknet`'s two codes, 19,121 and 19,076 bytes, 78% of
-24,576; the next is `poseidon2`'s 6,543. None is refused for size.
+Near the limit: `starknet`'s two codes, 19,122 and 19,077 bytes, 78% of
+24,576; the next is `poseidon2`'s 6,544. None is refused for size.
 Forks: every code needs Shanghai for PUSH0 and none a later one, as
 must be, since the model has no instruction later than Shanghai's. No
 code has data after its instructions.
 
 Gas of the deployment through the proxy (`evmrun deploy`): 37,131 for
-24 bytes to 3,869,853 for 19,121; `forge script`'s figure for `run()`
+25 bytes to 3,869,853 for 19,122; `forge script`'s figure for `run()`
 is about 41,000 to 482,000 more, the reading of two files among it.
 
 To fix, proposed and not done (lines estimated from `reads` and
@@ -634,3 +639,68 @@ the template's tests at 6 to 10 each):
 
 Until then `adder pack` is right only for a code that is one function
 with no dispatcher, which the three examples with `make pack` are.
+
+## Built: a contract behind a dispatcher (2026-12-08)
+
+The five above, as proposed.
+
+- `pack::functions` cuts the `.ir` at each `X <selector>` line: a
+  kernel of words for each function, with its selector, or one with
+  none for a code that has no such line. `head_agrees` is given one
+  function's lines, so `W` and the last `O` are that function's own.
+- `adder pack` takes `<signatures>`: one, or one for each function with
+  `;` between, in the order of the selectors in the `.ir`, which is the
+  order the dispatcher tests them. `pack::matched` holds the i-th to the
+  i-th function and refuses a count that differs, naming the selectors.
+  Two functions of one name are refused: the test below tells them
+  apart by name, and no kernel here has an overload.
+- One interface holds every function, each with `@notice The code
+  answers this under the selector 0x...`. The head comment says "does
+  not look at the selector" only of a code with no `X`; of one with, that
+  it answers each function under its selector, the first four bytes of
+  the data with zeros where the data ends sooner (`Gen.dispatchNodes`:
+  the word at offset 0, shifted), and reverts with no data under any
+  other (`dispatch` in `Build.lean`).
+- The selector is the one thing `adder` cannot say of a signature,
+  having no Keccak-256. Where the code has selectors the generated test
+  has a fifth, `test_the_selectors_are_the_codes`: `I<Name>.f.selector
+  == bytes4(0x...)` for each function, the constant from the `.ir`. solc
+  computes the left side. So a signature of the right shape under the
+  wrong name is packed by `adder pack` and refused by `forge test`; who
+  does not run the generated test is not told.
+- `examples/babyjubjub` has `make pack`, in its `check`: the contract
+  of both functions (`contract.hex`, 685 bytes, `contract_bytecode`)
+  as `BabyJubJub`, and `pack/`, where `Keys` checks the code in its
+  constructor and calls each function. Its test takes a key the
+  example's generator writes as usable and the point one above it,
+  with what `Key` in `baseline/` says of each (`evmrun call`: true and
+  passes; false and reverts), and a call under `0xdeadbeef`, which
+  reverts with no data. Nine tests, and the script (gas 214,098).
+
+Lines, counted from the diff: `pack.rs` 128 added and 21 removed outside
+its tests (estimated 65 to 90 for the first four), 91 of tests added and
+6 removed (seven new tests, 22 in all); `main.rs` 17 and 13;
+`pack/` 86 lines with its `foundry.toml`, the Makefile 30.
+
+Rerun, the 37 runs of the section above with the same script, then
+seven more for what a contract now takes:
+
+| Runs | Before | Now |
+|---|---|---|
+| 32, of a code with no `X` | packed, four tests and the script pass | the same; for `examples/mimc` the five files written are the bytes written before (`cmp`) |
+| `starknet`'s `column`, `compute(uint256 x)(uint256)` | packed, the file saying the code does not look at the selector | packed, the file naming `0x5ed86d5c`; five tests pass, the selector's among them, and the script |
+| `mixed` with `both`'s signature alone; `contract` with `isValidPublicKey`'s alone | refused, wrongly, for words another function reads or returns | refused, rightly: `the code answers 2 selectors (56d0b49d, 8f991d8f), and 1 signature is given: one for each, in that order, with ';' between` |
+| `mixed` with `goldRound`'s alone; `contract` with `requireValidPublicKey`'s alone | packed, wrongly: an interface of one function of two | refused, rightly, with the same message |
+| `mixed` with both signatures; `contract` with both | not run | packed; five tests and the script pass |
+| The two again with the signatures in the other order | not run | refused: ``` `goldRound`, held to the function under the selector 56d0b49d: the signature's head is 3 words, at offsets 4, 36, 68, and of those the kernel reads 2: at 4, 36 ``` and ``` `requireValidPublicKey`, held to the function under the selector 3e99c395: the signature returns 0 words and the kernel 1 ``` |
+| `contract` with `isValid` for `isValidPublicKey`; `column` with `calc` for `compute` | not run | packed; `forge test` fails: `the code answers isValid under another selector`, and `calc` likewise |
+| `column` with `compute(uint256 x, uint256 y)(uint256)` | not run | refused: the head is 2 words and the kernel reads 1 |
+
+Of the 37: 33 packed and 4 refused, each refusal right (a contract of
+two functions given one signature) and no code packed as what it is
+not. The message's quotes around `;` are backticks in the tool's text.
+
+Not done: an overload; a contract of which a project wants some
+functions and not others (every `X` needs its signature); a selector
+checked where no one runs forge (the constructor's check could compare
+them at the cost of code in the caller, and was not asked for).

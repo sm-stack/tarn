@@ -191,7 +191,8 @@ each was measured.
 
 ## An example's `pack/`
 
-`examples/mimc`, `examples/imt` and `examples/poseidon` each have a
+`examples/mimc`, `examples/imt`, `examples/poseidon` and
+`examples/babyjubjub` (its contract of two functions) each have a
 `pack/`: a forge project as a user's would be, with a contract that calls
 the code through what `adder pack` writes and a test of it. `make pack`
 copies it to `out/pack`, writes the packed files beside it and runs forge
