@@ -186,6 +186,26 @@ Changed on 2026-12-07, and a change to what is trusted: `wsub a b` of
   `addFlag`: the reader gives up after the time allowed and says to
   write the constant first), and with `wadd (2 ^ 255) a` it is read in
   1.3 s (`addFirstFlag`). `wnot` has its constant first already.
+- Looked at again on 2026-12-08, whether the reader could do more than
+  stop. It stops already: `kernel_rfl` adds its equation with
+  `addWithin`, as for a fold, after `adder.kernelSeconds` (120 unless
+  set), and the case is in `ReadTest.lean` with one second allowed.
+  What changed is the message, which named a fold and `Mod.add` and
+  `fadd` alone: it now names a choice around a requirement, and `wadd
+  c x`. Why no more, read from the definitions and not traced in the
+  kernel: `Outcome.require v` is `if v = 0`, and where the function's
+  side is still a choice Lean takes (`if up`) while the body's is the
+  requirement, both heads are `ite`, their conditions differ, and the
+  kernel unfolds both: for the body's it needs `v = 0` decided, so `v`
+  in head normal form, and `(a + c) % 2 ^ 256` with a literal second
+  is a successor 2^255 times over. With no choice around it the two
+  sides are the same `Outcome.require` and are compared operand by
+  operand, which is why a requirement on such a sum is read everywhere
+  else (`addAsk`, in under a second). Not to be had without `Plain.lean` (`wadd`'s order, or
+  `Outcome.require` so written that it is not unfolded) or a reader
+  that rewrites the function it is given and proves the two the same,
+  as `unrolled` does for a loop: a widening, with one case, written
+  here.
 
 ## Signed operations for an ordinary function
 

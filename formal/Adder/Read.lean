@@ -858,8 +858,10 @@ register_option adder.kernelSeconds : Nat := {
     sum `a + c` with a literal `c` second, under a `%`, it takes apart one
     successor of `c` at a time. So the check that a function is the body
     read from it does not end where the function is a fold whose step adds a
-    large constant second. That cannot be told from the function: what can
-    be done is to stop and say so. -/
+    large constant second, or where a choice Lean has taken stands around a
+    requirement on such a sum (`docs/design/language.md`: `wadd`). That
+    cannot be told from the function: what can be done is to stop and say
+    so. -/
 def addWithin (decl : Declaration) : CoreM Unit := do
   let seconds := adder.kernelSeconds.get (← getOptions)
   let late ← IO.CancelToken.new
@@ -878,8 +880,8 @@ def addWithin (decl : Declaration) : CoreM Unit := do
         unless ← late.isSet do throw e
         throwError "Lean's kernel did not finish an equation in {seconds} s {""
           }(`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has {""
-          }to unfold, a sum whose second operand is a large constant makes it count the constant down {""
-          }one at a time: write the constant first, as in `Mod.add m c x` or `fadd c x`."
+          }to unfold, or takes a choice around a requirement, a sum whose second operand is a large {""
+          }constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x`, `fadd c x` or `wadd c x`."
   finally
     IO.cancel watch
 

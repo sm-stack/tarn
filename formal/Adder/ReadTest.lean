@@ -671,7 +671,7 @@ plain_kernel otherCall
 def constantSecond (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd (fmul acc x) c) 5
 
 /--
-error: Lean's kernel did not finish an equation in 2 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x` or `fadd c x`.
+error: Lean's kernel did not finish an equation in 2 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, or takes a choice around a requirement, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x`, `fadd c x` or `wadd c x`.
 -/
 #guard_msgs in
 set_option adder.kernelSeconds 2 in
@@ -704,7 +704,7 @@ def addFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
 def addFlag (a : Nat) : Outcome := addFlagged true a fun r => .returns [r]
 
 /--
-error: Lean's kernel did not finish an equation in 1 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x` or `fadd c x`.
+error: Lean's kernel did not finish an equation in 1 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, or takes a choice around a requirement, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x`, `fadd c x` or `wadd c x`.
 -/
 #guard_msgs in
 set_option adder.kernelSeconds 1 in
@@ -717,6 +717,12 @@ def addFirstFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
 def addFirstFlag (a : Nat) : Outcome := addFirstFlagged true a fun r => .returns [r]
 
 plain_kernel addFirstFlag
+
+/-- The sum with the literal second and no choice around the requirement
+    is read too: both sides are then the same requirement. -/
+def addAsk (a : Nat) : Outcome := .require (wadd a (2 ^ 255)) [] <| .returns [wadd a 1]
+
+plain_kernel addAsk
 
 /-! ### Functions kept as functions
 
