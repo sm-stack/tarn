@@ -1,6 +1,16 @@
+| after stage 3, again | then | 475.17 | 362.64 | 2.86 GB | 5.70 at its end |
+| before stage 1, again | then | 602.22 | 333.71 | 2.94 GB | 15.64 at its end |
+
+The same tree took 292 and 602 seconds on one day, so these say nothing
+of the stages beyond what the list of what runs says: the difference is
+the machine's. A before and an after to compare want a quiet machine.| Tree | When | Seconds | User | Peak memory | Load average |
+|---|---|---:|---:|---:|---:|
+| before stage 1 (`dde05fe`) | before the work | 292.43 | 229.56 | 2.98 GB | not read |
+| after stage 3 | after it | 483.86 | 368.91 | 2.86 GB | 8.72 midway |
 # Packaging: a contract of its own, handed to a Solidity project
 
-A design, written on 2026-12-08, and nothing of it is built. What a user
+A design, written on 2026-12-08. Its stages 1 to 3 are built: each is
+recorded at the end, with what changed from the design. What a user
 is given beside the code and its theorem, how the code gets to an
 address, how Solidity calls it, what says the code at the address is the
 code proved, and what the theorem covers of all that. The inlined form
@@ -385,3 +395,146 @@ Changed from the design:
   and the signature, 75 the instructions and the fork, 50 the head, and
   125 the text of the file. The estimate had a signature as a string to
   copy and no fork.
+
+## Built: stage 3, the forge files and `make pack` (2026-12-08)
+
+`adder pack` now writes a tree to copy into a forge project:
+
+    <outdir>/src/I<Name>.sol              stage 2's file
+    <outdir>/test/<Name>.t.sol            <Name>Deployed and <Name>Test
+    <outdir>/script/Deploy<Name>.s.sol    Deploy<Name>
+    <outdir>/adder/<Name>.hex             the code, `0x` and a newline
+    <outdir>/adder/<Name>.init.hex        the init code, the same form
+
+- forge-std is not used and nothing was found that needs it. Each file
+  declares the cheatcodes it calls as an interface at forge's address
+  (`0x7109709ECfa91a80626fF3989D68f67F5b1DD12D`): `readFile`, `trim` and
+  `parseBytes` in both, `etch` in the test, `startBroadcast` and
+  `stopBroadcast` in the script. A test is a contract with `test`
+  functions that `require`, a script a contract with `run()`.
+- `<Name>Deployed` is abstract, for the test of a contract that calls
+  the code to inherit: `deploy<Name>()` requires the proxy's code hash
+  at the proxy's address and sends it the init code with a salt of
+  zero, as a chain would. forge's own EVM has the proxy at its address
+  already. `<Name>Test` has four tests: the init code puts the code at
+  the address the file names, the code there is `adder/<Name>.hex` and
+  has the hash the file names; the check reverts on that code with its
+  last bit changed; the check reverts where no code is; a call through
+  the interface reverts where no code is.
+- `Deploy<Name>.run()` sends the init code to the proxy unless code is
+  at the address already, then requires the check to pass and the code
+  there to be the file's. Run with no `--rpc-url` it is run in forge's
+  own EVM and sends nothing.
+- `examples/<name>/pack/` in `mimc`, `imt` and `poseidon` is a project
+  as a user's would be: `foundry.toml` (solc 0.8.34, Osaka, `offline`,
+  read permission for `./adder`), a contract that calls `check<Name>()`
+  in its constructor and then through the interface, and its test,
+  which deploys with `<Name>Deployed` and requires the answer the
+  example's baseline gives (`evmrun call` of the baseline, written in
+  the test as a constant) and that the contract is not made where the
+  code is not.
+- `make pack` in each: `evmrun deploy` for the hash and the address,
+  `adder pack` into `out/pack` beside a copy of `pack/`, `evmrun deploy
+  ... init: at:` to hold the init code written to that address, then
+  `forge test` and `forge script` there. Nothing under `out/` is
+  committed.
+
+What a user types, for `examples/mimc` (run as written, into a project
+with the one `fs_permissions` line; forge 1.7.1):
+
+    evmrun deploy examples/mimc/artifacts/sponge.hex
+    adder pack examples/mimc/artifacts/sponge.hex \
+      'MiMCSponge(uint256 xL_in, uint256 xR_in, uint256 k)(uint256 xL, uint256 xR)' \
+      MimcSponge pkg <codehash> <address> \
+      --theorem mimcSponge_bytecode --statements examples/mimc/formal/Mimc/Statements.lean
+    evmrun deploy examples/mimc/artifacts/sponge.hex init:pkg/adder/MimcSponge.init.hex at:<address>
+    cp -R pkg/. <project>/
+    # in <project>/foundry.toml: fs_permissions = [{ access = "read", path = "./adder" }]
+    forge test --match-contract MimcSpongeTest
+    forge script script/DeployMimcSponge.s.sol                   # in forge's own EVM
+    forge script script/DeployMimcSponge.s.sol --rpc-url <rpc> --broadcast   # the user's to run; not run here
+    cast code <address> --rpc-url <rpc>                          # beside adder/MimcSponge.hex; not run here
+
+Measured (`make pack`, each from an empty `out/pack`, so with solc's
+run; the gas of the script is forge's figure for the whole of `run()`):
+
+| Example | Tests passed | Script, gas | `make pack`, seconds |
+|---|---:|---:|---:|
+| `mimc`, `MiMCSponge(1, 2, 3)` | 6 | 2,470,130 | 0.94 |
+| `imt`, a path of depth one on each side | 7 | 3,049,601 | 0.57 |
+| `poseidon`, `hash([1, 2])` | 6 | 2,954,021 | 0.59 |
+
+Run by hand once, and in no Makefile:
+
+- `adder pack` given `imt`'s address for `mimc`'s code: the test fails
+  with `the init code goes to another address`, the contract that
+  checks with `MimcSpongeCodeMismatch(<address>, 0x00...)`, and the
+  script with the first. Given a hash with its last digit changed: `the
+  code there has another hash`, and the error with the hash found.
+- Two codes in one project (`mimc`'s and `poseidon`'s trees copied into
+  one, a test that inherits both `Deployed` contracts): compiles and
+  passes.
+- The script's other branch, from a test: `run()` passes where the code
+  is already at the address, and reverts on another code there.
+- The files `adder pack` writes compile with solc 0.8.15 too (`forge
+  build`, London for solc). 0.8.4, which the pragma allows, was not
+  run: custom errors and `bytes.concat` are what set it.
+
+Changed from the design:
+
+- No forge-std in the user's project either: the design's stage 3
+  rested on it.
+- A tree and not five files side by side, and `cp -R pkg/. <project>/`
+  for the design's two `cp`. The test and the script read `adder/` and
+  import `../src/`, so they hold for a project laid out as forge's
+  default.
+- The hex files begin with `0x`: `vm.parseBytes` wants it, and `cast
+  code` prints it. `evmrun` reads either.
+- The test `adder pack` writes does not test what the code answers: it
+  knows no answer, and a function may require of its arguments what
+  zeros are not. The example's own test does, with one input (two for
+  `imt`); the 5,000 of `make diff` are of the artifact's bytes, which
+  the test holds the address's code to.
+- `examples/<name>/pack/` is a new directory of an example: 199 lines
+  for the three (30 of them three copies of `foundry.toml`).
+- Lines: 191 added to `src/pack.rs` (the text of the two templates
+  about 130, the two tests of them 25) and 20 to `src/main.rs`, against
+  100 to 150 estimated; the Makefiles 20 to 24 lines each with their
+  comments, against 6. The estimate had no project of a user's.
+
+Not done, and not covered:
+
+- Nothing was sent to a chain or a testnet, and the script was never
+  given an `--rpc-url`. That a chain has the proxy at its address with
+  the code forge has is what the script's first `require` tests there.
+- `make pack` is not part of `check`. It takes 0.6 to 0.9 seconds an
+  example, 2.1 for the three, beside a `make check` of about 290, and
+  needs nothing `check` does not (forge, solc 0.8.34). It is the one
+  place the Solidity `adder pack` writes is compiled and run, and where
+  the address `evmrun` computes is held to forge's proxy. Proposed: each
+  of the three `check`s takes `pack` as its last step.
+- No theorem is about any of this stage: the forge tests are runs.
+
+`make check` before and after the three stages (`/usr/bin/time -l`,
+2026-12-08). It runs the same Lean and the same runs in revm as before:
+no file under `formal/`, an example's `formal/`, `artifacts/` or
+`baseline/` changed, and it gained 22 unit tests, which `cargo test`
+reports at 0.00 seconds for each crate. The machine ran other work at
+times that day, so the commit before stage 1 was timed again after the
+last:
+
+| Tree | When | Seconds | User | Peak memory | Load average at the end |
+|---|---|---:|---:|---:|---:|
+| before stage 1 (`dde05fe`) | before the work | 292.43 | 229.56 | 2.98 GB | not read |
+| after stage 3 | after it | 483.86 | 368.91 | 2.86 GB | about 9 |
+| after stage 3, again | then | 475.17 | 362.64 | 2.86 GB | 5.70 |
+| before stage 1, again | then | 602.22 | 333.71 | 2.94 GB | 15.64 |
+
+The same tree took 292 and 602 seconds four hours apart, so these say
+nothing of the stages beyond what the list of what runs says: the time
+is the machine's. A figure for the README's 290 seconds wants a quiet
+machine.
+
+Decided on 2026-12-08: stage 4, one function as a contract of one for
+its selector, is not built until someone needs it; `adder` takes no
+dependency for Keccak-256; no library shape is written.

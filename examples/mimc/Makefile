@@ -2,6 +2,8 @@
 # regen   rebuild it from the Lean source (under a minute).
 # proofs  rewrite only the Lean file that proves it.
 # consts  regenerate the constants from the baseline's code.
+# pack    what a Solidity project takes of the code, and `pack/`, a project
+#         that takes it, run in forge on no chain.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -26,7 +28,7 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
            60c89ce5c263405370a08b6d0302b0ba5067d090f372e12287c3eb27e0000002 \
            ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
-.PHONY: check lean tamper diff cost regen proofs consts tools harness
+.PHONY: check lean tamper diff cost regen proofs consts pack tools harness
 
 check: lean tamper diff cost
 
@@ -82,3 +84,24 @@ proofs:
 
 consts: tools
 	$(EXAMPLE) consts baseline/generated/MiMCSponge.hex formal/Mimc/Consts.lean
+
+# The function as the generator's ABI declares it.
+SIGNATURE := MiMCSponge(uint256 xL_in, uint256 xR_in, uint256 k)(uint256 xL, uint256 xR)
+
+# `evmrun deploy` sends the init code through the deployment proxy's code in
+# revm and prints the address and the code's hash; `adder pack` writes them
+# into the tree a project copies; the second `deploy` holds the init code
+# written to that address. Then `pack/`, a contract that calls the code and
+# its test, with the tree beside it: in forge's own EVM the init code puts
+# the code at the address the file names, the check reverts on any other
+# code, and a contract that checks gets the generator's answer. The script
+# is run against no chain and sends nothing (`docs/design/packaging.md`).
+pack: tools
+	rm -rf out/pack && mkdir -p out && cp -R pack out/pack
+	$(EVMRUN) deploy artifacts/sponge.hex > out/pack/deployed.txt
+	$(ADDER) pack artifacts/sponge.hex '$(SIGNATURE)' MimcSponge out/pack \
+	  $$(awk '/^codehash/ {h = $$2} /^address/ {a = $$2} END {print h, a}' out/pack/deployed.txt) \
+	  --theorem mimcSponge_bytecode --statements examples/mimc/formal/Mimc/Statements.lean
+	$(EVMRUN) deploy artifacts/sponge.hex init:out/pack/adder/MimcSponge.init.hex \
+	  at:$$(awk '/^address/ {print $$2}' out/pack/deployed.txt)
+	cd out/pack && forge test && forge script script/DeployMimcSponge.s.sol

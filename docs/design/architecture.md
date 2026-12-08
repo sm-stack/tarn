@@ -189,6 +189,16 @@ each was measured.
   same pieces behind Solidity functions, `Pieces.sol`, built with the
   verifier's settings, and its crate writes paths and chains).
 
+## An example's `pack/`
+
+`examples/mimc`, `examples/imt` and `examples/poseidon` each have a
+`pack/`: a forge project as a user's would be, with a contract that calls
+the code through what `adder pack` writes and a test of it. `make pack`
+copies it to `out/pack`, writes the packed files beside it and runs forge
+there, on no chain (`packaging.md`). It has no library of forge's: the
+files declare the cheatcodes they call. Only the project is committed;
+what `adder pack` writes is under `out/`.
+
 ## An example that uses another's
 
 `examples/imt` hashes with `examples/poseidon`'s T3, and holds no copy

@@ -1,0 +1,10 @@
+# A Solidity project that takes what `adder pack` writes: `make pack` copies
+# this beside those files under `out/pack` and runs it there, on no chain.
+[profile.default]
+src = "src"
+out = "out"
+solc_version = "0.8.34"
+evm_version = "osaka"
+offline = true
+# The test and the script read the code and its init code from `adder/`.
+fs_permissions = [{ access = "read", path = "./adder" }]

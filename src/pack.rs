@@ -1,6 +1,7 @@
-//! A code made ready for a Solidity project: the init code that deploys it
-//! and a Solidity file with an interface, the address, the code's hash and a
-//! check of it. Text from what it is given: the hash and the address come
+//! A code made ready for a Solidity project: the init code that deploys it,
+//! a Solidity file with an interface, the address, the code's hash and a
+//! check of it, and a forge test and script of those, which need no library
+//! of forge's. Text from what it is given: the hash and the address come
 //! from `evmrun deploy`, since nothing here computes Keccak-256, and no
 //! theorem is about anything this writes.
 
@@ -378,10 +379,9 @@ pub fn interface(name: &str, signature: &Signature, code: &[u8], known: &Known) 
         String::new()
     };
     let mut text = String::new();
-    text += "// SPDX-License-Identifier: MIT\n";
-    text += "// Written by `adder pack`. Do not edit: run it again.\n";
-    text += "pragma solidity ^0.8.4;\n\n";
-    text += &wrapped(&format!("A code compiled from Lean, as a contract of its own: {} bytes, in `{name}.hex`.", code.len()), "/// ");
+    text += HEAD;
+    text.push('\n');
+    text += &wrapped(&format!("A code compiled from Lean, as a contract of its own: {} bytes, in `adder/{name}.hex`.", code.len()), "/// ");
     text += "///\n";
     text += &wrapped(
         &format!(
@@ -414,12 +414,12 @@ pub fn interface(name: &str, signature: &Signature, code: &[u8], known: &Known) 
     text += &format!("    function {}({}) external pure{returns};\n}}\n\n", signature.name, inputs.join(", "));
     text += &wrapped(
         &format!(
-            "Where the init code `{name}.init.hex` puts the code when it is sent to the deterministic deployment proxy (0x4e59b44847b379578588920cA78FbF26c0B4956C) with a salt of zero: the same address on every chain that has the proxy."
+            "Where the init code `adder/{name}.init.hex` puts the code when it is sent to the deterministic deployment proxy (0x4e59b44847b379578588920cA78FbF26c0B4956C) with a salt of zero: the same address on every chain that has the proxy."
         ),
         "// ",
     );
     text += &format!("address constant {upper} = {};\n\n", known.address);
-    text += &wrapped(&format!("The Keccak-256 of the code, `{name}.hex`."), "// ");
+    text += &wrapped(&format!("The Keccak-256 of the code, `adder/{name}.hex`."), "// ");
     text += &format!("bytes32 constant {upper}_CODEHASH = {};\n\n", known.hash);
     text += &format!("error {name}CodeMismatch(address at, bytes32 found);\n\n");
     text += &wrapped(
@@ -430,6 +430,163 @@ pub fn interface(name: &str, signature: &Signature, code: &[u8], known: &Known) 
     text += &format!("    bytes32 found = {upper}.codehash;\n");
     text += &format!("    if (found != {upper}_CODEHASH) revert {name}CodeMismatch({upper}, found);\n}}\n");
     Ok(text)
+}
+
+/// The text of a template with the code's names in it: `<Name>` as given,
+/// `<NAME>` as its constants are named.
+fn named(template: &str, name: &str) -> String {
+    template.replace("<Name>", name).replace("<NAME>", &constant(name))
+}
+
+/// What both templates have of forge and of the proxy. The proxy's hash is
+/// the Keccak-256 of the 69 bytes at its address on mainnet, as `cast
+/// keccak` gave it: the test below holds it to the proxy forge runs.
+const PROXY: &str = "    address private constant PROXY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+    bytes32 private constant PROXY_CODEHASH = 0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989;
+";
+
+const HEAD: &str = "// SPDX-License-Identifier: MIT
+// Written by `adder pack`. Do not edit: run it again.
+pragma solidity ^0.8.4;
+";
+
+const TEST: &str = r#"
+import {I<Name>, <NAME>, <NAME>_CODEHASH, check<Name>} from "../src/I<Name>.sol";
+
+/// The cheatcodes of forge this file uses, declared here: it needs no library.
+interface <Name>Vm {
+    function readFile(string calldata path) external view returns (string memory);
+    function trim(string calldata text) external pure returns (string memory);
+    function parseBytes(string calldata text) external pure returns (bytes memory);
+    function etch(address target, bytes calldata code) external;
+}
+
+/// Puts the code at its address as a chain would have it: the init code
+/// sent to the deterministic deployment proxy with a salt of zero. A test
+/// of a contract that calls the code inherits this and deploys first.
+abstract contract <Name>Deployed {
+    <Name>Vm private constant VM = <Name>Vm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
+<proxy>
+    function file<Name>(string memory path) internal view returns (bytes memory) {
+        return VM.parseBytes(VM.trim(VM.readFile(path)));
+    }
+
+    function deploy<Name>() internal returns (address at) {
+        require(PROXY.codehash == PROXY_CODEHASH, "the deployment proxy is not at its address");
+        (bool made, bytes memory answer) = PROXY.call(bytes.concat(bytes32(0), file<Name>("adder/<Name>.init.hex")));
+        require(made && answer.length == 20, "the proxy made no contract");
+        // The answer is 20 bytes: the cast drops none.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        at = address(bytes20(answer));
+    }
+
+    function etch<Name>(address at, bytes memory code) internal {
+        VM.etch(at, code);
+    }
+}
+
+contract <Name>Test is <Name>Deployed {
+    function check() external view {
+        check<Name>();
+    }
+
+    /// A call through the interface, every argument the zero of its type.
+    function ask() external pure {
+<ask>    }
+
+    function test_the_init_code_puts_the_code_at_the_address() public {
+        address at = deploy<Name>();
+
+        require(at == <NAME>, "the init code goes to another address");
+        require(keccak256(at.code) == keccak256(file<Name>("adder/<Name>.hex")), "the code there is not the file's");
+        require(at.codehash == <NAME>_CODEHASH, "the code there has another hash");
+        check<Name>();
+    }
+
+    function test_the_check_reverts_on_another_code() public {
+        address at = deploy<Name>();
+        bytes memory other = at.code;
+        other[other.length - 1] = bytes1(uint8(other[other.length - 1]) ^ 1);
+        etch<Name>(at, other);
+
+        (bool passed,) = address(this).staticcall(abi.encodeCall(this.check, ()));
+
+        require(!passed, "the check passes on another code");
+    }
+
+    function test_the_check_reverts_where_no_code_is() public view {
+        (bool passed,) = address(this).staticcall(abi.encodeCall(this.check, ()));
+
+        require(!passed, "the check passes with no code at the address");
+    }
+
+    function test_a_call_reverts_where_no_code_is() public view {
+        (bool answered,) = address(this).staticcall(abi.encodeCall(this.ask, ()));
+
+        require(!answered, "a call of an address with no code is answered");
+    }
+}
+"#;
+
+const SCRIPT: &str = r#"
+import {<NAME>, check<Name>} from "../src/I<Name>.sol";
+
+/// The cheatcodes of forge this file uses, declared here: it needs no library.
+interface Deploy<Name>Vm {
+    function readFile(string calldata path) external view returns (string memory);
+    function trim(string calldata text) external pure returns (string memory);
+    function parseBytes(string calldata text) external pure returns (bytes memory);
+    function startBroadcast() external;
+    function stopBroadcast() external;
+}
+
+/// Sends the init code to the deterministic deployment proxy with a salt of
+/// zero, unless the code is at its address already, and requires the code
+/// there to be the file's. `forge script script/Deploy<Name>.s.sol` runs it
+/// against no chain; with `--rpc-url` it is run against that chain, and
+/// nothing is sent without `--broadcast`.
+contract Deploy<Name> {
+    Deploy<Name>Vm private constant VM = Deploy<Name>Vm(0x7109709ECfa91a80626fF3989D68f67F5b1DD12D);
+<proxy>
+    function file(string memory path) private view returns (bytes memory) {
+        return VM.parseBytes(VM.trim(VM.readFile(path)));
+    }
+
+    function run() external {
+        if (<NAME>.code.length == 0) {
+            require(PROXY.codehash == PROXY_CODEHASH, "the deployment proxy is not at its address on this chain");
+            bytes memory init = file("adder/<Name>.init.hex");
+            VM.startBroadcast();
+            (bool made, bytes memory answer) = PROXY.call(bytes.concat(bytes32(0), init));
+            VM.stopBroadcast();
+            require(made && answer.length == 20, "the proxy made no contract");
+            // The answer is 20 bytes: the cast drops none.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            require(address(bytes20(answer)) == <NAME>, "the init code goes to another address");
+        }
+        check<Name>();
+        require(keccak256(<NAME>.code) == keccak256(file("adder/<Name>.hex")), "the code at the address is not the file's");
+    }
+}
+"#;
+
+/// The forge test of what `interface` wrote: the init code goes to the
+/// address, the code there is the file's and has the hash, the check
+/// reverts on another code and on none, and a call reverts where no code
+/// is. What the code answers is not tested: nothing here knows it.
+pub fn forge_test(name: &str, signature: &Signature) -> String {
+    let mut ask = String::new();
+    for param in &signature.inputs {
+        ask += &format!("        {} {};\n", param.ty.declared("memory"), param.name);
+    }
+    let names: Vec<&str> = signature.inputs.iter().map(|p| p.name.as_str()).collect();
+    ask += &format!("        I<Name>(<NAME>).{}({});\n", signature.name, names.join(", "));
+    named(&format!("{HEAD}{}", TEST.replace("<proxy>", PROXY).replace("<ask>", &ask)), name)
+}
+
+/// The forge script that deploys the code, or finds it deployed.
+pub fn forge_script(name: &str) -> String {
+    named(&format!("{HEAD}{}", SCRIPT.replace("<proxy>", PROXY)), name)
 }
 
 #[cfg(test)]
@@ -555,6 +712,31 @@ mod tests {
         assert!(text.contains("the 2 words from offset 4"));
         assert!(text.contains("Needs Shanghai or a later fork."));
         assert!(text.contains("function checkTwoWords() view {"));
+    }
+
+    #[test]
+    fn the_test_asks_with_an_argument_of_each_type() {
+        let signature = Signature::parse("verify(uint256 root, uint8[] path, bytes32[2] pair)(bool)").unwrap();
+
+        let text = forge_test("ImtVerify", &signature);
+
+        assert!(text.contains("        uint256 root;\n        uint8[] memory path;\n        bytes32[2] memory pair;\n"));
+        assert!(text.contains("        IImtVerify(IMT_VERIFY).verify(root, path, pair);\n"));
+        assert!(text.contains("contract ImtVerifyTest is ImtVerifyDeployed {"));
+        assert!(text.contains("fileImtVerify(\"adder/ImtVerify.init.hex\")"));
+        assert!(!text.contains('<'));
+    }
+
+    #[test]
+    fn the_script_sends_nothing_where_the_code_is() {
+        let text = forge_script("TwoWords");
+
+        let (before, after) = text.split_once("if (TWO_WORDS.code.length == 0) {").expect("a test of the code's length");
+
+        assert!(!before.contains("VM.startBroadcast();"));
+        assert!(after.contains("VM.startBroadcast();"));
+        assert!(after.contains("file(\"adder/TwoWords.init.hex\")"));
+        assert!(!text.contains("<Name>") && !text.contains("<NAME>") && !text.contains("<proxy>"));
     }
 
     #[test]

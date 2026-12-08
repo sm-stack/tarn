@@ -53,6 +53,7 @@ make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comp
 make -C examples/poseidon2 regen       # Rebuild the proved artifact (about a minute)
 make -C examples/poseidon2 proofs      # Only its Lean file, after a checker change (seconds)
 make -C examples/poseidon regen        # T3, from its second graph too (about three minutes)
+make -C examples/mimc pack             # What a Solidity project takes of the code, run in forge (a second)
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
@@ -96,10 +97,10 @@ The root holds only code that works for any kernel. Everything about one
 kernel lives in `examples/<name>/`: its Lean source and statements
 (`formal/`, a Lake package that requires `../../../formal`), its constants,
 its Solidity baseline (`baseline/`), its crate (`rust/`, a workspace member:
-any Rust-source variant and the example's generators), and its proved
-outputs (`artifacts/`). Never name a kernel, a constant table or a baseline
-contract in `src/`, `formal/Adder/` or `evmrun/`, an example's or a
-test's.
+any Rust-source variant and the example's generators), its proved outputs
+(`artifacts/`), and where it is packed a Solidity project that takes it
+(`pack/`). Never name a kernel, a constant table or a baseline contract in
+`src/`, `formal/Adder/` or `evmrun/`, an example's or a test's.
 
 `examples/` holds only what someone would deploy: a function that exists
 elsewhere, with a baseline that is not ours where there is one (a library
@@ -288,7 +289,7 @@ the file before changing what it covers:
 - `language.md`: a call's data, hashes, the modulus, residues and words.
 - `kernel-check.md`: what `decide +kernel` evaluates, a generated file.
 - `verbatim.md`: a fragment, `yul.rs`.
-- `packaging.md`: a contract handed to a Solidity project, designed, not built.
+- `packaging.md`: a contract handed to a Solidity project: `deploy`, `pack`.
 - `testing.md`: the rules and tamper cases artifacts take, the cost check.
 - `architecture.md`: a module, an example or a test, code of others.
 

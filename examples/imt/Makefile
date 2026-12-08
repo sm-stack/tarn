@@ -2,6 +2,8 @@
 # gas     the library and the code at some depths, and on the calls that revert.
 # regen   rebuild the artifact from the Lean source (about three minutes).
 # proofs  rewrite only the Lean file that proves it.
+# pack    what a Solidity project takes of the code, and `pack/`, a project
+#         that takes it, run in forge on no chain.
 #
 # The hash of a level is `examples/poseidon`'s: its Lean package is required
 # by this one's, and its library file, the code deployed from it and its
@@ -24,7 +26,7 @@ T3_CODE := ../poseidon/baseline/deployed/PoseidonT3.hex
 T3      := 0x3333333C0A88F9BE4fd23ed0536F9B6c427e3B93=$(T3_CODE)
 HERE    := 0x00000000000000000000000000000000000A11b5=artifacts/verify.hex
 
-.PHONY: check lean tamper diff cost gas regen proofs tools harness
+.PHONY: check lean tamper diff cost gas regen proofs pack tools harness
 
 check: lean tamper diff cost
 
@@ -107,3 +109,21 @@ proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Imt.Verify
 	cd formal && $(GEN) verify structured Imt.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Imt/VerifyArtifact.lean
+
+# The function as zk-kit's library declares it, with the root and the depth
+# the library reads from its tree's storage as the first two arguments.
+SIGNATURE := verify(uint256 root, uint256 depth, uint256 leaf, uint256[] proofSiblings, uint8[] proofPathIndices)(bool)
+
+# What a Solidity project takes of the code, as `examples/mimc`'s Makefile
+# says of its own, and `pack/` run in forge on no chain: a contract that
+# holds a root gets the library's answer on a path of depth one, on each
+# side.
+pack: tools
+	rm -rf out/pack && mkdir -p out && cp -R pack out/pack
+	$(EVMRUN) deploy artifacts/verify.hex > out/pack/deployed.txt
+	$(ADDER) pack artifacts/verify.hex '$(SIGNATURE)' ImtVerify out/pack \
+	  $$(awk '/^codehash/ {h = $$2} /^address/ {a = $$2} END {print h, a}' out/pack/deployed.txt) \
+	  --theorem verify_bytecode --statements examples/imt/formal/Imt/Statements.lean
+	$(EVMRUN) deploy artifacts/verify.hex init:out/pack/adder/ImtVerify.init.hex \
+	  at:$$(awk '/^address/ {print $$2}' out/pack/deployed.txt)
+	cd out/pack && forge test && forge script script/DeployImtVerify.s.sol

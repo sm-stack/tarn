@@ -15,10 +15,12 @@
 //!                                                     replace one function body in solc's IR by a `verbatim`
 //!   adder yul <in.yul> <out.hex>                        compile a Yul object with $SOLC to runtime hex
 //!   adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address> [--theorem <name>] [--statements <file>]
-//!                                                     a code made ready for a Solidity project:
-//!                                                     <Name>.hex, the init code <Name>.init.hex, and
-//!                                                     I<Name>.sol with an interface, the address, the
-//!                                                     hash and a check of it. <signature> is
+//!                                                     a code made ready for a Solidity project, as
+//!                                                     a tree to copy into one: src/I<Name>.sol (an
+//!                                                     interface, the address, the hash and a check of
+//!                                                     it), test/<Name>.t.sol and
+//!                                                     script/Deploy<Name>.s.sol for forge, and under
+//!                                                     adder/ the code and its init code. <signature> is
 //!                                                     `name(type [name], ...)(type, ...)`; the hash and
 //!                                                     the address are what `evmrun deploy` printed.
 //!                                                     Refuses a code of more than 24,576 bytes, and a
@@ -842,12 +844,21 @@ fn pack_code(hexfile: &str, signature: &str, name: &str, outdir: &str, hash: &st
     pack::head_agrees(&signature, &kernel).unwrap_or_else(|why| refuse(why));
     let known = pack::Known { address, hash, theorem: flag(rest, "--theorem"), statements: flag(rest, "--statements") };
     let interface = pack::interface(name, &signature, &code, &known).unwrap_or_else(|why| refuse(why));
-    std::fs::create_dir_all(outdir).expect("create outdir");
-    std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&code) + "\n").expect("write");
-    std::fs::write(format!("{outdir}/{name}.init.hex"), to_hex(&init) + "\n").expect("write");
-    std::fs::write(format!("{outdir}/I{name}.sol"), interface).expect("write");
+    let files = [
+        (format!("src/I{name}.sol"), interface),
+        (format!("test/{name}.t.sol"), pack::forge_test(name, &signature)),
+        (format!("script/Deploy{name}.s.sol"), pack::forge_script(name)),
+        (format!("adder/{name}.hex"), format!("0x{}\n", to_hex(&code))),
+        (format!("adder/{name}.init.hex"), format!("0x{}\n", to_hex(&init))),
+    ];
     let (fork, ..) = pack::needs(&code);
-    println!("{name}: {} bytes, an init code of {}, needs {fork}; {outdir}/I{name}.sol", code.len(), init.len());
+    println!("{name}: {} bytes, an init code of {}, needs {fork}", code.len(), init.len());
+    for (file, text) in files {
+        let path = std::path::Path::new(outdir).join(file);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("create outdir");
+        std::fs::write(&path, text).expect("write");
+        println!("  {}", path.display());
+    }
 }
 
 /// `--share 0` lowers the source as it is written: for measuring what

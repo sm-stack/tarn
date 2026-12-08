@@ -987,6 +987,8 @@ repository any more.
                        by Horner's rule, with Solidity's checks and without
     examples/mimc/     MiMCSponge of circomlib, against the code its
                        generator writes
+      pack/            a forge project that takes what `adder pack` writes
+                       of the code (in `imt` and `poseidon` too)
     examples/imt/      a path of zk-kit's incremental Merkle tree over that
                        Poseidon, against the library and the hash deployed
     examples/starknet/ a periodic column of the STARK verifier for Cairo, against
@@ -1034,6 +1036,7 @@ the same shape.
     make -C examples/poseidon2 huff        # a direct call beside the Huff contract as deployed
     make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
     make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
+    make -C examples/mimc pack             # what a Solidity project takes of the code, run in forge on no chain
 
 Needs `cargo`, `lake` and `forge`; `verbatim` also needs solc 0.8.34
 (`SOLC=<path>`).
@@ -1063,9 +1066,10 @@ functions are not compared.
     adder inline <ir.yul> <function prefix> <fragment.hex> <out.yul>
     adder yul <in.yul> <out.hex>
     adder pack <code.hex> <signature> <Name> <outdir> <codehash> <address>
-                                             what a Solidity project takes of a code: the init code and
-                                             I<Name>.sol (interface, address, hash, check); the last two
-                                             arguments are what `evmrun deploy` prints
+                                             what a Solidity project takes of a code, as a tree: the code,
+                                             its init code, src/I<Name>.sol (interface, address, hash,
+                                             check), a forge test and a script; the last two arguments
+                                             are what `evmrun deploy` prints
 
     evmrun prof <code> <nwords>|cd:<calldata hex>
     evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>]
@@ -1082,10 +1086,15 @@ functions are not compared.
   their selectors, gets a dispatcher: `dispatch` says a call runs the
   function its selector names and reverts if there is none. The theorem
   covers every byte, the dispatcher's included.
-  `adder pack` writes what a Solidity project takes of it: the init code,
-  and a file with an interface, the address the deterministic deployment
-  proxy gives the code, its hash and a check of that hash. No theorem is
-  about any of those (`docs/design/packaging.md`).
+  `adder pack` writes what a Solidity project takes of it, as a tree to
+  copy into a forge project: the code and its init code, a file with an
+  interface, the address the deterministic deployment proxy gives the
+  code, its hash and a check of that hash, a forge test that the init
+  code puts the code there, and a script that deploys it. They need no
+  library of forge's. `make pack` in `examples/mimc`, `examples/imt` and
+  `examples/poseidon` writes them and runs a project that uses them, on
+  no chain. No theorem is about any of those
+  (`docs/design/packaging.md`).
 - A stack fragment for Yul `verbatim` (opt-in, for functions too small to pay
   for a call): inputs on the stack, outputs left in their place, no memory
   touched. `adder inline` replaces one function body in the Yul IR solc emits

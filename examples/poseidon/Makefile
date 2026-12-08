@@ -2,6 +2,8 @@
 # regen   rebuild them from the Lean source (about three minutes).
 # proofs  rewrite only the Lean files that prove them.
 # consts  regenerate the constants from the Solidity baseline.
+# pack    what a Solidity project takes of T3's code, and `pack/`, a project
+#         that takes it, run in forge on no chain.
 
 ROOT    := ../..
 ADDER   := $(ROOT)/target/release/adder
@@ -26,7 +28,7 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
            30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001 \
            ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 
-.PHONY: check lean tamper diff cost regen proofs consts tools harness
+.PHONY: check lean tamper diff cost regen proofs consts pack tools harness
 
 check: lean tamper diff cost
 
@@ -92,3 +94,20 @@ proofs:
 
 consts: tools
 	$(EXAMPLE) consts baseline/src/PoseidonT3.sol formal/Poseidon/Consts.lean
+
+# The function as the library declares it. The form is an interface: a
+# call of the code at its own address, and not the library's DELEGATECALL.
+SIGNATURE := hash(uint256[2] inputs)(uint256)
+
+# What a Solidity project takes of the code, as `examples/mimc`'s Makefile
+# says of its own, and `pack/` run in forge on no chain: a contract that
+# checks gets the answer of the library deployed.
+pack: tools
+	rm -rf out/pack && mkdir -p out && cp -R pack out/pack
+	$(EVMRUN) deploy artifacts/t3.hex > out/pack/deployed.txt
+	$(ADDER) pack artifacts/t3.hex '$(SIGNATURE)' PoseidonT3 out/pack \
+	  $$(awk '/^codehash/ {h = $$2} /^address/ {a = $$2} END {print h, a}' out/pack/deployed.txt) \
+	  --theorem poseidonT3_bytecode --statements examples/poseidon/formal/Poseidon/Statements.lean
+	$(EVMRUN) deploy artifacts/t3.hex init:out/pack/adder/PoseidonT3.init.hex \
+	  at:$$(awk '/^address/ {print $$2}' out/pack/deployed.txt)
+	cd out/pack && forge test && forge script script/DeployPoseidonT3.s.sol
