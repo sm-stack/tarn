@@ -559,6 +559,9 @@ another address, the first call to it in a transaction.
 | F, `BAL#006` (x out of range), the mean of its inputs | 320 | | | 1,600 | 4,458 |
 | F, `BAL#008` (the product out of range), the mean of its inputs | 1,688 | | | 1,738 | 4,596 |
 | B, the library's code called directly | 38,120 | 5,585 | 32,535 | no code (since: 7,711 written out, 8,264 called) | no code (since: 16,869 and 17,422; the library asked by a contract, as its verifier does: 47,278) |
+| B, the stretch of the verifier written by hand that computes the same (below), its inputs in memory | | | 9,791 | 7,711 written out, 8,264 called | |
+| B, that verifier asking the code here in the stretch's place, the address cold: loses | | | 9,791 | | 10,340 to 11,113 written out, 10,893 to 11,666 called |
+| B, the same with the address warm | | | 9,791 | | 7,840 to 8,613 written out, 8,393 to 9,166 called |
 
 - A, by level: the baseline pays 19,429 a level (the slope from 16 to
   20; the library alone is 18,049 as deployed, and the Solidity around
@@ -672,6 +675,57 @@ another address, the first call to it in a transaction.
   The shared copy of either form is still refused, so the code reads
   a calldata word at each reader and shares nothing between
   relations.
+- B beside a verifier written by hand, 2026-12-08, measured only. The
+  library is Solidity nobody tuned; the same repository at the same
+  commit has the verifier in assembly (`optimised/
+  honk-optimized.sol.template`, 5,013 lines), and the stretch of it
+  from the arithmetic relation to the batched sum computes the
+  library's function: 1,138 lines, cut out as they are and put behind
+  an entry written here that copies the 77 argument words to where the
+  stretch reads them in memory, with the two lines that make eta's
+  powers, which that verifier has from its challenges. Compiled as the
+  verifier's project compiles (the legacy pipeline, the optimizer at
+  one run; solc 0.8.34 here for its 0.8.37; with no optimizer or with
+  via-IR the stretch is too deep in the stack to compile). It returns
+  the word the code here returns on the 9,001 inputs of each kind
+  below the modulus.
+
+  | What is compared, on the same 77 words | The verifier's stretch | The code here, written out | Called |
+  |---|---|---|---|
+  | the stretch alone: its inputs in memory, paid for, nothing placed; the code here called directly, its return with it | 9,791 | 7,711 (0.79) | 8,264 (0.84) |
+  | the verifier asking the code here in the stretch's place, the first call to that address, the call's data built above its memory: loses | 9,791 | 11,113 (1.14) | 11,666 (1.19) |
+  | the same, the call's data in memory already paid for: loses | 9,791 | 10,634 (1.09) | 11,187 (1.14) |
+  | the same, the 77 words lying where the call's data is, nothing copied: loses | 9,791 | 10,340 (1.06) | 10,893 (1.11) |
+  | the three with the address warm | 9,791 | 8,613, 8,134, 7,840 (0.88 to 0.80) | 9,166, 8,687, 8,393 (0.94 to 0.86) |
+
+  How each was cut: the stretch by `evmrun stretches` at two LOG0 put
+  around it, less the 379 of the second (a twin with nothing between
+  them gives 379; the difference of the two contracts' gas gives 9,794,
+  three more for a copy the compiler makes in one); a call by the gas
+  of a contract that asks less its twin that does all the same before
+  the first LOG0 and nothing after (`evmrun gas`). Warm is the same
+  contract with the address's code size read first. Of what asking
+  costs over the 7,711: 2,600 or 100 for the address, 29 around the
+  call, 294 to copy 77 words and 479 for the memory they lie in.
+  Where the difference of the stretches is (`evmrun prof`): the
+  verifier's stretch moves the stack for 3,718 where the code here
+  does for 2,153, and reads or writes memory 379 times for about
+  1,140 where the code here loads a calldata word 331 times for 993;
+  the arithmetic is 3,494 for 3,258, with 136 of the code's sums an
+  ADD.
+  So against code written by hand the code here is 0.79, not the 0.30
+  it is of the library, and a verifier that calls it once for a proof
+  pays more than it saves: the address is cold, and an access list
+  that warms it costs 2,400 to save 2,500. What would keep the 0.79
+  is the code in the verifier's own, which is the inline form, not
+  built. The verifier's whole cost was not run: it needs a proof.
+- B, a word at or above the modulus, where the function read here is
+  not the library's: neither verifier can give it one. Each requires
+  every word of a proof it reads as a scalar to be below the modulus
+  (`FrLib.fromBytes32` in the Solidity one; a loop over the sumcheck's
+  slots in the one in assembly), and the challenges and the two
+  derived values are reduced where they are made (read in both, not
+  run).
 - B, what was written again, and it was Lean's kernel that refused, not
   the reader. The library's loop that batches, `accumulator +
   evaluations[i] * challenges[i - 1]` over 30, was first a `foldl` over
