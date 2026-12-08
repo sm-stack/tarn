@@ -924,3 +924,138 @@ would reach has its mutant under `tests/` or in another example. iii
 is the one with something to say, and belongs to `tests/control`'s
 `tower`, which is small, before it belongs here; the checks are the
 same two a loop of one piece has mutants for.
+
+## A first user's path, 2026-12-08
+
+The ten functions held out were all written by whoever built the tool.
+Whether the documentation is enough for someone who did not was not
+measured. Here one agent with no part in any of this (Claude Opus 5.5,
+started with the task and nothing of the work before it) was given the
+repository and a function, and told to carry it from Solidity to a packed
+code: the Lean source, the code and its theorem, the comparison in revm,
+`adder pack` and the forge files. Its files are under `.context/exp64/`,
+which git ignores; it was told to change nothing else, to read nothing
+else under `.context/` (where the ten are), and to keep a journal as it
+went. The task as given is `.context/firstuser-given/TASK.md`; it names
+no difficulty.
+
+The function was chosen from three, each a `pure` function of a library
+in use, none among the ten or under `examples/`. The gas is of the
+library behind an external function, solc 0.8.34, via-IR, 500 runs
+(`evmrun call`), measured before the choice:
+
+| Candidate | From | Gas | In today's language | Chosen |
+|---|---|---|---|---|
+| `Exp64x64.pow(uint128 x, uint128 y, uint128 z)`, with `log_2` and `pow_2` | Yield Protocol, yieldspace-tv `850faa4` (GPL-3.0-or-later) | 5,796 to 9,651 on five inputs; 534 where `x` is zero | yes as written: about 240 tests in a line, each choosing one or two values, three requirements with no data, one division by an argument; no loop, no memory | yes: the one of the three that reaches ten thousand and is writable as it stands |
+| `ABDKMath64x64.ln(int128 x)`, with `log_2` | abdk-libraries-solidity `5e1e7c1` (BSD-4-Clause) | 6,894 to 7,044 on four inputs | yes as written: a loop of 64 turns over two words with no branch, a signed argument | no: three tenths under the bar. It is the one that would try what the documentation says of a loop |
+| `BancorFormula.generalLog(uint256 x)`, with `floorLog2` | bancorprotocol/contracts-solidity, tag `v0.6.36` (solc 0.6.12) | not measured | no as written: the loop of 127 turns tests in its body, and `floorLog2` has a `while` that ends on a condition | no |
+
+Left out before the three: `PoseidonT4` of poseidon-solidity (an example
+until `fb95700`, so its source is in the history); MiMC7 of circomlibjs
+and Loopring's Poseidon (an example's nature, and no figure); kilic's
+`mapToPoint` (some 1,300 products, and no deployment established). No
+address of a deployment was looked up for any of the three: each is an
+internal library, compiled into the contracts that use it.
+
+What happened. The agent finished every stage. Its journal's stamps are
+`date`'s, at the start and the end of each stage; the whole run was 5
+minutes 22 seconds and 51 calls of its tools by the harness that ran it, on a
+machine with a load average of 64 falling to 19. An agent reads ten files
+in a minute, so these are no person's times: what carries over is where
+it stopped and what it had to read.
+
+| Stage | By its stamps | What it did | Stopped by |
+|---|---|---|---|
+| reading | 40 s | the README's "A kernel as an ordinary function" and "Run", `reader.md`'s head and "A choice between outcomes", then `examples/math` whole and `examples/calldata`'s `Sum.lean` | nothing; three things it found only in code (below) |
+| the function | 45 s | 187 lines, 130 of them the two tables taken from the Solidity with `sed`; an ordinary function, each `if` a `choose`, solc's decoder as five requirements; `lake build` 3 s | nothing |
+| the code and the theorem | 2 min 21 s | `adder lean` about 1 s, 7,422 B; `Gen`, then `lake build` 40 s (the proof file 38 s); `pow_bytecode (cd : Call) : Runs cd powCode (powChecked cd)`, axioms pinned; two tampered codes refused | `adder lean` refused the first source; written again once |
+| the comparison | not stamped apart; begun while the proof built | the library behind an external function (5,485 B), 20,082 calls that agree in five kinds, and 82 more with a value sent; 5,082 through two contracts | `cap:` and `evmrun gas` (below); `evmrun cost` left failing |
+| packing | 33 s with the end of the comparison | `evmrun deploy`, `adder pack`, a contract of its own and a test with fuzzing: six tests pass, the script runs | nothing |
+
+Run again here from its Makefile, with the same results: `lake build`,
+the six comparisons, `tamper`, `pack` (six tests and the script), and
+`cost`, which fails as it wrote and passes with `path:any`. `git status`
+was clean after it. It says it read nothing else under `.context/`; that
+was not watched.
+
+Where it was stopped, with the message:
+
+| | Message | What got it past | Where the answer was |
+|---|---|---|---|
+| 1 | `[structured, shared] not emitted: operation 0: no stack arrangement within reach (spilling to memory is not implemented)`, then `structured: no copy of the kernel could be laid out` | `if x = 0` written as `if wiszero x = 0` with its sides exchanged: the test is then a computed word | `calls.md`, under "Not done: a branch on an argument word as it is", found by searching the notes for the message. The theorem states the function as rewritten |
+| 2 | `thread 'main' panicked at evmrun/src/main.rs:199:82: cap: ParseIntError { kind: PosOverflow }` | a file of 5,000 lines of three random 128-bit words, made with `od` and `awk` | `evmrun/src/main.rs`: `cap:` is read as a `u64` |
+| 3 | `thread 'main' panicked at evmrun/src/main.rs:767:17: execution reverted` (`evmrun gas` on a call that reverts) | `evmrun diff` on a file of one line, and its mean | nowhere |
+| 4 | `MODEL: artifacts/pow.hex: 1 calls or loops differ from the model` / `MODEL:   no call that returns takes the costlier path, 8169 in the model` | nothing: left open | `path:any`, which `testing.md`, `calls.md`, `layout.md` and the head of `evmrun/src/main.rs` have and the README's line for `cost` and the message do not |
+
+What it read code for, the documentation not saying: which files an
+example is made of and in what order its Makefile's targets run
+(`examples/math/Makefile`, `Gen.lean`, `Export.lean`); how the final
+theorem of an ordinary function with an `Outcome` is stated
+(`examples/math`'s `Statements.lean`); how Solidity's checks of a call
+are written (`examples/calldata`'s `sumChecked`); `adder pack`'s
+`--theorem` and `--statements` (`examples/mimc/Makefile`); when
+`tamper-facts` applies (not found, and not run).
+
+Gas (revm, Osaka; the baseline is the library behind an external
+function, solc 0.8.34, via-IR, 500 runs; "from Solidity" is a contract
+with the library compiled into it beside one that calls the code at its
+address, the account cold). The figures are the agent's; the four rows
+with arguments written out were run again here with `evmrun gas`, and
+the means by its `make diff`.
+
+| Path | Baseline, direct | Here, direct | Baseline, from Solidity | Here, from Solidity |
+|---|---:|---:|---:|---:|
+| an argument of 2^128 or more: reverts | 266 | 155 | 651 | 651 |
+| `z` zero: reverts | 333 | 172 | 778 | 3,979 |
+| `x` and `y` zero: reverts | 416 | 222 | 833 | 4,029 |
+| `x` zero: returns zero | 463 | 268 | 1,078 | 4,567 |
+| a value sent: reverts (the mean of 82) | 95 | 40 | | |
+| `x` = 2^128 - 1, `y` = `z` = 1 | 9,492 | 7,700 | 9,559 | 11,999 (loses) |
+| `x` = 1, `y` = 2^128 - 1, `z` = 1: returns zero past the logarithm (loses) | 4,022 | 5,947 | 4,380 | 10,246 |
+| `x` = 1, `y` = `z` = 1 (loses) | 5,597 | 7,905 | 6,584 | 12,204 |
+| `x` = 2, `y` = `z` = 1 (loses) | 5,564 | 7,910 | 6,553 | 12,209 |
+| `x` = 0x123456789abcdef, `y` = 3, `z` = 7 (loses) | 7,477 | 7,764 | 8,027 | 12,063 |
+| 5,000 random triples of 128 bits, the mean (loses) | 7,454 | 7,807 | 7,986 | 12,106 |
+
+Called directly the code wins where the call reverts or returns early
+and on the costliest inputs, and loses on the rest: 4.7% on the mean of
+random arguments, and up to 48% where the baseline's branches are mostly
+not taken. The baseline's cost goes with the bits that are set, 5,564
+to 9,492 on the inputs above that reach `pow_2`; the code here is at
+7,700 to 7,910 on all of them. Why was not looked into. From Solidity it loses on every path
+that computes: the library is compiled into its caller, and a call of
+another contract costs more than this function saves. It is the README's
+"Where it fits" from the other side: a function of some 8,000 gas does
+not bury a call.
+
+What the run does not say:
+
+- anything of a person: the times are an agent's;
+- anything of a loop, of a hash, or of a modulus: the function has
+  none. `ABDKMath64x64.ln` would try the documentation of a loop;
+- that the Lean function is the library: 20,164 calls agree, and no
+  theorem says so. The theorem is `pow_bytecode`, of the bytes and
+  `powChecked`, with `propext` and `Quot.sound`;
+- that the documentation alone is enough: every stage went through by
+  copying `examples/math` and `examples/mimc`, with the notes searched
+  for a message. The README alone would not have done it.
+
+To fix, from the journal; none done. Lines are estimated, from what is
+named beside each:
+
+| | What | Lines, estimated | Counted from |
+|---|---|---|---|
+| 1 | `adder lean`: where no arrangement is in reach at a branch on a call's word as it is, say that it is that branch and that a computed test is laid out (or lay it out: an optimizer change, not proposed here) | 5 to 10 | the one `format!` at `src/codegen.rs:1426`, with a test of the operation's kind |
+| 2 | `evmrun diff`: `cap:` takes a word and not a `u64`, so that `cap:0:<2^128>` gives arguments of 128 bits | 3 to 5 | the `parse::<u64>` at `evmrun/src/main.rs:199` |
+| 3 | `evmrun gas`: print the gas of a call that reverts, and that it reverts, where it panics | 3 to 5 | the four lines at `evmrun/src/main.rs:765` |
+| 4 | `evmrun cost`: the message for no call on the costlier path names `path:any`; the README's line for `cost` lists it | 2 and 2 | `evmrun/src/main.rs:608`, the README's "Run" |
+| 5 | The README's line for `adder pack` lists `--theorem` and `--statements` | 2 | the README's "Run" |
+| 6 | The interface's comment on a parameter: "No decoder checks it" was read as "nothing checks it" of a source that requires the range. Say that Solidity's decoder is not in the code and the source's requirements are | 3 to 6 | the three strings of `parameter_note` in `src/pack.rs` |
+| 7 | A page on starting an example: the files and what each is for, the order of a Makefile's targets, when `tamper-facts` and `tamper-calls` apply, `path:any`, how inputs of a width are made, how Solidity's decoder is written as requirements | 40 to 60 of documentation | what the agent wrote to have one: 50 lines of Makefile, 29 of Lake package and the two runners, 39 of `Statements.lean`, 23 of baseline, 68 of `pack/` |
+| 8 | A frame to copy (Makefile, Lake package, `Gen.lean`, `Export.lean`, the skeleton of `Statements.lean`) | about 130 if built | the same files. Not shown to be needed: copying `examples/math` took the agent under a minute, and 7 would say which example to copy |
+| 9 | Solidity's decoder checks as functions of the library (no value, the data's size, a `uintN` below its bound) | 10 to 20 of Lean | `powChecked`'s five requirements. A decision first: they would be names a theorem's reader must read |
+
+Met at the first attempt and not a matter of words: a branch on an
+argument word as it is (`if x = 0` on `cd 4`) is not laid out. The source
+was rewritten to pass, which the rules allow (it is not for gas) and the
+theorem then states. `calls.md` has it as not done.
