@@ -343,8 +343,9 @@ choice more, 1,024 ends at 10.
 ### Where a choice Lean takes stands around a `wsub`
 
 The defect found with the choice between outcomes (above), looked at
-again in a copy of the library on 2026-12-07. Not fixed here: the way
-that is one line is in `Plain.lean`.
+again in a copy of the library on 2026-12-07, and fixed the same day by
+the one line of `Plain.lean` below (`language.md`, "`wsub` with its
+constant first", has what was changed and checked).
 
 - It needs neither the reader nor a requirement. `∀ a b, (if a + 2^256
   - b = 0 then 0 else 1) = if true = true then (if a + 2^256 - b = 0

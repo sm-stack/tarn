@@ -35,8 +35,9 @@ def wadd (a b : Nat) : Nat := (a + b) % 2 ^ 256
 
 def wmul (a b : Nat) : Nat := (a * b) % 2 ^ 256
 
+-- The constant first: Lean's kernel takes a sum apart by the size of a literal that comes second.
 /-- `a - b`, wrapping below zero. -/
-def wsub (a b : Nat) : Nat := (a + 2 ^ 256 - b) % 2 ^ 256
+def wsub (a b : Nat) : Nat := (2 ^ 256 + a - b) % 2 ^ 256
 
 /-- The quotient, and 0 by zero. -/
 def wdiv (a b : Nat) : Nat := if b = 0 then 0 else a / b

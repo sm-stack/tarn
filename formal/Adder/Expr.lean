@@ -74,7 +74,10 @@ def ter : Op → Nat → Nat → Nat → Nat
 
 theorem un_eval (o : Op) (a : Nat) : un o a = o.eval [a] := by cases o <;> rfl
 
-theorem bin_eval (o : Op) (a b : Nat) : bin o a b = o.eval [a, b] := by cases o <;> rfl
+/-- `wsub` has its constant first (`Plain.lean`) and the kernel language's
+    subtraction has it second: the one case that is not by unfolding. -/
+theorem bin_eval (o : Op) (a b : Nat) : bin o a b = o.eval [a, b] := by
+  cases o <;> first | rfl | exact congrArg (fun s => (s - b) % 2 ^ 256) (Nat.add_comm (2 ^ 256) a)
 
 theorem ter_eval (o : Op) (a b n : Nat) : ter o a b n = o.eval [a, b, n] := by cases o <;> rfl
 

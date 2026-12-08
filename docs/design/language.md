@@ -143,6 +143,50 @@ each was measured.
   keeps no bound for a computed word, so the optimizer must not assume one
   there either.
 
+## `wsub` with its constant first
+
+Changed on 2026-12-07, and a change to what is trusted: `wsub a b` of
+`Plain.lean` is `(2 ^ 256 + a - b) % 2 ^ 256` where it was `(a + 2 ^ 256
+- b) % 2 ^ 256`. One line, with the reason as a comment on it.
+
+- Why. Lean's kernel takes a sum apart by the size of a literal that
+  comes second (`Nat.add` recurses on its second operand), and where it
+  compares a body's choice with a choice the function has already
+  taken it takes the number required apart: with a `wsub` there, the
+  check that ties the body to the function did not end (`reader.md`,
+  "Where a choice Lean takes stands around a `wsub`"). With the constant
+  first the sum stops at once.
+- That it is the same number: `wsub_eq` in `PlainProps.lean`, `wsub a b
+  = (a + 2 ^ 256 - b) % 2 ^ 256`, by `Nat.add_comm`. `Lang.lean` and
+  `Evm.lean` keep the constant second, and `bin_eval` in `Expr.lean`,
+  which ties each operation of `Plain.lean` to the kernel language's, is
+  for `sub` that commutation and no longer `rfl`.
+- What was checked: every Lean package built again with it; the graph
+  of each kernel exported again, 96 files, each the bytes it was, so
+  every code is the bytes it was; `make check`, 392 s and 2.96 GB at
+  its peak.
+- Reading, before and after (`/usr/bin/time lake env lean`, s, two or
+  more runs each, the lowest and the highest):
+
+  | File | Before | After |
+  |---|---|---|
+  | `examples/sphincs`, `Verify.lean` | 8.13 (15.9 the first, cold) | 8.10 to 8.68 |
+  | `examples/poseidon`, `T3.lean` | 4.56, 4.66 | 4.58, 4.59 |
+  | `examples/poseidon2`, `Sponge.lean` | 13.42, 13.66 | 13.32, 13.43 |
+  | `examples/merkle`, `Verify.lean` (no `wsub`) | 3.40, 3.42 | 3.47, 3.48 |
+  | `tests/control`, `Plain.lean` (three `wsub`) | 1.61, 1.62 | 1.66 to 1.71 |
+  | the function that did not end (a known `if` around `.require (wsub a b)`) | no end in 20 s | 1.40 |
+  | `ReadTest.lean` | 7.64, 7.83 | 10.53, 10.62, with three cases more |
+
+  The 0.05 s of `tests/control` are also on the file with no `wsub`,
+  and were not looked into further.
+- `wadd` is not helped and cannot be by its definition: `wadd a c` is
+  `(a + c) % 2 ^ 256` and the order of a sum is the function's. The
+  same shape with `wadd a (2 ^ 255)` does not end (`ReadTest.lean`,
+  `addFlag`: the reader gives up after the time allowed and says to
+  write the constant first), and with `wadd (2 ^ 255) a` it is read in
+  1.3 s (`addFirstFlag`). `wnot` has its constant first already.
+
 ## Signed operations for an ordinary function
 
 Built on 2026-12-07, the smallest change of those below. What is

@@ -682,6 +682,42 @@ def constantFirst (x : Nat) : Nat := [2 ^ 200, 2 ^ 201].foldl (fun acc c => fadd
 
 plain_kernel constantFirst
 
+/-- A choice Lean takes, around a requirement on a `wsub`. The kernel,
+    comparing the body's choice with the function's, takes the number
+    required apart, and `wsub` holds 2^256: it has that constant first
+    (`Plain.lean`), and this did not finish while it came second. -/
+def subFlagged (up : Bool) (a b : Nat) (rest : Nat → Outcome) : Outcome :=
+  if up then .require (wsub a b) [] <| rest (wadd a 1) else rest a
+
+def subFlag (a b : Nat) : Outcome := subFlagged true a b fun r => .returns [r]
+
+plain_kernel subFlag
+
+/-- info: 'Adder.ReadTest.subFlag.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms subFlag.outcome
+
+/-- The same shape with a sum of the function's own: the order of a sum
+    is the function's, and a large literal second is not finished. -/
+def addFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
+  if up then .require (wadd a (2 ^ 255)) [] <| rest (wadd a 1) else rest a
+
+def addFlag (a : Nat) : Outcome := addFlagged true a fun r => .returns [r]
+
+/--
+error: Lean's kernel did not finish an equation in 1 s (`set_option adder.kernelSeconds`). Where a function is a fold or a recursion the kernel has to unfold, a sum whose second operand is a large constant makes it count the constant down one at a time: write the constant first, as in `Mod.add m c x` or `fadd c x`.
+-/
+#guard_msgs in
+set_option adder.kernelSeconds 1 in
+plain_kernel addFlag
+
+/-- With the literal first it is read. -/
+def addFirstFlagged (up : Bool) (a : Nat) (rest : Nat → Outcome) : Outcome :=
+  if up then .require (wadd (2 ^ 255) a) [] <| rest (wadd a 1) else rest a
+
+def addFirstFlag (a : Nat) : Outcome := addFirstFlagged true a fun r => .returns [r]
+
+plain_kernel addFirstFlag
+
 /-! ### Functions kept as functions
 
 A function marked `@[plain_fn]` is read once, as a body of its own, and

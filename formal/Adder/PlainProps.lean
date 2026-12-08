@@ -14,6 +14,11 @@ import Adder.Plain
 
 namespace Adder
 
+/-- `wsub` as the EVM's SUB is usually written, the constant second.
+    `Plain.lean` has it first, for Lean's kernel. -/
+theorem wsub_eq (a b : Nat) : wsub a b = (a + 2 ^ 256 - b) % 2 ^ 256 :=
+  congrArg (fun s => (s - b) % 2 ^ 256) (Nat.add_comm (2 ^ 256) a)
+
 /-- The mask of a table is at least its length, and one less than a power
     of two. -/
 theorem maskFor.go_spec (n : Nat) : ∀ (fuel m : Nat), n ≤ m + fuel → (∃ k, m + 1 = 2 ^ k) →
