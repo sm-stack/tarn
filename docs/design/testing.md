@@ -1058,7 +1058,8 @@ named beside each:
 Met at the first attempt and not a matter of words: a branch on an
 argument word as it is (`if x = 0` on `cd 4`) is not laid out. The source
 was rewritten to pass, which the rules allow (it is not for gas) and the
-theorem then states. `calls.md` has it as not done.
+theorem then states. `calls.md` had it as not done, and has it as
+built since (2026-12-08, below).
 
 ### Fixed from the list, 2026-12-08
 
@@ -1078,3 +1079,22 @@ theorem then states. `calls.md` has it as not done.
 Every code of the 64 the `regen` targets write came out of the binary
 with 1 as the bytes kept (`cmp` of each; `examples/` and `tests/`, 14
 directories).
+
+### The branch on a word of the call, laid out, 2026-12-08
+
+What stopped the first attempt is built (`calls.md`: a branch on a word
+of the call as it is; 6 lines of `structured.rs`, nothing under
+`formal/`). Every file the `regen` targets write is as it was, 317 of
+64 codes.
+
+- The first source (`out/Pow.attempt1.lean`, `if x = 0`), refused
+  before, is 7,421 B and 8,159 gas in the model; its theorem builds in
+  41 s with the axioms pinned, two tampered codes are refused, and the
+  six comparisons agree with the baseline, each call at its model's
+  price. 5,000 triples of 128 bits: 7,795 on average, where the source
+  written around it is 7,807 and the baseline 7,454. It still loses on
+  the average and on the paths the table above marks, by 12 gas less
+  on each.
+- The source written around it builds to the bytes it had.
+- No kernel under `tests/` branches so: `make check` does not hold
+  the path, and the one use of it is outside the repository.

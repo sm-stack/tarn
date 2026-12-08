@@ -101,11 +101,11 @@ part of the source, so the theorem states them.
 ## A branch on a word of the call as it is
 
 `if x = 0 then ... else ...` with `x` a word of the call's data, read by
-nothing before the branch, is not laid out today: `adder lean` answers
-`no stack arrangement within reach: it reads a value that is not among
-the ... on the stack`. A test that is computed is laid out: `if wiszero
-x = 0 then (the side for x not zero) else (the side for zero)`. The
-theorem then states the function so written (`docs/design/calls.md`).
+nothing before the branch, is laid out as it is written, since
+2026-12-08 (`docs/design/calls.md`). Before that `adder lean` answered
+`no stack arrangement within reach` and the test had to be a computed
+word (`if wiszero x = 0`, the sides exchanged): a source written so
+still builds, to the same bytes, and need not be.
 
 ## Tamper files
 

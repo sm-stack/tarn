@@ -1467,7 +1467,7 @@ of the tree again.
   | | Without c | With c | On the stack where it stops |
   |---|---|---|---|
   | `computeSwapStep`, requirements hoisted | operation 3 (shared), 4 (as written) | operation 2 of the layout with words read again | 17 values, none a calldata word: three computed first and read to the end, nine results of calls and five computed from them, twelve of the fourteen read once more. The call's operand is the lowest, 17 deep |
-  | `getNextSqrtPriceFromInput` as its library writes it | 92, 126 | 100 | 21 values, one a calldata word that is kept; and the operation is a branch on a calldata word as it is, which no layout loads (`calls.md`, not done) |
+  | `getNextSqrtPriceFromInput` as its library writes it | 92, 126 | 100 | 21 values, one a calldata word that is kept; and the operation is a branch on a calldata word as it is, which no layout loaded (`calls.md`: built on 2026-12-08, and this piece is laid out since) |
   | B, the verifier's relations written out (`testing.md`) | 23 | 124 | 25 values: the modulus twice, 17 values each read once more, later |
 
 - Why it changes so little: the copy as written already reads a word

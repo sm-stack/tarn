@@ -1157,6 +1157,7 @@ impl<'a> Emitter<'a> {
             return self.switch(switch, pending, at, need, tail, join, falls);
         }
         let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        pending.extend(self.ops[id].iter().cloned());
         pending.extend(self.branch_ops(c));
         let at = self.run(&pending, at, need)?;
 
@@ -2025,6 +2026,11 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
             }
         }
         let mut made = Vec::new();
+        // A branch's test that is a word of the call as it is, read by
+        // nothing before, is loaded for the branch (`fork`).
+        if let LOp::Ite(c, ..) = low.ops[id] {
+            b.load(c, &mut made);
+        }
         b.node(id, &mut made);
         ops[id] = made;
     }

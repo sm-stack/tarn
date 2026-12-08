@@ -219,13 +219,14 @@ each was measured.
   lines, and the optimizer, where a side is found per `ite`, about 100
   to 150 (estimated from reading `follow`'s case for a branch, and
   `fork` and `emit_with`; nothing was built).
-- Not done: a branch on an argument word as it is, in the kernel's own
-  code. `choose up x y` with `up` a word of the call's data is refused
-  (`no stack arrangement within reach`), by the tool before and after:
-  a word is loaded where its first reader is, and a branch is no
-  reader that loads. In a function the word is a parameter and the
-  branch is laid out. Met in a piece cut from the trial, not in a
-  function held out, whose tests are all computed.
+- Was not done, and is built since (2026-12-08, below): a branch on an
+  argument word as it is, in the kernel's own code. `choose up x y`
+  with `up` a word of the call's data was refused (`no stack
+  arrangement within reach`), by the tool before and after: a word is
+  loaded where its first reader is, and a branch was no reader that
+  loads. In a function the word is a parameter and the branch is laid
+  out. Met in a piece cut from the trial, not in a function held out,
+  whose tests are all computed.
 - The time to build, the binary before and the one after, one after the
   other, each directory's `adder lean` commands, user seconds, twice:
   `tests/control` 3.65 and 3.61, then 3.93 and 3.80; `examples/sphincs`
@@ -233,6 +234,85 @@ each was measured.
   54.30, then 58.72 and 55.54; `examples/math` 19.52 and 19.78, then
   20.28 and 19.84. No difference above what two runs of one binary
   differ by: the first run shared the machine with a compile.
+
+## A branch on a word of the call as it is (2026-12-08)
+
+`if x = 0 then ... else ...` with `x` a word of the call's data, and
+`choose up x y` with `up` one, in the kernel's own code. The first
+user's function met it (`testing.md`) and was written around it.
+
+- What stopped it. A word of the call's data is loaded by the operation
+  that first reads it (`Builder::emit`, through `load`). A branch asks
+  only that its test be on top (`branch_ops`) and loaded nothing, so a
+  test that is such a word, read by nothing before, was asked of a
+  stack that does not hold it. In the copy as written every occurrence
+  of a word is a node of its own, so there the test never has another
+  reader. Seen with a print in a scratch copy of the optimizer: that
+  function's first source stops at a requirement of the test's node
+  with two values on the stack, neither of them it.
+- The change, 6 lines of `structured.rs` (4 of code, 2 of comment):
+  `build_ops` gives an `ite` whose test is a word not yet loaded the
+  load as its own operation, and `fork` runs a branch's own operations
+  before it asks for the test. `Gen.lean`, `Check.lean` and
+  `Sound.lean` are not touched: a CALLDATALOAD before a JUMPI is code
+  the checker followed already.
+- The artifacts: every file the `regen` targets write comes out of the
+  binary with it as the bytes kept, 317 files of 64 codes in the 14
+  directories of `examples/` and `tests/` (`cmp` of each).
+- The function as first written (`if x = 0`), by the binary before and
+  the one after: refused (`no copy of the kernel could be laid out`),
+  then 7,421 B and 8,159 gas in the model. `Gen` passes, the proof file
+  builds in 41 s with `pow_bytecode` stated of the function as first
+  written and its axioms pinned, and two tampered codes are refused.
+  The source written around it (`if wiszero x = 0`, the sides
+  exchanged) builds to the same 7,422 B and 8,169 as before. In revm,
+  every call agreeing with the baseline and at its model's price
+  (`evmrun diff`, and `evmrun cost` with `path:any`):
+
+  | Calls | Baseline (solc) | Written around | As first written |
+  |---|---:|---:|---:|
+  | 5,000 random triples of 128 bits, the mean (loses) | 7,454 | 7,807 | 7,795 |
+  | the edges, the mean (loses) | 3,979 | 4,421 | 4,414 |
+  | `x` and `y` zero: reverts | 416 | 222 | 220 |
+  | `x` zero: returns zero | 463 | 268 | 268 |
+  | `z` zero: reverts | 333 | 172 | 172 |
+  | `x` = 2^128 - 1, `y` = `z` = 1 | 9,492 | 7,700 | 7,688 |
+  | `x` = 1, `y` = 2^128 - 1, `z` = 1 (loses) | 4,022 | 5,947 | 5,935 |
+  | `x` = 1, `y` = `z` = 1 (loses) | 5,597 | 7,905 | 7,893 |
+  | `x` = 2, `y` = `z` = 1 (loses) | 5,564 | 7,910 | 7,898 |
+  | `x` = 0x123456789abcdef, `y` = 3, `z` = 7 (loses) | 7,477 | 7,764 | 7,752 |
+
+  It is 12 gas less on each path that computes, and which instructions
+  those are was not looked at. The paths that lose to solc lose as
+  before (`layout.md` has why).
+- What else it lays out, of what was refused: `getNextSqrtPriceFromInput`
+  as its library writes it (a piece of the swap step, `layout.md`),
+  709 B and 638 gas in the model, the proof file `Gen` writes (1,214
+  lines) checked in 8.2 s and 1.68 GB; it was not run in revm and no
+  final theorem is stated of it. Three probes cut from that trial, 33,
+  40 and 230 B. And `LogExpMath.pow` with its functions written in
+  place, 5,214 B and 3,180 gas in the model, which stays the form not
+  kept: with its functions called it is 2,052 B and 2,571.
+- The graphs of the functions held out, each through the binary before
+  and the one after with no option given (56 graphs of the trials and
+  their pieces): the six above go from refused to laid out, 47 give
+  the same files, one is refused by both (`rpow`: a branch in a loop's
+  body), and two were not compared, the swap step whole and a graph of
+  the SPHINCS verifier with its result written out: each run was
+  stopped where the optimizer held more than 2 GB of memory. So was
+  the second run of the piece above, which is counted by its first.
+- Written around it among the functions held out: that one alone.
+  `LogExpMath.pow` begins `if y = 0` and `if x = 0` on its arguments
+  and was not: its shared copy, where a word is one node, was laid out
+  and kept, and its copy as written was refused with this message. It
+  is laid out now (2,954 B, 2,881 gas in the model) and the shared one
+  is still the one kept, to the same bytes.
+- Not done: no kernel under `tests/` takes the path, so `make check`
+  does not hold it; the one use is that function, outside the
+  repository. A kernel of `tests/control` for it is some 60 lines
+  written by hand (counted from what `sideAsk` takes there: its source,
+  statement, baseline, and its lines of the Makefile, `Export.lean` and
+  `Gen.lean`), beside the files `Gen` writes.
 
 ## Not laid out
 
