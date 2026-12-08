@@ -337,6 +337,8 @@ choice more, 1,024 ends at 10.
   `computeSwapStep` as its library writes it before the second stage is
   begun. Nothing trusted changes in either: `Prog` is the reader's, and
   the theorem states the function.
+- Decided on 2026-12-07: put off. It is for `computeSwapStep`, and a
+  function of that size has nothing to gain as a contract of its own.
 
 ### Where a choice Lean takes stands around a `wsub`
 

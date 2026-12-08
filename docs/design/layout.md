@@ -1339,6 +1339,11 @@ of the tree again.
 - Not put in. A change that widens what builds goes in when a
   held-out function needs it, and none is laid out by it. The change
   is `.context/heldout/swapstep/read-again.patch`, against `26acfc5`.
+  Decided so the same day: c stays out and the patch stays where it
+  is. The choice of one test in a region inside (below) and d are put
+  off: both are for `computeSwapStep`, and a function of that size has
+  nothing to gain as a contract of its own. The next wall taken is
+  B's.
 - What the stack holds, and what would take it off, not built and not
   counted:
   - The results of calls made before the branches their results lie

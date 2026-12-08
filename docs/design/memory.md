@@ -234,3 +234,8 @@ the write at a place computed, with J as the function to hold it to (a
 fixed length, one modulus, nothing else in its way but the table of
 roots, which `pick` holds). 1 is not worth a rule of its own: with 3 a
 table is an array no turn writes.
+
+Decided on 2026-12-07: no shape is taken now, and nothing is built. The
+array is the one shape that opens a function whole and that function is
+J alone, while it changes what a turn means. The design stays here and
+is looked at again when a second function needs it.
