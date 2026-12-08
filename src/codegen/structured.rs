@@ -11,6 +11,10 @@
 //! outer branch. A kernel that branches is also laid out with each
 //! operation moved to just before its first reader, and with the parts
 //! every hash takes stored before the first branch, and the cheapest kept.
+//! Then with the choices of one test in one region as one branch, a
+//! requirement that is such a choice tested inside the side that has
+//! something to test (`grouped`, `Asking`): kept where it is cheaper and
+//! no way through is dearer, or where nothing else was laid out.
 //!
 //! A loop keeps its state on the stack under a counter: the head tests the
 //! counter, the body is scheduled from that layout back to it with the next
@@ -122,6 +126,114 @@ pub struct Structured {
     pub marks: Vec<(usize, Mark)>,
     /// What of `gas` is paid for memory, up to the highest byte touched.
     pub memory: u64,
+    /// The same jumps as they lie inside one another (`Step`).
+    pub trace: Vec<Step>,
+}
+
+/// A jump where a call may leave the costlier path, with those laid out
+/// inside it: what `Mark` says, nested as the code is, so that two layouts
+/// of one kernel can be compared way by way (`no_way_dearer`).
+#[derive(Clone)]
+pub enum Step {
+    /// A branch on a test, an operation of the kernel: what a call saves
+    /// by the side taken and by the other (`Mark::Side`), and each side.
+    Fork { test: u32, less: (u32, u32), taken: Vec<Step>, other: Vec<Step> },
+    /// The test of a requirement, by its place among the kernel's, with
+    /// the two figures of `Mark::Revert`.
+    Revert { asked: usize, upto: u32, tail: u32 },
+    /// A jump by a table, which is not compared.
+    Ways,
+}
+
+/// Add `by` to the gas up to each requirement of `steps`.
+fn raise(steps: &mut [Step], by: u32) {
+    for step in steps {
+        match step {
+            Step::Revert { upto, .. } => *upto += by,
+            Step::Fork { taken, other, .. } => {
+                raise(taken, by);
+                raise(other, by);
+            }
+            Step::Ways => {}
+        }
+    }
+}
+
+/// Every way through `steps` and then through the lists of `rest`, the
+/// last of them first, that agrees with `known`, how each test already met
+/// went: `found` is given how the tests went, what the way saves on the
+/// costlier path, and what failing each requirement it passed costs. A
+/// test not met before is taken both ways. False where a jump by a table
+/// is met or `left` runs out.
+#[allow(clippy::too_many_arguments)]
+fn ways<'a>(steps: &'a [Step], rest: &mut Vec<&'a [Step]>, known: &mut Vec<(u32, bool)>, less: i64, reverts: &mut Vec<(usize, i64)>, left: &mut usize, found: &mut dyn FnMut(&[(u32, bool)], i64, &[(usize, i64)])) -> bool {
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    let Some((step, more)) = steps.split_first() else {
+        let Some(next) = rest.pop() else {
+            found(known, less, reverts);
+            return true;
+        };
+        let whole = ways(next, rest, known, less, reverts, left, found);
+        rest.push(next);
+        return whole;
+    };
+    match step {
+        Step::Ways => false,
+        Step::Revert { asked, upto, tail } => {
+            reverts.push((*asked, *upto as i64 + *tail as i64 - less));
+            let whole = ways(more, rest, known, less, reverts, left, found);
+            reverts.pop();
+            whole
+        }
+        Step::Fork { test, less: by, taken, other } => {
+            let fixed = known.iter().find(|(seen, _)| seen == test).map(|&(_, went)| went);
+            let mut whole = true;
+            for went in [true, false] {
+                if fixed.is_some_and(|fixed| fixed != went) {
+                    continue;
+                }
+                if fixed.is_none() {
+                    known.push((*test, went));
+                }
+                rest.push(more);
+                let (side, by) = if went { (taken, by.0) } else { (other, by.1) };
+                whole &= ways(side, rest, known, less + by as i64, reverts, left, found);
+                rest.pop();
+                if fixed.is_none() {
+                    known.pop();
+                }
+            }
+            whole
+        }
+    }
+}
+
+/// Whether no call costs more in `new` than in `old`, two layouts of one
+/// kernel: for each way through `new`, a call that returns and one that
+/// fails each requirement on the way cost no more than the cheapest call
+/// of `old` whose tests go the same; and no turn of a loop costs more.
+/// False where that cannot be told.
+fn no_way_dearer(new: &Structured, old: &Structured) -> bool {
+    if new.turns.len() != old.turns.len() || new.turns.iter().zip(&old.turns).any(|(new, old)| new > old) {
+        return false;
+    }
+    let (mut left, mut left_old, mut fine) = (1usize << 20, 1usize << 24, true);
+    let whole = ways(&new.trace, &mut Vec::new(), &mut Vec::new(), 0, &mut Vec::new(), &mut left, &mut |known, less, reverts| {
+        let (mut most, mut least): (Option<i64>, HashMap<usize, i64>) = (None, HashMap::new());
+        let whole = ways(&old.trace, &mut Vec::new(), &mut known.to_vec(), 0, &mut Vec::new(), &mut left_old, &mut |_, less, reverts| {
+            most = most.max(Some(less));
+            for &(asked, cost) in reverts {
+                let at = least.entry(asked).or_insert(cost);
+                *at = cost.min(*at);
+            }
+        });
+        let returns = most.is_some_and(|most| new.gas as i64 - less <= old.gas as i64 - most);
+        fine &= whole && returns && reverts.iter().all(|(asked, cost)| least.get(asked).is_none_or(|old| cost <= old));
+    });
+    whole && fine
 }
 
 /// What the model says of a jump where a call may go another way than the
@@ -380,9 +492,23 @@ struct Emitter<'a> {
     /// See `Structured::paths`.
     paths: Vec<u32>,
     /// The operations whose word must be nonzero, each with the data to revert
-    /// with, in the order they are to be tested; and how many are tested.
+    /// with, in the order they are to be tested.
     required: Vec<(usize, Vec<u8>)>,
-    tested: usize,
+    /// Where each is tested, and how many of each region's are (`Asking`).
+    asks: Asks,
+    asked: HashMap<usize, usize>,
+    /// The choices laid out as one branch, by the first of them, which has
+    /// the branch's sides in `arms`; the others; and the choices no join
+    /// gives a value, since only a requirement tested inside the sides
+    /// reads them.
+    members: HashMap<usize, Vec<usize>>,
+    led: HashSet<usize>,
+    loose: HashSet<usize>,
+    /// Whether the choices of one test are one branch (`Variant::together`).
+    together: bool,
+    /// See `Structured::trace`: the list being laid out last, a side's
+    /// inside the branch's.
+    trace: Vec<Vec<Step>>,
     loops: Vec<LoopIds>,
     /// The operation at which each loop is laid out: its first result.
     first: HashMap<usize, usize>,
@@ -469,9 +595,9 @@ fn revert_gas(bytes: &[u8]) -> u32 {
     gas
 }
 
-/// What the outputs reach, never following the edge from `skip.0` to its
-/// taken arm (`skip.1`) or to its other arm.
-fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
+/// What the outputs reach, never following an edge of `skip`: from the
+/// branch to its taken arm (true) or to its other arm.
+fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
     let mut live = vec![false; low.ops.len()];
     for &o in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)) {
         live[o as usize] = true;
@@ -483,10 +609,10 @@ fn reach(low: &Lowered, skip: Option<(usize, bool)>) -> Vec<bool> {
         match low.ops[id] {
             LOp::Ite(c, x, y) => {
                 live[c as usize] = true;
-                if skip != Some((id, true)) {
+                if !skip.contains(&(id, true)) {
                     live[x as usize] = true;
                 }
-                if skip != Some((id, false)) {
+                if !skip.contains(&(id, false)) {
                     live[y as usize] = true;
                 }
             }
@@ -558,13 +684,15 @@ impl<'a> Emitter<'a> {
     /// What the operations of `region` and of the sides of its branches
     /// cost, taking the costlier side of each.
     fn weight(&self, region: usize) -> u32 {
+        let tests = self.asks.get(&region).map_or(0, |asks| asks.iter().filter(|ask| matches!(ask.2, Ask::Here(_))).count() as u32);
         (0..self.low.ops.len())
             .filter(|&id| self.region[id] == region)
             .map(|id| {
                 let own: u32 = self.ops[id].iter().map(|op| op.gas).sum();
                 own + self.arms.get(&id).map_or(0, |&(taken, other)| 13 + self.weight(taken).max(self.weight(other)))
             })
-            .sum()
+            .sum::<u32>()
+            + if region == 0 { 0 } else { 14 * tests }
     }
 
     fn push_label(&mut self, label: usize) {
@@ -674,6 +802,10 @@ impl<'a> Emitter<'a> {
 
     /// Reads of each value by `region` and the arms inside it.
     fn reads(&self, region: usize, into: &mut Vec<u32>) {
+        // Each requirement tested here reads its value.
+        for ask in self.asks.get(&region).into_iter().flatten().filter(|ask| matches!(ask.2, Ask::Here(_))) {
+            into[ask.1 as usize] += 1;
+        }
         for id in 0..self.low.ops.len() {
             if self.region[id] != region {
                 continue;
@@ -687,11 +819,8 @@ impl<'a> Emitter<'a> {
                 self.enter(l).values().for_each(|v| into[v as usize] += 1);
                 self.stored_before(l).iter().flat_map(|op| op.values()).for_each(|v| into[v as usize] += 1);
             }
-            if region == 0 {
-                into[id] += self.required.iter().filter(|(node, _)| *node == id).count() as u32;
-            }
-            if let LOp::Ite(c, x, y) = self.low.ops[id] {
-                let (taken, other) = self.arms[&id];
+            // A branch, at the first of its choices.
+            if let (LOp::Ite(c, ..), Some(&(taken, other))) = (self.low.ops[id], self.arms.get(&id)) {
                 self.reads(taken, into);
                 self.reads(other, into);
                 // A chain's first branch reads the node, and the others nothing.
@@ -700,9 +829,11 @@ impl<'a> Emitter<'a> {
                     None if self.chained.contains(&id) => {}
                     None => into[c as usize] += 1,
                 }
-                for op in self.arm_end(id, x).iter().chain(&self.arm_end(id, y)) {
-                    for v in op.values() {
-                        into[v as usize] += 1;
+                for (choice, x, y) in self.chosen(id) {
+                    for op in self.arm_end(choice, x).iter().chain(&self.arm_end(choice, y)) {
+                        for v in op.values() {
+                            into[v as usize] += 1;
+                        }
                     }
                 }
             }
@@ -714,20 +845,39 @@ impl<'a> Emitter<'a> {
         vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }]
     }
 
-    /// Test the requirements that are due once operation `id` of the kernel
-    /// is computed: each in its turn, when its word is there.
-    fn due(&mut self, id: usize, pending: &mut Vec<Op>, mut at: At, need: &mut Vec<u32>) -> Result<At, String> {
-        while self.tested < self.required.len() && self.required[self.tested].0 <= id {
-            let (node, data) = self.required[self.tested].clone();
-            self.tested += 1;
-            at = self.require(node, &data, pending, at, need)?;
+    /// The choices of the branch `id` leads that its join gives a value,
+    /// each with the value of its side taken and of its other side.
+    fn chosen(&self, id: usize) -> Vec<(usize, u32, u32)> {
+        let sides = |choice: usize| match self.low.ops[choice] {
+            LOp::Ite(_, x, y) => (choice, x, y),
+            _ => panic!("operation {choice} is no branch"),
+        };
+        self.members[&id].iter().filter(|choice| !self.loose.contains(choice)).map(|&choice| sides(choice)).collect()
+    }
+
+    /// Test the requirements of `region` that are due: each in its turn,
+    /// once its value is there. `upto` is the place in the order of the
+    /// operation just done, or none at the region's start.
+    fn due(&mut self, region: usize, upto: Option<usize>, pending: &mut Vec<Op>, mut at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        loop {
+            let done = self.asked.get(&region).copied().unwrap_or(0);
+            let Some(&(asked, value, Ask::Here(after))) = self.asks.get(&region).and_then(|asks| asks.get(done)) else { break };
+            if after.is_some_and(|after| upto.is_none_or(|upto| upto < after)) {
+                break;
+            }
+            self.asked.insert(region, done + 1);
+            at = self.require(asked, value, pending, at, need)?;
         }
         Ok(at)
     }
 
-    /// Test the requirement on `id`: jump over a REVERT with `data` where it holds.
-    fn require(&mut self, id: usize, data: &[u8], pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
-        pending.extend(self.branch_ops(id as u32));
+    /// Test requirement `asked` on `value`, its node or what its node is
+    /// on this side of a branch: jump over a REVERT with its data where it
+    /// holds.
+    fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+        let (id, data) = self.required[asked].clone();
+        let data = &data[..];
+        pending.extend(self.branch_ops(value));
         let at = self.run(&std::mem::take(pending), at, need)?;
         let holds = self.label();
         self.push_label(holds);
@@ -754,6 +904,7 @@ impl<'a> Emitter<'a> {
         self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
         self.code.push(0xfd);
         self.marks.push((jumpi, Mark::Revert(at.cost + 13, revert_gas(&self.code[before..]))));
+        self.trace.last_mut().expect("a list of steps").push(Step::Revert { asked, upto: at.cost + 13, tail: revert_gas(&self.code[before..]) });
         self.place(holds);
         // PUSH2, JUMPI and the JUMPDEST.
         Ok(At { stack: at.stack, cost: at.cost + 14 })
@@ -959,8 +1110,10 @@ impl<'a> Emitter<'a> {
     /// laid out, up to the branch `last` if one is named: where the code
     /// then stands, and the operations not yet scheduled.
     fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(At, Vec<Op>), String> {
-        for id in self.order.clone() {
-            if self.region[id] != region {
+        at = self.due(region, None, &mut pending, at, need)?;
+        for (place, id) in self.order.clone().into_iter().enumerate() {
+            // A choice another leads is made where that one is.
+            if self.region[id] != region || self.led.contains(&id) {
                 continue;
             }
             if last == Some(id) {
@@ -975,9 +1128,7 @@ impl<'a> Emitter<'a> {
             }
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 pending.extend(self.ops[id].iter().cloned());
-                if region == 0 {
-                    at = self.due(id, &mut pending, at, need)?;
-                }
+                at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
             }
             // A branch whose sides meet here.
@@ -989,9 +1140,7 @@ impl<'a> Emitter<'a> {
             let cost = join.costs.iter().max().expect("a branch has sides") + 1;
             at = At { stack: join.meet.expect("the sides of a branch meet"), cost };
             *need = join.after;
-            if region == 0 {
-                at = self.due(id, &mut pending, at, need)?;
-            }
+            at = self.due(region, Some(place), &mut pending, at, need)?;
         }
         Ok((at, pending))
     }
@@ -1007,11 +1156,19 @@ impl<'a> Emitter<'a> {
         if let Some(switch) = self.switches.get(&id).cloned() {
             return self.switch(switch, pending, at, need, tail, join, falls);
         }
-        let LOp::Ite(c, x, y) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
         pending.extend(self.branch_ops(c));
         let at = self.run(&pending, at, need)?;
 
         let (taken, other) = self.arms[&id];
+        let chosen = self.chosen(id);
+        // The requirements next in turn that its sides test.
+        let home = self.region[id];
+        let done = self.asked.get(&home).copied().unwrap_or(0);
+        let inside: Vec<usize> = self.asks.get(&home).map_or(Vec::new(), |asks| asks[done..].iter().take_while(|ask| ask.2 == Ask::Inside(id)).map(|ask| ask.0).collect());
+        if !inside.is_empty() {
+            self.asked.insert(home, done + inside.len());
+        }
         let to_taken = self.label();
         self.push_label(to_taken);
         self.cut(&format!("FORK {}", self.position[c as usize]));
@@ -1023,44 +1180,77 @@ impl<'a> Emitter<'a> {
         let (mut in_taken, mut in_other) = (vec![0u32; need.len()], vec![0u32; need.len()]);
         self.reads(taken, &mut in_taken);
         self.reads(other, &mut in_other);
-        for op in self.arm_end(id, x) {
-            op.values().for_each(|v| in_taken[v as usize] += 1);
-        }
-        for op in self.arm_end(id, y) {
-            op.values().for_each(|v| in_other[v as usize] += 1);
+        for &(choice, x, y) in &chosen {
+            for op in self.arm_end(choice, x) {
+                op.values().for_each(|v| in_taken[v as usize] += 1);
+            }
+            for op in self.arm_end(choice, y) {
+                op.values().for_each(|v| in_other[v as usize] += 1);
+            }
         }
         let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
         let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
-        let ends = |e: &Self, value: u32| e.arm_end(id, value).into_iter().chain(tail.iter().cloned()).collect::<Vec<Op>>();
+        // Each choice's value on a side takes the choice's name.
+        let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
         let (heavy, light) = (self.weight(other), self.weight(taken));
         let apart = if self.opt.fall_cheap { heavy < light } else { heavy > light };
 
         // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
         self.plan.push("ELSE".into());
+        let (marks_other, apart_other) = (self.marks.len(), self.apart.len());
+        self.trace.push(Vec::new());
         let start = At { stack: at.stack.clone(), cost: at.cost + 13 };
-        self.side(other, start, &mut need_other, Vec::new(), ends(self, y), join, apart && falls)?;
+        self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
+        let mut steps_other = self.trace.pop().expect("the side's steps");
         let between = join.costs.len();
 
         self.plan.push("THEN".into());
+        let (marks_taken, apart_taken) = (self.marks.len(), self.apart.len());
         if apart {
             self.set_apart();
         }
         self.place(to_taken);
+        self.trace.push(Vec::new());
         let start = At { stack: at.stack, cost: at.cost + 14 };
-        self.side(taken, start, &mut need_taken, Vec::new(), ends(self, x), join, !apart && falls)?;
-        if apart {
-            self.rejoin();
-        }
+        self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+        let mut steps_taken = self.trace.pop().expect("the side's steps");
         // What each side costs at most, to where the sides meet: a call
         // that goes the cheaper way costs that much less than the model's.
         let most = |costs: &[u32]| costs.iter().copied().max().expect("a side has a way through");
         let (not_taken, is_taken) = (most(&join.costs[from..between]), most(&join.costs[between..]));
         let top = not_taken.max(is_taken);
-        self.marks[mark].1 = Mark::Side(top - is_taken, top - not_taken);
+        let less = (top - is_taken, top - not_taken);
+        self.marks[mark].1 = Mark::Side(less.0, less.1);
+        // A requirement tested inside a side: the gas up to it is the
+        // side's own, and a run is held to the costlier way's price,
+        // which is that and what a call saves by taking the side.
+        self.dearer(marks_other..marks_taken, apart_other..apart_taken, less.1, &mut steps_other);
+        self.dearer(marks_taken..self.marks.len(), apart_taken..self.apart.len(), less.0, &mut steps_taken);
+        if apart {
+            self.rejoin();
+        }
+        self.trace.last_mut().expect("a list of steps").push(Step::Fork { test: c, less, taken: steps_taken, other: steps_other });
 
-        // Whether both sides hold a word as it is, or a field element.
-        self.plan.push(format!("JOIN {}", self.position[id]));
+        // The choices the join gives a value, and after them the
+        // requirements the sides tested.
+        let nodes = |ids: &mut dyn Iterator<Item = usize>| ids.map(|id| self.position[id].to_string()).collect::<Vec<_>>().join(" ");
+        let asked = if inside.is_empty() { String::new() } else { format!(" ; {}", nodes(&mut inside.iter().map(|&asked| self.required[asked].0))) };
+        self.plan.push(format!("JOIN {}{asked}", nodes(&mut chosen.iter().map(|choice| choice.0))));
         Ok(())
+    }
+
+    /// The requirements tested in the code of `marks` and in the pieces
+    /// `apart` laid apart, with `steps` the same as they nest: the gas up
+    /// to each is `by` more.
+    fn dearer(&mut self, marks: std::ops::Range<usize>, apart: std::ops::Range<usize>, by: u32, steps: &mut [Step]) {
+        let add = |mark: &mut (usize, Mark)| {
+            if let Mark::Revert(upto, _) = &mut mark.1 {
+                *upto += by;
+            }
+        };
+        self.marks[marks].iter_mut().for_each(add);
+        self.apart[apart].iter_mut().flat_map(|apart| apart.marks.iter_mut()).for_each(add);
+        raise(steps, by);
     }
 
     /// A chain of tests of one node, after the operations `pending`: the
@@ -1230,6 +1420,7 @@ impl<'a> Emitter<'a> {
         let top = most.iter().copied().max().expect("a chain has sides");
         let ways = (0..sides.len()).map(|j| (if direct[j] { join.label } else { labels[j] }, top - most[j])).collect();
         self.marks.push((jump_at, Mark::Ways(ways)));
+        self.trace.last_mut().expect("a list of steps").push(Step::Ways);
         if direct.iter().any(|&d| d) {
             let to = |j: usize| if direct[j] { join.label } else { labels[j] };
             let side_of = |value: usize| switch.links.iter().position(|link| link.1 == value).unwrap_or(depth);
@@ -1272,10 +1463,25 @@ impl<'a> Emitter<'a> {
     /// from it: that branch's sides go where this one would.
     fn side(&mut self, region: usize, at: At, need: &mut Vec<u32>, first: Vec<Op>, tail: Vec<Op>, join: &mut Join, falls: bool) -> Result<(), String> {
         let last = self.order.iter().rev().copied().find(|&id| self.region[id] == region);
-        let inner = last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32]));
+        let inner = match self.together {
+            false => last.filter(|&id| self.arms.contains_key(&id) && tail.first().is_some_and(|op| op.req == [id as u32])),
+            // With several choices to a branch: the branch the side's last
+            // operation belongs to, where nothing else of the side follows
+            // its first choice, no requirement waits for its join, and it
+            // is no jump by a table.
+            true => self.members.iter().find(|(_, group)| last.is_some_and(|last| group.contains(&last))).map(|(&leader, _)| leader).filter(|leader| {
+                let place = |id: usize| self.order.iter().position(|&at| at == id).expect("an operation of the order");
+                let alone = self.order[place(*leader) + 1..].iter().all(|id| self.region[*id] != region || self.members[leader].contains(id));
+                let waits = self.asks.get(&region).is_some_and(|asks| asks.iter().any(|ask| matches!(ask.2, Ask::Here(Some(after)) if after >= place(*leader))));
+                alone && !waits && !self.switches.contains_key(leader)
+            }),
+        };
         let (at, mut pending) = self.steps_of(region, at, need, inner, first)?;
         if let Some(id) = inner {
             return self.fork(id, pending, at, need, &tail, join, falls);
+        }
+        if self.asks.get(&region).is_some_and(|asks| self.asked.get(&region).copied().unwrap_or(0) < asks.len()) {
+            return Err("a side of a branch ends before a requirement it is to test".into());
         }
         pending.extend(tail);
         let at = self.run(&pending, at, need)?;
@@ -1455,7 +1661,7 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
     let none_dearer = |new: &Structured, old: &Structured| new.paths.len() == old.paths.len() && new.paths.iter().zip(&old.paths).all(|(new, old)| new <= old);
     let mut best = as_written;
     let first: Option<(u64, Vec<u32>)> = best.as_ref().ok().map(|built| (built.gas, built.paths.clone()));
-    let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0 });
+    let all = (1..8).map(|bits| Variant { late: bits & 1 != 0, ahead: bits & 2 != 0, ways: bits & 4 != 0, together: false });
     for variant in all {
         let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, variant) else { continue };
         if best.as_ref().map_or(true, |kept| price(&built) < price(kept) && (built.gas < kept.gas || none_dearer(&built, kept))) {
@@ -1478,7 +1684,29 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
             best = Ok(built);
         }
     }
-    best
+    // Then with the choices of one test as one branch, in the order as
+    // written and with the parts stored ahead or not: taken where nothing
+    // else was laid out, or where it is cheaper by the same price and no
+    // way through, a call that returns or one that fails a requirement,
+    // costs more than in what was kept without it.
+    let mut one: Option<Structured> = None;
+    for ahead in [false, true] {
+        let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, Variant { ahead, together: true, ..Variant::default() }) else { continue };
+        let better = match &best {
+            Ok(kept) => price(&built) < price(kept) && no_way_dearer(&built, kept),
+            Err(_) => true,
+        };
+        if better && one.as_ref().is_none_or(|one| price(&built) < price(one)) {
+            let was = best.as_ref().map_or(String::new(), |kept| format!(", {} to {}", kept.gas, built.gas));
+            let with = if ahead { ", and the parts every hash takes stored before the first branch" } else { "" };
+            built.notes = vec![format!("laid out with the choices of one test as one branch{with}{was}")];
+            one = Some(built);
+        }
+    }
+    match one {
+        Some(built) => Ok(built),
+        None => best,
+    }
 }
 
 /// How a kernel that branches is laid out, other than as it is written.
@@ -1496,6 +1724,11 @@ struct Variant {
     /// A chain of tests of one node against numbers is one JUMP to a place
     /// read from a table (`Switch`).
     ways: bool,
+    /// The choices of one test in one region are one branch, laid where
+    /// the first of them is, and a requirement that is such a choice is
+    /// tested inside the side that has something to test (`grouped`,
+    /// `Asking`).
+    together: bool,
 }
 
 /// A chain of tests of one node against numbers below 32, `ite (eq n c0)
@@ -1755,6 +1988,187 @@ fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops:
     }
 }
 
+/// The region of each operation, and the two sides of each branch by its
+/// first choice: (taken where nonzero, the other). A side is what the
+/// outputs reach only through that edge of the branch's choices, and an
+/// operation in several sides belongs to the smallest, the innermost.
+fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> (Vec<usize>, HashMap<usize, (usize, usize)>) {
+    let n = low.ops.len();
+    let mut region = vec![0usize; n];
+    let mut size = vec![usize::MAX; n];
+    let mut arms = HashMap::new();
+    let mut regions = 1;
+    for group in groups {
+        for taken in [true, false] {
+            let skip: Vec<(usize, bool)> = group.iter().map(|&id| (id, taken)).collect();
+            let without = reach(low, &skip);
+            let arm: Vec<usize> = (0..n).filter(|&i| all[i] && !without[i]).collect();
+            for &i in &arm {
+                if arm.len() < size[i] {
+                    size[i] = arm.len();
+                    region[i] = regions;
+                }
+            }
+            regions += 1;
+        }
+        arms.insert(group[0], (regions - 2, regions - 1));
+    }
+    (region, arms)
+}
+
+/// The choices of one test in one region as one branch, laid where the
+/// first of them is: a choice joins the first group of its test and region
+/// whose leader comes after everything its sides read of that region. The
+/// regions are those the groups so far give, so this is done again till
+/// the groups stay; none where they do not, or do not end in one region
+/// each.
+fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>) -> Option<Vec<Vec<usize>>> {
+    let mut groups = alone;
+    for _ in 0..8 {
+        let (region, arms) = sides(low, all, &groups);
+        let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
+        let mut next: Vec<Vec<usize>> = Vec::new();
+        let mut open: HashMap<(usize, u32), Vec<usize>> = HashMap::new();
+        for id in (0..low.ops.len()).filter(|&id| all[id]) {
+            let LOp::Ite(c, x, y) = low.ops[id] else { continue };
+            let home = region[id];
+            let mut above = vec![home];
+            while let Some(&ite) = owner.get(above.last().expect("it starts with one")) {
+                above.push(region[ite]);
+            }
+            // The latest operation of its region that its sides read: what
+            // lies deeper is theirs, and what lies above is there already.
+            let (mut latest, mut seen, mut todo) = (None, HashSet::new(), vec![c, x, y]);
+            while let Some(v) = todo.pop() {
+                if !seen.insert(v) {
+                    continue;
+                }
+                if region[v as usize] == home {
+                    latest = latest.max(Some(v as usize));
+                } else if !above.contains(&region[v as usize]) {
+                    match low.ops[v as usize] {
+                        LOp::Ite(c, x, y) => todo.extend([c, x, y]),
+                        LOp::LoopOut(l, _) => todo.extend(low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count)),
+                        op => todo.extend(op.reads(low.word[v as usize]).into_iter().map(|(x, _)| x)),
+                    }
+                }
+            }
+            let found = open.entry((home, c)).or_default();
+            match found.iter().copied().find(|&g| latest.is_none_or(|latest| latest < next[g][0])) {
+                Some(g) => next[g].push(id),
+                None => {
+                    found.push(next.len());
+                    next.push(vec![id]);
+                }
+            }
+        }
+        if next == groups {
+            return groups.iter().all(|group| group.iter().all(|&id| region[id] == region[group[0]])).then_some(groups);
+        }
+        groups = next;
+    }
+    None
+}
+
+/// How a requirement is tested in a region of the code.
+#[derive(Clone, Copy, PartialEq)]
+enum Ask {
+    /// Here, once the operation at this place in the order is done; where
+    /// none, from the region's start.
+    Here(Option<usize>),
+    /// Inside the sides of the branch this choice leads.
+    Inside(usize),
+}
+
+/// Each region's requirements in their order: the requirement's place
+/// among the kernel's, the value tested for it, and how.
+type Asks = HashMap<usize, Vec<(usize, u32, Ask)>>;
+
+/// Where each requirement is tested (`lay`).
+struct Asking<'a> {
+    low: &'a Lowered,
+    region: &'a [usize],
+    arms: &'a HashMap<usize, (usize, usize)>,
+    members: &'a HashMap<usize, Vec<usize>>,
+    led: &'a HashSet<usize>,
+    order: &'a [usize],
+    /// Whether a side of a branch may test a requirement.
+    inside: bool,
+    asks: Asks,
+}
+
+impl Asking<'_> {
+    /// The requirements of `queue`, each with the value region `which`
+    /// would test for it, in the order they must be tested. One is tested
+    /// once its value is made and those before it are tested. Where the
+    /// next to be tested are choices of a branch about to be laid, each
+    /// with sides that are a value or a number that is not zero, the sides
+    /// test them: the side with a value tests that, and the side with the
+    /// number has nothing to test. A requirement that another, no choice
+    /// of the branch, comes before is tested after the branch, on the
+    /// value the join gives it.
+    fn lay(&mut self, which: usize, queue: Vec<(usize, u32)>) -> Result<(), String> {
+        let (order, members, region) = (self.order, self.members, self.region);
+        let place = |id: usize| order.iter().position(|&at| at == id).expect("an operation of the order");
+        // Where a value is made: by its own operation, or its branch.
+        let made = |v: u32| {
+            let leader = members.iter().find(|(_, group)| group.contains(&(v as usize))).map_or(v as usize, |(&leader, _)| leader);
+            (region[v as usize] == which).then(|| place(leader))
+        };
+        let (mut out, mut next) = (Vec::new(), 0);
+        let here = |next: &mut usize, out: &mut Vec<(usize, u32, Ask)>, upto: Option<usize>| {
+            while *next < queue.len() && made(queue[*next].1).is_none_or(|made| upto.is_some_and(|upto| made <= upto)) {
+                out.push((queue[*next].0, queue[*next].1, Ask::Here(upto)));
+                *next += 1;
+            }
+        };
+        here(&mut next, &mut out, None);
+        let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
+        for id in mine {
+            if self.led.contains(&id) {
+                continue;
+            }
+            if let (true, Some(group)) = (self.inside, members.get(&id)) {
+                let (taken, other) = self.arms[&id];
+                let (mut in_taken, mut in_other) = (Vec::new(), Vec::new());
+                while next < queue.len() {
+                    let (k, v) = queue[next];
+                    let LOp::Ite(_, x, y) = self.low.ops[v as usize] else { break };
+                    let (Some(x), Some(y)) = (self.side_asks(x), self.side_asks(y)) else { break };
+                    if !group.contains(&(v as usize)) {
+                        break;
+                    }
+                    in_taken.extend(x.map(|x| (k, x)));
+                    in_other.extend(y.map(|y| (k, y)));
+                    out.push((k, v, Ask::Inside(id)));
+                    next += 1;
+                }
+                self.lay(taken, in_taken)?;
+                self.lay(other, in_other)?;
+            }
+            here(&mut next, &mut out, Some(place(id)));
+        }
+        if next < queue.len() {
+            return Err("a requirement is asked of a value its side does not make".into());
+        }
+        if !out.is_empty() {
+            self.asks.insert(which, out);
+        }
+        Ok(())
+    }
+
+    /// What a side tests for a requirement whose value there is `value`:
+    /// nothing where that is a number other than zero, else the value. None
+    /// for a zero: such a requirement is no side's to test.
+    fn side_asks(&self, value: u32) -> Option<Option<u32>> {
+        match self.low.ops[value as usize] {
+            LOp::Num(c) => (!c.is_zero()).then_some(None),
+            LOp::Const(c) => (!c.is_zero() && c < self.low.modulus).then_some(None),
+            _ => Some(Some(value)),
+        }
+    }
+}
+
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
@@ -1895,34 +2309,19 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         b.spilled.insert(id, 32 * (kept_from + i));
     }
 
-    // An arm is what the outputs reach only through one edge of an `Ite`.
-    // A node in several arms belongs to the smallest, the innermost.
-    let all = reach(low, None);
-    let mut region = vec![0usize; n];
-    let mut size = vec![usize::MAX; n];
-    let mut arms = HashMap::new();
-    let mut regions = 1;
-    for id in 0..n {
-        let LOp::Ite(c, ..) = low.ops[id] else { continue };
-        if !all[id] {
-            continue;
-        }
-        for taken in [true, false] {
-            let without = reach(low, Some((id, taken)));
-            let arm: Vec<usize> = (0..n).filter(|&i| all[i] && !without[i]).collect();
-            for &i in &arm {
-                if arm.len() < size[i] {
-                    size[i] = arm.len();
-                    region[i] = regions;
-                }
-            }
-            regions += 1;
-        }
-        if matches!(low.ops[c as usize], LOp::Const(_)) {
-            return Err("a branch on a constant".into());
-        }
-        arms.insert(id, (regions - 2, regions - 1));
+    // An arm is what the outputs reach only through one edge of an `Ite`,
+    // or of every `Ite` laid out as one branch with it (`grouped`). A node
+    // in several arms belongs to the smallest, the innermost.
+    let all = reach(low, &[]);
+    let alone: Vec<Vec<usize>> = (0..n).filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))).map(|id| vec![id]).collect();
+    if alone.iter().any(|ite| matches!(low.ops[ite[0]], LOp::Ite(c, ..) if matches!(low.ops[c as usize], LOp::Const(_)))) {
+        return Err("a branch on a constant".into());
     }
+    let groups = match variant.together {
+        true => grouped(low, &all, alone).ok_or("the choices of one test do not settle into branches")?,
+        false => alone,
+    };
+    let (mut region, arms) = sides(low, &all, &groups);
 
     // A call is one operation that leaves every result, made where the
     // first of them is. Where another result lies on a side that place is
@@ -1972,6 +2371,12 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
     }
 
+    if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
+        return Err("the choices of one branch do not lie in one region".into());
+    }
+    let members: HashMap<usize, Vec<usize>> = groups.iter().map(|group| (group[0], group.clone())).collect();
+    let led: HashSet<usize> = groups.iter().flat_map(|group| group[1..].iter().copied()).collect();
+
     // An input is loaded where it is first read if every reader is a plain
     // operation of one region: then the first reader comes before the others
     // on every path. Any other input is loaded before everything.
@@ -2013,10 +2418,37 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }
     let pins: HashSet<u32> = (0..n as u32).filter(|&id| matches!(low.ops[id as usize], LOp::Const(_) | LOp::Num(_)) && b.pinned(id)).collect();
     b.regions = region.clone();
+    if variant.together && (variant.late || variant.ways) {
+        return Err("the choices of one test as one branch are laid out in the order as written, with no jump by a table".into());
+    }
     let order: Vec<usize> = match variant.late {
         true => late_order(low, &region, &arms).ok_or("the order as written is the only one")?,
         false => (0..n).collect(),
     };
+    // Where each requirement is tested: after the operation that makes its
+    // node, or inside the sides of the branch that chooses it.
+    let mut asking = Asking { low, region: &region, arms: &arms, members: &members, led: &led, order: &order, inside: variant.together, asks: HashMap::new() };
+    asking.lay(0, low.requires.iter().enumerate().map(|(k, &(node, _))| (k, node)).collect())?;
+    let asks = asking.asks;
+    if variant.together && groups.iter().all(|group| group.len() == 1) && asks.values().flatten().all(|ask| matches!(ask.2, Ask::Here(_))) {
+        return Err("no two choices of one test, and no requirement a side of a branch asks".into());
+    }
+    // A choice no join gives a value: every reader of it is a requirement
+    // tested inside its sides, or the side of such a choice.
+    let mut loose: HashSet<usize> = HashSet::new();
+    for id in (0..n).rev().filter(|&id| all[id] && matches!(low.ops[id], LOp::Ite(..))) {
+        let read = |by: usize| match low.ops[by] {
+            LOp::Ite(c, x, y) => [c, x, y].iter().enumerate().filter(|&(i, &v)| v as usize == id && !(i > 0 && loose.contains(&by))).count(),
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count).filter(|&&v| v as usize == id).count(),
+            op => op.reads(low.word[by]).iter().filter(|(v, _)| *v as usize == id).count(),
+        };
+        let reads: usize = (0..n).filter(|&by| all[by]).map(read).sum::<usize>() + low.outputs.iter().filter(|&&o| o as usize == id).count();
+        let here = asks.values().flatten().filter(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Here(_))).count();
+        let inside = asks.values().flatten().any(|ask| ask.1 as usize == id && matches!(ask.2, Ask::Inside(_)));
+        if inside && reads + here == 0 {
+            loose.insert(id);
+        }
+    }
     if variant.ahead {
         let ahead = parts_ahead(low, &region, &fed);
         if ahead.is_empty() {
@@ -2044,7 +2476,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     let regions: BTreeSet<usize> = region.iter().copied().collect();
     for which in regions {
         let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
-        let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id);
+        let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
         stores_early(&b, &mine, &stays, &mut ops);
     }
     // Each call by its place among the calls, with the function's number.
@@ -2329,7 +2761,13 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         arms,
         pins,
         required: low.requires.iter().map(|(node, data)| (*node as usize, data.clone())).collect(),
-        tested: 0,
+        asks,
+        asked: HashMap::new(),
+        members,
+        led,
+        loose,
+        together: variant.together,
+        trace: vec![Vec::new()],
         turns: vec![0; loops.len()],
         pairs,
         paths: Vec::new(),
@@ -2449,5 +2887,5 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             mark => (at, mark),
         })
         .collect();
-    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory })
+    Ok(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps") })
 }

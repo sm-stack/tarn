@@ -126,11 +126,14 @@ tamper: lean
 	cd formal && $(GEN) land-ways tamper-calls Control.LandWaysCallsTamper ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.plan LandWaysCallsTamper.lean join mask table places node beside bounds place region return result
 	cd formal && $(GEN) land-ways tamper-facts Control.LandWaysFactsTamper Control.LandWaysArtifact ../artifacts/land-ways.hex ../artifacts/land-ways.ir ../artifacts/land-ways.facts LandWaysFactsTamper.lean
 	cd formal && lake env lean LandWaysCallsTamper.lean && lake env lean LandWaysFactsTamper.lean
-	# A value and a condition one test chooses, a call on a side: the call
-	# is made before the two branches, in a function and in the kernel's
-	# own code. The cases of a call and of a branch in a function, and the
-	# facts of the kernel of words.
-	cd formal && $(GEN) pick-pair tamper-calls Control.PickPairCallsTamper ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.plan PickPairCallsTamper.lean branch return result
+	# A value and a condition one test chooses, a call on a side: one
+	# branch for the two, the call on its side and the requirement tested
+	# on each, in a function and in the kernel's own code. The cases of a
+	# call and of a branch in a function, the facts of the kernel of
+	# words, and what only one branch for several choices gives rise to:
+	# a side that tests another word than the requirement it is to test,
+	# and a join that says the two choices lie in each other's slot.
+	cd formal && $(GEN) pick-pair tamper-calls Control.PickPairCallsTamper ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.plan PickPairCallsTamper.lean branch return result asked slots
 	cd formal && $(GEN) pick-pair tamper-facts Control.PickPairFactsTamper Control.PickPairArtifact ../artifacts/pick-pair.hex ../artifacts/pick-pair.ir ../artifacts/pick-pair.facts PickPairFactsTamper.lean
 	cd formal && lake env lean PickPairCallsTamper.lean && lake env lean PickPairFactsTamper.lean
 	# One condition required twice: the facts of its kernel of words, a
@@ -138,9 +141,12 @@ tamper: lean
 	cd formal && $(GEN) ask-twice tamper-facts Control.AskTwiceFactsTamper Control.AskTwiceArtifact ../artifacts/ask-twice.hex ../artifacts/ask-twice.ir ../artifacts/ask-twice.facts AskTwiceFactsTamper.lean
 	cd formal && lake env lean AskTwiceFactsTamper.lean
 	# A choice between outcomes: the facts of its kernel of words, where a
-	# side's requirement is a choice of the condition and 1.
+	# side's requirement is a choice of the condition and 1; and, each
+	# side testing its own requirement inside the one branch, a side that
+	# tests another word.
 	cd formal && $(GEN) side-ask tamper-facts Control.SideAskFactsTamper Control.SideAskArtifact ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.facts SideAskFactsTamper.lean
-	cd formal && lake env lean SideAskFactsTamper.lean
+	cd formal && $(GEN) side-ask tamper-calls Control.SideAskCallsTamper ../artifacts/side-ask.hex ../artifacts/side-ask.ir ../artifacts/side-ask.plan SideAskCallsTamper.lean asked
+	cd formal && lake env lean SideAskFactsTamper.lean && lake env lean SideAskCallsTamper.lean
 
 # The optimizer's cost model beside revm. `adder` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
@@ -150,9 +156,8 @@ tamper: lean
 # model's. The counts are those of `diff`; a chain of tests is run on words
 # below 5, which reach each of its sides, and the four counts of `landWays` on
 # words below 256, of which those that end in 255 hash three times in each.
-# `pickPair` has two branches on one test whose costlier sides are opposite
-# ones, so no call takes both and the model's figure is 3 gas above the
-# costliest call (`path:any`); each call is still held to the price of its way.
+# `pickPair` and `sideAsk` have one branch for the choices of one test, so a
+# call takes the costlier side of all of them at once.
 cost: diff
 	$(EVMRUN) cost artifacts/rounds-plain.hex artifacts/rounds-plain.gas 2 1000 $(ROUNDS) cap:1:17
 	$(EVMRUN) cost artifacts/gold-rounds.hex artifacts/gold-rounds.gas 2 1000 $(GOLD) cap:1:9
@@ -166,9 +171,9 @@ cost: diff
 	$(EVMRUN) cost artifacts/land-then.hex artifacts/land-then.gas 3 1000 $(LTHEN)
 	$(EVMRUN) cost artifacts/land-in.hex artifacts/land-in.gas 3 1000 $(LIN)
 	$(EVMRUN) cost artifacts/land-ways.hex artifacts/land-ways.gas 3 5000 $(LWAYS) cap:0:256
-	$(EVMRUN) cost artifacts/pick-pair.hex artifacts/pick-pair.gas 3 1000 $(PAIR) cap:0:4 path:any
+	$(EVMRUN) cost artifacts/pick-pair.hex artifacts/pick-pair.gas 3 1000 $(PAIR) cap:0:4
 	$(EVMRUN) cost artifacts/ask-twice.hex artifacts/ask-twice.gas 2 1000 $(ASK) cap:1:3
-	$(EVMRUN) cost artifacts/side-ask.hex artifacts/side-ask.gas 2 1000 $(SIDE) cap:0:4 cap:1:4 path:any
+	$(EVMRUN) cost artifacts/side-ask.hex artifacts/side-ask.gas 2 1000 $(SIDE) cap:0:4 cap:1:4
 
 diff: tools harness
 	# The loop that reads a table, read from a plain function: up to the

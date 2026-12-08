@@ -88,6 +88,250 @@ each was measured.
   later order and the tree's word stored ahead the function's costlier
   path went from 1,307 gas to 1,235.
 
+## One branch for the choices of one test
+
+Written on 2026-12-07 before the code, as the design; what was built
+and measured follows it.
+
+- What it is. Each `ite` was a branch of its own: k values chosen by
+  one test were k JUMPIs on it, and what two of them read on the same
+  side lay in neither side and was computed on every path. Now the
+  choices of one test in one region are a group (`together`, a way of
+  laying a kernel out like `late`, `ahead` and `ways`): one JUMPI, a
+  side that computes what any of them takes on that side, and a join
+  where each of them is a value.
+- Which choices. Those of the same test and the same region, joined to
+  the first of them in the order (the leader), where the branch is
+  laid: a later one joins if everything its sides read from outside
+  them is computed before the leader. One that reads what is computed
+  later, a call's result or a value chosen before, starts a group of
+  its own. Nothing is moved: the order as written stays, as a kernel
+  with a requirement needs.
+- The sides. A side of a group is what the outputs reach only through
+  that edge of its members, all of them at once (`reach`, with every
+  such edge left out): what two choices read on one side is in the
+  side. A call whose results lie on the same side of several choices
+  of one test is then made on that side, and not before the branches.
+- A requirement inside a side. The reader writes a requirement under
+  a choice as `ite t c 1` (`reader.md`). Where the requirements next
+  to be tested are members of the group, each with a side that is a
+  number other than zero, they are tested inside the sides: the side
+  that has `c` tests it there, with the requirement's revert, and the
+  other tests nothing. A requirement that another one, no member,
+  comes before is tested after the join as before, on the value the
+  join gives it. A member that only its requirement reads has no
+  value at the join.
+- The checker's rules are the ones there are. `chooseOk` reads each
+  slot of a join by itself, as the `ite` node whose side the slot
+  holds, so a join of several values on one test was always accepted;
+  `cforkVal` asks nothing of where a JUMPI stands. `Check.lean` and
+  `Sound.lean` are not touched.
+- What `Gen.lean` reads and writes, which is what changes:
+  - The plan's `JOIN` line names every choice the join gives a value,
+    and after a `;` the requirements tested inside the sides (`JOIN 12
+    15 ; 9 14`). A plan of one choice reads as before. `Gen` gives each
+    slot the two sides hold differently the `ite` of the line that
+    `slotChoose` accepts for both, and refuses a join with a slot none
+    fits.
+  - A `REQUIRE` inside a side finds on the stack the side's word, `c`,
+    and not the requirement's node. `Gen` reads the state at the JUMPI
+    again with that slot as the node, by `choose_sound` and the fact
+    of the branch the path took, once for each choice between `c` and
+    the node, and then `forkVal_sound` on the node as before: a piece
+    to the JUMPI (`segOk`), a `chooseOk`, and a `forkValOk` of no
+    steps.
+  - On the side that does not test it, the requirement is known: its
+    node is the `ite` whose side here is a number that is not zero.
+    `Gen` proves that where the side begins, from the branch's fact:
+    `slotChoose_sound` with the literal's tag gives that the node's
+    value is that number, one more `chooseOk`-like check
+    (`slotChoose μ ctx t false (.is r) (.lit 1)`, by `decide +kernel`)
+    and no new rule. The fact has a name like one a test gives, and
+    `Held` and `FailsAt` take it as they take those.
+  - The join's theorem takes, beside the facts of the path before the
+    branch, one for each requirement its `JOIN` line names: each side
+    gives the one it tested or was given, and what follows the join
+    has them all. A side that has none for a requirement named is
+    refused by `Gen` ("a side neither tests nor knows").
+- The cost model. A requirement's revert inside a side is priced as
+  `evmrun` reads it: the gas up to its JUMPI at the costlier way's
+  price, which is the side's own gas and what the sides around it
+  save (`Mark::Revert`, set when each branch around it is done).
+- When it is taken. As the other ways are, by gas on the costlier
+  path over `--runs` calls and 200 a byte, and only where no way
+  through gets dearer than in the layout kept without it: each call
+  that returns and each revert, compared path by path (`Step`,
+  `no_way_dearer`), not by the list of joins, which the two layouts
+  do not share. A kernel with no two choices of one test is laid out
+  as before, to the same bytes.
+- Not done: `late` with it (the order just before a first reader
+  would have to know the groups); a choice joining a group whose
+  leader comes before something it reads, by moving that; a group
+  among the tests of a jump by a table.
+
+### Built and measured
+
+Built on 2026-12-07 as designed: `together` in `structured.rs`, and in
+`Gen.lean` the plan's `JOIN` line, a requirement read again inside a
+side (`readAs`), the fact a side is given (`Reading.given`) and the
+facts a join gains. `Check.lean` and `Sound.lean` are as they were.
+Figures are the model's (`<name>.gas`), which `evmrun diff` and
+`evmrun cost` hold every call to, unless a line says they are means of
+runs.
+
+Two artifacts changed, both of `tests/control`. Every other code, 56
+of 58 from the 28 commands of the Makefiles' `regen` targets, came out
+of the old binary (`5843c99`) and of the new one as the bytes kept
+(`cmp` of each). No artifact has a loop that changed, so no turn did.
+
+| | `pickPair` before | after | `sideAsk` before | after |
+|---|---|---|---|---|
+| Size | 146 B | 108 B | 95 B | 65 B |
+| Branches (`FORK` lines of the plan) | 4 (2 in the kernel's code, 2 in a function) | 2 | 3 | 1 |
+| Costlier path | 349 (no call takes it: 346) | 184 | 169 (163) | 88 |
+| Each way that returns | 323, 332, 337, 346 | 136, 145, 184 | 154, 163 | 82, 88 |
+| Each revert, with its data | 312 | 157, 173 | 78 (the divisor), 139 (the error) | 77, 81 (the same two) |
+| Sides (`side <pc> <less if taken> <less if not>`) | 43: 7, 0; 69: 7, 0; 110: 0, 3; 123: 12, 0 | 16: 0, 48; 84: 0, 39 | 16: 5, 0; 40: 0, 6; 70: 10, 0 | 12: 6, 0 |
+
+- No way through got dearer. In `pickPair` the dearest call after
+  costs less than the cheapest before, returning or reverting; in
+  `sideAsk` the two returns were 154 and 163 and are 82 and 88, the
+  divisor's revert is 1 less and the error's 58 less. `pickPair`
+  made both its calls before its two branches; now each is made on
+  the side that reads it, and its one requirement, a choice of two
+  conditions, is tested on each side on that side's condition (two
+  reverts where there was one). `sideAsk`'s three branches on one
+  test are one, each side testing its own requirement.
+- The model's costlier path is now one a call takes, so `path:any` is
+  gone from the two lines of `make cost`: `evmrun cost` finds 246 of
+  999 returning calls on it for `pickPair` and 625 of 802 for
+  `sideAsk`, and no way no call took.
+- Beside Solidity's (`evmrun diff`, 5,000 calls of each kind, all
+  agreeing, each call of ours at its model's price; means of the
+  runs):
+
+  | | Inputs | Solidity | Before | After |
+  |---|---|---|---|---|
+  | `pickPair` (Solidity 157 B) | any words | 305 | 330 | 159 |
+  | | first word below 4 | 288 | 334 | 149 |
+  | | first below 4, the others below 3 (1,240 revert) | 268 | 326 | 144 |
+  | `sideAsk` (Solidity 119 B) | any words (2,471 revert) | 225 | 145 | 82 |
+  | | both below 4 (966 revert) | 225 | 143 | 83 |
+
+- The proof files (`/usr/bin/time -l lake env lean`, before and
+  after): `PickPairArtifact.lean` 584 lines, 1.81 s and 1.54 GB to 537
+  lines, 1.64 s and 1.50 GB; `SideAskArtifact.lean` 257 lines, 1.30 s
+  and 1.45 GB to 207 lines, 1.21 s and 1.43 GB.
+- Tamper cases only one branch for several choices gives rise to,
+  written by `tamper-calls` and both refused:
+  - `asked` (`pickPair`, `sideAsk`): a side whose requirement tests
+    another word, by one DUP or SWAP of the piece before its JUMPI
+    changed. The piece is still checked (`segOk`), the JUMPI is no
+    test of the requirement's node as the stack stands (`cforkVal`
+    gives nothing), and the state cannot be read as one with the
+    node on top: `chooseOk` is false.
+  - `slots` (`pickPair`): a join of one branch for two choices that
+    says each lies in the other's slot. The right reading passes
+    `chooseOk` from both sides and the crossed one fails from both.
+  To find the calls of a kernel whose calls now lie inside sides,
+  `reach` in `Gen.lean` goes into a branch's sides.
+- A requirement known before a branch, or asked by two members of
+  one, is one fact at the join (`Gen` gave the join's theorem a
+  second, unused hypothesis for it: seen as four warnings on `pow`).
+- Seen in `sideAsk`'s code and not done: a side that ends at its
+  requirement's JUMPI jumps to a JUMPDEST just before the join's own
+  (1 gas, 1 byte), and the other side reaches the join by a JUMP
+  where it could fall through with the sides exchanged.
+
+Held-out functions, built again with their sources as they were
+(`testing.md`):
+
+| | Before | After |
+|---|---|---|
+| A, the Merkle path over Poseidon | 11,041 B, model 16,792 | the same bytes |
+| C, MiMC | 11,082 B, model 16,964 | the same bytes |
+| F, `pow` | 2,469 B, model 3,308 | 2,052 B, model 2,571 |
+| B, the verifier's relations | refused in both forms | refused at the same operations (it has no choice) |
+
+`pow` chooses among three logarithms and an early answer for a zero
+base or exponent, each a function called: the calls were made before
+the branches, on every path. One call each (`evmrun call`), the
+baseline behind its entry (146 gas of it the entry), the code here
+called directly:
+
+| Path | Baseline | Before | After |
+|---|---|---|---|
+| x = 1.05, y = 2 (the series near 1) | 2,022 | 2,231 | 1,701 |
+| x = 0.95, y = 2 | 2,237 | 2,241 | 1,743 |
+| x = 2, y = 3 | 2,456 | 3,182 | 2,293 |
+| x = 1e30, y = 0.5 | 2,817 | 3,190 | 2,405 |
+| x = 2^250, y = 0.9 | 2,772 | 3,146 | 2,382 |
+| x = 0.5, y = 3 | 2,760 | 3,195 | 2,338 |
+| x = 1e-9, y = 1.5 | 3,078 | 3,197 | 2,439 |
+| x = 1 wei, y = 0.9 | 3,059 | 3,199 | 2,423 |
+| y = 0 | 209 | 1,741 | 79 |
+| x = 0 | 227 | 1,818 | 97 |
+| x not below 2^255 (reverts) | 320 | 1,600 | 154 |
+| y not below its bound (reverts) | 369 | 1,665 | 177 |
+| the product above its bound (reverts) | 1,544 | 1,744 | 1,277 |
+| the product below its bound (reverts) | 1,607 | 1,747 | 1,280 |
+
+- Asked from a Solidity contract a call of ours that returns is 3,010
+  more and one that reverts 2,858 (the call, cold, and the contract's
+  own), as before the change.
+- Means over the inputs of each kind (`evmrun diff`, 40,506 calls,
+  all agreeing, each at its model's price), baseline, before, after:
+  the series near 1 2,220, 2,233, 1,756; above 2,738, 3,170, 2,378;
+  below 2,963, 3,196, 2,404; a zero 218, 1,538, 88; the three
+  reverts 320, 1,600, 154 and 369, 1,656, 177 and 1,688, 1,738,
+  1,303; the edges 1,716, 2,239, 1,420; random words 357, 1,637,
+  171.
+- It was dearer than the library on every path and is now cheaper on
+  every one, as each is called. With the library's entry taken off
+  (146) the two early answers are 16 dearer here, 79 and 97 for 63
+  and 81: this code reads its two words and returns one whatever it
+  computes. On the others it is 17 (x = 2, y = 3) to 493 cheaper less
+  the entry. The proof file is 12.9 s and 1.79 GB (15.3 s
+  and 1.81 GB before), and `pow_bytecode` rests on `propext` and
+  `Quot.sound`.
+
+What the optimizer takes, each command of every `regen` run with the
+old binary and then the new one, on a machine doing nothing else
+(seconds, old and new; `regen-both.zsh` of the scratch directory):
+
+| | Old | New |
+|---|---|---|
+| `examples/algebra`, 8 kernels | 12.0 | 12.1 |
+| `examples/babyjubjub`, 4 | 25.5 | 25.7 |
+| `examples/calldata`, 2 and the 4 with loops | 329.5 | 328.0 |
+| `examples/math`, 8 | 31.0 | 31.1 |
+| `examples/merkle`, 2 and the 3 with loops | 309.6 | 310.3 |
+| `examples/poseidon` | 260.7 | 252.3 |
+| `examples/poseidon2` | 83.2 | 84.0 |
+| `examples/sphincs` | 47.2 | 48.0 |
+| `examples/starknet`, 2 | 56.3 | 55.7 |
+| `tests/control`, 15 | 23.9 | 24.1 |
+| `tests/hash`, 3 | 119.6 | 122.3 |
+| `tests/straight`, 3 | 14.3 | 14.3 |
+| All | 1,312.8 | 1,307.9 |
+| A (held out) | 153.5 | 155.8 |
+| C | 41.4 | 41.1 |
+| F, `pow` | 5.8 | 8.9 |
+
+- A unit with no two choices of one test and no requirement a side
+  asks is refused for this layout before any search, so it costs
+  nothing: every line but the last is within 3.3% either way. `pow`
+  has such choices in its own code and in two functions, and each is
+  laid out twice more (the parts of a hash stored ahead or not): 3.1
+  s of 8.9.
+- A first run of this table, made while Lean processes left by a
+  probe were still running, gave 347 and 480 s for the loops of
+  `examples/calldata`: not the binaries, as this run shows.
+- B was built again in both forms and is refused at the same
+  operations after 95 s (called) and 186 s (written out).
+- `make check` after it: 363 s and 2.97 GB at its peak (`/usr/bin/time
+  -l`), with the Lean files that import `Gen.lean` built again.
+
 ## A chain of tests as a jump by a table
 
 - A chain of tests of one node against numbers below 32, `choose (weq n

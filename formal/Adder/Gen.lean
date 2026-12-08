@@ -1044,7 +1044,10 @@ The generator follows it with the checker to find each state. -/
 
 inductive Plan where
   | seg (steps : Nat) (wit : List Nat) (rest : Plan)
-  | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ite : Nat) (rest : Plan)
+  /-- A branch on node `cond`: its two sides, the choices on it that the
+      join gives a value (`ites`), and the requirements its sides test
+      (`asked`). -/
+  | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ites asked : List Nat) (rest : Plan)
   /-- A JUMP by node `sel` to one of several sides, which meet as the
       chain of tests `ite` starts: the side of each test in the chain's
       order, then the side of none. -/
@@ -1125,7 +1128,11 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
       | l :: after =>
         if l.startsWith "JOIN" then do
           let (rest, after) ← parsePlan μ after
-          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ((nats l).getD 0 0) rest, after)
+          -- `JOIN <choices> ; <requirements>`, the second part where there is one.
+          let (ites, asked) := match l.splitOn ";" with
+            | [a, b] => (nats a, nats b)
+            | _ => (nats l, [])
+          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ites asked rest, after)
         else throw "THEN without JOIN"
       | [] => throw "THEN without JOIN"
     else if line.startsWith "WAYS" then do
@@ -1577,12 +1584,68 @@ def firstSteps (μ : Nat) (c : Ctx) (r : Reading) (s : CState) (name h : String)
   | .done n => throw s!"the code returns {n} steps into a piece that should go on"
   | .fail n bad => throw s!"the checker refuses step {n} of a piece, at code offset {bad.pc}"
 
+/-- Node `o` read down the choices this path has taken to a number that is
+    not zero: each choice with the fact that decides it and the tag of the
+    side taken, the outermost first, and the number. -/
+partial def settled (μ : Nat) (c : Ctx) (facts : List Fact) (o : Nat) : Option (List (Fact × Nat × Tag) × Nat) :=
+  match c.node o with
+  | some (.ite x t e) =>
+    match facts.find? (·.node == x) with
+    | some f =>
+      let arm := if f.nz then t else e
+      let lit (k : Nat) : Option (List (Fact × Nat × Tag) × Nat) :=
+        if k ≠ 0 ∧ slotChoose μ c x f.nz (.is o) (.lit k) then some ([(f, o, .lit k)], k) else none
+      match c.node arm with
+      | some (.num k) => lit k
+      | some (.const k) => lit k
+      | _ =>
+        match settled μ c facts arm with
+        | some (steps, k) => if slotChoose μ c x f.nz (.is o) (.is arm) then some ((f, o, .is arm) :: steps, k) else none
+        | none => none
+    | none => none
+  | _ => none
+
+/-- The requirements a path knows to hold with no test, once it has taken a
+    side of a branch: a requirement that is a choice whose side here is a
+    number other than zero (`settled`). Each as a fact, and the text that
+    proves them: by `slotChoose_sound` the node's value is the number. -/
+def Reading.given (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact) (label : String) : GenM (List Fact × String) := do
+  let mut found : List Fact := []
+  let mut text := ""
+  for (req, _) in r.kernel.requires do
+    if (facts ++ found).any fun f => f.node == req && f.nz then continue
+    let some (steps, k) := settled μ c facts req | continue
+    let j := found.length
+    let mut term := "rfl"
+    for ((f, o, side), d) in steps.reverse.zipIdx do
+      let check := s!"given{label}x{j}x{d}"
+      addCheck check s!"slotChoose μ {r.ctx} {f.node} {f.nz} (.is {o}) ({tag side})"
+      term := s!"(slotChoose_sound {r.ctx}_ok {f.name} (.is {o}) ({tag side}) {k} {check} {term})"
+    let name := s!"g{label}x{j}"
+    text := text ++ s!"have {name} : Chosen (den μ cd {r.sem} {req}) true := fun h0 => absurd ({term}.1.trans h0) (by decide)\n  "
+    found := found ++ [⟨name, req, true⟩]
+  return (found, text)
+
+/-- The slot `top`, read as node `target` by the choices this path has
+    taken: each choice with the fact that decides it, the innermost first. -/
+partial def readAs (μ : Nat) (c : Ctx) (facts : List Fact) (top : Tag) (target : Nat) : Option (List (Fact × Nat)) :=
+  match c.node target with
+  | some (.ite x t e) =>
+    match facts.find? (·.node == x) with
+    | some f =>
+      let arm := if f.nz then t else e
+      if exactIs μ c top arm then some [(f, target)]
+      else (readAs μ c facts top arm).map (· ++ [(f, target)])
+    | none => none
+  | _ => none
+
 /-- A term proving the goal from `h`, a proof that state `name` (which is `s`)
     describes the machine. `facts` are the branch outcomes known on this path,
-    as binder names and types; `atJoin` finishes a side of a branch. -/
+    as binder names and types; `atJoin` finishes a side of a branch, given
+    the facts of the side. -/
 partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
-    (atJoin : CState → String → String → GenM String) : Plan → CState → String → String → GenM String
-  | .join, s, name, h => atJoin s name h
+    (atJoin : List Fact → CState → String → String → GenM String) : Plan → CState → String → String → GenM String
+  | .join, s, name, h => atJoin facts s name h
   | .back steps wit, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -1740,7 +1803,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           let inner : Reading := { r with
             sem := s!"({below}) (loopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
             ctx := s!"inside{i}", back := some q, below := some b, kont := s!"k{i}" }
-          let term ← follow μ cb inner [] (fun _ _ _ => throw "JOIN in a turn of a loop") plan taken nameT s!"t{i}"
+          let term ← follow μ cb inner [] (fun _ _ _ _ => throw "JOIN in a turn of a loop") plan taken nameT s!"t{i}"
           match (← get).ends with
           | (nameB, back) :: older =>
             modify fun w => { w with ends := older }
@@ -1811,12 +1874,43 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         follow μ c r facts atJoin (.require cond (steps - 400) wit' revert rest) s' name' h'
     match advance μ c steps 0 s wit with
     | .at n atJumpi _ =>
-      let some (sT, sE) := cforkVal μ c cond atJumpi
-        | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
       let i ← fresh
-      let nameT ← addState sT
-      let nameE ← addState sE
-      addCheck s!"fork{i}" s!"forkValOk μ ctx {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+      -- Inside a side of a branch the word tested is the side's, and the
+      -- requirement's node is the choice of it: the state at the JUMPI is
+      -- read again with that slot as the node, a choice at a time, by the
+      -- facts of the path (`choose_sound`).
+      let (sT, sE, nameT, nameE, h, before) ← match cforkVal μ c cond atJumpi with
+        | some (sT, sE) => do
+          let nameT ← addState sT
+          let nameE ← addState sE
+          addCheck s!"fork{i}" s!"forkValOk μ ctx {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+          pure (sT, sE, nameT, nameE, h, "")
+        | none => do
+          let (dest, top, below) ← match atJumpi.tags with
+            | dest :: top :: below => pure (dest, top, below)
+            | _ => throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+          let some chain := readAs μ c facts top cond
+            | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+          let (nameJ, before) ← if n = 0 then pure (name, "") else do
+            let nameJ ← addState atJumpi
+            addCheck s!"seg{i}" s!"segOk μ ctx {n} {name} {nameJ} {← addWitness wit}"
+            pure (nameJ, s!"seg_sound ctx_ok seg{i} {h} fun _ s{i} =>\n  ")
+          let mut read := if n = 0 then h else s!"s{i}"
+          let mut nameR := nameJ
+          let mut atR := atJumpi
+          for ((f, o), j) in chain.zipIdx do
+            let next : CState := ⟨atJumpi.pc, dest :: .is o :: below, atJumpi.mem⟩
+            let nameN ← addState next
+            addCheck s!"read{i}x{j}" s!"chooseOk μ ctx {f.node} {f.nz} {nameR} {nameN}"
+            read := s!"(choose_sound ctx_ok {f.name} read{i}x{j} {read})"
+            nameR := nameN
+            atR := next
+          let some (sT, sE) := cforkVal μ c cond atR
+            | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+          let nameT ← addState sT
+          let nameE ← addState sE
+          addCheck s!"fork{i}" s!"forkValOk μ ctx 0 {nameR} {cond} {nameT} {nameE} []"
+          pure (sT, sE, nameT, nameE, read, before)
       -- The data is what the checker reads at the REVERT; the kernel must say the same.
       let data ← match advance μ c revert 0 sE [] with
         | .at _ atRevert _ =>
@@ -1830,11 +1924,11 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       -- and tells the path nothing new.
       if let some known := facts.find? fun f => f.node == cond && f.nz then
         let restTerm ← follow μ c r facts atJoin rest sT nameT s!"h{i}"
-        return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun _ _ h{i} => {restTerm})\n" ++
+        return s!"({before}forkVal_sound ctx_ok fork{i} {h}\n  (fun _ _ h{i} => {restTerm})\n" ++
           s!"  (fun c{i} _ _ => absurd c{i} {known.name}))"
       let failing ← r.failsAt facts cond s!"c{i}"
       let restTerm ← follow μ c r (facts ++ [⟨s!"c{i}", cond, true⟩]) atJoin rest sT nameT s!"h{i}"
-      return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
+      return s!"({before}forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {restTerm})\n" ++
         s!"  (fun c{i} _ h{i} => revert_at {failing} (revert_sound ctx_ok revert{i} h{i})))"
     | .done n => throw s!"the code returns {n} steps into a piece that should test a requirement"
     | .fail n bad => throw s!"the checker refuses step {n} before a requirement, at code offset {bad.pc}"
@@ -1894,10 +1988,11 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"    (entry_transfer ctx_ok inside{i}_ok entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
-  | .fork cond steps wit other taken ite rest, s, name, h => do
+  | .fork cond steps wit other taken ites asked rest, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
-        follow μ c r facts atJoin (.fork cond (steps - 400) wit' other taken ite rest) s' name' h'
+        follow μ c r facts atJoin (.fork cond (steps - 400) wit' other taken ites asked rest) s' name' h'
+    if r.back.isSome ∧ !asked.isEmpty then throw "a requirement inside a function or a turn of a loop"
     match advance μ c steps 0 s wit with
     | .at n atJumpi _ =>
       let some (sT, sE) := cforkVal μ c cond atJumpi
@@ -1906,17 +2001,28 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let nameT ← addState sT
       let nameE ← addState sE
       addCheck s!"fork{i}" s!"forkValOk μ {r.ctx} {n} {name} {cond} {nameT} {nameE} {← addWitness wit}"
+      -- A requirement asked twice, or known before the branch, is one fact.
+      let asked := asked.eraseDups.filter fun req => !facts.any fun f => f.node == req && f.nz
       -- Each side ends by reading its state as the joined one and going on from the join.
       let known := " ".intercalate (facts.map (·.name))
-      let side (nz : Bool) : CState → String → String → GenM String := fun e nameEnd hEnd => do
+      let side (nz : Bool) : List Fact → CState → String → String → GenM String := fun fs e nameEnd hEnd => do
         modify fun w => { w with ends := (nameEnd, e) :: w.ends }
+        -- Each requirement the sides test comes to the join as a fact:
+        -- the one this side tested, or was given where its side begins.
+        let mut held := ""
+        for req in asked do
+          match fs.find? fun f => f.node == req && f.nz with
+          | some f => held := held ++ s!" {f.name}"
+          | none => throw s!"a side of the branch on node {cond} neither tests the requirement on node {req} nor knows that it holds"
         -- In a function the join is a step of the same proof, with what the function was given in reach.
-        let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}"
+        let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}{held}"
         return s!"({join} _ (choose_sound {r.ctx}_ok c{i} choose{i}{if nz then "t" else "f"} {hEnd}))"
       let fact (nz : Bool) : Fact := ⟨s!"c{i}", cond, nz⟩
       let before := (← get).joins.length
-      let termT ← follow μ c r (facts ++ [fact true]) (side true) taken sT nameT s!"h{i}"
-      let termE ← follow μ c r (facts ++ [fact false]) (side false) other sE nameE s!"h{i}"
+      let (givenT, haveT) ← r.given μ c (facts ++ [fact true]) s!"{i}t"
+      let termT ← follow μ c r (facts ++ [fact true] ++ givenT) (side true) taken sT nameT s!"h{i}"
+      let (givenE, haveE) ← r.given μ c (facts ++ [fact false]) s!"{i}f"
+      let termE ← follow μ c r (facts ++ [fact false] ++ givenE) (side false) other sE nameE s!"h{i}"
       let (nameEendE, endE, nameEndT, endT) ← match (← get).ends with
         | (ne, e) :: (nt, t) :: older => do
           modify fun w => { w with ends := older }
@@ -1926,14 +2032,27 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         throw s!"the sides of the branch on node {cond} do not meet"
       -- Where the sides wrote memory differently, the join remembers what
       -- both find the same.
+      -- A slot the sides hold differently is the choice of the join whose
+      -- sides those are.
+      let slot (a b : Tag) : Except String Tag :=
+        match ites with
+        | [ite] => .ok (joinTag ite a b)
+        | _ =>
+          if a = b then .ok a else
+          match ites.find? fun o => slotChoose μ c cond true (.is o) a && slotChoose μ c cond false (.is o) b with
+          | some o => .ok (.is o)
+          | none => .error s!"the sides of the branch on node {cond} hold a slot that no choice of its join gives"
+      let tags ← (List.zip endT.tags endE.tags).mapM fun (a, b) => slot a b
       let joined : CState :=
-        ⟨endT.pc, List.zipWith (joinTag ite) endT.tags endE.tags,
-          if endT.mem = endE.mem then endT.mem else commonWrites endT.mem endE.mem⟩
+        ⟨endT.pc, tags, if endT.mem = endE.mem then endT.mem else commonWrites endT.mem endE.mem⟩
       modify fun w => { w with forks := (r.below, cond, endT, endE, joined) :: w.forks }
       let nameJ ← addState joined
       addCheck s!"choose{i}t" s!"chooseOk μ {r.ctx} {cond} true {nameEndT} {nameJ}"
       addCheck s!"choose{i}f" s!"chooseOk μ {r.ctx} {cond} false {nameEendE} {nameJ}"
       let sides := (← get).joins.length - before
+      -- What follows the join has the requirements its sides tested.
+      let gained : List Fact := asked.zipIdx.map fun (req, k) => ⟨s!"a{i}x{k}", req, true⟩
+      let facts := facts ++ gained
       let restTerm ← follow μ c r facts atJoin rest joined nameJ "h"
       -- In a function, or a turn that calls: what holds from the join is
       -- proved first, of the set of machines the function is proved of,
@@ -1941,7 +2060,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       if let some q := r.back then
         let wr ← inRegionCheck r i s sT name nameT
         return s!"(have join{i} := fun (m : Machine) (h : StateOk μ cd {r.sem} {nameJ} m) =>\n    {restTerm}\n" ++
-          s!"  {if r.region.isNone then "forkVal_to" else if r.span.isSome then "forkVal_at" else "forkVal_in"} {r.ctx}_ok {q} fork{i}{wr} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
+          s!"  {if r.region.isNone then "forkVal_to" else if r.span.isSome then "forkVal_at" else "forkVal_in"} {r.ctx}_ok {q} fork{i}{wr} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
       let binders := "".intercalate (facts.map fun f => " " ++ r.binder f)
       -- After what follows the join, which it uses, and before the joins
       -- inside its sides, which use it.
@@ -1950,7 +2069,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       modify fun w =>
         let inside := (w.joins.drop before).take sides
         { w with joins := w.joins.take before ++ w.joins.drop (before + sides) ++ [text] ++ inside }
-      return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termE}))"
+      return s!"(forkVal_sound ctx_ok fork{i} {h}\n  (fun c{i} _ h{i} => {haveT}{termT})\n  (fun c{i} _ h{i} => {haveE}{termE}))"
     | .done n => throw s!"the code returns {n} steps into a piece that should branch"
     | .fail n bad => throw s!"the checker refuses step {n} before a branch, at code offset {bad.pc}"
   | .ways sel ite steps wit sides rest, s, name, h => do
@@ -1995,7 +2114,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let known := " ".intercalate (facts.map (·.name))
       -- A side ends by reading its state as the joined one, a test at a
       -- time from its own outwards, and going on from the join.
-      let side (j : Nat) : CState → String → String → GenM String := fun e nameEnd hEnd => do
+      let side (j : Nat) : List Fact → CState → String → String → GenM String := fun _ e nameEnd hEnd => do
         modify fun w => { w with ends := (nameEnd, e) :: w.ends }
         let join := if r.back.isSome then s!"join{i}" else s!"join{i} cd {known}"
         let top := if j < depth then j else depth - 1
@@ -2091,7 +2210,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let (lo, hi) := fn.bounds
   let before : Written ← get
   modify fun w => { w with defs := "", checks := "", wrote := [], exit := none }
-  let term ← follow μ cf reading [] (fun _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
+  let term ← follow μ cf reading [] (fun _ _ _ _ => throw "JOIN in a function") fn.plan start s!"enter{f}" "h"
   let written : Written ← get
   let some (exitName, exit) := written.exit | throw s!"function {f} comes to no JUMP back"
   -- What the function may write: where the writes of its pieces lie, those
@@ -2162,7 +2281,7 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   let source := s!"(compile {t.kernel})"
   let low := l.sem
   let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs reqs)", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns }
-  let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
+  let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
   -- Each function first, in the order of their numbers: one that calls
   -- another comes after it. Then the kernel's own code.
   let job : GenM (String × String) := do
@@ -2360,7 +2479,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     let some start := entries[i]? | throw "unreachable"
     let μ := (compile f.k).modulus
     let (parsed, _) ← parsePlan μ body
-    let noJoin : CState → String → String → GenM String := fun _ _ _ => throw "JOIN outside a branch"
+    let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
     out := out ++ s!"/-! Function {i}: `{f.kernel}`, selector {hex f.selector}. -/\n\nnamespace F{i}\n\n"
     let (c, low, source) := (l.low, l.sem, s!"(compile {f.kernel})")
     let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs reqs)", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies" }
@@ -3071,7 +3190,8 @@ def tamperLoop (μ : Nat) (a : Against) (t : Target) (codeHex : String) (plan : 
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- The state at the first piece `stop` picks, past the straight pieces and
-    the calls before it; with that piece and what follows. -/
+    the calls before it, and on a side of a branch where none is before
+    it: the side taken first; with that piece and what follows. -/
 partial def reach (μ : Nat) (c : Ctx) (bodies : List Body) (fns : List FnPlan) (regions : List (Nat × Region × List Seg))
     (stop : Plan → Bool) :
     Plan → CState → Except String (CState × Plan)
@@ -3089,6 +3209,16 @@ partial def reach (μ : Nat) (c : Ctx) (bodies : List Body) (fns : List FnPlan) 
         let next := ((bodyAt bodies f).map (·.next)).getD []
         reach μ c bodies fns regions stop rest (afterCall fn region exit next res atJump).2.2
       | _, _ => .error "the checker does not pass a call"
+    | .fork cond steps wit other taken _ _ _ =>
+      match advance μ c steps 0 s wit with
+      | .at _ atJumpi _ =>
+        match cforkVal μ c cond atJumpi with
+        | some (sT, sE) =>
+          match reach μ c bodies fns regions stop taken sT with
+          | .ok found => .ok found
+          | .error _ => reach μ c bodies fns regions stop other sE
+        | none => .error "the checker does not pass a branch"
+      | _ => .error "the checker does not pass a piece"
     | _ => .error "no such piece before a loop, a branch or the end"
 
 /-- The offsets of the instructions from `pc` up to `stop`, in order. -/
@@ -3116,7 +3246,10 @@ where
     gives it an address below the bound it asks (`bounds`), and a state
     after the call that says the results lie elsewhere (`place`). Of a
     function that branches: a join said to remember a write that only one
-    side of the branch made (`join`). `kinds`
+    side of the branch made (`join`). Of one branch for several choices
+    of one test: a side that tests another word than the requirement it
+    is to test (`asked`), and a join that says two of the choices lie in
+    each other's slot (`slots`). `kinds`
     are those the kernel must give rise to. Each is stated with what does
     pass: the mutant's instruction table, and the piece up to the JUMP. -/
 def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
@@ -3377,6 +3510,50 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
               out := out ++ "  decide +kernel\n\n"
               j := j + 1
               found := "branch" :: found
+    -- One branch for several choices of one test, with a requirement a
+    -- side tests: a move before that test made another, so that the side
+    -- tests another word. It is not the requirement's node, and read as
+    -- that node by what the side knows of the test it is refused.
+    if !found.contains "asked" then
+      let isAsking : Plan → Bool := fun
+        | .fork _ _ _ _ _ _ asked _ => !asked.isEmpty
+        | _ => false
+      if let .ok (s, .fork cond steps wit other taken _ asked _) := reach μ honest a.bodies fns regions isAsking plan start then
+        if let (.at _ atJumpi _, true) := (advance μ honest steps 0 s wit, true) then
+          if let some (sT, sE) := cforkVal μ honest cond atJumpi then
+            let isAsked : Plan → Bool := fun
+              | .require r .. => asked.contains r
+              | _ => false
+            let reread (r : Nat) (s : CState) : Option CState := match s.tags with
+              | dest :: _ :: below => some ⟨s.pc, dest :: .is r :: below, s.mem⟩
+              | _ => none
+            for (side, from_, nz) in [(taken, sT, true), (other, sE, false)] do
+              let .ok (s', .require r steps' wit' ..) := reach μ honest a.bodies fns regions isAsked side from_ | continue
+              let (.at _ at_ _, true) := (advance μ honest steps' 0 s' wit', true) | continue
+              let some read := reread r at_ | continue
+              if !chooseOk μ honest cond nz at_ read then continue
+              for p in (instrsFrom code s'.pc at_.pc).reverse do
+                let opcode := code.getD p 0
+                let family := opcode / 16
+                if family != 8 && family != 9 then continue
+                for moved in [opcode + 1, opcode - 1] do
+                  if found.contains "asked" || moved / 16 != family then continue
+                  let c := ctxOf nodes (code.set p moved)
+                  let (.at n at' _, true) := (advance μ c steps' 0 s' wit', true) | continue
+                  let some read' := reread r at' | continue
+                  if at'.pc == at_.pc && segOk μ c n s' at' wit' && (cforkVal μ c r at').isNone &&
+                      !chooseOk μ c cond nz at' read' then
+                    out := out ++ defs j "a side of a branch for several choices that tests another word than the requirement it is to test" c
+                    out := out ++ s!"def from{j} : CState := {state s'}\n\ndef at{j} : CState := {state at'}\n\n"
+                    out := out ++ s!"def read{j} : CState := {state read'}\n\n"
+                    out := out ++ s!"example : segOk μ ctx{j} {n} from{j} at{j} {numbers wit'} = true := by decide +kernel\n\n"
+                    out := out ++ s!"/-- The word tested is not node {r}, the requirement. -/\n"
+                    out := out ++ s!"example : (cforkVal μ ctx{j} {r} at{j}).isNone = true := by decide +kernel\n\n"
+                    out := out ++ s!"/-- Nor is it what node {r} is on this side of the test of node {cond}: the\n"
+                    out := out ++ "    slot read as that node is refused. -/\n"
+                    out := out ++ s!"example : chooseOk μ ctx{j} {cond} {nz} at{j} read{j} = false := by decide +kernel\n\n"
+                    j := j + 1
+                    found := "asked" :: found
     -- A jump by a node to one of several places: the table's bytes for
     -- two of the node's values exchanged; every place one past its
     -- JUMPDEST; the witness naming another node than the one BYTE takes
@@ -3535,6 +3712,34 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       out := out ++ s!"example : chooseOk μ ctx{j} {cond} {nz} {if nz then "taken" else "other"}{j} more{j} = false := by decide +kernel\n\n"
       j := j + 1
       found := "join" :: found
+  -- A join of one branch for several choices of one test: two of the
+  -- choices said to lie in each other's slot.
+  for (inside, cond, endT, endE, joined) in forks do
+    if found.contains "slots" then break
+    let known : Option (List Node) := match inside with
+      | some f => (bodyAt a.bodies f).map Body.nodes
+      | none => some a.nodes
+    let some nodes := known | continue
+    let c := ctxOf nodes code
+    let chosen : List Nat := joined.tags.zipIdx.filterMap fun ((t : Tag), k) => match t with
+      | Tag.is o => match c.node o with
+        | some (.ite e _ _) => if e == cond then some k else none
+        | _ => none
+      | _ => none
+    let (some p, some q) := (chosen[0]?, chosen[1]?) | continue
+    let (some tp, some tq) := (joined.tags[p]?, joined.tags[q]?) | continue
+    let crossed : CState := { joined with tags := (joined.tags.set p tq).set q tp }
+    if chooseOk μ c cond true endT joined && chooseOk μ c cond false endE joined &&
+        !chooseOk μ c cond true endT crossed && !chooseOk μ c cond false endE crossed then
+      out := out ++ defs j "a join of one branch for two choices that says each lies in the other's slot" c
+      out := out ++ s!"def taken{j} : CState := {state endT}\n\ndef other{j} : CState := {state endE}\n\n"
+      out := out ++ s!"def joined{j} : CState := {state joined}\n\ndef crossed{j} : CState := {state crossed}\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} true taken{j} joined{j} = true := by decide +kernel\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} false other{j} joined{j} = true := by decide +kernel\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} true taken{j} crossed{j} = false := by decide +kernel\n\n"
+      out := out ++ s!"example : chooseOk μ ctx{j} {cond} false other{j} crossed{j} = false := by decide +kernel\n\n"
+      j := j + 1
+      found := "slots" :: found
   for kind in kinds do
     if !found.contains kind then throw s!"no tamper case of the kind `{kind}` could be written for this kernel"
   return out ++ s!"end\n\nend {t.namespace_}\n"

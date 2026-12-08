@@ -101,6 +101,12 @@ The kinds a Makefile names after `tamper-calls` are those the file must
 have, not a choice among them: the generator writes every case it can
 for the code. The verifier's own `tamper` and `tamper-facts` files stay.
 
+Two kinds are not the verifier's: they come only of one branch for the
+choices of one test (`layout.md`). `asked`, a side that tests another
+word than the requirement it is to test, is `pickPair`'s and
+`sideAsk`'s; `slots`, a join that says each of two choices lies in the
+other's slot, is `pickPair`'s.
+
 ## What rests on one example
 
 Looked at on 2026-12-07, not to remove anything: for each feature and
@@ -490,7 +496,7 @@ times are of a machine doing four things):
 |---|---|---|---|---|---|---|---|---|---|
 | A | an ordinary function, the example's `poseidonT3` called once a turn | 23 | 2 | three choices in the loop's body, as arithmetic | 165 s | 11,041 B | 59 s, 2.05 GB | 6,354 | yes |
 | C | an ordinary function, a fold over 219 constants | 14 and the constants | 2 | the constants, reduced | 41 s | 11,082 B | 56 s, 2.35 GB | 10,343 | yes |
-| F | an ordinary function, four called | 167 | 1 | nothing | 5.7 s | 2,469 B | 15 s, 1.81 GB | 40,506 | yes |
+| F | an ordinary function, four called | 167 | 1 | nothing | 5.7 s | 2,469 B | 15 s, 1.81 GB | 40,506 | no: what one branch for the choices of one test was held to (2026-12-07, `layout.md`, where its figures after are) |
 | B | an ordinary function, its ten relations called, 77 calldata words | 501 (388 of code) | 2 | the fold that batches the 31 values | refused, 100 s | | | none (each relation alone: 9,001) | yes |
 
 Gas. A library function is behind an entry written here, as before;

@@ -206,7 +206,11 @@ each was measured.
   The model's costlier path of `pickPair` is one no call takes, two
   branches on one test with opposite costlier sides: 349 for 346, and
   its cost check says `path:any`.
-- Not done: one branch for every `ite` of one test, each side computing
+- Built since (2026-12-07, `layout.md`: one branch for the choices of
+  one test), with `pickPair` then 159 gas on any words and 144 on
+  small ones, its calls each on the side that reads it, and `path:any`
+  gone. As it was written here before: one branch for every `ite` of
+  one test, each side computing
   its values and nothing of the other's. `chooseOk` already reads each
   slot of the state where the sides meet as an `ite` on the node
   (`slotChoose` over every slot), so `Check.lean` and `Sound.lean`
