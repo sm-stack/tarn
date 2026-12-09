@@ -85,8 +85,8 @@ the Rust check (`lift.rs`) runs first.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
   `poseidon2`, `babyjubjub`, `math`, `algebra`, `calldata`, `merkle`,
-  `poseidon`, `starknet`, `mimc`, `imt` (which requires `poseidon`'s
-  package) and `sphincs`, the leanSPHINCS verifier.
+  `poseidon`, `starknet`, `mimc`, `exp64`, `imt` (which requires
+  `poseidon`'s package) and `sphincs`, the leanSPHINCS verifier.
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example: `straight`, `control`,
   `hash`.

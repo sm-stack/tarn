@@ -1149,3 +1149,46 @@ above still lose to solc, `x` = 1, `y` = `z` = 1 at 5,881 for 5,597 and
 comparisons were run again on it. Every code kept is the bytes it was,
 and `bitPairs` of `tests/control` is the kernel that holds the path:
 the binary before gives it 640 B and this one 488 B.
+
+### The first user's function brought into `examples/`, 2026-12-08
+
+`examples/exp64`, after the comparison was put right and a value named
+where it lies (`layout.md`): the function as first written, `if x = 0`
+on the argument, which is laid out since `calls.md`'s change.
+
+- The source was written by the agent and is as it wrote it. It was
+  read against the Solidity statement by statement here, and the three
+  tables compared with the library's by a script that takes the
+  constants out of both in order (7 steps, 57 bits, 57 factors: the
+  same). Where it leaves the library's shape is in its
+  `Statements.lean`: `log_2`'s own requirement that its argument is
+  not zero is not in `log2`, which `pow` calls only where it is not;
+  an `if` that assigns is a `choose`; a `uint128` narrowed is a word
+  masked; the steps are folds over tables.
+- The baseline is the library's two files, unchanged
+  (GPL-3.0-or-later, `architecture.md`), behind one external function,
+  and `Asks`, a contract that calls the code at an address.
+- The code is 6,505 B, 6,217 gas on the model's costlier path, which
+  no call found takes (`path:any`: one way of 2^121). The theorem,
+  four tampered copies (two of the code, two facts), six comparisons
+  (5,512 with the edges of a `uint128`, 512 of them; words of every
+  size; small numbers; 5,000 triples a `uint128` holds; a value sent;
+  5,512 asked from Solidity), the cost check and `pack` (six tests
+  and the script) are its `check`: 38 s the first time, the largest
+  process 2.20 GB (the proof file).
+- Called directly it is at 5,764 on 5,000 triples where the library is
+  at 7,448, and no call of them costs more. The five calls of the
+  table above: 6,097, 3,587, 5,545, 5,529 and 5,837, for the library's
+  9,492, 4,022, 5,597, 5,564 and 7,477. Asked from a Solidity contract
+  it is 8,985 on the mean and dearer on 4,999 of the 5,000: the
+  README's "Where it fits" has the rows.
+- The source written around the branch would be 6,479 B and 5,735 on
+  the same kind of triples (`layout.md`), 26 B and some 30 gas less.
+  The example keeps the source as first written: no source is
+  rewritten for gas.
+- `make check`, one run each under a watch that samples every process
+  (seconds, and the most one process held): 473 s and 2.82 GB before
+  the example, on a machine doing other work, and 336 s and 2.58 GB
+  with it. The two runs before those, with no change to what is
+  checked but two kernels of `tests/control`, were 324 s and 376 s:
+  the example's own check is within what two runs differ by.

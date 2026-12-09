@@ -191,8 +191,8 @@ each was measured.
 
 ## An example's `pack/`
 
-`examples/mimc`, `examples/imt`, `examples/poseidon` and
-`examples/babyjubjub` (its contract of two functions) each have a
+`examples/mimc`, `examples/imt`, `examples/poseidon`, `examples/exp64`
+and `examples/babyjubjub` (its contract of two functions) each have a
 `pack/`: a forge project as a user's would be, with a contract that calls
 the code through what `adder pack` writes and a test of it. `make pack`
 copies it to `out/pack`, writes the packed files beside it and runs forge
@@ -270,7 +270,11 @@ has a crate (cargo refuses a pattern that matches nothing), and sets
   (`packages/imt/contracts`, `imt.sol` 2.0.0-beta.12 at commit
   `d76931c`), unchanged, with the repository's `LICENSE` beside them
   (MIT; the SPDX line of `InternalBinaryIMT.sol` says MIT and that of
-  `Constants.sol` UNLICENSED). Ask before
+  `Constants.sol` UNLICENSED);
+  `examples/exp64/baseline/src/` holds `Exp64x64.sol` and
+  `Math64x64.sol` of yieldspace-tv (`src/`, at commit `850faa47`),
+  unchanged: GPL-3.0-or-later by the SPDX line of each, the second
+  there only because the first imports it. Ask before
   anything that would make them public: the code under GPL-3.0 or
   LGPL-3.0 the more, since what is given out with it takes on its
   terms. `evmrun/src/lib.rs` holds the 69 bytes of code at the

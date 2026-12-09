@@ -161,8 +161,8 @@ address; a path of no level is 262 and 3,359.
 Eleven functions the tool was not built against were written for it
 from libraries as they are published, and none written again for gas
 (`docs/design/testing.md` has every trial; two of them are now
-`examples/mimc` and `examples/imt`, and the others are not in the
-repository). Ten were written by whoever built the tool; the eleventh
+`examples/mimc` and `examples/imt` and a third `examples/exp64`, and
+the others are not in the repository). Ten were written by whoever built the tool; the eleventh
 by an agent given the repository and nothing else. Nine were built and
 proved, and two refused. What they and the examples say of where a
 function compiled here pays for itself:
@@ -200,35 +200,37 @@ Solidity source (`docs/design/verbatim.md`). `adder fragment` makes
 that form with no proof, and refuses all four: a fragment reads no
 calldata and requires nothing.
 
-Between the two, a function of some 8,000 gas does not get past the
-call either, and called directly it loses to solc on most inputs:
+Between the two, a function of some 8,000 gas wins called directly and
+does not get past the call: `examples/exp64`,
 `Exp64x64.pow(uint128, uint128, uint128)` of Yield's yieldspace-tv, the
 eleventh function, with solc's decoder written as its requirements
-(`docs/design/testing.md`, "A first user's path"). The library behind
-one external function, and compiled into a contract that asks, beside
-the code here called directly and asked at its address, cold:
+(`docs/design/testing.md`, "A first user's path"). The library compiled
+into the contract that calls it, beside the code here called directly
+and asked at its address by a Solidity contract, the first call of a
+transaction (`make -C examples/exp64 diff`):
 
-| path | the library, called directly | Adder, called directly | the library, inlined in a caller | Adder, asked from Solidity, first call |
-|---|---:|---:|---:|---:|
-| 5,000 random triples of 128 bits, the mean: costs more, 1.047 | 7,454 | 7,807 | 7,986 | 12,106 |
-| `x` = 1, `y` = 2^128 - 1, `z` = 1, a zero past the logarithm: costs more, 1.48, the worst found | 4,022 | 5,947 | 4,380 | 10,246 |
-| `x` = 1, `y` = `z` = 1: costs more, 1.41 | 5,597 | 7,905 | 6,584 | 12,204 |
-| `x` = 2, `y` = `z` = 1: costs more, 1.42 | 5,564 | 7,910 | 6,553 | 12,209 |
-| `x` = 0x123456789abcdef, `y` = 3, `z` = 7: costs more, 1.04 | 7,477 | 7,764 | 8,027 | 12,063 |
-| `x` = 2^128 - 1, `y` = `z` = 1: costs more asked | 9,492 | 7,700 | 9,559 | 11,999 |
-| `x` zero, a zero returned: costs more asked | 463 | 268 | 1,078 | 4,567 |
-| `z` zero, a revert: costs more asked | 333 | 172 | 778 | 3,979 |
-| an argument of 2^128 or more, a revert | 266 | 155 | 651 | 651 |
+| path | the library, compiled into its caller | Adder, called directly | Adder, asked from Solidity, first call |
+|---|---:|---:|---:|
+| 5,000 random triples of 128 bits, the mean: costs more asked, 1.21 | 7,448 | 5,764 | 8,985 |
+| `x` = 1, `y` = 2^128 - 1, `z` = 1, a zero past the logarithm: costs more asked, 1.69 | 4,022 | 3,587 | 6,808 |
+| `x` = 1, `y` = `z` = 1: costs more asked | 5,597 | 5,545 | 8,766 |
+| `x` = 2, `y` = `z` = 1: costs more asked | 5,564 | 5,529 | 8,750 |
+| `x` = 0x123456789abcdef, `y` = 3, `z` = 7: costs more asked | 7,477 | 5,837 | 9,058 |
+| `x` = 2^128 - 1, `y` = `z` = 1 | 9,492 | 6,097 | 9,318 |
+| `x` zero, a zero returned: costs more asked | 463 | 257 | 3,478 |
+| `z` zero, a revert: costs more asked | 333 | 172 | 3,168 |
+| an argument of 2^128, a revert: costs more asked | 171 | 97 | 177 |
 
-The library's cost goes with the bits that are set, 5,564 to 9,492 on
-the inputs above that reach `pow_2`; the code here is at 7,700 to 7,910
-on all of them. It wins where the call reverts or returns early and on
-the costliest inputs. The arithmetic is the same in both; what is lost
-is what a step pays to choose: two branches where one test chooses two
-values, and a jump where a step has nothing to do. The counts, and what
-would change it: `docs/design/layout.md`, "Where the first user's `pow`
-loses to solc". The first of the two is put right since, and the
-figures here are from before it.
+Called directly no call of the 5,000 costs more than the library's, the
+closest being those where few of its steps have something to do (5,545
+for 5,597). Asked from Solidity all but one of the 5,000 cost more: the
+call of another contract is more than the function saves. The library's
+cost goes with the bits that are set, 5,564 to 9,492 on the inputs
+above that reach `pow_2`, and the code's less so, 5,529 to 6,097. The
+first code built for it lost to solc called directly too, 7,807 for
+7,454 on the mean; why, and the two changes to the optimizer that it
+led to, are in `docs/design/layout.md`, "Where the first user's `pow`
+loses to solc".
 
 At ten thousand gas and more the call is a small part. The three that
 were tried, each beside what it would replace (`make -C examples/mimc
@@ -278,8 +280,7 @@ it, in one place (revm, Osaka, execution gas):
 | a library function of a few hundred gas asked from a Solidity contract: `computeAddress`, `toTypedDataHash`, `expWad`, the tick (held out) | 306, 257, 525, 1,123, the library inlined | 3,259, 3,115, 3,356, 3,956 |
 | `expWad` of a number that gives zero, and tick 0, called directly (held out) | 209 and 804, with an entry of 146 and of 185 | 92 and 861 |
 | `LogExpMath.pow` of a zero exponent or base, called directly (held out) | 209 and 227, with an entry of 146 | 79 and 97 |
-| `Exp64x64.pow` called directly (held out): the mean of 5,000 random triples of 128 bits; `x` = 1, `y` = 2^128 - 1, `z` = 1; `x` = 1, `y` = `z` = 1; `x` = 2, `y` = `z` = 1; `x` = 0x123456789abcdef, `y` = 3, `z` = 7 | 7,454; 4,022; 5,597; 5,564; 7,477, the library behind its external function | 7,807; 5,947; 7,905; 7,910; 7,764 |
-| the same asked from a Solidity contract, on every path measured but an argument of 2^128 or more, where the two are 651 (held out) | 778 to 9,559, the library inlined | 3,979 to 12,209 |
+| `Exp64x64.pow` asked from a Solidity contract (`examples/exp64`): the mean of 5,000 random triples of 128 bits; `x` = 1, `y` = 2^128 - 1, `z` = 1; `x` = 1, `y` = `z` = 1; `x` = 2, `y` = `z` = 1; `x` = 0x123456789abcdef, `y` = 3, `z` = 7; `x` zero; `z` zero | 7,448; 4,022; 5,597; 5,564; 7,477; 463; 333, the library compiled into its caller | 8,985; 6,808; 8,766; 8,750; 9,058; 3,478; 3,168 |
 | the Honk relations asked by the verifier written by hand in its stretch's place, the address cold (held out) | 9,791 | 10,340 to 11,113 |
 
 The key check has a build that ends early for those inputs (`key-early`,
@@ -1039,6 +1040,9 @@ repository any more.
                        one-line functions of words and of signed numbers,
                        against Solidity and hand-written Yul, and the
                        product in a binary field of 2^128 elements
+    examples/exp64/    a power of a fraction in 64.64 fixed point, a logarithm
+                       and an exponential of 57 steps each, against Yield's
+                       library compiled into its caller
     examples/babyjubjub/
                        a public-key check with comparisons, subtraction and
                        requirements, alone and as a contract of two
@@ -1137,8 +1141,9 @@ functions are not compared.
   library of forge's. A contract of several functions gets one
   interface of them all, and its test requires solc's selector of each
   to be the one the code answers it under. `make pack` in
-  `examples/mimc`, `examples/imt`, `examples/poseidon` and, for a
-  contract behind a dispatcher, `examples/babyjubjub` writes them and
+  `examples/mimc`, `examples/imt`, `examples/poseidon`,
+  `examples/exp64` and, for a contract behind a dispatcher,
+  `examples/babyjubjub` writes them and
   runs a project that uses them, on no chain. No theorem is about any
   of those
   (`docs/design/packaging.md`).
@@ -1345,3 +1350,5 @@ generator of circomlibjs 0.1.8 writes (commit 48b3ab3; GPL-3.0 by its
 `package.json`, LGPL-3.0 or later by the generator file's header), and
 `examples/imt/baseline/src/zk-kit/` holds `InternalBinaryIMT.sol` and
 `Constants.sol` of zk-kit.solidity (MIT, commit d76931c), unchanged.
+`examples/exp64/baseline/src/Exp64x64.sol` and `Math64x64.sol` are
+yieldspace-tv's (GPL-3.0-or-later, commit 850faa47), unchanged.
