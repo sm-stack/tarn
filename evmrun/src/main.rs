@@ -3,7 +3,7 @@
 //!   evmrun prof <code> <nwords>                               gas by opcode on one random input
 //!   evmrun prof <code> cd:<calldata hex>                      the same on this call; one that reverts
 //!                                                             is profiled too, with `err=` after its gas
-//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>]
+//!   evmrun diff <codeA> <codeB> <nwords> <count> [<selector hex>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>] [each]
 //!                                                             same output on <count> inputs, or both
 //!                                                             reverting with the same data, and mean gas;
 //!                                                             cap:<word>:<n> keeps input <word> below <n>,
@@ -16,6 +16,10 @@
 //!                                                             `revert` for a revert with no data, or
 //!                                                             `revert:<hex>` for one with that data;
 //!                                                             value:<n> sends that much with every
+//!                                                             call; `each` adds a line that counts
+//!                                                             the calls <codeB> costs more on and
+//!                                                             less on, with the most of each: two
+//!                                                             codes of one function, call by
 //!                                                             call. Where a file named as <codeB>
 //!                                                             but ending in `.gas` lies beside it,
 //!                                                             each call of <codeB> is also held to
@@ -623,7 +627,10 @@ fn cost_model(code: &str, figures: &str, words: usize, count: usize, rest: &[Str
 }
 
 fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String]) {
-    let Cases { selector, cases, others, sent } = cases(words, count, rest);
+    let (each, rest): (Vec<String>, Vec<String>) = rest.iter().cloned().partition(|arg| arg == "each");
+    // The calls B costs more on and less on, with the most of each.
+    let (mut more, mut fewer) = ((0usize, 0u64), (0usize, 0u64));
+    let Cases { selector, cases, others, sent } = cases(words, count, &rest);
     let (bytes_a, bytes_b) = (load_code(code_a), load_code(code_b));
     let (mut a, mut b) = (world(code_a, &others), world(code_b, &others));
     if !sent.is_zero() {
@@ -663,6 +670,11 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
         reverts += out_a.reverted as usize;
         gas_a += out_a.gas;
         gas_b += out_b.gas;
+        if out_b.gas > out_a.gas {
+            more = (more.0 + 1, more.1.max(out_b.gas - out_a.gas));
+        } else if out_b.gas < out_a.gas {
+            fewer = (fewer.0 + 1, fewer.1.max(out_a.gas - out_b.gas));
+        }
     }
     let held = match (&model, &mut tally) {
         (Some(model), Some(tally)) => {
@@ -682,6 +694,9 @@ fn diff(code_a: &str, code_b: &str, words: usize, count: usize, rest: &[String])
         gas_b / count as u64,
         gas_b as f64 / gas_a as f64
     );
+    if !each.is_empty() {
+        println!("B costs more than A on {} of the calls, by {} at most, and less on {}, by {} at most", more.0, more.1, fewer.0, fewer.1);
+    }
 }
 
 /// The code through the deployment proxy, and what is at the address after.
