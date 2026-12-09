@@ -2457,3 +2457,55 @@ with none; it is the way if a choice per call is ever worth it.
   wherever it is. This is `placing` on the product's function once
   the evaluator is a loop; the choice per function is enough while a
   function is either hot everywhere or nowhere.
+
+### Row 0, corrected before it is built: memory put aside over a loop
+
+Read in `Gen.lean` and `Frame.lean` before any of it was written: the
+row needs a rule after all, and the table's doubt ("whether the loop's
+rule carries what the region says of memory as it is") was the right
+one.
+
+- **What is missing.** A loop's states name the loop's own nodes, and
+  of memory its head keeps the literal words and the words of its
+  state (`headKeeping`); the state after the loop has those and no
+  more. A value stored before a loop and read after it is forgotten.
+  With `chain` called this does not show: a chain stores its end
+  after its loop. With `chain` written out in `layer8` it is the
+  whole form: the end of each chain is stored where the hash of all
+  64 reads it, and 63 loops follow the first store. So row 2's form
+  can be laid out and has no theorem without this.
+- **General form.** A stretch of code proved for every set of
+  machines that goes back a step keeping memory outside a region `R`
+  writes in `R` alone. After it, what the state before remembered
+  holds outside `R`, and nothing is known inside (`gone R`, the
+  writes no longer known that a call leaves). `Gen` follows a loop as
+  in a region of its own, the stretches its pieces write, a called
+  function's among them.
+- **Rule.** `asideOk R a b after`: `after` is `b` with, of memory,
+  `gone R ++ a.mem`. Theorems `aside_in` (inside a function's region,
+  which must hold `R`: `regionSub`) and `aside_to`. They rest on
+  `BackIn.kept` and `memOk_gone`, which the rule for a call already
+  uses. In a module of its own, `Adder/Aside.lean`, imported by the
+  artifacts that use it: no other artifact is rebuilt for it
+  (`testing.md`, the proposals of the same day).
+- **Mutant.** The state after the loop that still remembers, where
+  the loop may write, what was stored before it: `asideOk` is false
+  of it, and where a word was stored inside the region the file shows
+  the word found in that state and not in the honest one
+  (`Gen tamper-aside`).
+- **Users.** `tests/hash`'s `leaf4-walk` (four loops in a kernel's
+  own code, an end stored before the next loop) and `leaf4-called`
+  (the loop in a function that writes at an address, where the rule
+  is used for every loop: the loop's rule is of a region at literal
+  offsets, and the function's has stretches past an address); and the
+  plain `sphincs`, held out. Two kernels of one test directory and
+  one held out: no example under `examples/` takes it yet.
+- **When `Gen` uses it.** In a function that writes at an address,
+  for every loop. Elsewhere only on a second pass: the plan is
+  followed as before, and where that fails, once more with memory put
+  aside over each loop whose exit would forget a stored value. A file
+  that was written without is written the same.
+- **Not done by it.** A loop that stops, in a function that writes at
+  an address, stays refused. A value a turn computes kept in memory
+  for the next turn is the loop's state and not this.
+- **Lines.** 50 of `Aside.lean`, 80 to 120 of `Gen.lean`.
