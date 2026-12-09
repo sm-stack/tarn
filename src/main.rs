@@ -347,13 +347,24 @@ impl Kernel {
         let nowhere_dearer = |new: &codegen::Structured, kept: &codegen::Structured| {
             price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
         };
-        for (at, Copy { how, share, at_once, hinted, shared }) in self.copies.iter().enumerate() {
+        // Each copy, and where a turn of a loop has a choice between words
+        // the copy again with the choice a branch of the turn and not a
+        // mask: one more way to lay the copy out, taken where no way
+        // through is dearer. The dearest way through a turn is its price.
+        let chooses = |shared: &Shared| shared.bodies.iter().any(|body| body.graph.nodes.iter().any(|node| matches!(node, adder::graph::FNode::Ite(..))));
+        let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| !jumps || chooses(&copy.shared))).collect();
+        for &(at, jumps) in &forms {
+            let Copy { how, share, at_once, hinted, shared } = &self.copies[at];
             // Sums at once are tried of the copy that was kept alone.
-            if *at_once && best.as_ref().is_some_and(|(_, kept)| self.copies[*kept].share != *share) {
+            if *at_once && best.as_ref().is_some_and(|(_, kept)| self.copies[forms[*kept].0].share != *share) {
                 lowered.push(None);
                 continue;
             }
+            lower::turn_jumps(jumps);
             let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+            lower::turn_jumps(false);
+            let how = &if jumps { format!("{how}, a turn's choices as branches") } else { how.to_string() };
+            let at = lowered.len();
             let words = match self.words(shared, &low) {
                 Ok(words) => words,
                 Err(why) => {
@@ -362,6 +373,12 @@ impl Kernel {
                     continue;
                 }
             };
+            // No turn has a choice a branch can take: the copy as it was.
+            let same = |mask: &Option<(lower::Lowered, adder::words::Words, u64)>| mask.as_ref().is_some_and(|mask| mask.1.graph == words.graph);
+            if jumps && lowered.last().is_some_and(same) {
+                lowered.push(None);
+                continue;
+            }
             let (built, spent) = codegen::worked(|| codegen::emit_structured(&low, &words.places, opt, base));
             match built {
                 Ok(built) => {
@@ -377,7 +394,7 @@ impl Kernel {
                     // hint computes it, is one more way to lay out a copy
                     // that came before it: taken like swaps to any depth,
                     // where no way through is dearer.
-                    let another = *at_once || *hinted;
+                    let another = *at_once || *hinted || jumps;
                     let better = |kept: &codegen::Structured| match another {
                         true => nowhere_dearer(&built, kept),
                         false => (price(&built), ways(&built)) < (price(kept), ways(kept)),
@@ -400,7 +417,8 @@ impl Kernel {
             }
             lowered.push(Some((low, words, spent)));
         }
-        for (at, Copy { how, .. }) in self.copies.iter().enumerate() {
+        for (at, &(copy, jumps)) in forms.iter().enumerate() {
+            let how = &if jumps { format!("{}, a turn's choices as branches", self.copies[copy].how) } else { self.copies[copy].how.to_string() };
             let Some((low, words, spent)) = &lowered[at] else { continue };
             let wide = match codegen::deeper(opt, *spent) {
                 Ok(wide) => wide,
@@ -422,7 +440,7 @@ impl Kernel {
         // The copy that is kept, once more with no copy of a last read:
         // of that copy alone, the search being three times the first's.
         if let Some((low, words, spent)) = best.as_ref().and_then(|(_, at)| lowered[*at].as_ref()) {
-            let how = &self.copies[best.as_ref().expect("a copy").1].how;
+            let how = &self.copies[forms[best.as_ref().expect("a copy").1].0].how;
             match codegen::stricter(opt, *spent) {
                 Ok(strict) => match codegen::worked(|| codegen::emit_structured(low, &words.places, &strict, base)).0 {
                     Ok(built) if best.as_ref().is_some_and(|(kept, _)| nowhere_dearer(&built, kept)) => {

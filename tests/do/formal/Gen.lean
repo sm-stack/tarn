@@ -26,6 +26,8 @@ def main (args : List String) : IO UInt32 :=
     Adder.Gen.main Do.firstOver.kernel "Do.firstOver.kernel" ["Do.Stop"] rest (some "Do.firstOver.outcome")
   | "mix-until" :: rest =>
     Adder.Gen.main Do.mixUntil.kernel "Do.mixUntil.kernel" ["Do.Stop"] rest (some "Do.mixUntil.outcome")
+  | "largest" :: rest =>
+    Adder.Gen.main Do.largest.kernel "Do.largest.kernel" ["Do.Stop"] rest (some "Do.largest.outcome")
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds, sum-until,\n      first-over, mix-until"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds, sum-until,\n      first-over, mix-until, largest"
     return 1

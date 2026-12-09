@@ -18,6 +18,7 @@ def main (args : List String) : IO UInt32 := do
   | ["sum-until"] => Adder.exportGraph Do.sumUntil.kernel
   | ["first-over"] => Adder.exportGraph Do.firstOver.kernel
   | ["mix-until"] => Adder.exportGraph Do.mixUntil.kernel
+  | ["largest"] => Adder.exportGraph Do.largest.kernel
   | ["as-written-verify"] => Adder.exportGraph Merkle.verify.kernel
   | ["as-written-verify-at"] => Adder.exportGraph Merkle.verifyAt.kernel
   | _ =>

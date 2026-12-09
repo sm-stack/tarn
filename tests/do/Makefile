@@ -2,10 +2,12 @@
 # and `calldata`'s `sumChecked`, rewritten with `throw`, `if` and Nat's own
 # arithmetic; and three loops written with `for`, `merkle`'s `verify` and
 # `verifyAt` and `tests/control`'s `roundsPlain`. Each is held to the code
-# it is rewritten from. And two loops that stop, written here with `break`
-# and `throw` in a `for`, held to Solidity written here (`baseline/`): the
-# kernels that take the checker's rule for a loop that stops (`loop_stops`)
-# and the upper checker's for a choice computed with no branch (`maskOk`).
+# it is rewritten from. And loops written here, held to Solidity written
+# here (`baseline/`): three that stop, with `break` and `throw` in a `for`,
+# the kernels that take the checker's rule for a loop that stops
+# (`loop_stops`) with the choices of a turn laid out as branches; and
+# `largest`, whose choice the cost model keeps computed with no branch,
+# the kernel that takes the upper checker's rule for that (`maskOk`).
 # A test of the reader of `do` functions (`formal/Adder/Do.lean`), not an
 # example.
 #
@@ -45,7 +47,9 @@ ROUNDS  := e6da9213
 UNTIL   := 98817720
 OVER    := 14f9e59b
 MIX     := f95d0e98
-STOPS   := sum-until first-over mix-until
+# largest(uint256[],uint256), a `for` with no way out: the mask kept
+LARGEST := e4cf3e51
+STOPS   := sum-until first-over mix-until largest
 STOP    := baseline/out-r500/Stop.sol
 CALLS   := $(ROOT)/target/release/do-rs
 FORS    := verify verify-at rounds
@@ -97,6 +101,9 @@ tamper: lean
 	cd formal && $(GEN) first-over tamper-facts Do.FirstOverFactsTamper Do.FirstOverArtifact ../artifacts/first-over.hex ../artifacts/first-over.ir ../artifacts/first-over.facts ../artifacts/first-over.plan FirstOverFactsTamper.lean
 	cd formal && $(GEN) mix-until tamper-facts Do.MixUntilFactsTamper Do.MixUntilArtifact ../artifacts/mix-until.hex ../artifacts/mix-until.ir ../artifacts/mix-until.facts ../artifacts/mix-until.plan MixUntilFactsTamper.lean
 	cd formal && lake env lean SumUntilFactsTamper.lean && lake env lean FirstOverFactsTamper.lean && lake env lean MixUntilFactsTamper.lean
+	cd formal && $(GEN) largest tamper-facts Do.LargestFactsTamper Do.LargestArtifact ../artifacts/largest.hex ../artifacts/largest.ir ../artifacts/largest.facts ../artifacts/largest.plan LargestFactsTamper.lean
+	cd formal && lake env lean LargestFactsTamper.lean
+	grep -q "a choice computed with no branch with its arms exchanged" formal/LargestFactsTamper.lean
 
 # The baseline is the example's own code, which its check holds to the
 # library's: the same inputs as there, a value sent among them.
@@ -122,6 +129,7 @@ diff: tools
 	$(EVMRUN) diff $(STOP)/SumUntil.json artifacts/sum-until.hex 2 0 $(UNTIL) in:out/stop.txt
 	$(EVMRUN) diff $(STOP)/FirstOver.json artifacts/first-over.hex 2 0 $(OVER) in:out/stop.txt
 	$(EVMRUN) diff $(STOP)/MixUntil.json artifacts/mix-until.hex 2 0 $(MIX) in:out/stop.txt
+	$(EVMRUN) diff $(STOP)/Largest.json artifacts/largest.hex 2 0 $(LARGEST) in:out/stop.txt
 
 cost: diff
 	$(EVMRUN) cost artifacts/pow.hex artifacts/pow.gas 3 5000 $(POW) $(U128) in:out/edges3.txt path:any
@@ -132,6 +140,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/sum-until.hex artifacts/sum-until.gas 2 0 $(UNTIL) in:out/stop.txt
 	$(EVMRUN) cost artifacts/first-over.hex artifacts/first-over.gas 2 0 $(OVER) in:out/stop.txt
 	$(EVMRUN) cost artifacts/mix-until.hex artifacts/mix-until.gas 2 0 $(MIX) in:out/stop.txt
+	$(EVMRUN) cost artifacts/largest.hex artifacts/largest.gas 2 0 $(LARGEST) in:out/stop.txt
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
@@ -154,3 +163,4 @@ proofs:
 	cd formal && $(GEN) sum-until structured Do.SumUntilArtifact ../artifacts/sum-until.hex ../artifacts/sum-until.ir ../artifacts/sum-until.facts ../artifacts/sum-until.plan Do/SumUntilArtifact.lean
 	cd formal && $(GEN) first-over structured Do.FirstOverArtifact ../artifacts/first-over.hex ../artifacts/first-over.ir ../artifacts/first-over.facts ../artifacts/first-over.plan Do/FirstOverArtifact.lean
 	cd formal && $(GEN) mix-until structured Do.MixUntilArtifact ../artifacts/mix-until.hex ../artifacts/mix-until.ir ../artifacts/mix-until.facts ../artifacts/mix-until.plan Do/MixUntilArtifact.lean
+	cd formal && $(GEN) largest structured Do.LargestArtifact ../artifacts/largest.hex ../artifacts/largest.ir ../artifacts/largest.facts ../artifacts/largest.plan Do/LargestArtifact.lean

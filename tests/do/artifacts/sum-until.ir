@@ -11,30 +11,18 @@ wadd 1 6
 U 20
 wadd 2 9
 U 0
-Z 7
-wsub 11 5
-wmul 13 12
-wadd 5 14
-wsub 8 1
-wmul 16 12
-wadd 1 17
-wsub 10 2
-wmul 19 12
-wadd 2 20
+T 7 5 11
+T 7 1 8
+T 7 2 10
 S 3 6
-Z 22
-wsub 23 5
-wmul 24 12
-wadd 5 25
+Z 15
+T 7 5 16
 U 2
-Z 26
-wsub 27 15
-wmul 29 28
-wadd 15 30
-T 0 0 31
-T 0 1 18
-T 0 2 21
-N 32 33 34 3
+T 17 12 18
+T 0 0 19
+T 0 1 13
+T 0 2 14
+N 20 21 22 3
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 U 0
 W 4

@@ -9,6 +9,10 @@ read by the reader of `do` functions (`formal/Adder/Do.lean`).
   a `break` on one side of an `if` and an assignment on the other.
 - `mixUntil` folds the hash of each word with a salt, up to the first zero
   word: a turn that calls a function, and hashes a word no turn changes.
+- `largest` is the largest of a floor and the words: a `for` with no
+  `break`, whose `if` chooses between two words that are both there. The
+  other three have their choices laid out as branches of the turn; this
+  one the code keeps as a mask, the dearer way of the branch being dearer.
 
 What it does not do: a loop in a loop, a turn that raises two errors (the
 library's test has one, `ReadTest.lean`).
@@ -72,5 +76,20 @@ def mixUntil (cd : Call) (off salt : Nat) : May (List Nat) := do
   return [acc]
 
 plain_kernel mixUntil
+
+/-- `largest(uint256[] xs, uint256 floor)`: the largest of `floor` and the
+    words. Both sides of its `if` are there before the test, so the choice
+    costs less computed than jumped to: the turn the code keeps a mask in. -/
+def largest (cd : Call) (off floor : Nat) : May (List Nat) := do
+  let start := wadd off 4
+  let mut m := floor
+  let mut at_ := wadd start 32
+  for _ in [0:cd start] do
+    let x := cd at_
+    if x > m then m := x
+    at_ := wadd at_ 32
+  return [m]
+
+plain_kernel largest
 
 end Do

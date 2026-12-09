@@ -314,6 +314,16 @@ thread_local! {
     /// read as words: the search over the kernel's own reductions lowers
     /// the kernel many times, and each function once.
     static FUNCTIONS: std::cell::RefCell<HashMap<(u32, Vec<U256>, Vec<bool>), Lowered>> = std::cell::RefCell::new(HashMap::new());
+    /// Whether a choice between words in a turn of a loop stays a choice,
+    /// for the code to lay out as a branch, and is not lowered to a mask.
+    static TURN_JUMPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Lower the turns of loops from here on with their choices as branches
+/// (`jumps`) or as masks: two forms of one kernel, compared by what they
+/// cost.
+pub fn turn_jumps(jumps: bool) {
+    TURN_JUMPS.with(|kept| kept.set(jumps));
 }
 
 /// A function's body, lowered for arguments within `args`: field elements
@@ -739,7 +749,7 @@ fn lower_graph(
     }
     let stop = if masks { stops(g, outputs) } else { None };
     let masked: HashSet<usize> = (0..n)
-        .filter(|&id| masks && live[id] && word[id] && matches!(ops[id], LOp::Ite(..)) && !chosen.contains(&id))
+        .filter(|&id| masks && !TURN_JUMPS.with(|kept| kept.get()) && live[id] && word[id] && matches!(ops[id], LOp::Ite(..)) && !chosen.contains(&id))
         .filter(|&id| stop.is_none() || !outputs.contains(&(id as u32)))
         .collect();
     let mut renumber = vec![u32::MAX; n];

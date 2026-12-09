@@ -1124,6 +1124,7 @@ inductive Plan where
       join gives a value (`ites`), and the requirements its sides test
       (`asked`). -/
   | fork (cond steps : Nat) (wit : List Nat) (other taken : Plan) (ites asked : List Nat) (rest : Plan)
+      (named : List (Nat × Nat) := [])
   /-- A JUMP by node `sel` to one of several sides, which meet as the
       chain of tests `ite` starts: the side of each test in the chain's
       order, then the side of none. -/
@@ -1150,6 +1151,11 @@ inductive Plan where
 
 def nats (text : String) : List Nat :=
   (text.splitOn " ").filterMap fun word => (String.ofList (word.toList.filter Char.isDigit)).toNat?
+
+/-- A list of numbers, two at a time. -/
+def pairsOf : List Nat → List (Nat × Nat)
+  | a :: b :: rest => (a, b) :: pairsOf rest
+  | _ => []
 
 /-- The plan a list of lines starts with, and the lines after it. -/
 partial def parsePlan (μ : Nat) : List String → Except String (Plan × List String)
@@ -1209,10 +1215,15 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
         if l.startsWith "JOIN" then do
           let (rest, after) ← parsePlan μ after
           -- `JOIN <choices> ; <requirements>`, the second part where there is one.
+          -- And `@ <choice> <slot> ...`: a choice whose two sides are one value,
+          -- by the slot it lies in, from the top.
+          let (l, named) := match l.splitOn "@" with
+            | [l, at_] => (l, pairsOf (nats at_))
+            | _ => (l, [])
           let (ites, asked) := match l.splitOn ";" with
             | [a, b] => (nats a, nats b)
             | _ => (nats l, [])
-          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ites asked rest, after)
+          return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ites asked rest named, after)
         else throw "THEN without JOIN"
       | [] => throw "THEN without JOIN"
     else if line.startsWith "WAYS" then do
@@ -1940,7 +1951,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
             | _, t => t
           let chosen : CState := { back with tags := List.zipWith read atHead.tags back.tags }
           if !chooseOk μ cb vf false back chosen then
-            throw s!"a turn of loop body {b} does not leave what the kernel's turn leaves where it goes on"
+            throw s!"a turn of loop body {b} does not leave what the kernel's turn leaves where it goes on: it leaves {back.tags.map tag}, to be read as {chosen.tags.map tag}"
           let nameC ← addState chosen
           addCheck s!"chose{i}" s!"chooseOk μ inside{i} {vf} false {nameB} {nameC}"
           pure (s!"forkVal_to inside{i}_ok {q} stopf{i} t{i}
@@ -2131,10 +2142,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"    (entry_transfer ctx_ok inside{i}_ok entry{i} a{i}) fun _ d{i} =>\n  {restTerm})"
     | .done n => throw s!"the code returns {n} steps into a piece that should reach a loop"
     | .fail n bad => throw s!"the checker refuses step {n} before a loop, at code offset {bad.pc}"
-  | .fork cond steps wit other taken ites asked rest, s, name, h => do
+  | .fork cond steps wit other taken ites asked rest named, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
-        follow μ c r facts atJoin (.fork cond (steps - 400) wit' other taken ites asked rest) s' name' h'
+        follow μ c r facts atJoin (.fork cond (steps - 400) wit' other taken ites asked rest named) s' name' h'
     if r.back.isSome ∧ !asked.isEmpty then throw "a requirement inside a function or a turn of a loop"
     match advance μ c steps 0 s wit with
     | .at n atJumpi _ =>
@@ -2186,6 +2197,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | some o => .ok (.is o)
           | none => .error s!"the sides of the branch on node {cond} hold a slot that no choice of its join gives"
       let tags ← (List.zip endT.tags endE.tags).mapM fun (a, b) => slot a b
+      -- A choice both of whose sides are one value has its name where the
+      -- plan says: the sides hold that slot alike.
+      let tags := named.foldl (fun tags (o, k) => tags.set k (.is o)) tags
       let joined : CState :=
         ⟨endT.pc, tags, if endT.mem = endE.mem then endT.mem else commonWrites endT.mem endE.mem⟩
       modify fun w => { w with forks := (r.below, cond, endT, endE, joined) :: w.forks }
@@ -3436,7 +3450,7 @@ partial def reach (μ : Nat) (c : Ctx) (bodies : List Body) (fns : List FnPlan) 
         let next := ((bodyAt bodies f).map (·.next)).getD []
         reach μ c bodies fns regions stop rest (afterCall fn region exit next res atJump).2.2
       | _, _ => .error "the checker does not pass a call"
-    | .fork cond steps wit other taken _ _ _ =>
+    | .fork cond steps wit other taken _ _ _ _ =>
       match advance μ c steps 0 s wit with
       | .at _ atJumpi _ =>
         match cforkVal μ c cond atJumpi with
@@ -3750,9 +3764,9 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     -- that node by what the side knows of the test it is refused.
     if !found.contains "asked" then
       let isAsking : Plan → Bool := fun
-        | .fork _ _ _ _ _ _ asked _ => !asked.isEmpty
+        | .fork _ _ _ _ _ _ asked _ _ => !asked.isEmpty
         | _ => false
-      if let .ok (s, .fork cond steps wit other taken _ asked _) := reach μ honest a.bodies fns regions isAsking plan start then
+      if let .ok (s, .fork cond steps wit other taken _ asked _ _) := reach μ honest a.bodies fns regions isAsking plan start then
         if let (.at _ atJumpi _, true) := (advance μ honest steps 0 s wit, true) then
           if let some (sT, sE) := cforkVal μ honest cond atJumpi then
             let isAsked : Plan → Bool := fun

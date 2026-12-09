@@ -41,3 +41,14 @@ contract MixUntil {
         }
     }
 }
+
+/// What the `largest` kernel computes, written in Solidity.
+contract Largest {
+    function largest(uint256[] calldata xs, uint256 floor) external pure returns (uint256 m) {
+        m = floor;
+        for (uint256 i = 0; i < xs.length; ++i) {
+            uint256 x = xs[i];
+            if (x > m) m = x;
+        }
+    }
+}
