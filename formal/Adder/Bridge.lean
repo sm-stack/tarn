@@ -157,6 +157,19 @@ theorem den_old (k : Adder.Compiled) (cd : Call) (i : Nat) :
       Adder.den k.modulus cd (Adder.loopsOf k.modulus cd k.bodies) Adder.noEnv k.nodes i :=
   den_up (loopsOf_up k.modulus cd k.bodies) Adder.noEnv k.nodes i
 
+/-- The words of a source kernel's nodes, in the shape a generated file
+    states them: under a modulus named apart. -/
+theorem den_src (μ : Nat) (cd : Call) (k : Adder.Compiled) :
+    den μ cd (loopsOf μ cd (k.bodies.map upBody)) noEnv (k.nodes.map upNode) =
+      Adder.den μ cd (Adder.loopsOf μ cd k.bodies) Adder.noEnv k.nodes :=
+  funext (den_up (loopsOf_up μ cd k.bodies) Adder.noEnv k.nodes)
+
+/-- A source kernel's outcome, in the same shape. -/
+theorem outcome_src (μ : Nat) (cd : Call) (k : Adder.Compiled) :
+    outcomeOf μ cd (loopsOf μ cd (k.bodies.map upBody)) noEnv (k.nodes.map upNode) k.outs (upReqs k.requires) =
+      Adder.outcomeOf μ cd (Adder.loopsOf μ cd k.bodies) Adder.noEnv k.nodes k.outs k.requires :=
+  outcomeOf_up (loopsOf_up μ cd k.bodies) Adder.noEnv k.nodes k.outs k.requires
+
 /-- info: 'Adder.Kernel.outcome_old' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms outcome_old

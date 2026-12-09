@@ -18,3 +18,4 @@ import Adder.ReadTest
 import Adder.PlainProps
 import Adder.Kernel
 import Adder.Bridge
+import Adder.KernelProps
