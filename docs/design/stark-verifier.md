@@ -1276,6 +1276,361 @@ designed to its proofs.
   source saying so.
 - The quotients' gas.
 
+## `Lang.lean` left as it is, and the source's arithmetic, 2026-12-09
+
+Items 1 to 4 of the round before were accepted, and the source's shape
+stays. Of the trusted text only `Plain.lean`'s five definitions were
+approved; they are in (`9827030`). `Lang.lean`'s change was held back
+for the question this section answers first. Scratch is under
+`.context/heldout/stwo/verify/` as before (`Scratch/Two.lean`,
+`natarith/`, `unit/README2.txt`). No watched run was killed.
+
+### The way that does not change `Lang.lean`
+
+**It works, and then the trusted change is `Plain.lean`'s seven lines
+and nothing else.** The new meaning goes in a new file of the library
+that nobody reads (call it `Kernel.lean`), the checker's soundness is
+proved over it, and a statement in today's words is got through a
+bridge that stays.
+
+Who names what of `Lang.lean` today, and what becomes of it:
+
+| File | What it names | In this way |
+|---|---|---|
+| `Check.lean` | `Node` (`Ctx.graph : Trie Node`), `Loops`, `Op.eval` | its graph holds the new file's nodes; `Op` stays `Lang.lean`'s |
+| `Sound.lean`, `Frame.lean` | `eval`, `outcomeOf`, `Loops`, `Env` (`seg_sound`, `last_sound`) | restated over the new file's |
+| `Loop.lean` | `turn`, `turns` (`loop_sound`) | the same |
+| `Call.lean` | `applied`, `loopsBelow`, `loopsOf`, `evalNode`, `evalFrom` (`call_to`) | the same |
+| `Refine.lean` | `outcomeOf`, `loopsOf`, `Body` (`refine_outcome`, `refine_outs`) | the same |
+| `Expr.lean`, `Read.lean` | `Prog.comp` writes `Node`s; `comp_ok` over `outcomeOf`, `turns`, `applied`; `f.kernel : K` | the reader of today is not touched; the reader of `do` writes the new file's nodes |
+| `Build.lean` | `compile : K → Compiled`, `outcome`, `denote` | not touched: a `Build` kernel is an `Adder.Compiled` as now |
+| `Gen.lean` | writes `Node`, `Body` literals, `loopsOf`, `Compiled` | writes the new file's literals, and one more line an artifact: the bridge |
+
+None of these is trusted, and none names a thing that could not be
+named in another file. What the new file itself takes from
+`Lang.lean`, which stays where it is and is read as now: `Op` and
+`Op.eval`, `Call`, `Chain`, `nth`, `wordBytes`, `bytesAt`,
+`cutBytes`, `Outcome`, `W`, `P`, `maskFor`.
+
+- Every kernel there is today, written with `Build` or read by
+  today's reader, stays an `Adder.Compiled`. Its artifact proves the
+  code against `up k` in the new meaning and ends with
+  `outcome_old`, so `SpongeArtifact.returns` and its like keep their
+  statements, and all 20 theorems of `Build` kernels and every
+  `Statements.lean` keep their text.
+- A function read by the reader of `do` has a kernel of the new file
+  and a theorem about the function: `Runs cd code (.of (f cd …))`.
+  It reads the function, `Plain.lean`, `Evm.lean` and of `Lang.lean`
+  what a read function reads today. The pin
+  `(compile f.kernel).modulus = P` is not needed for it: the function
+  says its modulus in each `Mod.` operation and the reader passes
+  that one on (`Read.lean:996`).
+- What it costs: two meanings in the library for good, `Lang.lean`'s
+  for the kernels people read and the new one under every proof; the
+  bridge (123 lines in scratch) kept; `up` over each source kernel's
+  nodes in `src_ok`, one constructor a node more for the kernel to
+  walk if the new `Node` wraps the old, nothing if it is an inductive
+  of its own with `up` a function.
+- **Not checked**: what `src_ok` costs with `up` in it, and that
+  `Gen`'s statements still match syntactically (`kernel-check.md`)
+  once the bridge's line is in them. Both are stage 1b's.
+
+**A `Build` kernel that wants an array or a loop that fails** cannot
+have one: `Build` writes `Adder.Node`. Either the function is written
+as an ordinary function, which is what the tool is for, or a second
+builder over the new file is added, and that example's
+`Statements.lean` then says that the new file is read: the new
+meaning becomes trusted for that example and no other. Nothing asks
+for it now.
+
+**1a and 1b again, this way.**
+
+| | What goes in | The artifacts | Shown at its end | Trusted | Lines, estimated |
+|---|---|---|---|---|---|
+| 1a | `Kernel.lean`: the meaning (scratch `Next.lean`, with a loop and a call as one constructor each, below) and `Bridge.lean`: `up`, `outcome_old`. Nothing else changes; nothing uses them | not regenerated, not a byte | four kernels under `tests/`, their outcomes by `decide` against the functions | nothing | 500 to 800: 300, 130, and the kernels |
+| 1b | the checker and its soundness, `Loop`, `Call`, `Refine` over the new meaning, for the nodes there are today; `Gen` writes the new literals and the bridge's line | the code byte for byte; the generated Lean files are regenerated and differ | every final theorem, unchanged in its text | nothing | 900 to 1,500: the 800 to 1,300 of before and `Gen`'s 100 to 200 |
+
+1a was 400 to 700 with the trusted change in it and is now a commit
+that cannot break anything. 1b is the same work as before and does
+not delete the bridge. The trusted files changed once, on 2026-12-09,
+by seven lines.
+
+### Two places in the new meaning
+
+**A failure seen only where it is asked.** A loop or a call that
+fails is the word 0 and the empty array, and without `ran` the kernel
+goes on.
+
+- What the reader's link already stops: a kernel read from a function
+  comes with a proof that the function is the kernel's meaning on
+  every call. A kernel that does not ask is not the function where
+  the loop fails, and the proof does not go through. In the way
+  above nobody reads a kernel of the new language, so for trust the
+  link is all that is needed and it is complete.
+- What a check adds: a refusal that names the node, before a proof
+  fails without saying why; and something for a kernel a person
+  would read, if `Build` ever writes one. It cannot judge the
+  condition of a `ranIf`, so it is not a guarantee of the meaning.
+- The check, tried (`Scratch/Two.lean`): the first writing, every
+  node that names a loop or a call is asked about, **refused two of
+  the four hand kernels**, for two reasons that are both right: the
+  sort's loops have bodies that cannot fail, and the Merkle layer's
+  loop is named by four nodes, one for each output, of which one was
+  asked. The second writing asks only of a body that can fail (it has
+  a requirement, or runs one that can: computed over the bodies in
+  order) and once for each run (the same body, count and start):
+  `Compiled.asksAll`, 45 lines. It accepts the four and refuses the
+  layer's kernel without its `ran` and `rpow`'s without its own.
+- Another shape, not taken: a requirement as a node, the order of
+  failures the nodes' order, and a loop's condition in the node. Then
+  a kernel that does not ask cannot be written. It changes
+  `outcomeOf`'s shape for every kernel there is, which the checker's
+  facts follow today, and the bridge would have to show that a list
+  of requirements after the nodes is some order of nodes. Not costed.
+- Proposed: `asksAll` as a check `Gen` runs and the reader's link
+  assumes nothing of; no hypothesis of any theorem.
+
+**Eight constructors.** They need not be eight. Scratch kept
+`Lang.lean`'s four under `old` and added four; with what a node is of
+a run named apart,
+
+```lean
+inductive Out where
+  | res (j : Nat)    -- word j, as a residue of the modulus
+  | word (j : Nat)
+  | arr (j : Nat)
+-- loop (b count : Nat) (init ainit : List Nat) (out : Out)
+-- call (f : Nat) (args aargs : List Nat) (out : Out)
+```
+
+each of the eight is one of these two by `rfl` (`Scratch/Two.lean`,
+eight examples): `loop b c i j` is `loop b c i [] (.res j)`, `wloop`
+the same with `.word j`. In a file of its own the new `Node` has the
+two, and `up` sends the old four to them. Had `Lang.lean` been
+changed, the old four as abbreviations would have broken every
+`match` on them in the checker; that reason is gone with the file
+left alone. It also makes "the same run" of the check above a
+comparison of four fields.
+
+### The source's `Nat` arithmetic
+
+The stage table did not have it. `verify` is written over `Nat`:
+field arithmetic through `Mod.` operations and words through
+`Plain.lean`'s, but sizes, indices, offsets and counters with Lean's
+`+`, `*`, `-`. Counted twice, by reading and by a program over the
+elaborated terms (`natarith/Count.lean`, 1.56 s, 1.3 GB), which agree
+function by function; the classes are by reading, and nothing is
+proved.
+
+| | `+` | `*` | `-` | `/` | `%` | `^` | `<` and its like |
+|---|---|---|---|---|---|---|---|
+| Field | 0 | 1 | 5 | 0 | 0 | 0 | 4 |
+| Channel | 3 | 1 | 1 | 0 | 11 | 4 | 2 |
+| Domain | 2 | 2 | 2 | 0 | 0 | 0 | 2 |
+| Merkle | 16 | 9 | 0 | 0 | 0 | 0 | 3 |
+| Fold | 55 | 31 | 4 | 1 | 0 | 0 | 1 |
+| Fri | 14 | 5 | 4 | 0 | 0 | 0 | 5 |
+| Pcs | 19 | 4 | 19 | 0 | 0 | 0 | 16 |
+| Verify, a call's code | 17 | 0 | 1 | 0 | 0 | 5 | 13 |
+| all (`Config.valid`, a proposition, apart: 2, 1, 0) | 126 | 53 | 36 | 1 | 11 | 9 | 46 |
+
+No shift or mask on `Nat` by Lean's own operators, no `Nat.add` by
+name. Beside these the terms hold 126 `a[i]!`, 61 `set!`, 37
+`replicate`, 1 `push`, 63 ranges.
+
+**Where the bound comes from** that makes `+` an ADD and `*` a MUL
+(the result under 2^256), for a call `entry` accepts under
+`Config.valid`:
+
+| Source of the bound | `+` | `*` | `-` (that it does not pass zero) |
+|---|---|---|---|
+| a mask, a shift, a `%` or a literal at the spot | 14 | 1 | 18 |
+| the call's data: a length checked, a 16-bit count read | 7 | 7 | 0 |
+| the configuration | 4 | 0 | 5 |
+| a loop's invariant of the form `x + c ≤ y` | 79 | 29 | 9 |
+| a loop's invariant not of that form | 22 | 16 | 3 |
+| none | 0 | 0 | 1 |
+
+A site of a function called from several places is put with the
+caller that tells it least.
+
+**Not of the form `x + c ≤ y`**, 38 sites of `+` and `*`:
+
+- a product of two values of the run, 26: `Fold.lean:138` to 153 and
+  168 to 184 (the two general folds), `Fri.lean:51`, 54, 67, 80
+  (`rebuildEvals`). For the result's size alone two bounds by a
+  constant multiply (at most 255 subsets, a stride of at most 2^29);
+  for an index under an array's size it takes
+  `s * h + i < n * h = size`;
+- a coefficient that is not 1, 3: `Pcs.lean:194`
+  (`cursor + 26 * (nInner - i) ≤ B`), `Pcs.lean:220` (16 for 26),
+  `Verify.lean:107` (17 turns, gone if unrolled). Two loops with no
+  site of their own need the same kind (`Pcs.lean:232`,
+  `Fri.lean:123`), and 15 sites counted in the form lean on them;
+- a power of the counter, 2: `Fold.lean:208`, 209 (`evalLinePoly`),
+  `step * 2^(logN - k) ≤ n`;
+- a bound on an array's entry, 7: `Pcs.lean:142` to 147
+  (`trees[t].nCols`, `ppQueryToRow[q]`, `treeRowsCdOffset[t]`); gone
+  if `trees` is `verify`'s literal and `t` unrolled.
+
+Four more hold by bits and not by size (`Fri.lean:66`, 71,
+`Pcs.lean:42`, 45: a word shifted left has its low bits 0).
+
+**But a bound on the size of a result does not need the relation.**
+For `+` to be ADD only `a + b < 2^256` is asked, and that follows
+from a number above each operand: a count of 16 bits, a size under
+2^29, a counter under its loop's count. Every one of the 38, taken
+for its size alone, has such numbers (read, not proved). The
+relation between two values is needed for two other things: that an
+index is under an array's size, which is gas and not meaning, and
+that a subtraction does not pass zero.
+
+**Subtraction**, 36 sites. `Nat`'s stops at 0 and SUB wraps.
+
+- 32 do not pass zero: a guard just before, a mask, the configuration
+  or a counter (18, 5, 9).
+- 3 need more than the form: two in `Fri.lean`, of which line 100
+  wants an implication between two fields of a structure, and
+  `Pcs.lean:57` (`i = 0 ∨ 1 ≤ u`).
+- **1 does pass zero in an accepted call**: `Domain.lean:49`,
+  `win := win - 1` in `indexToPointFast`, on the eighth turn when the
+  index's last four bits are not 0. `Nat` gives 0, SUB 2^256 - 1, and
+  they are the same only because the value is not read again.
+- 6 sit behind `∨` or `∧` (`Pcs.lean:48`, 54, 80, 87, 92, 214:
+  `i = 0 ∨ … mapped[i - 1]!`). In Lean `i - 1` at 0 is 0 and the read
+  is of entry 0, whichever side is evaluated.
+- 8 are where the Solidity panics on checked arithmetic and the Lean
+  goes on with 0 (`Domain.lean:99`, `Fold.lean:186`, `Fri.lean:100`,
+  128, 140, `Pcs.lean:64`, 175, 176), out of reach under
+  `Config.valid` by reading. At `Pcs.lean:176` the Lean reverts a
+  little later with `InvalidFriConfig`: other bytes than the panic's.
+
+How they become the same without a fact: the reader writes `a - b`
+as the subtraction that stops at 0 (SUB times `a ≥ b`, about 15 gas),
+which is Lean's meaning on every input, the 6 and the 1 included.
+The fact `b ≤ a`, where the optimizer finds it and the checker
+accepts it, takes the guard off. So no subtraction is refused, and
+what a missing fact costs is gas.
+
+**Who sets a bound, and when.**
+
+| What | Who | Stage |
+|---|---|---|
+| a number above each value: from a literal, a mask, a shift, `%`, a word of the data, a requirement `x < k` before it, a sum and a product of such, a `for`'s counter under its count, a sum grown by a constant a turn | the reader, in the kernel it writes and in the proof that the function is that kernel (an interval a binding, proved once in `comp_ok`'s like) | 1c |
+| the same for an array's size and its entries (every entry under one number) | the reader | 3 |
+| `x + c ≤ y` between two values | the optimizer's certificate, the checker's rule | 3 |
+| `-` that stops at 0, `%` by what may be 0 | the reader writes the guarded form; the fact takes it off | 1c, 3 |
+| a product for an index (`rebuildEvals`, the general folds) | nobody: the access is checked by the code | |
+
+**A `+` or a `*` with no number above it is refused**, with the
+line: the reader cannot write a word for a number that may not be
+one. The source then says the requirement it relies on at the spot
+(`if n ≥ 2^16 then throw …`), which is also what the Solidity's
+types say for it. The reader adds no requirement of its own: the
+function is what the theorem is about. For `verify` this means
+`Config`'s fields bounded by `Config.valid` asked in `entry`, or the
+configuration read as bytes; and the arguments of `verify`, the
+entries of its arrays and `nDraws` as words.
+
+Lines, estimated and not designed to their proofs: the reader's
+numbers above values 400 to 800 in stage 1c (1,000 to 1,800 becomes
+1,400 to 2,600), arrays' sizes and entries 150 to 300 in stage 3.
+The whole is then 6,700 to 11,800 counted, 13,400 to 23,600 doubled.
+
+| | Stage | Built | Trusted |
+|---|---|---|---|
+| 0 | `Plain.lean`'s five definitions | done, `9827030` | 7 lines, the only ones |
+| 1a | `Kernel.lean`, `Bridge.lean` | four kernels by `decide` | none |
+| 1b | the proofs over the new meaning, the bridge kept | every artifact's code byte for byte | none |
+| 1c | the reader of `do`, **with a number above each value**, `-` that stops at 0; flag and mask | `rpow`, `_verify`, `drawFelt` | none |
+| 2 | a failure where it happens | `_verify`'s three rows, `mulDiv` | none |
+| 3 | arrays as regions, **their sizes and entries bounded**, the fact `x + c ≤ y` | the queries, `batchInv`, `processMultiProof`, a Merkle layer with a mask | none |
+| 4 | a jump for an `if` that does work; values kept in memory | the Merkle layer with jumps, `computeSwapStep` | none |
+| 5 | the quotients, FRI | `answers`, `friLayer` | none |
+| 6 | the reader's scale | `verify`, whole | none |
+
+### The paths not reached, and reads out of range
+
+`Plain.lean` first: the five definitions are in, `make check` passed
+under the watch (1,245 s; the largest process 2,983 MB, the build's
+processes together 15.7 GB at the most), and it left no file changed
+but `Plain.lean`: no artifact moved by a byte.
+
+Function by function against the Solidity through a forge harness
+(`unit/run2.zsh 40`, `unit/README2.txt`): 12,690 cases in 308
+comparisons, return data and revert bytes. The private functions are
+reached through copies of the source with `private` made `internal`,
+kept under the held-out directory.
+
+| What | Cases | |
+|---|---|---|
+| `sampleQueryPositions`, log sizes 0 to 6, up to 100 queries: 290 of 385 with repeats, 6,406 positions dropped | 385 | same |
+| the same at log sizes 8, 10, 12 (56 of 120 with repeats), 20 to 255, no query | 269 | same |
+| each drawn word as a case | 2,156 | same |
+| the same with a log size of 256 or more | 6 | **differ**: the Solidity panics on a checked subtraction, the Lean's mask is 0 and it returns position 0. The constructor holds the log size to 30 |
+| the draw on the two states found where it tries again, and beside them | 12 | same |
+| `drawSecureFelt` on random states | 100 | same |
+| `verifyDecommit` on proofs that pass every check: steps 1 to 5, mixed steps a layer, leaves not packed, a last tree of height 0 | 320 | same, all return |
+| `verifyDecommit` on those broken in 17 ways | 3,351 | same, the bytes equal |
+| the values layer by layer: subsets, indices, queries, folds, the cursor | 5,033 | same |
+| `rebuildEvals` alone | 962 | same |
+| `canonicCosetVanishing` at a point of the domain | 96 | same, all 0 |
+
+- **The draw's second try** needs a limb of the hash at or above
+  `0xfffffffe`: 3.7e-9 a hash. A search in forge over 2^30 hashes
+  found two states, one with a limb `0xffffffff` and one with the
+  bound itself; on both, each side hashes twice and ends at the same
+  elements. Two refusals in a row were not reached.
+- **The proofs for the other steps are made without a prover**
+  (`Unit2.lean`): random values, random siblings with the root they
+  give taken as the commitment, the port's own fold for the next
+  layer, a last polynomial through the last values. They prove
+  nothing and pass every check of `verifyDecommit`. Since the next
+  layer comes from the port's fold, agreement on the proofs that
+  pass is of the Solidity's folds with the Lean's, which is what was
+  asked; the values layer by layer come from a hand copy of
+  `verifyDecommit`'s first two steps in the harness, and the source's
+  own function is compared by its outcome.
+- `FriLastLayerEvalMismatch`: reached through `verifyDecommit`, 770
+  cases, same.
+- `FriInvalidNumLayers`: reached through `rebuildEvals` (35) and
+  `verifyDecommit` with a packed layer of step 1 (40), same. By
+  reading, `verify` cannot raise it.
+- **`ZeroVanishingEval`: not reached and not run.** `verify` raises it
+  when the point drawn from the hash is one of the trace's domain:
+  2^logSize values among about 2^124. No argument sets it and a
+  prover could not either. The 96 zeros above are what stands for it.
+
+**Reads and writes out of range, counted.** A copy of the verifier
+with each `a[i]!` and `set!` going through a function that counts
+(`Counted/`, made by a script from `WideFib/`; 126 reads and 61
+writes, 187 sites; no `getD` or `a[i]?` in the port):
+
+| Inputs | Sites run | Reads and writes | Out of range |
+|---|---|---|---|
+| the four fixtures and the 232 broken calls | 121 | 1,005,147 | 0 |
+| the first harness's 11,798 cases | 139 | 410,247 | 3 |
+| the second's 12,690 | 136 | 5,904,186 | 0 |
+
+- The 3 are one site, `Fold.lean:203`, `basis.set! 0 1` in
+  `evalLinePoly` given no coefficient; `verify` refuses a last
+  polynomial of length 0 before it.
+- Every one of the 187 sites ran in some input, 121 of them in whole
+  calls. The copy's outcomes are those of the port on all of them.
+- A count over inputs, not a proof of a bound.
+
+Still not compared as functions: `commitAndOpenTrees` and
+`verifySinglePointValues` (only inside whole calls), a retry inside
+a whole `verify`, gas.
+
+### What is not known
+
+- That each of the 38 sites has a number above it, and that 32
+  subtractions do not pass zero: by reading.
+- What the interval costs in the reader's proof, and whether a sum
+  grown by a constant a turn can be had without a lemma a loop.
+- `src_ok` with `up` in it.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
