@@ -357,22 +357,34 @@ def layerCalls : List (List Nat) :=
    [3, 5, 1, 3, 5, h 1, h 2, h 3, h 4, h 5, h 6, h 7, h 8]]
 
 
-/-! ### Each kernel has its function's outcome on every sample, and what `asksAll` takes -/
+/-! ### Each kernel has its function's outcome on every sample, and what `asksAll` takes
+
+Every sample is run as compiled code (`#guard`). Two of each function, one
+that returns and one that reverts (the sort reverts on none), are also
+evaluated by Lean's kernel: that is what a generated check does, and it
+costs memory by the sample. -/
+
+#guard agree rpowKernel rpowCall rpowCalls
+#guard agree verifyAKernel verifyACall verifyACalls
+#guard agree sortUniqueKernel sortUniqueCall sortCalls
+#guard agree layerKernel layerCall layerCalls
 
 set_option maxRecDepth 100000 in
-theorem rpow_sample : agree rpowKernel rpowCall rpowCalls = true := by
+theorem rpow_sample : agree rpowKernel rpowCall [[2 * wad, 10, wad], [2 ^ 130, 2, wad]] = true := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-theorem verifyA_sample : agree verifyAKernel verifyACall verifyACalls = true := by
+theorem verifyA_sample :
+    agree verifyAKernel verifyACall [[5, 0, 3, 11, 12, 13, 1, 0, 1], [5, 0, 2, P, 12, 0, 1]] = true := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-theorem sort_sample : agree sortUniqueKernel sortUniqueCall sortCalls = true := by
+theorem sort_sample : agree sortUniqueKernel sortUniqueCall [[5, 4, 1, 3, 1, 4], [2, 9, 9]] = true := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-theorem layer_sample : agree layerKernel layerCall layerCalls = true := by
+theorem layer_sample :
+    agree layerKernel layerCall [[2, 2, 6, 9, h 1, h 2, h 8, h 9], [2, 1, 6, 9, h 1, h 2, h 8]] = true := by
   decide +kernel
 
 /-- Without its questions: the requirements that are not `ran` or `ranIf`. -/
