@@ -458,14 +458,21 @@ structure Lowered where
   /-- The bounds of each loop's state, for the facts about the kernel. -/
   frame : Frame
 
+/-- What `lowered` says of a source kernel before it checks anything: one
+    with a run that can fail and no requirement asking about it has no
+    checked meaning. A kernel of `Lang.lean` sent here by `up` always
+    passes; the refusal is met by a kernel written in this language
+    (`tests/meaning`). -/
+def asked (k : Kernel.Compiled) : Except String Unit :=
+  if k.asksAll then pure ()
+  else throw "the source kernel has a run that can fail and no requirement asking about it (asksAll)"
+
 def lowered (μ : Nat) (k : K (List V)) (code : List Nat) (irText factsText : String) : Except String Lowered := do
   let (nodes, outs, reqs, bodies) ← parseWords irText
   let certificate ← parseFacts factsText
   let (table, stop) := tableOf code
   let source := sourceOf (compile k)
-  -- A source kernel that leaves a failing run unasked has no checked meaning.
-  if !(up (compile k)).asksAll then
-    throw "the source kernel has a run that can fail and no requirement asking about it (asksAll)"
+  asked (up (compile k))
   if bodies.length ≠ certificate.bodies.length ∨
       certificate.bodies.any (fun cert => source.bodies.length ≤ cert.src) then
     throw "the loop bodies of the kernel of words do not each stand for a body of the source"

@@ -2,9 +2,9 @@
 # ordinary function it is to mean: a test of that meaning, not an example.
 # Nothing is compiled from them, so there is no code, no tamper and no gas.
 #
-# check   the Lean file: each kernel's outcomes on sample calls are the
-#         function's, by `decide`, and `asksAll` takes the four and refuses
-#         them without their questions.
+# check   the Lean files: each kernel's outcomes on sample calls are the
+#         function's, `asksAll` takes the four and refuses them without
+#         their questions, and `Gen` refuses those with its sentence.
 
 .PHONY: check lean
 
