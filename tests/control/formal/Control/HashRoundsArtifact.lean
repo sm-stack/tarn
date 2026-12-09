@@ -4,7 +4,8 @@ import Control.Calls
 import Adder.Refine
 import Adder.Call
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Control.HashRoundsArtifact
 
@@ -36,21 +37,21 @@ def lowNodes : List Node := [
   .num 0x11,
   .op .lt [1, 2],
   .word 4,
-  .wloop 1 1 [4] 0]
+  .loop 1 1 [4] [] (.word 0)]
 
 def lowBody0 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .keccak [0, 1]]
 
 def lowNext0 : List Nat := [3]
 
-def lowBody1 : List Node := [.wvar 0, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .wcall 0 [0, 2] 0]
+def lowBody1 : List Node := [.wvar 0, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .call 0 [0, 2] [] (.word 0)]
 
 def lowNext1 : List Nat := [3]
 
 /-- Its loop bodies. -/
-def lowBodies : List Body := [⟨lowBody0, lowNext0⟩, ⟨lowBody1, lowNext1⟩]
+def lowBodies : List Body := [.plain lowBody0 lowNext0, .plain lowBody1 lowNext1]
 
 def graphT : Trie Node :=
-  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 36)) (.node (some (.op .lt [1, 2])) .nil .nil) (.node (some (.wloop 1 1 [4] 0)) .nil .nil)) (.node (some (.num 0x11)) (.node (some (.word 4)) .nil .nil) .nil))
+  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 36)) (.node (some (.op .lt [1, 2])) .nil .nil) (.node (some (.loop 1 1 [4] [] (.word 0))) .nil .nil)) (.node (some (.num 0x11)) (.node (some (.word 4)) .nil .nil) .nil))
 
 def tableT : Trie (Instr × Nat) :=
   (.node (some (.push 0x4, 2)) (.node none (.node (some (.push 0x24, 2)) (.node none (.node (some (.push 0x0, 1)) (.node (some (.push 0x5d, 3)) .nil (.node (some (.push 0x23, 3)) .nil .nil)) (.node (some (.mload, 1)) .nil (.node (some (.push 0x20, 2)) .nil .nil))) (.node none (.node (some (.and, 1)) .nil .nil) (.node (some (.jump, 1)) .nil (.node (some (.jump, 1)) .nil .nil)))) (.node none (.node none (.node (some (.jumpdest, 1)) .nil (.node (some (.pop, 1)) .nil .nil)) .nil) (.node (some (.codecopy, 1)) (.node (some (.push 0x40, 3)) .nil (.node (some (.swap 1, 1)) .nil .nil)) (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) .nil .nil)))) (.node (some (.cdload, 1)) (.node (some (.lt, 1)) (.node (some (.jumpdest, 1)) .nil (.node (some (.push 0x38, 3)) .nil (.node (some (.mstore, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.ret, 1)) .nil .nil)) (.node (some (.swap 2, 1)) .nil .nil))) (.node (some (.jumpi, 1)) (.node (some (.push 0x78, 3)) (.node (some (.push 0x1f, 2)) .nil (.node (some (.mstore, 1)) .nil .nil)) (.node none .nil (.node (some (.keccak, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.mstore, 1)) .nil .nil)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) .nil))))) (.node (some (.cdload, 1)) (.node none (.node (some (.swap 1, 1)) (.node (some (.revert, 1)) .nil (.node (some (.dup 3, 1)) .nil .nil)) (.node (some (.push 0x40, 3)) (.node (some (.push 0x5, 2)) .nil (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none (.node (some (.dup 1, 1)) .nil (.node (some (.push 0x0, 1)) .nil .nil)) (.node (some (.push 0x6a, 3)) .nil (.node (some (.push 0x0, 1)) .nil .nil))) (.node (some (.push 0x24, 2)) (.node none .nil (.node (some (.push 0x0, 1)) .nil .nil)) (.node none (.node (some (.add, 1)) .nil .nil) .nil)))) (.node (some (.push 0x11, 2)) (.node (some (.push 0x11, 3)) (.node (some (.push 0x400, 3)) (.node (some (.jump, 1)) .nil (.node (some (.jumpi, 1)) .nil .nil)) (.node none .nil (.node (some (.push 0x40, 2)) .nil .nil))) (.node none (.node (some (.shl, 1)) .nil (.node (some (.jumpdest, 1)) .nil .nil)) (.node (some (.pop, 1)) .nil .nil))) (.node (some (.push 0x0, 1)) (.node none (.node none .nil (.node (some (.push 0x20, 2)) .nil .nil)) (.node none .nil (.node (some (.swap 1, 1)) .nil .nil))) (.node (some (.cdload, 1)) (.node (some (.add, 1)) .nil (.node (some (.swap 1, 1)) .nil .nil)) (.node none (.node (some (.dup 1, 1)) .nil .nil) .nil))))))
@@ -79,7 +80,7 @@ abbrev fn0 : Ctx := ⟨fnT0, 4, ctx.table, ctx.stop, ctx.code, []⟩
 
 theorem fn0_ok : CtxOk lowBody0 fn0 := ⟨by decide +kernel, table_ok⟩
 
-theorem fnAt0 : bodyAt lowBodies 0 = some ⟨lowBody0, lowNext0⟩ := rfl
+theorem fnAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
 def enter0 : CState := ⟨106, [.exact 2, .exact 0, .exact 1], []⟩
 
@@ -126,7 +127,7 @@ theorem fncode0 (cd : Call) :
 theorem fn0_returns (cd : Call) (args : List Nat) (hk : args.length = 2) (ρ : Nat)
     (hρ : isDest ctx.code ρ = true) (hw : ∀ j, j ∈ [2, 0, 1] → nth (args ++ [ρ]) j < W)
     (below : List Nat) (mem : Nat → Nat) (out : Outcome)
-    (hafter : ∀ mem', Kept region0 mem mem' → Reaches cd ctx.code ⟨ρ, [0].map (nth (applied μ cd (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 args)) ++ below, mem'⟩ out) :
+    (hafter : ∀ mem', Kept region0 mem mem' → Reaches cd ctx.code ⟨ρ, [0].map (nth (wapplied μ cd (loopsBelow μ cd lowBodies 0) lowBody0 lowNext0 args)) ++ below, mem'⟩ out) :
     Reaches cd ctx.code ⟨106, [2, 0, 1].map (nth (args ++ [ρ])) ++ below, mem⟩ out :=
   (fncode0 cd).returns (by decide) (by decide) args hk ρ hρ hw below mem out hafter
 
@@ -144,12 +145,12 @@ def s8 : CState := ⟨93, [.word 36, .word 4], [⟨.lit 1056, 32, .lit 0x0, 0⟩
 def w9 : List Nat := [
 ]
 
-def nodes7 : List Node := [.wvar 0, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .wcall 0 [0, 2] 0]
+def nodes7 : List Node := [.wvar 0, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .call 0 [0, 2] [] (.word 0)]
 
 def next7 : List Nat := [3]
 
 def bodyT7 : Trie Node :=
-  (.node (some (.wvar 0)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.wcall 0 [0, 2] 0)) .nil .nil) .nil) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) .nil .nil))
+  (.node (some (.wvar 0)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.call 0 [0, 2] [] (.word 0))) .nil .nil) .nil) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) .nil .nil))
 
 abbrev inside7 : Ctx := ⟨bodyT7, 4, ctx.table, ctx.stop, ctx.code, []⟩
 
@@ -184,12 +185,12 @@ theorem revert3 : revertOk μ ctx 2 s5 [] [] = true := by decide +kernel
 
 theorem seg7 : segOk μ ctx 9 s4 s8 w9 = true := by decide +kernel
 
-theorem bodies7 : bodyAt lowBodies 1 = some ⟨nodes7, next7⟩ := by decide +kernel
+theorem bodies7 : bodyAt lowBodies 1 = some (.plain nodes7 next7) := by decide +kernel
 
 theorem inside7_ok : CtxOk nodes7 inside7 := ⟨by decide +kernel, table_ok⟩
 
 theorem loop7 (cd : Call) (r : Nat) (σ : List Nat) :
-    (loopsOf μ cd lowBodies).turned 1 r σ = turns μ cd (loopsBelow μ cd lowBodies 1) nodes7 next7 1 r σ :=
+    (loopsOf μ cd lowBodies).wturned 1 r σ = wturns μ cd (loopsBelow μ cd lowBodies 1) nodes7 next7 1 r σ :=
   turnedOf_body μ cd bodies7 rfl r σ
 
 theorem entry7 : entryOk μ ctx inside7 [4] 1 1 s10 s11 = true := by decide +kernel
@@ -210,14 +211,14 @@ theorem last22 : lastOk μ ctx 6 s14 w23 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
-    Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
+    Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs)) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
   (forkVal_sound ctx_ok fork3 h
   (fun c3 _ h3 => (seg_sound ctx_ok seg7 h3 fun _ a7 =>
-  loop_to (Lb := loopsBelow μ cd lowBodies 1) inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) fork7
-    (fun r σ _ t7 k7 => (seg_to inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) seg15 t7 fun _ a15 =>
-  call_to inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) (args := [0, 2]) (fncode0 cd) (calledBelow_body μ cd fnAt0 1 (by decide)) call15 a15 fun _ h15 =>
-  (seg_to inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) seg19 h15 fun _ h19 => k7 _ h19))) step7 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 1) _ _
+  loop_to (Lb := loopsBelow μ cd lowBodies 1) inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs))) fork7
+    (fun r σ _ t7 k7 => (seg_to inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs))) seg15 t7 fun _ a15 =>
+  call_to inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs))) (args := [0, 2]) (fncode0 cd) (calledBelow_body μ cd fnAt0 1 (by decide)) call15 a15 fun _ h15 =>
+  (seg_to inside7_ok (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs))) seg19 h15 fun _ h19 => k7 _ h19))) step7 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 1) _ _
     (entry_transfer ctx_ok inside7_ok entry7 a7) fun _ d7 =>
   (last_held ctx_ok last22 (exit_transfer ctx_ok inside7_ok (loop7 cd) exit7 d7) (Held.cons c3 Held.nil))))
   (fun c3 _ h3 => revert_at (FailsAt.here c3) (revert_sound ctx_ok revert3 h3)))
@@ -242,7 +243,7 @@ def srcBody0 : List Node := [.wvar 0, .wvar 1, .keccak [0, 1]]
 
 def srcNext0 : List Nat := [2]
 
-theorem srcAt0 : bodyAt (compile Control.hashRounds).bodies 0 = some ⟨srcBody0, srcNext0⟩ := by decide +kernel
+theorem srcAt0 : bodyAt ((compile Control.hashRounds).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.keccak [0, 1])) .nil .nil))
@@ -275,21 +276,21 @@ theorem bnext0 : fnOk μ srcB0 bfactT0 4 out0 srcNext0 lowNext0 [3] = true := by
 
 /-! Loop body 1 of the kernel of words, and body 1 of the source. -/
 
-def srcBody1 : List Node := [.wvar 0, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .wcall 0 [0, 1] 0]
+def srcBody1 : List Node := [.wvar 0, .pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1, .call 0 [0, 1] [] (.word 0)]
 
 def srcNext1 : List Nat := [2]
 
-theorem srcAt1 : bodyAt (compile Control.hashRounds).bodies 1 = some ⟨srcBody1, srcNext1⟩ := by decide +kernel
+theorem srcAt1 : bodyAt ((compile Control.hashRounds).bodies.map upBody) 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
 
 def srcBodyT1 : Trie Node :=
-  (.node (some (.wvar 0)) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) .nil .nil) (.node (some (.wcall 0 [0, 1] 0)) .nil .nil))
+  (.node (some (.wvar 0)) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) .nil .nil) (.node (some (.call 0 [0, 1] [] (.word 0))) .nil .nil))
 
 abbrev srcB1 : Ctx := ⟨srcBodyT1, 3, .nil, 0, [], []⟩
 
 theorem srcB1_ok : CtxOk srcBody1 srcB1 := ⟨by decide +kernel, by decide⟩
 
 def lowBodyT1 : Trie Node :=
-  (.node (some (.wvar 0)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.wcall 0 [0, 2] 0)) .nil .nil) .nil) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) .nil .nil))
+  (.node (some (.wvar 0)) (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.call 0 [0, 2] [] (.word 0))) .nil .nil) .nil) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) .nil .nil))
 
 abbrev lowB1 : Ctx := ⟨lowBodyT1, 4, .nil, 0, [], []⟩
 
@@ -312,39 +313,39 @@ theorem bfacts1__ok : Covered μ frame1 srcB1 lowB1 bfactT1 0 4 :=
 theorem bnext1 : bodyOk μ srcB1 bfactT1 4 inv1 srcNext1 lowNext1 [3] = true := by
   decide +kernel
 
-theorem rels0 (cd : Call) : Rels μ cd (compile Control.hashRounds).bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd ((compile Control.hashRounds).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
-theorem lowAt0 : bodyAt lowBodies 0 = some ⟨lowBody0, lowNext0⟩ := rfl
+theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
 /-- FUNCTION 0 of the kernel of words against body 0 of the source: on
     arguments that are related within the bounds, as many as it takes,
     related results. -/
 theorem fnRel0 (cd : Call) :
-    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd (compile Control.hashRounds).bodies 0) inv0 out0
-      ⟨lowBody0, lowNext0⟩ ⟨srcBody0, srcNext0⟩ :=
+    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd ((compile Control.hashRounds).bodies.map upBody) 0) inv0 out0
+      (.plain lowBody0 lowNext0) (.plain srcBody0 srcNext0) :=
   fn_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0
 
-theorem rels1 (cd : Call) : Rels μ cd (compile Control.hashRounds).bodies lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd ((compile Control.hashRounds).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.fn rfl rfl lowAt0 srcAt0 (fnRel0 cd))
 
-theorem lowAt1 : bodyAt lowBodies 1 = some ⟨lowBody1, lowNext1⟩ := rfl
+theorem lowAt1 : bodyAt lowBodies 1 = some (.plain lowBody1 lowNext1) := rfl
 
 /-- Body 1 of the kernel of words against the source's, for any number of turns. -/
-theorem rels2 (cd : Call) : Rels μ cd (compile Control.hashRounds).bodies lowBodies frame.invs frame.fns 2 :=
+theorem rels2 (cd : Call) : Rels μ cd ((compile Control.hashRounds).bodies.map upBody) lowBodies frame.invs frame.fns 2 :=
   Rels.succ (rels1 cd) (EntryRel.loop rfl rfl lowAt1 srcAt1
     (body_rel (F := frame1) srcB1_ok lowB1_ok (seen_rel 1 (rels1 cd)) bfacts1__ok bnext1))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.hashRounds).bodies) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Control.hashRounds).bodies.map upBody)) :=
   loops_rel (rels2 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
-  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.op .lt [1, 2])) .nil .nil) .nil) (.node (some (.num 0x11)) (.node (some (.wloop 1 1 [0] 0)) .nil .nil) .nil))
+  (.node (some (.word 4)) (.node (some (.word 36)) (.node (some (.op .lt [1, 2])) .nil .nil) .nil) (.node (some (.num 0x11)) (.node (some (.loop 1 1 [0] [] (.word 0))) .nil .nil) .nil))
 
 abbrev src : Ctx := ⟨srcT, 5, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Control.hashRounds).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Control.hashRounds).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -365,11 +366,12 @@ theorem reqs_ok : reqsOk μ src factT 6 (compile Control.hashRounds).requires re
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (outcomeOf (compile Control.hashRounds).modulus cd (loopsOf (compile Control.hashRounds).modulus cd (compile Control.hashRounds).bodies) noEnv (compile Control.hashRounds).nodes (compile Control.hashRounds).outs (compile Control.hashRounds).requires) := by
+    Runs cd code (Adder.outcomeOf (compile Control.hashRounds).modulus cd (Adder.loopsOf (compile Control.hashRounds).modulus cd (compile Control.hashRounds).bodies) Adder.noEnv (compile Control.hashRounds).nodes (compile Control.hashRounds).outs (compile Control.hashRounds).requires) := by
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.hashRounds).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.hashRounds).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  rw [← outcome_src μ cd (compile Control.hashRounds)]
   exact h
 
 end

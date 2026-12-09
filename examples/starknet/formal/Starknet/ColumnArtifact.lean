@@ -4,7 +4,8 @@ import Starknet.Columns
 import Adder.Dispatch
 import Adder.Refine
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Starknet.ColumnArtifact
 
@@ -1821,7 +1822,7 @@ theorem last26 : lastOk μ ctx 333 s24 w27 = true := by decide +kernel
 /-- From the function's entry the code does what the kernel of words says. -/
 theorem fn (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
-    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork0 h
   (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
   (fun c4 _ h4 => (seg_sound ctx_ok seg8 h4 fun _ h8 =>
@@ -1844,7 +1845,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 2051, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Starknet.pedersenPointsXChecked.kernel).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Starknet.pedersenPointsXChecked.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -1877,11 +1878,11 @@ theorem entry (cd : Call) (e : selector cd = 0x5ed86d5c)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) := by
   have h' := fn cd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Starknet.pedersenPointsXChecked.kernel).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Starknet.pedersenPointsXChecked.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_hit e]
   unfold outcome
-  rw [modulus_ok]
+  rw [modulus_ok, ← outcome_src μ cd (compile Starknet.pedersenPointsXChecked.kernel)]
   exact h'
 
 end F0

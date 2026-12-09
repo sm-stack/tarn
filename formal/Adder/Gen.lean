@@ -12,7 +12,27 @@ import Adder.Refine
 import Adder.Loop
 import Adder.Call
 
-namespace Adder.Gen
+namespace Adder.Kernel.Gen
+
+/-! The checker takes a loop and a call over words alone. `Gen` reads and
+    writes them under their names in `Lang.lean`. -/
+
+@[match_pattern] abbrev rloop (b count : Nat) (init : List Nat) (j : Nat) : Node := .loop b count init [] (.res j)
+@[match_pattern] abbrev wloop (b count : Nat) (init : List Nat) (j : Nat) : Node := .loop b count init [] (.word j)
+@[match_pattern] abbrev rcall (f : Nat) (args : List Nat) (j : Nat) : Node := .call f args [] (.res j)
+@[match_pattern] abbrev wcall (f : Nat) (args : List Nat) (j : Nat) : Node := .call f args [] (.word j)
+
+/-- A kernel as `Gen` holds one: nodes of `Kernel.lean`, the requirements
+    as `Lang.lean` has them, a node and the bytes to revert with. -/
+structure Compiled where
+  nodes : List Node
+  outs : List Nat
+  bodies : List Body
+  requires : List (Nat × List Nat)
+  modulus : Nat := P
+
+/-- A kernel of `Lang.lean`, its nodes and bodies sent to `Kernel.lean`. -/
+def sourceOf (c : Adder.Compiled) : Compiled := ⟨c.nodes.map upNode, c.outs, c.bodies.map upBody, c.requires, c.modulus⟩
 
 /-- Store `a` at position `i`, following `Trie.get`. `fuel` bounds the depth. -/
 def set {α : Type} : Nat → Trie α → Nat → α → Trie α
@@ -104,11 +124,12 @@ def node : Node → String
   | .ofWord x => s!".ofWord {x}"
   | .op o args => s!".op {op o} [{", ".intercalate (args.map toString)}]"
   | .pick table mask j => s!".pick [{", ".intercalate (table.map hex)}] {mask} {j}"
-  | .loop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
+  | rloop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] [] (.res {j})"
   | .wvar j => s!".wvar {j}"
-  | .wloop b count init j => s!".wloop {b} {count} [{", ".intercalate (init.map toString)}] {j}"
-  | .call f args j => s!".call {f} [{", ".intercalate (args.map toString)}] {j}"
-  | .wcall f args j => s!".wcall {f} [{", ".intercalate (args.map toString)}] {j}"
+  | wloop b count init j => s!".loop {b} {count} [{", ".intercalate (init.map toString)}] [] (.word {j})"
+  | rcall f args j => s!".call {f} [{", ".intercalate (args.map toString)}] [] (.res {j})"
+  | wcall f args j => s!".call {f} [{", ".intercalate (args.map toString)}] [] (.word {j})"
+  | _ => "(a node the checker does not take)"
 
 def instr : Instr → String
   | .add => ".add" | .sub => ".sub" | .mod => ".mod" | .addmod => ".addmod" | .mulmod => ".mulmod"
@@ -188,7 +209,7 @@ def header (t : Target) (extra : List String) : String :=
     "".intercalate ((["Adder.Loop"] ++ t.imports ++ extra).map (s!"import {·}\n")) ++
     -- Nothing here is run: Lean's kernel evaluates it. Compiling the tries
     -- of a large kernel overflows the compiler.
-    s!"\nopen Adder\n\nnamespace {t.namespace_}\n\nnoncomputable section\n\n"
+    s!"\nopen Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns\nopen Adder.Kernel\n\nnamespace {t.namespace_}\n\nnoncomputable section\n\n"
 
 /-- The modulus a file's checks compute with, as a number of its own: the
     kernel evaluates the checks with a literal, never with the source. -/
@@ -264,10 +285,10 @@ def parseNode (line : String) : Option Node :=
     return .hash (cut.map (·.1)) (cut.map (·.2))
   | ["WV", j] => j.toNat?.map .wvar
   | "WL" :: b :: count :: j :: init => do
-    return .wloop (← b.toNat?) (← count.toNat?) (← init.mapM String.toNat?) (← j.toNat?)
+    return wloop (← b.toNat?) (← count.toNat?) (← init.mapM String.toNat?) (← j.toNat?)
   | "K" :: mask :: j :: table => do return .pick (table.map hexNat) (← mask.toNat?) (← j.toNat?)
   | "wcall" :: f :: j :: args => do
-    return .wcall (← f.toNat?) (← args.mapM String.toNat?) (← j.toNat?)
+    return wcall (← f.toNat?) (← args.mapM String.toNat?) (← j.toNat?)
   | name :: args => (opNamed name).bind fun o => (args.mapM String.toNat?).map (.op o)
   | [] => none
 
@@ -291,7 +312,7 @@ def parseWords (text : String) :
     if line = "B" then
       if !nodes.isEmpty then throw "a loop body after the kernel's nodes"
     else if line.startsWith "N" then
-      bodies := bodies ++ [⟨nodes, (words line).filterMap String.toNat?⟩]
+      bodies := bodies ++ [.plain nodes ((words line).filterMap String.toNat?)]
       nodes := []
     else if line.startsWith "O" then
       outs := (words line).filterMap String.toNat?
@@ -441,7 +462,10 @@ def lowered (μ : Nat) (k : K (List V)) (code : List Nat) (irText factsText : St
   let (nodes, outs, reqs, bodies) ← parseWords irText
   let certificate ← parseFacts factsText
   let (table, stop) := tableOf code
-  let source := compile k
+  let source := sourceOf (compile k)
+  -- A source kernel that leaves a failing run unasked has no checked meaning.
+  if !(up (compile k)).asksAll then
+    throw "the source kernel has a run that can fail and no requirement asking about it (asksAll)"
   if bodies.length ≠ certificate.bodies.length ∨
       certificate.bodies.any (fun cert => source.bodies.length ≤ cert.src) then
     throw "the loop bodies of the kernel of words do not each stand for a body of the source"
@@ -459,7 +483,7 @@ def lowered (μ : Nat) (k : K (List V)) (code : List Nat) (irText factsText : St
 /-- Whether a body names another: a loop or a call. -/
 def namesBodies (nodes : List Node) : Bool :=
   nodes.any fun
-    | .loop .. | .wloop .. | .call .. | .wcall .. => true
+    | .loop .. | .call .. => true
     | _ => false
 
 /-- The bounds the facts of body `b` start from: its own, and, where it
@@ -494,7 +518,7 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
   let c := l.low
   let n := l.facts.length
   let factT := ofList l.facts
-  let sourceBodies := (compile k).bodies
+  let sourceBodies := (sourceOf (compile k)).bodies
   let mut out := "/-! The upper check: the kernel of words computes the source kernel. -/\n\n"
   let mut b := 0
   let numbers := List.range l.bodies.length
@@ -530,7 +554,7 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
     out := out ++ s!"/-! {if cert.out.isSome then "Function" else "Loop"} body {b} of the kernel of words, and body {cert.src} of the source. -/\n\n"
     out := out ++ s!"def srcBody{b} : List Node := {list (srcBody.nodes.map node)}\n\n"
     out := out ++ s!"def srcNext{b} : List Nat := {list (srcBody.next.map toString)}\n\n"
-    out := out ++ s!"theorem srcAt{b} : bodyAt {source}.bodies {cert.src} = some ⟨srcBody{b}, srcNext{b}⟩ := by decide +kernel\n\n"
+    out := out ++ s!"theorem srcAt{b} : bodyAt ({source}.bodies.map upBody) {cert.src} = some (.plain srcBody{b} srcNext{b}) := by decide +kernel\n\n"
     out := out ++ s!"def srcBodyT{b} : Trie Node :=\n  {trie node sc.graph}\n\n"
     out := out ++ s!"abbrev srcB{b} : Ctx := ⟨srcBodyT{b}, {sc.nodes}, .nil, 0, [], []⟩\n\n"
     out := out ++ s!"theorem srcB{b}_ok : CtxOk srcBody{b} srcB{b} := ⟨by decide +kernel, by decide⟩\n\n"
@@ -559,21 +583,21 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
     throw "a requirement is not exactly its source node, or reverts with other data"
   if !nested then out := out ++ frameDef
   if !l.bodies.isEmpty then
-    let rels (n : Nat) := s!"Rels μ cd {source}.bodies lowBodies frame.invs frame.fns {n}"
+    let rels (n : Nat) := s!"Rels μ cd ({source}.bodies.map upBody) lowBodies frame.invs frame.fns {n}"
     out := out ++ s!"theorem rels0 (cd : Call) : {rels 0} := Rels.zero _ _ _ _ _ _\n\n"
     for i in numbers do
       let src := sources.getD i 0
       -- What the body's own loops and calls mean in the two kernels.
       let inner := if ((l.bodies[i]?).map (namesBodies ·.nodes)).getD false then s!"(seen_rel {src} (rels{i} cd))"
         else "(LoopsRel.nil _ _)"
-      out := out ++ s!"theorem lowAt{i} : bodyAt lowBodies {i} = some ⟨lowBody{i}, lowNext{i}⟩ := rfl\n\n"
+      out := out ++ s!"theorem lowAt{i} : bodyAt lowBodies {i} = some (.plain lowBody{i} lowNext{i}) := rfl\n\n"
       if ((l.bodyFacts[i]?).bind (·.out)).isSome then
         out := out ++ s!"/-- FUNCTION {i} of the kernel of words against body {src} of the source: on\n"
         out := out ++ "    arguments that are related within the bounds, as many as it takes,\n"
         out := out ++ "    related results. -/\n"
         out := out ++ s!"theorem fnRel{i} (cd : Call) :\n"
-        out := out ++ s!"    FnRel μ cd (loopsBelow μ cd lowBodies {i}) (loopsBelow μ cd {source}.bodies {src}) inv{i} out{i}\n"
-        out := out ++ s!"      ⟨lowBody{i}, lowNext{i}⟩ ⟨srcBody{i}, srcNext{i}⟩ :=\n"
+        out := out ++ s!"    FnRel μ cd (loopsBelow μ cd lowBodies {i}) (loopsBelow μ cd ({source}.bodies.map upBody) {src}) inv{i} out{i}\n"
+        out := out ++ s!"      (.plain lowBody{i} lowNext{i}) (.plain srcBody{i} srcNext{i}) :=\n"
         out := out ++ s!"  fn_rel (F := frame{i}) srcB{i}_ok lowB{i}_ok {inner} bfacts{i}__ok bnext{i}\n\n"
         out := out ++ s!"theorem rels{i + 1} (cd : Call) : {rels (i + 1)} :=\n"
         out := out ++ s!"  Rels.succ (rels{i} cd) (EntryRel.fn rfl rfl lowAt{i} srcAt{i} (fnRel{i} cd))\n\n"
@@ -584,11 +608,11 @@ def upper (μ : Nat) (k : K (List V)) (l : Lowered) (source : String) : Except S
         out := out ++ s!"    (body_rel (F := frame{i}) srcB{i}_ok lowB{i}_ok {inner} bfacts{i}__ok bnext{i}))\n\n"
     out := out ++ "/-- Each loop of the kernel of words against the source's. -/\n"
     out := out ++ "theorem loops (cd : Call) :\n"
-    out := out ++ s!"    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd {source}.bodies) :=\n"
+    out := out ++ s!"    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ({source}.bodies.map upBody)) :=\n"
     out := out ++ s!"  loops_rel (rels{numbers.length} cd) rfl rfl (by decide +kernel)\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie node l.src.graph}\n\n"
   out := out ++ s!"abbrev src : Ctx := ⟨srcT, {l.src.nodes}, .nil, 0, [], []⟩\n\n"
-  out := out ++ s!"theorem src_ok : CtxOk {source}.nodes src := ⟨by decide +kernel, by decide⟩\n\n"
+  out := out ++ s!"theorem src_ok : CtxOk ({source}.nodes.map upNode) src := ⟨by decide +kernel, by decide⟩\n\n"
   out := out ++ "/-- What each node of the kernel of words stands for in the source. -/\n"
   out := out ++ s!"def factT : Trie Entry :=\n  {trie entry factT}\n\n"
   out := out ++ coveredText "facts" "frame" "src" "ctx" "factT" n
@@ -614,7 +638,7 @@ def wordDefs (l : Lowered) : String :=
     s!"def lowNext{b} : List Nat := {list (body.next.map toString)}\n\n") ++
   (if l.bodies.isEmpty then "" else
     "/-- Its loop bodies. -/\n" ++
-    s!"def lowBodies : List Body := {list ((List.range l.bodies.length).map fun b => s!"⟨lowBody{b}, lowNext{b}⟩")}\n\n") ++
+    s!"def lowBodies : List Body := {list ((List.range l.bodies.length).map fun b => s!".plain lowBody{b} lowNext{b}")}\n\n") ++
   s!"def graphT : Trie Node :=\n  {trie node l.low.graph}\n\n"
 
 /-- How many bytes of code one evaluation of the instruction table's check
@@ -735,14 +759,14 @@ def artifact (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsText 
   out := out ++ "  have h0 := start_ok μ cd noLoops noEnv lowNodes\n"
   out := out ++ chain ++ close ++ "\n"
   out := out ++ above
-  let sem := s!"(loopsOf {source}.modulus cd {source}.bodies) noEnv {source}.nodes"
+  let sem := s!"(Adder.loopsOf {source}.modulus cd {source}.bodies) Adder.noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code returns the source kernel's outputs. -/\n"
   out := out ++ "theorem returns (cd : Call) :\n"
-  out := out ++ s!"    Returns cd code ({source}.outs.map (den {source}.modulus cd {sem})) := by\n"
+  out := out ++ s!"    Returns cd code ({source}.outs.map (Adder.den {source}.modulus cd {sem})) := by\n"
   out := out ++ "  rw [modulus_ok]\n  have h := run cd\n"
-  out := out ++ s!"  rw [refine_outs (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok\n"
+  out := out ++ s!"  rw [refine_outs (F := frame) (L := loopsOf μ cd ({source}.bodies.map upBody)) (env := noEnv) src_ok ctx_ok\n"
   out := out ++ "    EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,\n"
-  out := out ++ "    code_ok] at h\n  exact h\n\n"
+  out := out ++ s!"    code_ok] at h\n  rw [← den_src μ cd {source}]\n  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- The corruptions of one list of facts the upper check must refuse, of each
@@ -772,7 +796,7 @@ def refusedFacts (μ : Nat) (F : Frame) (src low : Ctx) (nodes : List Node) (ent
   let isBranch (f : Fact) : Bool := match nodeOf f with | some (.ite _ _ _) => true | _ => false
   let isVar (f : Fact) : Bool := match nodeOf f with | some (.wvar _) => true | _ => false
   let isPick (f : Fact) : Bool := match nodeOf f with | some (.pick _ _ _) => true | _ => false
-  let isLoop (f : Fact) : Bool := match nodeOf f with | some (.wloop _ _ _ _) => true | _ => false
+  let isLoop (f : Fact) : Bool := match nodeOf f with | some (wloop _ _ _ _) => true | _ => false
   let isRead (f : Fact) : Bool := match nodeOf f with | some (.read _) => true | _ => false
   let isCall (f : Fact) : Bool := match nodeOf f with | some .size | some .value => true | _ => false
   let isHash (f : Fact) : Bool := match nodeOf f with | some (.keccak _) | some (.hash ..) => true | _ => false
@@ -972,7 +996,7 @@ def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (co
   let mut count := 0
   let mut b := 0
   for (low, cert) in l.bodies.zip l.bodyFacts do
-    let some srcBody := bodyAt (compile k).bodies cert.src | throw s!"the source has no loop body {cert.src}"
+    let some srcBody := bodyAt (sourceOf (compile k)).bodies cert.src | throw s!"the source has no loop body {cert.src}"
     let (sc, lc, T, m) := (bare srcBody.nodes, bare low.nodes, ofList cert.facts, cert.facts.length)
     let names := s!"{artifact}.frame{b} {artifact}.srcB{b} {artifact}.lowB{b} {artifact}.bfactT{b}"
     let (text, cases) ← refusedFacts μ (l.bodyFrame b low cert) sc lc low.nodes cert.facts names
@@ -1019,7 +1043,7 @@ def tamperFacts (μ : Nat) (k : K (List V)) (t : Target) (artifact : String) (co
     | (.node f, at_) => some (f, at_)
     | _ => none
   match numbered.find? fun (f, _) => match l.nodes[f.w]? with
-      | some (.wloop _ _ _ _) => true
+      | some (wloop _ _ _ _) => true
       | _ => false with
   | some (f, at_) =>
     let other : Frame := ⟨[], l.frame.invs.map (fun (inv, sb) => (inv, sb + 1)), []⟩
@@ -1405,16 +1429,16 @@ where
 def addDef (text : String) : GenM Unit :=
   modify fun w => { w with defs := w.defs ++ text ++ "\n\n" }
 
-/-- The node list `nodes` holds `.wloop b count init j`, for the first `init` there is. -/
+/-- The node list `nodes` holds `wloop b count init j`, for the first `init` there is. -/
 def loopInit (nodes : List Node) (b count : Nat) : Option (List Nat) :=
   nodes.findSome? fun
-    | .wloop b' count' init _ => if b' = b ∧ count' = count then some init else none
+    | wloop b' count' init _ => if b' = b ∧ count' = count then some init else none
     | _ => none
 
 def loopNode (nodes : List Node) (b count : Nat) (init : List Nat) (j : Nat) : Option Nat :=
   let rec go : List Node → Nat → Option Nat
     | [], _ => none
-    | n :: rest, i => if n = .wloop b count init j then some i else go rest (i + 1)
+    | n :: rest, i => if n = wloop b count init j then some i else go rest (i + 1)
   go nodes 0
 
 /-- The loop-head state: turns left and the state as the body's parameters,
@@ -1578,7 +1602,7 @@ def afterCall (fn : FnPlan) (region : Region) (exit : List Seg) (next res : List
     | _ => ⟨.lit o, 1, .is n, at_⟩ :: acc) []
   let onStack := if fn.at_.isSome then [] else res
   (d, land, ⟨atJump.pc + 1, onStack.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length),
-    land ++ (gone (spanAt (fun _ => d) fn.span ++ region) ++ atJump.mem)⟩)
+    land ++ (gone (spanAt ⟨fun _ => d, fun _ => []⟩ fn.span ++ region) ++ atJump.mem)⟩)
 
 def segText (w : Seg) : String := s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
 
@@ -1726,7 +1750,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         follow μ c r facts atJoin (.call f (steps - 400) wit' res rest) s' name' h'
     let some fn := r.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
     let some first := res.head? | throw s!"a call of function {f} with no result"
-    let some (.wcall _ args _) := c.node first | throw s!"node {first} is no result of a call"
+    let some (wcall _ args _) := c.node first | throw s!"node {first} is no result of a call"
     if r.span.isSome then throw "a call in a function that writes at an address is not followed yet"
     match advance μ c steps 0 s wit with
     | .at n atJump _ =>
@@ -1750,11 +1774,11 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"callOk μ {r.ctx} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats onStack} {fn.entry} {ret} region{f} span{f} " ++
         s!"{d} {lo} {hi} exit{f} lowNext{f} {list (land.map segText)} {nameJ} {nameA}"
       -- In a function: the region of the one called lies in its own.
-      let all := spanAt (fun _ => d) fn.span ++ region
+      let all := spanAt ⟨fun _ => d, fun _ => []⟩ fn.span ++ region
       let sub ← match r.region with
         | some mine => do
           modify fun w => { w with wrote := w.wrote ++ gone all }
-          addCheck s!"sub{i}" s!"regionSub (spanAt (fun _ => {d}) span{f} ++ region{f}) {mine}"
+          addCheck s!"sub{i}" s!"regionSub (spanAt ⟨fun _ => {d}, fun _ => []⟩ span{f} ++ region{f}) {mine}"
           pure s!" sub{i}"
         | none => pure ""
       let restTerm ← follow μ c r facts atJoin rest after nameA s!"h{i}"
@@ -1810,10 +1834,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let initText := list (init.map toString)
       let below := s!"loopsBelow μ cd {r.bodies} {b}"
       modify fun w => { w with checks := w.checks ++
-        s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some ⟨nodes{i}, next{i}⟩ := by decide +kernel\n\n" ++
+        s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some (.plain nodes{i} next{i}) := by decide +kernel\n\n" ++
         s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨by decide +kernel, table_ok⟩\n\n" ++
         s!"theorem loop{i} (cd : Call) (r : Nat) (σ : List Nat) :\n" ++
-        s!"    {r.loops}.turned {b} r σ = turns μ cd ({below}) nodes{i} next{i} {size} r σ :=\n" ++
+        s!"    {r.loops}.wturned {b} r σ = wturns μ cd ({below}) nodes{i} next{i} {size} r σ :=\n" ++
         s!"  {r.turnedAt s!"bodies{i}"} r σ\n\n" }
       if !keeps then
         addCheck s!"entry{i}" s!"entryOk μ {r.ctx} inside{i} {initText} {size} {count} {nameP} {nameH}"
@@ -1837,7 +1861,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           | .fail n bad => throw s!"the checker refuses step {n} of a loop body, at code offset {bad.pc}"
         | plan =>
           let inner : Reading := { r with
-            sem := s!"({below}) (loopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
+            sem := s!"({below}) (wloopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
             ctx := s!"inside{i}", back := some q, below := some b, kont := s!"k{i}" }
           let term ← follow μ cb inner [] (fun _ _ _ _ => throw "JOIN in a turn of a loop") plan taken nameT s!"t{i}"
           match (← get).ends with
@@ -2007,10 +2031,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         (← addState atHead, ← addState taken, ← addState exit, ← addState back, ← addState after)
       let initText := list (init.map toString)
       modify fun w => { w with checks := w.checks ++
-        s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some ⟨nodes{i}, next{i}⟩ := by decide +kernel\n\n" ++
+        s!"theorem bodies{i} : bodyAt {r.bodies} {b} = some (.plain nodes{i} next{i}) := by decide +kernel\n\n" ++
         s!"theorem inside{i}_ok : CtxOk nodes{i} inside{i} := ⟨by decide +kernel, table_ok⟩\n\n" ++
         s!"theorem loop{i} (cd : Call) (r : Nat) (σ : List Nat) :\n" ++
-        s!"    loopsOf μ cd {r.bodies} {b} r σ = turns μ cd (loopsBelow μ cd {r.bodies} {b}) nodes{i} next{i} {size} r σ :=\n" ++
+        s!"    loopsOf μ cd {r.bodies} {b} r σ = wturns μ cd (loopsBelow μ cd {r.bodies} {b}) nodes{i} next{i} {size} r σ :=\n" ++
         s!"  loopsOf_at μ cd bodies{i} r σ\n\n" }
       addCheck s!"entry{i}" s!"entryOk μ ctx inside{i} {initText} {size} {count} {nameA} {nameH}"
       addCheck s!"fork{i}" s!"forkOk μ inside{i} {head} {nameH} {size} {nameT} {nameE} []"
@@ -2236,7 +2260,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
   let cf : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
   let below := s!"(loopsBelow μ cd lowBodies {f})"
   let reading : Reading := { main with
-    sem := s!"{below} (callEnv (args ++ [ρ, δ])) lowBody{f}", kernel := ⟨body.nodes, body.next, bodies, [], μ⟩,
+    sem := s!"{below} (wcallEnv (args ++ [ρ, δ])) lowBody{f}", kernel := ⟨body.nodes, body.next, bodies, [], μ⟩,
     ctx := s!"fn{f}", back := some "hQ", below := some f, next := s!"lowNext{f}", args := fn.args,
     region := some s!"region{f}", span := fn.at_.map fun _ => s!"span{f}" }
   let nats (l : List Nat) := list (l.map toString)
@@ -2258,7 +2282,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
                            regions := (f, region, exit) :: w.regions }
   let spanText := list (fn.span.map fun (j, off, len) => s!"({j}, {off}, {len})")
   let code := s!"FnCode μ cd ctx.code {below} lowBody{f} lowNext{f} {fn.args} {fn.entry} {nats fn.ins} {nats fn.outs} region{f} span{f} {lo} {hi} exit{f}"
-  let results := s!"{nats fn.outs}.map (nth (applied μ cd {below} lowBody{f} lowNext{f} args))"
+  let results := s!"{nats fn.outs}.map (nth (wapplied μ cd {below} lowBody{f} lowNext{f} args))"
   -- A function that writes at literal offsets alone is followed with the
   -- rules for those: its region is its stretches.
   let regionOnly := if fn.at_.isSome then "" else
@@ -2267,7 +2291,7 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     s!"def fnT{f} : Trie Node :=\n  {trie node cf.graph}\n\n" ++
     s!"abbrev fn{f} : Ctx := ⟨fnT{f}, {cf.nodes}, ctx.table, ctx.stop, ctx.code, []⟩\n\n" ++
     s!"theorem fn{f}_ok : CtxOk lowBody{f} fn{f} := ⟨by decide +kernel, table_ok⟩\n\n" ++
-    s!"theorem fnAt{f} : bodyAt lowBodies {f} = some ⟨lowBody{f}, lowNext{f}⟩ := rfl\n\n" ++
+    s!"theorem fnAt{f} : bodyAt lowBodies {f} = some (.plain lowBody{f} lowNext{f}) := rfl\n\n" ++
     s!"def enter{f} : CState := {state start}\n\n" ++
     "/-- The stretches of memory the function may write, each an offset and a\n" ++
     "    length: it leaves the rest of memory as it finds it. -/\n" ++
@@ -2316,7 +2340,7 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   let fns ← parseFns μ after
   let source := s!"(compile {t.kernel})"
   let low := l.sem
-  let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs reqs)", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns }
+  let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs (upReqs reqs))", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies", fns := fns }
   let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
   -- Each function first, in the order of their numbers: one that calls
   -- another comes after it. Then the kernel's own code.
@@ -2344,18 +2368,18 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   out := out ++ above
   out := out ++ s!"theorem reqs_ok : reqsOk μ src factT {l.facts.length} {source}.requires reqs {list (l.reqFacts.map toString)} = true := by\n"
   out := out ++ "  decide +kernel\n\n"
-  let sem := s!"(loopsOf {source}.modulus cd {source}.bodies) noEnv {source}.nodes"
+  let sem := s!"(Adder.loopsOf {source}.modulus cd {source}.bodies) Adder.noEnv {source}.nodes"
   out := out ++ "/-- On every calldata the code does what the source kernel says: it reverts\n"
   out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
-  out := out ++ s!"    Runs cd code (outcomeOf {source}.modulus cd {sem} {source}.outs {source}.requires) := by\n"
+  out := out ++ s!"    Runs cd code (Adder.outcomeOf {source}.modulus cd {sem} {source}.outs {source}.requires) := by\n"
   out := out ++ "  rw [modulus_ok]\n  have h := run cd\n"
-  out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok\n"
-  out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h\n  exact h\n\n"
+  out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd ({source}.bodies.map upBody)) (env := noEnv) src_ok ctx_ok\n"
+  out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h\n  rw [← outcome_src μ cd {source}]\n  exact h\n\n"
   if (compile k).requires.isEmpty then
     out := out ++ "/-- The kernel requires nothing: on every calldata the code returns its outputs. -/\n"
     out := out ++ "theorem returns (cd : Call) :\n"
-    out := out ++ s!"    Returns cd code ({source}.outs.map (den {source}.modulus cd {sem})) := by\n"
+    out := out ++ s!"    Returns cd code ({source}.outs.map (Adder.den {source}.modulus cd {sem})) := by\n"
     out := out ++ "  have h := runs cd\n"
     out := out ++ s!"  rw [show {source}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
   -- Where the kernel was read from a function, what the code does is said
@@ -2518,7 +2542,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     let noJoin : List Fact → CState → String → String → GenM String := fun _ _ _ _ => throw "JOIN outside a branch"
     out := out ++ s!"/-! Function {i}: `{f.kernel}`, selector {hex f.selector}. -/\n\nnamespace F{i}\n\n"
     let (c, low, source) := (l.low, l.sem, s!"(compile {f.kernel})")
-    let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs reqs)", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies" }
+    let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs (upReqs reqs))", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies" }
     let (term, written) ← (follow μ c reading [] noJoin parsed start "s" "h").run {}
     let above ← upper μ f.k l source
     out := out ++ modulusDefs μ source ++ wordDefs l
@@ -2539,10 +2563,10 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     out := out ++ s!"theorem entry (cd : Call){passed i} (e : selector cd = {hex f.selector})\n"
     out := out ++ s!"    (m : Machine) (h : StateOk μ cd {low} s m) :\n    Reaches cd code m {goal} := by\n"
     out := out ++ "  have h' := fn cd m h\n"
-    out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd {source}.bodies) (env := noEnv) src_ok ctx_ok\n"
+    out := out ++ s!"  rw [refine_outcome (F := frame) (L := loopsOf μ cd ({source}.bodies.map upBody)) (env := noEnv) src_ok ctx_ok\n"
     out := out ++ s!"    EnvRel.none {l.loops} facts_ok outs_ok _ _ _ reqs_ok] at h'\n"
     out := out ++ s!"  rw [{", ".intercalate (skips i ++ ["dispatch_hit e"])}]\n"
-    out := out ++ "  unfold outcome\n  rw [modulus_ok]\n  exact h'\n\n"
+    out := out ++ s!"  unfold outcome\n  rw [modulus_ok, ← outcome_src μ cd {source}]\n  exact h'\n\n"
     out := out ++ s!"end F{i}\n\n"
     i := i + 1
 
@@ -3079,7 +3103,7 @@ def wordLoopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText
   let (start, b, size, steps, wit, (head, order), turn, turnWit) ← firstLoop μ c parsed ⟨0, [], []⟩
   let some body := bodyAt l.bodies b | throw s!"the kernel of words has no loop body {b}"
   let some (count, init) := l.nodes.findSome? fun
-      | .wloop b' count init _ => if b' = b then some (count, init) else none
+      | wloop b' count init _ => if b' = b then some (count, init) else none
       | _ => none
     | throw s!"the kernel of words has no loop on body {b}"
   let arrive ← match advance μ c steps 0 start wit with
@@ -3350,7 +3374,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       let (lo, hi) := fn.bounds
       let onStack (res : List Nat) : List Nat := if fn.at_.isSome then [] else res
       let some first := res.head? | throw "a call with no result"
-      let some (.wcall _ args _) := honest.node first | throw s!"node {first} is no result of a call"
+      let some (wcall _ args _) := honest.node first | throw s!"node {first} is no result of a call"
       -- The check at a call, as text: of the function as it is, or as given.
       let claimed (j : Nat) (res : List Nat) (ret d lo : Nat) (exit land : List Seg) : String :=
         s!"callOk μ ctx{j} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats (onStack res)} {fn.entry} {ret} " ++
@@ -3396,7 +3420,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
       if !found.contains "result" then
         let others := (List.range nodes.length).filter fun n =>
           n != first && match honest.node n with
-            | some (.wcall f' _ _) => f' == f
+            | some (wcall f' _ _) => f' == f
             | _ => false
         let other := others.head?.getD (first - 1)
         if let some text ← tried j "a call whose result is said to be another node" code ret (other :: res.drop 1) then
@@ -3926,5 +3950,17 @@ def contractMain (fs : List Fn) (imports : List String) (args : List String) : I
   | _ =>
     IO.eprintln "usage: contract <namespace> <code.hex> <code.ir> <code.facts> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.plan> <out.lean>"
     return 1
+
+end Adder.Kernel.Gen
+
+/-! `Gen` under the name the examples' scripts call it by. -/
+namespace Adder.Gen
+
+def main (k : K (List V)) (kernel : String) (imports : List String) (args : List String)
+    (stated : Option String := none) : IO UInt32 :=
+  Adder.Kernel.Gen.main k kernel imports args stated
+
+def contractMain (fs : List Kernel.Gen.Fn) (imports : List String) (args : List String) : IO UInt32 :=
+  Adder.Kernel.Gen.contractMain fs imports args
 
 end Adder.Gen

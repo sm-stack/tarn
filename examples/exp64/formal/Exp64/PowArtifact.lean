@@ -3,7 +3,8 @@ import Adder.Loop
 import Exp64.Pow
 import Adder.Refine
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Exp64.PowArtifact
 
@@ -4948,20 +4949,20 @@ theorem choose41f : chooseOk μ ctx 1177 false s1388 s1390 = true := by decide +
 theorem last1391 : lastOk μ ctx 6 s1390 w1392 = true := by decide +kernel
 
 theorem join41 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1390 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1390 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (last_held ctx_ok last1391 h (Held.cons c0 (Held.cons c4 (Held.cons c8 (Held.cons c12 (Held.cons c16 (Held.cons c20 (Held.cons a24x0 Held.nil))))))))
 
 theorem join749 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1386 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1386 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (join41 cd c0 c4 c8 c12 c16 c20 a24x0 _ (choose_sound ctx_ok c41 choose41t h))
 
 theorem join1372 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1382 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1382 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (seg_sound ctx_ok seg1383 h fun _ h1383 =>
   (join749 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c749 choose749f h1383)))
 
 theorem join1361 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1371 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1371 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1372 h
   (fun c1372 _ h1372 => (seg_sound ctx_ok seg1376 h1372 fun _ h1376 =>
   (join1372 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1372 choose1372t h1376))))
@@ -4969,7 +4970,7 @@ theorem join1361 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1372 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1372 choose1372f h1379)))))
 
 theorem join1350 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1360 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1360 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1361 h
   (fun c1361 _ h1361 => (seg_sound ctx_ok seg1365 h1361 fun _ h1365 =>
   (join1361 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1361 choose1361t h1365))))
@@ -4977,7 +4978,7 @@ theorem join1350 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1361 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1361 choose1361f h1368)))))
 
 theorem join1339 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1349 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1349 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1350 h
   (fun c1350 _ h1350 => (seg_sound ctx_ok seg1354 h1350 fun _ h1354 =>
   (join1350 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1350 choose1350t h1354))))
@@ -4985,7 +4986,7 @@ theorem join1339 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1350 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1350 choose1350f h1357)))))
 
 theorem join1328 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1338 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1338 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1339 h
   (fun c1339 _ h1339 => (seg_sound ctx_ok seg1343 h1339 fun _ h1343 =>
   (join1339 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1339 choose1339t h1343))))
@@ -4993,7 +4994,7 @@ theorem join1328 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1339 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1339 choose1339f h1346)))))
 
 theorem join1317 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1327 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1327 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1328 h
   (fun c1328 _ h1328 => (seg_sound ctx_ok seg1332 h1328 fun _ h1332 =>
   (join1328 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1328 choose1328t h1332))))
@@ -5001,7 +5002,7 @@ theorem join1317 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1328 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1328 choose1328f h1335)))))
 
 theorem join1306 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1316 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1316 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1317 h
   (fun c1317 _ h1317 => (seg_sound ctx_ok seg1321 h1317 fun _ h1321 =>
   (join1317 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1317 choose1317t h1321))))
@@ -5009,7 +5010,7 @@ theorem join1306 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1317 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1317 choose1317f h1324)))))
 
 theorem join1295 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1305 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1305 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1306 h
   (fun c1306 _ h1306 => (seg_sound ctx_ok seg1310 h1306 fun _ h1310 =>
   (join1306 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1306 choose1306t h1310))))
@@ -5017,7 +5018,7 @@ theorem join1295 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1306 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1306 choose1306f h1313)))))
 
 theorem join1284 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1294 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1294 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1295 h
   (fun c1295 _ h1295 => (seg_sound ctx_ok seg1299 h1295 fun _ h1299 =>
   (join1295 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1295 choose1295t h1299))))
@@ -5025,7 +5026,7 @@ theorem join1284 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1295 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1295 choose1295f h1302)))))
 
 theorem join1273 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1283 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1283 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1284 h
   (fun c1284 _ h1284 => (seg_sound ctx_ok seg1288 h1284 fun _ h1288 =>
   (join1284 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1284 choose1284t h1288))))
@@ -5033,7 +5034,7 @@ theorem join1273 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1284 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1284 choose1284f h1291)))))
 
 theorem join1262 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1272 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1272 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1273 h
   (fun c1273 _ h1273 => (seg_sound ctx_ok seg1277 h1273 fun _ h1277 =>
   (join1273 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1273 choose1273t h1277))))
@@ -5041,7 +5042,7 @@ theorem join1262 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1273 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1273 choose1273f h1280)))))
 
 theorem join1251 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1261 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1261 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1262 h
   (fun c1262 _ h1262 => (seg_sound ctx_ok seg1266 h1262 fun _ h1266 =>
   (join1262 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1262 choose1262t h1266))))
@@ -5049,7 +5050,7 @@ theorem join1251 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1262 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1262 choose1262f h1269)))))
 
 theorem join1240 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1250 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1250 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1251 h
   (fun c1251 _ h1251 => (seg_sound ctx_ok seg1255 h1251 fun _ h1255 =>
   (join1251 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1251 choose1251t h1255))))
@@ -5057,7 +5058,7 @@ theorem join1240 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1251 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1251 choose1251f h1258)))))
 
 theorem join1229 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1239 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1239 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1240 h
   (fun c1240 _ h1240 => (seg_sound ctx_ok seg1244 h1240 fun _ h1244 =>
   (join1240 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1240 choose1240t h1244))))
@@ -5065,7 +5066,7 @@ theorem join1229 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1240 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1240 choose1240f h1247)))))
 
 theorem join1218 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1228 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1228 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1229 h
   (fun c1229 _ h1229 => (seg_sound ctx_ok seg1233 h1229 fun _ h1233 =>
   (join1229 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1229 choose1229t h1233))))
@@ -5073,7 +5074,7 @@ theorem join1218 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1229 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1229 choose1229f h1236)))))
 
 theorem join1207 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1217 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1217 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1218 h
   (fun c1218 _ h1218 => (seg_sound ctx_ok seg1222 h1218 fun _ h1222 =>
   (join1218 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1218 choose1218t h1222))))
@@ -5081,7 +5082,7 @@ theorem join1207 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1218 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1218 choose1218f h1225)))))
 
 theorem join1196 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1206 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1206 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1207 h
   (fun c1207 _ h1207 => (seg_sound ctx_ok seg1211 h1207 fun _ h1211 =>
   (join1207 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1207 choose1207t h1211))))
@@ -5089,7 +5090,7 @@ theorem join1196 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1207 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1207 choose1207f h1214)))))
 
 theorem join1185 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1195 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1195 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1196 h
   (fun c1196 _ h1196 => (seg_sound ctx_ok seg1200 h1196 fun _ h1200 =>
   (join1196 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1196 choose1196t h1200))))
@@ -5097,7 +5098,7 @@ theorem join1185 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1196 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1196 choose1196f h1203)))))
 
 theorem join1174 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1184 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1184 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1185 h
   (fun c1185 _ h1185 => (seg_sound ctx_ok seg1189 h1185 fun _ h1189 =>
   (join1185 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1185 choose1185t h1189))))
@@ -5105,7 +5106,7 @@ theorem join1174 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1185 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1185 choose1185f h1192)))))
 
 theorem join1163 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1173 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1173 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1174 h
   (fun c1174 _ h1174 => (seg_sound ctx_ok seg1178 h1174 fun _ h1178 =>
   (join1174 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1174 choose1174t h1178))))
@@ -5113,7 +5114,7 @@ theorem join1163 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1174 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1174 choose1174f h1181)))))
 
 theorem join1152 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1162 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1162 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1163 h
   (fun c1163 _ h1163 => (seg_sound ctx_ok seg1167 h1163 fun _ h1167 =>
   (join1163 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1163 choose1163t h1167))))
@@ -5121,7 +5122,7 @@ theorem join1152 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1163 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1163 choose1163f h1170)))))
 
 theorem join1141 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1151 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1151 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1152 h
   (fun c1152 _ h1152 => (seg_sound ctx_ok seg1156 h1152 fun _ h1156 =>
   (join1152 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1152 choose1152t h1156))))
@@ -5129,7 +5130,7 @@ theorem join1141 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1152 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1152 choose1152f h1159)))))
 
 theorem join1130 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1140 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1140 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1141 h
   (fun c1141 _ h1141 => (seg_sound ctx_ok seg1145 h1141 fun _ h1145 =>
   (join1141 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1141 choose1141t h1145))))
@@ -5137,7 +5138,7 @@ theorem join1130 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1141 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1141 choose1141f h1148)))))
 
 theorem join1119 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1129 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1129 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1130 h
   (fun c1130 _ h1130 => (seg_sound ctx_ok seg1134 h1130 fun _ h1134 =>
   (join1130 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1130 choose1130t h1134))))
@@ -5145,7 +5146,7 @@ theorem join1119 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1130 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1130 choose1130f h1137)))))
 
 theorem join1108 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1118 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1118 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1119 h
   (fun c1119 _ h1119 => (seg_sound ctx_ok seg1123 h1119 fun _ h1123 =>
   (join1119 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1119 choose1119t h1123))))
@@ -5153,7 +5154,7 @@ theorem join1108 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1119 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1119 choose1119f h1126)))))
 
 theorem join1097 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1107 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1107 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1108 h
   (fun c1108 _ h1108 => (seg_sound ctx_ok seg1112 h1108 fun _ h1112 =>
   (join1108 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1108 choose1108t h1112))))
@@ -5161,7 +5162,7 @@ theorem join1097 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1108 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1108 choose1108f h1115)))))
 
 theorem join1086 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1096 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1096 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1097 h
   (fun c1097 _ h1097 => (seg_sound ctx_ok seg1101 h1097 fun _ h1101 =>
   (join1097 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1097 choose1097t h1101))))
@@ -5169,7 +5170,7 @@ theorem join1086 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1097 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1097 choose1097f h1104)))))
 
 theorem join1075 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1085 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1085 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1086 h
   (fun c1086 _ h1086 => (seg_sound ctx_ok seg1090 h1086 fun _ h1090 =>
   (join1086 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1086 choose1086t h1090))))
@@ -5177,7 +5178,7 @@ theorem join1075 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1086 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1086 choose1086f h1093)))))
 
 theorem join1064 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1074 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1074 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1075 h
   (fun c1075 _ h1075 => (seg_sound ctx_ok seg1079 h1075 fun _ h1079 =>
   (join1075 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1075 choose1075t h1079))))
@@ -5185,7 +5186,7 @@ theorem join1064 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1075 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1075 choose1075f h1082)))))
 
 theorem join1053 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1063 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1063 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1064 h
   (fun c1064 _ h1064 => (seg_sound ctx_ok seg1068 h1064 fun _ h1068 =>
   (join1064 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1064 choose1064t h1068))))
@@ -5193,7 +5194,7 @@ theorem join1053 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1064 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1064 choose1064f h1071)))))
 
 theorem join1042 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1052 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1052 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1053 h
   (fun c1053 _ h1053 => (seg_sound ctx_ok seg1057 h1053 fun _ h1057 =>
   (join1053 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1053 choose1053t h1057))))
@@ -5201,7 +5202,7 @@ theorem join1042 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1053 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1053 choose1053f h1060)))))
 
 theorem join1031 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1041 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1041 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1042 h
   (fun c1042 _ h1042 => (seg_sound ctx_ok seg1046 h1042 fun _ h1046 =>
   (join1042 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1042 choose1042t h1046))))
@@ -5209,7 +5210,7 @@ theorem join1031 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1042 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1042 choose1042f h1049)))))
 
 theorem join1020 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1030 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1030 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1031 h
   (fun c1031 _ h1031 => (seg_sound ctx_ok seg1035 h1031 fun _ h1035 =>
   (join1031 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1031 choose1031t h1035))))
@@ -5217,7 +5218,7 @@ theorem join1020 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1031 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1031 choose1031f h1038)))))
 
 theorem join1009 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1019 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1019 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1020 h
   (fun c1020 _ h1020 => (seg_sound ctx_ok seg1024 h1020 fun _ h1024 =>
   (join1020 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1020 choose1020t h1024))))
@@ -5225,7 +5226,7 @@ theorem join1009 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) t
   (join1020 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1020 choose1020f h1027)))))
 
 theorem join998 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s1008 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s1008 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork1009 h
   (fun c1009 _ h1009 => (seg_sound ctx_ok seg1013 h1009 fun _ h1013 =>
   (join1009 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1009 choose1009t h1013))))
@@ -5233,7 +5234,7 @@ theorem join998 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join1009 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c1009 choose1009f h1016)))))
 
 theorem join987 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s997 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s997 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork998 h
   (fun c998 _ h998 => (seg_sound ctx_ok seg1002 h998 fun _ h1002 =>
   (join998 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c998 choose998t h1002))))
@@ -5241,7 +5242,7 @@ theorem join987 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join998 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c998 choose998f h1005)))))
 
 theorem join976 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s986 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s986 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork987 h
   (fun c987 _ h987 => (seg_sound ctx_ok seg991 h987 fun _ h991 =>
   (join987 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c987 choose987t h991))))
@@ -5249,7 +5250,7 @@ theorem join976 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join987 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c987 choose987f h994)))))
 
 theorem join965 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s975 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s975 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork976 h
   (fun c976 _ h976 => (seg_sound ctx_ok seg980 h976 fun _ h980 =>
   (join976 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c976 choose976t h980))))
@@ -5257,7 +5258,7 @@ theorem join965 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join976 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c976 choose976f h983)))))
 
 theorem join954 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s964 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s964 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork965 h
   (fun c965 _ h965 => (seg_sound ctx_ok seg969 h965 fun _ h969 =>
   (join965 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c965 choose965t h969))))
@@ -5265,7 +5266,7 @@ theorem join954 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join965 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c965 choose965f h972)))))
 
 theorem join943 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s953 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s953 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork954 h
   (fun c954 _ h954 => (seg_sound ctx_ok seg958 h954 fun _ h958 =>
   (join954 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c954 choose954t h958))))
@@ -5273,7 +5274,7 @@ theorem join943 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join954 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c954 choose954f h961)))))
 
 theorem join932 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s942 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s942 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork943 h
   (fun c943 _ h943 => (seg_sound ctx_ok seg947 h943 fun _ h947 =>
   (join943 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c943 choose943t h947))))
@@ -5281,7 +5282,7 @@ theorem join932 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join943 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c943 choose943f h950)))))
 
 theorem join921 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s931 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s931 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork932 h
   (fun c932 _ h932 => (seg_sound ctx_ok seg936 h932 fun _ h936 =>
   (join932 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c932 choose932t h936))))
@@ -5289,7 +5290,7 @@ theorem join921 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join932 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c932 choose932f h939)))))
 
 theorem join910 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s920 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s920 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork921 h
   (fun c921 _ h921 => (seg_sound ctx_ok seg925 h921 fun _ h925 =>
   (join921 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c921 choose921t h925))))
@@ -5297,7 +5298,7 @@ theorem join910 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join921 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c921 choose921f h928)))))
 
 theorem join899 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s909 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s909 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork910 h
   (fun c910 _ h910 => (seg_sound ctx_ok seg914 h910 fun _ h914 =>
   (join910 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c910 choose910t h914))))
@@ -5305,7 +5306,7 @@ theorem join899 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join910 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c910 choose910f h917)))))
 
 theorem join888 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s898 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s898 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork899 h
   (fun c899 _ h899 => (seg_sound ctx_ok seg903 h899 fun _ h903 =>
   (join899 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c899 choose899t h903))))
@@ -5313,7 +5314,7 @@ theorem join888 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join899 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c899 choose899f h906)))))
 
 theorem join877 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s887 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s887 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork888 h
   (fun c888 _ h888 => (seg_sound ctx_ok seg892 h888 fun _ h892 =>
   (join888 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c888 choose888t h892))))
@@ -5321,7 +5322,7 @@ theorem join877 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join888 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c888 choose888f h895)))))
 
 theorem join866 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s876 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s876 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork877 h
   (fun c877 _ h877 => (seg_sound ctx_ok seg881 h877 fun _ h881 =>
   (join877 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c877 choose877t h881))))
@@ -5329,7 +5330,7 @@ theorem join866 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join877 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c877 choose877f h884)))))
 
 theorem join855 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s865 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s865 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork866 h
   (fun c866 _ h866 => (seg_sound ctx_ok seg870 h866 fun _ h870 =>
   (join866 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c866 choose866t h870))))
@@ -5337,7 +5338,7 @@ theorem join855 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join866 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c866 choose866f h873)))))
 
 theorem join844 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s854 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s854 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork855 h
   (fun c855 _ h855 => (seg_sound ctx_ok seg859 h855 fun _ h859 =>
   (join855 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c855 choose855t h859))))
@@ -5345,7 +5346,7 @@ theorem join844 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join855 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c855 choose855f h862)))))
 
 theorem join833 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s843 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s843 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork844 h
   (fun c844 _ h844 => (seg_sound ctx_ok seg848 h844 fun _ h848 =>
   (join844 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c844 choose844t h848))))
@@ -5353,7 +5354,7 @@ theorem join833 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join844 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c844 choose844f h851)))))
 
 theorem join822 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s832 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s832 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork833 h
   (fun c833 _ h833 => (seg_sound ctx_ok seg837 h833 fun _ h837 =>
   (join833 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c833 choose833t h837))))
@@ -5361,7 +5362,7 @@ theorem join822 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join833 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c833 choose833f h840)))))
 
 theorem join811 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s821 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s821 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork822 h
   (fun c822 _ h822 => (seg_sound ctx_ok seg826 h822 fun _ h826 =>
   (join822 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c822 choose822t h826))))
@@ -5369,7 +5370,7 @@ theorem join811 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join822 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c822 choose822f h829)))))
 
 theorem join800 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s810 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s810 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork811 h
   (fun c811 _ h811 => (seg_sound ctx_ok seg815 h811 fun _ h815 =>
   (join811 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c811 choose811t h815))))
@@ -5377,7 +5378,7 @@ theorem join800 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join811 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c811 choose811f h818)))))
 
 theorem join789 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s799 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s799 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork800 h
   (fun c800 _ h800 => (seg_sound ctx_ok seg804 h800 fun _ h804 =>
   (join800 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c800 choose800t h804))))
@@ -5385,7 +5386,7 @@ theorem join789 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join800 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c800 choose800f h807)))))
 
 theorem join778 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s788 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s788 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork789 h
   (fun c789 _ h789 => (seg_sound ctx_ok seg793 h789 fun _ h793 =>
   (join789 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c789 choose789t h793))))
@@ -5393,7 +5394,7 @@ theorem join778 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join789 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c789 choose789f h796)))))
 
 theorem join767 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s777 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s777 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork778 h
   (fun c778 _ h778 => (seg_sound ctx_ok seg782 h778 fun _ h782 =>
   (join778 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c778 choose778t h782))))
@@ -5401,7 +5402,7 @@ theorem join767 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join778 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c778 choose778f h785)))))
 
 theorem join756 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (c749 : Chosen (den μ cd noLoops noEnv lowNodes 1179) false) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s766 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s766 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork767 h
   (fun c767 _ h767 => (seg_sound ctx_ok seg771 h767 fun _ h771 =>
   (join767 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c767 choose767t h771))))
@@ -5409,7 +5410,7 @@ theorem join756 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join767 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c767 choose767f h774)))))
 
 theorem join738 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s748 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s748 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork749 h
   (fun c749 _ h749 => (seg_sound ctx_ok seg753 h749 fun _ h753 =>
   (join749 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c749 choose749t h753))))
@@ -5420,7 +5421,7 @@ theorem join738 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join756 cd c0 c4 c8 c12 c16 c20 a24x0 c41 c749 _ (choose_sound ctx_ok c756 choose756f h763)))))))
 
 theorem join727 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s737 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s737 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork738 h
   (fun c738 _ h738 => (seg_sound ctx_ok seg742 h738 fun _ h742 =>
   (join738 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c738 choose738t h742))))
@@ -5428,7 +5429,7 @@ theorem join727 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join738 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c738 choose738f h745)))))
 
 theorem join716 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s726 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s726 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork727 h
   (fun c727 _ h727 => (seg_sound ctx_ok seg731 h727 fun _ h731 =>
   (join727 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c727 choose727t h731))))
@@ -5436,7 +5437,7 @@ theorem join716 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join727 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c727 choose727f h734)))))
 
 theorem join705 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s715 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s715 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork716 h
   (fun c716 _ h716 => (seg_sound ctx_ok seg720 h716 fun _ h720 =>
   (join716 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c716 choose716t h720))))
@@ -5444,7 +5445,7 @@ theorem join705 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join716 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c716 choose716f h723)))))
 
 theorem join694 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s704 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s704 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork705 h
   (fun c705 _ h705 => (seg_sound ctx_ok seg709 h705 fun _ h709 =>
   (join705 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c705 choose705t h709))))
@@ -5452,7 +5453,7 @@ theorem join694 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join705 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c705 choose705f h712)))))
 
 theorem join683 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s693 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s693 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork694 h
   (fun c694 _ h694 => (seg_sound ctx_ok seg698 h694 fun _ h698 =>
   (join694 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c694 choose694t h698))))
@@ -5460,7 +5461,7 @@ theorem join683 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join694 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c694 choose694f h701)))))
 
 theorem join672 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s682 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s682 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork683 h
   (fun c683 _ h683 => (seg_sound ctx_ok seg687 h683 fun _ h687 =>
   (join683 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c683 choose683t h687))))
@@ -5468,7 +5469,7 @@ theorem join672 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join683 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c683 choose683f h690)))))
 
 theorem join661 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s671 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s671 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork672 h
   (fun c672 _ h672 => (seg_sound ctx_ok seg676 h672 fun _ h676 =>
   (join672 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c672 choose672t h676))))
@@ -5476,7 +5477,7 @@ theorem join661 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join672 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c672 choose672f h679)))))
 
 theorem join650 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s660 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s660 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork661 h
   (fun c661 _ h661 => (seg_sound ctx_ok seg665 h661 fun _ h665 =>
   (join661 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c661 choose661t h665))))
@@ -5484,7 +5485,7 @@ theorem join650 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join661 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c661 choose661f h668)))))
 
 theorem join639 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s649 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s649 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork650 h
   (fun c650 _ h650 => (seg_sound ctx_ok seg654 h650 fun _ h654 =>
   (join650 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c650 choose650t h654))))
@@ -5492,7 +5493,7 @@ theorem join639 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join650 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c650 choose650f h657)))))
 
 theorem join628 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s638 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s638 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork639 h
   (fun c639 _ h639 => (seg_sound ctx_ok seg643 h639 fun _ h643 =>
   (join639 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c639 choose639t h643))))
@@ -5500,7 +5501,7 @@ theorem join628 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join639 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c639 choose639f h646)))))
 
 theorem join617 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s627 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s627 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork628 h
   (fun c628 _ h628 => (seg_sound ctx_ok seg632 h628 fun _ h632 =>
   (join628 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c628 choose628t h632))))
@@ -5508,7 +5509,7 @@ theorem join617 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join628 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c628 choose628f h635)))))
 
 theorem join606 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s616 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s616 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork617 h
   (fun c617 _ h617 => (seg_sound ctx_ok seg621 h617 fun _ h621 =>
   (join617 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c617 choose617t h621))))
@@ -5516,7 +5517,7 @@ theorem join606 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join617 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c617 choose617f h624)))))
 
 theorem join595 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s605 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s605 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork606 h
   (fun c606 _ h606 => (seg_sound ctx_ok seg610 h606 fun _ h610 =>
   (join606 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c606 choose606t h610))))
@@ -5524,7 +5525,7 @@ theorem join595 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join606 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c606 choose606f h613)))))
 
 theorem join584 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s594 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s594 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork595 h
   (fun c595 _ h595 => (seg_sound ctx_ok seg599 h595 fun _ h599 =>
   (join595 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c595 choose595t h599))))
@@ -5532,7 +5533,7 @@ theorem join584 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join595 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c595 choose595f h602)))))
 
 theorem join573 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s583 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s583 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork584 h
   (fun c584 _ h584 => (seg_sound ctx_ok seg588 h584 fun _ h588 =>
   (join584 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c584 choose584t h588))))
@@ -5540,7 +5541,7 @@ theorem join573 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join584 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c584 choose584f h591)))))
 
 theorem join562 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s572 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s572 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork573 h
   (fun c573 _ h573 => (seg_sound ctx_ok seg577 h573 fun _ h577 =>
   (join573 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c573 choose573t h577))))
@@ -5548,7 +5549,7 @@ theorem join562 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join573 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c573 choose573f h580)))))
 
 theorem join551 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s561 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s561 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork562 h
   (fun c562 _ h562 => (seg_sound ctx_ok seg566 h562 fun _ h566 =>
   (join562 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c562 choose562t h566))))
@@ -5556,7 +5557,7 @@ theorem join551 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join562 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c562 choose562f h569)))))
 
 theorem join540 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s550 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s550 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork551 h
   (fun c551 _ h551 => (seg_sound ctx_ok seg555 h551 fun _ h555 =>
   (join551 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c551 choose551t h555))))
@@ -5564,7 +5565,7 @@ theorem join540 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join551 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c551 choose551f h558)))))
 
 theorem join529 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s539 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s539 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork540 h
   (fun c540 _ h540 => (seg_sound ctx_ok seg544 h540 fun _ h544 =>
   (join540 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c540 choose540t h544))))
@@ -5572,7 +5573,7 @@ theorem join529 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join540 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c540 choose540f h547)))))
 
 theorem join518 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s528 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s528 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork529 h
   (fun c529 _ h529 => (seg_sound ctx_ok seg533 h529 fun _ h533 =>
   (join529 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c529 choose529t h533))))
@@ -5580,7 +5581,7 @@ theorem join518 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join529 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c529 choose529f h536)))))
 
 theorem join507 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s517 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s517 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork518 h
   (fun c518 _ h518 => (seg_sound ctx_ok seg522 h518 fun _ h522 =>
   (join518 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c518 choose518t h522))))
@@ -5588,7 +5589,7 @@ theorem join507 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join518 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c518 choose518f h525)))))
 
 theorem join496 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s506 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s506 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork507 h
   (fun c507 _ h507 => (seg_sound ctx_ok seg511 h507 fun _ h511 =>
   (join507 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c507 choose507t h511))))
@@ -5596,7 +5597,7 @@ theorem join496 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join507 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c507 choose507f h514)))))
 
 theorem join485 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s495 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s495 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork496 h
   (fun c496 _ h496 => (seg_sound ctx_ok seg500 h496 fun _ h500 =>
   (join496 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c496 choose496t h500))))
@@ -5604,7 +5605,7 @@ theorem join485 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join496 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c496 choose496f h503)))))
 
 theorem join474 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s484 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s484 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork485 h
   (fun c485 _ h485 => (seg_sound ctx_ok seg489 h485 fun _ h489 =>
   (join485 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c485 choose485t h489))))
@@ -5612,7 +5613,7 @@ theorem join474 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join485 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c485 choose485f h492)))))
 
 theorem join463 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s473 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s473 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork474 h
   (fun c474 _ h474 => (seg_sound ctx_ok seg478 h474 fun _ h478 =>
   (join474 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c474 choose474t h478))))
@@ -5620,7 +5621,7 @@ theorem join463 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join474 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c474 choose474f h481)))))
 
 theorem join452 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s462 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s462 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork463 h
   (fun c463 _ h463 => (seg_sound ctx_ok seg467 h463 fun _ h467 =>
   (join463 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c463 choose463t h467))))
@@ -5628,7 +5629,7 @@ theorem join452 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join463 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c463 choose463f h470)))))
 
 theorem join441 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s451 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s451 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork452 h
   (fun c452 _ h452 => (seg_sound ctx_ok seg456 h452 fun _ h456 =>
   (join452 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c452 choose452t h456))))
@@ -5636,7 +5637,7 @@ theorem join441 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join452 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c452 choose452f h459)))))
 
 theorem join430 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s440 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s440 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork441 h
   (fun c441 _ h441 => (seg_sound ctx_ok seg445 h441 fun _ h445 =>
   (join441 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c441 choose441t h445))))
@@ -5644,7 +5645,7 @@ theorem join430 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join441 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c441 choose441f h448)))))
 
 theorem join419 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s429 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s429 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork430 h
   (fun c430 _ h430 => (seg_sound ctx_ok seg434 h430 fun _ h434 =>
   (join430 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c430 choose430t h434))))
@@ -5652,7 +5653,7 @@ theorem join419 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join430 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c430 choose430f h437)))))
 
 theorem join408 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s418 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s418 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork419 h
   (fun c419 _ h419 => (seg_sound ctx_ok seg423 h419 fun _ h423 =>
   (join419 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c419 choose419t h423))))
@@ -5660,7 +5661,7 @@ theorem join408 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join419 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c419 choose419f h426)))))
 
 theorem join397 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s407 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s407 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork408 h
   (fun c408 _ h408 => (seg_sound ctx_ok seg412 h408 fun _ h412 =>
   (join408 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c408 choose408t h412))))
@@ -5668,7 +5669,7 @@ theorem join397 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join408 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c408 choose408f h415)))))
 
 theorem join386 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s396 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s396 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork397 h
   (fun c397 _ h397 => (seg_sound ctx_ok seg401 h397 fun _ h401 =>
   (join397 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c397 choose397t h401))))
@@ -5676,7 +5677,7 @@ theorem join386 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join397 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c397 choose397f h404)))))
 
 theorem join375 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s385 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s385 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork386 h
   (fun c386 _ h386 => (seg_sound ctx_ok seg390 h386 fun _ h390 =>
   (join386 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c386 choose386t h390))))
@@ -5684,7 +5685,7 @@ theorem join375 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join386 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c386 choose386f h393)))))
 
 theorem join364 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s374 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s374 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork375 h
   (fun c375 _ h375 => (seg_sound ctx_ok seg379 h375 fun _ h379 =>
   (join375 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c375 choose375t h379))))
@@ -5692,7 +5693,7 @@ theorem join364 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join375 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c375 choose375f h382)))))
 
 theorem join353 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s363 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s363 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork364 h
   (fun c364 _ h364 => (seg_sound ctx_ok seg368 h364 fun _ h368 =>
   (join364 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c364 choose364t h368))))
@@ -5700,7 +5701,7 @@ theorem join353 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join364 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c364 choose364f h371)))))
 
 theorem join342 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s352 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s352 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork353 h
   (fun c353 _ h353 => (seg_sound ctx_ok seg357 h353 fun _ h357 =>
   (join353 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c353 choose353t h357))))
@@ -5708,7 +5709,7 @@ theorem join342 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join353 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c353 choose353f h360)))))
 
 theorem join331 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s341 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s341 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork342 h
   (fun c342 _ h342 => (seg_sound ctx_ok seg346 h342 fun _ h346 =>
   (join342 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c342 choose342t h346))))
@@ -5716,7 +5717,7 @@ theorem join331 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join342 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c342 choose342f h349)))))
 
 theorem join320 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s330 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s330 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork331 h
   (fun c331 _ h331 => (seg_sound ctx_ok seg335 h331 fun _ h335 =>
   (join331 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c331 choose331t h335))))
@@ -5724,7 +5725,7 @@ theorem join320 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join331 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c331 choose331f h338)))))
 
 theorem join309 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s319 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s319 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork320 h
   (fun c320 _ h320 => (seg_sound ctx_ok seg324 h320 fun _ h324 =>
   (join320 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c320 choose320t h324))))
@@ -5732,7 +5733,7 @@ theorem join309 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join320 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c320 choose320f h327)))))
 
 theorem join298 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s308 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s308 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork309 h
   (fun c309 _ h309 => (seg_sound ctx_ok seg313 h309 fun _ h313 =>
   (join309 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c309 choose309t h313))))
@@ -5740,7 +5741,7 @@ theorem join298 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join309 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c309 choose309f h316)))))
 
 theorem join287 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s297 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s297 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork298 h
   (fun c298 _ h298 => (seg_sound ctx_ok seg302 h298 fun _ h302 =>
   (join298 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c298 choose298t h302))))
@@ -5748,7 +5749,7 @@ theorem join287 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join298 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c298 choose298f h305)))))
 
 theorem join276 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s286 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s286 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork287 h
   (fun c287 _ h287 => (seg_sound ctx_ok seg291 h287 fun _ h291 =>
   (join287 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c287 choose287t h291))))
@@ -5756,7 +5757,7 @@ theorem join276 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join287 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c287 choose287f h294)))))
 
 theorem join265 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s275 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s275 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork276 h
   (fun c276 _ h276 => (seg_sound ctx_ok seg280 h276 fun _ h280 =>
   (join276 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c276 choose276t h280))))
@@ -5764,7 +5765,7 @@ theorem join265 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join276 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c276 choose276f h283)))))
 
 theorem join254 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s264 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s264 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork265 h
   (fun c265 _ h265 => (seg_sound ctx_ok seg269 h265 fun _ h269 =>
   (join265 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c265 choose265t h269))))
@@ -5772,7 +5773,7 @@ theorem join254 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join265 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c265 choose265f h272)))))
 
 theorem join243 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s253 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s253 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork254 h
   (fun c254 _ h254 => (seg_sound ctx_ok seg258 h254 fun _ h258 =>
   (join254 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c254 choose254t h258))))
@@ -5780,7 +5781,7 @@ theorem join243 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join254 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c254 choose254f h261)))))
 
 theorem join232 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s242 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s242 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork243 h
   (fun c243 _ h243 => (seg_sound ctx_ok seg247 h243 fun _ h247 =>
   (join243 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c243 choose243t h247))))
@@ -5788,7 +5789,7 @@ theorem join232 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join243 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c243 choose243f h250)))))
 
 theorem join221 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s231 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s231 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork232 h
   (fun c232 _ h232 => (seg_sound ctx_ok seg236 h232 fun _ h236 =>
   (join232 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c232 choose232t h236))))
@@ -5796,7 +5797,7 @@ theorem join221 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join232 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c232 choose232f h239)))))
 
 theorem join210 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s220 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s220 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork221 h
   (fun c221 _ h221 => (seg_sound ctx_ok seg225 h221 fun _ h225 =>
   (join221 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c221 choose221t h225))))
@@ -5804,7 +5805,7 @@ theorem join210 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join221 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c221 choose221f h228)))))
 
 theorem join199 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s209 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s209 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork210 h
   (fun c210 _ h210 => (seg_sound ctx_ok seg214 h210 fun _ h214 =>
   (join210 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c210 choose210t h214))))
@@ -5812,7 +5813,7 @@ theorem join199 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join210 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c210 choose210f h217)))))
 
 theorem join188 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s198 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s198 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork199 h
   (fun c199 _ h199 => (seg_sound ctx_ok seg203 h199 fun _ h203 =>
   (join199 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c199 choose199t h203))))
@@ -5820,7 +5821,7 @@ theorem join188 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join199 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c199 choose199f h206)))))
 
 theorem join177 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s187 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s187 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork188 h
   (fun c188 _ h188 => (seg_sound ctx_ok seg192 h188 fun _ h192 =>
   (join188 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c188 choose188t h192))))
@@ -5828,7 +5829,7 @@ theorem join177 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join188 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c188 choose188f h195)))))
 
 theorem join166 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s176 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s176 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork177 h
   (fun c177 _ h177 => (seg_sound ctx_ok seg181 h177 fun _ h181 =>
   (join177 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c177 choose177t h181))))
@@ -5836,7 +5837,7 @@ theorem join166 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join177 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c177 choose177f h184)))))
 
 theorem join155 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s165 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s165 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork166 h
   (fun c166 _ h166 => (seg_sound ctx_ok seg170 h166 fun _ h170 =>
   (join166 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c166 choose166t h170))))
@@ -5844,7 +5845,7 @@ theorem join155 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join166 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c166 choose166f h173)))))
 
 theorem join144 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s154 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s154 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork155 h
   (fun c155 _ h155 => (seg_sound ctx_ok seg159 h155 fun _ h159 =>
   (join155 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c155 choose155t h159))))
@@ -5852,7 +5853,7 @@ theorem join144 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join155 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c155 choose155f h162)))))
 
 theorem join133 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s143 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s143 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork144 h
   (fun c144 _ h144 => (seg_sound ctx_ok seg148 h144 fun _ h148 =>
   (join144 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c144 choose144t h148))))
@@ -5860,7 +5861,7 @@ theorem join133 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join144 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c144 choose144f h151)))))
 
 theorem join122 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s132 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s132 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork133 h
   (fun c133 _ h133 => (seg_sound ctx_ok seg137 h133 fun _ h137 =>
   (join133 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c133 choose133t h137))))
@@ -5868,7 +5869,7 @@ theorem join122 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join133 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c133 choose133f h140)))))
 
 theorem join111 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s121 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s121 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork122 h
   (fun c122 _ h122 => (seg_sound ctx_ok seg126 h122 fun _ h126 =>
   (join122 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c122 choose122t h126))))
@@ -5876,7 +5877,7 @@ theorem join111 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join122 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c122 choose122f h129)))))
 
 theorem join100 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s110 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s110 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork111 h
   (fun c111 _ h111 => (seg_sound ctx_ok seg115 h111 fun _ h115 =>
   (join111 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c111 choose111t h115))))
@@ -5884,7 +5885,7 @@ theorem join100 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tr
   (join111 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c111 choose111f h118)))))
 
 theorem join89 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s99 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s99 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork100 h
   (fun c100 _ h100 => (seg_sound ctx_ok seg104 h100 fun _ h104 =>
   (join100 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c100 choose100t h104))))
@@ -5892,7 +5893,7 @@ theorem join89 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tru
   (join100 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c100 choose100f h107)))))
 
 theorem join78 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s88 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s88 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork89 h
   (fun c89 _ h89 => (seg_sound ctx_ok seg93 h89 fun _ h93 =>
   (join89 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c89 choose89t h93))))
@@ -5900,7 +5901,7 @@ theorem join78 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tru
   (join89 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c89 choose89f h96)))))
 
 theorem join67 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s77 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s77 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork78 h
   (fun c78 _ h78 => (seg_sound ctx_ok seg82 h78 fun _ h82 =>
   (join78 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c78 choose78t h82))))
@@ -5908,7 +5909,7 @@ theorem join67 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tru
   (join78 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c78 choose78f h85)))))
 
 theorem join56 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s66 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s66 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork67 h
   (fun c67 _ h67 => (seg_sound ctx_ok seg71 h67 fun _ h71 =>
   (join67 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c67 choose67t h71))))
@@ -5916,7 +5917,7 @@ theorem join56 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tru
   (join67 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c67 choose67f h74)))))
 
 theorem join45 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (c41 : Chosen (den μ cd noLoops noEnv lowNodes 1177) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s55 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s55 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork56 h
   (fun c56 _ h56 => (seg_sound ctx_ok seg60 h56 fun _ h60 =>
   (join56 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c56 choose56t h60))))
@@ -5924,7 +5925,7 @@ theorem join45 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tru
   (join56 cd c0 c4 c8 c12 c16 c20 a24x0 c41 _ (choose_sound ctx_ok c56 choose56f h63)))))
 
 theorem join24 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) true) (c4 : Chosen (den μ cd noLoops noEnv lowNodes 6) true) (c8 : Chosen (den μ cd noLoops noEnv lowNodes 9) true) (c12 : Chosen (den μ cd noLoops noEnv lowNodes 12) true) (c16 : Chosen (den μ cd noLoops noEnv lowNodes 15) true) (c20 : Chosen (den μ cd noLoops noEnv lowNodes 16) true) (a24x0 : Chosen (den μ cd noLoops noEnv lowNodes 1176) true) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s40 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s40 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork41 h
   (fun c41 _ h41 => (forkVal_sound ctx_ok fork45 h41
   (fun c45 _ h45 => (seg_sound ctx_ok seg49 h45 fun _ h49 =>
@@ -5936,7 +5937,7 @@ theorem join24 (cd : Call) (c0 : Chosen (den μ cd noLoops noEnv lowNodes 2) tru
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
-    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok fork0 h
   (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
@@ -5970,7 +5971,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 1188, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Exp64.powChecked.kernel).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Exp64.powChecked.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -5997,11 +5998,12 @@ theorem reqs_ok : reqsOk μ src factT 1186 (compile Exp64.powChecked.kernel).req
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (outcomeOf (compile Exp64.powChecked.kernel).modulus cd (loopsOf (compile Exp64.powChecked.kernel).modulus cd (compile Exp64.powChecked.kernel).bodies) noEnv (compile Exp64.powChecked.kernel).nodes (compile Exp64.powChecked.kernel).outs (compile Exp64.powChecked.kernel).requires) := by
+    Runs cd code (Adder.outcomeOf (compile Exp64.powChecked.kernel).modulus cd (Adder.loopsOf (compile Exp64.powChecked.kernel).modulus cd (compile Exp64.powChecked.kernel).bodies) Adder.noEnv (compile Exp64.powChecked.kernel).nodes (compile Exp64.powChecked.kernel).outs (compile Exp64.powChecked.kernel).requires) := by
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Exp64.powChecked.kernel).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Exp64.powChecked.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  rw [← outcome_src μ cd (compile Exp64.powChecked.kernel)]
   exact h
 
 end

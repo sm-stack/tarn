@@ -3,7 +3,8 @@ import Adder.Loop
 import Control.Plain
 import Adder.Refine
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Control.BitPairsArtifact
 
@@ -702,11 +703,11 @@ theorem choose187f : chooseOk μ ctx 116 false s195 s197 = true := by decide +ke
 theorem last198 : lastOk μ ctx 8 s197 w199 = true := by decide +kernel
 
 theorem join187 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s197 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s197 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (last_held ctx_ok last198 h Held.nil)
 
 theorem join176 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s186 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s186 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork187 h
   (fun c187 _ h187 => (seg_sound ctx_ok seg191 h187 fun _ h191 =>
   (join187 cd  _ (choose_sound ctx_ok c187 choose187t h191))))
@@ -714,7 +715,7 @@ theorem join176 (cd : Call) (m : Machine)
   (join187 cd  _ (choose_sound ctx_ok c187 choose187f h194)))))
 
 theorem join165 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s175 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s175 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork176 h
   (fun c176 _ h176 => (seg_sound ctx_ok seg180 h176 fun _ h180 =>
   (join176 cd  _ (choose_sound ctx_ok c176 choose176t h180))))
@@ -722,7 +723,7 @@ theorem join165 (cd : Call) (m : Machine)
   (join176 cd  _ (choose_sound ctx_ok c176 choose176f h183)))))
 
 theorem join154 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s164 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s164 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork165 h
   (fun c165 _ h165 => (seg_sound ctx_ok seg169 h165 fun _ h169 =>
   (join165 cd  _ (choose_sound ctx_ok c165 choose165t h169))))
@@ -730,7 +731,7 @@ theorem join154 (cd : Call) (m : Machine)
   (join165 cd  _ (choose_sound ctx_ok c165 choose165f h172)))))
 
 theorem join143 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s153 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s153 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork154 h
   (fun c154 _ h154 => (seg_sound ctx_ok seg158 h154 fun _ h158 =>
   (join154 cd  _ (choose_sound ctx_ok c154 choose154t h158))))
@@ -738,7 +739,7 @@ theorem join143 (cd : Call) (m : Machine)
   (join154 cd  _ (choose_sound ctx_ok c154 choose154f h161)))))
 
 theorem join132 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s142 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s142 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork143 h
   (fun c143 _ h143 => (seg_sound ctx_ok seg147 h143 fun _ h147 =>
   (join143 cd  _ (choose_sound ctx_ok c143 choose143t h147))))
@@ -746,7 +747,7 @@ theorem join132 (cd : Call) (m : Machine)
   (join143 cd  _ (choose_sound ctx_ok c143 choose143f h150)))))
 
 theorem join121 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s131 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s131 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork132 h
   (fun c132 _ h132 => (seg_sound ctx_ok seg136 h132 fun _ h136 =>
   (join132 cd  _ (choose_sound ctx_ok c132 choose132t h136))))
@@ -754,7 +755,7 @@ theorem join121 (cd : Call) (m : Machine)
   (join132 cd  _ (choose_sound ctx_ok c132 choose132f h139)))))
 
 theorem join110 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s120 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s120 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork121 h
   (fun c121 _ h121 => (seg_sound ctx_ok seg125 h121 fun _ h125 =>
   (join121 cd  _ (choose_sound ctx_ok c121 choose121t h125))))
@@ -762,7 +763,7 @@ theorem join110 (cd : Call) (m : Machine)
   (join121 cd  _ (choose_sound ctx_ok c121 choose121f h128)))))
 
 theorem join99 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s109 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s109 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork110 h
   (fun c110 _ h110 => (seg_sound ctx_ok seg114 h110 fun _ h114 =>
   (join110 cd  _ (choose_sound ctx_ok c110 choose110t h114))))
@@ -770,7 +771,7 @@ theorem join99 (cd : Call) (m : Machine)
   (join110 cd  _ (choose_sound ctx_ok c110 choose110f h117)))))
 
 theorem join88 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s98 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s98 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork99 h
   (fun c99 _ h99 => (seg_sound ctx_ok seg103 h99 fun _ h103 =>
   (join99 cd  _ (choose_sound ctx_ok c99 choose99t h103))))
@@ -778,7 +779,7 @@ theorem join88 (cd : Call) (m : Machine)
   (join99 cd  _ (choose_sound ctx_ok c99 choose99f h106)))))
 
 theorem join77 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s87 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s87 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork88 h
   (fun c88 _ h88 => (seg_sound ctx_ok seg92 h88 fun _ h92 =>
   (join88 cd  _ (choose_sound ctx_ok c88 choose88t h92))))
@@ -786,7 +787,7 @@ theorem join77 (cd : Call) (m : Machine)
   (join88 cd  _ (choose_sound ctx_ok c88 choose88f h95)))))
 
 theorem join66 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s76 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s76 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork77 h
   (fun c77 _ h77 => (seg_sound ctx_ok seg81 h77 fun _ h81 =>
   (join77 cd  _ (choose_sound ctx_ok c77 choose77t h81))))
@@ -794,7 +795,7 @@ theorem join66 (cd : Call) (m : Machine)
   (join77 cd  _ (choose_sound ctx_ok c77 choose77f h84)))))
 
 theorem join55 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s65 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s65 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork66 h
   (fun c66 _ h66 => (seg_sound ctx_ok seg70 h66 fun _ h70 =>
   (join66 cd  _ (choose_sound ctx_ok c66 choose66t h70))))
@@ -802,7 +803,7 @@ theorem join55 (cd : Call) (m : Machine)
   (join66 cd  _ (choose_sound ctx_ok c66 choose66f h73)))))
 
 theorem join44 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s54 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s54 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork55 h
   (fun c55 _ h55 => (seg_sound ctx_ok seg59 h55 fun _ h59 =>
   (join55 cd  _ (choose_sound ctx_ok c55 choose55t h59))))
@@ -810,7 +811,7 @@ theorem join44 (cd : Call) (m : Machine)
   (join55 cd  _ (choose_sound ctx_ok c55 choose55f h62)))))
 
 theorem join33 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s43 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s43 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork44 h
   (fun c44 _ h44 => (seg_sound ctx_ok seg48 h44 fun _ h48 =>
   (join44 cd  _ (choose_sound ctx_ok c44 choose44t h48))))
@@ -818,7 +819,7 @@ theorem join33 (cd : Call) (m : Machine)
   (join44 cd  _ (choose_sound ctx_ok c44 choose44f h51)))))
 
 theorem join22 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s32 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s32 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork33 h
   (fun c33 _ h33 => (seg_sound ctx_ok seg37 h33 fun _ h37 =>
   (join33 cd  _ (choose_sound ctx_ok c33 choose33t h37))))
@@ -826,7 +827,7 @@ theorem join22 (cd : Call) (m : Machine)
   (join33 cd  _ (choose_sound ctx_ok c33 choose33f h40)))))
 
 theorem join11 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s21 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s21 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork22 h
   (fun c22 _ h22 => (seg_sound ctx_ok seg26 h22 fun _ h26 =>
   (join22 cd  _ (choose_sound ctx_ok c22 choose22t h26))))
@@ -834,7 +835,7 @@ theorem join11 (cd : Call) (m : Machine)
   (join22 cd  _ (choose_sound ctx_ok c22 choose22f h29)))))
 
 theorem join0 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork11 h
   (fun c11 _ h11 => (seg_sound ctx_ok seg15 h11 fun _ h15 =>
   (join11 cd  _ (choose_sound ctx_ok c11 choose11t h15))))
@@ -843,7 +844,7 @@ theorem join0 (cd : Call) (m : Machine)
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
-    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (forkVal_sound ctx_ok fork0 h
   (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ h4 =>
@@ -861,7 +862,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 164, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Control.bitPairs.kernel).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Control.bitPairs.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -882,16 +883,17 @@ theorem reqs_ok : reqsOk μ src factT 122 (compile Control.bitPairs.kernel).requ
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (outcomeOf (compile Control.bitPairs.kernel).modulus cd (loopsOf (compile Control.bitPairs.kernel).modulus cd (compile Control.bitPairs.kernel).bodies) noEnv (compile Control.bitPairs.kernel).nodes (compile Control.bitPairs.kernel).outs (compile Control.bitPairs.kernel).requires) := by
+    Runs cd code (Adder.outcomeOf (compile Control.bitPairs.kernel).modulus cd (Adder.loopsOf (compile Control.bitPairs.kernel).modulus cd (compile Control.bitPairs.kernel).bodies) Adder.noEnv (compile Control.bitPairs.kernel).nodes (compile Control.bitPairs.kernel).outs (compile Control.bitPairs.kernel).requires) := by
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.bitPairs.kernel).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.bitPairs.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  rw [← outcome_src μ cd (compile Control.bitPairs.kernel)]
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Control.bitPairs.kernel).outs.map (den (compile Control.bitPairs.kernel).modulus cd (loopsOf (compile Control.bitPairs.kernel).modulus cd (compile Control.bitPairs.kernel).bodies) noEnv (compile Control.bitPairs.kernel).nodes)) := by
+    Returns cd code ((compile Control.bitPairs.kernel).outs.map (Adder.den (compile Control.bitPairs.kernel).modulus cd (Adder.loopsOf (compile Control.bitPairs.kernel).modulus cd (compile Control.bitPairs.kernel).bodies) Adder.noEnv (compile Control.bitPairs.kernel).nodes)) := by
   have h := runs cd
   rw [show (compile Control.bitPairs.kernel).requires = [] from by decide +kernel] at h
   exact h

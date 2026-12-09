@@ -19,14 +19,14 @@ second are offsets only once the parameters are (`spanAt`).
 -/
 import Adder.Loop
 
-namespace Adder
+namespace Adder.Kernel
 
 variable {μ : Nat}
 
 /-! ### Where an instruction writes -/
 
 /-- Whether an instruction writes memory. -/
-def Instr.writes : Instr → Bool
+def _root_.Adder.Instr.writes : Instr → Bool
   | .mstore | .mstore8 | .cdcopy | .codecopy => true
   | _ => false
 
@@ -856,20 +856,20 @@ theorem loop_in [Modulus μ] {cd : Call} {Lb : Loops} {body : List Node} {c : Ct
     {next : List Nat} {size nF : Nat} {head taken exit back : CState} {wF : List Nat}
     (hfork : forkOk μ c nF head size taken exit wF = true) (hw : writesIn R [] head taken = true)
     (hbody : ∀ (r : Nat) (σ : List Nat) (m : Machine),
-      StateOk μ cd Lb (loopEnv size σ (r + 1)) body taken m →
-      (∀ m', StateOk μ cd Lb (loopEnv size σ (r + 1)) body back m' → Q m') → Q m)
+      StateOk μ cd Lb (wloopEnv size σ (r + 1)) body taken m →
+      (∀ m', StateOk μ cd Lb (wloopEnv size σ (r + 1)) body back m' → Q m') → Q m)
     (hstep : stepOk c next size head back = true) :
     ∀ (r : Nat) (σ : List Nat) (m : Machine),
-      StateOk μ cd Lb (loopEnv size σ r) body head m →
-      (∀ m', StateOk μ cd Lb (loopEnv size (turns μ cd Lb body next size r σ) 0) body exit m' → Q m') →
+      StateOk μ cd Lb (wloopEnv size σ r) body head m →
+      (∀ m', StateOk μ cd Lb (wloopEnv size (wturns μ cd Lb body next size r σ) 0) body exit m' → Q m') →
       Q m
   | 0, σ, m, hm, k => by
       refine fork_in hc hQ hfork hw hm (fun hne => ?_) (fun _ m' hm' => k m' hm')
-      simp [loopEnv] at hne
+      simp [wloopEnv_apply] at hne
   | r + 1, σ, m, hm, k => by
       refine fork_in hc hQ hfork hw hm (fun _ m' hm' => ?_) (fun hz => ?_)
       · refine hbody r σ m' hm' (fun m'' hm'' => ?_)
         exact loop_in hc hQ hfork hw hbody hstep r _ m'' (step_transfer hc hstep hm'') k
-      · simp [loopEnv] at hz
+      · simp [wloopEnv_apply] at hz
 
-end Adder
+end Adder.Kernel

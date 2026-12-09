@@ -14,7 +14,7 @@ empty stack.
 import Adder.Build
 import Adder.Loop
 
-namespace Adder
+namespace Adder.Kernel
 
 variable {μ : Nat}
 
@@ -80,12 +80,12 @@ theorem empty_transfer {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List 
   | nil => simp [Rel]
   | cons _ _ => simp [Rel] at hst
 
-end Adder
+end Adder.Kernel
 
-/-- info: 'Adder.selector_hit' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'Adder.Kernel.selector_hit' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
-#print axioms Adder.selector_hit
+#print axioms Adder.Kernel.selector_hit
 
-/-- info: 'Adder.empty_transfer' depends on axioms: [propext] -/
+/-- info: 'Adder.Kernel.empty_transfer' depends on axioms: [propext] -/
 #guard_msgs in
-#print axioms Adder.empty_transfer
+#print axioms Adder.Kernel.empty_transfer

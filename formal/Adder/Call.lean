@@ -39,14 +39,14 @@ called from more than one place.
 -/
 import Adder.Frame
 
-namespace Adder
+namespace Adder.Kernel
 
 variable {μ : Nat}
 
 /-! ### What lies under a function's slots -/
 
 /-- The machine with more of the stack under what it has. -/
-def Machine.under (m : Machine) (below : List Nat) : Machine := ⟨m.pc, m.stack ++ below, m.mem⟩
+def _root_.Adder.Machine.under (m : Machine) (below : List Nat) : Machine := ⟨m.pc, m.stack ++ below, m.mem⟩
 
 theorem nth?_under {α : Type} : ∀ (l : List α) (k : Nat) (a : α) (below : List α),
     nth? l k = some a → nth? (l ++ below) k = some a
@@ -149,25 +149,27 @@ def paramFree (k : Nat) : List Node → Bool
       | .pick _ _ j => j != k
       | _ => true) && paramFree k l
 
-theorem evalFrom_env (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat} (he : ∀ j, j ≠ k → env j = env' j) :
-    ∀ (ns : List Node) (acc : List Nat), paramFree k ns = true →
-      evalFrom μ cd L env ns acc = evalFrom μ cd L env' ns acc
-  | [], _, _ => rfl
-  | n :: ns, acc, h => by
+theorem evalFrom_env (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat} (he : ∀ j, j ≠ k → env j = env' j)
+    (ha : env.arr = env'.arr) :
+    ∀ (ns : List Node) (acc : List Nat) (aacc : List (List Nat)), paramFree k ns = true →
+      evalFrom μ cd L env ns acc aacc = evalFrom μ cd L env' ns acc aacc
+  | [], _, _, _ => rfl
+  | n :: ns, acc, aacc, h => by
       simp only [paramFree, Bool.and_eq_true] at h
-      have hn : evalNode μ cd L env acc n = evalNode μ cd L env' acc n := by
+      have hn : evalNode μ cd L env acc aacc n = evalNode μ cd L env' acc aacc n := by
         cases n <;> simp only [evalNode] <;> first
           | rfl
+          | rw [ha]
           | (rename_i j; rw [he j (by simpa using h.1)])
           | (rename_i t mk j; rw [he j (by simpa using h.1)])
       simp only [evalFrom, hn]
-      exact evalFrom_env μ cd L he ns _ h.2
+      exact evalFrom_env μ cd L he ha ns _ _ h.2
 
 /-- A body that reads no parameter `k` means the same whatever that parameter is. -/
 theorem den_env (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat} (he : ∀ j, j ≠ k → env j = env' j)
-    {g : List Node} (h : paramFree k g = true) (i : Nat) : den μ cd L env g i = den μ cd L env' g i := by
+    (ha : env.arr = env'.arr) {g : List Node} (h : paramFree k g = true) (i : Nat) : den μ cd L env g i = den μ cd L env' g i := by
   unfold den eval
-  rw [evalFrom_env μ cd L he g [] h]
+  rw [evalFrom_env μ cd L he ha g [] [] h]
 
 theorem nth?_at : ∀ (l : List Nat) (i : Nat), i < l.length → nth? l i = some (nth l i)
   | [], _, h => by simp at h
@@ -186,9 +188,9 @@ theorem nth_past : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
 /-- The arguments with the return address and the address to write at
     after them are the arguments, but at those two places. -/
 theorem callEnv_hidden (args : List Nat) (ρ δ : Nat) :
-    ∀ j, j ≠ args.length → j ≠ args.length + 1 → callEnv (args ++ [ρ, δ]) j = callEnv args j := by
+    ∀ j, j ≠ args.length → j ≠ args.length + 1 → wcallEnv (args ++ [ρ, δ]) j = wcallEnv args j := by
   intro j h1 h2
-  unfold callEnv
+  show nth (args ++ [ρ, δ]) j = nth args j
   rcases Nat.lt_or_ge j args.length with h | h
   · exact nth_append_left args [ρ, δ] j h
   · rw [nth_past args j h, nth_past (args ++ [ρ, δ]) j (by simp; omega)]
@@ -208,17 +210,18 @@ theorem nth_base (args : List Nat) (ρ δ : Nat) : nth (args ++ [ρ, δ]) (args.
 /-- A body that reads neither parameter `k` nor the one after it means the
     same whatever those two are. -/
 theorem den_hidden (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat}
-    (he : ∀ j, j ≠ k → j ≠ k + 1 → env j = env' j) {g : List Node}
+    (he : ∀ j, j ≠ k → j ≠ k + 1 → env j = env' j) (ha : env.arr = env'.arr) {g : List Node}
     (h : paramFree k g = true) (h' : paramFree (k + 1) g = true) (i : Nat) :
     den μ cd L env g i = den μ cd L env' g i := by
-  have h1 := den_env μ cd L (env := env) (env' := fun j => if j = k then env' j else env j) (k := k)
-    (fun j hj => by simp [hj]) h i
-  have h2 := den_env μ cd L (env := fun j => if j = k then env' j else env j) (env' := env') (k := k + 1)
+  have h1 := den_env μ cd L (env := env) (env' := ⟨fun j => if j = k then env' j else env j, env.arr⟩) (k := k)
+    (fun j hj => by show env j = if j = k then env' j else env j; simp [hj]) rfl h i
+  have h2 := den_env μ cd L (env := ⟨fun j => if j = k then env' j else env j, env.arr⟩) (env' := env') (k := k + 1)
     (fun j hj => by
+      show (if j = k then env' j else env j) = env' j
       by_cases hk : j = k
       · simp [hk]
       · simp only [hk, if_false]
-        exact he j hk hj) h' i
+        exact he j hk hj) ha h' i
   exact h1.trans h2
 
 /-! ### The end of a function -/
@@ -292,11 +295,11 @@ theorem ret_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} 
 theorem ret_fn_in [Modulus μ] {cd : Call} {L : Loops} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {R : Region} {Q : Machine → Prop} (hQ : BackIn cd c.code R Q) {next outs : List Nat} {k : Nat} {a : CState}
     (h : retOk μ c next k outs 0 a [] = true) {args : List Nat} {ρ δ : Nat} {m : Machine}
-    (hm : StateOk μ cd L (callEnv (args ++ [ρ, δ])) g a m) (hk : args.length = k) (hρ : isDest c.code ρ = true)
-    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L (callEnv (args ++ [ρ, δ])) g (nth next o) < W) →
-      MemOk μ cd L (callEnv (args ++ [ρ, δ])) g a.mem mem' →
-      Q ⟨ρ, outs.map (fun o => den μ cd L (callEnv (args ++ [ρ, δ])) g (nth next o)), mem'⟩) : Q m := by
-  have henv : callEnv (args ++ [ρ, δ]) k = ρ := by
+    (hm : StateOk μ cd L (wcallEnv (args ++ [ρ, δ])) g a m) (hk : args.length = k) (hρ : isDest c.code ρ = true)
+    (kont : ∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd L (wcallEnv (args ++ [ρ, δ])) g (nth next o) < W) →
+      MemOk μ cd L (wcallEnv (args ++ [ρ, δ])) g a.mem mem' →
+      Q ⟨ρ, outs.map (fun o => den μ cd L (wcallEnv (args ++ [ρ, δ])) g (nth next o)), mem'⟩) : Q m := by
+  have henv : wcallEnv (args ++ [ρ, δ]) k = ρ := by
     subst hk
     exact nth_ret args ρ δ
   refine ret_in hc hQ h hm (by rw [henv]; exact hρ) (fun mem' hw hE => ?_)
@@ -331,7 +334,7 @@ def entryTag (k lo hi : Nat) (j : Nat) : Tag := if j = k + 1 then .base j 0 lo h
 theorem rel_entry {cd : Call} {L : Loops} {g : List Node} (xs : List Nat) {k lo hi : Nat}
     (hb : lo ≤ nth xs (k + 1) ∧ nth xs (k + 1) < hi ∧ hi ≤ W) :
     ∀ (ins : List Nat), (∀ j, j ∈ ins → nth xs j < W) →
-      Rel (TagOk μ cd L (callEnv xs) g) (ins.map (entryTag k lo hi)) (ins.map (nth xs))
+      Rel (TagOk μ cd L (wcallEnv xs) g) (ins.map (entryTag k lo hi)) (ins.map (nth xs))
   | [], _ => by simp [Rel]
   | j :: ins, h => by
       refine ⟨?_, rel_entry xs hb ins (fun j' hj' => h j' (by simp [hj']))⟩
@@ -361,13 +364,13 @@ def FnCode (μ : Nat) (cd : Call) (code : List Nat) (Lb : Loops) (body : List No
   ∀ (args : List Nat), args.length = k → ∀ (ρ : Nat), isDest code ρ = true → ∀ (δ : Nat), lo ≤ δ → δ < hi →
     (∀ j, j ∈ ins → nth (args ++ [ρ, δ]) j < W) →
     ∀ (below : List Nat) (mem : Nat → Nat) (Q : Machine → Prop),
-      BackIn cd code (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) Q →
-      (∀ mem', Kept (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) mem mem' →
-        (∀ o, o ∈ outs → nth (applied μ cd Lb body next args) o < W) →
+      BackIn cd code (spanAt (wcallEnv (args ++ [ρ, δ])) P ++ R) Q →
+      (∀ mem', Kept (spanAt (wcallEnv (args ++ [ρ, δ])) P ++ R) mem mem' →
+        (∀ o, o ∈ outs → nth (wapplied μ cd Lb body next args) o < W) →
         (∀ x o f n, landed (some (.base (k + 1) δ)) E x o f n = true → ∀ i, i < n →
-          den μ cd Lb (callEnv args) body x < W ∧
-            mem' (o + i) % 256 = (bytesOf 32 (den μ cd Lb (callEnv args) body x)).getD (f + i) 0) →
-        Q ⟨ρ, outs.map (nth (applied μ cd Lb body next args)) ++ below, mem'⟩) →
+          den μ cd Lb (wcallEnv args) body x < W ∧
+            mem' (o + i) % 256 = (bytesOf 32 (den μ cd Lb (wcallEnv args) body x)).getD (f + i) 0) →
+        Q ⟨ρ, outs.map (nth (wapplied μ cd Lb body next args)) ++ below, mem'⟩) →
       Q ⟨e, ins.map (nth (args ++ [ρ, δ])) ++ below, mem⟩
 
 theorem map_congr_mem {f g : Nat → Nat} : ∀ (l : List Nat), (∀ x, x ∈ l → f x = g x) → l.map f = l.map g
@@ -387,7 +390,7 @@ theorem FnCode.returns {cd : Call} {code : List Nat} {Lb : Loops} {body : List N
     (args : List Nat) (hk : args.length = k) (ρ : Nat) (hρ : isDest code ρ = true)
     (hw : ∀ j, j ∈ ins → nth (args ++ [ρ]) j < W) (below : List Nat) (mem : Nat → Nat) (out : Outcome)
     (hafter : ∀ mem', Kept R mem mem' →
-      Reaches cd code ⟨ρ, outs.map (nth (applied μ cd Lb body next args)) ++ below, mem'⟩ out) :
+      Reaches cd code ⟨ρ, outs.map (nth (wapplied μ cd Lb body next args)) ++ below, mem'⟩ out) :
     Reaches cd code ⟨e, ins.map (nth (args ++ [ρ])) ++ below, mem⟩ out := by
   have hsame : ∀ j, j ∈ ins → nth (args ++ [ρ, lo]) j = nth (args ++ [ρ]) j := fun j hj => by
     have e : args ++ [ρ, lo] = (args ++ [ρ]) ++ [lo] := by simp
@@ -419,19 +422,19 @@ theorem fn_code [Modulus μ] {cd : Call} {Lb : Loops} {body : List Node} {c : Ct
     (hfree : paramFree k body = true) (hfree' : paramFree (k + 1) body = true) (hhi : hi ≤ W)
     (hbody : ∀ (args : List Nat), args.length = k → ∀ (ρ : Nat), isDest c.code ρ = true →
       ∀ (δ : Nat), lo ≤ δ → δ < hi →
-      ∀ (Q : Machine → Prop), BackIn cd c.code (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) Q →
-      ∀ m, StateOk μ cd Lb (callEnv (args ++ [ρ, δ])) body ⟨e, ins.map (entryTag k lo hi), []⟩ m →
-        (∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o) < W) →
-          MemOk μ cd Lb (callEnv (args ++ [ρ, δ])) body E mem' →
-          Q ⟨ρ, outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o)), mem'⟩) → Q m) :
+      ∀ (Q : Machine → Prop), BackIn cd c.code (spanAt (wcallEnv (args ++ [ρ, δ])) P ++ R) Q →
+      ∀ m, StateOk μ cd Lb (wcallEnv (args ++ [ρ, δ])) body ⟨e, ins.map (entryTag k lo hi), []⟩ m →
+        (∀ mem', (∀ o, o ∈ outs → o < next.length ∧ den μ cd Lb (wcallEnv (args ++ [ρ, δ])) body (nth next o) < W) →
+          MemOk μ cd Lb (wcallEnv (args ++ [ρ, δ])) body E mem' →
+          Q ⟨ρ, outs.map (fun o => den μ cd Lb (wcallEnv (args ++ [ρ, δ])) body (nth next o)), mem'⟩) → Q m) :
     FnCode μ cd c.code Lb body next k e ins outs R P lo hi E := by
   intro args hk ρ hρ δ hlo hlt hw below mem Q hQ kont
-  have henv : ∀ i, den μ cd Lb (callEnv (args ++ [ρ, δ])) body i = den μ cd Lb (callEnv args) body i :=
+  have henv : ∀ i, den μ cd Lb (wcallEnv (args ++ [ρ, δ])) body i = den μ cd Lb (wcallEnv args) body i :=
     fun i => den_hidden μ cd Lb
-      (fun j h1 h2 => callEnv_hidden args ρ δ j (by rw [hk]; exact h1) (by rw [hk]; exact h2)) hfree hfree' i
-  have hres : ∀ o, o < next.length → nth (applied μ cd Lb body next args) o = den μ cd Lb (callEnv args) body (nth next o) := by
+      (fun j h1 h2 => callEnv_hidden args ρ δ j (by rw [hk]; exact h1) (by rw [hk]; exact h2)) rfl hfree hfree' i
+  have hres : ∀ o, o < next.length → nth (wapplied μ cd Lb body next args) o = den μ cd Lb (wcallEnv args) body (nth next o) := by
     intro o ho
-    unfold applied
+    unfold wapplied
     exact nth_map _ next o (nth next o) (nth?_at next o ho)
   have hbase : nth (args ++ [ρ, δ]) (k + 1) = δ := by
     subst hk
@@ -439,18 +442,18 @@ theorem fn_code [Modulus μ] {cd : Call} {Lb : Loops} {body : List Node} {c : Ct
   -- What is proved of the body is proved of the machines where memory
   -- outside the region is still as it was at the entry.
   refine hbody args hk ρ hρ δ hlo hlt
-    (fun m => Kept (spanAt (callEnv (args ++ [ρ, δ])) P ++ R) mem m.mem → Q (m.under below))
+    (fun m => Kept (spanAt (wcallEnv (args ++ [ρ, δ])) P ++ R) mem m.mem → Q (m.under below))
     ((backIn_under hQ below).kept mem) ⟨e, ins.map (nth (args ++ [ρ, δ])), mem⟩
     ⟨rfl, rel_entry (args ++ [ρ, δ]) ⟨by rw [hbase]; exact hlo, by rw [hbase]; exact hlt, hhi⟩ ins hw, memOk_nil' mem⟩
     (fun mem' hout hE hkept => ?_) (Kept.refl _ mem)
-  show Q ⟨ρ, outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o)) ++ below, mem'⟩
-  have hsame : outs.map (fun o => den μ cd Lb (callEnv (args ++ [ρ, δ])) body (nth next o)) =
-      outs.map (nth (applied μ cd Lb body next args)) :=
+  show Q ⟨ρ, outs.map (fun o => den μ cd Lb (wcallEnv (args ++ [ρ, δ])) body (nth next o)) ++ below, mem'⟩
+  have hsame : outs.map (fun o => den μ cd Lb (wcallEnv (args ++ [ρ, δ])) body (nth next o)) =
+      outs.map (nth (wapplied μ cd Lb body next args)) :=
     map_congr_mem outs (fun o ho => by rw [henv, hres o (hout o ho).1])
   rw [hsame]
   refine kont mem' hkept (fun o ho => by rw [hres o (hout o ho).1, ← henv]; exact (hout o ho).2)
     (fun x o f n hl i hi => ?_)
-  have hasm : AsmOk μ cd Lb (callEnv (args ++ [ρ, δ])) body (some (.base (k + 1) δ)) := hbase
+  have hasm : AsmOk μ cd Lb (wcallEnv (args ++ [ρ, δ])) body (some (.base (k + 1) δ)) := hbase
   have := land_bytes hasm hE hl i hi
   rwa [henv] at this
 
@@ -479,7 +482,7 @@ def resultsOk (c : Ctx) (f : Nat) (args : List Nat) : List Nat → List Nat → 
   | [], [] => true
   | n :: res, o :: outs =>
     (match c.node n with
-      | some (.wcall f' args' j) => decide (f' = f) && decide (args' = args) && decide (j = o) && allBelowB n args
+      | some (.call f' args' [] (.word j)) => decide (f' = f) && decide (args' = args) && decide (j = o) && allBelowB n args
       | _ => false) && resultsOk c f args res outs
   | _, _ => false
 
@@ -503,7 +506,7 @@ def landOk (c : Ctx) (f : Nat) (args : List Nat) (asm : Option Given) (E : List 
     (match w.place, w.tag with
       | .lit o, .is n =>
         match c.node n with
-        | some (.wcall f' args' j) =>
+        | some (.call f' args' [] (.word j)) =>
           decide (f' = f) && decide (args' = args) && allBelowB n args && decide (j < next.length) &&
             decide (0 < w.len) && landed asm E (nth next j) o w.start w.len
         | _ => false
@@ -529,7 +532,7 @@ def callOk (μ : Nat) (c : Ctx) (f : Nat) (args ins outs res : List Nat) (e r : 
       decide (e' = e) && c.dest e && c.dest r && decide (r < W) && decide (lo ≤ d) && decide (d < hi) && decide (d < W) &&
         P.all (fun p => decide (p.1 = args.length + 1)) && resultsOk c f args res outs &&
         landOk c f args (some (.base (args.length + 1) d)) E next land &&
-        decide (b = ⟨r, res.map Tag.is ++ rest, land ++ (gone (spanAt (fun _ => d) P ++ R) ++ a.mem)⟩)
+        decide (b = ⟨r, res.map Tag.is ++ rest, land ++ (gone (spanAt ⟨fun _ => d, fun _ => []⟩ P ++ R) ++ a.mem)⟩)
     | none => false
   | _, _ => false
 
@@ -595,7 +598,7 @@ theorem memOk_gone {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : Lis
     offsets, each of a result of the call. -/
 theorem memOk_land {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {f : Nat} {args next : List Nat} {asm : Option Given} {E : List Seg} {mem : Nat → Nat} {val : Nat → Nat}
-    (hval : ∀ j, j < next.length → nth (L.called f (args.map (den μ cd L env g))) j = val (nth next j))
+    (hval : ∀ j, j < next.length → nth (L.wcalled f (args.map (den μ cd L env g))) j = val (nth next j))
     (hE : ∀ x o s n, landed asm E x o s n = true → ∀ i, i < n →
       val x < W ∧ mem (o + i) % 256 = (bytesOf 32 (val x)).getD (s + i) 0) :
     ∀ (land ws : List Seg), landOk c f args asm E next land = true → MemOk μ cd L env g ws mem →
@@ -686,8 +689,8 @@ theorem frame_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
 theorem results_rel {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {f : Nat} {args : List Nat} :
     ∀ (res outs : List Nat), resultsOk c f args res outs = true →
-      (∀ o, o ∈ outs → nth (L.called f (args.map (den μ cd L env g))) o < W) →
-      Rel (TagOk μ cd L env g) (res.map Tag.is) (outs.map (nth (L.called f (args.map (den μ cd L env g)))))
+      (∀ o, o ∈ outs → nth (L.wcalled f (args.map (den μ cd L env g))) o < W) →
+      Rel (TagOk μ cd L env g) (res.map Tag.is) (outs.map (nth (L.wcalled f (args.map (den μ cd L env g)))))
   | [], [], _, _ => by simp [Rel]
   | [], _ :: _, h, _ => by simp [resultsOk] at h
   | _ :: _, [], h, _ => by simp [resultsOk] at h
@@ -704,7 +707,7 @@ theorem results_rel {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
 
 /-- Stretches past one parameter, where that parameter is `d`. -/
 theorem spanAt_const (env : Env) {j d : Nat} (hd : env j = d) : ∀ (P : Span),
-    P.all (fun p => decide (p.1 = j)) = true → spanAt env P = spanAt (fun _ => d) P
+    P.all (fun p => decide (p.1 = j)) = true → spanAt env P = spanAt ⟨fun _ => d, fun _ => []⟩ P
   | [], _ => rfl
   | p :: P, h => by
       simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -717,9 +720,9 @@ theorem call_core [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
     {Q : Machine → Prop} {Lb : Loops} {body : List Node} {next : List Nat}
     {f e r d lo hi : Nat} {args ins outs res : List Nat} {R : Region} {P : Span} {E land : List Seg} {a b : CState}
     (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
-    (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
+    (hL : ∀ xs, L.wcalled f xs = wapplied μ cd Lb body next xs)
     (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
-    (hQf : BackIn cd c.code (spanAt (fun _ => d) P ++ R) Q)
+    (hQf : BackIn cd c.code (spanAt ⟨fun _ => d, fun _ => []⟩ P ++ R) Q)
     (hjump : ∀ m m', step cd c.code m = .next m' → m'.mem = m.mem → Q m' → Q m)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m := by
@@ -739,10 +742,10 @@ theorem call_core [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
       obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, hde⟩, hdr⟩, hr⟩, hlo⟩, hlt⟩, hd⟩, hP⟩, hres⟩, hland⟩, rfl⟩ := h
       obtain ⟨st', rfl, hst'⟩ := rel_lit hst
       obtain ⟨below, rfl, hw, hbelow⟩ := frame_sound hc hr hd ins ts rest st' hframe hst'
-      have hbase : callEnv (args.map (den μ cd L env g) ++ [r, d]) (args.length + 1) = d := by
+      have hbase : wcallEnv (args.map (den μ cd L env g) ++ [r, d]) (args.length + 1) = d := by
         have := nth_base (args.map (den μ cd L env g)) r d
         rwa [List.length_map] at this
-      have hspan := spanAt_const (callEnv (args.map (den μ cd L env g) ++ [r, d])) hbase P hP
+      have hspan := spanAt_const (wcallEnv (args.map (den μ cd L env g) ++ [r, d])) hbase P hP
       -- The JUMP to the entry, then the function, then the state after the call.
       refine hjump _ ⟨e', ins.map (nth (args.map (den μ cd L env g) ++ [r, d])) ++ below, mem⟩ ?_ rfl ?_
       · simp [step, instr_decode hc hi', execI, dest_sound hc hde]
@@ -752,10 +755,10 @@ theorem call_core [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
         refine kont _ ⟨rfl, ?_, ?_⟩
         · rw [← hL]
           exact rel_append _ _ (results_rel hc res outs hres (fun o ho => by rw [hL]; exact hout o ho)) hbelow
-        · refine memOk_land hc (val := den μ cd Lb (callEnv (args.map (den μ cd L env g))) body)
+        · refine memOk_land hc (val := den μ cd Lb (wcallEnv (args.map (den μ cd L env g))) body)
             (fun j hj => ?_) (fun x o s n hl i hi => ?_) land _ hland (memOk_gone hkept hmem)
           · rw [hL]
-            unfold applied
+            unfold wapplied
             exact nth_map _ next j (nth next j) (nth?_at next j hj)
           · exact hbytes x o s n hl i hi
     · cases h
@@ -769,7 +772,7 @@ theorem call_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
     {Q : Machine → Prop} (hQ : Back cd c.code Q) {Lb : Loops} {body : List Node} {next : List Nat}
     {f e r d lo hi : Nat} {args ins outs res : List Nat} {R : Region} {P : Span} {E land : List Seg} {a b : CState}
     (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
-    (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
+    (hL : ∀ xs, L.wcalled f xs = wapplied μ cd Lb body next xs)
     (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m :=
@@ -782,9 +785,9 @@ theorem call_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
     {Lb : Loops} {body : List Node} {next : List Nat}
     {f e r d lo hi : Nat} {args ins outs res : List Nat} {R : Region} {P : Span} {E land : List Seg} {a b : CState}
     (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
-    (hL : ∀ xs, L.called f xs = applied μ cd Lb body next xs)
+    (hL : ∀ xs, L.wcalled f xs = wapplied μ cd Lb body next xs)
     (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
-    (hsub : regionSub (spanAt (fun _ => d) P ++ R) Rc = true)
+    (hsub : regionSub (spanAt ⟨fun _ => d, fun _ => []⟩ P ++ R) Rc = true)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m :=
   call_core hc hfn hL h (hQ.mono hsub)
@@ -856,26 +859,26 @@ generated file's types then match as written, and Lean's elaborator does
 not unfold a body of a thousand nodes to compare it with itself. -/
 
 theorem calledOf_body (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {nodes : List Node} {next : List Nat}
-    (h : bodyAt bodies f = some ⟨nodes, next⟩) (args : List Nat) :
-    (loopsOf μ cd bodies).called f args = applied μ cd (loopsBelow μ cd bodies f) nodes next args :=
+    (h : bodyAt bodies f = some (.plain nodes next)) (args : List Nat) :
+    (loopsOf μ cd bodies).wcalled f args = wapplied μ cd (loopsBelow μ cd bodies f) nodes next args :=
   calledOf_at μ cd h args
 
 theorem calledBelow_body (μ : Nat) (cd : Call) {bodies : List Body} {f : Nat} {nodes : List Node} {next : List Nat}
-    (h : bodyAt bodies f = some ⟨nodes, next⟩) (n : Nat) (hf : f < n) (args : List Nat) :
-    (loopsBelow μ cd bodies n).called f args = applied μ cd (loopsBelow μ cd bodies f) nodes next args :=
+    (h : bodyAt bodies f = some (.plain nodes next)) (n : Nat) (hf : f < n) (args : List Nat) :
+    (loopsBelow μ cd bodies n).wcalled f args = wapplied μ cd (loopsBelow μ cd bodies f) nodes next args :=
   calledBelow_at μ cd h n hf args
 
 theorem turnedOf_body (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {nodes : List Node} {next : List Nat}
-    (h : bodyAt bodies b = some ⟨nodes, next⟩) {size : Nat} (hs : next.length = size) (r : Nat) (σ : List Nat) :
-    (loopsOf μ cd bodies).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) nodes next size r σ := by
+    (h : bodyAt bodies b = some (.plain nodes next)) {size : Nat} (hs : next.length = size) (r : Nat) (σ : List Nat) :
+    (loopsOf μ cd bodies).wturned b r σ = wturns μ cd (loopsBelow μ cd bodies b) nodes next size r σ := by
   subst hs
   exact loopsOf_at μ cd h r σ
 
 theorem turnedBelow_body (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {nodes : List Node} {next : List Nat}
-    (h : bodyAt bodies b = some ⟨nodes, next⟩) {size : Nat} (hs : next.length = size) (n : Nat) (hb : b < n)
+    (h : bodyAt bodies b = some (.plain nodes next)) {size : Nat} (hs : next.length = size) (n : Nat) (hb : b < n)
     (r : Nat) (σ : List Nat) :
-    (loopsBelow μ cd bodies n).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) nodes next size r σ := by
+    (loopsBelow μ cd bodies n).wturned b r σ = wturns μ cd (loopsBelow μ cd bodies b) nodes next size r σ := by
   subst hs
   exact loopsBelow_at μ cd h n hb r σ
 
-end Adder
+end Adder.Kernel

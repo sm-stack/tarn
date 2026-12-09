@@ -12,6 +12,19 @@ class Modulus (μ : Nat) : Prop where
   pos : 0 < μ
   lt : μ < W
 
+/-- For the reader of `Lang.lean`'s kernels (`Expr.lean`): written as a
+    function, what its bodies compute is their loops. -/
+instance : CoeFun Loops (fun _ => Nat → Nat → List Nat → List Nat) := ⟨Loops.turned⟩
+
+theorem nth_map_at (f : Nat → Nat) : ∀ (ds : List Nat) (d : Nat), d < ds.length → nth (ds.map f) d = f (nth ds d)
+  | [], _, h => absurd h (Nat.not_lt_zero _)
+  | _ :: _, 0, _ => rfl
+  | _ :: ds, d + 1, h => nth_map_at f ds d (by simpa using h)
+
+end Adder
+
+namespace Adder.Kernel
+
 variable {μ : Nat}
 
 /-! ### Bytes and words
@@ -62,7 +75,7 @@ theorem loadWord_lt (f : Nat → Nat) (o : Nat) : loadWord f o < W := by
 
 /-- A word of a call's data is a word: what the theorems here once took as
     a hypothesis of the call. -/
-theorem Call.word_lt (cd : Call) (o : Nat) : cd o < W := loadWord_lt cd.data o
+theorem _root_.Adder.Call.word_lt (cd : Call) (o : Nat) : cd o < W := loadWord_lt cd.data o
 
 /-- Bytes read are the same where what is read there is the same byte. -/
 theorem bytesAt_congr {f g : Nat → Nat} : ∀ (n o o' : Nat), (∀ i, i < n → f (o + i) % 256 = g (o' + i) % 256) →
@@ -1492,7 +1505,7 @@ theorem execI_op (cd : Call) (code : List Nat) (o : Op) (nxt pc : Nat) (vals res
     | (obtain ⟨a, b, n, rfl⟩ := len3 h; rfl)
 
 /-- What an `Op` leaves from words is a word. -/
-theorem Op.eval_lt (o : Op) {vals : List Nat} (h : vals.length = o.arity) (hv : ∀ v, v ∈ vals → v < W) :
+theorem _root_.Adder.Op.eval_lt (o : Op) {vals : List Nat} (h : vals.length = o.arity) (hv : ∀ v, v ∈ vals → v < W) :
     o.eval vals < W := by
   have hW : 0 < W := by decide
   cases o
@@ -1565,7 +1578,7 @@ theorem Op.eval_lt (o : Op) {vals : List Nat} (h : vals.length = o.arity) (hv : 
     · exact hW
 
 /-- An `Op` that commutes gives the same word with its first two exchanged. -/
-theorem Op.eval_comm (o : Op) (hc : o.comm = true) {vals : List Nat} (h : vals.length = o.arity) :
+theorem _root_.Adder.Op.eval_comm (o : Op) (hc : o.comm = true) {vals : List Nat} (h : vals.length = o.arity) :
     o.eval (swap2 vals) = o.eval vals := by
   cases o <;> simp only [Op.comm] at hc <;> try cases hc
   case add => obtain ⟨a, b, rfl⟩ := len2 h; show (b + a) % W = (a + b) % W; rw [Nat.add_comm]
@@ -2242,11 +2255,6 @@ theorem nth_wayVals (f : Nat → Nat) : ∀ (n v d : Nat), d < n → nth (wayVal
       congr 1
       omega
 
-theorem nth_map_at (f : Nat → Nat) : ∀ (ds : List Nat) (d : Nat), d < ds.length → nth (ds.map f) d = f (nth ds d)
-  | [], _, h => absurd h (Nat.not_lt_zero _)
-  | _ :: _, 0, _ => rfl
-  | _ :: ds, d + 1, h => nth_map_at f ds d (by simpa using h)
-
 /-- A literal on top and a word that is one of a few, under an instruction
     of two words: the result is one of as many. -/
 theorem way_map [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} (o : Op) (har : o.arity = 2)
@@ -2554,7 +2562,7 @@ theorem exec_more (cd : Call) (code : List Nat) : ∀ (fuel k : Nat) (m : Machin
 /-- A call ends one way: the model is a function of the code and the
     calldata. So two theorems about the same bytes are about the same
     outcome. -/
-theorem Runs.unique {cd : Call} {code : List Nat} {a b : Outcome} (ha : Runs cd code a) (hb : Runs cd code b) :
+theorem _root_.Adder.Runs.unique {cd : Call} {code : List Nat} {a b : Outcome} (ha : Runs cd code a) (hb : Runs cd code b) :
     a = b := by
   obtain ⟨fa, ha⟩ := ha
   obtain ⟨fb, hb⟩ := hb
@@ -3100,10 +3108,10 @@ theorem Held.cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} 
 
 theorem outcomeOf_held {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs : List Nat} :
     ∀ {reqs : List (Nat × List Nat)}, Held μ cd L env g reqs →
-      outcomeOf μ cd L env g outs reqs = .returns (outs.map (den μ cd L env g))
-  | [], _ => rfl
+      outcomeOf μ cd L env g outs (upReqs reqs) = .returns (outs.map (den μ cd L env g))
+  | [], _ => outcomeOf_nil ..
   | (r, _) :: reqs, ⟨hr, hrest⟩ => by
-      simp only [outcomeOf, if_neg hr]
+      rw [outcomeOf_cons, if_neg hr]
       exact outcomeOf_held hrest
 
 /-- The first requirement that fails is one whose data is `data`: those before
@@ -3123,12 +3131,12 @@ theorem FailsAt.skip {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Na
 
 theorem outcomeOf_failsAt {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data : List Nat} :
     ∀ {reqs : List (Nat × List Nat)}, FailsAt μ cd L env g reqs data →
-      outcomeOf μ cd L env g outs reqs = .reverts data
+      outcomeOf μ cd L env g outs (upReqs reqs) = .reverts data
   | [], h => nomatch h
   | (r, d) :: reqs, h => by
       rcases h with ⟨hz, rfl⟩ | ⟨hnz, hrest⟩
-      · simp only [outcomeOf, if_pos hz]
-      · simp only [outcomeOf, if_neg hnz]
+      · rw [outcomeOf_cons, if_pos hz]
+      · rw [outcomeOf_cons, if_neg hnz]
         exact outcomeOf_failsAt hrest
 
 /-- LAST SEGMENT of a kernel with requirements, each known to hold on this
@@ -3136,7 +3144,7 @@ theorem outcomeOf_failsAt {cd : Call} {L : Loops} {env : Env} {g : List Node} {o
 theorem last_held [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
     {m : Machine} (hm : StateOk μ cd L env g a m) {reqs : List (Nat × List Nat)} (hr : Held μ cd L env g reqs) :
-    Reaches cd c.code m (outcomeOf μ cd L env g c.outs reqs) := by
+    Reaches cd c.code m (outcomeOf μ cd L env g c.outs (upReqs reqs)) := by
   rw [outcomeOf_held hr]
   exact last_sound hc h hm
 
@@ -3202,7 +3210,7 @@ theorem revert_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List 
     with it is the kernel's outcome. -/
 theorem revert_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data : List Nat}
     {reqs : List (Nat × List Nat)} (hf : FailsAt μ cd L env g reqs data) {code : List Nat} {m : Machine}
-    (h : Reaches cd code m (.reverts data)) : Reaches cd code m (outcomeOf μ cd L env g outs reqs) := by
+    (h : Reaches cd code m (.reverts data)) : Reaches cd code m (outcomeOf μ cd L env g outs (upReqs reqs)) := by
   rw [outcomeOf_failsAt hf]
   exact h
 
@@ -3210,4 +3218,4 @@ theorem revert_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data
 theorem start_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : StateOk μ cd L env g ⟨0, [], []⟩ ⟨0, [], fun _ => 0⟩ :=
   ⟨rfl, by simp [Rel], memOk_nil' _⟩
 
-end Adder
+end Adder.Kernel

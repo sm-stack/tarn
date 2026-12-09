@@ -25,12 +25,13 @@ such a kernel stands for a source kernel.
 -/
 import Adder.Evm
 import Adder.Trie
+import Adder.KernelProps
 
-namespace Adder
+namespace Adder.Kernel
 
 /-- Written as a function, what the bodies compute is their loops: `L b r σ`
-    is `L.turned b r σ`. Here and not in `Lang.lean`, which says it in full. -/
-instance : CoeFun Loops (fun _ => Nat → Nat → List Nat → List Nat) := ⟨Loops.turned⟩
+    is `L.wturned b r σ`: the words a loop over words alone ends in. -/
+instance : CoeFun Loops (fun _ => Nat → Nat → List Nat → List Nat) := ⟨Loops.wturned⟩
 
 inductive Tag where
   /-- Exactly this word. -/
@@ -314,7 +315,7 @@ def instrOf : Op → Instr
 
 /-- Whether the instruction gives the same word with its first two taken in
     the other order. -/
-def Op.comm : Op → Bool
+def _root_.Adder.Op.comm : Op → Bool
   | .add | .mul | .addmod | .mulmod | .eq | .and | .or | .xor => true
   | _ => false
 
@@ -926,4 +927,4 @@ def refused (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   | .fail => true
   | _ => false
 
-end Adder
+end Adder.Kernel

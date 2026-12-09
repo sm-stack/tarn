@@ -4,7 +4,8 @@ import BabyJubJub.Source
 import Adder.Dispatch
 import Adder.Refine
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace BabyJubJub.ContractArtifact
 
@@ -228,13 +229,13 @@ theorem choose0f : chooseOk μ ctx 19 false s8 s10 = true := by decide +kernel
 theorem last11 : lastOk μ ctx 6 s10 w12 = true := by decide +kernel
 
 theorem join0 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s10 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (last_held ctx_ok last11 h Held.nil)
 
 /-- From the function's entry the code does what the kernel of words says. -/
 theorem fn (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
-    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork0 h
   (fun c0 _ h0 => (seg_sound ctx_ok seg4 h0 fun _ h4 =>
   (join0 cd  _ (choose_sound ctx_ok c0 choose0t h4))))
@@ -251,7 +252,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 74, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile BabyJubJub.isValidPublicKeyEarly).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile BabyJubJub.isValidPublicKeyEarly).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -275,11 +276,11 @@ theorem entry (cd : Call) (e : selector cd = 0x3e99c395)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   have h' := fn cd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.isValidPublicKeyEarly).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile BabyJubJub.isValidPublicKeyEarly).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_hit e]
   unfold outcome
-  rw [modulus_ok]
+  rw [modulus_ok, ← outcome_src μ cd (compile BabyJubJub.isValidPublicKeyEarly)]
   exact h'
 
 end F0
@@ -416,7 +417,7 @@ theorem last8 : lastOk μ ctx 4 s5 w9 = true := by decide +kernel
 /-- From the function's entry the code does what the kernel of words says. -/
 theorem fn (cd : Call) (m : Machine)
     (h : StateOk μ cd noLoops noEnv lowNodes s m) :
-    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (forkVal_sound ctx_ok fork0 h
   (fun c0 _ h0 => (forkVal_sound ctx_ok fork4 h0
   (fun c4 _ h4 => (last_held ctx_ok last8 h4 (Held.cons c0 (Held.cons c4 Held.nil))))
@@ -433,7 +434,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 72, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile BabyJubJub.requireValidPublicKey).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile BabyJubJub.requireValidPublicKey).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -457,11 +458,11 @@ theorem entry (cd : Call) (e0 : selector cd ≠ 0x3e99c395) (e : selector cd = 0
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
     Reaches cd code m (dispatch [(0x3e99c395, BabyJubJub.isValidPublicKeyEarly), (0xa91e37a2, BabyJubJub.requireValidPublicKey)] cd) := by
   have h' := fn cd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile BabyJubJub.requireValidPublicKey).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile BabyJubJub.requireValidPublicKey).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
   rw [dispatch_skip e0, dispatch_hit e]
   unfold outcome
-  rw [modulus_ok]
+  rw [modulus_ok, ← outcome_src μ cd (compile BabyJubJub.requireValidPublicKey)]
   exact h'
 
 end F1

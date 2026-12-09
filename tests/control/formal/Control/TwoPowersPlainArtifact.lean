@@ -4,7 +4,8 @@ import Control.Plain
 import Adder.Refine
 import Adder.Call
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Control.TwoPowersPlainArtifact
 
@@ -35,15 +36,15 @@ def lowNodes : List Node := [
   .word 36,
   .word 4,
   .num 0x1,
-  .wloop 0 1 [3, 2] 0,
-  .wloop 0 1 [3, 2] 1,
+  .loop 0 1 [3, 2] [] (.word 0),
+  .loop 0 1 [3, 2] [] (.word 1),
   .word 4,
   .num 0x1,
   .op .addmod [6, 7, 0],
   .word 36,
   .num 0x1,
-  .wloop 1 9 [10, 8] 0,
-  .wloop 1 9 [10, 8] 1,
+  .loop 1 9 [10, 8] [] (.word 0),
+  .loop 1 9 [10, 8] [] (.word 1),
   .op .addmod [4, 11, 0]]
 
 def lowBody0 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, .op .mulmod [0, 1, 2]]
@@ -55,10 +56,10 @@ def lowBody1 : List Node := [.wvar 0, .wvar 1, .num 0x30644e72e131a029b85045b681
 def lowNext1 : List Nat := [3, 1]
 
 /-- Its loop bodies. -/
-def lowBodies : List Body := [⟨lowBody0, lowNext0⟩, ⟨lowBody1, lowNext1⟩]
+def lowBodies : List Body := [.plain lowBody0 lowNext0, .plain lowBody1 lowNext1]
 
 def graphT : Trie Node :=
-  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 36)) (.node (some (.num 0x1)) (.node (some (.num 0x1)) .nil .nil) (.node (some (.wloop 1 9 [10, 8] 0)) .nil .nil)) (.node (some (.wloop 0 1 [3, 2] 1)) (.node (some (.word 36)) .nil .nil) (.node (some (.op .addmod [4, 11, 0])) .nil .nil))) (.node (some (.word 4)) (.node (some (.wloop 0 1 [3, 2] 0)) (.node (some (.op .addmod [6, 7, 0])) .nil .nil) (.node (some (.wloop 1 9 [10, 8] 1)) .nil .nil)) (.node (some (.word 4)) (.node (some (.num 0x1)) .nil .nil) .nil)))
+  (.node (some (.num 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001)) (.node (some (.word 36)) (.node (some (.num 0x1)) (.node (some (.num 0x1)) .nil .nil) (.node (some (.loop 1 9 [10, 8] [] (.word 0))) .nil .nil)) (.node (some (.loop 0 1 [3, 2] [] (.word 1))) (.node (some (.word 36)) .nil .nil) (.node (some (.op .addmod [4, 11, 0])) .nil .nil))) (.node (some (.word 4)) (.node (some (.loop 0 1 [3, 2] [] (.word 0))) (.node (some (.op .addmod [6, 7, 0])) .nil .nil) (.node (some (.loop 1 9 [10, 8] [] (.word 1))) .nil .nil)) (.node (some (.word 4)) (.node (some (.num 0x1)) .nil .nil) .nil)))
 
 def tableT : Trie (Instr × Nat) :=
   (.node (some (.push 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001, 33)) (.node none (.node none (.node none (.node none (.node none .nil (.node (some (.cdload, 1)) .nil .nil)) (.node none (.node (some (.add, 1)) .nil .nil) (.node (some (.push 0x9c, 3)) .nil .nil))) (.node none (.node none .nil (.node (some (.push 0x1, 2)) (.node (some (.mstore, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 1, 1)) (.node (some (.dup 3, 1)) .nil .nil) .nil) .nil))) (.node none (.node none (.node (some (.cdload, 1)) .nil (.node (some (.swap 3, 1)) (.node (some (.dup 4, 1)) .nil .nil) .nil)) (.node none (.node (some (.mulmod, 1)) .nil .nil) (.node (some (.jumpdest, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.swap 2, 1)) (.node (some (.ret, 1)) .nil .nil) .nil)) (.node none (.node (some (.jumpi, 1)) (.node (some (.pop, 1)) .nil .nil) .nil) .nil)))) (.node none (.node none (.node none (.node (some (.push 0x4, 2)) .nil (.node none (.node (some (.jumpi, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 3, 1)) .nil .nil) .nil)) (.node none (.node (some (.push 0x56, 3)) .nil (.node (some (.swap 2, 1)) .nil .nil)) (.node none (.node none (.node (some (.mulmod, 1)) .nil .nil) .nil) .nil))) (.node none (.node none (.node none .nil (.node (some (.pop, 1)) (.node (some (.addmod, 1)) .nil .nil) .nil)) (.node none (.node (some (.pop, 1)) (.node (some (.add, 1)) .nil .nil) .nil) .nil)) (.node none (.node (some (.jumpdest, 1)) .nil .nil) (.node none (.node (some (.push 0x4, 2)) (.node (some (.dup 1, 1)) .nil .nil) .nil) .nil))))) (.node none (.node none (.node none (.node none (.node none .nil (.node (some (.push 0x1, 2)) .nil .nil)) (.node none (.node (some (.dup 4, 1)) .nil .nil) .nil)) (.node none (.node (some (.cdload, 1)) .nil (.node none (.node (some (.push 0x20, 2)) .nil .nil) .nil)) (.node none (.node (some (.push 0x2d, 3)) (.node (some (.dup 5, 1)) .nil .nil) .nil) .nil))) (.node none (.node none (.node (some (.push 0x1, 2)) .nil (.node (some (.pop, 1)) (.node (some (.swap 2, 1)) .nil .nil) .nil)) (.node none (.node (some (.swap 2, 1)) .nil .nil) (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) .nil .nil))) (.node none (.node (some (.jump, 1)) .nil (.node (some (.push 0x24, 2)) .nil .nil)) (.node none (.node (some (.dup 4, 1)) (.node (some (.jumpdest, 1)) .nil .nil) .nil) .nil)))) (.node none (.node none (.node none (.node none .nil (.node (some (.addmod, 1)) (.node (some (.swap 4, 1)) .nil .nil) .nil)) (.node none (.node (some (.dup 5, 1)) .nil .nil) (.node (some (.jump, 1)) .nil .nil))) (.node none (.node none .nil (.node (some (.swap 3, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node none (.node none (.node (some (.swap 2, 1)) .nil .nil) .nil) .nil))) (.node none (.node none (.node (some (.push 0x24, 2)) .nil (.node (some (.swap 1, 1)) (.node (some (.push 0x0, 1)) .nil .nil) .nil)) (.node none (.node (some (.jumpdest, 1)) (.node (some (.dup 4, 1)) .nil .nil) .nil) .nil)) (.node none (.node (some (.push 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff, 33)) .nil (.node (some (.cdload, 1)) .nil .nil)) (.node none (.node none (.node (some (.push 0x73, 3)) .nil .nil) .nil) .nil))))))
@@ -141,12 +142,12 @@ def w21 : List Nat := [
 
 theorem seg0 : segOk μ ctx 8 s s1 w2 = true := by decide +kernel
 
-theorem bodies0 : bodyAt lowBodies 0 = some ⟨nodes0, next0⟩ := by decide +kernel
+theorem bodies0 : bodyAt lowBodies 0 = some (.plain nodes0 next0) := by decide +kernel
 
 theorem inside0_ok : CtxOk nodes0 inside0 := ⟨by decide +kernel, table_ok⟩
 
 theorem loop0 (cd : Call) (r : Nat) (σ : List Nat) :
-    loopsOf μ cd lowBodies 0 r σ = turns μ cd (loopsBelow μ cd lowBodies 0) nodes0 next0 2 r σ :=
+    loopsOf μ cd lowBodies 0 r σ = wturns μ cd (loopsBelow μ cd lowBodies 0) nodes0 next0 2 r σ :=
   loopsOf_at μ cd bodies0 r σ
 
 theorem entry0 : entryOk μ ctx inside0 [3, 2] 2 1 s1 s3 = true := by decide +kernel
@@ -161,12 +162,12 @@ theorem exit0 : exitOk ctx inside0 0 1 [3, 2] 2 s5 s7 = true := by decide +kerne
 
 theorem seg9 : segOk μ ctx 17 s7 s10 w11 = true := by decide +kernel
 
-theorem bodies9 : bodyAt lowBodies 1 = some ⟨nodes9, next9⟩ := by decide +kernel
+theorem bodies9 : bodyAt lowBodies 1 = some (.plain nodes9 next9) := by decide +kernel
 
 theorem inside9_ok : CtxOk nodes9 inside9 := ⟨by decide +kernel, table_ok⟩
 
 theorem loop9 (cd : Call) (r : Nat) (σ : List Nat) :
-    (loopsOf μ cd lowBodies).turned 1 r σ = turns μ cd (loopsBelow μ cd lowBodies 1) nodes9 next9 2 r σ :=
+    (loopsOf μ cd lowBodies).wturned 1 r σ = wturns μ cd (loopsBelow μ cd lowBodies 1) nodes9 next9 2 r σ :=
   turnedOf_body μ cd bodies9 rfl r σ
 
 theorem entry9 : entryOk μ ctx inside9 [10, 8] 2 9 s12 s13 = true := by decide +kernel
@@ -185,13 +186,13 @@ theorem last20 : lastOk μ ctx 9 s17 w21 = true := by decide +kernel
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
-    Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs) :=
+    Runs cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs)) :=
   have h := start_ok μ cd (loopsOf μ cd lowBodies) noEnv lowNodes
   (seg_sound ctx_ok seg0 h fun _ a0 =>
   loop_sound (Lb := loopsBelow μ cd lowBodies 0) inside0_ok fork0 turn0 step0 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 1) _ _
     (entry_transfer ctx_ok inside0_ok entry0 a0) fun _ d0 =>
   (seg_sound ctx_ok seg9 (exit_transfer ctx_ok inside0_ok (loop0 cd) exit0 d0) fun _ a9 =>
-  under_to (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs reqs)) under9 a9
+  under_to (back_reaches cd ctx.code (outcomeOf μ cd (loopsOf μ cd lowBodies) noEnv lowNodes ctx.outs (upReqs reqs))) under9 a9
   (fun _ hQ9 _ p9 kont9 => loop_to (Lb := loopsBelow μ cd lowBodies 1) inside9_ok hQ9 fork9
     (fun _ _ _ t9 k9 => seg_to inside9_ok hQ9 turn9 t9 k9) step9 (den μ cd (loopsOf μ cd lowBodies) noEnv lowNodes 9) _ _
     (entry_transfer ctx_ok inside9_ok entry9 p9) fun _ d9 =>
@@ -207,7 +208,7 @@ def srcBody0 : List Node := [.var 0, .var 1, .mul 0 1]
 
 def srcNext0 : List Nat := [2, 1]
 
-theorem srcAt0 : bodyAt (compile Control.twoPowersPlain.placed.kernel).bodies 0 = some ⟨srcBody0, srcNext0⟩ := by decide +kernel
+theorem srcAt0 : bodyAt ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.var 1)) .nil .nil) (.node (some (.mul 0 1)) .nil .nil))
@@ -247,7 +248,7 @@ def srcBody1 : List Node := [.var 0, .var 1, .mul 0 1]
 
 def srcNext1 : List Nat := [2, 1]
 
-theorem srcAt1 : bodyAt (compile Control.twoPowersPlain.placed.kernel).bodies 1 = some ⟨srcBody1, srcNext1⟩ := by decide +kernel
+theorem srcAt1 : bodyAt ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody) 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
 
 def srcBodyT1 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.var 1)) .nil .nil) (.node (some (.mul 0 1)) .nil .nil))
@@ -284,33 +285,33 @@ theorem bnext1 : bodyOk μ srcB1 bfactT1 4 inv1 srcNext1 lowNext1 [3, 2] = true 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], [(inv0, 0), (inv1, 1)], []⟩
 
-theorem rels0 (cd : Call) : Rels μ cd (compile Control.twoPowersPlain.placed.kernel).bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
-theorem lowAt0 : bodyAt lowBodies 0 = some ⟨lowBody0, lowNext0⟩ := rfl
+theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
 /-- Body 0 of the kernel of words against the source's, for any number of turns. -/
-theorem rels1 (cd : Call) : Rels μ cd (compile Control.twoPowersPlain.placed.kernel).bodies lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.loop rfl rfl lowAt0 srcAt0
     (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0))
 
-theorem lowAt1 : bodyAt lowBodies 1 = some ⟨lowBody1, lowNext1⟩ := rfl
+theorem lowAt1 : bodyAt lowBodies 1 = some (.plain lowBody1 lowNext1) := rfl
 
 /-- Body 1 of the kernel of words against the source's, for any number of turns. -/
-theorem rels2 (cd : Call) : Rels μ cd (compile Control.twoPowersPlain.placed.kernel).bodies lowBodies frame.invs frame.fns 2 :=
+theorem rels2 (cd : Call) : Rels μ cd ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 2 :=
   Rels.succ (rels1 cd) (EntryRel.loop rfl rfl lowAt1 srcAt1
     (body_rel (F := frame1) srcB1_ok lowB1_ok (LoopsRel.nil _ _) bfacts1__ok bnext1))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd (compile Control.twoPowersPlain.placed.kernel).bodies) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody)) :=
   loops_rel (rels2 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
-  (.node (some (.word 36)) (.node (some (.input 4)) (.node (some (.loop 0 0 [2, 1] 0)) (.node (some (.add 5 6)) .nil .nil) (.node (some (.loop 1 8 [10, 9] 0)) .nil .nil)) (.node (some (.input 4)) (.node (some (.ofWord 7)) .nil .nil) (.node (some (.add 3 11)) .nil .nil))) (.node (some (.const 0x1)) (.node (some (.loop 0 0 [2, 1] 1)) (.node (some (.word 36)) .nil .nil) (.node (some (.loop 1 8 [10, 9] 1)) .nil .nil)) (.node (some (.const 0x1)) (.node (some (.const 0x1)) .nil .nil) .nil)))
+  (.node (some (.word 36)) (.node (some (.input 4)) (.node (some (.loop 0 0 [2, 1] [] (.res 0))) (.node (some (.add 5 6)) .nil .nil) (.node (some (.loop 1 8 [10, 9] [] (.res 0))) .nil .nil)) (.node (some (.input 4)) (.node (some (.ofWord 7)) .nil .nil) (.node (some (.add 3 11)) .nil .nil))) (.node (some (.const 0x1)) (.node (some (.loop 0 0 [2, 1] [] (.res 1))) (.node (some (.word 36)) .nil .nil) (.node (some (.loop 1 8 [10, 9] [] (.res 1))) .nil .nil)) (.node (some (.const 0x1)) (.node (some (.const 0x1)) .nil .nil) .nil)))
 
 abbrev src : Ctx := ⟨srcT, 14, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Control.twoPowersPlain.placed.kernel).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Control.twoPowersPlain.placed.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -331,16 +332,17 @@ theorem reqs_ok : reqsOk μ src factT 12 (compile Control.twoPowersPlain.placed.
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (outcomeOf (compile Control.twoPowersPlain.placed.kernel).modulus cd (loopsOf (compile Control.twoPowersPlain.placed.kernel).modulus cd (compile Control.twoPowersPlain.placed.kernel).bodies) noEnv (compile Control.twoPowersPlain.placed.kernel).nodes (compile Control.twoPowersPlain.placed.kernel).outs (compile Control.twoPowersPlain.placed.kernel).requires) := by
+    Runs cd code (Adder.outcomeOf (compile Control.twoPowersPlain.placed.kernel).modulus cd (Adder.loopsOf (compile Control.twoPowersPlain.placed.kernel).modulus cd (compile Control.twoPowersPlain.placed.kernel).bodies) Adder.noEnv (compile Control.twoPowersPlain.placed.kernel).nodes (compile Control.twoPowersPlain.placed.kernel).outs (compile Control.twoPowersPlain.placed.kernel).requires) := by
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.twoPowersPlain.placed.kernel).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.twoPowersPlain.placed.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  rw [← outcome_src μ cd (compile Control.twoPowersPlain.placed.kernel)]
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Control.twoPowersPlain.placed.kernel).outs.map (den (compile Control.twoPowersPlain.placed.kernel).modulus cd (loopsOf (compile Control.twoPowersPlain.placed.kernel).modulus cd (compile Control.twoPowersPlain.placed.kernel).bodies) noEnv (compile Control.twoPowersPlain.placed.kernel).nodes)) := by
+    Returns cd code ((compile Control.twoPowersPlain.placed.kernel).outs.map (Adder.den (compile Control.twoPowersPlain.placed.kernel).modulus cd (Adder.loopsOf (compile Control.twoPowersPlain.placed.kernel).modulus cd (compile Control.twoPowersPlain.placed.kernel).bodies) Adder.noEnv (compile Control.twoPowersPlain.placed.kernel).nodes)) := by
   have h := runs cd
   rw [show (compile Control.twoPowersPlain.placed.kernel).requires = [] from by decide +kernel] at h
   exact h

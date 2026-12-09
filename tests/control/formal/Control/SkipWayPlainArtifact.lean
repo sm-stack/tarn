@@ -3,7 +3,8 @@ import Adder.Loop
 import Control.Plain
 import Adder.Refine
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Control.SkipWayPlainArtifact
 
@@ -137,12 +138,12 @@ theorem choose0f1 : chooseOk μ ctx 6 false s18 s17 = true := by decide +kernel
 theorem last19 : lastOk μ ctx 8 s16 w20 = true := by decide +kernel
 
 theorem join0 (cd : Call) (m : Machine)
-    (h : StateOk μ cd noLoops noEnv lowNodes s16 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    (h : StateOk μ cd noLoops noEnv lowNodes s16 m) : Reaches cd ctx.code m (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   (last_held ctx_ok last19 h Held.nil)
 
 /-- The code does what the kernel of words says. -/
 theorem run (cd : Call) :
-    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs reqs) :=
+    Runs cd ctx.code (outcomeOf μ cd noLoops noEnv lowNodes ctx.outs (upReqs reqs)) :=
   have h := start_ok μ cd noLoops noEnv lowNodes
   (ways_sound ctx_ok ways0 h
   ⟨(fun hv _ h0 =>
@@ -384,7 +385,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 23, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Control.skipWayPlain.kernel).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Control.skipWayPlain.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -405,16 +406,17 @@ theorem reqs_ok : reqsOk μ src factT 19 (compile Control.skipWayPlain.kernel).r
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (outcomeOf (compile Control.skipWayPlain.kernel).modulus cd (loopsOf (compile Control.skipWayPlain.kernel).modulus cd (compile Control.skipWayPlain.kernel).bodies) noEnv (compile Control.skipWayPlain.kernel).nodes (compile Control.skipWayPlain.kernel).outs (compile Control.skipWayPlain.kernel).requires) := by
+    Runs cd code (Adder.outcomeOf (compile Control.skipWayPlain.kernel).modulus cd (Adder.loopsOf (compile Control.skipWayPlain.kernel).modulus cd (compile Control.skipWayPlain.kernel).bodies) Adder.noEnv (compile Control.skipWayPlain.kernel).nodes (compile Control.skipWayPlain.kernel).outs (compile Control.skipWayPlain.kernel).requires) := by
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd (compile Control.skipWayPlain.kernel).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.skipWayPlain.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
+  rw [← outcome_src μ cd (compile Control.skipWayPlain.kernel)]
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Control.skipWayPlain.kernel).outs.map (den (compile Control.skipWayPlain.kernel).modulus cd (loopsOf (compile Control.skipWayPlain.kernel).modulus cd (compile Control.skipWayPlain.kernel).bodies) noEnv (compile Control.skipWayPlain.kernel).nodes)) := by
+    Returns cd code ((compile Control.skipWayPlain.kernel).outs.map (Adder.den (compile Control.skipWayPlain.kernel).modulus cd (Adder.loopsOf (compile Control.skipWayPlain.kernel).modulus cd (compile Control.skipWayPlain.kernel).bodies) Adder.noEnv (compile Control.skipWayPlain.kernel).nodes)) := by
   have h := runs cd
   rw [show (compile Control.skipWayPlain.kernel).requires = [] from by decide +kernel] at h
   exact h

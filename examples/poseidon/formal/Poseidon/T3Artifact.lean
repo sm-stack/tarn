@@ -3,7 +3,8 @@ import Adder.Loop
 import Poseidon.T3
 import Adder.Refine
 
-open Adder
+open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
+open Adder.Kernel
 
 namespace Poseidon.T3Artifact
 
@@ -1485,7 +1486,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 2187, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk (compile Poseidon.poseidonT3.kernel).nodes src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk ((compile Poseidon.poseidonT3.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -1511,12 +1512,13 @@ theorem outs_ok : outsOk μ src factT 1432 (compile Poseidon.poseidonT3.kernel).
 
 /-- On every calldata the code returns the source kernel's outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Poseidon.poseidonT3.kernel).outs.map (den (compile Poseidon.poseidonT3.kernel).modulus cd (loopsOf (compile Poseidon.poseidonT3.kernel).modulus cd (compile Poseidon.poseidonT3.kernel).bodies) noEnv (compile Poseidon.poseidonT3.kernel).nodes)) := by
+    Returns cd code ((compile Poseidon.poseidonT3.kernel).outs.map (Adder.den (compile Poseidon.poseidonT3.kernel).modulus cd (Adder.loopsOf (compile Poseidon.poseidonT3.kernel).modulus cd (compile Poseidon.poseidonT3.kernel).bodies) Adder.noEnv (compile Poseidon.poseidonT3.kernel).nodes)) := by
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd (compile Poseidon.poseidonT3.kernel).bodies) (env := noEnv) src_ok ctx_ok
+  rw [refine_outs (F := frame) (L := loopsOf μ cd ((compile Poseidon.poseidonT3.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
+  rw [← den_src μ cd (compile Poseidon.poseidonT3.kernel)]
   exact h
 
 end

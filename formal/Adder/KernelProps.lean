@@ -13,7 +13,7 @@ checker would have to refuse.
 
 Not trusted, and no final theorem is stated with a definition of it.
 -/
-import Adder.Kernel
+import Adder.Bridge
 import Adder.Trie
 
 namespace Adder.Kernel
@@ -398,6 +398,25 @@ theorem loopsOf_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {nodes 
     (h : bodyAt bodies b = some (.plain nodes next)) (r : Nat) (σ : List Nat) :
     (loopsOf μ cd bodies).wturned b r σ = wturns μ cd (loopsBelow μ cd bodies b) nodes next next.length r σ :=
   loopsBelow_at μ cd h bodies.length (bodyAt_lt bodies b _ h) r σ
+
+/-! ### Requirements that ask only that a node is not zero (`upReqs`) -/
+
+theorem outcomeOf_nil (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) :
+    outcomeOf μ cd L env g outs (upReqs []) = .returns (outs.map (den μ cd L env g)) := by
+  simp [outcomeOf, upReqs, firstFailure]
+  intro a _
+  rfl
+
+/-- The first of them decides, as in `Lang.lean`. -/
+theorem outcomeOf_cons (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) (r : Nat)
+    (d : List Nat) (reqs : List (Nat × List Nat)) :
+    outcomeOf μ cd L env g outs (upReqs ((r, d) :: reqs)) =
+      if den μ cd L env g r = 0 then .reverts d else outcomeOf μ cd L env g outs (upReqs reqs) := by
+  by_cases hz : den μ cd L env g r = 0
+  · have hz' : nth (eval μ cd L env g).1 r = 0 := hz
+    simp [outcomeOf, upReqs, firstFailure, hz, hz']
+  · have hz' : ¬ nth (eval μ cd L env g).1 r = 0 := hz
+    simp [outcomeOf, upReqs, firstFailure, hz, hz']
 
 /-! ### A trie that stands for a list of these nodes (`Trie.lean` has the same for `Lang.lean`'s) -/
 
