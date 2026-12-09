@@ -71,7 +71,9 @@
 //! bytes it may write from it.
 //!
 //! Not done: an input read on both sides of a branch is loaded before it,
-//! even if one side could do without; a loop may not sit inside a branch.
+//! even if one side could do without. A loop that only one side of a branch
+//! reads is laid out on that side, and before the branch where the side
+//! would not take it (`Variant::outside`).
 //!
 //! A loop tests its counter below its body and is entered at the test, one
 //! jump a turn. Where each slot of its state lies at the test, and whether a
@@ -1325,9 +1327,6 @@ impl<'a> Emitter<'a> {
                 break;
             }
             if let Some(&l) = self.first.get(&id) {
-                if region != 0 {
-                    return Err("a loop inside a branch".into());
-                }
                 at = self.run(&std::mem::take(&mut pending), at, need)?;
                 at = self.lay_loop(l, at, need)?;
             }
@@ -1962,6 +1961,9 @@ struct Variant {
     /// tested inside the side that has something to test (`grouped`,
     /// `Asking`).
     together: bool,
+    /// A loop that only one side of a branch reads is laid out before the
+    /// branch and not on that side: tried where the side would not take it.
+    outside: bool,
 }
 
 /// A chain of tests of one node against numbers below 32, `ite (eq n c0)
@@ -2320,7 +2322,7 @@ fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> (Vec<usize>, Has
 /// call: it is made in the innermost region that holds every result,
 /// whichever side is then taken, and what it reads with it. A loop is
 /// outside every side.
-fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>) -> Vec<usize> {
+fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>, outside: bool) -> Vec<usize> {
     let n = low.ops.len();
     let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
     let up = |from: usize, region: &[usize]| -> Vec<usize> {
@@ -2335,7 +2337,7 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
         up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
     };
     let mut moved = false;
-    for l in (0..low.loops.len() as u32).filter(|&l| low.loops[l as usize].count.is_none()) {
+    for l in (0..low.loops.len() as u32).filter(|&l| !outside || low.loops[l as usize].count.is_none()) {
         let results: Vec<usize> = (0..n).filter(|&i| all[i] && matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect();
         let Some(made) = (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)) else { continue };
         if results.iter().all(|&i| up(region[i], &region).contains(&region[made])) {
@@ -2346,9 +2348,10 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
         results.iter().for_each(|&i| region[i] = home);
         moved = true;
     }
-    // A loop is laid out in no side: one that only a side reads runs before
-    // the branch, whichever side is then taken, with what it starts from.
-    for id in (0..n).filter(|&id| all[id]) {
+    // With `outside` a loop is laid out in no side: one that only a side
+    // reads runs before the branch, whichever side is then taken, with
+    // what it starts from. Else it is where a call would be.
+    for id in (0..n).filter(|&id| outside && all[id]) {
         if matches!(low.ops[id], LOp::LoopOut(l, _) if low.loops[l as usize].count.is_some()) && region[id] != 0 {
             region[id] = 0;
             moved = true;
@@ -2381,11 +2384,11 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
 /// made (`settled`: a side that is a call's result made outside reads it
 /// there), so this is done again till the groups stay; none where they do
 /// not, or do not end in one region each.
-fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>) -> Option<Vec<Vec<usize>>> {
+fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outside: bool) -> Option<Vec<Vec<usize>>> {
     let mut groups = alone;
     for _ in 0..8 {
         let (region, arms) = sides(low, all, &groups);
-        let region = settled(low, all, region, &arms);
+        let region = settled(low, all, region, &arms, outside);
         let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
         let mut next: Vec<Vec<usize>> = Vec::new();
         let mut open: HashMap<(usize, u32), Vec<usize>> = HashMap::new();
@@ -2624,9 +2627,17 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
 fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
-    match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None)? {
-        Laid::Whole(built) => Ok(built),
-        Laid::Turn(_) => unreachable!("no turn was asked for"),
+    let lay = |variant: Variant| match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None) {
+        Ok(Laid::Whole(built)) => Ok(built),
+        Ok(Laid::Turn(_)) => unreachable!("no turn was asked for"),
+        Err(why) => Err(why),
+    };
+    let inside = lay(variant);
+    // A loop its side of a branch would not take: before the branch.
+    let on_a_side = low.loops.iter().any(|lp| lp.count.is_some()) && low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
+    match inside {
+        Err(_) if on_a_side && !variant.outside => lay(Variant { outside: true, ..variant }).or(inside),
+        inside => inside,
     }
 }
 
@@ -2695,11 +2706,11 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         return Err("a branch on a constant".into());
     }
     let groups = match variant.together {
-        true => grouped(low, &all, alone).ok_or("the choices of one test do not settle into branches")?,
+        true => grouped(low, &all, alone, variant.outside).ok_or("the choices of one test do not settle into branches")?,
         false => alone,
     };
     let (region, arms) = sides(low, &all, &groups);
-    let region = settled(low, &all, region, &arms);
+    let region = settled(low, &all, region, &arms, variant.outside);
 
     if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
         return Err("the choices of one branch do not lie in one region".into());
