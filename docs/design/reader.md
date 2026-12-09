@@ -488,3 +488,77 @@ raises with `throw`, assigns under `if`, and counts with Nat's `+`.
   `make rules` 164 s (2,446 MB, 4,674 MB together) and `make check` 774
   s (3,044 MB, 5,097 MB together), each with three threads to a Lean
   process and every Lean file built again.
+
+## A `for` over a range
+
+Built on 2026-12-09 (`Do.lean`, `For.lean`, `Read.lean`; no trusted
+file and no rule of the checker changes). Stage 1c-2 of
+`stark-verifier.md`: a loop of a set number of turns, no `break`, an
+`if` in its body.
+
+- What is read: in a function that returns `May`, `for i in [0:n] do`
+  whose body assigns to the function's `let mut` variables, under an
+  `if` or not. `n` is any number the function has, one a requirement
+  bounds included (`if n ≥ 17 then throw []` before the loop). In the
+  body `i` and `n - i` are read, and nothing else of Nat's arithmetic.
+- The two probes asked before building. `forIn` over `[0:n]` in
+  `Except ε` is the kernel's count of turns left by one lemma proved
+  once, `forIn_turns` in `For.lean`: `forIn [0:n] s f = loopExc (fun r
+  s => f (n - min r n) s) n s`, with `loopExc` in `Do.lean` counting
+  down as `iterate` does. No loop needs a proof of its own. The lemma
+  is about core's private `Std.Legacy.Range.forIn'.loop`, named through
+  `mkPrivateNameCore`: a Lean that renames it fails at that line, in the
+  library and not in a kernel's file. A bound of a sum that grows by a
+  constant each turn is not got without a lemma of the loop: `Dp.fits`
+  bounds a variable of a body by the count's bound alone (`forB`), so
+  the `i` of a turn and `n - i` are words where `n` is, and a `+` on
+  the state in a body is refused. The source bounds the count; a sum
+  kept in the state is modular (`wadd`) or waits for stage 3's arrays,
+  whose lengths are what such sums are held to.
+- How the function is restated: `plain_kernel f` writes `f.counted`,
+  the function with each `forIn` as a `loopExc` whose step takes the
+  turns left (`n - i` as `min r n`, `i` as `n - min r n`), and proves
+  `f.counted.same : @f.counted = @f` by `forIn_turns` and `sub_turn`.
+  Everything after is read of `f.counted` and stated of `f`: the
+  theorem names the function as written.
+- The layer: `Dp.forl count init ws cw cr body rest`, whose state is a
+  number or a `Prod` of numbers as Lean 4.33's `do` keeps it (`Tup`,
+  `denTup` of `Expr.lean`, as `iterate`'s). Its `Prog` is the loop
+  `iterate` reads as: the same node of the kernel. An `if` in the body
+  that assigns is a join, so a choice of values pair by pair (`ite`),
+  with no jump. `for_turns` holds `loopExc` to `iterate` where the body
+  is plain (no requirement, no loop).
+- The index costs a binding each time it is used: `n - min r n` is a
+  SUB of the count carried into the body. Where a body reads only `n -
+  i`, the turns left, the count is not carried and the code is that of
+  the loop written with `iterate`.
+- Refused, each with a case in `ReadTest.lean`: a count that is not a
+  number of the function bounded to a word; `break` (`ForInStep.done`);
+  `throw` in a body; a `for` in a `for`'s body. The last was to be made
+  a function by the reader and is not: a kernel's loop in a loop is a
+  loop in a function the outer body calls, and writing that function
+  from a `Dp` (its arguments, its results, `run_whole` over it) is not
+  built. A `for` is not unrolled either: `unrolled` is of `iterate`.
+- The test (`tests/do/formal/Do/For.lean`), by `make -C tests/do same`,
+  which is `cmp` of the code and of what the cost model says of it.
+  `Do.rounds`, `tests/control`'s `roundsPlain` with `for` and its table
+  read at `n - i`: `tests/control/artifacts/rounds-plain.hex` and
+  `.gas` byte for byte (688 B). `Do.verify` and `Do.verifyAt`,
+  `examples/merkle`'s two with `for` (the second with `if` assigning
+  the pair to hash): the code `adder` gives the example's kernel as
+  written with `iterate`, byte for byte (96 B and 103 B). The example's
+  artifacts are not those: they are the forms that take four turns at a
+  time (247 B, 274 B), which a `for` is not read as, and on the 5,000
+  paths of `merkle-rs paths` the `for` costs more, 2,496 gas for 2,194
+  and 2,669 for 2,348 in the mean (1.138 and 1.137). The graphs differ
+  from the examples' in the order of nodes alone.
+- `Gen` states a function that returns `May` with `Runs` though its
+  kernel requires nothing (`Do.verify`): its reader's theorem is of an
+  outcome. No generated file of an example or another test changes.
+- Measured: `tests/do`'s whole check 25 s with the Lean files built,
+  1,345 MB in one process and 1,403 MB together; regenerating its six
+  artifacts 59 s (1,296 MB, 1,356 MB). `make rules` 119 s (1,626 MB,
+  4,772 MB together) and `make check` 796 s (3,030 MB, 5,026 MB
+  together), three threads to a Lean process.
+- Lines: `Do.lean` 407 more (1,735), `For.lean` 82, `Read.lean` 180
+  more, `ReadTest.lean` 85, the test 75 and its statements 60.

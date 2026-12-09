@@ -910,6 +910,7 @@ example (cd : Call) : outcome guarded.kernel cd = .of (guarded cd (cd 4) (cd 36)
 def exacts : Dp → List Bool
   | .ret _ => []
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b => exacts b
+  | .forl _ _ _ _ _ body b => exacts body ++ exacts b
   | .nat .sub x _ _ b => x :: exacts b
   | .nat _ _ _ _ b => exacts b
   | .join _ a b _ rest => exacts a ++ exacts b ++ exacts rest
@@ -918,6 +919,7 @@ def exacts : Dp → List Bool
 def joins : Dp → Nat
   | .ret _ => 0
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
+  | .forl _ _ _ _ _ body b => joins body + joins b
   | .join _ a b _ rest => 1 + joins a + joins b + joins rest
 
 -- With no requirement between them, `x - y` stops at 0 by a choice.
@@ -1003,8 +1005,90 @@ plain_kernel boolTest
 def sumInLoop (n : Nat) : May (List Nat) := do
   return [iterate n 0 fun _ acc => acc + 1]
 
-/-- error: the reader cannot read acc + 1 in a loop's body: Nat's own arithmetic is read outside loops -/
-#guard_msgs in
+/-- error: the reader cannot read acc + 1 in a loop's body: Nat's own arithmetic is read outside loops, but for the `i` of a `for i in [0:n]` and `n - i` -/
+#guard_msgs (whitespace := lax) in
 plain_kernel sumInLoop
+
+/-! ### A `for` over a range
+
+`for i in [0:n]` of a `do` function is `loopExc` of its body (`For.lean`),
+and a `Dp.forl`: the state is what the body assigns, an `if` in it joins,
+`i` is the count less the turns left, and `n - i` the turns left. What is
+stated is the function as written. -/
+
+/-- A sum of squareSum of `i`, and how many turns were left at the last odd
+    `i`: an `if` that assigns, the index, and `n - i`. -/
+def squareSum (n : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw [1]
+  let mut acc := 0
+  let mut seen := 0
+  for i in [0:n] do
+    acc := wadd acc (wmul i i)
+    if wand i 1 ≠ 0 then
+      seen := n - i
+  return [acc, seen]
+
+plain_kernel squareSum
+
+example (cd : Call) : outcome squareSum.kernel cd = .of (squareSum (cd 4)) := squareSum.outcome cd
+
+/-- info: 'Adder.ReadTest.squareSum.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms squareSum.outcome
+
+-- The index is a SUB with no choice each time it is read: the turns left
+-- do not pass the count.
+example : exacts squareSum.body = [true, true, true] ∧ joins squareSum.body = 1 := by decide
+
+#guard (match squareSum 5 with | .ok v => v == [30, 2] | .error _ => false)
+#guard (match squareSum (2 ^ 32) with | .ok _ => false | .error e => e == [1])
+
+/-- The count with no bound: the index is not known to be the word's SUB. -/
+def looseCount (n : Nat) : May (List Nat) := do
+  let mut acc := 0
+  for i in [0:n * n] do
+    acc := wadd acc i
+  return [acc]
+
+/-- error: the reader cannot read `n * n` in Adder.ReadTest.looseCount: no bound says it is the word's operation. A sum or a
+product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a
+requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+#guard_msgs (whitespace := lax) in
+plain_kernel looseCount
+
+def breaks (n x : Nat) : May (List Nat) := do
+  let mut acc := 0
+  for _ in [0:n] do
+    if acc > x then break
+    acc := wadd acc 1
+  return [acc]
+
+/-- error: the reader cannot read a loop: a turn of a `for` ends in the next state: `break` is not read -/
+#guard_msgs (whitespace := lax) in
+plain_kernel breaks
+
+def raisesIn (n x : Nat) : May (List Nat) := do
+  let mut acc := 0
+  for _ in [0:n] do
+    if acc > x then throw [7]
+    acc := wadd acc 1
+  return [acc]
+
+/-- error: the reader cannot read a loop: a turn of a `for` binds, calls and joins the sides of an `if`: it does
+not raise, and a loop inside it is one in a function it calls -/
+#guard_msgs (whitespace := lax) in
+plain_kernel raisesIn
+
+def nestedFor (n m : Nat) : May (List Nat) := do
+  let mut acc := 0
+  for _ in [0:n] do
+    for _ in [0:m] do
+      acc := wadd acc 1
+  return [acc]
+
+/-- error: the reader cannot read a loop: it is inside a loop's body: put it in a function the body calls
+(`plain_fn`) -/
+#guard_msgs (whitespace := lax) in
+plain_kernel nestedFor
 
 end Adder.ReadTest

@@ -1,12 +1,22 @@
 import Adder.Export
 import Do.Pow
 import Do.Sum
+import Do.For
 
-/-- `lake env lean --run Export.lean <kernel>` prints the kernel's graph. -/
+/-- `lake env lean --run Export.lean <kernel>` prints the kernel's graph.
+    `as-written-*` are the examples' kernels the loops with `for` are held
+    to: read from `iterate` as it is written, not unrolled. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["pow"] => Adder.exportGraph Do.powChecked.kernel
   | ["sum-checked"] => Adder.exportGraph Do.sumChecked.kernel
   | ["sum-checked-by4"] => Adder.exportGraph Do.sumChecked.by4.kernel
-  | _ => IO.eprintln "usage: pow | sum-checked | sum-checked-by4"; return 1
+  | ["verify"] => Adder.exportGraph Do.verify.kernel
+  | ["verify-at"] => Adder.exportGraph Do.verifyAt.kernel
+  | ["rounds"] => Adder.exportGraph Do.rounds.kernel
+  | ["as-written-verify"] => Adder.exportGraph Merkle.verify.kernel
+  | ["as-written-verify-at"] => Adder.exportGraph Merkle.verifyAt.kernel
+  | _ =>
+    IO.eprintln "usage: pow | sum-checked | sum-checked-by4 | verify | verify-at | rounds | as-written-verify | as-written-verify-at"
+    return 1
   return 0

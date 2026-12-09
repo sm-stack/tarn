@@ -1,6 +1,7 @@
 import Adder.Gen
 import Do.Pow
 import Do.Sum
+import Do.For
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -12,6 +13,12 @@ def main (args : List String) : IO UInt32 :=
   | "sum-checked-by4" :: rest =>
     Adder.Gen.main Do.sumChecked.by4.kernel "Do.sumChecked.by4.kernel" ["Do.Sum"] rest
       (some "Do.sumChecked.by4.outcome")
+  | "verify" :: rest =>
+    Adder.Gen.main Do.verify.kernel "Do.verify.kernel" ["Do.For"] rest (some "Do.verify.outcome")
+  | "verify-at" :: rest =>
+    Adder.Gen.main Do.verifyAt.kernel "Do.verifyAt.kernel" ["Do.For"] rest (some "Do.verifyAt.outcome")
+  | "rounds" :: rest =>
+    Adder.Gen.main Do.rounds.kernel "Do.rounds.kernel" ["Do.For"] rest (some "Do.rounds.outcome")
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds"
     return 1

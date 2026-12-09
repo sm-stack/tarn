@@ -15,5 +15,14 @@ path = "../../../examples/exp64/formal"
 name = "calldata"
 path = "../../../examples/calldata/formal"
 
+# The loops written with `for` are the examples' and the tests' too.
+[[require]]
+name = "merkle"
+path = "../../../examples/merkle/formal"
+
+[[require]]
+name = "control"
+path = "../../control/formal"
+
 [[lean_lib]]
 name = "Do"

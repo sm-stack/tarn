@@ -60,7 +60,9 @@ each was measured.
   `Plain.lean` (the arithmetic of a kernel written as a function),
   `Expr.lean` (such a function as a body and as nodes, and that they
   agree), `Do.lean` (untrusted: the body of a function written with `do`, and
-  that it is such a body where its arithmetic is bounded), `Read.lean`
+  that it is such a body where its arithmetic is bounded), `For.lean`
+  (untrusted: a `for` over a range is `loopExc` of its body, proved
+  against the loop core runs a range with, by name), `Read.lean`
   (untrusted: reads the function, `plain_kernel`),
   `ReadTest.lean` (what the reader reads and what it refuses),
   `PlainProps.lean` (what `Plain.lean`'s definitions come to, for proofs

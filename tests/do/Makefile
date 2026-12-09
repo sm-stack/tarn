@@ -1,14 +1,20 @@
 # Functions written with `do`: two of the examples', `exp64`'s `powChecked`
 # and `calldata`'s `sumChecked`, rewritten with `throw`, `if` and Nat's own
-# arithmetic, and held to the examples' code. A test of the reader of `do`
-# functions (`formal/Adder/Do.lean`), not an example.
+# arithmetic; and three loops written with `for`, `merkle`'s `verify` and
+# `verifyAt` and `tests/control`'s `roundsPlain`. Each is held to the code
+# it is rewritten from. A test of the reader of `do` functions
+# (`formal/Adder/Do.lean`), not an example.
 #
 # check   Lean proofs, `same`, tamper rejection, the EVM comparison and the
 #         cost model.
 # same    the code of `sumChecked` is the example's byte for byte, and so
 #         is what the cost model says of it; `powChecked`'s is not (its
 #         `if` is laid out from the other side: `docs/design/reader.md`),
-#         and must not grow past the example's.
+#         and must not grow past the example's. `rounds` is the test's
+#         artifact byte for byte; `verify` and `verifyAt` are the code of
+#         the examples' kernels as written, built here each time: the
+#         examples' artifacts are those kernels unrolled, which a `for`
+#         is not.
 # regen   rebuild the artifacts from the Lean sources.
 # proofs  rewrite only the Lean files that prove them.
 
@@ -18,11 +24,20 @@ EVMRUN  := $(ROOT)/target/release/evmrun
 INPUTS  := $(ROOT)/target/release/calldata-rs
 EXP64   := $(ROOT)/examples/exp64
 CALLDATA := $(ROOT)/examples/calldata
+MERKLE  := $(ROOT)/examples/merkle
+CONTROL := $(ROOT)/tests/control
+PATHS   := $(ROOT)/target/release/merkle-rs
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
 # pow(uint128,uint128,uint128) and sum(uint256[])
 POW     := fc58222a
 SUM     := 0194db8e
+# verify(bytes32[],bytes32,bytes32), verifyAt(bytes32[],bytes32,bytes32,uint256)
+# and rounds(uint256,uint256)
+VERIFY  := 5a9a49c7
+AT      := 68b03208
+ROUNDS  := e6da9213
+FORS    := verify verify-at rounds
 U128    := cap:0:0x100000000000000000000000000000000 cap:1:0x100000000000000000000000000000000 cap:2:0x100000000000000000000000000000000
 EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
            0000000000000000000000000000000000000000000000000000000000000001 \
@@ -47,6 +62,12 @@ same:
 	cmp artifacts/sum-checked.hex $(CALLDATA)/artifacts/sum-checked.hex
 	cmp artifacts/sum-checked.gas $(CALLDATA)/artifacts/sum-checked.gas
 	test $$(wc -c < artifacts/pow.hex) -le $$(wc -c < $(EXP64)/artifacts/pow.hex)
+	cmp artifacts/rounds.hex $(CONTROL)/artifacts/rounds-plain.hex
+	cmp artifacts/rounds.gas $(CONTROL)/artifacts/rounds-plain.gas
+	mkdir -p out/same
+	cd formal && for k in verify verify-at; do $(EXPORT) as-written-$$k > ../out/as-written-$$k.graph || exit 1; done
+	for k in verify verify-at; do $(ADDER) lean out/as-written-$$k.graph out/same $$k > /dev/null || exit 1; done
+	for k in verify verify-at; do cmp artifacts/$$k.hex out/same/$$k.hex || exit 1; cmp artifacts/$$k.gas out/same/$$k.gas || exit 1; done
 
 # Each corrupted artifact must be refused: the code by the lower check, the
 # facts about its kernel of words by the upper one.
@@ -56,6 +77,10 @@ tamper: lean
 	cd formal && $(GEN) pow tamper-facts Do.PowFactsTamper Do.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts PowFactsTamper.lean
 	cd formal && $(GEN) sum-checked-$$(cat ../artifacts/sum-checked.form) tamper-facts Do.SumCheckedFactsTamper Do.SumCheckedArtifact ../artifacts/sum-checked.hex ../artifacts/sum-checked.ir ../artifacts/sum-checked.facts ../artifacts/sum-checked.plan SumCheckedFactsTamper.lean
 	cd formal && lake env lean PowTamper.lean && lake env lean PowFactsTamper.lean && lake env lean SumCheckedFactsTamper.lean
+	cd formal && $(GEN) verify-at tamper-facts Do.VerifyAtFactsTamper Do.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan VerifyAtFactsTamper.lean
+	cd formal && $(GEN) rounds tamper Do.RoundsTamper Do.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.plan RoundsTamper.lean
+	cd formal && $(GEN) rounds tamper-facts Do.RoundsFactsTamper Do.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.plan RoundsFactsTamper.lean
+	cd formal && lake env lean VerifyAtFactsTamper.lean && lake env lean RoundsTamper.lean && lake env lean RoundsFactsTamper.lean
 
 # The baseline is the example's own code, which its check holds to the
 # library's: the same inputs as there, a value sent among them.
@@ -71,22 +96,35 @@ diff: tools
 	$(INPUTS) sum 5000 bad > out/sum-bad.txt
 	$(EVMRUN) diff $(CALLDATA)/artifacts/sum-checked.hex artifacts/sum-checked.hex 1 0 $(SUM) in:out/sum.txt
 	$(EVMRUN) diff $(CALLDATA)/artifacts/sum-checked.hex artifacts/sum-checked.hex 1 5000 $(SUM) in:out/sum-bad.txt
+	$(PATHS) paths 5000 > out/paths.txt
+	$(PATHS) paths-at 5000 > out/paths-at.txt
+	$(EVMRUN) diff $(MERKLE)/artifacts/verify.hex artifacts/verify.hex 3 0 $(VERIFY) in:out/paths.txt
+	$(EVMRUN) diff $(MERKLE)/artifacts/verify-at.hex artifacts/verify-at.hex 4 0 $(AT) in:out/paths-at.txt
+	$(EVMRUN) diff $(CONTROL)/artifacts/rounds-plain.hex artifacts/rounds.hex 2 5000 $(ROUNDS) cap:1:17
+	$(EVMRUN) diff $(CONTROL)/artifacts/rounds-plain.hex artifacts/rounds.hex 2 1000 $(ROUNDS) cap:1:40
 
 cost: diff
 	$(EVMRUN) cost artifacts/pow.hex artifacts/pow.gas 3 5000 $(POW) $(U128) in:out/edges3.txt path:any
 	$(EVMRUN) cost artifacts/sum-checked.hex artifacts/sum-checked.gas 1 0 $(SUM) in:out/sum.txt
+	$(EVMRUN) cost artifacts/verify.hex artifacts/verify.gas 3 0 $(VERIFY) in:out/paths.txt
+	$(EVMRUN) cost artifacts/verify-at.hex artifacts/verify-at.gas 4 0 $(AT) in:out/paths-at.txt
+	$(EVMRUN) cost artifacts/rounds.hex artifacts/rounds.gas 2 1000 $(ROUNDS) cap:1:17
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Do.Pow Do.Sum
-	cd formal && for k in pow sum-checked sum-checked-by4; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	cd formal && lake build Do.Pow Do.Sum Do.For
+	cd formal && for k in pow sum-checked sum-checked-by4 $(FORS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	$(ADDER) lean out/pow.graph artifacts pow
 	$(ADDER) lean out/sum-checked.graph artifacts sum-checked --as by1 --form by4=out/sum-checked-by4.graph --turns 16
+	for k in $(FORS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Do.Pow Do.Sum
+	cd formal && lake build Do.Pow Do.Sum Do.For
 	cd formal && $(GEN) pow structured Do.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts ../artifacts/pow.plan Do/PowArtifact.lean
 	cd formal && $(GEN) sum-checked-$$(cat ../artifacts/sum-checked.form) structured Do.SumCheckedArtifact ../artifacts/sum-checked.hex ../artifacts/sum-checked.ir ../artifacts/sum-checked.facts ../artifacts/sum-checked.plan Do/SumCheckedArtifact.lean
+	cd formal && $(GEN) verify structured Do.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts ../artifacts/verify.plan Do/VerifyArtifact.lean
+	cd formal && $(GEN) verify-at structured Do.VerifyAtArtifact ../artifacts/verify-at.hex ../artifacts/verify-at.ir ../artifacts/verify-at.facts ../artifacts/verify-at.plan Do/VerifyAtArtifact.lean
+	cd formal && $(GEN) rounds structured Do.RoundsArtifact ../artifacts/rounds.hex ../artifacts/rounds.ir ../artifacts/rounds.facts ../artifacts/rounds.plan Do/RoundsArtifact.lean

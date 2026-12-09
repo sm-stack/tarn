@@ -2393,7 +2393,9 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
   -- of the function: the reader's theorem that the kernel is the function,
   -- whichever kernel of the function this one is.
   if let some reader := stated then
-    let (claim, proved) := if (compile k).requires.isEmpty then ("Returns", "returns") else ("Runs", "runs")
+    -- A function that may raise is stated by its outcome, though it never does.
+    let (claim, proved) := if (compile k).requires.isEmpty && !reader.endsWith ".outcome" then ("Returns", "returns")
+      else ("Runs", "runs")
     out := out ++ "set_option linter.defProp false in\n"
     out := out ++ "/-- What the code does, as the function the kernel was read from is written. -/\n"
     out := out ++ s!"def function (cd : Call) := Eq.mp (congrArg ({claim} cd code) ({reader} cd)) ({proved} cd)\n\n"
