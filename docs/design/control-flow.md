@@ -723,3 +723,28 @@ every candidate made step 1 slower, and step 3 lays a loop out four
 ways. `adder lean`, the binary before step 3 and after, back to back:
 `sum-odd` 272 s to 281, `sum-until` 42 to 65, `first-over` 11 to 13.
 No layout of a turn is kept between candidates: open.
+
+**Held-out `_verify`** (the tree of `examples/imt` with a `for` and a
+`throw`): built and proved (`make regen` there, 260 s, peak 1,333 MB).
+The choice of which hash a level calls is a branch with a call on each
+side; the two errors are forks that join, and the loop keeps the STOP
+form, since the word is set inside a side that joins. A turn is 12,146
+by the model, as estimated (12,120 to 12,180), for the example's
+12,139 and the library's 19,405 to 19,501. Over the example's 5,000
+paths, 3,041 of them reverting (`evmrun diff` against the library),
+the mean is 96,226 for the example's 119,565 and the library's
+195,246: a path that fails leaves the loop where the example's code
+takes every turn. 13,652 B for 13,606.
+
+**Every other artifact is the same bytes.** `adder lean` again on each
+graph of `examples/` and `tests/` but `tests/do`, with each Makefile's
+options (1,278 s, peak 1,176 MB): no file under `artifacts/` differs.
+
+**A hash's two words are not a jump.** In `examples/merkle`,
+`examples/imt` and `examples/sphincs` the turn that chooses which word
+of a hash comes first is lowered the same with choices as branches as
+with masks, so the branch form is not tried (`main.rs`: "No turn has a
+choice a branch can take"): the choice is of where a word is stored,
+an address computed from the bit, and no word is chosen. A level is
+what it was: 148 in a FORS tree, 172 and 198 in a layer. c of
+`layout.md` ("Against code assembled by hand") is still to build.

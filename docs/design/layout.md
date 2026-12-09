@@ -1961,3 +1961,49 @@ stack come first: the order in `stark-verifier.md`.
 **The source.** No transformation here rewrites a source. But
 `examples/sphincs` is already shaped for gas (`testing.md`, the open
 defects): a and b go in only when the plain source costs no more.
+
+**The plain source, built and measured (2026-12-09).** Held out
+(`.context/heldout/sphincs-plain`): `chain` a function with a `for` of
+its steps (`iterate n`), a FORS tree's nine levels a `for`, a layer's
+eight levels a `for`, no `chainBlock`; from `accepts` on it is the
+example's. The reader takes it and the optimizer builds it (222 s
+with the export, peak 2,110 MB). `Gen` refuses it: "a loop in a
+function that writes at an address is not followed yet". The
+optimizer has `chain`'s result written where the hash of the chains'
+ends reads it, and a loop in such a function is the case `Gen` does
+not follow. So the plain code has no theorem; what `Gen` would say of
+the rest is not known. In revm it agrees with the verifier's own code
+on the example's 5,238 inputs (`make diff` there), each call at its
+model's price.
+
+The first known answer (`evmrun call`, and `evmrun stretches … KECCAK256
+12 13 22 243 244 245 307 308 309 310 311`):
+
+| | Plain | Shaped (the example) | The verifier's own | By hand (theirs, as published) |
+|---|---|---|---|---|
+| a call | 102,959 | 77,006 | 74,458 | 58,850 |
+| size | 5,393 B | 3,850 B | 12,395 B | |
+| the FORS trees and the bottom encoding | 44,040 | 39,824 | 37,382 | |
+| a FORS tree, hashes 13 to 22 | 1,806 | 1,630 | 1,531 | |
+| a layer (the bottom) | 19,181 | 11,870 | 11,914 | |
+| its 64 steps of chains, hashes 244 to 307 | 17,451 | 10,075 | 10,347 | |
+| one step in a chain (245) | 111 | 63 | 63 | |
+| the hash of the chains' ends | 279 | 316 | 273 | |
+| a level after the first | 169 | 170 to 172 | 164 | |
+
+The cuts are by hash and take what lies between: the sum of an
+encoding's digits is in the steps' row for the verifier's code and in
+the first level's for the other two.
+
+The plain source **loses** by 25,953, and the chains are 22,000 of it
+(7,376 a layer, three layers): a step is 111 for 63, and each of the
+64 chains pays about 160 beside its steps for 94 (a call, a loop's
+entry and exit, a result written at an address). A FORS tree is 176
+dearer, 4,200 over the 24. The levels of a layer are the same. So the
+condition for a and b is not met, and what the shaped source buys is
+the chains. Which of a and b would close it was not measured.
+
+A signature that is refused loses in both, as before: the mean of the
+4,800 changed ones is 108,743 plain and 80,310 shaped for the
+verifier's 54,688. Why the verifier's is cheaper there was not looked at
+in this stage.

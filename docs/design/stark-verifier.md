@@ -2364,6 +2364,14 @@ scenario, the same roots):
 The row that lost wins by a third: 16,100 a hash over the 20 of a
 deposit.
 
+`Gen` and the checker follow the layout at 15 with no new rule: the
+code and the plan the script wrote, with the artifact's own lowered
+form and facts, are accepted by `Gen` as it is, and the file it
+writes is checked by the kernel (`Hash2Hand.lean`, 2,819 lines for
+the artifact's 2,915; its build 92 s; `Gen` and the build 103 s, peak 3,400 MB), `runs` for every
+call. A place of memory written a second time is followed as the
+paragraph above expected. So this is the optimizer's work alone.
+
 ### The reader
 
 Measured on the Tornado evaluator written whole (`checkOods`, 20,120
