@@ -29,7 +29,7 @@ table and today's value of each row.
 | | Today | The bar |
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
-| `hash2` | 36,000 | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
+| `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09) | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
 | one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
 | `WideFibVerifier.verify`, the whole call | not built | the project's Yul or less (1,364,723 and 2,576,704 on the two fixtures of its README); a stretch that loses is listed by itself |
 
@@ -2389,6 +2389,11 @@ writes is checked by the kernel (`Hash2Hand.lean`, 2,819 lines for
 the artifact's 2,915; its build 92 s; `Gen` and the build 103 s, peak 3,400 MB), `runs` for every
 call. A place of memory written a second time is followed as the
 paragraph above expected. So this is the optimizer's work alone.
+
+Built the same day: the optimizer lays `hash2` out at 19,217 gas and
+7,191 B, proved (`layout.md`, "A value sent to memory while the stack
+is laid out: built"). Item 1 above is done for a kernel in a straight
+line, item 2 with it; item 3 is not.
 
 ### The reader
 

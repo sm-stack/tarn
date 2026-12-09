@@ -156,6 +156,7 @@ of the operation that needs them.
 | bytes kept in memory across a loop's head | none | `hash` (`climb`) |
 | a branch, a loop, a jump by a table in a function (`forkVal_in`, `loop_in`, `under_in`, `ways_in`) | none | `control` |
 | copies nothing reads dropped where no arrangement is in reach | none kept: two builds take it and lose | none |
+| values sent to memory as the stack is laid out, their places taken again (`evict`; `layout.md`) | none; held out, `hash2` | `straight` (`wide`, which nothing else lays out) |
 | each operation where it is first needed, where no copy is laid out (`needed_order`) | none | `control` (`lateSum`, built with `--swap 6`: written out, kept by `--placed`, and called) |
 | functions (`call_to`, `seg_in`) | 2: `poseidon2`, `sphincs` | `control` |
 | loops (`loop_sound`, `loop_to`) | 2: `calldata`, `merkle` | `control`, `hash` |

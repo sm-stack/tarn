@@ -15,7 +15,7 @@ table and today's value of each row.
 | | Today | The bar |
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
-| `hash2` | 36,000 | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
+| `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09) | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
 | one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
 | `WideFibVerifier.verify`, the whole call | not built | the project's Yul or less (1,364,723 and 2,576,704 on the two fixtures of its README); a stretch that loses is listed by itself |
 
@@ -2130,3 +2130,188 @@ joins; a REVERT in place; the done word off the stack; `loop_stops`
 (removed if `loop_leaves` covers it, or given a user under `tests/`);
 a turn that calls a function that fails; a loop in a function that
 writes at an address; a, b and c of "Against code assembled by hand".
+
+## A value sent to memory while the stack is laid out: built, 2026-12-09
+
+As designed above, with three differences found in building.
+
+- **A swap to any depth, for an operand.** With the stores alone
+  `hash2` came to 28,237: the search for an operation's operands
+  swaps no deeper than 6 (`max_swap`), so a value read for the last
+  time from deeper was copied, and its dead copy swapped up and
+  dropped later, 14 gas where 9 would do. With swaps to 16 it was
+  20,111, and a build took 150 to 300 s. With a swap past 6 tried
+  only where it brings up what the operation reads, 19,506 at 16 on
+  the stack and 20 s. That is what is built, and only where values go
+  to memory.
+- **17 on the stack, not 15.** The bound is on the stack's length
+  before an operation, dead copies and constants among it, not on the
+  values alive as in the script. Tried from 17 downward while the
+  price falls: `hash2` 19,217 at 17, 19,506 at 16, 20,097 at 15; at
+  18 no arrangement is in reach.
+- **The choice by count stays first, and stores as it goes are part of
+  the retry.** For a kernel where a few values kept in memory from
+  where they are made is enough, the count is cheaper: a first form
+  of `wide` below (forty words read back in the opposite order) was
+  1,196 by count and 1,382 with stores as it goes: read from the two
+  codes, the second keeps its stack within 17 and drops copies that
+  the first leaves lying until the code returns. And the first
+  commit of this (`a4319b9`), which tried the stores wherever the
+  order as written failed, made `lateSum` of `tests/control` dearer,
+  368 to 428: that kernel fails as written and is then laid out with
+  each operation where it is first needed (`needed_order`), on the
+  retry made when no copy of a kernel was laid out, and a layout with
+  stores came before that retry. So the stores are tried there, on
+  the same retry, beside the order by need, and the cheaper of the
+  two is kept; where the count makes a build nothing after it is
+  tried, as before. `hash2` and `wide` cannot be built by count or by
+  need at all. Not done: comparing the count with the stores where
+  both build.
+
+**`hash2`** (held out; `adder lean out/hash2.graph artifacts hash2`,
+103 s, peak 2.3 GB (below); `evmrun diff` against the artifact
+before on the 6,132 inputs of `hash2-canon.txt` and `hash2-edge.txt`,
+all agree, each call at the model's price; `evmrun prof` for the
+counts; `prof` on the pool's scenario, the same roots):
+
+| | Before | By hand, 15 | The optimizer | The baseline |
+|---|---|---|---|---|
+| a call | 36,000 | 19,898 | **19,217** | 34,926 inside the pool |
+| size | 17,524 B | 8,301 B | 7,191 B | |
+| MSTORE, MLOAD | 919, 2,468 | 115, 157 | 35, 235 | |
+| DUP, SWAP and POP, gas | 1,894 | 8,177 | 8,264 | |
+| pushes, gas | 10,101 for the addresses alone | 2,678 | 1,961 | |
+| one hash asked by a contract (`Hash2Asks`) | 39,010 | 22,908 | **22,227** | 40,420 |
+| `deposit()`, the first | 930,355 | 608,315 | **594,695** | 926,137 |
+| `deposit()`, the second | 893,209 | 571,169 | **557,549** | 888,997 |
+
+The optimizer is 681 under the layout by hand: it keeps 17 where the
+script kept 15, stores a third as often and loads half as often
+again, and pushes less. `Gen` accepts the artifact as it is and the
+kernel checks its file (`Hash2Artifact.lean`, 2,588 lines for 2,915;
+`Gen` and the build 139 s, peak 3,389 MB; the file alone 47 s, peak
+3.4 GB). No rule of the checker is new, and `Check.lean` and the
+trusted files are as they were.
+
+**The optimizer's time and memory on `hash2`**, back to back, the
+binary of `948b1fb` and today's (`/usr/bin/time -l`):
+
+| | Time | Peak |
+|---|---|---|
+| before, as given: no copy laid out | 42.7 s | 2.28 GB |
+| before, `--spill 1000`: 36,000 | 26.1 s | 1.71 GB |
+| now, as given: 19,217 | 102.9 s | 2.33 GB |
+
+Now is the first pass that fails, as before (43 s: the order as
+written and the count from 1 to 16), and then the retry: the order
+by need, and the stores at 17 and at 16 on the stack for each of the
+two copies of the kernel (about 12 s a build). With the stores tried
+first it was 43 s and 297 MB, and `lateSum` was dearer.
+
+**Every other artifact.** `adder lean` again on every graph of
+`examples/` and `tests/` with each Makefile's options, at `a4319b9`
+(1,597 s, peak 2,201 MB): one artifact differed, `lateSum`, dearer
+as said above, and nothing else. After the change that followed, on
+the graphs of `tests/control`, `tests/straight` and `tests/hash`
+again (186 s, peak 2,070 MB): none differs. The graphs of
+`examples/` and `tests/do` were not built again after that change:
+what it touched is the retry made where no copy of a kernel was laid
+out, which among the artifacts `lateSum` alone takes; `make check`
+reads the artifacts as they are and does not build them.
+
+**A test that takes the path.** `wide` of `tests/straight`: twenty
+words mixed three times, each round from the round before, up to
+forty alive. The optimizer before this could not lay it out ("no
+stack arrangement within reach"), by count or otherwise; now 778 B
+and 2,074 gas, 29 stores and 62 loads, for solc's 29,628 (its arrays
+in memory and a modulo a word). Its theorem is `wide_bytecode`; its
+tamper cases are the code's and the facts' of any kernel, no case of
+its own, there being no rule of its own.
+
+**Lines.** 177 added and 57 removed in `src/` (`codegen.rs`,
+`structured.rs`, one in `main.rs`) for an estimate of 250 to 450; 198
+more are the test.
+
+**Not built, and what it would take.**
+
+- A kernel the stack holds is not tried with stores, and a kernel
+  with a loop, a branch or a function has none: as designed.
+- A calldata word read again is kept on the stack as any value, or
+  stored and loaded; loading it again from calldata costs the same
+  as from memory and needs no store. Not done.
+- A constant that is stored is loaded for 6 where pushing it again
+  is 3: the scheduler takes a constant on the stack for a value like
+  any other.
+- The growth of memory is paid at the end and not by the store that
+  causes it, as designed: two states that differ by a place are
+  ranked as equal.
+
+## The plain `sphincs` to the hand code: the whole way, designed 2026-12-09
+
+The second of the bar's rows: the source of
+`.context/heldout/sphincs-plain` as it is, with its theorem, at 58,850
+or less. Nothing of this section is built. The first known answer
+throughout; "measured" is of that call, by the cuts of "The plain
+source, built and measured".
+
+**From 102,959 to 58,850, by transformation.** Each row is what one
+transformation takes off, the rule it needs, the lines (raw, and at
+stage 1c's ratio of 1.8), and what is not known. The first three
+bring the plain source to what the shaped source is today, and their
+sum is measured as a whole (the two sources, built): the split
+between them is counted from the units.
+
+| | Takes off | From | Rule | Lines | Not known |
+|---|---|---|---|---|---|
+| 0. a loop in a function that writes at an address, followed by `Gen` | 0: the theorem | | none expected: `loop_to` with the callee's region | 200 to 400, 350 to 700 | whether the loop's rule carries what the region says of memory as it is, or `Loop.lean` needs a lemma for it |
+| 1. `chain`'s loop, a count of at most 3, entered in the middle of its copies (a) | 9,216: a step 111 to 63, 192 steps | measured, as part of 22,128 | `unrollOk` in `Refine.lean`; that the count is at most 3 has to be a fact the checker derives from the source's own arithmetic | 1,000 to 1,600, 1,800 to 2,900 | how the bound is stated to the upper check; `strideOk` left out |
+| 2. `chain` laid out where it is called (b, `inlineOk`) | 12,900: beside its steps a chain 162 to 94, 192 chains | measured, as part of 22,128 | `inlineOk` in `Refine.lean` | half of b: 400 to 700, 700 to 1,250 | whether a call in a loop's turn is inlined by the same rule |
+| 3. a FORS tree's nine levels written out (b, `unrollOk` at a literal count) | 4,216: a tree 1,806 to 1,630, 24 trees | measured | `unrollOk` at a literal count | the other half of b: 400 to 700, 700 to 1,250 | none: `unrolled` proves this form today where the source names it |
+| *the shaped source's figure* | *25,953* | *measured: 77,006* | | | |
+| 4. the 64 chains of a layer each with its constants (b, folded) | 9,984: a chain's start 94 to 42 | counted from the hand code's generator | `foldOk`, there | in 2 and 3 | the code grows by about 12 kB: the check's time (below); 42 is the hand code's, with a dispatch of its own |
+| 5. calldata copied once, a hash's fixed part written once (c) | 5,000 to 6,000 | estimated from the trace of a level | `dataOk` in `Check.lean`, `keptAt` for memory in `Loop.lean` | 900 to 1,500, 1,600 to 2,700 | the two rules need two users each; the estimate is the widest here |
+| 6. the two words of a level's hash placed by a jump | 3,800: about 16 of the 29, 240 levels | estimated: the hand code's JUMPI and SWAP1 | none if a join's memory may differ by side; else one in `Check.lean` | 300 to 600, 550 to 1,100 | what the checker says of memory where two sides stored the same two places in the other order |
+| 7. the hash of a layer's ends | 228: 316 to 240, three | counted | none | with 4 | |
+| *all* | *44,900 to 45,900* | | | *3,200 to 5,500 raw, 5,700 to 9,900* | |
+
+So 102,959 comes to 57,000 to 58,100 against 58,850: **within reach
+by the estimates, with 850 to 1,850 to spare**, which is less than the
+error of rows 4 to 6 (their 19,000 is counted or estimated, not
+measured). Said plainly: rows 0 to 3 reach 77,000 and that is
+measured; whether rows 4 to 6 reach the bar is not known until each
+is built, and the order below measures the widest estimate first.
+
+**What remains, and why.** At our profile the hand code would be about
+54,100 (its hashes are a word longer and its FORS tree a level
+taller): 2,900 to 4,000 would remain against that. What it is, as far
+as the trace says: constants the hand code keeps pinned in fixed
+slots through a tree where the optimizer pushes them; the entry and
+the checks of the call's shape, which the hand code does not make;
+the address fields of a level put together from parts at each level.
+None is a transformation of the eight; pinning is the stack's layout
+across a loop, the stage after this one.
+
+**The order.** 0 first (no theorem without it, and nothing else can
+be checked on the plain source). Then 2 and 3 with 4, one stage: the
+call written in place and the constants folded are one mechanism,
+and the measure is the plain source at 77,006 and then at about
+67,000. Then 1. Then 5 with values kept in memory, and 6 with the
+rest of control flow in a turn.
+
+**The check of a code of 20 kB, probed.** Row 4 makes the code about
+12 kB longer, and b was written with this not measured. Two files
+that exist were checked alone, `lake env lean -Dprofiler=true` on
+each under `/usr/bin/time -l`:
+
+| | Code | The file | Time | Peak |
+|---|---|---|---|---|
+| `examples/starknet`'s `column` (a contract of functions, its code mostly wide constants) | 19,122 B | 1,914 lines, 46 `decide +kernel` | 37.9 s | 2.49 GB |
+| `hash2` as the optimizer now lays it out (a straight line, every byte an instruction or a short push) | 7,191 B | 2,588 lines | 46.7 s, one check 9.4 s | 3.36 GB |
+| `hash2` before, recorded in `stark-verifier.md` | 17,524 B | 2,915 lines | 27 s | |
+
+So a code of 20 kB is checked in under a minute and inside 4 GB, and
+the time follows the instructions and the stores followed, not the
+bytes: no wall for row 4. Not probed: 64 copies of a chain as 64
+segments with a hash each and a dispatch, which no file has yet; the
+nearest, `examples/sphincs` at 3,850 B with its four jumps by a
+table, builds in `make check` with the rest.
