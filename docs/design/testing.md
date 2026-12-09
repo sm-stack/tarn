@@ -23,11 +23,21 @@ each was measured.
   too. `mask` can be written only where a side has no code: with code
   on every side the table's byte 0 leads to a JUMPDEST, and the code
   with a wider mask is still right.
-  `forkVal_to` is taken by the test of a loop that stops, with
-  `loop_stops`, `frozenOk`, `stopOk` and the upper check's `maskOk`:
-  `sumUntil`, `firstOver` and `mixUntil` of `tests/do`, whose tamper
-  files hold a case for each (`control-flow.md`: a loop the code
-  leaves). `mixUntil` alone has a call in such a turn.
+  `loop_leaves`, with `leaveOk`, `goesOk`, `readOk`, `startsZero`,
+  `frozenOk` and `stopOk`, is taken by `sumUntil`, `firstOver`,
+  `mixUntil` and `sumOdd` of `tests/do`, whose tamper files hold four
+  to six cases of it (`control-flow.md`: built, 2026-12-09), and held
+  out by the draw of a field element. `mixUntil` alone has a call in
+  such a turn, `sumUntil` two ways out, `sumOdd` a branch that joins
+  between its two. The upper check's `maskOk` is `largest`'s.
+  **`loop_stops` is taken by no artifact since 2026-12-09**, with its
+  plan line `STOP` and its four tamper cases (`stopCases`): every loop
+  with a `break` or a `throw` that the reader takes and `tests/do`
+  holds is now laid out as a turn that leaves by itself. The optimizer
+  still falls back to it where that layout fails, which held out
+  `rpow` does (the word that says done is not settled by one test of
+  the turn's own path). Open: a kernel under `tests/` that falls back,
+  or the rule and its fallback removed.
 
 ## The cost model beside the runs
 

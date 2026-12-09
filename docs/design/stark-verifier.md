@@ -2310,6 +2310,60 @@ What to change, in order of what each is worth:
    callee's region and the loop's kept writes (`Kept`, `memKept`) are
    the rules that say such a word is still there.
 
+**Why 919, by the code (2026-12-09).** Three limits of the search, in
+the order they are met:
+
+- The scheduler has no store of its own. Where an operand is past the
+  reach of a swap it gives up (`codegen.rs`: "no stack arrangement
+  within reach"), and nothing in the layout sends a value to memory at
+  that point.
+- So the set is chosen before any layout (`structured.rs`, the end of
+  `emit`): the computed values read twice or more, most read first,
+  and the first N of them. Alone the search tries N from 1 to 16 and
+  none builds; `hash2` is built with `--spill 1000`, which takes all
+  919 there are. A value read most is the one a stack keeps cheapest,
+  so the order is the wrong way round for a small N.
+- A value of the set is stored where it is made and never lies on the
+  stack, and has 32 bytes no other takes: every read is a PUSH2 and
+  an MLOAD, and memory grows to 29,408 bytes (4,406 gas).
+
+**A layout by hand, measured.** `tools/lay.pl` (held out, scratch
+Perl) lays `hash2.ir` out in the order it is written with C values on
+the stack: where one more is made, the value read furthest ahead is
+stored, at a place taken again once its value is read for the last
+time; a constant is pushed where it is read. It writes a code and a
+plan. `evmrun diff artifacts/hash2.hex out/hand/hash2-C.hex 0 0
+00000000 in:out/hash2-canon.txt in:out/hash2-edge.txt`, 6,132 inputs,
+all agree:
+
+| | Size | Gas | Stored | Loads |
+|---|---|---|---|---|
+| the artifact (`--spill 1000`) | 17,524 B | 36,000 | 919 | 2,468 |
+| by hand, 12 on the stack | 9,431 B | 21,917 | 247 | 379 |
+| 13 | 9,044 B | 21,161 | 202 | 314 |
+| 14 | 8,674 B | 20,519 | 158 | 236 |
+| 15 | 8,301 B | 19,898 | 114 | 157 |
+| the baseline's hash inside the pool | | 34,926 | | |
+
+At 15 the memory is 14 words. The estimate was 19,000 to 20,000; the
+bound's 73 at 16 is not reached because an operation's two operands
+and its result need room among the 16, so 15 is the most the script
+keeps. The script does not search: no order but the source's, no
+value kept by a DUP where a store is dearer.
+
+In the two callers (`evmrun diff` of `Hash2Inside` and `Hash2Asks`
+with the code at its address, 5,000 inputs; `prof` on the pool's
+scenario, the same roots):
+
+| | Baseline | The artifact | By hand, 15 |
+|---|---|---|---|
+| one hash asked by a contract | 40,420 | 39,010 | 22,908 |
+| `deposit()`, the first | 926,137 | 930,355 | 608,315 |
+| `deposit()`, the second | 888,997 | 893,209 | 571,169 |
+
+The row that lost wins by a third: 16,100 a hash over the 20 of a
+deposit.
+
 ### The reader
 
 Measured on the Tornado evaluator written whole (`checkOods`, 20,120

@@ -615,3 +615,111 @@ bound and not the number of turns: `Domain.lean:33`, `Channel.lean:53`,
 `Fold.lean:196`, `Merkle.lean:39`, `Fri.lean:40` and `:45`,
 `Pcs.lean:67`, `:71` and `:79`. A loop with no count is out of this
 stage, and `rpow`'s row loses for it.
+
+## Control flow in a turn: built, 2026-12-09
+
+The three of the design, a commit each. `Lang.lean`, `Plain.lean`,
+`Evm.lean` and `Check.lean` are as they were.
+
+**1. A choice in a turn as a branch.** No rule of the checker is new.
+The turn is lowered twice, every choice a mask and every choice left a
+choice (`lower.rs`), and the second is laid out as a code of its own by
+the branch machinery and taken into the loop (`structured.rs`:
+`Piece`). Kept by the cost model: cheaper, and the dearest way through
+no dearer than the mask's one. Of c above, only the two forms are
+compared; a choice tried back as a mask alone, up to four, is not
+built. `largest` of `tests/do` is the kernel whose mask is kept (521
+for solc's 886): its jump form is not cheaper, or dearer some way
+through.
+
+**2. A loop on a side of a branch stays there.** A loop is placed as a
+call is, in the innermost region that holds what reads it.
+
+**3. A turn that leaves.** `Loop.lean`, 376 lines:
+
+- `signOf c K fuel x`, `under c K fuel o`: whether node `x` is zero,
+  and what node `o` is, on a path that knows `K`, a list of nodes each
+  with whether it is zero. An `ite` whose test is settled is its side.
+  `Known` says the list holds: a conjunction of `Chosen`, each given by
+  `forkVal_to` at the fork the path passed.
+- `leaveOk`: from a state in the turn, each component of the exit's
+  state is what the turn's next value is under `K`, the next of the
+  word that says done is not zero under `K` (`signOf … = some true`),
+  and of memory the exit keeps literals. `leave_transfer` carries the
+  state to the exit a turn later.
+- `goesOk`, `readOk`: where the turn comes back, the word's next is
+  zero under `K`, and the state at the end is read under `K`.
+- `startsZero`: the word starts as the number 0.
+- `loop_leaves`: as `loop_to` from a head where the word is zero. A
+  turn comes back with it zero, or is at the exit with it set, and
+  `frozenOk` with `frozen_turns` says the turns left keep that state.
+
+The plan says `LEAVES <word>` where `STOP` was, `LEAVE <test> <side>`
+at a fork one side of which leaves, the leaving side's plan to `OUT`,
+and then the turn's. `Gen` (277 lines) follows them; where the code
+tests a node other than the plan's because an earlier test was
+settled, it reads the test through `under`. The optimizer (294 lines)
+finds the forks one side of which sets the word for sure, lays that
+side out to the loop's exit and goes on with the other; a test the
+path has settled is no JUMPI. A loop is laid out four ways (leaving or
+not, its turn's code together or apart) and the cheapest kept.
+
+Four to six mutants are refused (`leaveCases`, in each `*FactsTamper.lean` of
+`tests/do`): a leave without the test's fact, a leave on the path that
+goes on, `goesOk` on the path that leaves, an exit that has the word
+as found, a word that does not start 0, a turn's end read without the
+fact. Users: `sumUntil`, `firstOver`, `mixUntil` and `sumOdd` of
+`tests/do` (`sumOdd` added: a leave, a branch that joins, a leave),
+and held out the draw of a field element.
+
+**Corrections to the design.**
+
+- a. `loop_stops` is not proved from `loop_leaves`; both stay as
+  written. A STOP is not a leave at step 0 as the rule came out:
+  `loop_leaves` starts a turn from a word that is zero, and
+  `loop_stops` from any. And `loop_stops` now has no artifact
+  (`testing.md`): every loop `tests/do` holds leaves. Held-out `rpow`
+  falls back to it, since its word is not set by one test on the
+  turn's own path ("a turn does not leave on each way that sets the
+  word that says done").
+- b. `Known` is not an inductive of kinds. It is a list of a node and
+  a Boolean, and `x + c ≤ y` would be a fact about a node `lt` or `gt`
+  as it is. Whether stage 3 needs more is open.
+- The word that says done is still a place of the stack: 0 at every
+  head, pushed once. Removing it (A2's "no place of the stack holds
+  it") is not built.
+- A REVERT in place (`failOk`, `heldOk`) is not built. A `throw` in a
+  turn leaves the loop and the requirement after it reverts, as
+  before: one JUMPI more on the failing path only.
+- Not followed: a leave inside a side that joins (nested ways out),
+  and a leave from a turn that calls a function that fails.
+
+**Measured.** `evmrun diff`, the mean of 5,000 calls (`make -C tests/do
+check`; the held-out by `make check` in each directory; `countOver` in
+scratch), each code at its model's price on every call:
+
+| | Mask (before) | Step 1 | Step 3 | Baseline | Estimated |
+|---|---|---|---|---|---|
+| `sumUntil` | 725 | 580 | 407 (153 B) | solc 617 | |
+| `firstOver` | 700 | 483 | 372 (102 B) | solc 696 | 512 by hand |
+| `mixUntil` | | 858 | 738 (130 B) | solc 1,310 | |
+| `sumOdd` | | | 528 (172 B) | solc 728 (218 B) | |
+| `largest` | 521 | 521, the mask kept | 521 (84 B) | solc 886 | |
+| `countOver` | 579 | 526 | 526 (93 B) | | 510 by hand |
+| the draw (held out) | 847 | 738 | 676 (398 B) | 785 | a turn 650 to 680 |
+| `rpow` (held out) | 12,673 (its loop before the branch) | | 7,447 (377 B), **loses** | Solady 3,274 | a turn 160 to 175 and 265 to 290 for 131 and 228 |
+
+`rpow` loses as estimated: its loop has a count Solady's has not, and
+its turn keeps the STOP form. `countOver` is 16 over the code written
+by hand.
+
+Lines written: 366 in steps 1 and 2, 989 in step 3 (`Loop.lean` 376,
+`Gen` 277, `structured.rs` 294, `tests/do` the rest): 1,355 for an
+estimate of 2,500 to 4,300, with the REVERT in place, the word off the
+stack and `loop_stops` as a case not built.
+
+**The optimizer's time.** A turn laid out as a code of its own in
+every candidate made step 1 slower, and step 3 lays a loop out four
+ways. `adder lean`, the binary before step 3 and after, back to back:
+`sum-odd` 272 s to 281, `sum-until` 42 to 65, `first-over` 11 to 13.
+No layout of a turn is kept between candidates: open.
