@@ -1421,6 +1421,13 @@ once): 20,120 bindings, of them 10,036 sums, 6,628 products, 1,976
 negations, 2,128 word operations, 125 reads of the call's data, and 11
 requirements. `hash2` is 2,006 bindings by the same count.
 
+Corrected the same day, from runs at 8 GB and once at 12 GB
+(`stark-verifier.md`, the reader): the compiler is not what takes the
+memory. `f.read` compiles in 31 s and 2.39 GB once the heartbeats are
+lifted; run 2 above died later, in the link, which takes 11.22 GB and
+65 s; and `f.checked` was not done after 690 s. What follows was
+written before those runs.
+
 The cause is not the language and not the function's shape: following
 the function takes 14 s. Two steps after it are each as large as the
 body and are done in one piece. `declare` (`Read.lean`) makes `f.read`
