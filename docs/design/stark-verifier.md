@@ -2468,6 +2468,31 @@ longer. Stage 4 is the large one and the only one with a new kind of
 place in the checker; stages 2 and 3 are small and each has its
 second user already in the repository or held out.
 
+### The order from 2026-12-09
+
+Decided after stage 1c and the reading of a verifier assembled by hand
+(`layout.md`, "Against code assembled by hand"). It replaces the order
+of the rows above where they differ:
+
+1. Control flow in a turn: an `if` as a jump, a loop on its side of a
+   branch, a way out of the middle of a turn and a REVERT in place
+   (`control-flow.md`). A function that fails, called from a turn, and
+   a loop with no count are after it.
+2. The stack of a wide state: `hash2`'s 919 stores.
+3. Arrays, with the fact `x + c ≤ y` between two values.
+4. Values kept in memory across a branch and a call, with
+   transformation c: calldata copied once, the unchanging part of a
+   hash's input written once.
+5. Transformations a and b: a loop of a small count entered in the
+   middle of its copies, a loop of a constant count written out. The
+   check of a code of 20 kB is probed when b is next.
+
+The condition for 5, fixed now: `examples/sphincs` written with plain
+loops (a chain a `for`, a tree's levels a `for`, no `chainBlock`) must
+cost the same gas as the source shaped by hand that is there, or
+less. Until then that source's shape is an open defect
+(`testing.md`).
+
 ### The three assumptions that would hurt most
 
 1. **A stretch can be checked at a loop's cost, not a write's.** The

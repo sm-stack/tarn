@@ -14,6 +14,12 @@ them, the optimizer's choice: a FORS tree its pair of nodes into the
 bottom layer's encoding, 804 bytes, and `chainBlock` its four ends into
 the one-time leaf's 1,056.
 
+Three shapes of this source are for gas and not the scheme's: a chain is
+a `choose` of four cases where the scheme has a loop of at most three
+steps (`chainIn`), a FORS tree's nine levels are written one by one
+(`forsLevel`), and four chains are a function (`chainBlock`). They are a
+defect of the optimizer, open in `docs/design/testing.md`.
+
 `verify` first requires what the verifier's code requires of a call, in
 that code's order: what the decoder solc made for `verify(bytes32,
 bytes32, bytes32, bytes)` checks, each a revert with no data, and then

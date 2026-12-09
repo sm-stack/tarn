@@ -1844,3 +1844,120 @@ code it changes costs more, and `Check.lean`, `Sound.lean` and
 
   The checker has not seen these four codes of the functions held
   out: they are scratch builds.
+
+## Against code assembled by hand, 2026-12-09: read and counted, nothing built
+
+A leanSPHINCS verifier assembled by hand (zerodevapp/kernel-7579-plugins,
+pull 67, commit `06aad95`, MIT; its generator read under
+`.context/heldout/hand-sphincs/`, not run and not copied here) states
+58,850 gas and 22,502 B. Its profile differs: a chain's hash takes 64
+bytes and a tree's 80 where ours take 48 and 64, and a FORS tree has
+ten levels (eleven hashes) where ours has nine and a leaf (ten).
+
+**By unit.** Theirs is counted from the generator by the prices
+(KECCAK256 30 and 6 a word); the sum comes to about 58,720. Ours and
+the verifier's are measured: `make -C examples/sphincs gas` (the first
+known answer) and `evmrun trace artifacts/verify.hex`.
+
+| Unit | By hand, counted | Here, measured | The verifier, measured | |
+|---|---|---|---|---|
+| a chain's step | 63 | 63 | | the same |
+| a chain's start: dispatch, the read, its end stored | 42 | 94 (from 10,075) | | **loses, 52** |
+| a layer's 64 chains and 64 steps | 6,750 | 10,075 | 10,248 | **loses, 3,325** |
+| the hash of the chains' ends | 240 (1,072 B) | 316 | 273 | **loses, 76**, to the verifier too |
+| a tree's level without its hash | 74.5 | 106 (FORS), 130 (a layer) | | **loses, 31 and 55** |
+| a tree's level | 122.5 (80 B) | 148, 172 (64 B) | 164 | **loses**; a layer's to the verifier too |
+| a FORS tree | 1,352 (11 hashes) | 1,630 (10) | 1,531 | **loses, 278**, to the verifier too |
+| the FORS trees | about 32,440 | 39,824 | 37,382 | **loses** |
+| the three layers | about 25,364 | 36,679 | 36,554 | **loses** |
+| the call | 58,850 (as stated) | 77,006 | 74,458 | **loses, 18,156** |
+| the code | 22,502 B | 3,850 B | | smaller |
+| the call with the code's bytes at 200 gas over 500 calls | 67,850 | 78,546 | | **loses, 10,696** |
+
+Estimated: at our profile theirs would be about 54,100, the difference
+about 22,900: the chains' starts 9,984 (52 times 192), the FORS levels
+11,750, the layers' levels 1,440, the ends' hashes 228.
+
+What a chain's 94 is (the trace): a calldata word at a computed
+offset, the jump by a table (PUSH32, BYTE, ADD, JUMP), the address
+word stored, a call for every four chains, and the ends returned on
+the stack and then stored. What a level's difference is: the address
+fields put together at each level (24 and a store of 5), the sibling
+copied from calldata at each level, and the two words placed by SHL,
+ADD and XOR (about 29) where the hand code has a JUMPI and a SWAP1.
+The last is the jump of `control-flow.md`, not one of the three below.
+
+**Three transformations, in general.** None is of this scheme. Lines
+are estimates, raw and then at stage 1c's ratio of 1.8.
+
+a. *A loop whose count is under a small constant, entered in the
+   middle of its copies.* A loop of count `n` with a fact `n ≤ N`: `N`
+   copies of the body one after another, each behind a JUMPDEST, and a
+   computed JUMP to the copy `N - n`; no counter. Chosen by the cost
+   model beside the loop: a turn's counter and test (22 to 30 gas) and
+   the entry and exit against one dispatch (20 to 35) and the copies'
+   bytes at 200 a byte over `--runs`; kept if no count is dearer. What
+   there is: the code's side is `ways_to` and `seg_to` (a way's
+   segment runs one copy into the next way's state), and
+   `examples/sphincs` has that shape because its source writes a
+   `choose` of four. Needed: `unrollOk` in `Refine.lean`, the source's
+   loop of count `n ≤ N` is the kernel's choice of `N + 1` (mutants: a
+   copy that skips the one before; `N` one too small); and, optional,
+   `strideOk` in `Check.lean`, a destination computed as a base and a
+   stride times the selector, no table (mutant: a stride a byte off;
+   10 to 15 gas a dispatch). Users: the scheme's chains (`N` 3) and
+   `imt`'s `iterate depth` (32). 1,000 to 1,600 lines, 1,800 to 2,900.
+b. *A loop of a constant count written out, constants folded in each
+   copy.* Also a function called several times with constant
+   arguments. The turn's number and offsets become PUSHes. Chosen as
+   `--form` chooses: each form built, the cheapest kept, bytes at 200
+   over `--runs`, a form past 24,576 B (EIP-170) dropped. The hand
+   code's chains are 12,288 B: 4,915 gas a call at 500 runs for about
+   10,000. What there is: `unrolled` proves a form of `iterate` by a
+   number the source names; a `for` is not unrolled; folding is
+   `foldOk`. Needed: `inlineOk` in `Refine.lean`, a call's result is
+   the node of a copy of the body (mutant: two arguments exchanged;
+   users: `chainBlock`, `tests/do`'s `blend`, the held-out `_verify`'s
+   hash), and `unrollOk` at a literal count (users: the layers' levels,
+   `tests/hash`'s `climb`). Not measured: the time and memory of
+   `pieceOk` and of a segment's `decide` on a code of 20 kB; probed
+   when this is next. 800 to 1,400 lines, 1,450 to 2,500.
+c. *Calldata copied once and read at constant addresses; the part of a
+   hash's input that does not change written once.* A run of calldata
+   read several times is one CALLDATACOPY and MLOADs; copied where a
+   hash reads it, the copy at each level goes. Bytes of a hash's input
+   that are the same node at every turn are stored before the loop and
+   only the rest written in the turn. Chosen by counting: the reads
+   times what a computed read costs over an MLOAD, and the copies
+   saved, against one copy and the memory. What there is: tags by the
+   byte in a straight line (`byteTag`, `bytesSub`, `hashOk`'s cuts;
+   read so, not probed); a store before a counted loop, and none
+   before a loop that stops. Needed: `dataOk` in `Check.lean`, a
+   stretch of memory tagged as calldata and an MLOAD in it the
+   calldata word (mutants: an MLOAD 32 off; a read after part was
+   overwritten; users: the scheme's siblings and chains, the held-out
+   verifier's `verifyTraceFromCalldata`), and `keptAt` for memory in
+   `Loop.lean` across the head of a loop that stops and across a call
+   (mutant: a body that overwrites a byte of the part; users: the
+   draw, the scheme). 900 to 1,500 lines, 1,600 to 2,700; it is one
+   stage with values kept in memory.
+
+All three, estimated: 10,000 from the chains (a and b) and 5,000 to
+6,000 from the levels (c), to 61,000 to 62,000; the rest is the JUMPI
+in a level and constants pinned on the stack.
+
+**The held-out STARK verifier's hot loops, estimated** from the
+figures of `stark-verifier.md` (second fixture):
+
+| | Now | By the three | What moves it |
+|---|---|---|---|
+| `_verifyInPlacePtr` | 382,067, 437 a turn | a and b do not apply (the counts are the proof's); c 10 to 20 a turn, 9,000 to 17,000, 2 to 5% | the jump in a turn: 437 to 338 by hand, about 86,000 |
+| `evalLinePolySwar` | 322,672, 135 a coefficient | b, if 64 is the configuration's: about 25 a turn, 30,000, 9%; at about 160 a coefficient it **still loses** | two residues to a word, none of the three |
+| `hash2` | 36,000, of which 24,668 stores, loads and their addresses | next to nothing: its reads are at constant addresses already | the stack: 919 stores to 73 with 16 places, 18,000 to 20,000 |
+
+So the three are worth 40,000 to 50,000 there, and the jump and the
+stack come first: the order in `stark-verifier.md`.
+
+**The source.** No transformation here rewrites a source. But
+`examples/sphincs` is already shaped for gas (`testing.md`, the open
+defects): a and b go in only when the plain source costs no more.

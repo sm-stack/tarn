@@ -688,9 +688,12 @@ selector, a value sent, data shorter than 36 bytes: run on each).
 
 `examples/sphincs` is the leanSPHINCS verifier (`LeanSphincsLayeredAsm.sol`:
 12,395 B, 466 hashes on a signature it accepts), whole, as one function:
-`verify` of `Sphincs/Verify.lean`, written as the scheme has it, and
-proved. `verify_bytecode` says the 3,850 bytes do on every call what the
-function says. The scheme's hash is `keccak256(P ‖ A ‖ M)[0:16]`: a tree's
+`verify` of `Sphincs/Verify.lean`, proved. Its source is not written as
+the scheme has it: a chain is a `choose` of four cases and not a loop
+(`chainIn`), a FORS tree's levels are written one by one (`forsLevel`), and
+four chains are a function (`chainBlock`), all three shapes for gas and a
+defect of the optimizer (`docs/design/testing.md`). `verify_bytecode`
+says the 3,850 bytes do on every call what the function says. The scheme's hash is `keccak256(P ‖ A ‖ M)[0:16]`: a tree's
 level hashes 64 bytes, a chain's step 48, a one-time leaf 1,056 and the
 encoding that takes the 48 nodes the FORS trees leave 804. A function
 says which bytes of which words a hash takes:

@@ -1481,3 +1481,25 @@ only if this one built. From the baseline alone: 219 and 291 sampled
 values for 128, bodies of 731,911 and 799,868 gas for 519,163, code of
 16,906 B and 16,454 B for 7,659 B; at the same bindings a gas, some
 28,000 and 31,000 bindings, further past the same two steps.
+
+## Defects open, 2026-12-09
+
+A source is not written for gas, and order that changes gas is a
+defect. Open ones:
+
+- **`examples/sphincs` is shaped for gas.** `chainIn` is a `choose`
+  of four cases where the scheme has a loop of at most three steps;
+  `forsTree` writes `forsLevel` nine times where the scheme has a
+  loop; `chainBlock` makes four chains a function. Closed when a
+  source with the loops, and no `chainBlock`, costs no more than this
+  one: the condition on which transformations a and b of `layout.md`
+  ("Against code assembled by hand") go in. The plain source is held
+  out and measured beside this one (`stark-verifier.md`).
+- **A test's polarity changes the code.** The first user's `pow` is
+  6,493 B written around its branch and 6,505 B as first written: the
+  same function with one test stated the other way. The optimizer
+  does not put a test into one form before it compares.
+
+Held-out functions that have a Makefile are checked by `make heldout`,
+which runs `check` in each `.context/heldout/*/` that has one and
+names none; it is not part of `make check`.

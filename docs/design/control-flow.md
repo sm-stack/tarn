@@ -469,3 +469,149 @@ the held-out artifacts 1.7 s and 1,758 MB (`rpow`), 2.1 s and 1,865 MB
 (the draw), 80 s and 2,994 MB (`_verify`). Lines: `Loop.lean` 182,
 `Refine.lean` 89, `Gen.lean` 181, `lower.rs` 70, `structured.rs` 80,
 `words.rs` 9.
+
+## Control flow in a turn: probed and designed, 2026-12-09
+
+Stage 2 of `stark-verifier.md`'s order. Nothing of this section was
+built when it was written; what was is recorded after it.
+
+### Three probes
+
+A1. **A turn with a JUMPI and a join, by hand.** Two codes written in
+instructions with their kernels of words, facts and plans, given to
+`Gen` as it is: `countOver` (a counted loop whose turn adds where a
+word is over a bound; `loop_to`) and `firstOver` of `tests/do`
+(`loop_stops`). Both are accepted with no change to `Check.lean`,
+`Loop.lean` or `Gen`: a turn is already a plan of its own, and a
+`FORK` with its `JOIN` in a turn is followed as anywhere.
+
+| | Mask (built) | Jump (by hand) | solc |
+|---|---|---|---|
+| `countOver`, mean of 5,000 | 579 | 510 (93 B; proof 1.1 s, 1,487 MB) | |
+| `firstOver`, mean of 5,000 | 700 | 512 (114 B; 1.4 s, 1,527 MB) | 696 |
+
+By `evmrun diff`; both theorems' axioms pinned. Scratch, not kept.
+
+A2. **Where the done word lives.** Two routes. Either the word stays
+in the kernel's state and leaves the stack (the code never begins a
+turn with it set, so it is the literal 0 at the head), or the kernel
+language's own `fail` (`Kernel.lean`: `Step.fail`, `Body.requires`)
+carries a failure through both layers. The first needs one lemma,
+`done_at`: at every head the code reaches the word is 0, from
+`frozen_turns`; proved in scratch in 2.0 s. The second was estimated
+at three times the lines. **Decided: the first.** The second waits
+for an error that carries arguments. Limits of the first: a revert's
+bytes are fixed in the kernel; a function that fails called from a
+turn is not in this stage.
+
+A3. **A loop on one side of a branch.** Two lines of the optimizer
+keep it out: `settled` moves the loop before the branch, and
+`steps_of` refuses "a loop inside a branch". With both off in a
+scratch copy, held-out `rpow` is 292 B for 309, proved (2.9 s,
+1,786 MB), agrees on 5,000 inputs and with the cost model; `x` 0 is
+75 gas for 7,807 and the mean 8,379 for 12,673. Not checked then:
+that every existing artifact is the same bytes without the two lines.
+
+### The design
+
+Three things, built in this order, a commit each.
+
+1. **An `if` in a turn as a jump.** No new rule (A1). The optimizer
+   lays a turn's word `ite` out as it does one outside a loop, sides
+   and a join, and keeps the mask where the cost model says so (below,
+   c).
+2. **A loop on a side stays on its side.** The two lines of A3.
+3. **A way out of the middle of a turn, and a REVERT in place.** New
+   rules, in `Loop.lean`, none in `Check.lean`:
+   - `under K n`: what node `n` is known to be below the forks passed,
+     `K` a list of facts. The answer to b, below.
+   - `leaveOk`: at a state in the turn, with `K`, the next of the done
+     component is not zero under `K`, and the exit's state is the
+     state there with the next of each component read under `K`.
+   - `loop_leaves`: a loop whose turn has such ways out. By
+     `frozen_turns` the turns left keep the state, so the exit holds
+     `wturns` of the whole count. With every way out a leave, the done
+     word is 0 at each head (`done_at`) and no place of the stack holds
+     it.
+   - `failOk` / `heldOk`: a leave whose done word is a literal of 2 or
+     more ends in a REVERT there, with the bytes the requirement after
+     the loop names for that literal: `FailsAt` at the point, `Held`
+     for the requirements before it.
+
+   Mutants each must refuse: a leave where the done word is 0 under
+   the facts (`leaveOk`); an exit that names the state before the turn
+   where the turn had changed it (`leaveOk`); a fact said of the other
+   side of its fork (`under`); a REVERT with another error's bytes
+   (`failOk`). Users, unrelated: `tests/do` (`firstOver`, `sumUntil`,
+   `mixUntil`) and held out the draw, `rpow`, `_verify`.
+
+Estimated lines, with stage 1c's ratio of written to estimated (1.8):
+2,500 to 4,300. A function that fails, called from a turn, would add
+550 to 900 and is the stage after.
+
+Estimated gas, counted by hand before building (the measured column is
+added when built): `rpow` a turn 160 to 175 where the bit is 0 and 265
+to 290 where it is 1, **losing** to Solady's 131 and 228 (the count
+this loop has and Solady's does not: out of this stage, and the row
+stays); the draw's turn 650 to 680 for 785; `_verify` a level 12,120
+to 12,180 for 19,405 to 19,501.
+
+### a. Does `loop_leaves` hold `loop_stops`?
+
+Yes. STOP is a leave at the first step of a turn whose one fact is
+that the done word is not zero: `keptAt` says exactly that the next of
+each component under that fact is the component, which is what
+`leaveOk` asks. So `loop_stops` becomes a case of `loop_leaves`
+proved from it, the plan's `STOP` a leave at step 0, and the loop
+rules stay two (`loop_to`, `loop_leaves`) instead of three. Tamper
+cases: STOP's four (two of `frozenOk`, the test's component, the
+exit's names) stay, since a loop that keeps its word on the stack (a
+mask kept by the cost model) still takes them, and the four above are
+added: four to eight, over two rules and not three. If the proof of
+the case is longer than `loop_stops` itself (182 lines), both stay as
+written and this paragraph is corrected.
+
+### b. `under` is of facts, and where a kind is added
+
+`K : List Known`, and `Known` an inductive with today two kinds: `nz
+n` (node `n` is not zero) and `zero n`. `Known.holds` says what one
+means of a machine; `under` reads a node through `K`: an `ite` whose
+test `K` settles is its arm, `iszero` of a settled node a literal,
+anything else itself. A fork gives its fact by `forkVal_to` as now.
+Stage 3's fact, `x + c ≤ y`, is a third constructor `le x c y`, and is
+added in three places, all in the one file: the constructor with its
+case of `holds`; `Known.of`, which reads a fork's node (`lt`, `gt` and
+their `iszero`) into the fact it gives; and the reader of an access
+that asks for it. `under`'s soundness is by cases on `holds` and does
+not change for a kind `under` does not read. `chooseOk` of
+`Check.lean` stays as it is, one fact at a join; `under` is used only
+where a turn leaves.
+
+### c. Counting the ways through a turn
+
+A turn with `k` choices has up to `2^k` ways, and `no_way_dearer` gave
+up on `exp64` for that. Here no way is listed:
+
+- The model's cost of a turn is kept as a tree: a choice is a node
+  with its two sides, what is between choices a number. The dearest
+  way and the cheapest are one walk of the tree (the sum of each
+  node's larger side, or smaller), linear in `k`.
+- A turn is built twice, every choice a mask and every choice a jump.
+  The jump form is kept if its dearest way is no dearer than the mask
+  form's one way, and its cheapest is cheaper. That is "no way dearer"
+  exactly, since the mask form has one way.
+- Up to `k = 4`, each choice is then tried back as a mask alone, in
+  the source's order, and a mask kept where the dearest way falls:
+  `k + 2` builds at most, six.
+- Past four, only the two forms are compared. Where the jump form's
+  dearest way is dearer, the mask form is kept: the turn's gas does
+  not depend on the data, and no call pays more than before.
+
+### Counted in the held-out verifier's source
+
+Of the 63 `for` of `WideFib/*.lean`, nine are a `while` written as a
+`for` with a `break` or `return` first in the turn, their count a
+bound and not the number of turns: `Domain.lean:33`, `Channel.lean:53`,
+`Fold.lean:196`, `Merkle.lean:39`, `Fri.lean:40` and `:45`,
+`Pcs.lean:67`, `:71` and `:79`. A loop with no count is out of this
+stage, and `rpow`'s row loses for it.
