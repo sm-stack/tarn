@@ -2323,3 +2323,137 @@ bytes: no wall for row 4. Not probed: 64 copies of a chain as 64
 segments with a hash each and a dispatch, which no file has yet; the
 nearest, `examples/sphincs` at 3,850 B with its four jumps by a
 table, builds in `make check` with the rest.
+
+## Rows 0, 2 and 3 of the plain `sphincs`, as they are built: designed 2026-12-09
+
+The aim of the stage: `.context/heldout/sphincs-plain` has its theorem
+as its source stands, and comes from 102,959 to 85,900 or less (the
+12,900 of row 2 and the 4,216 of row 3, both measured). Written before
+anything is built. Two things of the table above do not stand, and are
+said first.
+
+**Row 3 is not a transformation.** The reader already writes out an
+`iterate` whose count is written in the source: it keeps a loop only
+where the count is not known while it reads (`Read.lean`, where an
+`iterate` is read). The plain source's graph says so
+(`out/verify.graph`, counted by kind of node in each body): `forsTree`
+is ten hashes and no loop, and `layer8` nine hashes, 64 calls and no
+loop; the one loop of the kernel is `chain`'s. So there is no
+`unrollOk` to write, and what the 4,216 is was read wrongly from the
+two sources. Counted in the two graphs, a FORS tree of the plain
+source has 30 `or` and 20 shifts by a word where the shaped source has
+21 and 2, and one product, two differences and four `xor` fewer: 22
+operations a tree, 2.4 a level. They are the hand mask of the shaped
+source (`w = u * 0x40004`, then `(w >> lam) & mask` for the two fields
+of a level's address, where the scheme's text shifts and masks the
+index twice) and a level's number written as a literal. Recovering it
+is rewriting word arithmetic by what is known of a word's range (`u`
+is below 1024 where `forsTree` is called, which the function's body
+does not say): no general form of that is designed, and it is not
+built here. The reader's writing out, for the record, is not chosen by
+a cost model: a literal count is always written out.
+
+So the stage's figure is 102,959 less row 2, about 90,000 if row 2
+gives all of its estimate, and **85,900 is not expected to be reached**
+by what is built here.
+
+**Row 2 needs no rule of the checker.** The table names `inlineOk` in
+`Refine.lean`. A function written out where it is called is the same
+source read another way, and the reader already proves each reading
+against the function as written: `f.placed` (every function written
+out) and `f.by4` (a loop four turns at a time) are two, and the
+optimizer already keeps the cheapest of the forms it is given
+(`--form`, `<name>.form`). What is missing is a reading between
+"every function called" and "every function written out".
+
+### Row 0: a loop in a function that writes at an address
+
+- **General form.** `Gen.follow` meets a loop (`Plan.turns`) while it
+  follows a function given an address (`r.span`): the loop's parts,
+  the steps to it, its entry, the branch at its head, its turn and the
+  way back, are joined by the rules that carry a region (`seg_in`,
+  `forkVal_in`, `loop_in`), with what the region says of memory kept
+  through the loop. A loop that stops (`loop_stops`) and a call inside
+  such a function stay refused unless the plain source needs them.
+- **Rule.** None: `Gen` is not trusted, and the rules exist
+  (`Frame.lean`, `Call.lean`). If the loop's rule turns out not to
+  carry the region as it is, the lemma goes in `Loop.lean` beside it,
+  and is said in the record.
+- **Mutant.** No new rule, so no new refusal to show; the test
+  kernel's artifact gets the tamper cases of any artifact (an
+  instruction of the turn changed, a fact changed), which say `Gen`
+  still writes a file the checker judges.
+- **Users.** The plain `sphincs` (`chain`, and `layer8` once `chain`
+  is written out in it), held out; and a kernel under `tests/` with a
+  loop of hashes in a function whose result a hash takes.
+- **Lines.** 200 to 400 of `Gen.lean`, as the table has it.
+
+### Row 2: a function written out where it is called
+
+- **General form.** `plain_kernel f placing`: for each function `g`
+  marked `plain_fn` that `f` reaches, a kernel `f.placing.g` read from
+  `f` with `g` written out at each call and every other function
+  kept, with `f.placing.g.outcome` (or `denote`) stating `f`. The
+  source of the function is not touched: the line may stand in
+  another file of the package.
+- **Rule.** None in `Check.lean` or `Refine.lean`. The proof that the
+  kernel computes `f` is the reader's (`kernel_rfl` against the
+  function, `outcome_plain`), which Lean's kernel checks like every
+  other reading.
+- **Mutant.** None new for the same reason: a wrong reading does not
+  elaborate, and the artifact built from a form is checked against
+  that form's kernel like any. The test kernel's artifact has the
+  usual tamper cases.
+- **Users.** The plain `sphincs` (`chain` in `layer8`) and a kernel of
+  `tests/control` whose two functions cost differently placed and
+  called.
+- **Who chooses, and by what.** The optimizer: each form is laid out
+  and the one kept has the least gas on the costlier path plus its
+  bytes times 200 over the calls expected (`--runs`, 500 unless
+  given): a byte of code is 200 gas once. A form whose code is past
+  24,576 B (EIP-170) is no candidate. This is the measure of every
+  other choice of the optimizer, and nothing new.
+- **What it does not do.** The choice is per function, every call of
+  it or none; the forms are those with one function written out (and
+  `f.placed`, all): no pair is tried. A kernel written with `Build`
+  has no reader and gets nothing. A function with a loop is not
+  written out inside a loop's turn (a loop inside a loop is a loop in
+  a function).
+- **Lines.** 60 to 100 of `Read.lean`, 10 of `main.rs`, the test.
+
+**Considered and not adopted: a certificate.** The optimizer writes
+out calls on the source's graph before it lowers it, and hands over,
+beside the kernel written out, where each node came from; a rule
+`inlineOk` (`ownOk`, `copyOk`, `siteOk`, `bodyOk`, `kernelOk`) checks
+that every copy is its function's body on the call's arguments, and a
+theorem `inline_src` carries the outcome back to the source. Mutants
+it would refuse: a copy that reads another argument, a copy whose loop
+is on another body, a result taken from another node. It would choose
+call by call, propose its own candidates, and serve a kernel written
+with `Build`. Drafted to 660 lines of Lean, not compiled. Not adopted
+because it is a rule, with its soundness, for what the reader proves
+with none; it is the way if a choice per call is ever worth it.
+
+### What the same two give the Circle STARK verifier, estimated
+
+- **The evaluator's loops with a count in the source** (`for (i <
+  16)`, `for (k < 14)`): read from a Lean function over
+  `List.range 16`, they are written out today, always, and that is the
+  evaluator's trouble and not its gain: 20,120 bindings, about
+  175,000 B (`stark-verifier.md`). What it needs is the other way, a
+  loop kept as a loop over a state in memory, and then a cost model
+  that writes out only where the bytes pay: at 200 gas a byte over
+  500 calls a turn of 300 B written 16 times instead of once is 1,800
+  gas a call dearer, against about 40 a turn saved (the counter, the
+  test, the jump back, the index arithmetic), 640: kept as a loop.
+  Nothing of this stage changes that; row 3 as designed would not
+  have either.
+- **QM31 arithmetic called inside a loop's turn.** A call is about 30
+  gas (`stark-verifier.md`) beside 170 to 220 for a product: written
+  out, a product in a turn costs 14% to 18% less. In bytes a product
+  is about 150 B a site: a turn with six products, 16 turns a call,
+  saves 16 x 6 x 30 = 2,880 gas a call for 900 B, 360 gas a call:
+  written out. A sum of two elements (about 45 gas) is written out
+  wherever it is. This is `placing` on the product's function once
+  the evaluator is a loop; the choice per function is enough while a
+  function is either hot everywhere or nowhere.
