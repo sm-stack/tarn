@@ -16,3 +16,5 @@ import Adder.Expr
 import Adder.Read
 import Adder.ReadTest
 import Adder.PlainProps
+import Adder.Kernel
+import Adder.Bridge
