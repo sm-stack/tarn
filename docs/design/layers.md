@@ -271,3 +271,54 @@ kernel called once a level).
   it are `is` facts. The turns left are a word both sides agree on. A
   `Build` kernel marks its words by where it puts them (`loopOf n init
   winit`: residues, then words; `Turn.left` is the turns left).
+
+## The meaning the two layers are proved about, 2026-12-09
+
+- Both layers are proved about `Kernel.lean`'s language and no longer
+  about `Lang.lean`'s. `Kernel.lean` has `Lang.lean`'s nodes and, beside
+  them, a value that is an array, a loop that stops or fails, a function
+  that fails, a requirement in a body and a hash of parts placed at run
+  time. It is not trusted: `Lang.lean` did not change, a kernel written
+  with `Build` or read by the reader is still an `Adder.Compiled`, and
+  every final theorem is still stated in `Lang.lean`'s words. The reason
+  and the alternatives are in `stark-verifier.md`.
+- The checker's files (`Check`, `Sound`, `Loop`, `Frame`, `Call`,
+  `Dispatch`, `Refine`) are in `namespace Adder.Kernel`, so `Node`, `den`,
+  `Loops` and the rest are that file's; `Modulus` and what the reader's
+  files use stay in `Adder`. `Gen` sends the source kernel there by
+  `upNode`, `upBody` and `upReqs` (`Bridge.lean`), the artifact proves
+  the code against that, and its last step rewrites with `den_src` or
+  `outcome_src`, which say that a kernel sent there has the node values
+  and the outcome it has in `Lang.lean`. The bridge stays: it is how a
+  `Build` kernel's theorem is in the words its reader reads.
+- **What the checker takes is what it took.** The proofs speak of words:
+  `L.wturned` and `L.wcalled` are a loop's end and a function's results
+  as words, a body is `Body.plain nodes next` (no array, no requirement,
+  no stop), and `wturns`, `wapplied` are what such a body computes
+  (`KernelProps.lean`, where `loopsBelow_at` says the general loop of a
+  plain body is `wturns`). A node that only `Kernel.lean` has is refused
+  by having no rule: the step functions of `Check.lean` match the
+  instructions' nodes and fall to `none` on any other; the loop's entry,
+  the call and the upper check's rules match `.loop b c init [] (.word
+  j)`, `.call f args [] (.word j)` and their `.res` forms and are `false`
+  on any other shape; and every statement about a body asks
+  `bodyAt … = some (.plain nodes next)`, which a generated file proves
+  by `decide` and cannot for a body that stops, asks or holds an array.
+  A kernel's requirements reach the theorems only as `upReqs` of pairs,
+  so there is no `ran`. Soundness is closed by this and not by a
+  hypothesis: each rule theorem is proved for every list of nodes, and
+  says nothing where its check is false.
+- Not weakened: no Boolean check lost a conjunct. The patterns for a
+  loop and a call gained `[]` for the arrays and `.word` or `.res` for
+  what is taken, the span of a call's region is written with an
+  environment of words and no arrays, and nothing else in a check
+  changed (`git diff a3b6058 -- formal/Adder/Check.lean` is the
+  namespace, an import, the coercion of `Loops` onto `wturned` and one
+  qualified name). The 95 tamper files were generated again
+  and are the same lines but for their `open`, and all are refused.
+- What 1b cost in the library: 209 lines added and 196 removed over the
+  seven files, 90 and 54 in `Gen.lean`, and `KernelProps.lean` (463
+  lines). 800 to 1,300 was estimated for the seven files: the proofs
+  rested on `den_add` and its like and on `loopsBelow_at`, which were in
+  `Lang.lean` and have the same statements over the new meaning, so
+  most of `Sound.lean` went through on a change of namespace.

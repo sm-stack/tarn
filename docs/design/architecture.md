@@ -43,6 +43,10 @@ each was measured.
 ## Modules, crates, examples and tests
 
 - `formal/Adder/`: the Lean library. `Lang.lean` (the language and `eval`),
+  `Kernel.lean` (the language the checker is proved about: `Lang.lean`'s
+  and arrays, loops that stop or fail; not trusted), `Bridge.lean` (a
+  kernel of `Lang.lean` there has the outcome it has here),
+  `KernelProps.lean` (a node's word by its constructor, loops over words),
   `Build.lean` (writing a kernel with `do`), `Export.lean` (graph text),
   `Evm.lean` (opcode semantics with a program counter), `Trie.lean` (lookup
   the kernel evaluates quickly), `Check.lean` (the checker), `Sound.lean`
@@ -155,6 +159,11 @@ each was measured.
   in revm for the hashes).
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example, with its Makefile:
+  `meaning` (not of that shape: four kernels of `Kernel.lean`'s language
+  written by hand beside the functions they are to mean, `rpow`, a
+  tree's `_verify`, a sort with its duplicates dropped and a Merkle
+  layer, each with its function's outcome on sample calls by `decide`;
+  no code is compiled from them, so its Makefile has `lean` alone),
   `straight` (field arithmetic in a straight line: `mix`, sixteen wide
   constants each read twice, which do not all fit on the stack, so that
   the less read are kept in memory, the one artifact that takes

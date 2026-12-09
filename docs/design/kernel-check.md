@@ -118,3 +118,20 @@ they were):
   takes 19 s (1.4 s to read): four times the size, five and a half times
   as long, wherever the variables were bound. Lean's own elaboration of so
   long a function grows faster (0.9 s, then 10 s).
+
+## A generated file after the checker moved to `Kernel.lean`, 2026-12-09
+
+- Its head is `open Adder hiding <the names both languages have>` and
+  `open Adder.Kernel`: `Node`, `Body`, `den`, `loopsOf` and the rest are
+  then the checker's without overloads to resolve over a literal of
+  thousands of nodes. The final statement names `Lang.lean`'s with
+  `Adder.` before them, and is the same term as before.
+- The source's kernel enters as `(compile k).nodes.map upNode` (and
+  `bodies.map upBody`, `upReqs`), written the same way in every
+  statement so that they match syntactically; the last step is
+  `rw [← den_src μ cd (compile k)]` or `outcome_src`.
+- Measured before the move, on two artifacts, `lean -Dprofiler=true`:
+  the source's check with `map upNode` in it takes 6.30 s for 5.99 s
+  (1,761 nodes, 2,367 MB for 2,293) and, for a body of 2,189 nodes,
+  2.99 s for 2.75 s (2,033 MB for 1,953); the last step elaborates in
+  7 ms. A proof file as a whole is within a few percent of what it was.

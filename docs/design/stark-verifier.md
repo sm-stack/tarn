@@ -1631,6 +1631,116 @@ a whole `verify`, gas.
   grown by a constant a turn can be had without a lemma a loop.
 - `src_ok` with `up` in it.
 
+## Stages 1a and 1b: the checker proved over a language beside `Lang.lean`, 2026-12-09
+
+`Lang.lean` is left as it is. The meaning with arrays, loops that stop
+or fail and functions that fail is in `formal/Adder/Kernel.lean`, not
+trusted; the checker and its soundness are proved over it; and every
+final theorem is stated as it was. No source was added and no code
+changed by a byte. What the checker's files became is in `layers.md`,
+a generated file's new head and last line in `kernel-check.md`. No
+watched run was killed.
+
+**Memory.** The group of processes is now held to 12 GB as well as one
+process to 8 GB (the watch kills on either). `lake` has no option for
+its jobs; `LEAN_NUM_THREADS=3` in the environment of my runs lowers
+them. The same clean build of `tests/control`: 13 s with one process at
+1,802 MB and the group at 15,185 MB by default, 24 s with 1,821 MB and
+4,120 MB with it. A clean `make check` with it takes 1,328 s where the
+default took 1,245 s (that one after `Plain.lean` changed, so nearly
+clean), and its group peaks at 5.1 GB for 15.7 GB.
+
+**1a** (`c43249a`). `Kernel.lean` 389 lines, `Bridge.lean` 168,
+`tests/meaning` 392 and its Makefile 14: 963 for 500 to 800 estimated.
+The test is what was under-counted: the four functions and their
+kernels are 392 lines.
+
+- `Kernel.lean`: scratch's `Next.lean` with a loop and a call as one
+  constructor each and what is taken of them apart (`Out`: a word as a
+  residue, a word, an array), and `Compiled.asksAll`.
+- `Bridge.lean`: `up : Adder.Compiled → Kernel.Compiled` node by node
+  (`upNode`, a function over `Lang.lean`'s 22 constructors, no wrapper),
+  `outcome_old` and `den_old` about it, axioms `propext` and
+  `Quot.sound`. It built the first time from the scratch proof.
+- `tests/meaning`: `rpow`, `_verify`, the sort with `unique` and the
+  Merkle layer, each as a function and as a hand kernel; every sample
+  (12, 10, 9, 9 calls) by `decide +kernel`; `asksAll` takes the four
+  and refuses the three whose loops can fail once their `ran` is
+  taken out. Its build is 47 s and 5.2 GB in one process, which is
+  the kernel evaluating the functions' `for` loops: the dearest file
+  of `make rules` for what it shows, and the first to cut if it is in
+  the way.
+- Both files say at their head that they are not trusted and that no
+  final theorem is stated with their definitions.
+
+**The probe before 1b**, on a straight-line artifact of 1,761 source
+nodes (`mimc`) and on the largest proof file (`imt`, a body of 2,189),
+`lean -Dprofiler=true` under the watch:
+
+| | as it was | with `up` in it |
+|---|---|---|
+| `mimc`, the source's nodes against their trie | 5.99 s, 2,293 MB | 6.30 s, 2,367 MB |
+| `imt`, the source's two bodies | 2.75 s, 1,953 MB | 2.99 s, 2,033 MB |
+| the last step, rewriting with the bridge | | 7 ms in each |
+
+5 and 9% on the one check that changes, which is a few seconds of a
+file of one to two minutes: far under the 1.5 times at which the round
+was to stop. The statements match syntactically once the source is
+written `(compile k).nodes.map upNode` everywhere.
+
+**1b**, in three commits. It could not be cut finer with each passing
+`make check`: an artifact is stated against the library, so the
+checker's files, `Gen` and the generated files move together or the
+checker is kept twice.
+
+| Commit | What | `make check`, `LEAN_NUM_THREADS=3` |
+|---|---|---|
+| `a3b6058` | `KernelProps.lean` (463 lines): `den_add` and its like, loops and functions over words alone, the trie's lemmas; two statements for `Gen` in `Bridge.lean`. Nothing uses them | 468 s, 2,744 MB one process, 2,807 MB the group (little to rebuild) |
+| `3bab40d` | `Check`, `Sound`, `Loop`, `Frame`, `Call`, `Dispatch`, `Refine` in `namespace Adder.Kernel` (209 lines added, 196 removed); `Gen.lean` (90, 54); the 67 generated proof files | clean: 1,361 s, 4,944 MB, 5,300 MB. Before it, clean: 1,328 s, 4,989 MB, 5,078 MB |
+| this one | the record | none: documentation |
+
+The seven files were estimated at 800 to 1,300 lines and took 405
+changed. The estimate supposed the proofs unfolded `evalNode`; they
+rest on `den_add` and its like and on `loopsBelow_at`, which
+`KernelProps.lean` states again with the same hypotheses, so `Check`,
+`Loop`, `Frame` and nearly all of `Sound` went through on a namespace
+and seven renamings. What took proof: three lemmas about two
+environments that agree (an environment now has arrays, read by
+`avar`), the four about an outcome (a list of requirements is no
+longer a recursion over pairs: `outcomeOf_nil`, `outcomeOf_cons`), and
+`Refine`'s relation between bodies, restated for plain bodies. The
+reader's files (`Expr`, `Read`, `ReadTest`, `Build`, `Export`,
+`PlainProps`) were not edited.
+
+**The conditions at the end**, and what showed each:
+
+| Condition | Shown by |
+|---|---|
+| every `Statements.lean` as it was | `git diff a3b6058 3bab40d --stat -- '*Statements.lean'`: empty |
+| every code, fact, plan and gas file the same | `git status` after the regeneration and after `make check`: no path under an `artifacts/`; only `proofs` targets were run, never `regen` |
+| every final theorem the same term | a generated file's last statement differs only by `Adder.` before `den`, `loopsOf`, `noEnv`, `outcomeOf`, which its `open` now hides; each `Statements.lean` builds against it unedited, with its `#print axioms` pins |
+| every tamper refused | `make check` runs each directory's `tamper` and passed; the 95 tamper files written by the new `Gen` are the old ones' lines but for the `open` |
+| no check weaker | the diff of the checks is the patterns for a loop and a call (two more arguments, so fewer nodes match, not more) and the environment of a call's span; no conjunct was removed. `Check.lean`'s own diff is its namespace, an import, a coercion and one name |
+| `asksAll` run | in `Gen`, on `up (compile k)`, before anything is written; no kernel there is fails it, so its refusal is exercised only in `tests/meaning` |
+
+Times of writing the proof files again (`make proofs`, a directory): 2
+to 32 s, the largest process 2,440 MB. Of building them: `starknet`
+173 s (2,768 MB one process, 5,217 MB the group, the highest group),
+`imt` 134 s (2,986 MB, the highest process), `poseidon` 133 s, `mimc`
+110 s, `tests/control` 100 s for its whole `check`.
+
+**Not done, not known.**
+
+- The checker takes no new node. Stage 1c is the reader of `do` and
+  the first rules for a body that asks or stops.
+- `Gen`'s refusal on `asksAll` has no test of its own.
+- Whether the Boolean checks cost the kernel what they did was not
+  measured check by check; the clean `make check` is 2.5% slower
+  (1,361 s for 1,328 s), within what two runs differ by, and one
+  process peaks no higher.
+- `tests/meaning` holds samples, not proofs that a function is its
+  kernel.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
