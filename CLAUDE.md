@@ -18,9 +18,9 @@ Decisions already made; do not reopen them without being asked:
   is not involved.
 - Inlining into a Solidity contract through Yul `verbatim` is the opt-in
   form, for functions too small to pay for a call.
-- The verifier the language grows toward is the leanSPHINCS verifier, whole
-  in `examples/sphincs`: a benchmark problem. That it is EthLib's
-  definition is not begun.
+- The verifier the language grows toward is a Circle STARK verifier, to
+  be moved whole (`docs/design/stark-verifier.md`; its source stays under
+  `.context/heldout/stwo/`). `examples/sphincs` is a finished benchmark.
 - The EVM model is our own, in Lean core.
 - Control flow in the checker is segments between checker states, joined by
   proved rules: `seg_sound`, `forkVal_sound`, `choose_sound`, `ways_sound`,
