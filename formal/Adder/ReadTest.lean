@@ -291,7 +291,7 @@ plain_kernel bigField
 
 def natAdd (x y : Nat) : Nat := wmul (x + y) 3
 
-/-- error: the reader cannot read Nat.add _ _: it recurses on what is not known -/
+/-- error: the reader cannot read x + y: Nat's own arithmetic is read in a function that returns `May`. In any other write `wadd`, `wmul` or `wsub` -/
 #guard_msgs in
 plain_kernel natAdd
 
@@ -339,7 +339,7 @@ plain_kernel notNumber
 
 def pair (x : Nat) : Nat × Nat := (x, x)
 
-/-- error: the reader cannot read Adder.ReadTest.pair: it returns neither a number, a list of numbers nor an Outcome -/
+/-- error: the reader cannot read Adder.ReadTest.pair: it returns neither a number, a list of numbers, an Outcome nor a `May (List Nat)` -/
 #guard_msgs in
 plain_kernel pair
 
@@ -881,5 +881,130 @@ plain_kernel byTable unrolled 4
 /-- error: a loop is unrolled 2, 4, 8, ... turns at a time: 3 is no such number -/
 #guard_msgs in
 plain_kernel addUp unrolled 3
+
+/-! ### A function written with `do`
+
+A function that returns `May (List Nat)` is read as a `Dp` (`Do.lean`):
+`throw` under an `if` is a requirement, an `if` that assigns is joined
+before what follows it, and Nat's `+`, `*` and `-` are the word's where a
+bound says so. Its theorem states `Outcome.of` of the function. -/
+
+def guarded (cd : Call) (x y : Nat) : May (List Nat) := do
+  if callValue cd ≠ 0 then throw []
+  if x ≥ 2 ^ 64 then throw [1]
+  let mut acc := x + 5
+  if y < x then
+    acc := acc * 2
+  unless acc ≠ 7 do throw [2]
+  return [acc, x - y]
+
+plain_kernel guarded
+
+example (cd : Call) : outcome guarded.kernel cd = .of (guarded cd (cd 4) (cd 36)) := guarded.outcome cd
+
+/-- info: 'Adder.ReadTest.guarded.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms guarded.outcome
+
+/-- Which of a body's subtractions are a SUB with no choice, in order. -/
+def exacts : Dp → List Bool
+  | .ret _ => []
+  | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b => exacts b
+  | .nat .sub x _ _ b => x :: exacts b
+  | .nat _ _ _ _ b => exacts b
+  | .join _ a b _ rest => exacts a ++ exacts b ++ exacts rest
+
+/-- How many joins a body has, and how many times its rest is there: once. -/
+def joins : Dp → Nat
+  | .ret _ => 0
+  | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
+  | .join _ a b _ rest => 1 + joins a + joins b + joins rest
+
+-- With no requirement between them, `x - y` stops at 0 by a choice.
+example : exacts guarded.body = [false] ∧ joins guarded.body = 1 := by decide
+
+/-- After a requirement that the second is no larger it is a SUB. -/
+def taken (x y : Nat) : May (List Nat) := do
+  if x < y then throw [3]
+  return [x - y]
+
+plain_kernel taken
+
+example : exacts taken.body = [true] := by decide
+
+/-- Both sides return, one after a requirement of its own; and an `if`
+    inside a side. -/
+def twoEnds (x y : Nat) : May (List Nat) := do
+  if x = 0 then
+    if y = 0 then throw [4]
+    return [0]
+  else
+    let mut r := wmul x y
+    if wand r 1 ≠ 0 then
+      r := wadd r 1
+    return [r]
+
+plain_kernel twoEnds
+
+example : joins twoEnds.body = 2 := by decide
+
+/-! ### Refused, of a `do` function: an operation no bound holds to a word -/
+
+def looseSum (x y : Nat) : May (List Nat) := do
+  return [x + y]
+
+/-- error: the reader cannot read `x + y` in Adder.ReadTest.looseSum: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+#guard_msgs in
+plain_kernel looseSum
+
+def looseProduct (x n : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 64 then throw []
+  let size := n * 32
+  return [size * x]
+
+/-- error: the reader cannot read `size * x` in Adder.ReadTest.looseProduct: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+#guard_msgs in
+plain_kernel looseProduct
+
+/-- A bound a side of an `if` learns is not used on that side. -/
+def boundOnSide (x y : Nat) : May (List Nat) := do
+  let mut r := y
+  if x < 100 then
+    r := x * 3
+  return [r]
+
+/-- error: the reader cannot read `x * 3` in Adder.ReadTest.boundOnSide: no bound says it is the word's operation. A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub` -/
+#guard_msgs in
+plain_kernel boundOnSide
+
+/-! ### Refused, of a `do` function: its shape -/
+
+/-- The two sides return lists of different lengths. -/
+def twoLengths (x : Nat) : May (List Nat) := do
+  let mut r := x
+  if wlt x 5 ≠ 0 then
+    return [7]
+  else
+    r := wadd r 1
+  return [r, r]
+
+/-- error: the reader cannot read an `if` of a `do` function: one side gives 1 numbers to what follows and the other 2 -/
+#guard_msgs in
+plain_kernel twoLengths
+
+def boolTest (x : Nat) : May (List Nat) := do
+  if x % 2 == 0 then throw []
+  return [x]
+
+/-- error: the reader cannot read (_ % 2 == 0) = true: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`, and such tests with `¬`, `∨` or `∧` -/
+#guard_msgs (whitespace := lax) in
+plain_kernel boolTest
+
+def sumInLoop (n : Nat) : May (List Nat) := do
+  return [iterate n 0 fun _ acc => acc + 1]
+
+/-- error: the reader cannot read acc + 1 in a loop's body: Nat's own arithmetic is read outside loops -/
+#guard_msgs in
+plain_kernel sumInLoop
 
 end Adder.ReadTest

@@ -2,7 +2,8 @@
 
 `plain_kernel` and what it reads: the arithmetic of `Plain.lean`, loops
 (`iterate`), a loop taken several turns at a time, functions
-(`@[plain_fn]`), and a choice between outcomes.
+(`@[plain_fn]`), a choice between outcomes, and a function written
+with `do`.
 Moved from `CLAUDE.md` as it was written there; the figures are of when
 each was measured.
 
@@ -396,3 +397,94 @@ constant first", has what was changed and checked).
 - `wnot`, `2 ^ 256 - 1 - a`, has its constant first already. A user's
   own `wadd x c` with a large `c` second is the same defect in the
   user's text; `kernel_rfl` says so when it gives up.
+
+## A function written with `do`
+
+Built on 2026-12-09 (`Do.lean`, `Read.lean`; no trusted file changes:
+`May` and `Outcome.of` were added to `Plain.lean` before it). The reason
+is a verifier moved whole (`stark-verifier.md`, stage 1c-1): its source
+raises with `throw`, assigns under `if`, and counts with Nat's `+`.
+
+- What is read: a function that returns `May (List Nat)`. `if c then
+  throw data` and `unless c do throw data` are requirements; an `if`
+  whose sides assign, raise after a binding, or both return is a join;
+  a test is `<`, `≤`, `>`, `≥`, `=`, `≠` of two numbers and `¬`, `∨`,
+  `∧` of tests; Nat's `+`, `*`, `-` on numbers not known are bindings.
+  Everything the reader read before is read as before, a loop
+  (`iterate`) and a function kept as one among them.
+- Its theorem: `f.outcome : outcome f.kernel cd = Outcome.of (f cd (cd
+  4) …)`, and of the bytes `Runs cd code (.of (f cd …))`. What is read
+  of it is the function, `May` and `Outcome.of` in `Plain.lean`, Lean's
+  `do`, `if`, `throw` and Nat's operations: nothing of `Do.lean`.
+- A layer above `Prog`, which is untouched with `comp_ok`: `Dp`
+  (`ret`, `let_`, `nat`, `req`, `need`, `join`, `loop`, `call`) with
+  `Dp.run`, its meaning, and `Dp.prog`, the `Prog` it is read as.
+  `run_prog` (and `run_whole`, with the functions it calls) says
+  `Outcome.of` of the first is `Prog.out` of the second where `Dp.fits`
+  passes; `outcome_plain` does the rest as for any body.
+- The link is still by unfolding (`f.link`, `kernel_rfl`): `Dp.run` is
+  written with what follows a body as a function of the numbers it
+  gives, so a requirement is `ite c (.error data) rest` and a join `ite
+  c (a … K) (b … K)`, which is what Lean's `do` makes once its join
+  points (`__do_jp`, each a `have` of a function) are unfolded. A test
+  is decided by the instance Lean elaborates (`Cnd.dec`). `unless` is a
+  constructor of its own (`need`): `ite c rest (.error data)` is not
+  `ite (¬c) (.error data) rest` for Lean's kernel.
+- A join as a `Prog`: the test's word bound to a variable; each side's
+  bindings, the first side's first, a requirement of a side asked under
+  the tests around it (`guard`, as a choice's are); what the two sides
+  give, which are atoms, chosen pair by pair (`zipIte`); then the rest,
+  once. So `n` joins in a row are a body of the size of the function,
+  not 2^n ends. The variables of a `Dp` are numbered as these bindings
+  stand, which is how the reader numbers them as it goes: `Dp.prog`
+  renames nothing.
+- Nat's arithmetic: `Dp.fits` keeps a bound for each variable (`E.hi`:
+  a calldata word and the call's numbers below 2^256, a comparison
+  below 2, an AND below the smaller, a sum or a product by its
+  operands') and lowers a variable's where a requirement outside every
+  `if` passed (`learnB`). `a + b` is ADD and `a * b` MUL where the
+  bounds put the result below 2^256; `a - b` is SUB where a requirement
+  said `b ≤ a` of the two as atoms, and else `ite (lt a b) 0 (sub a
+  b)`, which is Nat's subtraction for words. An argument is bound to a
+  variable first, since a bound is of a variable.
+- Refused, each with a case in `ReadTest.lean`: a `+` or `*` no bound
+  holds to a word, with the operation as the function wrote it (`size *
+  x`) and what to do; the compiled term has no line of the source, so
+  the expression is what is named. Nat's arithmetic in a function that
+  does not return `May`, or in a loop's body; a test that is none of
+  those above (`x % 2 == 0`, a `Bool`); sides that return lists of
+  different lengths.
+- What it does not do. A bound learned on a side of an `if`, from a
+  requirement there or from the test, is not used on that side: `if x
+  < 100 then r := x * 3` is refused unless `x` is bounded before the
+  `if`. A `May` value that an `if` gives to a bind (a helper that ends
+  in `if … then pure a else throw e`, called in the middle of the
+  function) is not an `ite` at the head once unfolded, and is not read:
+  the `if` is written in the function. A side that returns while the
+  other goes on is refused. `f.link` is one equation still: where the
+  kernel compares a join's two sides it unfolds the rest once for each,
+  as recorded above for `Prog.join`; no function here is long enough
+  for it to show.
+- The test (`tests/do`): two of the examples' functions rewritten.
+  `calldata`'s `sumChecked` with `throw` and its offsets as `off + 4`,
+  `start + 31`, `first + n * 32`: the code and what the cost model says
+  of it are the example's byte for byte (246 B). `exp64`'s `powChecked`
+  with `pow`'s `if x = 0` as an `if` with `return` on each side: 6,493 B
+  for 6,505 B, 6,184 gas for 6,217 on the costlier path by the model,
+  the same on 5,512 edges and three sets of 5,000 inputs and 1,000 with
+  a value sent (mean gas 0.993 to 0.996 of the example's). Why not the
+  same bytes: a join tests the word of its test, ISZERO of `x` here
+  with the sides the other way round, where the example's choice tests
+  `x`; and the side's requirement stands at the join, before the other
+  side's bindings (node 20 of the graph for node 1,178).
+- The `if`s of a verifier's body (`tests/do/formal/Do/Layer.lean`, the
+  turn of `commitAndOpenTrees`' loop over inner layers with its arrays
+  left out: 4 `if`s, 3 join points in the `do` term, 10 ways through
+  with the rest read once a side): one join, the three requirements,
+  one end.
+- Measured: `Do.lean` checks in 4 s and 630 MB; `tests/do`'s whole
+  check 40 s, 2,383 MB in one process and 3,018 MB together.
+- Lines: `Do.lean` 1,328, `Read.lean` 380 more, `ReadTest.lean` 130.
+  `make rules` 164 s (2,446 MB, 4,674 MB together) and `make check` 774
+  s (3,044 MB, 5,097 MB together), each with three threads to a Lean
+  process and every Lean file built again.

@@ -60,6 +60,19 @@ are the call's two numbers, `keccakOf cd [(a, start, len), ...]` is the hash
 of bytes of words, and `keccak cd [a, b]` is the hash of two words
 (or of one).
 
+A function that returns `May (List Nat)` is written with `do`: `throw`
+raises the bytes of a revert, and its theorem is `f.outcome`, of
+`Outcome.of (f (cd 4) …)`. It is read as a `Dp` (`Do.lean`: `f.body`, with
+`f.fits`, that it passes, and `f.expr` the body made of it): `if c then
+throw data` and `unless c do throw data` are requirements, an `if` that
+assigns or raises on a side is joined before what follows it, which is
+read once, and Nat's `+`, `*` and `-` on numbers not known are the word's
+operations where the requirements before them bound what they take; where
+none does the reader refuses, with the operation. A test is `<`, `≤`, `>`,
+`≥`, `=` or `≠` of two numbers, and `¬`, `∨`, `∧` of tests. Not read: a
+`May` value given to a bind by an `if` that is not the function's own (a
+helper that returns by `if`), and Nat's arithmetic in a loop's body.
+
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
 `let`, a function and the arm of a `match` without substituting into them,
 and keeps an argument that is a function, or the rest of a body that may
@@ -68,6 +81,7 @@ reads and not with its square.
 -/
 import Lean
 import Adder.Expr
+import Adder.Do
 import Adder.PlainProps
 
 namespace Adder.Read
@@ -116,6 +130,16 @@ inductive Item where
   /-- A call of the function that is body `idx` of the kernel, on these
       `E`s. It binds its results, this many. -/
   | call (idx : Nat) (args : Array Expr) (results : Nat)
+  /-- Nat's own `+`, `*` or `-` of two `E`s, in a `do` function: a binding.
+      `exact` where a requirement before it said the second is no larger. -/
+  | nat (op : Name) (exact : Bool) (a b : Expr)
+  /-- `if c then throw data` of a `do` function, `c` a `Cnd`; with
+      `orElse`, `if c then ... else throw data`, which `unless` makes. -/
+  | throwIf (cnd : Expr) (data : List Nat) (orElse : Bool := false)
+  /-- An `if` of a `do` function whose sides go on with the same rest: the
+      `Cnd`, each side a `Dp`, and how many numbers each gives. It binds
+      its test, what the sides bind, and those numbers. -/
+  | join (cnd : Expr) (a b : Expr) (results : Nat)
 
 /-- The turns left, where a loop's body is read: a word. -/
 def turnsLeft : Expr := mkConst ``E.turns
@@ -205,6 +229,19 @@ structure Reading where
   /-- Every function is written out where it is called: the kernel with
       no function, which the optimizer lays out beside the one with. -/
   placed : Bool := false
+  /-- The function returns `May`: its body is a `Dp` (`Do.lean`). -/
+  may : Bool := false
+  /-- Where a side of an `if` of a `do` function is read: what was kept
+      for later before the side began. The side stops where it calls one. -/
+  stops : Option (Array MVarId) := none
+  /-- What the requirements passed so far say, outside every `if`: of two
+      atoms, that the first is not above the second. -/
+  facts : Array (Expr × Expr) := #[]
+  /-- Nat's operations read: the number of each one's binding, and how it
+      was written. -/
+  natural : Array (Nat × String) := #[]
+  /-- The name a number not known was bound under, for a refusal. -/
+  names : Std.HashMap MVarId Name := {}
 
 abbrev ReadM := StateRefT Reading MetaM
 
@@ -299,11 +336,61 @@ def assembleOnto (items : Array Item) (last : Expr) : MetaM Expr := do
       | .call idx args results =>
         pure (mkApp4 (mkConst ``Prog.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
           (mkRawNatLit results) prog)
+      | _ => throwError "the reader met an item of a `do` function in a body that is none"
   return prog
 
 /-- A body from its items, in order, and what it returns. -/
 def assemble (items : Array Item) (outs : List Expr) : MetaM Expr := do
   assembleOnto items (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) outs))
+
+/-- The body of a `do` function from its items, in order, and what it
+    gives at its end: the `Dp`. -/
+def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
+  let mut body := mkApp (mkConst ``Dp.ret) (← mkListLit (mkConst ``E) outs)
+  let nats (l : List Nat) : MetaM Expr := mkListLit (mkConst ``Nat) (l.map mkRawNatLit)
+  for item in items.reverse do
+    body ← match item with
+      | .bind value => pure (mkApp2 (mkConst ``Dp.let_) value body)
+      | .nat op exact a b => pure (mkApp5 (mkConst ``Dp.nat) (mkConst op) (bool exact) a b body)
+      | .throwIf cnd data orElse =>
+        pure (mkApp3 (mkConst (if orElse then ``Dp.need else ``Dp.req)) cnd (← nats data) body)
+      | .join cnd a b results => pure (mkApp5 (mkConst ``Dp.join) cnd a b (mkRawNatLit results) body)
+      | .loop count init words cw cr step =>
+        pure (mkAppN (mkConst ``Dp.loop) #[count, ← mkListLit (mkConst ``E) init.toList,
+          ← mkListLit (mkConst ``Bool) (words.toList.map bool), ← mkListLit (mkConst ``E) cw.toList,
+          ← mkListLit (mkConst ``E) cr.toList, step, body])
+      | .call idx args results =>
+        pure (mkApp4 (mkConst ``Dp.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
+          (mkRawNatLit results) body)
+      | .req .. => throwError "the reader cannot read `.require` in a function that returns `May`: it raises with `throw`"
+  return body
+
+/-- Nat's own operation a term is, on numbers: `+`, `*` or `-`. -/
+def naturalOp (v : Expr) : Option Name :=
+  let nat (i : Nat) : Bool := (v.getArg! i).isConstOf ``Nat
+  if v.getAppNumArgs == 6 && nat 0 && nat 1 && nat 2 then
+    if v.isAppOf ``HAdd.hAdd then some ``NOp.add
+    else if v.isAppOf ``HMul.hMul then some ``NOp.mul
+    else if v.isAppOf ``HSub.hSub then some ``NOp.sub
+    else none
+  else none
+
+/-- Whether an `E` is a variable, an argument or a number. -/
+def isAtom (e : Expr) : Bool := e.isAppOf ``E.var || e.isAppOf ``E.arg || e.isAppOf ``E.num
+
+/-- What a `Cnd` that did not hold says of two `E`s: the first is not
+    above the second (`Cnd.fails`). -/
+def failed (cnd : Expr) : Option (Expr × Expr) :=
+  let two (c : Expr) : Option (Expr × Expr) :=
+    if c.isAppOfArity ``Cnd.lt 2 || c.isAppOfArity ``Cnd.le 2 then some (c.appFn!.appArg!, c.appArg!) else none
+  if cnd.isAppOfArity ``Cnd.not 1 then two cnd.appArg!
+  else (two cnd).map fun (a, b) => (b, a)
+
+/-- Whether what is kept for later under this type gives a `May`: the
+    rest of a `do` function. -/
+def givesMay (type : Expr) : Bool :=
+  let result := type.getForallBody
+  result.isAppOf ``May || result.isAppOf ``Except
 
 /-- How many numbers a side of a choice returns: on its first way through,
     the others having been held to as many. -/
@@ -337,6 +424,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     if v.isMVar then head #[] v else return v
   | .letE _ type value body _ =>
     let x ← bind env (type.instantiateRev env) value
+    called x e.letName!
     head (env.push x) body
   | .lam .. | .forallE .. | .sort .. | .lit .. => return e.instantiateRev env
   | .proj _ i s =>
@@ -350,6 +438,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if isOperation name then return e.instantiateRev env
+      -- Nat's own arithmetic on what is not known: `nat` makes it a binding.
+      if (naturalOp e).isSome && !known (e.instantiateRev env) then return e.instantiateRev env
       -- A loop, unless the number of turns is known: then it is written out.
       if name == ``iterate && args.size == 4 && !known (args[1]!.instantiateRev env) then return ← loop env args
       if name == ``Outcome.require && args.size == 3 then
@@ -367,7 +457,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       -- A choice between outcomes by what is not known: one by what is
       -- known is Lean's to take, below, whatever it is written with.
       if name == ``_root_.ite && args.size == 5 && !known (args[1]!.instantiateRev env) then
-        if (← whnf (args[0]!.instantiateRev env)).isConstOf ``Outcome then return ← choice env args
+        let type ← whnf (args[0]!.instantiateRev env)
+        if type.isConstOf ``Outcome then return ← choice env args
+        if type.isAppOf ``Except then return ← mayIf env args
       if (← getEnv).find? name matches some (.ctorInfo _) then return e.instantiateRev env
       if let some info ← getMatcherInfo? name then return ← arm env name us info args
       if known e then return e
@@ -392,14 +484,18 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         head #[] next
       | _ => refuse (mkAppN fn args)
     | .mvar m =>
-      if let some (kept, term) := (← get).later[m]? then return ← enter kept term env args 0
+      if let some (kept, term) := (← get).later[m]? then
+        if ← stopsAt m then return ← stopped env fn args
+        return ← enter kept term env args 0
       if args.isEmpty then return e else refuse (mkAppN fn (args.map (·.instantiateRev env)))
     | _ =>
       -- The function is itself to be worked out: a variable, a projection.
       let f ← if let .bvar i := fn then pure (env[env.size - 1 - i]?.getD fn) else head env fn
       if args.isEmpty then return f
       if let .mvar m := f then
-        if let some (kept, term) := (← get).later[m]? then return ← enter kept term env args 0
+        if let some (kept, term) := (← get).later[m]? then
+          if ← stopsAt m then return ← stopped env f args
+          return ← enter kept term env args 0
       unless f.isLambda || f.getAppFn.isConst do refuse (mkAppN f (args.map (·.instantiateRev env)))
       head #[] (mkAppN f (args.map (·.instantiateRev env)))
 
@@ -444,6 +540,177 @@ partial def choice (env : Array Expr) (args : Array Expr) : ReadM Expr := do
       }and the other {returned b}"
   return mkApp4 (mkConst ``Prog.choice) (bool ne) c a b
 
+/-- Notes the name `x`, a number not known, was bound under. -/
+partial def called (x : Expr) (n : Name) : ReadM Unit := do
+  if let .mvar m := x then
+    unless n.hasMacroScopes || (← get).names.contains m do
+      modify fun s => { s with names := s.names.insert m n }
+
+/-- A term as its function wrote it, as far as that is known: each number
+    not known under the name it was bound with. -/
+partial def written (e : Expr) : ReadM String := do
+  let names := (← get).names
+  let shown := e.replace fun x =>
+    if x.isMVar then some (mkConst ((names[x.mvarId!]?).getD `_)) else none
+  return toString (← withOptions (pp.fieldNotation.set · false) (ppExpr shown))
+
+/-- Whether a side of an `if` being read stops at what was kept under `m`. -/
+partial def stopsAt (m : MVarId) : ReadM Bool := do
+  match (← get).stops with
+  | some kept => return kept.contains m && givesMay (← m.getType)
+  | none => return false
+
+/-- A side of an `if` of a `do` function has come to the rest of the
+    function, kept under `fn`: the call of it, each number it is given
+    under a name, for the `if` to join. -/
+partial def stopped (env : Array Expr) (fn : Expr) (args : Array Expr) : ReadM Expr := do
+  let mut given := #[]
+  for arg in args do
+    let arg := arg.instantiateRev env
+    if (← whnf (← inferType arg)).isConstOf ``Nat then given := given.push (← atomOf (← nat #[] arg))
+    else given := given.push arg
+  return mkAppN fn given
+
+/-- A number as an atom not known: a variable, an argument or a number
+    as it is, and anything else under a new binding. -/
+partial def atomOf (v : Expr × Bool) : ReadM Expr := do
+  let (e, field) := v
+  if isAtom e then return ← newAtom e field
+  let d := (← get).depth
+  modify fun s => { s with items := s.items.push (.bind e), depth := d + 1 }
+  newAtom (mkApp (mkConst ``E.var) (mkRawNatLit d)) field
+
+/-- The test of an `if` of a `do` function as a `Cnd`: `<`, `≤`, `=` and
+    `≠` of two numbers, the same turned round, and `¬`, `∨` and `∧` of tests. -/
+partial def test (p : Expr) : ReadM Expr := do
+  let how := "a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`, and such tests with `¬`, `∨` or `∧`"
+  let two (ctor : Name) (a b : Expr) : ReadM Expr := do
+    unless (← whnf (← inferType a)).isConstOf ``Nat do refuse p how
+    return mkApp2 (mkConst ctor) (← nat #[] a).1 (← nat #[] b).1
+  let args := p.getAppArgs
+  if p.isAppOfArity ``Not 1 then return mkApp (mkConst ``Cnd.not) (← test p.appArg!)
+  if p.isAppOfArity ``Or 2 then return mkApp2 (mkConst ``Cnd.or) (← test args[0]!) (← test args[1]!)
+  if p.isAppOfArity ``And 2 then return mkApp2 (mkConst ``Cnd.and) (← test args[0]!) (← test args[1]!)
+  if p.isAppOfArity ``Ne 3 then return mkApp (mkConst ``Cnd.not) (← two ``Cnd.eq args[1]! args[2]!)
+  if p.isAppOfArity ``Eq 3 then return ← two ``Cnd.eq args[1]! args[2]!
+  if p.isAppOfArity ``LT.lt 4 then return ← two ``Cnd.lt args[2]! args[3]!
+  if p.isAppOfArity ``LE.le 4 then return ← two ``Cnd.le args[2]! args[3]!
+  if p.isAppOfArity ``GT.gt 4 then return ← two ``Cnd.lt args[3]! args[2]!
+  if p.isAppOfArity ``GE.ge 4 then return ← two ``Cnd.le args[3]! args[2]!
+  refuse p how
+
+/-- The bytes a `throw` raises, where a side of an `if` is nothing else. -/
+partial def thrown (v : Expr) : ReadM (Option (List Nat)) := do
+  unless v.isAppOfArity ``Except.error 3 do return none
+  let bytes := v.appArg!
+  unless known bytes do refuse bytes "the bytes of a revert are fixed"
+  try return some (← unsafe evalExpr (List Nat) (mkApp (mkConst ``List [Level.zero]) (mkConst ``Nat)) bytes)
+  catch _ => refuse bytes
+
+/-- A side of an `if` of a `do` function, read as a body of its own after
+    the bindings before it: its items, and how it ends. It ends in bytes
+    raised; or at the rest of the function, with the call of it; or in
+    the numbers the function returns. Each number given is an atom. -/
+partial def sideOf (env : Array Expr) (e : Expr) :
+    ReadM (Array Item × Option (List Nat) × Option Expr × Array Expr) := do
+  let outer ← get
+  set { outer with items := #[], stops := some (outer.later.toArray.map fun (kept : MVarId × Array Expr × Expr) => kept.1) }
+  let v ← head env e
+  -- A side with nothing not known in it is Lean's to work out.
+  let v ← if v.hasExprMVar then pure v else whnf v
+  let mut (raised, rest, outs) := (none, none, #[])
+  if let some data ← thrown v then raised := some data
+  else if v.getAppFn.isMVar && (← get).later.contains v.getAppFn.mvarId! then
+    rest := some v
+    for arg in v.getAppArgs do
+      if arg.isMVar && (← get).atoms.contains arg.mvarId! then outs := outs.push (← nat #[] arg).1
+  else if v.isAppOfArity ``Except.ok 3 then
+    for item in ← items (← head #[] v.appArg!) do
+      let atom ← if isAtom item then pure item else do
+        let d := (← get).depth
+        modify fun s => { s with items := s.items.push (.bind item), depth := d + 1 }
+        pure (mkApp (mkConst ``E.var) (mkRawNatLit d))
+      outs := outs.push atom
+  else refuse v "a side of an `if` of a `do` function raises, returns, or goes on with the rest of the function"
+  let inner ← get
+  set { inner with items := outer.items, stops := outer.stops }
+  return (inner.items, raised, rest, outs)
+
+/-- An `if` of a `do` function by a test not known, `args` being those of
+    the `ite`. A side that only raises makes it a requirement, and the
+    other side is read on. Else the two sides are joined: each is a body
+    of its own, what they give is chosen by the test, and the rest of the
+    function is read once, with those numbers. -/
+partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
+  let cnd ← test (args[1]!.instantiateRev env)
+  let before ← get
+  let d := before.depth
+  let top := before.stops.isNone && before.level == 0
+  -- What a requirement that passed says, outside every `if`.
+  let learn (c : Expr) : ReadM Unit := do
+    if let some (s, g) := failed c then
+      if top && isAtom s && isAtom g then modify fun st => { st with facts := st.facts.push (s, g) }
+  let require (orElse : Bool) (data : List Nat) (other : Expr) : ReadM Expr := do
+    modify fun s => { s with items := s.items.push (.throwIf cnd data orElse) }
+    learn (if orElse then mkApp (mkConst ``Cnd.not) cnd else cnd)
+    head env other
+  -- The test is a variable of the join; a requirement has none.
+  modify fun s => { s with depth := d + 1 }
+  let (ia, ra, ka, oa) ← sideOf env args[3]!
+  if let (some data, true) := (ra, ia.isEmpty) then
+    modify fun s => { s with depth := d }
+    return ← require false data args[4]!
+  let (ib, rb, kb, ob) ← sideOf env args[4]!
+  if let (some data, true) := (rb, ib.isEmpty) then
+    -- `if c then ... else throw`: the first side is read again, as the rest.
+    let after ← get
+    set { before with atoms := after.atoms, later := after.later, names := after.names }
+    return ← require true data args[3]!
+  -- A side that raises after bindings gives numbers no one reads.
+  let never := mkApp2 (mkConst ``Cnd.eq) (mkApp (mkConst ``E.num) (mkRawNatLit 0)) (mkApp (mkConst ``E.num) (mkRawNatLit 0))
+  let m := if ra.isSome then ob.size else oa.size
+  let zeros := (Array.replicate m (mkApp (mkConst ``E.num) (mkRawNatLit 0))).toList
+  let body (items : Array Item) (raised : Option (List Nat)) (outs : Array Expr) : ReadM Expr :=
+    match raised with
+    | some data => assembleDp (items.push (.throwIf never data)) zeros
+    | none => assembleDp items outs.toList
+  if ra.isSome && rb.isSome then
+    refuse (mkAppN (mkConst ``_root_.ite [1]) (args.map (·.instantiateRev env))) "both sides raise after bindings"
+  unless ra.isSome || rb.isSome || oa.size == ob.size do
+    throwError "the reader cannot read an `if` of a `do` function: one side gives {oa.size} numbers {""
+      }to what follows and the other {ob.size}"
+  match ka, kb with
+  | some x, some y =>
+    unless x.getAppFn == y.getAppFn do
+      throwError "the reader cannot read an `if` of a `do` function: its sides go on differently"
+  | some _, none | none, some _ =>
+    unless ra.isSome || rb.isSome do
+      throwError "the reader cannot read an `if` of a `do` function: one side returns and the other goes on. {""
+        }Return after the `if`, or on both sides"
+  | none, none => pure ()
+  let a ← body ia ra oa
+  let b ← body ib rb ob
+  let db := (← get).depth
+  let mut chosen := #[]
+  for j in [:m] do chosen := chosen.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (db + j))) false)
+  modify fun s => { s with items := s.items.push (.join cnd a b m), depth := db + m }
+  match ka.orElse fun _ => kb with
+  | some call =>
+    -- The rest, once: each number a side gave is the one chosen.
+    let mut j := 0
+    let mut given := #[]
+    for arg in call.getAppArgs do
+      if arg.isMVar && (← get).atoms.contains arg.mvarId! then
+        given := given.push chosen[j]!
+        j := j + 1
+      else given := given.push arg
+    head #[] (mkAppN call.getAppFn given)
+  | none =>
+    -- Both sides return: the function returns what is chosen.
+    let list ← mkListLit (mkConst ``Nat) chosen.toList
+    return mkApp3 (mkConst ``Except.ok [0, 0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
+      (mkApp (mkConst ``List [0]) (mkConst ``Nat)) list
+
 /-- The body of the function `f` (bound in `fenv`), its parameters bound to
     the arguments from number `i` on (bound in `aenv`). -/
 partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Array Expr) (i : Nat) :
@@ -453,6 +720,7 @@ partial def enter (fenv : Array Expr) (f : Expr) (aenv : Array Expr) (args : Arr
   | .mdata _ b => enter fenv b aenv args i
   | .lam _ type body _ =>
     let x ← bind aenv (type.instantiateRev fenv) args[i]!
+    called x f.bindingName!
     enter (fenv.push x) body aenv args (i + 1)
   | _ =>
     let g ← head fenv f
@@ -575,6 +843,23 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   let v ← head env e
+  -- Nat's own `+`, `*` or `-`: a binding of a `do` function, which `Dp.fits`
+  -- holds to the word's operation by a bound.
+  if let some op := naturalOp v then
+    if v.hasExprMVar then
+      let shown ← written v
+      unless (← get).may do
+        throwError "the reader cannot read {shown}: Nat's own arithmetic is read in a function that returns {""
+          }`May`. In any other write `wadd`, `wmul` or `wsub`"
+      if (← get).level > 0 then
+        throwError "the reader cannot read {shown} in a loop's body: Nat's own arithmetic is read outside loops"
+      let (a, _) ← nat #[] (v.getArg! 4)
+      let (b, _) ← nat #[] (v.getArg! 5)
+      let exact := op == ``NOp.sub && (← get).facts.contains (b, a)
+      let d := (← get).depth
+      modify fun s => { s with items := s.items.push (.nat op exact a b), depth := d + 1,
+                               natural := s.natural.push (d, shown) }
+      return (mkApp (mkConst ``E.var) (mkRawNatLit d), false)
   -- What is read of the call the function is given.
   if v.isAppOfArity ``Call.word 2 then
     unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
@@ -791,7 +1076,7 @@ end
 
 /-- What kind of function the reader is given. -/
 inductive Kind where
-  | number | list | outcome
+  | number | list | outcome | may
   deriving DecidableEq
 
 /-- Whether the function `name` takes the call first, how many numbers it
@@ -808,27 +1093,75 @@ def signature (name : Name) : MetaM (Bool × Nat × Kind) := do
     let result ← whnf result
     if result.isConstOf ``Nat then return (call, numbers.size, .number)
     if result.isConstOf ``Outcome then return (call, numbers.size, .outcome)
+    if result.isAppOfArity ``Except 2 then
+      let words (t : Expr) : MetaM Bool := do
+        let t ← whnf t
+        return t.isAppOfArity ``List 1 && (← whnf t.appArg!).isConstOf ``Nat
+      if (← words result.appFn!.appArg!) && (← words result.appArg!) then return (call, numbers.size, .may)
     if result.isAppOfArity ``List 1 && (← whnf result.appArg!).isConstOf ``Nat then return (call, numbers.size, .list)
-    throwError "the reader cannot read {name}: it returns neither a number, a list of numbers nor an Outcome"
+    throwError "the reader cannot read {name}: it returns neither a number, a list of numbers, an Outcome nor a `May (List Nat)`"
+
+/-- The body of a function that returns `May`, read from the call of it:
+    its modulus, the functions it calls and its `Dp`. Where `Dp.fits`
+    refuses one of Nat's operations, that is said here, with the operation. -/
+def readMay (name : Name) (call : Expr) : ReadM Expr := do
+  let v ← head #[] call
+  let v ← if v.hasExprMVar then pure v else whnf v
+  unless v.isAppOfArity ``Except.ok 3 do
+    refuse v "a function that returns `May` ends in the numbers it returns"
+  let body ← assembleDp (← get).items (← items (← head #[] v.appArg!))
+  let m := (← get).modulus.getD P
+  for c in (← get).residues do
+    unless c < m do
+      throwError "the reader cannot read a loop: its state holds the number {c}, which is not below the modulus {m}"
+  let nat := Lean.mkConst ``Nat
+  let fnType := mkApp2 (mkConst ``Prod [0, 0]) nat (mkApp2 (mkConst ``Prod [0, 0]) nat (mkConst ``Prog))
+  let fns := (← get).fns.toList.map fun (_, idx, k, _, fnBody) =>
+    mkApp4 (mkConst ``Prod.mk [0, 0]) nat (mkApp2 (mkConst ``Prod [0, 0]) nat (mkConst ``Prog)) (mkRawNatLit idx)
+      (mkApp4 (mkConst ``Prod.mk [0, 0]) nat (mkConst ``Prog) (mkRawNatLit k) fnBody)
+  let fns ← mkListLit fnType fns
+  -- The first of Nat's operations no bound holds to a word.
+  let unfit := mkAppN (mkConst ``Dp.unfit) #[mkConst ``Bool.true, body, mkApp (Lean.mkConst ``Trie.nil) nat,
+    mkApp (mkConst ``List.nil [0]) (mkApp2 (mkConst ``Prod [0, 0]) (mkConst ``E) (mkConst ``E)), mkRawNatLit 0]
+  let found ← try unsafe evalExpr (Option Nat) (mkApp (mkConst ``Option [0]) nat) unfit
+    catch e => throwError "the reader could not run `Dp.unfit` on the body of {name}: {e.toMessageData}"
+  if let some d := found then
+    let shown := ((← get).natural.find? (·.1 == d)).map (·.2) |>.getD s!"binding {d}"
+    throwError "the reader cannot read `{shown}` in {name}: no bound says it is the word's operation. {""
+      }A sum or a product must be below 2^256 by what bounds its operands, and what is subtracted from must be: {""
+      }bound them with a requirement before it (`if x ≥ 2 ^ 64 then throw ...`), or write `wadd`, `wmul`, `wsub`"
+  let listType := mkApp (mkConst ``List [0]) fnType
+  return mkApp4 (mkConst ``Prod.mk [0, 0]) nat (mkApp2 (mkConst ``Prod [0, 0]) listType (mkConst ``Dp)) (mkRawNatLit m)
+    (mkApp4 (mkConst ``Prod.mk [0, 0]) listType (mkConst ``Dp) fns body)
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
 def readFunction (name : Name) (placed : Bool := false) : MetaM Expr := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
-    modify fun s => { s with placed := placed }
+    modify fun s => { s with placed := placed, may := kind == .may }
     let mut params := #[]
     if call then
       let given ← mkFreshExprMVar (mkConst ``Call) .syntheticOpaque
       modify fun s => { s with call := some given }
       params := #[given]
+    let binders ← forallTelescope (← getConstInfo name).type fun xs _ => xs.mapM fun x => x.fvarId!.getUserName
     for i in [:arity] do
-      params := params.push (← newAtom (mkApp (mkConst ``E.arg) (mkRawNatLit (4 + 32 * i))) false)
+      let arg := mkApp (mkConst ``E.arg) (mkRawNatLit (4 + 32 * i))
+      -- In a `do` function an argument is a variable: a requirement bounds one.
+      let x ← if kind == .may then do
+          let d := (← get).depth
+          modify fun s => { s with items := s.items.push (.bind arg), depth := d + 1 }
+          newAtom (mkApp (mkConst ``E.var) (mkRawNatLit d)) false
+        else newAtom arg false
+      called x binders[params.size]!
+      params := params.push x
     let call := mkAppN (mkConst name) params
+    if kind == .may then return ← readMay name call
     let last ← match kind with
       | .number => pure (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) [(← nat #[] call).1]))
       | .list => pure (mkApp (mkConst ``Prog.ret) (← mkListLit (mkConst ``E) (← items (← head #[] call))))
-      | .outcome => side #[] call
+      | .outcome | .may => side #[] call
     let mut prog ← assembleOnto (← get).items last
     -- The functions first, each after those it calls.
     for (_, idx, k, _, body) in (← get).fns.reverse do
@@ -842,6 +1175,14 @@ def readFunction (name : Name) (placed : Bool := false) : MetaM Expr := do
 
 elab "reify% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f)
+
+/-- The same for a function that returns `May`: its modulus, the functions
+    it calls and its `Dp`. -/
+elab "reify_may% " f:ident : term => do
+  readFunction (← realizeGlobalConstNoOverloadWithInfo f)
+
+elab "reify_may_placed% " f:ident : term => do
+  readFunction (← realizeGlobalConstNoOverloadWithInfo f) true
 
 /-- The same with every function written out where it is called. -/
 elab "reify_placed% " f:ident : term => do
@@ -971,13 +1312,26 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     if kind == .number then `([$call]) else pure call
   let value ← valueOf fn
   let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
-  if placed then
+  let (body, fns, fits) := (part `body, part `fns, part `fits)
+  if kind == .may then
+    if placed then
+      elabCommand (← `(set_option maxRecDepth 1000000 in
+        def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_may_placed% $fn))
+    else
+      elabCommand (← `(set_option maxRecDepth 1000000 in
+        def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_may% $fn))
+  else if placed then
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placed% $fn))
   else
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify% $fn))
   -- What the reader refuses is said once.
   if (← get).messages.hasErrors then return false
-  elabCommand (← `(def $expr : Adder.Prog := ($read).2))
+  if kind == .may then
+    elabCommand (← `(def $fns : List (Nat × Nat × Adder.Prog) := ($read).2.1))
+    elabCommand (← `(def $body : Adder.Dp := ($read).2.2))
+    elabCommand (← `(def $expr : Adder.Prog := Adder.Dp.whole $fns $body))
+  else
+    elabCommand (← `(def $expr : Adder.Prog := ($read).2))
   -- The modulus the reader found, written out from here on.
   let modulus ← liftTermElabM do
     unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (under ++ `read)))
@@ -989,29 +1343,46 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
   unless passes do
     throwError "the reader read {name} as a body that does not pass `Prog.checked` (Expr.lean)"
   let meaning ← if kind == .outcome then `(Adder.Prog.out) else `(Adder.Prog.den)
-  elabCommand (← `(set_option maxRecDepth 1000000 in
-    kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.noFns Adder.Trie.nil 0 0 = $value))
+  if kind == .may then
+    -- The function is its `Dp`, by unfolding; the `Dp` passes; and so it is the body.
+    elabCommand (← `(set_option maxRecDepth 1000000 in
+      kernel_rfl $link : ∀ $cd : Adder.Call,
+        Adder.Dp.run $m $cd $body (Adder.fnsOf $m $cd $fns Adder.noFns) Adder.Trie.nil 0 0 (fun vs => Except.ok vs) = $value))
+    if (← get).messages.hasErrors then return false
+    elabCommand (← `(set_option maxRecDepth 1000000 in
+      theorem $fits : Adder.Dp.fits true $body Adder.Trie.nil [] 0 = true := by decide +kernel))
+  else
+    elabCommand (← `(set_option maxRecDepth 1000000 in
+      kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.noFns Adder.Trie.nil 0 0 = $value))
   -- Where the kernel did not finish, that is said once.
   if (← get).messages.hasErrors then return false
   elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
-  let (meant, proved, what) ← if kind == .outcome then pure (← `(Adder.outcome), ← `(Adder.outcome_plain), part `outcome)
+  let (meant, proved, what) ← if kind == .outcome || kind == .may then pure (← `(Adder.outcome), ← `(Adder.outcome_plain), part `outcome)
     else pure (← `(Adder.denote), ← `(Adder.denote_plain), part `denote)
+  -- Of a `do` function the theorem says what a call of it does: `Outcome.of`.
+  let tied ← if kind == .may then
+      `(($proved $m $cd $expr $checked).trans
+        ((Adder.run_whole $m $cd $fns $body $fits).symm.trans (congrArg Adder.Outcome.of ($link $cd))))
+    else `(($proved $m $cd $expr $checked).trans ($link $cd))
+  let outcomeOf (v : Term) : CommandElabM Term := if kind == .may then `(Adder.Outcome.of $v) else pure v
+  let value ← outcomeOf value
   match say with
   | none =>
     elabCommand (← `(theorem $what ($cd : Adder.Call) : $meant $kernel $cd = $value :=
-      ($proved $m $cd $expr $checked).trans ($link $cd)))
+      $tied))
   | some (stated, same) =>
     -- The same of the function it is.
     let g := mkIdent `g
-    let (said, as_) := (← valueOf (mkIdent (`_root_ ++ stated)), ← valueOf g)
+    let (said, as_) := (← outcomeOf (← valueOf (mkIdent (`_root_ ++ stated))), ← outcomeOf (← valueOf g))
     elabCommand (← `(theorem $what ($cd : Adder.Call) : $meant $kernel $cd = $said :=
       Eq.mp (congrArg (fun $g => $meant $kernel $cd = $as_) $(mkIdent (`_root_ ++ same)))
-        (($proved $m $cd $expr $checked).trans ($link $cd))))
+        $tied))
   -- A body with a function of its own starts with one.
   liftTermElabM do
     let body ← whnf (mkProj ``Prod 1 (← whnf (mkConst (under ++ `read))))
+    if kind == .may then return (← whnf (mkProj ``Prod 0 body)).isAppOf ``List.cons
     return body.isAppOf ``Adder.Prog.fn
 
 /-- Declares what the module's header lists, for the function `f`; and

@@ -59,7 +59,9 @@ each was measured.
   `Dispatch.lean` (the rules for a contract of several functions),
   `Plain.lean` (the arithmetic of a kernel written as a function),
   `Expr.lean` (such a function as a body and as nodes, and that they
-  agree), `Read.lean` (untrusted: reads the function, `plain_kernel`),
+  agree), `Do.lean` (untrusted: the body of a function written with `do`, and
+  that it is such a body where its arithmetic is bounded), `Read.lean`
+  (untrusted: reads the function, `plain_kernel`),
   `ReadTest.lean` (what the reader reads and what it refuses),
   `PlainProps.lean` (what `Plain.lean`'s definitions come to, for proofs
   about functions written with them, and a loop taken several turns at
@@ -164,6 +166,11 @@ each was measured.
   tree's `_verify`, a sort with its duplicates dropped and a Merkle
   layer, each with its function's outcome on sample calls by `decide`;
   no code is compiled from them, so its Makefile has `lean` alone),
+  `do` (two of the examples' functions, `exp64`'s `powChecked` and
+  `calldata`'s `sumChecked`, written with `do`, `throw` and Nat's own
+  arithmetic, each held to the example's code, which is its baseline:
+  its package requires the two examples'; and the `if`s of a held-out
+  verifier's loop body, read and not compiled),
   `straight` (field arithmetic in a straight line: `mix`, sixteen wide
   constants each read twice, which do not all fit on the stack, so that
   the less read are kept in memory, the one artifact that takes

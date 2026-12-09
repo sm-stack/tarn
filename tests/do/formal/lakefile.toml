@@ -1,0 +1,19 @@
+name = "do"
+defaultTargets = ["Do"]
+
+[[require]]
+name = "adder"
+path = "../../../formal"
+
+# The two functions rewritten here call what the examples define (`pow`'s
+# `log2` and `pow2`, `sumFrom`), as it is there: no copy is kept.
+[[require]]
+name = "exp64"
+path = "../../../examples/exp64/formal"
+
+[[require]]
+name = "calldata"
+path = "../../../examples/calldata/formal"
+
+[[lean_lib]]
+name = "Do"

@@ -89,7 +89,7 @@ the Rust check (`lift.rs`) runs first.
   `poseidon`'s package) and `sphincs`, the leanSPHINCS verifier.
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example: `straight`, `control`,
-  `hash`; and `meaning`, hand kernels of `Kernel.lean` held to functions.
+  `hash`, `do`; and `meaning`, hand kernels of `Kernel.lean` held to functions.
 
 ### Compiler and Examples
 
