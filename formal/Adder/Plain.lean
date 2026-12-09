@@ -21,6 +21,10 @@ loop is `iterate`, whose state is a number or a tuple of numbers of any
 kind. A function may take the call itself and read its data at an offset it
 computes, its length and the value sent (`dataSize`, `callValue`), and
 hash words (`keccak`) or bytes of words (`keccakOf`).
+A function written with `do` returns `May` and raises a revert's bytes
+with `throw`; it may take bytes of the data (`dataBytes`), the last bytes
+of a word (`lowBytes`) and hash bytes (`keccakBytes`). The reader does not
+read such a function yet.
 Signed arithmetic is not defined here: a function that needs it is written
 with `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`, and those four, with
 `signed`, `isNeg` and `mag` there, are then read with this file.
@@ -149,6 +153,15 @@ def Outcome.requireElse (c error : Nat) (rest : Outcome) : Outcome :=
 def Outcome.requirePanic (c code : Nat) (rest : Outcome) : Outcome :=
   .require c (selectorBytes 0x4e487b71 ++ wordBytes code) rest
 
+/-- A value, or the bytes the call reverts with: a function written with
+    `do` raises them with `throw`. -/
+abbrev May := Except (List Nat)
+
+/-- What a function that returns words or reverts does, as an `Outcome`. -/
+def Outcome.of : May (List Nat) → Outcome
+  | .ok out => .returns out
+  | .error data => .reverts data
+
 /-! ### The call
 
 A function may take the call itself, `cd : Call` (`Lang.lean`), before the
@@ -174,6 +187,17 @@ def keccak (cd : Call) (words : List Nat) : Nat := cd.hashWords words
     does. -/
 def keccakOf (cd : Call) (parts : List (Nat × Nat × Nat)) : Nat :=
   cd.hashParts (parts.map (·.1)) (parts.map (·.2))
+
+/-- The `n` bytes of a call's data from offset `o` on: zeros past the end
+    of the data in a real call. -/
+def dataBytes (cd : Call) (o n : Nat) : List Nat := bytesAt cd.data o n
+
+/-- The last `n` bytes of a word, big end first: all of it for `n = 32`. -/
+def lowBytes (n w : Nat) : List Nat := (wordBytes w).drop (32 - n)
+
+/-- The hash of some bytes, as KECCAK256 leaves it: each is read as a byte,
+    whatever number it is. -/
+def keccakBytes (cd : Call) (bytes : List Nat) : Nat := cd.chain.hash (bytes.map (· % 256)) % 2 ^ 256
 
 /-! ### A loop
 
