@@ -3,11 +3,12 @@
 # arithmetic; and three loops written with `for`, `merkle`'s `verify` and
 # `verifyAt` and `tests/control`'s `roundsPlain`. Each is held to the code
 # it is rewritten from. And loops written here, held to Solidity written
-# here (`baseline/`): three that stop, with `break` and `throw` in a `for`,
-# the kernels that take the checker's rule for a loop that stops
-# (`loop_stops`) with the choices of a turn laid out as branches; and
-# `largest`, whose choice the cost model keeps computed with no branch,
-# the kernel that takes the upper checker's rule for that (`maskOk`).
+# here (`baseline/`): four that stop, with `break` and `throw` in a `for`,
+# the kernels that take the checker's rule for a loop whose turn leaves
+# it by itself (`loop_leaves`), `sumOdd` with a branch that joins between
+# its two ways out; and `largest`, whose choice the cost model keeps
+# computed with no branch, the kernel that takes the upper checker's rule
+# for that (`maskOk`).
 # A test of the reader of `do` functions (`formal/Adder/Do.lean`), not an
 # example.
 #
@@ -49,7 +50,9 @@ OVER    := 14f9e59b
 MIX     := f95d0e98
 # largest(uint256[],uint256), a `for` with no way out: the mask kept
 LARGEST := e4cf3e51
-STOPS   := sum-until first-over mix-until largest
+# sumOdd(uint256[],uint256)
+ODD     := 9f192c29
+STOPS   := sum-until first-over mix-until largest sum-odd
 STOP    := baseline/out-r500/Stop.sol
 CALLS   := $(ROOT)/target/release/do-rs
 FORS    := verify verify-at rounds
@@ -104,6 +107,10 @@ tamper: lean
 	cd formal && $(GEN) largest tamper-facts Do.LargestFactsTamper Do.LargestArtifact ../artifacts/largest.hex ../artifacts/largest.ir ../artifacts/largest.facts ../artifacts/largest.plan LargestFactsTamper.lean
 	cd formal && lake env lean LargestFactsTamper.lean
 	grep -q "a choice computed with no branch with its arms exchanged" formal/LargestFactsTamper.lean
+	cd formal && $(GEN) sum-odd tamper-facts Do.SumOddFactsTamper Do.SumOddArtifact ../artifacts/sum-odd.hex ../artifacts/sum-odd.ir ../artifacts/sum-odd.facts ../artifacts/sum-odd.plan SumOddFactsTamper.lean
+	cd formal && lake env lean SumOddFactsTamper.lean
+	grep -q "a way out of a turn on the path where the turn goes on" formal/FirstOverFactsTamper.lean
+	grep -q "the end of a turn read as what the kernel's turn leaves without how the test came out" formal/FirstOverFactsTamper.lean
 
 # The baseline is the example's own code, which its check holds to the
 # library's: the same inputs as there, a value sent among them.
@@ -130,6 +137,7 @@ diff: tools
 	$(EVMRUN) diff $(STOP)/FirstOver.json artifacts/first-over.hex 2 0 $(OVER) in:out/stop.txt
 	$(EVMRUN) diff $(STOP)/MixUntil.json artifacts/mix-until.hex 2 0 $(MIX) in:out/stop.txt
 	$(EVMRUN) diff $(STOP)/Largest.json artifacts/largest.hex 2 0 $(LARGEST) in:out/stop.txt
+	$(EVMRUN) diff $(STOP)/SumOdd.json artifacts/sum-odd.hex 2 0 $(ODD) in:out/stop.txt
 
 cost: diff
 	$(EVMRUN) cost artifacts/pow.hex artifacts/pow.gas 3 5000 $(POW) $(U128) in:out/edges3.txt path:any
@@ -141,6 +149,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/first-over.hex artifacts/first-over.gas 2 0 $(OVER) in:out/stop.txt
 	$(EVMRUN) cost artifacts/mix-until.hex artifacts/mix-until.gas 2 0 $(MIX) in:out/stop.txt
 	$(EVMRUN) cost artifacts/largest.hex artifacts/largest.gas 2 0 $(LARGEST) in:out/stop.txt
+	$(EVMRUN) cost artifacts/sum-odd.hex artifacts/sum-odd.gas 2 0 $(ODD) in:out/stop.txt
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
@@ -164,3 +173,4 @@ proofs:
 	cd formal && $(GEN) first-over structured Do.FirstOverArtifact ../artifacts/first-over.hex ../artifacts/first-over.ir ../artifacts/first-over.facts ../artifacts/first-over.plan Do/FirstOverArtifact.lean
 	cd formal && $(GEN) mix-until structured Do.MixUntilArtifact ../artifacts/mix-until.hex ../artifacts/mix-until.ir ../artifacts/mix-until.facts ../artifacts/mix-until.plan Do/MixUntilArtifact.lean
 	cd formal && $(GEN) largest structured Do.LargestArtifact ../artifacts/largest.hex ../artifacts/largest.ir ../artifacts/largest.facts ../artifacts/largest.plan Do/LargestArtifact.lean
+	cd formal && $(GEN) sum-odd structured Do.SumOddArtifact ../artifacts/sum-odd.hex ../artifacts/sum-odd.ir ../artifacts/sum-odd.facts ../artifacts/sum-odd.plan Do/SumOddArtifact.lean

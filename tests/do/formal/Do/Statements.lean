@@ -23,7 +23,7 @@ What these do not say. That the functions are the examples' (`Exp64.powChecked`,
 `Calldata.sumChecked`, `Merkle.verify`, `Merkle.verifyAt`,
 `Control.roundsPlain`): `make same` and `make diff` compare the codes, by
 bytes and by runs, and no theorem here states it. That `sumUntil`,
-`firstOver`, `mixUntil` and `largest` are the Solidity under `baseline/`: `make diff` runs both on
+`firstOver`, `mixUntil`, `largest` and `sumOdd` are the Solidity under `baseline/`: `make diff` runs both on
 5,000 calls laid out as the ABI lays them out, and a call that is not so
 laid out is not compared. The hash is a parameter
 (`Chain`): nothing here is about Keccak-256. The model has no gas.
@@ -42,6 +42,7 @@ import Do.SumUntilArtifact
 import Do.FirstOverArtifact
 import Do.MixUntilArtifact
 import Do.LargestArtifact
+import Do.SumOddArtifact
 
 open Adder
 
@@ -56,6 +57,7 @@ example : (compile rounds.kernel).modulus = P := rfl
 example : (compile sumUntil.kernel).modulus = P := rfl
 example : (compile firstOver.kernel).modulus = P := rfl
 example : (compile largest.kernel).modulus = P := rfl
+example : (compile sumOdd.kernel).modulus = P := rfl
 
 /-- The bytes compiled from `powChecked`. -/
 def powCode : List Nat := PowArtifact.code
@@ -166,5 +168,17 @@ theorem largest_bytecode (cd : Call) : Runs cd largestCode (.of (largest cd (cd 
 /-- info: 'Do.largest_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms largest_bytecode
+
+/-- The bytes compiled from `sumOdd`. -/
+def sumOddCode : List Nat := SumOddArtifact.code
+
+/-- On every call the code does what `sumOdd` does, a `break` and a
+    `throw` inside a side of an `if` in a `for` included. -/
+theorem sumOdd_bytecode (cd : Call) : Runs cd sumOddCode (.of (sumOdd cd (cd 4) (cd 36))) :=
+  SumOddArtifact.function cd
+
+/-- info: 'Do.sumOdd_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sumOdd_bytecode
 
 end Do

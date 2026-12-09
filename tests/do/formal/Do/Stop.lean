@@ -13,6 +13,10 @@ read by the reader of `do` functions (`formal/Adder/Do.lean`).
   `break`, whose `if` chooses between two words that are both there. The
   other three have their choices laid out as branches of the turn; this
   one the code keeps as a mask, the dearer way of the branch being dearer.
+- `sumOdd` adds the odd words up to the first zero word, and raises where
+  an odd word is over a limit: a `throw` inside a side of an `if` that
+  also assigns, so the turn has a branch that joins between its two ways
+  out.
 
 What it does not do: a loop in a loop, a turn that raises two errors (the
 library's test has one, `ReadTest.lean`).
@@ -91,5 +95,25 @@ def largest (cd : Call) (off floor : Nat) : May (List Nat) := do
   return [m]
 
 plain_kernel largest
+
+/-- `sumOdd(uint256[] xs, uint256 limit)`: the sum modulo 2^256 of the odd
+    words before the first zero, raising `TooBig` at an odd word over
+    `limit` that comes before it. Its `throw` is inside a side of an `if`
+    that also assigns: the turn's code branches and joins, and then
+    leaves where that side raised. -/
+def sumOdd (cd : Call) (off limit : Nat) : May (List Nat) := do
+  let start := wadd off 4
+  let mut acc := 0
+  let mut at_ := wadd start 32
+  for _ in [0:cd start] do
+    let x := cd at_
+    if x = 0 then break
+    if wand x 1 ≠ 0 then
+      if x > limit then throw TooBig
+      acc := wadd acc x
+    at_ := wadd at_ 32
+  return [acc]
+
+plain_kernel sumOdd
 
 end Do

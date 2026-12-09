@@ -633,6 +633,15 @@ struct Emitter<'a> {
     /// operations of the kernel and not before them: a kernel with a jump
     /// by a table, whose table may then lie under a word loaded here.
     lead: Vec<Op>,
+    /// Of a turn that leaves: its exit; the branches a side of which leaves,
+    /// by their first choice, with whether that is the side taken and what
+    /// each component is there; the tests whose outcome is known where the
+    /// code now stands; and each such branch laid out, by its mark, with
+    /// the gas from the turn's start to the exit.
+    exit: Option<Exit>,
+    leaves: HashMap<usize, (bool, Vec<u32>)>,
+    known: HashMap<u32, bool>,
+    left: Vec<(usize, bool, u32)>,
 }
 
 /// A stretch of code with the places in it that hold or are an address.
@@ -658,6 +667,9 @@ struct TurnFrame {
     /// The instructions of the piece the turn's first operations go on.
     steps: usize,
     table_base: Vec<usize>,
+    /// The component that says done, where the turn is to leave the loop
+    /// from each way that sets it, and the head to test nothing.
+    leave: Option<usize>,
 }
 
 /// Such a turn, for the loop's code to take in: its code with its labels
@@ -675,6 +687,19 @@ struct Piece {
     steps: usize,
     wit: Vec<String>,
     cost: u32,
+    /// The label of the loop's exit, where the turn leaves by itself.
+    exit: Option<usize>,
+}
+
+/// Where a turn that leaves goes: the label of the loop's exit, the layout
+/// there, and in it the names of the state's components and of the
+/// counter, which is 0.
+#[derive(Clone)]
+struct Exit {
+    label: usize,
+    layout: Vec<u32>,
+    names: Vec<u32>,
+    zero: u32,
 }
 
 /// A kernel's or a function's code, or a turn.
@@ -806,9 +831,9 @@ impl<'a> Emitter<'a> {
 
     /// Take in a turn laid out as a code of its own: its code here, its
     /// labels among this code's, what it laid apart with this code's.
-    fn take(&mut self, piece: Piece) {
+    fn take(&mut self, piece: Piece, exit: usize) {
         let from = self.code.len();
-        let labels: Vec<usize> = (0..piece.labels).map(|_| self.label()).collect();
+        let labels: Vec<usize> = (0..piece.labels).map(|label| if piece.exit == Some(label) { exit } else { self.label() }).collect();
         self.code.extend(piece.code);
         for (label, at) in piece.placed {
             self.labels[labels[label]] = self.base + from + at;
@@ -1199,6 +1224,45 @@ impl<'a> Emitter<'a> {
         let stop = self.low.loops[l].body.stop.map(|f| f as usize);
         let depth = shape.order.iter().rev().position(|&slot| slot == size).expect("a shape has the counter");
         let (stub, done) = (self.label(), self.label());
+        // A turn with a branch: laid out as a code of its own, in its own
+        // numbering, and taken in below. With the choices of one test as
+        // one branch, where that is laid out and its costlier way is
+        // cheaper; and of a loop that stops, leaving by itself wherever
+        // it sets the word that says done, where that is laid out and the
+        // turn with no test at its head is cheaper.
+        let piece = match self.nested[l].clone() {
+            Some((body, table_base)) => {
+                let (inner, functions) = (self.inner, self.functions);
+                let p = rest.iter().position(|&v| v == self.p);
+                let mut best: Option<(u32, Piece)> = None;
+                let mut refused = None;
+                for leave in [None, stop].into_iter().take(1 + stop.is_some() as usize) {
+                    // A turn the head tests starts a piece of its own.
+                    let steps = if stop.is_some() && leave.is_none() { 0 } else { 1 };
+                    let frame = TurnFrame { rest: rest.len(), p, order: shape.order.clone(), steps, table_base: table_base.clone(), leave };
+                    for together in [false, true] {
+                        match emit_laid(&body, &inner[l], &self.body_opt, 0, &[], &[], None, functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame)) {
+                            Ok(Laid::Turn(piece)) => {
+                                let price = piece.cost + if stop.is_some() && leave.is_none() { 16 } else { 0 };
+                                if best.as_ref().is_none_or(|(least, kept)| (price, piece.code.len()) < (*least, kept.code.len())) {
+                                    best = Some((price, piece));
+                                }
+                            }
+                            Ok(Laid::Whole(_)) => unreachable!("a turn was asked for"),
+                            Err(why) => refused = refused.or(Some(why)),
+                        }
+                    }
+                }
+                match best {
+                    Some((_, piece)) => Some(piece),
+                    None => return Err(refused.expect("no turn was laid out")),
+                }
+            }
+            None => None,
+        };
+        // A turn that leaves by itself: the head tests nothing.
+        let stop = stop.filter(|_| !piece.as_ref().is_some_and(|piece| piece.exit.is_some()));
+        let leaves = piece.as_ref().is_some_and(|piece| piece.exit.is_some());
         if stop.is_some() {
             if depth > 15 {
                 return Err("a loop that stops keeps its counter deeper than a swap reaches".into());
@@ -1234,25 +1298,13 @@ impl<'a> Emitter<'a> {
             self.plan.push(format!("STOP {} {} 6", self.position[ids.state[f] as usize], self.steps + 1));
             self.steps = 0;
         }
-        let turned = if let Some((body, table_base)) = self.nested[l].clone() {
-            // A turn with a branch: laid out as a code of its own, in its
-            // own numbering, and taken in here.
-            let frame = TurnFrame { rest: rest.len(), p: rest.iter().position(|&v| v == self.p), order: shape.order.clone(), steps: self.steps, table_base };
-            let (inner, functions) = (self.inner, self.functions);
-            // With the choices of one test as one branch, where that is
-            // laid out and its costlier way is cheaper.
-            let lay = |variant: Variant| match emit_laid(&body, &inner[l], &self.body_opt, 0, &[], &[], None, functions, self.memory, variant, Some(&frame)) {
-                Ok(Laid::Turn(piece)) => Ok(piece),
-                Ok(Laid::Whole(_)) => unreachable!("a turn was asked for"),
-                Err(why) => Err(why),
-            };
-            let piece = match (lay(Variant::default()), lay(Variant { together: true, ..Variant::default() })) {
-                (Ok(alone), Ok(together)) => if (together.cost, together.code.len()) < (alone.cost, alone.code.len()) { together } else { alone },
-                (Ok(piece), Err(_)) | (Err(_), Ok(piece)) => piece,
-                (Err(why), Err(_)) => return Err(why),
-            };
+        let turned = if let Some(piece) = piece {
+            if leaves {
+                let f = self.low.loops[l].body.stop.expect("a turn leaves a loop that stops") as usize;
+                self.plan.push(format!("LEAVES {}", self.position[ids.state[f] as usize]));
+            }
             let (steps, wit, cost) = (piece.steps, piece.wit.join(" "), piece.cost);
-            self.take(piece);
+            self.take(piece, done);
             self.plan.push(format!("BODY {steps} : {wit}"));
             self.steps = 0;
             At { stack: Vec::new(), cost }
@@ -1281,7 +1333,7 @@ impl<'a> Emitter<'a> {
         // JUMPDEST. A turn that leaves is 36 from the loop's JUMPI to the
         // exit, and its JUMPI is counted as a turn that never ends: 36 for
         // two turns.
-        let (tested, landed) = if stop.is_some() { (16, 1) } else { (0, 0) };
+        let (tested, landed) = if stop.is_some() { (16, 1) } else { (0, leaves as u32) };
         let turn = turned.cost + 18 + tested;
         self.loops_at.push((self.code.len(), turn));
         self.code.push(0x57);
@@ -1290,6 +1342,9 @@ impl<'a> Emitter<'a> {
         self.steps = 0;
         if let Some(mark) = left {
             self.marks[mark].1 = Mark::Side(2 * turn - 36, 0);
+            self.place(done);
+        }
+        if leaves {
             self.place(done);
         }
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
@@ -1334,6 +1389,31 @@ impl<'a> Emitter<'a> {
                 pending.extend(self.ops[id].iter().cloned());
                 at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
+            }
+            if let (LOp::Ite(c, ..), false) = (self.low.ops[id], self.switches.contains_key(&id)) {
+                // A branch whose test a way out has settled: its side.
+                if let Some(&nonzero) = self.known.get(&c) {
+                    let (taken, other) = self.arms[&id];
+                    let (lives, dead) = if nonzero { (taken, other) } else { (other, taken) };
+                    let chosen = self.chosen(id);
+                    let mut gone = vec![0u32; need.len()];
+                    self.reads(dead, &mut gone);
+                    gone[c as usize] += !self.chained.contains(&id) as u32;
+                    for &(choice, x, y) in &chosen {
+                        self.arm_end(choice, if nonzero { y } else { x }).iter().flat_map(|op| op.values()).for_each(|v| gone[v as usize] += 1);
+                    }
+                    need.iter_mut().zip(&gone).for_each(|(n, g)| *n -= g);
+                    pending.extend(self.ops[id].iter().cloned());
+                    (at, pending) = self.steps_of(lives, at, need, None, std::mem::take(&mut pending))?;
+                    pending.extend(chosen.iter().flat_map(|&(choice, x, y)| self.arm_end(choice, if nonzero { x } else { y })));
+                    at = self.due(region, Some(place), &mut pending, at, need)?;
+                    continue;
+                }
+                if self.leaves.contains_key(&id) {
+                    (at, pending) = self.leave(id, std::mem::take(&mut pending), at, need)?;
+                    at = self.due(region, Some(place), &mut pending, at, need)?;
+                    continue;
+                }
             }
             // A branch whose sides meet here.
             let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new() };
@@ -1452,6 +1532,147 @@ impl<'a> Emitter<'a> {
         let alike = if alike.is_empty() { String::new() } else { format!(" @ {}", alike.join(" ")) };
         self.plan.push(format!("JOIN {}{asked}{alike}", nodes(&mut chosen.iter().map(|choice| choice.0))));
         Ok(())
+    }
+
+    fn number(&self, v: u32) -> bool {
+        matches!(self.low.ops[v as usize], LOp::Const(_) | LOp::Num(_))
+    }
+
+    /// Whether `v` is surely not zero, or surely zero, where the tests
+    /// `known` came out as they say.
+    fn sign(&self, known: &HashMap<u32, bool>, v: u32) -> Option<bool> {
+        if let Some(&nonzero) = known.get(&v) {
+            return Some(nonzero);
+        }
+        match self.low.ops[v as usize] {
+            LOp::Num(k) => Some(!k.is_zero()),
+            LOp::Ite(c, x, y) => self.sign(known, c).and_then(|nonzero| self.sign(known, if nonzero { x } else { y })),
+            _ => None,
+        }
+    }
+
+    /// What `v` is there: a choice not yet `made` whose test is known is
+    /// its side.
+    fn settled(&self, known: &HashMap<u32, bool>, made: &HashSet<usize>, v: u32) -> u32 {
+        match self.low.ops[v as usize] {
+            LOp::Ite(c, x, y) if !made.contains(&(v as usize)) => match self.sign(known, c) {
+                Some(nonzero) => self.settled(known, made, if nonzero { x } else { y }),
+                None => v,
+            },
+            _ => v,
+        }
+    }
+
+    /// The branches of a turn a side of which leaves the loop: those of
+    /// the turn's own region on whose one side `done`, what the turn makes
+    /// of the word that says done, is surely not zero. With them the word
+    /// is zero wherever the turn comes to its end, or this is no layout.
+    fn leaving(&self, done: u32) -> Result<HashMap<usize, (bool, Vec<u32>)>, String> {
+        let (mut known, mut made): (HashMap<u32, bool>, HashSet<usize>) = (HashMap::new(), HashSet::new());
+        let mut leaves = HashMap::new();
+        for &id in &self.order {
+            let (LOp::Ite(c, ..), true) = (self.low.ops[id], self.region[id] == 0 && !self.led.contains(&id) && self.arms.contains_key(&id)) else { continue };
+            if !self.switches.contains_key(&id) && !known.contains_key(&c) {
+                let on = |nonzero: bool| {
+                    let mut there = known.clone();
+                    there.insert(c, nonzero);
+                    (self.sign(&there, done) == Some(true)).then(|| self.low.outputs.iter().map(|&o| self.settled(&there, &made, o)).collect::<Vec<u32>>())
+                };
+                match (on(true), on(false)) {
+                    (Some(values), None) => {
+                        leaves.insert(id, (true, values));
+                        known.insert(c, false);
+                    }
+                    (None, Some(values)) => {
+                        leaves.insert(id, (false, values));
+                        known.insert(c, true);
+                    }
+                    _ => {}
+                }
+            }
+            made.extend(self.members[&id].iter().copied());
+        }
+        if leaves.is_empty() || self.sign(&known, done) != Some(false) {
+            return Err("a turn does not leave on each way that sets the word that says done".into());
+        }
+        Ok(leaves)
+    }
+
+    /// The branch `id`, one side of which leaves the loop: that side ends
+    /// at the loop's exit with what the turn leaves there, and the other
+    /// goes on as the code after the branch, its choices named. Where the
+    /// side taken leaves, it is laid out apart.
+    fn leave(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<(At, Vec<Op>), String> {
+        let (out, values) = self.leaves[&id].clone();
+        let exit = self.exit.clone().expect("a turn that leaves has an exit");
+        let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
+        pending.extend(self.ops[id].iter().cloned());
+        pending.extend(self.branch_ops(c));
+        let at = self.run(&pending, at, need)?;
+        let (taken, other) = self.arms[&id];
+        let (gone, stays) = if out { (taken, other) } else { (other, taken) };
+        let chosen = self.chosen(id);
+        let to_taken = self.label();
+        self.push_label(to_taken);
+        self.cut(&format!("LEAVE {} {}", self.position[c as usize], out as u8));
+        let mark = self.marks.len();
+        self.marks.push((self.code.len(), Mark::Side(0, 0)));
+        self.code.push(0x57);
+
+        // What the side that leaves ends with: each component's name at
+        // the exit, and 0 for the counter.
+        let name = |v: u32, name: u32| {
+            let (req, imms) = match self.low.ops[v as usize] {
+                LOp::Const(k) | LOp::Num(k) => (vec![IMM], vec![k]),
+                _ => (vec![v], vec![]),
+            };
+            Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
+        };
+        let mut ends: Vec<Op> = values.iter().zip(&exit.names).map(|(&v, &to)| name(v, to)).collect();
+        ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(exit.zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+        let mut need_gone = vec![0u32; need.len()];
+        self.reads(gone, &mut need_gone);
+        ends.iter().flat_map(|op| op.values()).chain(exit.layout.iter().copied()).for_each(|v| need_gone[v as usize] += 1);
+        // What the side that goes on reads: everything ahead but the
+        // other side, and what that side was kept for.
+        let mut read = vec![0u32; need.len()];
+        self.reads(gone, &mut read);
+        for &(choice, x, y) in &chosen {
+            self.arm_end(choice, if out { x } else { y }).iter().flat_map(|op| op.values()).for_each(|v| read[v as usize] += 1);
+        }
+        values.iter().filter(|&&v| !self.number(v)).for_each(|&v| read[v as usize] += 1);
+        let mut need_stays: Vec<u32> = need.iter().zip(&read).map(|(n, r)| n - r).collect();
+
+        if out {
+            self.set_apart();
+            self.place(to_taken);
+        }
+        self.known.insert(c, out);
+        let start = At { stack: at.stack.clone(), cost: at.cost + 13 + out as u32 };
+        let (there, mut last) = self.steps_of(gone, start, &mut need_gone, None, Vec::new())?;
+        if values.iter().any(|v| !self.number(*v) && !there.stack.contains(v) && !last.iter().any(|op| op.result == Some(*v))) {
+            return Err("a way out of a turn leaves a value that is not computed by then".into());
+        }
+        last.extend(ends);
+        let there = self.run(&last, there, &mut need_gone)?;
+        let there = self.settle(there, &need_gone, |stack| stack == &exit.layout[..])?;
+        self.push_label(exit.label);
+        self.code.push(0x56);
+        self.steps += 1;
+        self.cut("OUT");
+        self.left.push((mark, out, there.cost + 11));
+        if out {
+            self.rejoin();
+        } else {
+            self.place(to_taken);
+        }
+
+        self.known.insert(c, !out);
+        let start = At { stack: at.stack, cost: at.cost + 14 - out as u32 };
+        let (at, mut pending) = self.steps_of(stays, start, &mut need_stays, None, Vec::new())?;
+        pending.extend(chosen.iter().flat_map(|&(choice, x, y)| self.arm_end(choice, if out { y } else { x })));
+        *need = need_stays;
+        Ok((at, pending))
     }
 
     /// The requirements tested in the code of `marks` and in the pieces
@@ -2850,6 +3071,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     // is a number, and else is the value where it lies.
     let mut tail = Vec::new();
     let mut frame: Option<(Vec<u32>, Vec<u32>)> = None;
+    let mut leaving: Option<Exit> = None;
     if let Some((args, lens)) = function.filter(|(_, lens)| !lens.is_empty()) {
         // A function that writes its results in memory finds the address
         // under its arguments, stores each result as a whole word at its
@@ -2934,6 +3156,12 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
         let lay = |state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(turn.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
         frame = Some((lay(&state, b.ptr), lay(&next, less)));
+        if turn.leave.is_some() {
+            // At the exit the counter's slot holds 0, as where no turn is left.
+            let zero = fresh();
+            let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
+            leaving = Some(Exit { label: 0, layout: lay(&names, zero), names, zero });
+        }
     } else {
         b.outputs(&mut tail);
     }
@@ -3209,6 +3437,10 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         loops_at: Vec::new(),
         marks: Vec::new(),
         lead: Vec::new(),
+        exit: None,
+        leaves: HashMap::new(),
+        known: HashMap::new(),
+        left: Vec::new(),
     };
     let prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     let mut need = vec![0u32; values as usize];
@@ -3229,13 +3461,31 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     if let (Some(turn), Some((start, end))) = (turn, &frame) {
         e.steps = turn.steps;
         end.iter().for_each(|&v| need[v as usize] += 1);
+        if let (Some(f), Some(mut exit)) = (turn.leave, leaving) {
+            exit.label = e.label();
+            e.exit = Some(exit);
+            e.leaves = e.leaving(low.outputs[f])?;
+            // What a side that leaves reads is kept until its branch.
+            for (_, values) in e.leaves.values() {
+                values.iter().filter(|&&v| !e.number(v)).for_each(|&v| need[v as usize] += 1);
+            }
+        }
         let at = e.run(&prologue, At { stack: start.clone(), cost: 0 }, &mut need)?;
         let at = e.region(0, at, &mut need, tail, Some(end))?;
         if !(e.ways.is_empty() && e.data.is_empty() && e.loops_at.is_empty()) {
             return Err("a turn with a branch has a table or a loop of its own".into());
         }
+        // A way that leaves saves a call the rest of its turn, the test
+        // the head would make after it, and the turn the model counts for
+        // a loop's JUMPI taken and never passed again.
+        for &(mark, taken, upto) in &e.left {
+            let Some(less) = (2 * at.cost + 35).checked_sub(upto) else {
+                return Err("a way out of a turn is dearer than two turns".into());
+            };
+            e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
+        }
         let wit = e.wit.iter().flat_map(|id| [Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
-        return Ok(Laid::Turn(Piece { code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost }));
+        return Ok(Laid::Turn(Piece { code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
     let gas = match &frame {
         None => {

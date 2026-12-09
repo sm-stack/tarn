@@ -52,3 +52,21 @@ contract Largest {
         }
     }
 }
+
+/// What the `sumOdd` kernel computes, written in Solidity.
+contract SumOdd {
+    error TooBig();
+
+    function sumOdd(uint256[] calldata xs, uint256 limit) external pure returns (uint256 acc) {
+        for (uint256 i = 0; i < xs.length; ++i) {
+            uint256 x = xs[i];
+            if (x == 0) break;
+            if (x & 1 != 0) {
+                if (x > limit) revert TooBig();
+                unchecked {
+                    acc += x;
+                }
+            }
+        }
+    }
+}

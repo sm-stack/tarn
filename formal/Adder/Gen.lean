@@ -1142,6 +1142,15 @@ inductive Plan where
       word that says done, the steps from where it is taken to the loop's
       exit, and the turn where it is not. -/
   | stop (vf fork out : Nat) (turn : Plan)
+  /-- A turn of a loop that leaves by itself wherever it sets node `vf`,
+      the word that says done: the head tests nothing. -/
+  | leaves (vf : Nat) (turn : Plan)
+  /-- In such a turn, a JUMPI on node `cond` one side of which leaves the
+      loop, the side taken if `taken`: that side's plan, ending in `out`,
+      and the rest of the turn. -/
+  | leave (cond steps : Nat) (wit : List Nat) (taken : Bool) (out rest : Plan)
+  /-- The end of a way out: the steps to the loop's exit. -/
+  | out (steps : Nat) (wit : List Nat)
   /-- The end of a function: the steps to the JUMP to its return address. -/
   | ret (steps : Nat) (wit : List Nat)
   /-- The end of a side of a branch. -/
@@ -1256,6 +1265,15 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
       return (.call (head.getD 0 0) (head.getD 1 0) wit res rest, after)
     else if line.startsWith "BODY" then
       return (.back (head.getD 0 0) wit, lines)
+    else if line.startsWith "LEAVES" then do
+      let (turn, after) ← parsePlan μ lines
+      return (.leaves (head.getD 0 0) turn, after)
+    else if line.startsWith "LEAVE" then do
+      let (out, after) ← parsePlan μ lines
+      let (rest, after) ← parsePlan μ after
+      return (.leave (head.getD 0 0) (head.getD 2 0) wit (head.getD 1 0 != 0) out rest, after)
+    else if line.startsWith "OUT" then
+      return (.out (head.getD 0 0) wit, lines)
     else if line.startsWith "STOP" then do
       let (turn, after) ← parsePlan μ lines
       return (.stop (head.getD 0 0) (head.getD 1 0) (head.getD 2 0) turn, after)
@@ -1373,6 +1391,29 @@ structure Fact where
   node : Nat
   nz : Bool
 
+/-- A turn that leaves its loop by itself: the loop's number among the
+    names, its `next`, size and the component that says done, the states
+    at its head and exit, and what the path knows: each node with whether
+    it is not zero and the proof. -/
+structure Leaving where
+  i : Nat
+  next : List Nat
+  size : Nat
+  f : Nat
+  head : CState
+  exit : CState
+  nameE : String
+  fuel : Nat
+  known : List (Nat × Bool × String)
+
+def Leaving.facts (l : Leaving) : List (Nat × Bool) := l.known.map fun (x, b, _) => (x, b)
+
+def Leaving.text (l : Leaving) : String :=
+  "[" ++ ", ".intercalate (l.known.map fun (x, b, _) => s!"({x}, {b})") ++ "]"
+
+def Leaving.proof (l : Leaving) : String :=
+  l.known.foldr (fun (_, _, p) acc => s!"(known_cons {p} {acc})") "known_nil"
+
 /-- How the states are read and what is to be reached, as Lean text. -/
 structure Reading where
   /-- The loops, parameters and nodes the states are about. -/
@@ -1403,6 +1444,8 @@ structure Reading where
   /-- In a function that writes at an address: the name of the stretches
       past it that it may write. -/
   span : Option String := none
+  /-- In a turn that leaves its loop by itself. -/
+  leave : Option Leaving := none
 
 /-- The rule for a piece: of reaching an outcome, or of any set that goes back a step. -/
 def Reading.rule (r : Reading) (sound to : String) : String :=
@@ -1745,7 +1788,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
         follow μ c r facts atJoin (.back (steps - 400) wit') s' name' h'
-    if steps = 0 then
+    if steps = 0 ∧ r.leave.isNone then
       modify fun w => { w with ends := (name, s) :: w.ends }
       return s!"({r.kont} _ {h})"
     match advance μ c steps 0 s wit with
@@ -1754,10 +1797,77 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let nameB ← addState back
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameB} {← addWitness wit}"
       let wr ← inRegionCheck r i s back name nameB
-      modify fun w => { w with ends := (nameB, back) :: w.ends }
-      return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} => {r.kont} _ h{i})"
+      match r.leave with
+      | none =>
+        modify fun w => { w with ends := (nameB, back) :: w.ends }
+        return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ h{i} => {r.kont} _ h{i})"
+      | some lv =>
+        -- A turn that leaves by itself comes back with the word that
+        -- says done zero, and each component what the kernel's turn
+        -- leaves on the path taken.
+        let read (hd t : Tag) : Tag := match hd with
+          | .is vj =>
+            match c.node vj with
+            | some (.wvar j) => (nth? lv.next j).elim t Tag.is
+            | _ => t
+          | _ => t
+        let chosen : CState := { back with tags := List.zipWith read lv.head.tags back.tags }
+        if !readOk μ c lv.facts lv.fuel back chosen then
+          throw s!"a turn that leaves by itself does not come back with what the kernel's turn leaves: it holds {back.tags.map tag}, to be read as {chosen.tags.map tag} knowing {lv.text}"
+        if !goesOk c lv.next lv.f lv.facts lv.fuel then
+          throw s!"a turn that leaves by itself comes back with the word that says done not known to be zero, knowing {lv.text}"
+        let nameC ← addState chosen
+        addCheck s!"read{i}" s!"readOk μ {r.ctx} {lv.text} {lv.fuel} {nameB} {nameC}"
+        addCheck s!"goes{i}" s!"goesOk {r.ctx} next{lv.i} {lv.f} {lv.text} {lv.fuel}"
+        modify fun w => { w with ends := (nameC, chosen) :: w.ends }
+        return s!"({r.rule "seg_sound" "seg_to"} seg{i} {h} fun _ h{i} =>\n" ++
+          s!"      {r.kont} _ (goes_on (r := r) (σ := σ) {r.ctx}_ok goes{i} {lv.proof})\n" ++
+          s!"        (read_under {r.ctx}_ok read{i} {lv.proof} h{i}))"
     | .done n => throw s!"the code returns {n} steps into a turn of a loop"
     | .fail n bad => throw s!"the checker refuses step {n} of a turn, at code offset {bad.pc}"
+  | .leaves .., _, _, _ => throw "LEAVES outside a loop's turn"
+  | .leave cond steps wit taken out rest, s, name, h => do
+    let some lv := r.leave | throw "LEAVE outside a turn that leaves its loop by itself"
+    if steps > 400 then
+      return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
+        follow μ c r facts atJoin (.leave cond (steps - 400) wit' taken out rest) s' name' h'
+    match advance μ c steps 0 s wit with
+    | .at n atJumpi _ =>
+      -- The node the code tests is what the plan's is on this path.
+      let cond := if (cforkVal μ c cond atJumpi).isSome then cond else under c lv.facts lv.fuel cond
+      let some (sT, sE) := cforkVal μ c cond atJumpi
+        | throw s!"no branch on node {cond} at code offset {atJumpi.pc}"
+      let i ← fresh
+      let nameT ← addState sT
+      let nameF ← addState sE
+      addCheck s!"fork{i}" s!"forkValOk μ {r.ctx} {n} {name} {cond} {nameT} {nameF} {← addWitness wit}"
+      -- Each side knows how the test came out.
+      let side (nz : Bool) : Reading := { r with leave := some { lv with known := lv.known ++ [(cond, nz, s!"c{i}")] } }
+      let (sOut, nameOut, sOn, nameOn) := if taken then (sT, nameT, sE, nameF) else (sE, nameF, sT, nameT)
+      let termOut ← follow μ c (side taken) facts atJoin out sOut nameOut s!"h{i}"
+      let termOn ← follow μ c (side !taken) facts atJoin rest sOn nameOn s!"h{i}"
+      let (termT, termF) := if taken then (termOut, termOn) else (termOn, termOut)
+      return s!"(forkVal_to {r.ctx}_ok {r.q} fork{i} {h}\n  (fun c{i} _ h{i} => {termT})\n  (fun c{i} _ h{i} => {termF}))"
+    | .done n => throw s!"the code returns {n} steps into a piece that should branch"
+    | .fail n bad => throw s!"the checker refuses step {n} before a way out of a turn, at code offset {bad.pc}"
+  | .out steps wit, s, name, h => do
+    let some lv := r.leave | throw "OUT outside a turn that leaves its loop by itself"
+    if steps > 400 then
+      return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
+        follow μ c r facts atJoin (.out (steps - 400) wit') s' name' h'
+    match advance μ c steps 0 s wit with
+    | .at n left _ =>
+      let i ← fresh
+      let nameL ← addState left
+      addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameL} {← addWitness wit}"
+      if !leaveOk μ c lv.next lv.size lv.f lv.facts lv.fuel lv.exit left then
+        throw s!"a way out of a turn does not come to the loop's exit with what the kernel's turn leaves: it holds {left.tags.map tag} at {left.pc}, the exit {lv.exit.tags.map tag} at {lv.exit.pc}, knowing {lv.text}"
+      addCheck s!"leave{i}" s!"leaveOk μ {r.ctx} next{lv.i} {lv.size} {lv.f} {lv.text} {lv.fuel} {lv.nameE} {nameL}"
+      return s!"(seg_to {r.ctx}_ok {r.q} seg{i} {h} fun _ h{i} =>\n" ++
+        s!"      have l{i} := leave_transfer (r := r) (σ := σ) {r.ctx}_ok leave{i} {lv.proof} h{i}\n" ++
+        s!"      s{lv.i} _ l{i}.1 l{i}.2)"
+    | .done n => throw s!"the code returns {n} steps into a way out of a turn"
+    | .fail n bad => throw s!"the checker refuses step {n} of a way out of a turn, at code offset {bad.pc}"
   | .ret steps wit, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>
@@ -1838,9 +1948,10 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let hidden := arrive.tags.drop seen
       let top : CState := ⟨arrive.pc, arrive.tags.take seen, arrive.mem⟩
       -- A loop that stops: its turn begins with a branch on the word that says done.
-      let (stopped, turn) := match turn with
-        | .stop vf nf ns inner => (some (vf, nf, ns), inner)
-        | other => (none, other)
+      let (stopped, leaves, turn) := match turn with
+        | .stop vf nf ns inner => (some (vf, nf, ns), none, inner)
+        | .leaves vf inner => (none, some vf, inner)
+        | other => (none, none, other)
       -- Words stored before the loop that a turn finds in memory are kept at the head.
       let single := match turn with
         | .back steps turnWit => some (steps, turnWit)
@@ -1918,8 +2029,28 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
                 s!"(fun (m{i} : Machine) (b{i} : StateOk μ cd _ _ _ _ m{i}) => k{i} _ (choose_sound inside{i}_ok hz{i} chose{i} b{i}))", some (vf, f))
             | _ => throw s!"the checker refuses the way out of a turn of loop body {b}"
           | _ => throw s!"the checker refuses the test that stops loop body {b}"
+      -- A turn that leaves by itself: the word that says done starts as
+      -- 0, every turn keeps the state once it is set, and the exit names
+      -- the state alone.
+      let leaving ← match leaves with
+        | none => pure none
+        | some vf => do
+          if r.region.isSome then throw "a loop that stops in a function that writes at an address is not followed yet"
+          let some (.wvar f) := cb.node vf | throw s!"node {vf} of loop body {b} is no component of its state"
+          if !frozenOk cb body.next vf f size then
+            throw s!"a turn of loop body {b} does not keep the state where node {vf} is set"
+          if !stopOk cb size exit then
+            throw s!"the state at the exit of loop body {b} names more than the loop's state"
+          if !startsZero c init f then
+            throw s!"the word that says done of loop body {b} does not start as the number 0"
+          addCheck s!"frozen{i}" s!"frozenOk inside{i} next{i} {vf} {f} {size}"
+          addCheck s!"stopped{i}" s!"stopOk inside{i} {size} {nameE}"
+          addCheck s!"starts{i}" s!"startsZero {r.ctx} {initText} {f}"
+          let zero : String := s!"(done_zero inside{i}_ok frozen{i} hz{i})"
+          pure (some (Leaving.mk i body.next size f atHead exit nameE (cb.nodes + 1) [(vf, false, zero)]))
       let (turnTerm, nameB, back) ← match turn with
         | .back steps turnWit =>
+          if leaving.isSome then throw s!"a turn of loop body {b} is said to leave by itself and has no way out"
           match advance μ cb steps 0 start turnWit with
           | .at _ back _ =>
             let nameB ← addState back
@@ -1931,7 +2062,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         | plan =>
           let inner : Reading := { r with
             sem := s!"({below}) (wloopEnv {size} σ (r + 1)) nodes{i}", kernel := ⟨body.nodes, body.next, r.kernel.bodies, [], μ⟩,
-            ctx := s!"inside{i}", back := some q, below := some b, kont := kB }
+            ctx := s!"inside{i}", back := some q, below := some b, kont := kB, leave := leaving }
           let term ← follow μ cb inner [] (fun _ _ _ _ => throw "JOIN in a turn of a loop") plan start nameS hS
           match (← get).ends with
           | (nameB, back) :: older =>
@@ -1967,12 +2098,16 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let turned := match turn with
         | .back .. => "_ _"
         | _ => "r σ"
-      let rule := match stopping with
-        | some _ => s!"loop_stops (Lb := {below}) inside{i}_ok {q} fork{i} frozen{i} stopped{i}"
-        | none => s!"{if r.region.isSome then "loop_in" else "loop_to"} (Lb := {below}) inside{i}_ok {q} fork{i}{wrF}"
-      let leaves := if stopping.isSome then s!" s{i}" else ""
+      let rule := match stopping, leaving with
+        | some _, _ => s!"loop_stops (Lb := {below}) inside{i}_ok {q} fork{i} frozen{i} stopped{i}"
+        | none, some _ => s!"loop_leaves (Lb := {below}) inside{i}_ok {q} fork{i} frozen{i} stopped{i}"
+        | none, none => s!"{if r.region.isSome then "loop_in" else "loop_to"} (Lb := {below}) inside{i}_ok {q} fork{i}{wrF}"
+      let leaves := if stopping.isSome ∨ leaving.isSome then s!" s{i}" else ""
+      -- Of a turn that leaves by itself: the word that says done is zero
+      -- at each head, from the first.
+      let (zero, starts) := if leaving.isSome then (s!" hz{i}", s!" (starts_zero {r.ctx}_ok starts{i})") else ("", "")
       let looped (a : String) := s!"{rule}\n" ++
-        s!"    (fun {turned} _ t{i} k{i}{leaves} => {turnTerm}) step{i} (den μ cd {r.sem} {count}) _ _\n" ++
+        s!"    (fun {turned} _{zero} t{i} k{i}{leaves} => {turnTerm}) step{i} (den μ cd {r.sem} {count}) _ _{starts}\n" ++
         s!"    ({entered} {r.ctx}_ok inside{i}_ok entry{i} {a}) fun _ d{i} =>"
       let out := s!"(exit_transfer {r.ctx}_ok inside{i}_ok (loop{i} cd) exit{i} d{i})"
       if hidden.isEmpty then
@@ -3369,6 +3504,118 @@ def stopCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText pla
     "/-! Refused by the lower check: a state at the loop's exit that names what a turn computes. -/\n\n" ++
     s!"example : stopOk {inside} {size}\n    {state exit'} = false := by\n  decide +kernel\n\n"
 
+/-- The first loop of a plan, where its turn leaves by itself: as
+    `firstStop`, with the node that says done and the turn's plan. -/
+def firstLeaves (μ : Nat) (c : Ctx) : Plan → CState →
+    Option (CState × Nat × Nat × Nat × List Nat × (Nat × List Nat) × Nat × Plan)
+  | .seg steps wit rest, s =>
+    match advance μ c steps 0 s wit with
+    | .at _ s' _ => firstLeaves μ c rest s'
+    | _ => none
+  | .require cond steps wit _ rest, s =>
+    match advance μ c steps 0 s wit with
+    | .at _ atJumpi _ =>
+      match cforkVal μ c cond atJumpi with
+      | some (holds, _) => firstLeaves μ c rest holds
+      | none => none
+    | _ => none
+  | .turns b _ size steps wit head order (.leaves vf turn) _, s => some (s, b, size, steps, wit, (head, order), vf, turn)
+  | _, _ => none
+
+/-- Cases stating that the lower check refuses a turn that leaves by itself
+    told wrongly, for the first loop of a plan where it is one and the
+    turn's first branch is its first way out: that way out said of a path
+    that does not know how the test came out, and of the path where it
+    came out the other way; the turn said to come back on the path that
+    leaves; the exit reached with the word that says done as the turn
+    found it; where a component starts as no 0, that one said to be the
+    word; and where the turn then comes back in one piece, its end read
+    without the test's outcome. The states are the honest ones, written
+    out. Nothing where the plan's first loop does not leave by itself. -/
+def leaveCases (μ : Nat) (k : K (List V)) (artifact codeHex irText factsText plan : String) :
+    Except String (Option (String × Nat)) := do
+  let l ← lowered μ k (fromHex codeHex) irText factsText
+  let (parsed, _) ← parsePlan μ (plan.splitOn "\n")
+  let c := l.low
+  let some (start, b, size, steps, wit, (head, order), vf, turn) := firstLeaves μ c parsed ⟨0, [], []⟩ | return none
+  let some body := bodyAt l.bodies b | throw s!"the kernel of words has no loop body {b}"
+  let some (_, init) := l.nodes.findSome? fun
+      | wloop b' count init _ => if b' = b then some (count, init) else none
+      | _ => none
+    | throw s!"the kernel of words has no loop on body {b}"
+  let arrive ← match advance μ c steps 0 start wit with
+    | .at _ s _ => pure s
+    | _ => throw "the checker does not reach the loop"
+  let arrive : CState := { arrive with tags := arrive.tags.take (seenBy size arrive.tags) }
+  let cb : Ctx := ⟨ofList body.nodes, body.nodes.length, c.table, c.stop, c.code, []⟩
+  let (atHead, _, _) := headKeeping μ c cb body init size head order none arrive
+  let (taken, exit) ← headFork μ cb size head atHead
+  let some (.wvar f) := cb.node vf | throw s!"node {vf} of loop body {b} is no component of its state"
+  let (cond, nf, witF, out, ns, witO, rest) ← match turn with
+    | .leave cond nf witF out (.out ns witO) rest => pure (cond, nf, witF, out, ns, witO, rest)
+    | _ => throw "tamper cases of a turn that leaves need its first way out as its first branch, in one piece"
+  let atJumpi ← match advance μ cb nf 0 taken witF with
+    | .at _ s _ => pure s
+    | _ => throw "the checker does not reach the turn's first way out"
+  let fuel := cb.nodes + 1
+  let zero : List (Nat × Bool) := [(vf, false)]
+  let cond := if (cforkVal μ cb cond atJumpi).isSome then cond else under cb zero fuel cond
+  let some (sT, sE) := cforkVal μ cb cond atJumpi | throw "no branch on the test of the turn's first way out"
+  let (sOut, sOn) := if out then (sT, sE) else (sE, sT)
+  let left ← match advance μ cb ns 0 sOut witO with
+    | .at _ s _ => pure s
+    | _ => throw "the checker does not follow the turn's first way out"
+  let there := zero ++ [(cond, out)]
+  let on := zero ++ [(cond, !out)]
+  if !(frozenOk cb body.next vf f size && stopOk cb size exit && startsZero c init f &&
+      leaveOk μ cb body.next size f there fuel exit left) then
+    throw "the lower check refuses the honest turn that leaves"
+  if leaveOk μ cb body.next size f zero fuel exit left then
+    throw "the lower check accepts a way out on a path that does not know its test"
+  if leaveOk μ cb body.next size f on fuel exit left then
+    throw "the lower check accepts a way out on the path that goes on"
+  if goesOk cb body.next f there fuel then
+    throw "the lower check accepts a turn that comes back on the path that leaves"
+  let left' : CState := { left with tags := List.zipWith (fun e t => if e == Tag.is vf then e else t) exit.tags left.tags }
+  if leaveOk μ cb body.next size f there fuel exit left' then
+    throw "the lower check accepts an exit with the word that says done as the turn found it"
+  let inside := s!"(⟨{artifact}.lowBodyT{b}, {cb.nodes}, {artifact}.ctx.table, {artifact}.ctx.stop, {artifact}.ctx.code, []⟩ : Ctx)"
+  let numbers (ns : List Nat) : String := list (ns.map toString)
+  let known (K : List (Nat × Bool)) : String := "[" ++ ", ".intercalate (K.map fun (x, nz) => s!"({x}, {nz})") ++ "]"
+  let leaves (K : List (Nat × Bool)) (left : CState) : String :=
+    s!"example : leaveOk μ {inside} {numbers body.next} {size} {f} {known K} {fuel}\n    {state exit}\n    {state left} = false := by\n  decide +kernel\n\n"
+  let mut text :=
+    "/-! Refused by the lower check: a way out of a turn on a path that does not know how its test came out. -/\n\n" ++
+    leaves zero left ++
+    "/-! Refused by the lower check: a way out of a turn on the path where the turn goes on. -/\n\n" ++
+    leaves on left ++
+    "/-! Refused by the lower check: a turn said to come back on the path that leaves. -/\n\n" ++
+    s!"example : goesOk {inside} {numbers body.next} {f} {known there} {fuel} = false := by\n  decide +kernel\n\n" ++
+    "/-! Refused by the lower check: the loop's exit reached with the word that says done as the turn found it. -/\n\n" ++
+    leaves there left'
+  let mut cases := 4
+  -- A component that starts as no 0, said to be the word that says done.
+  if let some g := (List.range size).find? fun g => !startsZero c init g then
+    text := text ++ "/-! Refused by the lower check: a component that does not start as 0 said to be the word that says done. -/\n\n" ++
+      s!"example : startsZero {artifact}.ctx {numbers init} {g} = false := by\n  decide +kernel\n\n"
+    cases := cases + 1
+  -- The turn's end, where the rest of the turn is one piece.
+  if let .back nb witB := rest then
+    if let .at _ back _ := advance μ cb nb 0 sOn witB then
+      let read (hd t : Tag) : Tag := match hd with
+        | .is vj =>
+          match cb.node vj with
+          | some (.wvar j) => (nth? body.next j).elim t Tag.is
+          | _ => t
+        | _ => t
+      let chosen : CState := { back with tags := List.zipWith read atHead.tags back.tags }
+      if !readOk μ cb on fuel back chosen then throw "the lower check refuses the honest end of a turn that leaves"
+      if !readOk μ cb zero fuel back chosen then
+        text := text ++ "/-! Refused by the lower check: the end of a turn read as what the kernel's turn leaves without how the test came out. -/\n\n" ++
+          s!"example : readOk μ {inside} {known zero} {fuel}\n    {state back}\n    {state chosen} = false := by\n  decide +kernel\n\n"
+        cases := cases + 1
+  return some (text, cases)
+
 /-- A file stating that the checker refuses corruptions of a loop that reads
     a table: a table entry, the mask that keeps the index within the table,
     the shift that makes it an address, and the table's place in memory. Each
@@ -4055,9 +4302,13 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
     let plan ← IO.FS.readFile planFile
     finish outFile do
       -- A loop that stops has its own cases.
+      -- And one whose turn leaves by itself.
       let (more, extra) ← match ← stopCases μ k module code ir facts plan with
         | some text => pure (text, 4)
-        | none => do pure (← wordLoopCases μ k module code ir facts plan, 3)
+        | none => do
+          match ← leaveCases μ k module code ir facts plan with
+          | some cases => pure cases
+          | none => pure (← wordLoopCases μ k module code ir facts plan, 3)
       tamperFacts μ k ⟨kernel, imports ++ [module], namespace_⟩ module code ir facts more extra
   | ["tamper-calls", namespace_, hexFile, irFile, planFile, outFile] =>
     let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)
