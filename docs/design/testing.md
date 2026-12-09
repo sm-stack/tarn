@@ -1222,15 +1222,22 @@ without the transaction's 21,000 and its calldata.
 | start: decoding, the channel's first words | 36,631 | 61,571 | 79,207 |
 | evaluator, the call: calldata built, CALL, the 88, 190 or 261 words copied back | 23,942 | 40,239 | 57,059 |
 | evaluator, its body | 519,163 | 731,911 | 799,868 |
-| setup | 1,876 | 2,407 | 2,480 |
-| commitments, the channel, the nonce, the queries | 75,075 | 70,467 | 142,833 |
-| Merkle paths of the trace | 279,943 | 395,632 | 578,370 |
-| quotients | 543,133 | 857,594 | 970,463 |
-| FRI | 850,805 | 1,064,705 | 2,640,683 |
+| setup | 1,806 | 2,337 | 2,410 |
+| commitments, the channel, the nonce, the queries | 75,145 | 70,537 | 142,903 |
+| Merkle paths of the trace | 278,780 | 394,255 | 577,006 |
+| quotients | 955,027 | 1,423,863 | 1,770,778 |
+| FRI | 440,074 | 499,813 | 1,841,732 |
 | all | 2,330,568 | 3,224,526 | 5,270,963 |
 | forge's figure, the same build | 2,347,084 | 3,252,565 | 5,340,598 |
 | the project's README | 2,347,062 | 3,252,543 | 5,340,554 |
 
+- Corrected the same day: the first table cut a stretch where a
+  function's label first ran, and solc had moved instructions of
+  `verifyDecommit` ahead of the quotients, which gave quotients 543,133
+  and FRI 850,805 for the first column. The rows above are cut at the
+  lines of the calls in `verifyMultiPointValues` (609, 614, 639), and
+  a cut at `_verifyLayerCommitAndRebuild` agrees with them. The gas by
+  function below does not depend on the cut.
 - Each evaluator called directly with the calldata its verifier sends
   costs what its body costs inside: 519,163, 731,911 and 799,868.
 - The channel is small: 3,710, 5,481 and 8,668 in the functions of
