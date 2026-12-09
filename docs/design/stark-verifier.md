@@ -648,6 +648,634 @@ known.
   now, with the largest process the file that holds the longest
   function.
 
+## The meaning tried before it is built, 2026-12-08
+
+The way between was taken, the narrow way dropped: an index modulo a
+capacity and an error's number are not in any design from here on.
+Stage 1 changes `Lang.lean` and `Plain.lean` and is not approved yet.
+This round asks, without touching the tool, whether the meaning that
+would be trusted is right the first time. `formal/` and `src/` did
+not change; everything is under `.context/heldout/stwo/verify/`
+(its `README.txt` has the commands). No watched run was killed: the
+largest process was 6.52 GB (the probe of `Prog.comp`, below).
+
+### `WideFibVerifier.verify` as an ordinary Lean function
+
+Written in the general form's source and not bent toward the reader,
+which cannot read it today: `Array` with `a[i]!`, `set!`, `push` and
+`size`, `for` with `break`, `throw` where the Solidity reverts, loops
+in loops, the configuration an argument. `QM31` is four residues and
+the arithmetic is the mathematics.
+
+| Lean (`WideFib/`) | Lines | The Solidity it follows |
+|---|---|---|
+| `Field.lean`: `M31.{add,neg,sub,mul,square,squares,inv,batchInv}`, `CM31` and its eight, `QM31` and `lo`, `hi`, `add`, `sub`, `neg`, `timesR`, `mul`, `square`, `mulCM31`, `mulM31`, `conj`, `inv`, `fromPartialEvals`, `foldPair`, `limb`, `readCalldataChecked`, `bytes` | 174 | the libraries `M31`, `CM31`, `QM31`, function for function; the SWAR helpers that pack limbs have no counterpart |
+| `Channel.lean`: `mixRoot`, `mixU64`, `mixU32s`, `mixFeltsCalldata`, `mixFelts`, `drawHash`, `drawU32sWord`, `drawTwoSecureFelts`, `drawSecureFelt`, `verifyPowNonce` | 78 | `KeccakChannel`, the same names |
+| `Domain.lean`: `bitReverse`, `indexToPointFast`, `canonicCircleDomainIndexAt`, `canonicCircleDomainPointBitRevFast`, `circleDomainIndexAt`, `cosetIndexAt`, `doubleXM31`, `doubleXQM31`, `repeatedDoubleXQM31`, `canonicCosetVanishing`; `GenTable.lean` (generated, 46) | 101 | `CircleDomain`; its table of 128 points is two constant arrays |
+| `Merkle.lean`: `truncated`, `node`, `verifyInPlace`, `verifyTraceFromCalldata`, `verifyFriLayer` | 107 | `MerkleVerifier`: `_verifyInPlacePtr` and the two entries |
+| `Fold.lean`: `foldFirstLayerStep2`, `foldLineCosetsStep2`, `foldFirstLayerStep3`, `foldLineCosetsStep3`, `foldLineCosetsGeneral`, `foldFirstLayerGeneral`, `evalLinePoly` | 215 | `CircleFriFold`: the six folds and `evalLinePolySwar` |
+| `Fri.lean`: `LayerMeta`, `rebuildEvals`, `verifyLayerCommitAndRebuild`, `verifyDecommit` | 149 | `CircleFriVerifier`: `_rebuildEvals`, `_verifyLayerCommitAndRebuild`, `verifyDecommit` |
+| `Pcs.lean`: `preparePreprocessedQueries`, `sampleQueryPositions`, `computeSinglePointFriAnswers`, `commitAndOpenTrees`, `verifySinglePointValues` | 252 | `PcsVerifier`, the same names with their underscore |
+| `Verify.lean`: `Config`, `Config.valid`, `Config.initialChannel`, `verify`, `entry` | 168 | `WideFibVerifier`: the constructor's checks, `verify`; `entry` is what solc's dispatch and decoding do |
+| `Proposed.lean`: what `Plain.lean` would gain | 30 | |
+
+1,318 lines with the table and `Proposed.lean`, 1,242 without, for
+about 3,400 of Solidity with its comments. Inside a function the
+statements follow the Solidity's in order. Not written, because
+WideFib does not reach them: `mixBytesCalldata`, `mixTwoFelts`,
+`fromPackedChecked` and the packing helpers, `mulWithConjDiff`,
+`packSampleSpec`, `verifyMultiPointValues`, `indexToPoint`,
+`canonicCircleDomainPointBitRev`, the mixed `QM31` and `M31` sums,
+`initGenTable`, the constructor as code, 13 public getters.
+
+**Run in Lean** (`.lake/build/bin/run run`, the hash EthLib's
+Keccak-256, under `/usr/bin/time -l`) beside revm (`evm/run.zsh`):
+
+| Fixture | Lean | Time, peak | revm | Gas |
+|---|---|---|---|---|
+| log8base | accepts | 0.14 s, 7.1 MB | accepts | 1,772,286 |
+| log8opt | accepts | 0.05 s, 6.8 MB | accepts | 1,364,723 |
+| log14base | accepts | 0.16 s, 11.7 MB | accepts | 3,261,271 |
+| log14opt | accepts | 0.12 s, 9.9 MB | accepts | 2,576,704 |
+
+**Values on the way**, taken from the Solidity's run by a trace of
+revm (`tools/prof`'s `trace`, `evm/extract.pl`) and from the Lean
+function by `run trace`:
+
+| | log8base | log8opt | log14base | log14opt | |
+|---|---|---|---|---|---|
+| query positions | 31 | 19 | 31 | 22 | identical |
+| quotients' answers | 31 | 19 | 31 | 22 | identical |
+| folds, every layer | 61 | 19 | 154 | 88 | identical |
+| KECCAK256, input and digest, in order | 1,219 | 967 | 2,856 | 2,187 | identical; Lean has one more at the head, the configuration's, which the Solidity did in its constructor |
+
+Every Merkle root, node and leaf is among the hashes, and so is every
+word the channel mixes or draws. Which function an MSTORE of the trace
+belongs to could not be read from solc's source map under via-IR; the
+extraction takes the nearest instruction before it that maps into a
+function, and was checked against the hashes' inputs. That is a
+heuristic about where a value was found, not about the value.
+
+**Proofs broken.** 58 cases on each fixture, 232 calls, each run on
+both sides (`run mutate`, `evm/run.zsh`, `lean/mutants.txt`): the
+outcome and the revert's bytes are the same in all 232. They reach 15
+errors by name, the revert without data (a call's data malformed, a
+value sent) and two calls that both accept (log8opt with fewer
+inner layers than it has, where it has none). Function by function
+against a forge harness (`unit/`, 83 comparisons, 11,798 calls): 81
+the same, and they add `DegenerateOodsPoint`,
+`NonCanonicalQueriedM31`, `InvalidPowBits` and `M31ZeroInverse`.
+
+- That comparison found one mistake of the port: the bytes of
+  `M31ZeroInverse`. The Solidity writes `0x7b3b6796` by hand in
+  assembly, which is the selector of no error it declares; the Lean
+  had the selector `cast sig` gives. The Lean now has the Solidity's
+  bytes.
+- The two that differ: `canonicCosetVanishing` at a log size of 0 and
+  `foldFirstLayerGeneral` at a step of 0. The Solidity panics on a
+  checked subtraction and the Lean, over `Nat`, returns. No
+  configuration the constructor accepts gives either.
+- **Never reached, by any input**: `ZeroVanishingEval`,
+  `FriLastLayerEvalMismatch` (a last layer changed changes the
+  transcript, so the proof fails earlier: it needs a prover),
+  `FriInvalidNumLayers` (behind a private function).
+- Not exercised either: a duplicate dropped in `sampleQueryPositions`
+  (the same lines in `preparePreprocessedQueries` are, by the
+  harness); the draw's second try; `rebuildEvals` on leaves not
+  packed or a step other than 2; `verifyDecommit` over the folds of
+  step 3 and the general one (the folds alone are compared). All four
+  fixtures fold by 2 and draw queries that are already distinct.
+
+**Where the source turns from the Solidity**, none of it for the tool:
+
+- A loop without a bound is a `for` over a bound with `break`, since
+  a Lean function ends: the draw (2^32 tries, then `throw []`),
+  `indexToPointFast` (8), a Merkle layer (the layer's length), the
+  counting loops of `rebuildEvals` (the queries), the insertion sort
+  (i), `evalLinePoly` (256).
+- Memory written in place is a value returned.
+- Yul's `errCode` and `break`, raised after the loop, is `throw` at
+  the spot.
+- A value checked limb by limb in a packed word, and a packed word
+  itself, is residues.
+- Two paths that compute one thing are one: a leaf of at most 32
+  bytes hashed from the stack or copied, the fast path for 8 columns,
+  `packLinePolySwar`.
+- The immutables are `Config`, and the channel's first digest is
+  hashed in the call.
+- Sizes, indices and offsets are `Nat` with `+`, `*`, `-`; words use
+  `Plain.lean`'s operations. The reader takes neither `+` on `Nat`
+  nor a bound that would let it be an ADD today.
+
+**Inputs on which the two differ**:
+
+- a configuration the constructor refuses (the two panics above);
+- another selector: the 13 getters answer, `entry` reverts;
+- 2^32 draws that all fail: the Solidity runs out of gas, the Lean
+  reverts without data;
+- gas: the Lean function has none;
+- a read past an array's end and a checked operation that would
+  panic: each site was read and argued out of reach for an accepted
+  configuration. **Read, not proved.**
+- a value that is not canonical: checked at every entry before any
+  arithmetic, on both sides, with the same error;
+- a call's data of 2^255 bytes or more, where the Solidity's `slt`
+  would differ: no chain has one.
+
+This function is what the final theorem would be about. What it does
+not say is on that list.
+
+### The meaning, written out
+
+`verify/Scratch/Next.lean`, 292 lines, 178 of them definitions: what
+`Lang.lean` would say. `Node.old` stands there for the 22
+constructors of today, which keep their lines; in the file the new
+ones are added to `Node`.
+
+- **A value** is a word and an array, in two lists side by side: a
+  node that is a word is the empty array, one that is an array is the
+  word 0. Arrays have Lean's meaning: a read past the end is 0, a
+  write past the end changes nothing, a size is a number.
+- **Array nodes**: `anew`, `alit`, `amk`, `aset`, `apush`, `aite`,
+  `avar`, `aget`, `alen`.
+- **A hash** takes parts: bytes of a word at a fixed place (today's),
+  bytes of the call's data at an offset and of a length that are
+  nodes, entries of an array from a node on, a node's count of them,
+  each as its last `width` bytes.
+- **A turn** goes on, stops or fails (`Step`); `turns` ends `done` or
+  `failed`; a call returns or fails (`Ended`). A body has its own
+  requirements and, for a loop, a node that says this turn is the
+  last.
+- **A requirement** is one of three: a node is not zero, else these
+  bytes and these nodes' words; the loop or the call a node names did
+  not fail, else what it failed with; the same asked only where a
+  node is not zero.
+- A loop's state and a function's arguments and results are words and
+  arrays (`loopW`, `loopA`, `callW`, `callA`).
+
+**Today's meaning is its special case: proved.**
+`Scratch/Special.lean`, 123 lines, built the first time,
+axioms `propext` and `Quot.sound`:
+
+```lean
+theorem outcome_old (k : Adder.Compiled) (cd : Call) :
+    (up k).outcome cd
+      = Adder.outcomeOf k.modulus cd (Adder.loopsOf k.modulus cd k.bodies)
+          Adder.noEnv k.nodes k.outs k.requires
+```
+
+with `turn_old`, `turns_old` and `applied_old` under it: a body with
+no stop and no requirement always goes on, and a function without one
+always returns. This is the ground for "every artifact is rebuilt
+byte for byte". What it does not cover: `up` wraps each node in
+`old`. In `Lang.lean` the new constructors sit beside the old, so the
+theorem there is about a kernel none of whose nodes is new, and it
+has yet to be stated in that form.
+
+**Four functions moved by hand** (`Scratch/Four.lean`): each written
+as the plain function its library has, and as a kernel of the new
+form.
+
+| Function | What of the new meaning it takes | Nodes | Samples, by `#guard` and by `decide +kernel` |
+|---|---|---|---|
+| Solady's `rpow` | a loop that stops, a failure in a turn with fixed bytes | 53 | 12 |
+| held-out A's `_verify` | a revert at the spot inside a loop, a hash of parts | 31 | 10 |
+| the insertion sort and `unique` | arrays in a loop's state, a loop in a loop, a stop | 77, five bodies | 9 |
+| a Merkle layer | arrays read and written at computed places, a loop on a condition, a failure in a turn | 82 | 9 |
+
+All agree. `Scratch/FourKernel.lean` states the four by
+`decide +kernel`: 8.38 s, 1.66 GB for the file. A sample is not a
+proof that the function is the kernel: that proof is the reader's.
+
+**`verify`'s structures held to the meaning, one by one.** Four were
+missing from the first writing and were added, and the special case
+proved again: an array chosen by an `if` (`aite`), an array of values
+computed (`amk`), `push` (`apush`), and a loop or a call on a side
+not taken, which must not fail the call (`ranIf`). After them, no
+structure of `verify` is without a meaning. What stays, and is not
+the meaning's:
+
+- an array of structures (`Array QM31`, `Array LayerMeta`): the
+  reader makes it arrays side by side or one array with a stride; a
+  hash of such an array then wants the stride in its part;
+- `Nat` arithmetic needs a bound to become an ADD or a MUL;
+- an array's size needs a bound for there to be code at all, since
+  the model has no gas and an address is a word. In `verify` every
+  size comes from a 16-bit count of the proof or from the
+  configuration, so `Config` unbounded needs `Config.valid` as a
+  requirement or the configuration read as bytes;
+- `Outcome.returns` returns words, no array: not needed here;
+- `n % 0` is `n` in Lean and 0 in the EVM: only constants here.
+
+**What a reader of the verifier's theorem gains.** A function read
+from an ordinary function is stated on the function, `Plain.lean` and
+`Evm.lean`; the kernel is checked by Lean's kernel and not read. So
+of `Next.lean` such a reader reads nothing, and of `Plain.lean` five
+definitions, seven lines without their comments:
+
+```lean
+abbrev May := Except (List Nat)
+def Outcome.of : May (List Nat) → Outcome
+  | .ok out => .returns out
+  | .error data => .reverts data
+def dataBytes (cd : Call) (o n : Nat) : List Nat := bytesAt cd.data o n
+def lowBytes (n w : Nat) : List Nat := (wordBytes w).drop (32 - n)
+def keccakBytes (cd : Call) (bytes : List Nat) : Nat :=
+  cd.chain.hash (bytes.map (· % 256)) % 2 ^ 256
+```
+
+and Lean core's own `Array`, `Except`, and `for` over a range.
+
+**Whose trusted reading the change of `Lang.lean` enters**, by each
+`Statements.lean`:
+
+| Written with `Build`: the kernel language is read, so the new lines are | Read from ordinary functions: nothing of what changes is read |
+|---|---|
+| `examples/algebra` (1 file), `examples/babyjubjub` (1), `examples/calldata` (3), `examples/math` (6), `tests/control` (5), `tests/straight` (4) | `exp64`, `imt`, `merkle`, `mimc`, `poseidon`, `poseidon2`, `sphincs`, `starknet`, `tests/hash` |
+
+The second column reads of `Lang.lean` only `Call`, `Chain`, how a
+word of the data is read, `W`, `P`, `Outcome`, an error's bytes,
+`maskFor` and `cutBytes`, and the change touches none of them.
+
+### Two probes
+
+**The reader's join.** `Scratch/Ends.lean` walks the elaborated terms
+and counts, for a function and for each loop body, the `if`s, the
+join points (`__do_jp`) and the ways through if what follows an `if`
+is read once for each side:
+
+| | `if`s | joins | ways |
+|---|---|---|---|
+| `verify`, outside loops | 9 | 8 | 512 |
+| `commitAndOpenTrees`, outside loops | | | 16 |
+| its loop over the inner layers: the body with the most `if`s | 4 | 3 | 10 |
+| a Merkle layer's body | 4 | 3 | 6 |
+| `indexToPointFast`'s body | 3 | 1 | 4 |
+| `rebuildEvals` | | | 8 |
+| `verifyTraceFromCalldata` | | | 6 |
+| `entry` | 7 | 7 | |
+
+- Why 30,600 ends last time: the reader has a choice only at a body's
+  end and reads what follows an `if` once for each side, so ways
+  multiply. And in `do`, `if c then throw e` followed by more code
+  enters the join point from both sides, because the term is
+  `bind (throw e) (fun _ => jp ())`: Lean does not know that a
+  `throw` does not come back.
+- What the reader has to do: read a `__do_jp` as `Prog.join`
+  (`reader.md` has it designed), once; a side that ends in `throw`
+  does not reach the join; a value assigned on a side is `ite` of the
+  two, an array `aite`; a requirement on a side is asked under the
+  side's condition; a loop or a call on a side is `ranIf`. The link
+  of the function to its kernel is cut at each join, which the `do`
+  term already names, so the proof is as long as the body and not as
+  its ways.
+- With it the longest body is read as 4 `if`s and 3 joins, not 10
+  ways, and `verify` as 9 and 8, not 512.
+- Not known: the lemma that ties `forIn` over a `Std.Range` to the
+  kernel's `turns`, from Lean core alone, and what it costs to apply
+  per loop.
+
+**`Prog.comp`.** Timed alone on prefixes of the real program
+(`checkOods`: 20,120 `let_` and 11 `req`), the time the kernel's
+under `decide +kernel` by the profiler, the peak the watch's (imports
+alone are 1.29 GB). Notes and files: `formal/probe/comp/README.txt`
+of the held-out directory. No run was killed at 8 GB; six ended in 2 s
+on a mistake of the probe (a false statement) and were run again.
+
+| Items | `comp` | `ok` | `inOrder` | `checked` |
+|---|---|---|---|---|
+| 500 | 1.00 s, 1,530 MB | | | |
+| 1,000 | 2.37 s, 1,791 MB | 0.22 s, 1,288 MB | | 2.95 s, 1,880 MB |
+| 2,000 | 5.16 s, 2,348 MB | 0.45 s, 1,432 MB | 6.47 s, 2,395 MB | 7.02 s, 2,526 MB |
+| 4,000 | 11.5 s, 3,519 MB | 0.92 s, 1,569 MB | 15.8 s, 3,608 MB | 17.2 s, 3,870 MB |
+| 8,000 | 24.7 s, 5,931 MB | 1.94 s, 1,839 MB | 40.8 s, 6,111 MB | 44.3 s, 6,524 MB |
+
+- **`Prog.comp` is linear**: the exponent is 1.16 over 500 to 8,000
+  and 1.10 over the last doubling, and memory is 0.59 MB an item. The
+  section above named it as the place that is not linear; that was
+  wrong.
+- **The term that is not linear is in `inOrder`**: `checked` less
+  `comp` and `ok` is 1.4, 4.8 and 17.7 s, four times at each
+  doubling. The lines are `Expr.lean:741`, `inOrder g (k + 1) ns`,
+  together with `Expr.lean:639`, `ctx.put (d + 1) d ra.1`: each
+  builds its own unevaluated `0 + 1 + ... + 1`, the same in shape and
+  different in address, and when `inOrder` looks its counter up in
+  the kernel's cache it meets `comp`'s and compares the two whole,
+  `i` levels at node `i`. The evidence is by elimination: with
+  `Nat.add k 1`, or the counter not read, or no `comp` before it, or
+  a start at 1, the walk is linear (26.2, 26.1, 25.0 s at 8,000
+  against 46.8), and a sample at 8,000 has half the time under the
+  cache's `find` in `expr_eq_fn`. The kernel's source was not read.
+- **What stops 20,000 bindings is memory before time.** By the line
+  through 500 to 8,000, the whole program wants about 13 GB for
+  `comp` and 14.5 GB for `checked` (extrapolated). The 690 s that did
+  not finish was just under the 8 GB mark and is taken to have been
+  the machine compressing memory; it was not run again.
+- Of `comp`'s own cost, the trie of bindings (a `put` for each
+  `let_`, a `get` for each `var`) is about 60% of the time and more
+  than half the memory: with the binding not stored, 4,000 items take
+  4.48 s and 2,332 MB. Appending in reverse gained nothing.
+- Cut in pieces: eight checks of about 500 items in one file take
+  8.1 s and 1,553 MB together, where 4,000 at once take 11.5 s and
+  3,519 MB.
+
+The repair, designed and not made:
+
+1. `inOrder g (Nat.add k 1) ns`, one line; only `inOrder_at` is
+   proved again, and it went through in scratch with the name
+   changed. Measured: `inOrder` at 8,000 from 40.8 to 28.6 s. Not
+   `Nat.succ`: a counter alone on it went from 1.05 s at 40,000 steps
+   to 33 s at 80,000, twice. A rule for `kernel-check.md`: two
+   counters that rise the same way inside one `decide` are compared
+   whole against each other.
+2. The memory: the check in pieces of about 500 items. The reader
+   (untrusted) hands over a table from binding to node as a `Trie`; a
+   new `compAt` compiles one piece with that table as its context and
+   checks each `let_` against it in place of a `put`; one lemma says
+   that if every piece holds, `Prog.comp` of the whole is the pieces'
+   nodes appended, so `comp_ok` stays as it is. Estimated: 60 to 80
+   lines of definitions, 200 to 350 of proof, 100 in `Read.lean` and
+   `Gen.lean`; 20,000 items in about 25 s under 1.6 GB, inferred from
+   the two experiments above, not built.
+3. `Nat.mod`, `Nat.div` and `Nat.sub` written directly in `Trie.put`
+   and `Trie.get`: 19% of `comp`'s time at 4,000. `Trie.get` is every
+   artifact's lookup; not worth it before 2.
+
+### The stages, corrected
+
+**Stage 1's text, to be approved.** `Plain.lean` gains the five
+definitions above. `Lang.lean` gains, with `old` read as today's
+constructors and `loop`, `wloop`, `call`, `wcall` kept as the
+special cases they are shown to be:
+
+```lean
+/-- A part of what a hash takes. -/
+inductive Part where
+  /-- `len` bytes of the word node `x` is, from its byte `start` on: the
+      two are fixed, as in `hash` today. -/
+  | word (x start len : Nat)
+  /-- As many bytes of the call's data as node `len` says, from the offset
+      node `off` is. -/
+  | data (off len : Nat)
+  /-- Of array `a`, as many entries as node `count` says from entry node
+      `start` on, each as its last `width` bytes. -/
+  | arr (a start count width : Nat)
+  deriving DecidableEq, Repr
+
+inductive Node where
+  /-- Any node of today's language, meaning what it means today. -/
+  | old (n : Adder.Node)
+  /-- An array of as many entries as node `n` says, each the value of node `v`. -/
+  | anew (n v : Nat)
+  /-- An array of these constants. -/
+  | alit (table : List Nat)
+  /-- An array of the values of these nodes. -/
+  | amk (xs : List Nat)
+  /-- Array `a` with entry `i` set to `v`; `a` itself where `i` is past its end. -/
+  | aset (a i v : Nat)
+  /-- Array `a` with `v` after its last entry. -/
+  | apush (a v : Nat)
+  /-- Array `x` where `c` is not zero, `y` where it is. -/
+  | aite (c x y : Nat)
+  /-- Array parameter `j` of the body this list is. -/
+  | avar (j : Nat)
+  /-- Entry `i` of array `a`; 0 past its end. -/
+  | aget (a i : Nat)
+  /-- The number of entries of array `a`. -/
+  | alen (a : Nat)
+  /-- The hash of these parts, one's bytes after another's. -/
+  | hashOf (parts : List Part)
+  /-- Word `j` of the state a loop ends in, whose state is words and
+      arrays: it starts from nodes `init` and arrays `ainit`. -/
+  | loopW (b count : Nat) (init ainit : List Nat) (j : Nat)
+  /-- Array `j` of that state. -/
+  | loopA (b count : Nat) (init ainit : List Nat) (j : Nat)
+  /-- Word `j` of what function `f` returns on words `args` and arrays `aargs`. -/
+  | callW (f : Nat) (args aargs : List Nat) (j : Nat)
+  /-- Array `j` of what it returns. -/
+  | callA (f : Nat) (args aargs : List Nat) (j : Nat)
+  deriving DecidableEq, Repr
+
+/-- Words and arrays: a loop's state, a function's arguments, its results. -/
+structure St where
+  words : List Nat
+  arrs : List (List Nat)
+
+/-- How a loop or a call ends: with a state or results, or failing with
+    the bytes the call then reverts with. -/
+inductive Ended where
+  | done (σ : St)
+  | failed (data : List Nat)
+
+structure Loops where
+  turned : Nat → Nat → St → Ended
+  called : Nat → St → Ended
+
+/-- A body's parameters: words and arrays. -/
+structure Env where
+  word : Nat → Nat
+  arr : Nat → List Nat
+
+def partBytes (cd : Call) (vals : List Nat) (avals : List (List Nat)) : Part → List Nat
+  | .word x start len => ((wordBytes (nth vals x)).drop start).take len
+  | .data off len => bytesAt cd.data (nth vals off) (nth vals len)
+  | .arr a start count width =>
+    (((anth avals a).drop (nth vals start)).take (nth vals count)).flatMap fun e => (wordBytes e).drop (32 - width)
+
+/-- The word and the array a node is, from those of the nodes before it:
+    a node that is a word is the empty array, and one that is an array is
+    the word 0. -/
+def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) (avals : List (List Nat)) : Node → Nat × List Nat
+  | .old (.loop b count init j) => (nth (L.turned b (nth vals count) ⟨init.map (nth vals), []⟩).words j % μ, [])
+  | .old (.wloop b count init j) => (nth (L.turned b (nth vals count) ⟨init.map (nth vals), []⟩).words j, [])
+  | .old (.call f args j) => (nth (L.called f ⟨args.map (nth vals), []⟩).words j % μ, [])
+  | .old (.wcall f args j) => (nth (L.called f ⟨args.map (nth vals), []⟩).words j, [])
+  | .old n => (Adder.evalNode μ cd Adder.noLoops env.word vals n, [])
+  | .anew n v => (0, List.replicate (nth vals n) (nth vals v))
+  | .alit table => (0, table)
+  | .amk xs => (0, xs.map (nth vals))
+  | .aset a i v => (0, setAt (anth avals a) (nth vals i) (nth vals v))
+  | .apush a v => (0, anth avals a ++ [nth vals v])
+  | .aite c x y => (0, if nth vals c = 0 then anth avals y else anth avals x)
+  | .avar j => (0, env.arr j)
+  | .aget a i => (nth (anth avals a) (nth vals i), [])
+  | .alen a => ((anth avals a).length % W, [])
+  | .hashOf parts => (cd.chain.hash (parts.flatMap (partBytes cd vals avals)) % W, [])
+  | .loopW b count init ainit j => (nth (L.turned b (nth vals count) (stOf vals avals init ainit)).words j, [])
+  | .loopA b count init ainit j => (0, anth (L.turned b (nth vals count) (stOf vals avals init ainit)).arrs j)
+  | .callW f args aargs j => (nth (L.called f (stOf vals avals args aargs)).words j, [])
+  | .callA f args aargs j => (0, anth (L.called f (stOf vals avals args aargs)).arrs j)
+
+/-- What a kernel or a body asks, in the order it asks. -/
+inductive Req where
+  /-- Node `r` is not zero: else the call reverts with `data` and then
+      the words of nodes `args`, 32 bytes each. -/
+  | nonzero (r : Nat) (data : List Nat) (args : List Nat)
+  /-- The loop or the call node `r` names did not fail: else the call
+      reverts with what that failed with. -/
+  | ran (r : Nat)
+  /-- The same, asked only where node `c` is not zero. -/
+  | ranIf (c r : Nat)
+  deriving DecidableEq, Repr
+
+/-- The bytes of the first requirement that fails. -/
+def firstFailure (L : Loops) (g : List Node) (vals : List Nat) (avals : List (List Nat)) : List Req → Option (List Nat)
+  | [] => none
+  | .nonzero r data args :: reqs =>
+    if nth vals r = 0 then some (data ++ args.flatMap fun a => wordBytes (nth vals a)) else firstFailure L g vals avals reqs
+  | .ran r :: reqs =>
+    match (nodeAt g r).bind (failureAt L vals avals) with
+    | some d => some d
+    | none => firstFailure L g vals avals reqs
+  | .ranIf c r :: reqs =>
+    if nth vals c = 0 then firstFailure L g vals avals reqs else
+    match (nodeAt g r).bind (failureAt L vals avals) with
+    | some d => some d
+    | none => firstFailure L g vals avals reqs
+
+/-- A body: its nodes; the nodes that are the next words and the next
+    arrays of a loop's state, or a function's results; what it asks; and,
+    for a loop, the node that says this turn is the last. -/
+structure Body where
+  nodes : List Node
+  next : List Nat
+  anext : List Nat
+  requires : List Req
+  stop : Option Nat
+
+/-- What a turn does. -/
+inductive Step where
+  | go (σ : St)
+  | stop (σ : St)
+  | fail (data : List Nat)
+
+/-- One turn: it fails where a requirement of the body does; else the
+    next state is what the body's `next` and `anext` name, and the loop
+    stops there where the body's `stop` is not zero. -/
+def turn (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (r : Nat) (σ : St) : Step :=
+  let v := eval μ cd inner (loopEnv B.next.length σ r) B.nodes
+  match firstFailure inner B.nodes v.1 v.2 B.requires with
+  | some d => .fail d
+  | none =>
+    let σ' : St := ⟨B.next.map (nth v.1), B.anext.map (anth v.2)⟩
+    match B.stop with
+    | none => .go σ'
+    | some s => if nth v.1 s = 0 then .go σ' else .stop σ'
+
+/-- At most `r` turns, counting down. -/
+def turns (μ : Nat) (cd : Call) (inner : Loops) (B : Body) : Nat → St → Ended
+  | 0, σ => .done σ
+  | r + 1, σ =>
+    match turn μ cd inner B (r + 1) σ with
+    | .go σ' => turns μ cd inner B r σ'
+    | .stop σ' => .done σ'
+    | .fail d => .failed d
+
+/-- A call: it fails where a requirement of the body does, else returns
+    what the body's `next` and `anext` name. -/
+def applied (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (args : St) : Ended :=
+  let v := eval μ cd inner (callEnv args) B.nodes
+  match firstFailure inner B.nodes v.1 v.2 B.requires with
+  | some d => .failed d
+  | none => .done ⟨B.next.map (nth v.1), B.anext.map (anth v.2)⟩
+
+/-- What a kernel does: it reverts with the bytes of its first requirement
+    that fails, and returns the words of nodes `outs` if none does. -/
+def outcomeOf (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) (reqs : List Req) : Outcome :=
+  let v := eval μ cd L env g
+  match firstFailure L g v.1 v.2 reqs with
+  | some d => .reverts d
+  | none => .returns (outs.map (nth v.1))
+```
+
+`anth`, `setAt`, `nodeAt`, `bodyAt`, `Ended.words`, `.arrs`,
+`.failure`, `noEnv`, `noLoops`, `loopEnv`, `callEnv`, `stOf`,
+`loopsBelow`, `loopsOf` and `Compiled` are in the scratch file as
+they would go in: lookups in a list and the same recursion over
+bodies as today, with `Ended` where there was a list. About 200 lines
+of `Lang.lean` are added or changed, where 150 to 250 was estimated.
+
+**Stage 1 cut in three.**
+
+| | What goes in | The artifacts | Shown at its end | Lines, estimated |
+|---|---|---|---|---|
+| 1a | The text above, once, in `Lang.lean` and `Plain.lean`. Today's definitions move to a file of the proof that nobody reads, and one theorem (the scratch `outcome_old`, restated for a kernel with no new node) carries every final theorem from the old statement to the new. `Check.lean`, the optimizer and `Gen` do not change | byte for byte, and no proof file is regenerated beyond the last line of each | the four kernels under `tests/`, their values by `decide`; every `Statements.lean` on the new meaning | 400 to 700 |
+| 1b | The checker's soundness, `Loop`, `Call` and `Refine` proved on the new meaning directly, for the nodes there are today; the bridge and the old definitions deleted. Nothing new is accepted | byte for byte | nothing new: this is the commit with the least to show | 800 to 1,300 |
+| 1c | The reader of `do`: `for` with `break`, joins, `throw`. The code: a failure as a flag tested after the loop, an `if` as a mask | new ones | `rpow`, held-out A's `_verify` (its three losing rows still lose), `drawFelt` | 1,000 to 1,800, and the optimizer's 300 to 600 |
+
+1a is where the trusted files change and is small enough to read in a
+sitting; if the meaning is wrong, it is found there or in 1c, before
+arrays are built on it. The risk 1a carries alone: a meaning for
+arrays that nothing compiles until stage 3, tested only by evaluation.
+
+**The fact between two values, pulled forward.** `x + c ≤ y` for
+nodes `x`, `y` and a constant `c` depends only on arrays existing, so
+it moves from stage 4 into stage 3, and stage 4 keeps the jump and
+the values kept in memory. A second user, as the rule needs: `pick`
+without its mask. Held by hand against the loops that decide it:
+
+- a Merkle layer: `out ≤ i`, `i < len`, `len ≤ size`, and
+  `i + 1 < len` on the side with a pair: all of the form, so no
+  access is checked and the turn is the 338 or 399 measured, against
+  437;
+- the insertion sort `j ≤ i`, `unique` `u ≤ i`: of the form;
+- **not of the form**: `rebuildEvals` writes at
+  `s * subsetSize + off`, a product. Those writes are checked;
+  estimated under 1% of a call.
+
+| | Stage | Built | Compared with |
+|---|---|---|---|
+| 1a | the meaning, once | the bridge theorem; four kernels by `decide` | every artifact, byte for byte |
+| 1b | the proofs on it | nothing new | the same |
+| 1c | the reader of `do`; flag and mask | `rpow`, `_verify`, `drawFelt` | Solady, the incremental tree, the channel's draw |
+| 2 | a failure where it happens | `_verify`'s three rows, `mulDiv` | A's losing rows, `FullMath` |
+| 3 | arrays as regions, and the fact `x + c ≤ y` | the queries sorted and unique, `batchInv`, `processMultiProof`, a Merkle layer with a mask | `_sampleQueryPositions`, the batch inverses, OpenZeppelin, `verifyTraceFromCalldata` at 399 against 437 |
+| 4 | a jump for an `if` that does work; values kept in memory | the Merkle layer with jumps, `computeSwapStep` | 338 against 437; `SwapMath` |
+| 5 | nothing new: the quotients, FRI | `answers`, `friLayer` | the stretches |
+| 6 | the reader's scale, a file a function | `verify`, whole | 1,364,723 to 3,261,271 |
+
+The lines of stages 2 to 6 are as estimated before; the total stays
+6,000 to 10,500 counted and twice that doubled. None of it is
+designed to its proofs.
+
+**The gas expected, stretch by stretch**, on the second fixture
+(1,364,723; the stretches from `evmrun stretches`, the functions from
+`tools/prof`):
+
+| Stretch | Baseline | Expected | From |
+|---|---|---|---|
+| entry and decoding | 17,218 | even | estimated: copies and bounds, no arithmetic |
+| the constraint's check | 20,980 | wins, 10 to 30% | estimated from arithmetic measured elsewhere (`hash2` called directly 36,000 against 40,420; the Poseidon examples) |
+| setup | 1,884 | even | estimated |
+| commitments, channel, nonce, queries | 110,573 | even | estimated: Keccak's own price is most of it; the sort (24,320) is not measured |
+| the trace's Merkle paths | 316,649 | wins 9% of the turns with a mask, 22% with jumps; **loses 8% if the six accesses are checked** | measured by hand: 399 and 338 against 437, 470 by the prices |
+| the quotients | 262,700 | even, perhaps 10% either way | **not measured**. Residues against the Yul's packed words: the one such loop measured, the last layer's sum, loses (186 against 135) |
+| FRI: the last layer's polynomial | 322,672 | even | measured by hand: 16,994 against 16,983 a point |
+| FRI: its Merkle layers, the folds, `rebuildEvals` | 312,047 | the Merkle turns as the trace's (measured by hand); the rest even; `rebuildEvals`' checked writes lose under 1% of the call | the split of this stretch between Merkle turns and the rest was not taken; the rest is estimated |
+
+- Together, estimated: 3 to 8% under the baseline if the fact holds
+  in the Merkle loops, and level or a little over if it does not.
+  The Merkle turn is the one place with a measured gain, and it is
+  28% of the call.
+- Where it loses for certain today: a pair with a mask (399 against
+  359), a coefficient of the last layer's sum (186 against 135).
+- The hand figures are turns written as the optimizer could at best
+  emit them, not what it emits. Nothing of the verifier has been
+  compiled.
+
+### What is not known
+
+- Three errors no input reached, and the paths listed with them.
+- That no read is out of range and no checked operation panics for
+  an accepted configuration: read site by site, not proved. The
+  theorem would be about the Lean function, whose reads out of range
+  are 0, so a mistake here is a difference from the Solidity the
+  theorem does not see.
+- The `forIn` lemma and its cost.
+- Whether the reader can make `Array QM31` four arrays without the
+  source saying so.
+- The quotients' gas.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
