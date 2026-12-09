@@ -75,6 +75,587 @@ The rows that carry it, second fixture (2^8, q=19): `_verifyInPlacePtr`
 `_sampleQueryPositions` 24,320. Two loops, the Merkle layer and the
 last layer's polynomial, are 52% of the call.
 
+## The design looked at again, 2026-12-08
+
+The first design, kept below as it was written, is the narrowest way
+to get WideFib through: each structure is the shape that verifier
+needs, and three of its shapes put the tool's convenience into the
+source and into the trusted files (an index taken modulo a capacity,
+an error's number in the state, a count on every loop that ends on a
+condition). `memory.md`'s three shapes fell short this round for the
+same reason: each was the shape of the functions then in view. This
+section holds the design to another measure:
+
+- the source is what a person would write: an `if` in a loop's body,
+  a requirement or a revert in a loop, a loop that ends on a
+  condition, Lean's `Array` with the meaning Lean gives it;
+- how the code does it is the optimizer's: a mask or a jump, an error
+  raised where it happens or after the loop, as long as the outcome
+  is the source's;
+- a trusted file gets a general meaning once and does not change as
+  examples come, and takes no meaning chosen for the checker's ease;
+- a limit that comes from one function's numbers is not in the
+  language.
+
+Nothing is built. Two cheap tests, which do not depend on the design,
+were run; they are at the end of this section.
+
+### Extension, or another representation
+
+Asked of the kernel as it is (a graph of values, loops of a fixed
+state) and of the rules (`seg`, `fork`, `choose`, `ways`, `loop`,
+`call`), for (a) a loop with a condition to end on and with branches,
+reverts and calls in its body, and (b) arrays read and written at
+places computed, of a length set as the code runs. The grounds are
+what each definition assumes, read in `Lang.lean`, `Check.lean`,
+`Sound.lean`, `Loop.lean`, `Call.lean` and `Refine.lean`.
+
+**(a) is an extension of the rules and a rewriting of what a loop and
+a call mean.**
+
+What stays as it is:
+
+- The lower check and its soundness. `StateOk` (`Sound.lean:997`) is a
+  pc, a tag for each slot and `MemOk`, for one environment and one
+  list of nodes; `seg_sound`, `forkVal_sound`, `choose_sound` and
+  `ways_sound` say nothing of loops. The 3,213 lines of `Sound.lean`
+  are untouched.
+- A branch in a loop's body that rejoins, and a call there. `loop_to`
+  (`Loop.lean:298`) takes the body as any proof that carries the head
+  after the test to the back edge, so `forkVal_to` and `choose_sound`
+  fit inside it as they fit a function (`twoPicks`). What refuses a
+  branch in a turn today is the reader (`Prog.simple`,
+  `Expr.lean:771`: a body is `let_`, `call` and `ret` only) and the
+  optimizer's layout, not a rule. Whether `Gen` can write the proof
+  for a fork inside a turn was not established.
+
+What assumes the present meaning, and is rewritten:
+
+- **A loop is a total value.** `Loops.turned : Nat → Nat → List Nat →
+  List Nat` (`Lang.lean:258`), `turn` and `turns` (326, 331), and
+  `evalNode`'s line for `loop` give a list of numbers whatever
+  happens. `Outcome` exists only above the kernel: `outcomeOf`
+  (385) walks `Compiled.requires`, a list of top nodes, and `Body`
+  (314) has no place for one.
+- **So a revert from a turn has nothing to be the code of.**
+  `loop_to` concludes that the exit is reached with the state `turns
+  … r σ`; a path that leaves a turn for a REVERT proves `Reaches m
+  (.reverts data)`, which is the conclusion only if the kernel's
+  outcome is that revert, and the outcome cannot speak of a body.
+- **A loop has one exit.** `stepOk` and `slotStep` (`Loop.lean:200`,
+  219) ask for a head whose test is `forkOk` on the counter, the
+  counter one less at the back edge, and the same pc. A second exit,
+  on a node, is a case the induction does not have.
+- **A function always returns.** `FnCode` (`Call.lean:359`) is stated
+  for every `Q` and must reach the return address, so no path of a
+  function's code can end in a REVERT; `applied` gives a list.
+- **The reader's loop** is `Prog.loop` with a `simple` body, and
+  `Refine`'s `turn_rel` and `turns_rel` (1952, 1966) carry each
+  component against a fixed bound through `turns`.
+
+So for (a): the meaning of a turn becomes one of three things, go on
+with a state, stop with a state, or fail with bytes; a function's the
+same without the first; and failure is the outcome of whatever holds
+it. That is `Lang.lean`'s loop and call (about 120 of its 661 lines),
+`Loop.lean`'s two theorems and what they rest on (about half of 500),
+`FnCode` and `call_to`, `Refine`'s loop and requirement parts, and
+the reader's `Prog`. The rules for one instruction, a fork, a choice
+and a jump by a table are used as they are. Not a small change, and
+not a new checker.
+
+**(b) does not extend the memory there is; it is a second one beside
+it.**
+
+- A place is literal. `Place` (`Check.lean:145`) is a literal offset,
+  an offset past a parameter (for results at an address), one of two
+  literal offsets by a bit, or gone. `Seg` has a literal length.
+  `memSub`, `retagOk` and `memKept` accept literal places only
+  (`segSub`, `Check.lean:883`: `| _ => false`).
+- Memory is the writes made. `MemOk` (`Sound.lean:438`) promises what
+  the latest remembered write reaching an address says of it. Nothing
+  says "these words are that value", for a value that changes by a
+  write at a place computed, and nothing says where a region of a
+  length not known lies or that two do not overlap.
+- No fact relates two values of a run. Every `Tag` (`Check.lean:35`)
+  ties one slot to one node or parameter with literal constants; a
+  bound is a numeral (`Tag.val id bound`, `Lin.bound` in
+  `Refine.lean:186`), and the only arithmetic that makes one is a
+  table's entry and the sums and products of `Refine`. `u <= i` can
+  be said nowhere.
+- A state's length is in the kernel: `loopEnv size σ r` with `size =
+  next.length` (`Lang.lean:321`, 361).
+
+So for (b): arrays are a kind of value the graph does not have (a
+node that is an array, with its size), a kind of place the checker
+does not have (a region whose start and size are values of the run,
+its words the array's, regions apart from one another), and, to leave
+out a check of an index, a kind of fact it does not have (one value
+at most another). The write list stays for what it serves today:
+scratch for a hash, tables, values kept past the stack. The new part
+is of the size of the memory proofs there are (about 1,000 lines of
+`Sound.lean`, 211 of `Loop.lean`, 286 of `Frame.lean`, 124 of
+`Call.lean`), by that comparison and no closer count.
+
+Neither answer is "a little is changed". Neither throws away the
+lower check, `Sound.lean`, the forks, or the upper check's facts
+about one node.
+
+### The first design's structures, held to the measure
+
+| Structure in the first design | What the source must write | What a person would write | A limit of the source, or a choice of the code | The general form, and what it takes |
+|---|---|---|---|---|
+| An array: `Arr k` of 2^k words, a count beside it, `at` and `put` with the index modulo 2^k | a capacity that is a power of two at or above a bound found by hand, `zeros k`, a count carried along | `Array Nat`: `Array.replicate n 0` with `n` a value of the run, `a[i]!`, `a.set! i v`, `a.size` | A limit of the source, and a meaning in `Plain.lean` chosen for the checker (a read out of range gives another entry). The capacity's power of two is one function's number in the language | Lean's own `Array` is the meaning: a read out of range is 0, a write out of range changes nothing, the size is a value. `Plain.lean` gains nothing for it. `Lang.lean` gains array values once. The code allocates; whether it checks an index is below |
+| A choice of values in a turn: `choose c x y`, both sides computed | every `if` as a value, no statement under a condition, no failure on one side | `if c then … else …` with assignments and `throw` on a side | A limit of the source: work on a side cannot be skipped and a side cannot fail. Mask or jump should be the code's | `if` in the source; the reader joins what both sides assign; the optimizer lays a join as a mask where both sides are values already computed and as a jump where a side does work or can fail. The rules are there (`forkVal`, `choose` inside `loop_to`); the reader's join and the layout are not |
+| A revert in a loop: an error's number in the state, a requirement after | `err` threaded through every state and result, the numbers invented, one `require` an error after the loop | `throw` (a `require`) where the condition is | A limit of the source, and it fixes the failing path's gas: held-out A's three losing rows (1.29 to 2.6 times the library) are this | `throw` in the source. Failure is part of what a turn and a function mean (above). Then the code is a choice: a flag and one test after the loop (the first design's code, now made by the optimizer, with a theorem that the two forms agree), or a REVERT where it happens, which needs the loop's and the function's rule to allow that exit |
+| A loop until: `iterateWhile count s stop step` | a count on every such loop, `stop` and `step` as two functions of the state | `for … in [a:b]` with `break` or `return`; or a function that calls itself, with `termination_by` | Partly neither. A Lean function is total, so a loop with no bound cannot be written in Lean at all: the bound, or the proof that the loop ends, is Lean's, not the EVM's and not the tool's. What is the tool's is the shape (`iterateWhile`, the test before the turn only) | Lean's `for` over a range with `break`, read as it is; and a recursive definition whose equation is a loop, tied by its equation lemma and an induction (no trusted line). A bound in a source is then that function's own (255 in `_calculateInvariant`, written by its authors; 2^32 for a counter of 32 bits) and no number is in the language. The code keeps a counter, about 13 gas a turn: leaving it out needs either gas in the model or the source's proof that the loop ends carried to the check; not proposed |
+| A hash of a length the call gives: a choice among five lengths | the lengths listed (five, or seven), by the function's own bound | the hash of the digest and of that many bytes of the call's data | A limit from one function's numbers, in the source | A hash's parts may be a range of the call's data, or of an array, with its start and length values of the run. `Lang.lean`: a part's kind, about 10 lines, once. The checker: a copy of a length that is a value, into a region, which is (b)'s kind of place |
+| One artifact for a configuration | the configuration a Lean constant, the kernel read at one value | a function of the configuration, as the Solidity's code is with its immutables | A choice of the code presented as the source's shape: the reader working out a configuration's branches is specialization | The function takes the configuration as arguments. Where they come from is packaging: appended to the call's data by the contract that holds them (nothing changes in any file; a few hundred gas), or constants written into the code at deployment (the code a function of them: a change to the checker's table of instructions, not looked at). Specializing to one value stays possible and is then the optimizer's |
+| A loop inside a loop: in a function the outer body calls (as today) | a function invented for each inner loop | nested `for` | A limit of the source, of the reader's (`it is inside a loop's body: put it in a function`) | The reader makes the function. `loopsBelow` already has a body see the bodies before it |
+| A requirement in a called function: none (as today) | conditions returned beside values, required by the caller | a function that requires where it stands | A limit of the source (`computeSwapStep`'s 14 requirements moved) | A function may fail (above); `FnCode` allows the exit |
+
+**Who proves an index is in range**, with Lean's meaning for an array
+in the source. Three ways, all the code's, none the source's:
+
+1. *The check says it.* An index that is a loop's own counter, under
+   a count that is the array's size node, is in range by the two
+   facts the checker has (`exact`, `pred` on the counter) and one it
+   would gain (a size is a node). No search. This covers every loop
+   over an array from end to end: the leaves, the batch inverses, the
+   folds, the basis and the sum of the last layer.
+2. *An invariant, found by the optimizer and checked.* `Refine`'s
+   bounds cannot carry `u <= i`: a bound there is a numeral for one
+   node. It needs a new fact, one value plus a constant at most
+   another (`x + c <= y` over nodes, parameters and sizes), kept in
+   the checker's state beside the tags; rules that make one (the side
+   of a fork on `lt`, a value that is another plus a constant or plus
+   a bit) and that join two; and at a back edge, each fact about the
+   state shown again of the next state, as `slotStep` does for a
+   slot. The optimizer proposes the facts, the checker follows single
+   steps. This is the Merkle layer (`out <= i`, `i <= len`, `len <=
+   size`), the duplicates dropped (`u <= i`), the sort (`j <= i`).
+   Not designed further; 100 to 200 lines of check and 300 to 600 of
+   proof is a guess from the size of the forks' part of `Sound.lean`,
+   not a count.
+3. *The code checks.* A comparison and a jump to the path that gives
+   the default: DUP, PUSH, LT, PUSH, JUMPI, 22 gas by the prices of
+   the five. In WideFib's second fixture the accesses that 1 does not
+   cover are about 5,600 (the Merkle layer's six a turn over the 874
+   turns measured, 5,244; the sort, the duplicates and the rebuild
+   about 350, estimated from their counts): 123,000 gas, 9% of
+   1,364,723, if each is checked. At the prices the first design
+   used (16 a read, 6 a write) the Merkle layer alone is 66,000, 5%.
+   The hand-written turn below is 336 to 349 gas against the Yul's
+   429 to 444: six checks, 132 gas, lose that; two (one for `i + 1`,
+   one for `out`, which needs way 2's reasoning anyway) keep 12% of
+   it.
+
+So way 1 costs nothing and goes in with arrays; way 3 is always
+right and is what a first stage emits; way 2 is what makes the hot
+loop win and is a stage of its own.
+
+### The general form tried on other functions
+
+The eight of the README's table of what waits, and the six of this
+verifier, written in the general form: Lean's `do`, `for … in`, `if`,
+`break`, `return`, `throw` in `Except`, `Array`, recursion. Words are
+numbers with `Plain.lean`'s operations as today. Four of the eight are
+not on disk and are sketched from the summaries `testing.md` has, or
+from memory of the library: marked.
+
+```lean
+-- SHA1.sol, one block (from a summary; not on disk)
+def block (h : Array Nat) (cd : Call) (at : Nat) : Array Nat := Id.run do
+  let mut w := Array.replicate 80 0
+  for i in [0:16] do w := w.set! i (word32 cd (at + 4 * i))
+  for i in [16:80] do
+    w := w.set! i (rol 1 (wxor (wxor w[i-3]! w[i-8]!) (wxor w[i-14]! w[i-16]!)))
+  let mut (a, b, c, d, e) := (h[0]!, h[1]!, h[2]!, h[3]!, h[4]!)
+  for i in [0:80] do
+    let (f, k) :=
+      if i < 20 then (wor (wand b c) (wand (wnot b) d), 0x5a827999)
+      else if i < 40 then (wxor (wxor b c) d, 0x6ed9eba1)
+      else if i < 60 then (wor (wor (wand b c) (wand b d)) (wand c d), 0x8f1bbcdc)
+      else (wxor (wxor b c) d, 0xca62c1d6)
+    (a, b, c, d, e) := (add32 (add32 (rol 5 a) f) (add32 (add32 e k) w[i]!), a, rol 30 b, c, d)
+  return #[add32 h[0]! a, add32 h[1]! b, add32 h[2]! c, add32 h[3]! d, add32 h[4]! e]
+
+-- MerkleProof.processMultiProof, as OpenZeppelin has it
+def processMultiProof (proof flags leaves : Array Nat) : Except Rev Nat := do
+  if leaves.size + proof.size ≠ flags.size + 1 then throw invalidMultiproof
+  if flags.size > 0 then
+    let mut hashes := Array.replicate flags.size 0
+    let mut (leafPos, hashPos, proofPos) := (0, 0, 0)
+    for i in [0:flags.size] do
+      let mut a := 0
+      if leafPos < leaves.size then a := leaves[leafPos]!; leafPos := leafPos + 1
+      else a := hashes[hashPos]!; hashPos := hashPos + 1
+      let mut b := 0
+      if flags[i]! ≠ 0 then
+        if leafPos < leaves.size then b := leaves[leafPos]!; leafPos := leafPos + 1
+        else b := hashes[hashPos]!; hashPos := hashPos + 1
+      else b := proof[proofPos]!; proofPos := proofPos + 1
+      hashes := hashes.set! i (commutativeKeccak a b)
+    if proofPos ≠ proof.size then throw invalidMultiproof
+    return hashes[flags.size - 1]!
+  else if leaves.size > 0 then return leaves[0]!
+  else return proof[0]!          -- Solidity panics on an empty proof; here 0: see below
+
+-- the NTT (from a summary; not on disk): 512 coefficients in place
+def ntt (a : Array Nat) : Array Nat := Id.run do
+  let mut a := a
+  let mut (len, k) := (256, 0)
+  for _ in [0:9] do                         -- while len >= 1; len halves
+    for start in [0:512:2 * len] do
+      k := k + 1
+      for j in [start:start + len] do
+        let t := Mod.mul q roots[k]! a[j + len]!
+        a := a.set! (j + len) (Mod.sub q a[j]! t)
+        a := a.set! j (Mod.add q a[j]! t)
+    len := len / 2
+  return a
+
+-- FixedPointMathLib.rpow, as Solady has it
+def rpow (x y b : Nat) : Except Rev Nat := do
+  let mut z := wmul b (wiszero y)
+  if x ≠ 0 then
+    z := if wand y 1 = 0 then b else x
+    let half := wshr 1 b
+    let mut (x, y) := (x, wshr 1 y)
+    for _ in [0:256] do                     -- for { } y { }: a bound, or recursion
+      if y = 0 then break
+      let xx := wmul x x
+      let xxRound := wadd xx half
+      if wlt xxRound xx ≠ 0 ∨ wshr 128 x ≠ 0 then throw rpowOverflow
+      x := wdiv xxRound b
+      if wand y 1 ≠ 0 then
+        let zx := wmul z x
+        let zxRound := wadd zx half
+        if (wdiv zx x ≠ z ∨ wlt zxRound zx ≠ 0) ∧ x ≠ 0 then throw rpowOverflow
+        z := wdiv zxRound b
+      y := wshr 1 y
+  return z
+
+-- invMod of witnet's EllipticCurve (from memory of the library; not on disk)
+def invMod.go (pp q newT r x : Nat) : Nat :=
+  if x = 0 then q else
+    let t := r / x
+    invMod.go pp newT (waddmod q (pp - wmulmod t newT pp) pp) x (r - t * x)
+termination_by x                            -- r - t * x = r % x < x
+
+def invMod (x pp : Nat) : Except Rev Nat := do
+  if x = 0 ∨ x = pp ∨ pp = 0 then throw invalidNumber
+  return invMod.go pp 0 1 pp x
+
+-- StableMath._calculateInvariant (from a summary; not on disk)
+def calculateInvariant (amp : Nat) (balances : Array Nat) : Except Rev Nat := do
+  let n := balances.size
+  let mut sum := 0
+  for b in balances do sum ← checkedAdd sum b
+  if sum = 0 then return 0
+  let mut inv := sum
+  for _ in [0:255] do
+    let mut dP := inv
+    for b in balances do dP ← divDown (← checkedMul dP inv) (← checkedMul b n)
+    let prev := inv
+    inv ← newton amp n sum dP inv           -- the library's one long expression
+    if inv > prev then (if inv - prev ≤ 1 then return inv)
+    else if prev - inv ≤ 1 then return inv
+  throw stableInvariantDidntConverge
+
+-- FreshCryptoLib's P-256 product (from a summary; not on disk)
+def mulmuladd (qx qy u v : Nat) : Except Rev Nat := do
+  let mut table := Array.replicate 16 infinity      -- [i]G + [j]Q, two bits each
+  for i in [1:16] do table := table.set! i (entryOf qx qy i table)
+  let mut acc := infinity
+  for k in [0:128] do
+    acc := double (double acc)
+    let idx := twoBits u v (127 - k)
+    if idx ≠ 0 then acc := addPoint acc table[idx]!   -- a turn adds, or not
+  return (← affineX acc)                    -- an inverse: the modexp precompile
+
+-- SwapMath.computeSwapStep, as Uniswap has it: its first statements
+def computeSwapStep (cur target liquidity remaining feePips : Nat) : Except Rev (Nat × Nat × Nat × Nat) := do
+  let zeroForOne := cur ≥ target
+  let exactIn := sge remaining 0
+  let mut (next, amountIn, amountOut) := (0, 0, 0)
+  if exactIn then
+    let lessFee ← mulDiv remaining (1000000 - feePips) 1000000       -- requires inside
+    amountIn ← if zeroForOne then getAmount0Delta target cur liquidity true
+               else getAmount1Delta cur target liquidity true
+    if lessFee ≥ amountIn then next := target
+    else next ← getNextSqrtPriceFromInput cur liquidity lessFee zeroForOne
+  else
+    …                                       -- and so on, a statement for a statement
+
+-- _sampleQueryPositions: the sort, and the duplicates dropped
+  for i in [1:n] do
+    let key := raw[i]!
+    let mut j := i
+    for _ in [0:i] do                       -- while (j > 0 && raw[j-1] > key)
+      if j = 0 ∨ raw[j-1]! ≤ key then break
+      raw := raw.set! j raw[j-1]!
+      j := j - 1
+    raw := raw.set! j key
+  let mut nUnique := 0
+  for i in [0:n] do
+    if i = 0 ∨ raw[i]! ≠ raw[i-1]! then nUnique := nUnique + 1
+  let mut pos := Array.replicate nUnique 0
+  let mut u := 0
+  for i in [0:n] do
+    if i = 0 ∨ raw[i]! ≠ raw[i-1]! then
+      pos := pos.set! u raw[i]!
+      u := u + 1
+
+-- _verifyInPlacePtr: one layer
+  let mut (i, out) := (0, 0)
+  for _ in [0:len] do                       -- for {} lt(i, currLen) {}
+    if i ≥ len then break
+    let idx0 := pos[i]!
+    let hash0 := hash[i]!
+    let mut parent := 0
+    if i + 1 < len ∧ wxor idx0 1 = pos[i+1]! then
+      parent := node hash0 hash[i+1]!
+      i := i + 2
+    else
+      if wit ≥ witEnd then throw merkleWitnessTooShort
+      let w := cd wit
+      wit := wit + 26
+      parent := if wand idx0 1 = 0 then node hash0 w else node w hash0
+      i := i + 1
+    pos := pos.set! out (wshr 1 idx0)
+    hash := hash.set! out parent
+    out := out + 1
+
+-- M31.batchInvInPlace
+def batchInv (vals : Array Nat) : Except Rev (Array Nat) := do
+  let n := vals.size
+  if n = 0 then return vals
+  if n = 1 then return vals.set! 0 (← inv vals[0]!)
+  let mut (vals, acc, pre) := (vals, 1, Array.replicate n 0)
+  for i in [0:n] do
+    pre := pre.set! i acc
+    acc := mul acc vals[i]!
+  let mut invAcc ← inv acc                   -- reverts on zero
+  for k in [0:n] do
+    let i := n - 1 - k
+    let v := vals[i]!
+    vals := vals.set! i (mul invAcc pre[i]!)
+    invAcc := mul invAcc v
+  return vals
+
+-- KeccakChannel.drawTwoSecureFelts
+  for n in [nDraws:2 ^ 32] do               -- for {} 1 {}: the counter has 32 bits
+    let h := keccakOf [(digest, 0, 32), (n, 28, 4), (0, 31, 1)]
+    if accepted h then return (felts h, n + 1)
+  throw noDraw                              -- the Solidity never comes here
+
+-- CircleDomain.indexToPointFast
+  let mut (idx, px, py, started, win) := (wand idx 0x7fffffff, 1, 0, false, 7)
+  for _ in [0:8] do                         -- for {} idx {}
+    if idx = 0 then break
+    let nib := wshr 28 idx
+    if nib ≠ 0 then
+      let (gx, gy) := (genX[16 * win + nib]!, genY[16 * win + nib]!)
+      if !started then (px, py, started) := (gx, gy, true)
+      else (px, py) := (sub (mul px gx) (mul py gy), add (mul px gy) (mul py gx))
+    idx := wand (wshl 4 idx) 0xffffffff
+    win := win - 1
+```
+
+Where each leaves its original, and why:
+
+| Function | A statement for a statement | Where it is bent in the general form | In the first design |
+|---|---|---|---|
+| SHA1, a block | yes, by the summary | nothing found. The bytes of any length and the padding were not sketched | written, bent: a capacity of 128 for 80, the four `f` all computed each turn, a state of 21 words past the stack until values are kept in memory in a loop |
+| `processMultiProof` | yes | nothing in the function. `proof[0]` on an empty proof panics in Solidity and is 0 here: a source that wants the panic writes a checked read that throws, which the form has | **not written**: `hashes` has the call's length |
+| the NTT | yes, by the summary | `while (len >= 1)` as nine turns (Lean); the roots are another contract's code, here constants | written, bent: the two inner loops in two functions |
+| `rpow` | yes | `for { } y { }` as 256 turns with `break`, or as a recursion on `y` (Lean) | written, bent in three places as in the held-out attempt: a count, a flag for the two reverts, `choose` with the product always computed |
+| `invMod` | yes | nothing: the recursion is the loop and its `termination_by` is the reason it ends | written, bent: a count invented for Euclid's algorithm |
+| `_calculateInvariant` | yes, by the summary | nothing found: 255 is the library's own | written, bent: a flag for having converged, the inner loop in a function |
+| P-256's product | the table and the loop, by the summary | the inverse at the end is the modexp precompile: **not written** in either. An array of points is an array of pairs, which the form must take or it becomes two arrays | **not written** (the precompile); the turn's `if` as `choose` with the sum always computed |
+| `computeSwapStep` | yes | nothing in the source. It needs the reader to join an `if`'s sides before what follows (30,600 ends without) and values kept in memory where a kernel branches and calls | **not written** in the library's shape: a requirement in a called function, an `if` with statements |
+| the sort and the duplicates | yes | `while (j > 0 && …)` as `i` turns with `break` (Lean) | written, bent: capacity 32 for 31, `insert` a function, the write to `pos` as a write of what is there |
+| a Merkle layer | yes | `for {} lt(i, currLen) {}` as `len` turns with `break` (Lean). The Yul's `errCode` and `break` are a `throw`: the same outcome said shorter | written, bent: `err` in the state, the pair and the witness both read each turn, a function for the layer |
+| `batchInvInPlace` | yes | nothing | written, bent: capacity, the zero as a second result |
+| `drawTwoSecureFelts` | yes | `for {} 1 {}` as the 2^32 values of its counter, and a `throw` after them that the Solidity does not have (Lean: a function is total) | the same bound, in `iterateWhile` |
+| `indexToPointFast` | yes | `for {} idx {}` as 8 turns with `break` (Lean) | written, bent: the table through a function, a window whose digit is 0 multiplied by (1, 0), no early end |
+
+In the general form the bends that remain are of three kinds, none of
+them the tool's:
+
+1. **A loop with no bound** is a bounded `for` with `break`, or a
+   recursion with the reason it ends: six of the fourteen. A Lean
+   function is total. Where the bound is not the function's own
+   (`rpow`'s 256, the sort's `i`) it is still a number a person sees
+   at once; where none exists (`drawTwoSecureFelts`) the source says
+   what the Solidity leaves to the gas.
+2. **What the language does not hold**: a precompile (P-256's
+   inverse), another contract's code (the NTT's roots), storage.
+3. **Solidity's own checks**: an array read out of range panics in
+   Solidity and is 0 in Lean. A source says which it means: `a[i]!`,
+   or a read that throws.
+
+Not looked at, and bends of today's source that both designs keep: a
+word is a number with named operations (`wadd`, not `+`), and the
+Yul's packed words are written as residues by decision.
+
+### The two ways side by side
+
+| | The first design | The general form |
+|---|---|---|
+| The source | `Arr k`, `at`, `put`, `zeros`, `iterateWhile`, `choose`, `err`, a function for an inner loop, one configuration | Lean's `do`, `for`, `if`, `break`, `return`, `throw`, `Array`, recursion; the configuration an argument |
+| `Plain.lean` | 13 lines more, and a meaning for an index chosen for the checker | the bytes of a revert as the error of `Except`, about 5 lines; arrays and loops are Lean's own |
+| `Lang.lean` | 33 lines more | the meaning of a turn and of a call rewritten (go on, stop, fail), array values, a hash's parts: 150 to 250 lines changed, counted from the 120 that say a loop and a call today |
+| Do the trusted files change again | yes: a real array, a requirement in a loop, a requirement in a function each come later with their own lines, and `Arr`'s meaning is then a second one beside Lean's | no, if the meaning is right the first time: that is the risk of this column |
+| New rules of the checker | a stretch at a literal place (`cat`, `cput`, `arrStep`), `selOk`, `cslot` on a parameter | a region whose place is a value (the same three rules over it, and its allocation), an exit of a loop on a node and on a failure, a function that fails, a fact that one value is at most another, `selOk` |
+| Lines to WideFib whole, counted | 2,700 to 4,500 | 6,000 to 10,500: the meaning and its theorems restated 800 to 1,300; regions 950 to 1,650; the fact between two values 400 to 800; `Refine` 400 to 700; the reader of `do` with joins 1,000 to 1,800; the optimizer 1,200 to 2,200; `Gen` 600 to 1,000; the source and the scale as in the first design 650 to 1,050 |
+| Doubled | 5,400 to 9,000 | 12,000 to 21,000 |
+| Counted from | the sizes named in the first design | `Loop.lean` 500, `Call.lean` 881, the memory proofs 1,470, `Read.lean` 1,066 and `Expr.lean` 1,925, `Gen.lean` 3,930: each new part as a fraction of the file it is like. No part is designed to its proofs |
+| Of the eight that wait, written afterwards in their library's shape | none. With bends: SHA1, the NTT, `rpow`, `invMod`, `_calculateInvariant`; not `processMultiProof`, `computeSwapStep`, P-256 | seven but P-256 (the precompile): `computeSwapStep` and SHA1 once values are kept in memory where a kernel branches and loops, which both ways need |
+| The largest risk | the trusted meaning is replaced within months, and every theorem stated on it with it | the reader: `do` with assignments under `if` needs joins, and the one time a join was wanted (`computeSwapStep`) the reader read 30,600 ends. Then the regions' proofs, of which nothing is written |
+
+**A way between**: the trusted meaning and the source's shape general
+from the first stage, the range the optimizer and the checker accept
+widened stage by stage, and a source outside the range refused with
+its reason. The first design's code is not lost in it: a flag for a
+failure, a mask for an `if`, a region at a fixed place are what the
+early stages emit. The stages, each ending in a piece compared with
+its baseline:
+
+| | Stage | Accepted at its end; refused with a message | Built and proved | Compared with | Trusted | Lines, counted | Doubled |
+|---|---|---|---|---|---|---|---|
+| 1 | The meaning, once: a turn and a call that go on, stop or fail; array values; a hash's parts. Every artifact there is rebuilt byte for byte under it. The reader reads `for` with `break`, `if` and `throw` in a turn. The code: a failure as a flag tested after the loop, an `if` as a mask | accepted: a turn whose `if`s join values and whose failures carry fixed bytes. Refused: `an array`; `a branch in a turn that does work on one side`; `a function that requires` | held-out A's `_verify` and `rpow` in their library's shape; `drawFelt` | the incremental tree's `_verify` (the three losing rows still lose), Solady's `rpow`, the channel's draw | `Lang.lean` 150 to 250, `Plain.lean` 5: the only time | 2,000 to 3,300 | 4,000 to 6,600 |
+| 2 | A failure where it happens: a REVERT from a turn and from a function | accepted: a requirement in a called function. | `_verify`'s three rows; `mulDiv` and `mulDivRoundingUp` as their library writes them, called | A's three losing rows; `FullMath` | none | 500 to 900 | 1,000 to 1,800 |
+| 3 | Arrays: a region for each, allocated outside any loop, passed to functions and loops; an index checked by the code unless it is the loop's counter under the array's size | refused: `an array made in a turn`; `an array of pairs` | the queries sampled, sorted and made unique; `batchInv`; `processMultiProof` | `_sampleQueryPositions`, the batch inverses, OpenZeppelin's `processMultiProof` | none | 1,600 to 2,700 | 3,200 to 5,400 |
+| 4 | The fact that one value is at most another, found by the optimizer and checked; a jump for an `if` that does work; values kept in memory where a kernel loops, branches and calls | accepted: every `if` | a Merkle layer and `merkle`; `computeSwapStep` as its library writes it | `verifyTraceFromCalldata`; Uniswap's `SwapMath` | none | 1,200 to 2,300 | 2,400 to 4,600 |
+| 5 | Nothing new in the language: the quotients, FRI | | `answers`, `friLayer` | the stretches | none | 400 to 600 of source | 800 to 1,200 |
+| 6 | The reader's scale, one file a function, the cut in two contracts if needed | | `WideFibVerifier.verify`, whole | 1,364,723 to 3,261,271 | none | 300 to 700 | 600 to 1,400 |
+
+That is 6,000 to 10,500 counted and 12,000 to 21,000 doubled, the
+general form's own figures: the way between does not make it cheaper,
+it puts a baseline's comparison at each step and makes the trusted
+change one step. Stage 1 is the dear one and has the least to show
+for it: three small functions, one of which still loses.
+
+**What I recommend: the way between**, for these reasons and against
+these doubts.
+
+- The first design's saving is real, about half the lines to WideFib,
+  and it is spent on a meaning that the second verifier already
+  outgrows: Tornado's `computeMultiPointFriAnswers` appends where the
+  data says and searches with an early return, and its arrays have
+  the specs' lengths.
+- Of the eight functions that wait, the first design writes none in
+  its library's shape. A tool for what a `pure` function may compute
+  that asks for `err` and `Arr 5` has moved the difficulty to its
+  user.
+- The trusted files are the one part that cannot be iterated on
+  cheaply: each change restates every theorem. Getting the meaning
+  general first is the expensive order for the code and the cheap one
+  for what is read.
+- The doubts. Stage 1 writes the meaning of arrays two stages before
+  anything uses it; it should come with kernels under `tests/` whose
+  values are checked by `decide`, or the meaning waits for stage 3
+  and the trusted files change twice. The reader's joins are untried.
+  And the gas: the two tests below say that outside arithmetic the
+  margin over the Yul is thin, 20% on the Merkle turn with jumps and
+  nothing on the last layer, so the verifier whole may come out near
+  the baseline's gas and not far under. What the move buys is the
+  theorem.
+
+### Two cheap tests
+
+**The hot loops, by hand.** Each turn written in instructions as the
+optimizer could at best emit them, assembled by a script of the
+held-out directory (`tools/asm.pl`, `hot/*.asm`) and run in revm; gas
+a turn is the difference of two runs of 16 and 48 turns (32 and 64
+for the polynomial) over the turns between. The two Merkle programs
+give the same memory on every input tried, and the polynomial's sum
+agrees with a direct computation. The baseline's figures are from
+`tools/prof`, the gas of the offsets of one function by how often
+each ran (`_verifyInPlacePtr`: 874 turns in the second fixture, 802
+with a witness and 72 pairs; `evalLinePolySwar`: 19 points of 64
+coefficients). No index is checked in any of them, as in the Yul.
+
+| A turn | The Yul, by solc | By hand, a jump where the Yul jumps | By hand, no jump but the loop's |
+|---|---|---|---|
+| Merkle layer, a node and a witness | 429 or 444 (the position even or odd) | 349 or 336 | 399 |
+| Merkle layer, a pair | 359 | 291 | **399, loses** |
+| Merkle layer, the second fixture's mix | 437 (381,679 over 874, the layers' own code in it) | 338 | 399 |
+| the same with each of six accesses checked (22 gas, by the prices; not run) | | **470, loses** | **531, loses** |
+| the same with two checks | | 382 | **443, loses** |
+| last layer, a coefficient of the sum | 135 | **186, loses** (four residues, four accumulators) | |
+| last layer, an entry of the basis | 105 | 81 | |
+| last layer, a coefficient's limbs taken out once | 245 (`packLinePolySwar`, 15,676 over 64) | 154 | |
+| last layer, a point of 64 coefficients | 16,983 (322,672 over 19) | 16,994 and the point's few instructions outside the loops (64 x 185.8 + 63 x 81, computed from the two rows) | |
+
+- The Merkle turn wins by 22% with jumps and by 9% with a mask, and a
+  pair loses with a mask: a mask reads the witness and the neighbour
+  both and orders the pair by arithmetic. The choice between mask and
+  jump is worth 61 gas a turn here, so it is the optimizer's to make
+  and not the source's.
+- Index checks decide it: six lose all of it, two keep 12%. The fact
+  between two values is what the hot loop's gain rests on.
+- The last layer does not win. The sum over residues is four products
+  and four accumulators where the Yul packs two residues to a word;
+  the basis is cheaper by hand; a point comes out the same. Half of
+  FRI's gas is this function.
+- Not tuned: a pointer for an index would save about four
+  instructions a Merkle turn. Not measured: the code solc would make
+  of the same Yul alone, outside its contract.
+
+**`hash2`'s proof file, with the profiler.** `lean -Dprofiler=true` on
+`Hash2Artifact.lean`, twice, alone under the watch: 114 s both times,
+3.78 and 3.82 GB at the most. The 276 s of the first build was
+through `lake build` and was not seen again; why it was longer is not
+known.
+
+| Part | Time | Memory |
+|---|---|---|
+| import, and elaborating the file's literals (the code, 2,430 nodes, the tries) | 7 s and 13 s | 2.56 GB by the 18th second |
+| the table of instructions, 17 pieces of 1,024 bytes | 1.33 to 1.70 s each, 27 s | flat at 2.65 to 2.69 GB |
+| 26 segments of 400 steps | 0.66 s rising to 1.57 s, 27 s | flat |
+| `src_ok`: the source's kernel against its trie | 13.2 s, one check | 2.69 to 3.81 GB: the peak is here |
+| six groups of facts | 1.24 to 1.65 s each, 9 s | flat |
+| `modulus_ok`, the requirements, the rest | 3.2 s, 4.2 s | |
+| all checks by the kernel | 84 s | |
+
+- A third of the checking is the table, linear in the code: 1.55 s a
+  kB. A third is the segments, and a segment does get dearer as
+  writes are remembered, 2.4 times from the first to the last: the
+  919 writes cost about 12 of the 27 s, not the bulk the first design
+  supposed.
+- The peak and the one slow check is `src_ok`, where the kernel
+  evaluates `compile hash2Checked.kernel`: the reader's `Prog.comp`
+  over 2,006 bindings. The same function is what `f.checked`
+  evaluates (`Prog.checked` calls `comp` twice, `Expr.lean:811`),
+  which for 20,120 bindings was not done after 690 s: ten times the
+  bindings, more than fifty times the time. So the place that is not
+  linear is `Prog.comp` as the kernel reduces it, and every artifact
+  of a function pays it twice in the reader and once in its proof
+  file. Which line of it was not found by reading: for a chain of
+  `let_` it appends `ra.2 ++ rb.nodes` and counts `n + ra.2.length`
+  (`Expr.lean:527` to 677), linear as written; `resAt` walks the
+  node list for each result of a loop, which `hash2` does not have.
+  The kernel's own way of reducing the nested appends is the
+  suspect, and a probe that times `comp` alone at 500, 1,000 and
+  2,000 bindings would say.
+- For the verifier's estimate: a file of 20 to 28 kB is 31 to 43 s
+  of table and as much of segments if its memory is regions and not
+  writes, and its source's kernel is small where the source is in
+  functions. The first design's 5 to 7 minutes at `hash2`'s rate was
+  from a figure that did not repeat; 2 to 3 minutes is the estimate
+  now, with the largest process the file that holds the longest
+  function.
+
+## The first design, as it was written
+
+What follows is the plan of the first pass, unchanged but for this
+line. Its measurements stand (the walls' gas, the wide state, the
+reader statement by statement); its structures are the ones held to
+the measure above, and its estimate of the proof file is replaced by
+the profile above.
+
 ## One `verify`, from the proof to the return
 
 `verify(uint32 initA, uint32 initB, uint32 outRow0, bytes proof)`
