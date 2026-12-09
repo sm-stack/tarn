@@ -1493,6 +1493,144 @@ values for 128, bodies of 731,911 and 799,868 gas for 519,163, code of
 16,906 B and 16,454 B for 7,659 B; at the same bindings a gas, some
 28,000 and 31,000 bindings, further past the same two steps.
 
+## `make check` by stage, and `tamper` run only on a change, 2026-12-09
+
+`make check` was timed a stage at a time: the root's `build`, `test`,
+`lean` and `opcodes`, then each directory's stages in the order of its
+`check:` line, each alone under a watch of its memory, with
+`LEAN_NUM_THREADS=3` (a script outside the repository that runs `make
+-C <dir> -o <earlier stages> <stage>`; the times are whole seconds of
+wall clock, the peaks the largest process and the largest sum of the
+stage's processes). Three cases, each before and after the change
+below: nothing changed since the last `make check`; one artifact
+rebuilt (`make -C examples/mimc regen`, 37 s and 30 s, which gave the
+same bytes); one declaration added to `formal/Adder/Sound.lean`
+(after: taken out again).
+
+| Case | All | `lean` | `tamper` | `diff` | `cost` | The rest | Peak, group (MB) |
+|---|---|---|---|---|---|---|---|
+| nothing changed, before | 416 | 9 | 285 | 66 | 29 | 27 | 2,839, 2,898 |
+| nothing changed, after | 126 | 10 | 8 | 59 | 25 | 24 | 1,090, 1,149 |
+| an artifact rebuilt, before | 404 | 7 | 275 | 64 | 27 | 31 | 2,717, 2,775 |
+| an artifact rebuilt, after | 144 | 7 | 9 | 68 | 28 | 32 | 1,068, 1,126 |
+| a library declaration, before | 1,007 | 624 | 264 | 65 | 27 | 27 | 3,025, 5,292 |
+| a library declaration, after | 1,053 | 642 | 287 | 69 | 28 | 27 | 2,956, 4,999 |
+
+Seconds, by directory:
+
+| Directory | Unchanged: all, of it `tamper` | After | An artifact rebuilt | After | A library declaration: all, of it `lean` | After | Largest peak, group (MB) |
+|---|---|---|---|---|---|---|---|
+| the root (build, test, lean, opcodes) | 6, 0 | 3 | 4 | 4 | 37, 35 | 33 | 2,132, 2,273 |
+| `tests/control` | 66, 58 | 6 | 63 | 7 | 83, 17 | 77 | 1,858, 4,239 |
+| `tests/do` | 39, 22 | 16 | 38 | 19 | 80, 44 | 78 | 2,484, 4,223 |
+| `tests/hash` | 14, 12 | 2 | 14 | 4 | 21, 7 | 23 | 1,633, 4,025 |
+| `tests/meaning` | 1, 0 | 1 | 0 | 0 | 1, 1 | 2 | 58, 62 |
+| `tests/straight` | 22, 20 | 3 | 21 | 3 | 29, 10 | 32 | 1,683, 4,702 |
+| `examples/algebra` | 22, 21 | 2 | 23 | 3 | 29, 8 | 33 | 1,560, 4,409 |
+| `examples/babyjubjub` | 22, 7 | 14 | 23 | 19 | 26, 5 | 29 | 749, 1,925 |
+| `examples/calldata` | 17, 14 | 3 | 11 | 3 | 17, 5 | 23 | 1,639, 4,193 |
+| `examples/exp64` | 8, 6 | 4 | 9 | 4 | 43, 34 | 45 | 2,400, 2,463 |
+| `examples/imt` | 29, 2 | 24 | 26 | 25 | 130, 100 | 135 | 3,025, 3,095 |
+| `examples/math` | 26, 22 | 3 | 20 | 4 | 43, 23 | 53 | 2,116, 3,421 |
+| `examples/merkle` | 14, 11 | 5 | 14 | 4 | 19, 5 | 20 | 1,676, 4,094 |
+| `examples/mimc` | 14, 8 | 4 | 11 | 6 | 81, 69 | 86 | 2,799, 2,868 |
+| `examples/poseidon` | 21, 16 | 4 | 16 | 3 | 91, 77 | 98 | 2,966, 3,028 |
+| `examples/poseidon2` | 11, 8 | 4 | 12 | 3 | 70, 58 | 68 | 2,557, 2,620 |
+| `examples/sphincs` | 28, 5 | 24 | 38 | 29 | 80, 50 | 74 | 2,832, 2,899 |
+| `examples/starknet` | 56, 53 | 4 | 61 | 4 | 127, 76 | 144 | 2,839, 5,292 |
+
+
+What the first three rows said: with nothing to build, two thirds of
+`make check` is `tamper`, which wrote every mutant again and had Lean
+refuse each, whatever had changed. A change to the library costs ten
+minutes of `lean`, most of it the five examples whose source the
+reader reads again (`imt` 100 s, `poseidon` 77, `starknet` 76, `mimc`
+69, `poseidon2` 58). And lake rebuilds what imports a module only
+where the module's compiled form changed: a comment added to
+`Sound.lean` cost 4 s of `lean` and nothing after it (that run was
+stopped once this showed, and the case run again with a declaration).
+
+**The change.** `tamper.mk`, at the root, included by each of the 16
+Makefiles with a tamper recipe; the recipe is now `tamper-run`, as it
+was. `make tamper` hashes what a run reads, names and contents: the
+directory's `artifacts/`; every Lean file, toolchain file and lake
+file of its package and of each package its lakefile requires by a
+path, the library with `Gen` among them, less what lake built; the
+mutants as the last run wrote them; the Makefile and `tamper.mk`. It
+runs `tamper-run` unless the hash is the one in `out/tamper.sum`,
+which is removed before a run and written after one in which every
+mutant was refused. `make tamper-run` runs it whatever the hash.
+Nothing of a check is taken out or made weaker: where an input
+changed, every mutant of the directory is written and refused again.
+
+Shown in `tests/hash`, `make tamper` each time:
+
+| After | Result |
+|---|---|
+| nothing | skipped, 0 s |
+| a line added to a mutant's file (`Chain3Tamper.lean`) | run, 13 s |
+| a mutant's file removed (`Climb8Tamper.lean`) | run, 13 s |
+| a comment added in `formal/Adder/Gen.lean`, and taken out | run, 21 s and 17 s |
+| a comment added in `formal/Adder/Frame.lean`, and taken out | run, 23 s and 23 s |
+| a byte added to `artifacts/chain3.facts`, and taken out | run, 17 s and 13 s |
+| an artifact's file touched, its bytes the same | skipped, 1 s |
+
+The last three rows of the first table follow from that: with nothing
+changed 416 s is 126 s; an artifact rebuilt to the same bytes runs no
+mutant again (144 s; one rebuilt to other bytes runs its directory's,
+8 s for `examples/mimc`); a library change runs every directory's, as
+it must, and is as it was (1,053 s against 1,007 s, the difference
+within what two runs differ by: `starknet`'s `lean` was 76 s and 94
+s).
+
+What the hash does not see: a `lean` or `lake` binary replaced under
+the same toolchain name; and it is no finer than a package, so a
+library file no mutant imports runs every directory again too.
+
+**Proposed, not built.**
+
+- *Two directories at once.* With nothing changed the 16 directories
+  are 123 s after the change, the longest 24 s: two at once is about
+  65 s, and the group's peak the two largest together, about 1.3 GB.
+  After a library change they are 1,020 s, the longest 144 s: two at
+  once is about 520 s, and the group's peak is the sum of two of the
+  `lean` stages that lake already runs in parallel, 5.3 GB and 4.7 GB
+  measured alone, about 10 GB at worst under the limit of 12. It is
+  `make -j2` over the directories with lake's threads as they are;
+  what it changes is the rule of one heavy process at a time, and
+  each directory's `lean` first builds the library, which two would
+  race for: the root's `lean` stays ahead of both.
+- *Four optimizer runs at once.* The rerun of every graph was 1,578 s
+  with a peak of 2.2 GB, one process at a time, the processes single
+  threaded. Four at once is bounded below by the longest kernel and
+  is about 400 to 500 s if the kernels fall evenly (they were not
+  timed one by one in that run: estimated), with a group peak of at
+  most four times 2.2 GB, 8.8 GB, and more likely 5 to 6. The builds
+  are independent; the output of each is the same bytes.
+- *The 43 s of `hash2`'s first try.* The order as written is searched
+  until the search gives up, and only then is the kernel laid out
+  with values sent to memory. A test before the search that the first
+  cannot succeed: the values alive across some operation, in the
+  order as written, are more than a stack reaches (17 with the
+  operands above them), which is one pass over the kernel. Where it
+  holds the first try is skipped and the build is the same bytes;
+  where it does not, nothing changes. 40 to 60 lines of
+  `structured.rs`, estimated; saves the 43 s.
+- *A new rule in a module of its own.* An artifact's file imports
+  `Adder.Loop`, its source, `Adder.Refine` and, where it calls,
+  `Adder.Call`. A rule added to one of those rebuilds every artifact:
+  the 642 s above. In a module that only the artifacts using it
+  import (the generator adds the import where the rule is used),
+  adding or changing the rule rebuilds that module, `Gen`, and those
+  artifacts: the `lean` column falls to the root's 35 s and the users'
+  own, and what is left is `tamper`, about 290 s, because the hash
+  takes the package whole. With the hash taken over what each
+  mutant's file imports and no more, that goes too. The reader is the
+  other half: a change to `Read.lean` reads every ordinary function
+  again, the 380 s of the five examples above, and nothing short of
+  keeping what was read (the kernel as a file, checked against the
+  function once) avoids it.
+
 ## Defects open, 2026-12-09
 
 A source is not written for gas, and order that changes gas is a

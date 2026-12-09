@@ -47,6 +47,9 @@ HUFF      := baseline/deployed/Poseidon2Huff.hex
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -59,7 +62,7 @@ lean:
 # Each corrupted artifact must be refused: its code by the lower check, and
 # the facts about its kernel of words and about the function's body by the
 # upper one.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) tamper Poseidon2.SpongeTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.plan SpongeTamper.lean
 	cd formal && $(GEN) tamper-facts Poseidon2.SpongeFactsTamper Poseidon2.SpongeArtifact ../artifacts/sponge.hex ../artifacts/sponge.ir ../artifacts/sponge.facts SpongeFactsTamper.lean

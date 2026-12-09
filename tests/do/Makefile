@@ -70,6 +70,9 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
 
 check: lean same tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 	cd baseline && forge build
@@ -90,7 +93,7 @@ same:
 
 # Each corrupted artifact must be refused: the code by the lower check, the
 # facts about its kernel of words by the upper one.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) pow tamper Do.PowTamper Do.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.plan PowTamper.lean
 	cd formal && $(GEN) pow tamper-facts Do.PowFactsTamper Do.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts PowFactsTamper.lean

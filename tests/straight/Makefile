@@ -34,6 +34,9 @@ WIDE    := 0c992426
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -46,7 +49,7 @@ lean:
 # Each corrupted artifact must be refused: its code by the lower check, and
 # the facts about its kernel of words by the upper one. `sixteen-build` is
 # the bytes of `sixteen`: its facts alone.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) mix tamper Straight.MixTamper Straight.MixArtifact ../artifacts/mix.hex ../artifacts/mix.ir ../artifacts/mix.wit MixTamper.lean
 	cd formal && $(GEN) mix tamper-facts Straight.MixFactsTamper Straight.MixArtifact ../artifacts/mix.hex ../artifacts/mix.ir ../artifacts/mix.facts MixFactsTamper.lean

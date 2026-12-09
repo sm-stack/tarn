@@ -21,6 +21,9 @@ PEEK    := 7861d269
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -33,7 +36,7 @@ lean:
 # Each corrupted copy must be refused: of the straight-line code that reads
 # the call, by the lower check; of the facts about each loop and each read,
 # by the upper one; and of each loop's entry, turn and exit, by the lower.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) peek tamper Calldata.PeekTamper Calldata.PeekArtifact ../artifacts/peek.hex ../artifacts/peek.ir ../artifacts/peek.plan PeekTamper.lean
 	cd formal && $(GEN) sum-build tamper-facts Calldata.SumBuildFactsTamper Calldata.SumBuildArtifact ../artifacts/sum-build.hex ../artifacts/sum-build.ir ../artifacts/sum-build.facts ../artifacts/sum-build.plan SumBuildFactsTamper.lean

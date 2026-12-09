@@ -32,6 +32,9 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
 
 check: lean tamper diff cost pack
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -44,7 +47,7 @@ lean:
 # Each corrupted artifact must be refused: its code by the lower check (a
 # branch on the first requirement and its revert), and the facts about its
 # kernel of words by the upper one.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) pow tamper Exp64.PowTamper Exp64.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.plan PowTamper.lean
 	cd formal && $(GEN) pow tamper-facts Exp64.PowFactsTamper Exp64.PowArtifact ../artifacts/pow.hex ../artifacts/pow.ir ../artifacts/pow.facts PowFactsTamper.lean

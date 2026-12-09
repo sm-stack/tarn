@@ -22,6 +22,9 @@ REQUIRE := a91e37a2
 
 check: lean tamper diff cost pack
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -34,7 +37,7 @@ lean:
 # Each corrupted copy must be refused: of the kernel without a branch, of the
 # first requirement of the one that reverts, of the contract's dispatcher,
 # and of the facts about the kernels of words.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) key tamper BabyJubJub.Tamper BabyJubJub.KeyArtifact ../artifacts/key.hex ../artifacts/key.ir ../artifacts/key.plan Tamper.lean
 	cd formal && $(GEN) key-require tamper BabyJubJub.RequireTamper BabyJubJub.KeyRequireArtifact ../artifacts/key-require.hex ../artifacts/key-require.ir ../artifacts/key-require.plan RequireTamper.lean

@@ -47,6 +47,9 @@ SHIFTS  := 00000000000000000000000000000000000000000000000000000000000000ff \
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -60,7 +63,7 @@ lean:
 # requirement and of the requirement, written with `Build` and as a plain
 # function; of each kind of instruction in words; and of the facts about
 # mulDiv's kernel of words.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && for pair in muldiv:MulDiv words:Words log2:Log2 ints:Ints checked:Checked muldiv-plain:MulDivPlain gf128:Gf128; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \

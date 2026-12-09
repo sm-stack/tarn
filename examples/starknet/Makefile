@@ -29,6 +29,9 @@ EDGES   := 0800000000000011000000000000000000000000000000000000000000000000 \
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -40,7 +43,7 @@ consts: tools
 
 # Each corrupted copy must be refused: of the code by the lower check, and of
 # the facts about its kernel of words by the upper one.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) pedersen-x tamper Starknet.PedersenXTamper Starknet.PedersenXArtifact ../artifacts/pedersen-x.hex ../artifacts/pedersen-x.ir ../artifacts/pedersen-x.wit PedersenXTamper.lean
 	cd formal && $(GEN) pedersen-x tamper-facts Starknet.PedersenXFactsTamper Starknet.PedersenXArtifact ../artifacts/pedersen-x.hex ../artifacts/pedersen-x.ir ../artifacts/pedersen-x.facts PedersenXFactsTamper.lean

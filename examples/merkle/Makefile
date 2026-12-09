@@ -24,6 +24,9 @@ STEP    := 812a40ec
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -39,7 +42,7 @@ lean:
 # A store at a place a bit chooses has cases only its rule refuses, the code
 # and the kernel of words agreeing up to it: with a comparison for the bit
 # (`pair`) and with the lowest bit of an index (`step-at`).
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) pair tamper Merkle.PairTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.plan PairTamper.lean
 	cd formal && $(GEN) pair tamper-facts Merkle.PairFactsTamper Merkle.PairArtifact ../artifacts/pair.hex ../artifacts/pair.ir ../artifacts/pair.facts PairFactsTamper.lean

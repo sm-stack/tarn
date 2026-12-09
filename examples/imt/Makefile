@@ -31,6 +31,9 @@ HERE    := 0x00000000000000000000000000000000000A11b5=artifacts/verify.hex
 
 check: lean tamper diff cost pack
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -46,7 +49,7 @@ lean:
 # data. The corrupted calls (`Gen.tamperCalls`) and the corrupted code of a
 # loop are not written for this kernel, whose one call is made in a loop's
 # turn: why, and what each would take, is in `docs/design/testing.md`.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) verify tamper-facts Imt.VerifyFactsTamper Imt.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts VerifyFactsTamper.lean
 	cd formal && lake env lean VerifyFactsTamper.lean

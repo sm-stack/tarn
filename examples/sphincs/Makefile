@@ -52,6 +52,9 @@ UNITS   := 12 22 243 307 308 308+MUL+AND 309 310 311
 
 check: lean tamper diff cost spec model
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -70,7 +73,7 @@ lean:
 # each of its thirteen cases is one a kernel of `tests/control` has, and
 # here each brought the whole code's table with it
 # (`docs/design/testing.md` names the test for each).
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) verify tamper-facts Sphincs.VerifyFactsTamper Sphincs.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.facts VerifyFactsTamper.lean
 	cd formal && $(GEN) verify tamper Sphincs.VerifyTamper Sphincs.VerifyArtifact ../artifacts/verify.hex ../artifacts/verify.ir ../artifacts/verify.plan VerifyTamper.lean

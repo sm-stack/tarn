@@ -33,6 +33,9 @@ EDGES   := 0000000000000000000000000000000000000000000000000000000000000000 \
 
 check: lean tamper diff cost pack
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -44,7 +47,7 @@ lean:
 
 # Each corrupted artifact must be refused: its code by the lower check, and
 # the facts about its kernel of words by the upper one.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) t3 tamper Poseidon.T3Tamper Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.wit T3Tamper.lean
 	cd formal && $(GEN) t3 tamper-facts Poseidon.T3FactsTamper Poseidon.T3Artifact ../artifacts/t3.hex ../artifacts/t3.ir ../artifacts/t3.facts T3FactsTamper.lean

@@ -35,6 +35,9 @@ CHAIN   := e0ec66a8
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -55,7 +58,7 @@ lean:
 # rules on bytes of memory refuse (`Gen.byteMutants`): a copy of half its
 # bytes, which leaves in the hash half of the word stored there before; a
 # byte or a hash one place off; a word that is no bit in the bit's place.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) climb8 tamper Hashes.Climb8Tamper Hashes.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.plan Climb8Tamper.lean
 	cd formal && $(GEN) chain3 tamper Hashes.Chain3Tamper Hashes.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.plan Chain3Tamper.lean

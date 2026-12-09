@@ -30,6 +30,9 @@ BELOW5  := $(BELOW4) cap:8:2130706433 cap:9:2130706433
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -41,7 +44,7 @@ lean:
 
 # Each corrupted copy must be refused: of the code by the lower check, and of
 # the facts and sums about its kernel of words by the upper one.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) plain tamper Algebra.Tamper Algebra.PlainArtifact ../artifacts/plain.hex ../artifacts/plain.ir ../artifacts/plain.wit Tamper.lean
 	cd formal && $(GEN) plain tamper-facts Algebra.FactsTamper Algebra.PlainArtifact ../artifacts/plain.hex ../artifacts/plain.ir ../artifacts/plain.facts FactsTamper.lean

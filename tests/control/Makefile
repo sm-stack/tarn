@@ -57,6 +57,9 @@ BITS    := e801e229
 
 check: lean tamper diff cost
 
+# `tamper` runs `tamper-run` where what it reads has changed.
+include $(ROOT)/tamper.mk
+
 tools:
 	$(MAKE) -C $(ROOT) build
 
@@ -68,7 +71,7 @@ lean:
 
 # Each corrupted copy of the loop that reads a table must be refused, and
 # each corrupted fact about that loop in the kernel of words.
-tamper: lean
+tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	cd formal && $(GEN) rounds-plain tamper Control.RoundsPlainTamper Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.plan RoundsPlainTamper.lean
 	cd formal && $(GEN) rounds-plain tamper-facts Control.RoundsPlainFactsTamper Control.RoundsPlainArtifact ../artifacts/rounds-plain.hex ../artifacts/rounds-plain.ir ../artifacts/rounds-plain.facts ../artifacts/rounds-plain.plan RoundsPlainFactsTamper.lean
