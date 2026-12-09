@@ -707,11 +707,16 @@ scratch), each code at its model's price on every call:
 | `largest` | 521 | 521, the mask kept | 521 (84 B) | solc 886 | |
 | `countOver` | 579 | 526 | 526 (93 B) | | 510 by hand |
 | the draw (held out) | 847 | 738 | 676 (398 B) | 785 | a turn 650 to 680 |
-| `rpow` (held out) | 12,673 (its loop before the branch) | | 7,447 (377 B), **loses** | Solady 3,274 | a turn 160 to 175 and 265 to 290 for 131 and 228 |
+| `rpow` (held out) | 12,673 (its loop before the branch) | | 7,447 (377 B), **loses, 2.27 times** | Solady 3,274 | a turn 160 to 175 and 265 to 290 for 131 and 228 |
 
-`rpow` loses as estimated: its loop has a count Solady's has not, and
-its turn keeps the STOP form. `countOver` is 16 over the code written
-by hand.
+`rpow` **loses, and by more than estimated**: the estimate was 1.16 to
+1.34 times Solady's turn, the call measured is 2.27 times (7,447 for
+3,274). Beside the count Solady's loop has not, which the estimate
+had, its error is set inside a side that joins, so no test of the
+turn's own path settles the word and the loop keeps the STOP form: a
+test at each head, the word on the stack, every choice after the
+error still made. A turn of it was not measured by itself.
+`countOver` is 16 over the code written by hand.
 
 Lines written: 366 in steps 1 and 2, 989 in step 3 (`Loop.lean` 376,
 `Gen` 277, `structured.rs` 294, `tests/do` the rest): 1,355 for an
@@ -722,6 +727,10 @@ stack and `loop_stops` as a case not built.
 every candidate made step 1 slower, and step 3 lays a loop out four
 ways. `adder lean`, the binary before step 3 and after, back to back:
 `sum-odd` 272 s to 281, `sum-until` 42 to 65, `first-over` 11 to 13.
+Against the binary of `948b1fb`, before step 1, measured afterwards
+(`layout.md`, "The search's time"): `sum-until` 46 to 54 s then and 64
+to 67 now, `first-over` 12.4 and 13.5. The first sentence was wrong
+by that: `sum-until` was 46 s before any of the three steps.
 No layout of a turn is kept between candidates: open.
 
 **Held-out `_verify`** (the tree of `examples/imt` with a `for` and a
@@ -748,3 +757,10 @@ choice a branch can take"): the choice is of where a word is stored,
 an address computed from the bit, and no word is chosen. A level is
 what it was: 148 in a FORS tree, 172 and 198 in a layer. c of
 `layout.md` ("Against code assembled by hand") is still to build.
+
+**What `make heldout` runs.** The draw, `rpow`, `_verify` and the
+plain `sphincs`, each with its comparison in revm; `_verify` against
+the library of `examples/imt` on its 5,000 paths since this was
+written (it had none). Not the layout of `hash2` by hand
+(`Hash2Hand.lean` was built once, by itself), and the plain `sphincs`
+has no proof to build.

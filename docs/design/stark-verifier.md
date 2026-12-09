@@ -20,6 +20,24 @@ source is rewritten for it.
 Measured and estimated are kept apart: a figure is measured where a
 command is named, and an estimate says what it is counted from.
 
+## The bar (2026-12-09)
+
+The measure of this tool is not that a stage is better than the one
+before but the figures below. Each stage's report begins with this
+table and today's value of each row.
+
+| | Today | The bar |
+|---|---|---|
+| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
+| `hash2` | 36,000 | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
+| one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
+| `WideFibVerifier.verify`, the whole call | not built | the project's Yul or less (1,364,723 and 2,576,704 on the two fixtures of its README); a stretch that loses is listed by itself |
+
+The order: `hash2`'s layout; the plain `sphincs` to the hand code (a,
+b and c of "Against code assembled by hand" in `layout.md`, and a loop
+in a function that writes at an address); the rest of control flow in
+a turn; arrays.
+
 ## What `WideFibVerifier` costs
 
 Measured in revm (Osaka) with `tools/prof` of the held-out directory on

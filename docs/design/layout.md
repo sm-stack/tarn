@@ -6,6 +6,24 @@ the shape of a loop's turn, and the depth of swap.
 Moved from `CLAUDE.md` as it was written there; the figures are of when
 each was measured.
 
+## The bar (2026-12-09)
+
+The measure of this tool is not that a stage is better than the one
+before but the figures below. Each stage's report begins with this
+table and today's value of each row.
+
+| | Today | The bar |
+|---|---|---|
+| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
+| `hash2` | 36,000 | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
+| one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
+| `WideFibVerifier.verify`, the whole call | not built | the project's Yul or less (1,364,723 and 2,576,704 on the two fixtures of its README); a stretch that loses is listed by itself |
+
+The order: `hash2`'s layout; the plain `sphincs` to the hand code (a,
+b and c of "Against code assembled by hand" in `layout.md`, and a loop
+in a function that writes at an address); the rest of control flow in
+a turn; arrays.
+
 ## The order of the shared copy
 
 - The shared copy is put in an order of its own (`FGraph::ordered`), so
@@ -2007,3 +2025,108 @@ A signature that is refused loses in both, as before: the mean of the
 4,800 changed ones is 108,743 plain and 80,310 shaped for the
 verifier's 54,688. Why the verifier's is cheaper there was not looked at
 in this stage.
+
+## A value sent to memory while the stack is laid out: the design, 2026-12-09
+
+The first of the bar's rows. `stark-verifier.md` ("A wide state") has
+why `hash2` stores 919 values and what a layout written by a fixed
+rule costs (19,898 for 36,000). `tools/lay.pl` was that probe; its
+rule is written again here in `src/`, and the script is not called.
+
+**Where.** In the scheduler itself (`codegen.rs`, `run_with`), not
+before it. A state of the search is today a stack; it becomes a stack
+and what is in memory: for each value kept there its place. Two moves
+are new.
+
+- *A load.* Where the search arranges an operation's operands
+  (`arrangements`), an operand that is in memory may be pushed from
+  there: PUSH of the place and MLOAD. The value stays in memory until
+  its last read, and what `legal` asks of a value still to be read (a
+  copy left on the stack) memory answers too.
+- *A store.* Before an operation's operands are arranged, a state
+  whose stack is longer than C sends values away until it is not.
+  Which: of the slots a SWAP reaches that are not this operation's
+  operands, first a copy nothing reads (SWAP and POP, as `cleared`
+  does); else the value whose next read is furthest ahead, counted in
+  operations of the stretch being scheduled, one read by nothing in
+  the stretch being furthest of all. It is brought to the top and
+  stored: SWAP, PUSH of a place, MSTORE. Not the count of reads: the
+  value read most is the one a stack keeps cheapest.
+
+**Places.** A place is free again when its value has been read for the
+last time, and a store takes the lowest free place. So memory grows to
+the most that are in use at once on the path kept, not to the number
+of values stored. The places begin where the values of `--spill`
+begin today: after the words returned and what a hash is taken from.
+
+**How many on the stack.** C is not chosen from the kernel. A build is
+made for C = 15 and downward, and the first that can be laid out is
+kept; then the next below is built too, and so on while the cost
+model's price falls. 15 is the most there is room for: an operation
+of three operands with all three copied reaches 18 slots otherwise,
+and DUP16 and SWAP16 are the last. Where an arrangement is still out
+of reach for some C (a pinned constant under the values, copies left
+dead) the build for that C fails as any build does, and the next C is
+tried. A value past the reach of a SWAP cannot be stored; the bound
+on the stack's length before every operation is what keeps one from
+getting there.
+
+**When.** Only where the kernel cannot be laid out on the stack
+alone, where today the most read values go to memory by count: a
+kernel with no loop, branch or function. A kernel the stack holds is
+not built a second time with stores: a value kept in memory costs a
+store and a load, 11 or 12 gas, where a copy costs 3, and the second
+build would double the time of every artifact for a layout the model
+would seldom take. This is a limit of the search and is recorded as
+one. `--spill N`, the choice by count, stays as an option that is
+asked for; the search that tried N from 1 to 16 alone is replaced.
+With a loop, a branch or a function nothing changes in this stage: a
+value in memory across a join or a call is the stage "values kept in
+memory" (the checker's `Kept` and a callee's region say when such a
+word is still there, and no artifact has passed through them for a
+value the optimizer chose).
+
+**The checker.** No rule is new. A store at a literal place and a load
+from it are what `--spill` writes today, and a place written a second
+time was followed in the probe (`Hash2Hand.lean`, checked by the
+kernel). If `Gen` refuses a layout the search makes, the checker is
+not changed: the stage stops there and says which.
+
+**The cost model.** A store is its PUSH (3, or 2 at place 0), its
+MSTORE (3) and the SWAP that brings the value up (3); a load its PUSH
+and MLOAD (3). Both are counted in the state's cost as any move is,
+so the beam compares a layout that stores with one that does not.
+Memory is paid once, at the end, up to the highest byte touched
+(`memory_gas`), as today: the highest place any state on the path
+kept used, carried in the state. The growth is not charged to the
+store that causes it; with places used again it is tens of words, a
+few hundred gas, and the same for every state within a word or two.
+`evmrun cost` holds each call to the model, as for every artifact.
+
+**The search's time.** One build of `hash2` is one pass of the beam
+over about 2,400 operations; each C tried is one more, three to five
+in all. That is the bound this stage adds, and it is measured below
+when built. The 281 s of `sumOdd` (172 B) is another cost: a loop
+laid out four ways, its turn a code of its own in every candidate
+copy of the kernel. Keeping a turn's layout between candidates is
+**not in this stage**: nothing here touches a kernel with a loop, a
+memo of a layout has to give the same bytes as no memo for every
+artifact (one more full rerun to show it), and it belongs with the
+rest of control flow in a turn, which lays turns out in more ways
+still. Back to back, on a machine other work was loading (load
+average 5 to 24), the binary of `948b1fb` and today's: `first-over`
+12.4 s and 13.5 s (the least of three runs each; they ran from 12 to
+28), `sum-until` 45.9 and 53.5 s against 64.2 and 66.9 s (two runs
+each), the peak 1.2 to 1.4 GB with either. So `sum-until` is 18 s
+slower than before the three steps, and `first-over` the same within
+the runs' spread.
+
+**Lines, estimated.** 250 to 450 in `codegen.rs` and `structured.rs`
+(the state and its key, the two moves, the eviction, the places, the
+builds by C, the memory's top), with no Lean.
+
+**Not in this stage**, noted for the next: a leave inside a side that
+joins; a REVERT in place; the done word off the stack; `loop_stops`
+(removed if `loop_leaves` covers it, or given a user under `tests/`);
+a turn that calls a function that fails; a loop in a function that
+writes at an address; a, b and c of "Against code assembled by hand".
