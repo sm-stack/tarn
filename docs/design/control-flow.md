@@ -710,8 +710,10 @@ scratch), each code at its model's price on every call:
 | `rpow` (held out) | 12,673 (its loop before the branch) | | 7,447 (377 B), **loses, 2.27 times** | Solady 3,274 | a turn 160 to 175 and 265 to 290 for 131 and 228 |
 
 `rpow` **loses, and by more than estimated**: the estimate was 1.16 to
-1.34 times Solady's turn, the call measured is 2.27 times (7,447 for
-3,274). Beside the count Solady's loop has not, which the estimate
+1.34 times Solady's by the turn's row (160 to 175 for 131, 265 to 290
+for 228) and 1.14 to 1.21 times by the row of whole calls in the
+table of the stage before (`y` from 255 to 65,536); the call measured
+is 2.27 times (7,447 for 3,274). Beside the count Solady's loop has not, which the estimate
 had, its error is set inside a side that joins, so no test of the
 turn's own path settles the word and the loop keeps the STOP form: a
 test at each head, the word on the stack, every choice after the

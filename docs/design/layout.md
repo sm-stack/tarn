@@ -15,9 +15,16 @@ table and today's value of each row.
 | | Today | The bar |
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
-| `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09) | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
+| `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
 | one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
-| `WideFibVerifier.verify`, the whole call | not built | the project's Yul or less (1,364,723 and 2,576,704 on the two fixtures of its README); a stretch that loses is listed by itself |
+| `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
+| `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
+| `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
+
+`WideFibVerifier` is not in the table: its gas is no goal. It is the
+smallest verifier that goes through all of the common machinery, and
+so the first to be built whole; its measure is that it is built and
+proved.
 
 The order: `hash2`'s layout; the plain `sphincs` to the hand code (a,
 b and c of "Against code assembled by hand" in `layout.md`, and a loop
@@ -2223,8 +2230,9 @@ reads the artifacts as they are and does not build them.
 words mixed three times, each round from the round before, up to
 forty alive. The optimizer before this could not lay it out ("no
 stack arrangement within reach"), by count or otherwise; now 778 B
-and 2,074 gas, 29 stores and 62 loads, for solc's 29,628 (its arrays
-in memory and a modulo a word). Its theorem is `wide_bytecode`; its
+and 2,074 gas, 29 stores and 62 loads. The Solidity beside it is
+written here, with arrays in memory, and is no measure of the code:
+no ratio is claimed. Its theorem is `wide_bytecode`; its
 tamper cases are the code's and the facts' of any kernel, no case of
 its own, there being no rule of its own.
 
