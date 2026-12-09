@@ -31,7 +31,7 @@ the longer lengths take.
 | `hashUpTo5` | size | length 3 | length 5 | invalid length | proof |
 |---|---:|---:|---:|---:|---|
 | `Poseidon2T4.sol` (solc 0.8.34, via-IR, 500 runs) | 4,514 B | 26,630 | 51,094 | 2,034 | none |
-| Adder | 6,544 B | 13,308 | 26,502 | 77 | `hashUpTo5_bytecode` |
+| Adder | 6,533 B | 13,272 | 26,432 | 77 | `hashUpTo5_bytecode` |
 
 Both revert with the same four bytes. `make -C examples/poseidon2 forms`
 lays the kernel out with the permutation written out where it is called
@@ -47,13 +47,13 @@ deployed for it (`make -C examples/poseidon2 diff` and `huff`):
 | hash of two inputs | called directly | through a contract, first call | size | proof |
 |---|---:|---:|---:|---|
 | poseidon2-evm, Huff, as deployed | 14,869 | 17,942 | 13,513 B | none |
-| Adder, `hashUpTo5` at length two | 13,308 | 16,450 | 6,544 B | `hashUpTo5_bytecode` |
+| Adder, `hashUpTo5` at length two | 13,272 | 16,414 | 6,533 B | `hashUpTo5_bytecode` |
 
 The two agree on 5,000 inputs of two words and 5,000 of three. In the
 middle column each is called by a Solidity contract of its own, on the
 first call of a transaction; the sponge's caller sends six words where
 the other sends two. With three inputs the direct calls cost the same,
-and through a contract 17,936 and 16,427.
+and through a contract 17,936 and 16,391.
 
 `examples/poseidon` is the Poseidon that deployed protocols hash with: the
 BN254 hash of circom's library with a state of three, behind the interface
@@ -124,15 +124,15 @@ reverts is the mean of 400 calls, their depths 0 to 32 in turn):
 
 | `verify(root, depth, leaf, siblings, indices)` | the entry alone | zk-kit's library behind the entry | the entry asking Adder | Adder, called directly |
 |---|---:|---:|---:|---:|
-| size | 186 B | 986 B, and the hash's 23,478 B | 517 B, and 13,613 B | 13,613 B |
-| a path of 1 level | 44,734 | 66,855 | 60,403 | 12,403 |
-| 16 levels | 44,734 | 358,360 | 245,056 | 194,818 |
-| 20 levels | 44,734 | 436,222 | 294,298 | 243,462 |
-| 32 levels | 44,734 | 669,086 | 442,024 | 389,394 |
+| size | 186 B | 986 B, and the hash's 23,478 B | 517 B, and 13,606 B | 13,606 B |
+| a path of 1 level | 44,734 | 66,855 | 60,381 | 12,381 |
+| 16 levels | 44,734 | 358,360 | 244,704 | 194,466 |
+| 20 levels | 44,734 | 436,222 | 293,858 | 243,022 |
+| 32 levels | 44,734 | 669,086 | 441,320 | 388,690 |
 | no level: costs more asked | 24,834 | 25,096 | 28,193 | 242 |
-| an index that is neither 0 nor 1 at a level, a revert: costs more | 44,087 | 198,454 | 242,429 | 193,050 |
-| a sibling not below the modulus at a level, a revert: costs more | 44,087 | 189,523 | 242,405 | 193,026 |
-| both, at two levels, a revert: costs more | 44,087 | 143,221 | 242,415 | 193,036 |
+| an index that is neither 0 nor 1 at a level, a revert: costs more | 44,087 | 198,454 | 242,081 | 192,701 |
+| a sibling not below the modulus at a level, a revert: costs more | 44,087 | 189,523 | 242,056 | 192,677 |
+| both, at two levels, a revert: costs more | 44,087 | 143,221 | 242,066 | 192,687 |
 | a leaf not below the modulus, a revert before any hash: costs more asked | 44,087 | 44,119 | 49,422 | 50 |
 | an array whose length is not the depth, a revert before any hash: costs more asked | 44,087 | 44,192 and 44,166 | 49,506 and 49,523 | 133 |
 | a depth that is not the arrays' length, likewise | 44,734 | 44,813 | 50,152 | 133 |
@@ -140,8 +140,8 @@ reverts is the mean of 400 calls, their depths 0 to 32 in turn):
 The entry's 44,734 gas are the harness's: it stores the root and the
 depth each call gives it, where a contract that holds its own tree only
 reads the two. Less the entry, a path of 20 levels is 391,488 gas in the
-library, 249,564 asked from the contract and 243,462 called directly,
-and a level 19,466 and 12,161 (the slope from 16 levels to 20): the
+library, 249,124 asked from the contract and 243,022 called directly,
+and a level 19,466 and 12,139 (the slope from 16 levels to 20): the
 library's hash is 18,049 a call as deployed and the one here 11,658. The code agrees with the library on 5,000 calls
 of thirteen kinds, 3,041 of them reverting, called directly and asked
 (`verify_bytecode`).
@@ -149,7 +149,7 @@ of thirteen kinds, 3,041 of them reverting, called directly and asked
 Where it costs more. The library reverts at the level it finds at fault.
 The function here has no requirement in a loop's body: it keeps the
 first error in the loop's state and requires after the loop, the same
-error with the same bytes, having hashed every level, 193,050 gas where
+error with the same bytes, having hashed every level, 192,701 gas where
 the library less its entry takes 154,367, 145,436 and 99,134. And a call
 that does little pays for being asked: where the library refuses before
 any hash it has spent 32 to 105 gas over the entry, and the contract
@@ -238,8 +238,8 @@ their runs are in `docs/design/testing.md`):
 | function | baseline | Adder, called directly | Adder, asked from Solidity, first call |
 |---|---:|---:|---:|
 | MiMCSponge of circomlibjs, any words | 20,546 called directly, 23,613 asked from Solidity | 16,964 | 20,031 |
-| a path of 20 levels in zk-kit's tree over Poseidon | 436,222, of which the contract's entry is 44,734 | 243,462 | 294,298, with the same entry |
-| that path, refused at a level: costs more | 143,221 to 198,454 | 193,026 to 193,050 | 242,405 to 242,429 |
+| a path of 20 levels in zk-kit's tree over Poseidon | 436,222, of which the contract's entry is 44,734 | 243,022 | 293,858, with the same entry |
+| that path, refused at a level: costs more | 143,221 to 198,454 | 192,677 to 192,701 | 242,056 to 242,081 |
 | that path, refused before any hash, or of no level: costs more asked | 44,119 to 44,813, and 25,096 | 50 to 133, and 242 | 49,422 to 50,152, and 28,193 |
 | the relations of Aztec's Honk verifier, 77 words: the Solidity library | 38,120 called directly, of which its entry is 5,585 | 7,711 | 16,869 |
 | the same in the verifier written by hand: the stretch that computes them, its inputs in memory | 9,791 | 7,711 | |
@@ -249,7 +249,7 @@ their runs are in `docs/design/testing.md`):
 Against the Solidity library of the relations the code here is a
 quarter of the cost, 7,711 gas for the 32,535 that are not the library's
 entry. Against code written by hand it is 0.62 (a level of the tree,
-whose hash is assembly: 12,161 for 19,466), 0.79 (the verifier's Yul)
+whose hash is assembly: 12,139 for 19,466), 0.79 (the verifier's Yul)
 and 0.83 (the generator's opcodes), before the call. A verifier that
 would call it once a proof for 9,791 gas of its own loses the gain to
 the first call of an address; a function called once for hundreds of
@@ -261,7 +261,7 @@ it, in one place (revm, Osaka, execution gas):
 | path | baseline | Adder |
 |---|---:|---:|
 | `mulDiv`, the long division (`examples/math`) | 414, hand-written Yul | 418 |
-| `isValidPublicKey` as one straight line, on a point off the curve, a coordinate raised by p, random words (`examples/babyjubjub`, `key`) | 690, 364, 537, solc | 747 each |
+| `isValidPublicKey` as one straight line, on a point off the curve, a coordinate raised by p, random words (`examples/babyjubjub`, `key`) | 690, 364, 537, solc | 739 each |
 | `hornerChecked` of no coefficient (`examples/calldata`) | 317, solc | 325 |
 | a signature the leanSPHINCS verifier accepts, on average over its six known answers (`examples/sphincs`) | 74,387, the verifier | 76,913 |
 | of that, a FORS tree | 1,531 | 1,630 |
@@ -272,7 +272,7 @@ it, in one place (revm, Osaka, execution gas):
 | a signature made here with one bit changed, which both refuse, on average over 4,800 | 54,688 | 80,310 |
 | a call of three bytes, a revert | 47 | 53 |
 | the column called with a value, a revert (`examples/starknet`) | 45, as deployed | 61 |
-| a path zk-kit's tree refuses at a level, the contract that asks beside the library: an index neither 0 nor 1, a sibling not below the modulus, both (`examples/imt`) | 198,454, 189,523, 143,221 | 242,429, 242,405, 242,415 |
+| a path zk-kit's tree refuses at a level, the contract that asks beside the library: an index neither 0 nor 1, a sibling not below the modulus, both (`examples/imt`) | 198,454, 189,523, 143,221 | 242,081, 242,056, 242,066 |
 | a call it refuses before any hash, asked from a contract | 44,119 to 44,813 | 49,422 to 50,152 |
 | a path of no level, asked from a contract | 25,096 | 28,193 |
 | a library function of a few hundred gas asked from a Solidity contract: `computeAddress`, `toTypedDataHash`, `expWad`, the tick (held out) | 306, 257, 525, 1,123, the library inlined | 3,259, 3,115, 3,356, 3,956 |
@@ -283,7 +283,7 @@ it, in one place (revm, Osaka, execution gas):
 | the Honk relations asked by the verifier written by hand in its stretch's place, the address cold (held out) | 9,791 | 10,340 to 11,113 |
 
 The key check has a build that ends early for those inputs (`key-early`,
-214 gas, and 769 for 747 on a key that passes). `hornerChecked` is laid out
+208 gas, and 763 for 739 on a key that passes). `hornerChecked` is laid out
 four turns at a time for arrays of 16, which is where the 8 gas go; with
 its loop as written it was 249. Sizes that are larger than the baseline's
 are in each table: the sponge beside solc's, the loops taken four turns at
@@ -362,11 +362,11 @@ with both functions:
 | | size | gas, usable key | gas, random words | proof |
 |---|---:|---:|---:|---|
 | `isValidPublicKey`, solc 0.8.34 | | 2,598 | 537 | none |
-| Adder, no branch | 308 B | 747 | 747 | `key_bytecode` |
-| Adder, stops when the point is off the curve | 329 B | 769 | 214 | `key_early_bytecode` |
+| Adder, no branch | 305 B | 739 | 739 | `key_bytecode` |
+| Adder, stops when the point is off the curve | 327 B | 763 | 208 | `key_early_bytecode` |
 | `requireValidPublicKey`, solc 0.8.34 | | 2,603 | 548, reverting | none |
-| Adder, two requirements | 322 B | 768 | 176, reverting | `key_require_bytecode` |
-| Adder, both in one contract | 685 B | 805 and 826 | 250, and 234 reverting | `contract_bytecode` |
+| Adder, two requirements | 320 B | 762 | 170, reverting | `key_require_bytecode` |
+| Adder, both in one contract | 681 B | 799 and 820 | 244, and 228 reverting | `contract_bytecode` |
 
 The builds of one function do not examine the selector, which the Solidity
 does; the contract of both does, and reverts on any other selector as the
@@ -962,8 +962,8 @@ call the caller's memory has those results at fixed offsets, and the rest
 of the region is no longer known. The source is the same either way: the
 function returns values and the hash takes them.
 
-`hashUpTo5` of the Poseidon2 example calls its permutation: 6,544 B,
-13,308 gas where one permutation runs and 26,502 where two do (`evmrun
+`hashUpTo5` of the Poseidon2 example calls its permutation: 6,533 B,
+13,272 gas where one permutation runs and 26,432 where two do (`evmrun
 gas`), and its Lean file takes 43 s and 2.2 GB. With the permutation
 written out in both places the code is 27,072 B and 27,207 gas by the
 model (`make forms`): the copy with equal nodes shared has no stack
@@ -1115,7 +1115,7 @@ functions are not compared.
                                              theorem and its file in the interface's comment
 
     evmrun prof <code> <nwords>|cd:<calldata hex>
-    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>]
+    evmrun diff <codeA> <codeB> <nwords> <count> [<selector>] [<address>=<code> ...] [cap:<word>:<n> ...] [bits:<word> ...] [in:<file>] [value:<n>] [each]
     evmrun gas|call <code> <calldata hex> [<address>=<code> ...]
     evmrun cost <code> <gas file> <nwords> <count> [what diff takes ...] [path:any]
     evmrun deploy <code> [init:<file>] [at:<address>]

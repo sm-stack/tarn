@@ -1640,7 +1640,7 @@ step pays to choose.
 
 ### Candidates
 
-None was built when this was written; A is since (below). "Scratch" is measured on a code a changed copy of the
+None was built when this was written; A and C are since (below). "Scratch" is measured on a code a changed copy of the
 optimizer gave, in revm, the checker not having seen it; the patches
 are `.context/exp64/out/one-branch-forced.patch` (the comparison left
 out, as a stand-in for A) and `rename-in-place.patch` (C), against
@@ -1790,3 +1790,57 @@ gave up. B and D are not put in: each makes a measured path dearer
 - Noted and not changed: this function's shared copy is not laid out
   at all (65 values on the stack at its first operation). The copy as
   written is the one built, before and after.
+
+### C, built: a value named where it lies (2026-12-08)
+
+Measured first, and built because both conditions held: no call of a
+code it changes costs more, and `Check.lean`, `Sound.lean` and
+`Refine.lean` are as they were. `Gen.lean` is too.
+
+- What changed, 12 lines of `run_with` in `codegen.rs`. The end of a
+  branch's side is an operation that is no instruction, a new name for
+  its one operand (`arm_end`), and the operand was brought to the top
+  to take it. Where the operand is read there for the last time and
+  lies once on the stack, it now may take the name where it lies, at
+  no cost; the arrangement that brings it up is still tried, and the
+  cheaper is kept.
+- The checker follows the code as it is. For each of the nine codes
+  that change, `Gen` wrote the proof file from the code a scratch
+  build gave and Lean checked it before anything was put in (the
+  longest `examples/imt`'s `verify`, 41 s and 2.79 GB; the sponge 25 s
+  and 2.11 GB).
+- Nine codes change, the others are the bytes kept (327 files of 66
+  codes after the four `regen`s, `cmp` of each, one build at a time,
+  the largest process 1.50 GB, 1,070 s). Each beside the code it
+  replaces on the inputs its Makefile's `diff` runs, the files of
+  points and of paths among them, call by call (`evmrun diff <kept>
+  <new> ... each`, which is new with this):
+
+  | Code | Size | The model's costlier path | Calls | Dearer | Cheaper, and by at most |
+  |---|---|---|---:|---:|---|
+  | `babyjubjub` `key` | 308 to 305 B | 747 to 739 | 6,000 | 0 | 6,000, 8 |
+  | `key-early` | 329 to 327 B | 769 to 763 | 6,000 | 0 | 6,000, 6 |
+  | `key-require` | 322 to 320 B | 768 to 762 | 6,000 | 0 | 6,000, 6 |
+  | `contract`, each of its functions and another selector | 685 to 681 B | | 13,000 | 0 | 12,000, 6 |
+  | `imt` `verify` | 13,613 to 13,606 B | 12,403 to 12,381 | 5,000 | 0 | 2,985, 704 |
+  | `poseidon2` `sponge` | 6,544 to 6,533 B | 26,502 to 26,432 | 5,500 | 0 | 2,514, 70 |
+  | `tests/control` `blend-twice` | 116 to 113 B | 212 to 196 | 10,000 | 0 | 10,000, 16 |
+  | `pick-apart` | 114 to 108 B | 283 to 273 | 10,000 | 0 | 10,000, 10 |
+  | `bit-pairs` | 488 to 421 B | 918 to 816 | 10,000 | 0 | 10,000, 102 |
+
+  A call that is not cheaper costs the same: a revert before the
+  branch, or another selector. One code has a loop, `verify`: a turn
+  is 12,161 and then 12,139. The two calls of `imt` and of the sponge
+  through a Solidity contract were not run old beside new; they are
+  the same codes behind a caller.
+- Functions held out, the binary before and this one:
+
+  | | Size | The model | Calls | Dearer | Cheaper, and by at most | The means |
+  |---|---|---|---:|---:|---|---|
+  | `LogExpMath.pow` | 2,052 to 1,979 B | 2,571 to 2,476 | 35,506 in eight kinds | 0 | 22,898, 126 | the series near 1 1,756 to 1,718, above 2,378 to 2,273, below 2,404 to 2,301 |
+  | the first user's `pow`, written around the branch | 6,682 to 6,479 B | 6,553 to 6,145 | 20,082 in five kinds | 0 | 9,667, 408 | 5,000 triples 6,111 to 5,735 (solc 7,454), the edges 3,314 to 3,076 |
+  | the same as first written | 6,697 to 6,505 B | 6,589 to 6,217 | 20,082 | 0 | 9,667, 372 | 6,144 to 5,772, the edges 3,337 to 3,115 |
+  | the tick, `expWad` | the same bytes | | | | | |
+
+  The checker has not seen these four codes of the functions held
+  out: they are scratch builds.

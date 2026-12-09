@@ -1353,7 +1353,19 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
         let strict = strict.filter(|strict| *strict != dup_ok);
 
         let mut best: HashMap<Vec<u32>, State> = HashMap::new();
+        // An operation that is no instruction, a new name for its one
+        // operand (the end of a branch's side): where the operand is read
+        // for the last time and lies once on the stack, it takes the name
+        // where it lies, and is not brought to the top for it.
+        let named = op.req.len() == 1 && op.req[0] != IMM && op.tail.is_empty() && op.more.is_empty() && op.call.is_none() && op.gas == 0;
         for state in &beam {
+            if let Some(result) = op.result.filter(|_| named && need[op.req[0] as usize] == 1 && state.stack.iter().filter(|&&v| v == op.req[0]).count() == 1) {
+                let stack: Vec<u32> = state.stack.iter().map(|&v| if v == op.req[0] { result } else { v }).collect();
+                if best.get(&stack).is_none_or(|s| s.cost > state.cost) {
+                    let code = Some(Rc::new(Chunk { prev: state.code.clone(), bytes: Vec::new(), wit: op.wit, call: op.call }));
+                    best.insert(stack.clone(), State { stack, cost: state.cost, code });
+                }
+            }
             let moved = strict.as_ref().map_or(Vec::new(), |strict| arrangements(&state.stack, op, need, strict, opt, false));
             let given = arrangements(&state.stack, op, need, &dup_ok, opt, false);
             for (mut stack, moves_cost, mut bytes) in moved.into_iter().chain(given) {
