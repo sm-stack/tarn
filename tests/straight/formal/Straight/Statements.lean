@@ -3,9 +3,10 @@ STATEMENTS for the straight-line test kernels. They are tests: each was
 written to take a path of the optimizer or a rule of the checker, and none
 is meant to be used.
 
-`mix_bytecode`, `sixteen_bytecode` and `sixteen_loop_bytecode` state
-ordinary Lean functions. To read them takes the functions
-(`Straight/Mix.lean`, `Straight/Sixteen.lean`), the arithmetic they are
+`mix_bytecode`, `sixteen_bytecode`, `sixteen_loop_bytecode` and
+`wide_bytecode` state ordinary Lean functions. To read them takes the
+functions (`Straight/Mix.lean`, `Straight/Sixteen.lean`,
+`Straight/Wide.lean`), the arithmetic they are
 written with (`formal/Adder/Plain.lean`, and `P` in `Lang.lean`),
 `List.foldl`, and `Evm.lean` with `Call` and `W`: nothing of the kernel
 language.
@@ -24,6 +25,8 @@ import Straight.Sixteen
 import Straight.SixteenArtifact
 import Straight.SixteenLoopArtifact
 import Straight.SixteenBuildArtifact
+import Straight.Wide
+import Straight.WideArtifact
 
 open Adder
 
@@ -34,6 +37,7 @@ namespace Straight
 
 example : (compile mix.kernel).modulus = P := rfl
 example : (compile sixteen.kernel).modulus = P := rfl
+example : (compile wide.kernel).modulus = P := rfl
 
 /-! The one written with `Build` is too long for the elaborator to unfold:
     the same `rfl`, checked by Lean's kernel alone (`kernel_rfl`). -/
@@ -94,5 +98,20 @@ theorem sixteenBuild_bytecode (cd : Call) :
 /-- info: 'Straight.sixteenBuild_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sixteenBuild_bytecode
+
+/-- The bytes compiled from `wide`. They keep some of its words in
+    memory, after the word returned. -/
+def wideCode : List Nat := WideArtifact.code
+
+/-- On every calldata the code returns the number `wide` gives for the
+    two argument words. -/
+theorem wide_bytecode (cd : Call) :
+    Returns cd wideCode (wide (cd 4) (cd 36)) := by
+  have h : Returns cd wideCode (denote wide.kernel cd) := WideArtifact.returns cd
+  rwa [wide.denote] at h
+
+/-- info: 'Straight.wide_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms wide_bytecode
 
 end Straight

@@ -642,6 +642,11 @@ struct Emitter<'a> {
     leaves: HashMap<usize, (bool, Vec<u32>)>,
     known: HashMap<u32, bool>,
     left: Vec<(usize, bool, u32)>,
+    /// What the scheduler has sent to memory where the code now stands,
+    /// each value with its place, and the most places in use at once
+    /// (`Options::places`): of a kernel in a straight line alone.
+    mem: Vec<(u32, u16)>,
+    mem_top: u16,
 }
 
 /// A stretch of code with the places in it that hold or are an address.
@@ -930,8 +935,9 @@ impl<'a> Emitter<'a> {
             return Ok(at);
         }
         let opt = if self.in_body { &self.body_opt } else { self.opt };
-        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt, tidy)?;
+        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top }], need, self.p, opt, tidy)?;
         let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
+        (self.mem, self.mem_top) = (best.mem.clone(), best.top);
         self.append(best);
         Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost })
     }
@@ -944,7 +950,7 @@ impl<'a> Emitter<'a> {
             return self.settle(at, need, done);
         }
         let opt = if self.in_body { &self.body_opt } else { self.opt };
-        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None }], need, self.p, opt, false)?;
+        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top }], need, self.p, opt, false)?;
         // The cheapest before goes first and stays unless another is cheaper there.
         let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
@@ -955,6 +961,7 @@ impl<'a> Emitter<'a> {
             }
         }
         let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
+        (self.mem, self.mem_top) = (state.mem.clone(), state.top);
         self.append(state);
         self.steps += instructions(&moves);
         self.code.extend(moves);
@@ -1767,7 +1774,7 @@ impl<'a> Emitter<'a> {
         let start = self.code.len();
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, String> {
-            let beam = run_with(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None }], need, self.p, opt, false)?;
+            let beam = run_with(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }], need, self.p, opt, false)?;
             Ok(beam.into_iter().min_by_key(|s| s.cost).expect("beam is never empty here"))
         };
         let mut found: Option<(State, Vec<u32>)> = None;
@@ -2756,8 +2763,9 @@ impl Asking<'_> {
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
-fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
-    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant);
+fn emit_shaped(low: &Lowered, places_of: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
+    let emit_with_opt = emit_with;
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places_of, opt, base, spill, shapes, function, functions, memory, variant);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
     // What one build of the kernel takes: the layouts its searches look at.
     let before = work_done();
@@ -2821,8 +2829,8 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     if (first.is_ok() && opt.spill == 0) || !straight {
         return first;
     }
-    // The stack cannot hold it all: the most read of the computed values go
-    // to memory, as few as make a build.
+    // The stack cannot hold it all. Where it is asked for, the most read of
+    // the computed values go to memory.
     let uses = Builder::new(low, opt).uses;
     let required: HashSet<u32> = low.requires.iter().map(|(node, _)| *node).collect();
     let mut wanted: Vec<u32> = (0..low.ops.len() as u32)
@@ -2835,15 +2843,34 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     if opt.spill > 0 {
         return emit_with(&wanted[..opt.spill.min(wanted.len())], &shapes);
     }
-    // Each one more costs a PUSH and an MLOAD a read where a DUP did: the
-    // fewest that make a build are the cheapest.
-    for count in 1..=wanted.len().min(16) {
-        if let Ok(built) = emit_with(&wanted[..count], &shapes) {
-            return Ok(built);
+    // Else two ways, and the cheaper kept. The most read go there, as few
+    // as make a build: each one more costs a PUSH and an MLOAD a read
+    // where a DUP did. Or the scheduler sends values away as it lays the
+    // code out, where the stack is longer than so many before an
+    // operation: the longest stack that makes a build, and then each
+    // shorter while the price falls.
+    let price = |built: &Structured| built.gas + (built.linked().len() as u64 * 200).div_ceil(opt.runs.max(1));
+    let by_count = (1..=wanted.len().min(16)).find_map(|count| emit_with(&wanted[..count], &shapes).ok()).filter(|_| opt.places == 0);
+    let mut best: Option<Structured> = None;
+    for places in (if opt.places > 0 { opt.places..=opt.places } else { 4..=MOST_PLACES }).rev() {
+        let held = Options { places, ..*opt };
+        match emit_with_opt(low, places_of, &held, base, &[], &shapes, function, functions, memory, variant) {
+            Ok(built) if best.as_ref().is_none_or(|kept| price(&built) < price(kept)) => best = Some(built),
+            Ok(_) => break,
+            Err(_) if best.is_some() => break,
+            Err(_) => {}
         }
     }
-    first
+    match (by_count, best) {
+        (Some(counted), Some(sent)) => Ok(if price(&sent) < price(&counted) { sent } else { counted }),
+        (counted, sent) => counted.or(sent).ok_or(()).or(first),
+    }
 }
+
+/// The longest stack the scheduler is asked to keep where it sends values
+/// to memory (`Options::places`): one more and an operand lies past
+/// DUP16 with the others copied above it.
+const MOST_PLACES: usize = 17;
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
@@ -2917,6 +2944,11 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     for (i, &id) in spill.iter().enumerate() {
         b.spilled.insert(id, 32 * (kept_from + i));
     }
+    // And what the scheduler sends there as it goes, after those.
+    // Only in a straight line: nothing says yet that such a value is
+    // still there after a branch, a loop or a call.
+    let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
+    let opt = &Options { kept_from: 32 * (kept_from + spill.len()), places: if straight { opt.places } else { 0 }, ..*opt };
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
     // or of every `Ite` laid out as one branch with it (`grouped`). A node
@@ -3441,6 +3473,8 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         leaves: HashMap::new(),
         known: HashMap::new(),
         left: Vec::new(),
+        mem: Vec::new(),
+        mem_top: 0,
     };
     let prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     let mut need = vec![0u32; values as usize];
@@ -3499,7 +3533,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             // the words returned, what it hashes, the values kept there,
             // the hashes calls write into, and the tables, the functions'
             // among them.
-            let kept = if spill.is_empty() { 0 } else { 32 * (kept_from + spill.len()) };
+            let kept = if spill.is_empty() && e.mem_top == 0 { 0 } else { 32 * (kept_from + spill.len() + e.mem_top as usize) };
             let fed_end = if fed.is_empty() { 0 } else { fed_top };
             let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
             let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(fed_end).max(tables);

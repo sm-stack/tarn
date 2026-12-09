@@ -930,6 +930,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--spill" => opt.spill = value,
+            "--places" => opt.places = value,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,
             "--turns" => opt.turns = value as u64,

@@ -9,6 +9,9 @@
 #   sixteen-build  the same rounds with `Build`: the same bytes, and from
 #                  the two theorems one that the two sources are one
 #                  function (`Straight/Agree.lean`).
+#   wide           twenty words mixed three times, more alive at once
+#                  than the stack reaches: words are sent to memory as
+#                  the code is laid out, and their places taken again.
 #
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
 # regen   rebuild them from the Lean sources.
@@ -24,6 +27,8 @@ EXPORT  := lake env lean --run Export.lean
 MIX     := 9cba0885
 # sixteen(uint256,uint256)
 SIXTEEN := 667999ac
+# wide(uint256,uint256)
+WIDE    := 0c992426
 
 .PHONY: check lean tamper diff cost regen proofs tools harness
 
@@ -50,7 +55,10 @@ tamper: lean
 	cd formal && $(GEN) sixteen tamper Straight.SixteenLoopTamper Straight.SixteenLoopArtifact ../artifacts/sixteen-loop.hex ../artifacts/sixteen-loop.ir ../artifacts/sixteen-loop.wit SixteenLoopTamper.lean
 	cd formal && $(GEN) sixteen tamper-facts Straight.SixteenLoopFactsTamper Straight.SixteenLoopArtifact ../artifacts/sixteen-loop.hex ../artifacts/sixteen-loop.ir ../artifacts/sixteen-loop.facts SixteenLoopFactsTamper.lean
 	cd formal && $(GEN) sixteen-build tamper-facts Straight.SixteenBuildFactsTamper Straight.SixteenBuildArtifact ../artifacts/sixteen-build.hex ../artifacts/sixteen-build.ir ../artifacts/sixteen-build.facts SixteenBuildFactsTamper.lean
+	cd formal && $(GEN) wide tamper Straight.WideTamper Straight.WideArtifact ../artifacts/wide.hex ../artifacts/wide.ir ../artifacts/wide.plan WideTamper.lean
+	cd formal && $(GEN) wide tamper-facts Straight.WideFactsTamper Straight.WideArtifact ../artifacts/wide.hex ../artifacts/wide.ir ../artifacts/wide.facts WideFactsTamper.lean
 	cd formal && lake env lean MixTamper.lean && lake env lean MixFactsTamper.lean
+	cd formal && lake env lean WideTamper.lean && lake env lean WideFactsTamper.lean
 	cd formal && lake env lean SixteenTamper.lean && lake env lean SixteenFactsTamper.lean
 	cd formal && lake env lean SixteenLoopTamper.lean && lake env lean SixteenLoopFactsTamper.lean
 	cd formal && lake env lean SixteenBuildFactsTamper.lean
@@ -60,6 +68,7 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Mix.json artifacts/mix.hex 4 5000 $(MIX)
 	$(EVMRUN) diff $(OUT)/Sixteen.json artifacts/sixteen.hex 2 5000 $(SIXTEEN)
 	$(EVMRUN) diff $(OUT)/Sixteen.json artifacts/sixteen-loop.hex 2 5000 $(SIXTEEN)
+	$(EVMRUN) diff $(OUT)/Wide.json artifacts/wide.hex 2 5000 $(WIDE)
 	# The rounds written with `Build` are the same bytes: `Agree.lean`
 	# builds only while they are.
 	cmp artifacts/sixteen.hex artifacts/sixteen-build.hex
@@ -73,20 +82,22 @@ diff: tools harness
 cost: diff
 	$(EVMRUN) cost artifacts/mix.hex artifacts/mix.gas 4 1000 $(MIX)
 	for k in sixteen sixteen-loop; do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 2 1000 $(SIXTEEN) || exit 1; done
+	$(EVMRUN) cost artifacts/wide.hex artifacts/wide.gas 2 1000 $(WIDE)
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Straight.Mix Straight.Sixteen
-	cd formal && for k in mix sixteen sixteen-build; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in mix sixteen sixteen-build; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	cd formal && lake build Straight.Mix Straight.Sixteen Straight.Wide
+	cd formal && for k in mix sixteen sixteen-build wide; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	for k in mix sixteen sixteen-build wide; do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	# The loop is kept once, from the function.
 	rm -f artifacts/sixteen-build-loop.*
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Straight.Mix Straight.Sixteen
+	cd formal && lake build Straight.Mix Straight.Sixteen Straight.Wide
+	cd formal && $(GEN) wide structured Straight.WideArtifact ../artifacts/wide.hex ../artifacts/wide.ir ../artifacts/wide.facts ../artifacts/wide.plan Straight/WideArtifact.lean
 	cd formal && $(GEN) mix artifact Straight.MixArtifact ../artifacts/mix.hex ../artifacts/mix.ir ../artifacts/mix.facts ../artifacts/mix.wit Straight/MixArtifact.lean
 	cd formal && $(GEN) sixteen artifact Straight.SixteenArtifact ../artifacts/sixteen.hex ../artifacts/sixteen.ir ../artifacts/sixteen.facts ../artifacts/sixteen.wit Straight/SixteenArtifact.lean
 	cd formal && $(GEN) sixteen artifact Straight.SixteenLoopArtifact ../artifacts/sixteen-loop.hex ../artifacts/sixteen-loop.ir ../artifacts/sixteen-loop.facts ../artifacts/sixteen-loop.wit Straight/SixteenLoopArtifact.lean

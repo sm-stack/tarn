@@ -40,3 +40,27 @@ contract Sixteen {
         }
     }
 }
+
+/// What the `wide` kernel computes, written in Solidity: twenty words
+/// mixed three times, each round from the words of the round before, and
+/// their sum.
+contract Wide {
+    function wide(uint256 x, uint256 y) external pure returns (uint256 r) {
+        unchecked {
+            uint256[20] memory a;
+            for (uint256 i = 0; i < 20; ++i) {
+                a[i] = x * (i + 1) + y;
+            }
+            for (uint256 round = 0; round < 3; ++round) {
+                uint256[20] memory b;
+                for (uint256 i = 0; i < 20; ++i) {
+                    b[i] = a[i] + a[(7 * i + 3) % 20] * a[(i + 11) % 20];
+                }
+                a = b;
+            }
+            for (uint256 i = 0; i < 20; ++i) {
+                r += a[i];
+            }
+        }
+    }
+}
