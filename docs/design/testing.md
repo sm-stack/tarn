@@ -1192,3 +1192,273 @@ on the argument, which is laid out since `calls.md`'s change.
   with it. The two runs before those, with no change to what is
   checked but two kernels of `tests/control`, were 324 s and 376 s:
   the example's own check is within what two runs differ by.
+
+## A Circle STARK verifier, held out, 2026-12-08
+
+The third round, with the tool at `4e5ffd8` and by the rules of the
+rounds before: `Lang.lean`, `Plain.lean`, `Evm.lean`, `Check.lean` and
+`src/` not touched, the source received not changed, everything under
+`.context/heldout/stwo/` and nothing of it in the repository. The source
+is `stwo-solidity` at `d4c84ee`: StarkWare's Stwo verifier in Solidity
+and Yul, three verifiers (`Poseidon2TornadoVerifier`,
+`TinyVmPoseidon2TornadoVerifier`, `TinyVmBlake2bTornadoVerifier`), each
+with an evaluator of its constraints at an address of its own, and a
+pool whose tree hashes with `Poseidon2M31.hash2`. The baseline is the
+project's own build: solc 0.8.36, via-IR, 500 runs, cancun. Every heavy
+run was alone, under a watch that kills a process at 4 GB and is not
+run again higher; where a probe names a lower limit, it was set lower.
+
+### Where the baseline's gas goes
+
+Measured in revm (Osaka) by a profiler written for the round
+(`tools/prof`: a crate over `evmrun`'s revm that gives each
+instruction's gas to a contract, to the source function solc's source
+map names, and to a stretch of `verify` cut at source lines), on the
+proofs of the project's fixtures. Execution gas of the outermost call,
+without the transaction's 21,000 and its calldata.
+
+| Stretch of `verify()` | Poseidon2Tornado | TinyVmPoseidon2 | TinyVmBlake2b |
+|---|---|---|---|
+| start: decoding, the channel's first words | 36,631 | 61,571 | 79,207 |
+| evaluator, the call: calldata built, CALL, the 88, 190 or 261 words copied back | 23,942 | 40,239 | 57,059 |
+| evaluator, its body | 519,163 | 731,911 | 799,868 |
+| setup | 1,876 | 2,407 | 2,480 |
+| commitments, the channel, the nonce, the queries | 75,075 | 70,467 | 142,833 |
+| Merkle paths of the trace | 279,943 | 395,632 | 578,370 |
+| quotients | 543,133 | 857,594 | 970,463 |
+| FRI | 850,805 | 1,064,705 | 2,640,683 |
+| all | 2,330,568 | 3,224,526 | 5,270,963 |
+| forge's figure, the same build | 2,347,084 | 3,252,565 | 5,340,598 |
+| the project's README | 2,347,062 | 3,252,543 | 5,340,554 |
+
+- Each evaluator called directly with the calldata its verifier sends
+  costs what its body costs inside: 519,163, 731,911 and 799,868.
+- The channel is small: 3,710, 5,481 and 8,668 in the functions of
+  `KeccakChannel`; every KECCAK256 of a run together 36,234, 49,140 and
+  84,420, most of them Merkle's.
+- forge's figures are 22 to 44 above the README's and 0.7% to 1.3%
+  above revm's execution gas: forge counts a call from its test
+  contract. The README is the project's own forge run of another day.
+- `hash2`: 35,801 in forge's test, as the README has it. `deposit()` as
+  a transaction of its own costs 926,137 the first time and 888,997 the
+  second, of which the 20 hashes are 698,517 (75.4%), 34,926 a hash.
+  The README's 833,321 is forge's, in a test where the constructor has
+  warmed the slots in the same transaction.
+
+### What of it the language holds
+
+Every function of `src/` was read once (22 files) and classed by what
+stops it first. The gas beside a class is the run's gas in the
+functions of that class, so the classes of a column sum to its `all`.
+
+| Class | Functions | Poseidon2Tornado | TinyVmPoseidon2 | TinyVmBlake2b |
+|---|---|---|---|---|
+| E: an evaluator. A straight line: every loop has a count written in the source, memory holds values at places fixed in the source | the three evaluators, `Poseidon2OodsLib`, `TinyVmAir` | 519,163 | 731,911 | 799,868 |
+| W: arithmetic that can be written as it stands | `M31`, `CM31`, `QM31` but the two batch inverses; the index and point formulas of `CircleDomain`; `packSampleSpec`; the canonical checks | 391,783 | 590,960 | 827,807 |
+| T: a table read at a number | `indexToPointFast` (128 points, 8 windows of 16) and what wraps it | 51,399 | 51,573 | 96,974 |
+| A: arrays in memory as long as the proof says | `MerkleVerifier`, `CircleFriFold`, `CircleFriVerifier`, `PcsQuotients`, `PcsVerifier`, the two `batchInvInPlace`, `_readSampledValues` | 1,069,977 | 1,433,548 | 2,900,634 |
+| C: the channel | `KeccakChannel`, `_drawOodsPoint`, `_initWithdrawalChannel` | 4,030 | 5,792 | 8,979 |
+| G: `verify` itself and the code solc writes outside a function (allocation, bounds, ABI) | | 294,216 | 410,742 | 636,701 |
+
+The rows that carry the gas, Poseidon2Tornado's run (the other two in
+`log/verify-*.prof`), with every wall of each:
+
+| Function | Gas | Walls |
+|---|---|---|
+| `MerkleVerifier._verifyInPlacePtr` | 341,264 | arrays of the proof's length compacted in place; a loop that ends on a condition (`break` when the witness runs out); a branch in the loop (a sibling paired or not) |
+| `PcsQuotients.computeMultiPointFriAnswers` | 208,496 | arrays; branches and reverts in loops; a loop with `break`; tables read at numbers computed |
+| `CircleFriFold.evalLinePolySwar` | 204,388 | a basis of the last layer's length built in memory, read and written at places computed; the count is the proof's |
+| `QM31.mul`, `mulWithConjDiff`, `add`, `sub`, `foldPair` in the verifier | 328,809 | none of their own: class W, spent inside the loops of class A |
+| `PcsQuotients._dotContiguous8Swar` | 86,916 | a loop with `break` on a value not canonical; a table at a running place |
+| `_addSampleToBatch`, `_findOrAddBatch` | 89,718 | arrays written at a place the data chooses; a loop that returns early |
+| `CircleDomain.indexToPointFast` | 50,955 | the table; a loop that ends when the index is 0 (eight turns at most, so a count can be written) |
+| `CircleFriVerifier._rebuildEvals` | 22,148 | arrays; a loop that groups while a condition holds; `break` |
+| `PcsVerifier._sampleQueryPositions` | 22,769 | a loop until enough are drawn; an insertion sort |
+| `M31.batchInvInPlace`, `CM31.batchInvInPlace` | 23,695 | an array of the proof's length, written forward and read backward |
+| `KeccakChannel.drawTwoSecureFelts` | 1,521 | a loop that ends when a draw is accepted |
+| the evaluator, `QM31.mul`, `add`, `sub` | 217,927 | class E |
+| the evaluator, the three linear layers of `Poseidon2OodsLib` | 124,534 | class E |
+| the evaluator, code outside a function | 85,386 | class E |
+
+Gas by wall. A function is counted under every wall that stops it, so
+these overlap and do not sum to the run:
+
+| Wall | Poseidon2Tornado | TinyVmPoseidon2 | TinyVmBlake2b |
+|---|---|---|---|
+| an array in memory as long as the proof says | 974,044 | 1,259,650 | 2,565,008 |
+| a branch or a revert in a loop's body | 712,092 | 1,037,979 | 1,666,093 |
+| a loop that ends on a condition | 692,516 | 957,965 | 1,460,625 |
+| a table read at a number computed | 352,083 | 544,519 | 810,357 |
+| a struct in memory handed between functions, and no other wall (the channel's two words) | 632 | 776 | 856 |
+| a hash of a length the call gives (`mixFeltsCalldata`) | 1,557 | 2,143 | 4,734 |
+| a precompile | 0 | 0 | 0 |
+
+Which of `memory.md`'s three shapes each needs:
+
+- Class E needs none of them in the language. Its memory is values at
+  fixed places, which a kernel holds as values. What it needs is of the
+  reader and of the optimizer: below.
+- Class T is shape 1, `sel`, with the loop written as eight turns:
+  51,399 gas of 2,330,568 as its own, and every function that maps an
+  index to a point waits on it.
+- Class A is shape 3 with one thing more: shape 3's array has its
+  length in the kernel, and these have the proof's (the number of
+  queries left after duplicates, the last layer's length). A bound is
+  in each verifier's configuration, so an array of the bound's length
+  with a count beside it would do; that is not designed. Shape 3 alone
+  takes none of them.
+- Shape 2 (a loop's state at fixed places) takes nothing here on its
+  own: no loop of this verifier has a state past the stack and nothing
+  else in its way.
+- The precompile (0x09, BLAKE2 F) is only in the Blake2b pool's
+  `_hash2`, which no `verify` reaches. It was not measured.
+- Outside the language whatever is done about memory: storage and
+  events (the pool), `chainid` (242 gas), the call to the evaluator.
+
+So of a `verify`, 22% (519,163 of 2,330,568), 23% and 15% is an
+evaluator, which the language holds; 16% to 18% more is arithmetic it
+holds that is spent inside loops it does not; and the rest waits on
+arrays of the proof's length with branches in their loops, which is
+more than shape 3.
+
+### `Poseidon2M31.hash2`
+
+Written as the mathematics (`formal/Stwo/Hash2.lean`): the permutation
+of 16 residues modulo 2^31 - 1 in four groups of four, the feed-forward,
+and word operations only to take the eight limbs of each word and to
+pack eight again. The modulus is the kernel's. The round constants are
+generated from the Solidity file.
+
+What was written again, and what the tool refused:
+
+| | What | Said | Then |
+|---|---|---|---|
+| 1 | The first source held the state as a `List Nat` | no message: `lake build` of the reader passed 4 GB after 21 s and was killed (4.2 GB); one layer and one round alone, the same after 14 s (4.1 GB) | the state as a tuple of four tuples with `let` for each value, the idiom of `examples/poseidon2`: read in 9 s, 2.44 GB. Which of the list or the unnamed values is the cause was not isolated: the probes that would say were killed at limits set lower (1.5 to 2.5 GB) |
+| 2 | `adder lean` with the default flags, 40 s, 1.18 GB | `[structured, shared] not emitted: operation 54: no stack arrangement within reach: what it reads lies up to 21 deep among the 21 values on the stack (spilling to memory is not implemented)`, `[structured, as written] not emitted: operation 54: ... up to 17 deep among the 19 values on the stack ...`, `structured: no copy of the kernel could be laid out` | `--spill 1000`, a flag that exists: the values read most are kept in memory. 24, 48, 96, 400 and 700 are refused at operations 76, 76, 362, 673 and 2,021; 1,000, 1,400, 2,000 and 3,000 give the same bytes |
+
+A state of 16 residues is past the stack's reach, as `layout.md` has it
+for a quintic product; `--spill` holds only for a kernel with no loop,
+no `ite` and no function, which this is.
+
+Built: 2,475 nodes, 17,524 B, 36,000 gas on the model. `adder lean`
+35 s and 0.90 GB, `Gen` 9 s and 1.32 GB, the proof file 276 s and
+3.39 GB, the tampered copies 17 s and 1.33 GB to write and 6 s and
+1.69 GB to refuse (two of the code, 13 facts). The theorem is
+`hash2_bytecode : Runs cd hash2Code (hash2Checked cd)` for every call,
+with `propext` and `Quot.sound`.
+
+| | Baseline | Ours | |
+|---|---|---|---|
+| called directly, 5,000 pairs of canonical words | 40,420 (the library behind an external function written here, 2,549 B) | 36,000 (17,524 B) | 0 calls dearer |
+| the same, 1,132 pairs with 0, P - 1, P and 2^32 - 1 in a limb | agree | agree | |
+| the same, 5,000 pairs of any words | agree | agree | |
+| a value sent, 200 | reverts, 98 | reverts, 25 | |
+| one hash asked by a Solidity contract | 40,420 (the library inside the contract that asks) | 39,010 | |
+| one hash inside the pool, the gas in the hash's own code | 34,926 | 36,000 | **loses** |
+| `deposit()`, 20 hashes, the first | 926,137 | 930,355 | **loses by 4,218** |
+| `deposit()`, the second | 888,997 | 893,209 | **loses by 4,212** |
+| code | 7,192 B, the pool with the hash in it | 3,726 B and 17,524 B | **loses** |
+
+- The pool that asks is the project's with `_hash2` a STATICCALL to
+  our code; the roots it stores are the baseline's.
+- A limb that is not canonical: the baseline computes on the limb's
+  residue, as the Lean function does, and no input was found where the
+  two differ. The theorem says what the code returns on every word; that
+  the Lean function is the Solidity one is these runs and nothing else.
+- Inside the pool the Yul pays no call and works on packed words.
+  Ours is 1,074 more a hash in its own code and the pool around it
+  17,265 less over the 20 (210,355 for 227,620: what solc writes
+  around the library's hash is not counted in the 34,926), which
+  leaves the 4,218, 211 a hash. Against the hash behind an external
+  function it is 11% under.
+
+### `Poseidon2TornadoOodsEvaluator.checkOodsAndBuildSpecs`: not read
+
+Written whole as an ordinary function of the call
+(`formal/Stwo/Oods.lean`, 320 lines): the decoder's requirements, the
+count of 128, the two canonical digests, the vanishing value, the
+constraints in Solidity's order over elements of four residues, the
+comparison, and the 90 words returned. It runs as Lean: against the
+baseline on 116 calls (the fixture's calldata and changes of it, each
+revert at least once), 84 are the same to the byte of the return or
+the revert data.
+
+The 32 that differ all have a sampled value or the point that is not
+four limbs below P in its low 128 bits (bit 128 set, a limb with P
+added): the baseline reverts with `OodsMismatch`, or computes with what
+it finds, and the Lean function takes residues and returns. `verify`
+checks every such word before it calls, so no call from the verifier
+differs; a call from elsewhere may. That would stand in the
+`Statements.lean`.
+
+What was expected to stop it, written before the attempt:
+
+| | Expected | Found |
+|---|---|---|
+| 128 values held long | not the load: they are calldata words, read again where used, as the Honk relations' 77 | not reached |
+| the state | 64 residues and more computed and alive at once (four states of 16 elements): `--spill`, which a straight line allows | not reached |
+| 90 words returned, `QM31[]` read at an offset computed, four errors | in the language | they are: the Lean function runs and the reader's first step takes them |
+| reading | the risk: `hash2`'s 2,006 bindings took 2.44 GB | this is where it stopped |
+
+The reader does not read it within 4 GB:
+
+| | Run | Result |
+|---|---|---|
+| 1 | `plain_kernel checkOods`, 21 s, 1.76 GB | `failed to compile definition, consider marking it as 'noncomputable' because it depends on 'checkOods.read', which is 'noncomputable'` and `(deterministic) timeout at «LCNF compiler», maximum number of heartbeats (200000) has been reached` |
+| 2 | the same with `set_option maxHeartbeats 4000000` | killed past 4 GB after 48 s (4.12 GB), no message |
+| 3 | probe: the reader's first definition alone and not compiled (`noncomputable def … := reify% checkOods`) | passes, 14 s, 1.36 GB |
+| 4 | probe: what `plain_kernel` declares after it, by hand and nothing compiled (`kernel_rfl` for the link, the kernel, `checked`, the outcome), limit 3.5 GB | killed after 14 s at 3.42 GB, no message; its first heavy statement is the link |
+
+Counted in the reader's term (a probe that walks it, each subterm
+once): 20,120 bindings, of them 10,036 sums, 6,628 products, 1,976
+negations, 2,128 word operations, 125 reads of the call's data, and 11
+requirements. `hash2` is 2,006 bindings by the same count.
+
+The cause is not the language and not the function's shape: following
+the function takes 14 s. Two steps after it are each as large as the
+body and are done in one piece. `declare` (`Read.lean`) makes `f.read`
+a compiled definition, to evaluate the modulus and `Prog.checked` in
+the elaborator, and Lean's compiler does not finish a literal of
+20,120 bindings; and `f.link`, one `kernel_rfl` that unfolds the whole
+body against the function, passes 3.4 GB in 14 s. `hash2`'s 2.44 GB
+for a tenth of the bindings is the same cost seen from below.
+
+What a fix would take, and from what it is counted:
+
+- Not compiling `f.read`: the modulus from the term and `Prog.checked`
+  left to the kernel, which `f.checked` does already. About ten lines
+  of `declare`, counted from the two `evalExpr` there. Probe 4 says it
+  is not enough.
+- The link in pieces. `kernel-check.md`'s first rule, never one
+  `decide` over a whole run, is kept by every generated file and not
+  by the reader. The reader has the piece already: a `@[plain_fn]`
+  function is read once and linked on its own. What is missing is the
+  written-out kernel made from those links by a theorem instead of
+  read again whole (`f.placed`, of which `Read.lean`'s head says that
+  reading it "costs what a kernel of its size costs"). Not designed
+  and not counted in lines: `Read.lean` is 1,000 lines and the
+  functions' part of `Expr.lean` is what it would extend.
+- Then the optimizer, estimated from `hash2`'s artifact and not
+  measured: at `hash2`'s 8.7 B and 18 gas a binding, written out the
+  evaluator is some 175,000 B and 360,000 gas, against the baseline's
+  7,659 B and 519,163. 175 kB is seven times what a contract may hold
+  (24,576 B), so the straight line that `--spill` allows is no path
+  for it at any memory. The path is the kernel with its functions
+  kept (the product of two elements, the linear layers) and the
+  state's values in memory across the calls, which `--spill` refuses
+  today (no function). That is the optimizer's side of `memory.md`'s
+  shape 2 without a loop. Whether the checker's rules for memory and
+  for a call take it was not read and not tried.
+- Not tried: `checkOods` with the product marked `@[plain_fn]` and
+  `plain_kernel checkOods called`. It needs the product stated on
+  eight numbers, and its kernel has functions, so `--spill` would be
+  refused and the default laid out with 64 values alive would be
+  refused as `hash2`'s was. Both are expected, not measured.
+
+Nothing after the reader was run: no `adder lean`, no theorem, no
+comparison of code, no `verify()` with our code at the evaluator's
+address. The evaluators of the two TinyVm verifiers were to be judged
+only if this one built. From the baseline alone: 219 and 291 sampled
+values for 128, bodies of 731,911 and 799,868 gas for 519,163, code of
+16,906 B and 16,454 B for 7,659 B; at the same bindings a gas, some
+28,000 and 31,000 bindings, further past the same two steps.
