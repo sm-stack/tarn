@@ -2096,13 +2096,24 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
         // it fails, each operation is run where the first that reads it
         // needs it. A value read once, long after the source computes it,
         // does not wait on the stack under what is computed between.
-        if as_written.is_err() && needed_order(low).is_some() {
+        // A kernel in a straight line is then also laid out with values
+        // sent to memory as it goes, and the cheaper of the two kept.
+        let straight = low.loops.is_empty() && function.is_none();
+        if as_written.is_err() && (needed_order(low).is_some() || straight) {
             if !opt.by_need {
                 super::untried();
-            } else if let Ok(mut built) = emit_shaped(low, places, opt, base, function, functions, memory, Variant { needed: true, ..Variant::default() }) {
-                built.notes = vec!["laid out with each operation where it is first needed".into()];
-                return Ok(built);
+                return as_written;
             }
+            let needed = needed_order(low).and_then(|_| emit_shaped(low, places, opt, base, function, functions, memory, Variant { needed: true, ..Variant::default() }).ok()).map(|mut built| {
+                built.notes = vec!["laid out with each operation where it is first needed".into()];
+                built
+            });
+            let sent = if straight && opt.places == 0 { emit_sent(low, places, opt, base, functions, memory) } else { None };
+            let price = |built: &Structured| built.gas as u128 * opt.runs as u128 + 200 * built.code.len() as u128;
+            return match (needed, sent) {
+                (Some(needed), Some(sent)) => Ok(if price(&sent) < price(&needed) { sent } else { needed }),
+                (needed, sent) => needed.or(sent).ok_or(()).or(as_written),
+            };
         }
         return as_written;
     }
@@ -2763,9 +2774,8 @@ impl Asking<'_> {
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
-fn emit_shaped(low: &Lowered, places_of: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
-    let emit_with_opt = emit_with;
-    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places_of, opt, base, spill, shapes, function, functions, memory, variant);
+fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
     // What one build of the kernel takes: the layouts its searches look at.
     let before = work_done();
@@ -2826,11 +2836,12 @@ fn emit_shaped(low: &Lowered, places_of: &Places, opt: &Options, base: usize, fu
         first = Ok(best);
     }
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none();
-    if (first.is_ok() && opt.spill == 0) || !straight {
+    // Nor where the scheduler sends values there as it goes.
+    if (first.is_ok() && opt.spill == 0) || !straight || opt.places > 0 {
         return first;
     }
-    // The stack cannot hold it all. Where it is asked for, the most read of
-    // the computed values go to memory.
+    // The stack cannot hold it all: the most read of the computed values go
+    // to memory, as few as make a build.
     let uses = Builder::new(low, opt).uses;
     let required: HashSet<u32> = low.requires.iter().map(|(node, _)| *node).collect();
     let mut wanted: Vec<u32> = (0..low.ops.len() as u32)
@@ -2843,28 +2854,35 @@ fn emit_shaped(low: &Lowered, places_of: &Places, opt: &Options, base: usize, fu
     if opt.spill > 0 {
         return emit_with(&wanted[..opt.spill.min(wanted.len())], &shapes);
     }
-    // Else two ways, and the cheaper kept. The most read go there, as few
-    // as make a build: each one more costs a PUSH and an MLOAD a read
-    // where a DUP did. Or the scheduler sends values away as it lays the
-    // code out, where the stack is longer than so many before an
-    // operation: the longest stack that makes a build, and then each
-    // shorter while the price falls.
+    // Each one more costs a PUSH and an MLOAD a read where a DUP did: the
+    // fewest that make a build are the cheapest.
+    for count in 1..=wanted.len().min(16) {
+        if let Ok(built) = emit_with(&wanted[..count], &shapes) {
+            return Ok(built);
+        }
+    }
+    first
+}
+
+/// A kernel in a straight line that the stack cannot hold, with values
+/// sent to memory as the code is laid out (`evict`), where the stack is
+/// longer than so many before an operation: the longest stack that makes
+/// a build, and then each shorter while the price falls.
+fn emit_sent(low: &Lowered, places: &Places, opt: &Options, base: usize, functions: &BTreeMap<usize, Function>, memory: usize) -> Option<Structured> {
     let price = |built: &Structured| built.gas + (built.linked().len() as u64 * 200).div_ceil(opt.runs.max(1));
-    let by_count = (1..=wanted.len().min(16)).find_map(|count| emit_with(&wanted[..count], &shapes).ok()).filter(|_| opt.places == 0);
     let mut best: Option<Structured> = None;
-    for places in (if opt.places > 0 { opt.places..=opt.places } else { 4..=MOST_PLACES }).rev() {
-        let held = Options { places, ..*opt };
-        match emit_with_opt(low, places_of, &held, base, &[], &shapes, function, functions, memory, variant) {
+    for most in (4..=MOST_PLACES).rev() {
+        match emit_shaped(low, places, &Options { places: most, ..*opt }, base, None, functions, memory, Variant::default()) {
             Ok(built) if best.as_ref().is_none_or(|kept| price(&built) < price(kept)) => best = Some(built),
             Ok(_) => break,
             Err(_) if best.is_some() => break,
             Err(_) => {}
         }
     }
-    match (by_count, best) {
-        (Some(counted), Some(sent)) => Ok(if price(&sent) < price(&counted) { sent } else { counted }),
-        (counted, sent) => counted.or(sent).ok_or(()).or(first),
-    }
+    best.map(|mut built| {
+        built.notes = vec!["laid out with values sent to memory as the stack is laid out".into()];
+        built
+    })
 }
 
 /// The longest stack the scheduler is asked to keep where it sends values
