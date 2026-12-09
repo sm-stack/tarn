@@ -1542,7 +1542,7 @@ The whole is then 6,700 to 11,800 counted, 13,400 to 23,600 doubled.
 | 0 | `Plain.lean`'s five definitions | done, `9827030` | 7 lines, the only ones |
 | 1a | `Kernel.lean`, `Bridge.lean` | four kernels by `decide` | none |
 | 1b | the proofs over the new meaning, the bridge kept | every artifact's code byte for byte | none |
-| 1c | the reader of `do`, **with a number above each value**, `-` that stops at 0; flag and mask | `rpow`, `_verify`, `drawFelt` | none |
+| 1c | the reader of `do`, **with a number above each value**, `-` that stops at 0; flag and mask | `rpow`, `_verify`, `drawFelt`: built on 2026-12-09, below | none |
 | 2 | a failure where it happens | `_verify`'s three rows, `mulDiv` | none |
 | 3 | arrays as regions, **their sizes and entries bounded**, the fact `x + c ≤ y` | the queries, `batchInv`, `processMultiProof`, a Merkle layer with a mask | none |
 | 4 | a jump for an `if` that does work; values kept in memory | the Merkle layer with jumps, `computeSwapStep` | none |
@@ -2497,6 +2497,41 @@ second user already in the repository or held out.
    differ. If the time is elsewhere (the facts, the table), stage 1
    helps the gas and not the check, and the per-function files of
    stage 7 move up.
+
+**Stage 1c as built, 2026-12-09.** In three commits: the reader of
+`do` (1c-1), `for` over a range (1c-2), `break` and `throw` in a turn
+with the code that leaves the loop (1c-3). The records are
+`reader.md` (a function written with `do`; a `for` over a range; a
+`for` a turn may leave) and `control-flow.md` (a loop the code leaves:
+the two rules, the tamper cases, the table of gas with every losing
+row). No trusted file changed, and every artifact there was is the
+same byte for byte.
+
+What the three functions of the stage showed, each in its library's
+shape, proved, and run against its library on 5,000 calls or more:
+
+- `rpow` (Solady): 2.1 to 3.3 times the assembly, a turn 473 gas for
+  131 or 228. A turn computes every side and chooses by masks.
+- `drawTwoSecureFelts`: 847 gas for 785 as a contract of its own, a
+  turn 695 for 345; inside the verifier the library's draw is 498 gas
+  (146 instructions, `log/verify-tinyb2-lines.prof`). The `for` is of
+  2^32 turns and fails with no bytes after them, which the statement
+  says: the library would hash the same bytes again.
+- `_verify` (zk-kit): a level 24,072 gas for the library's 19,405 to
+  19,501 and `examples/imt`'s 12,139, because the `if` on the index
+  has a hash on each side and a turn makes both calls. It leaves the
+  loop at the level that fails, so the three rows that lost by every
+  level hashed lose by 0.3 to 6.6 percent now, and the paths that
+  return lose from depth 16 on.
+
+So flag and mask is enough to read and prove these and not to win
+them: what stage 4 gives (a jump for an `if` that does work) is what
+each of the three waits for, and `_verify` waits for it most. Lines:
+1c-1 `Do.lean` 1,328, `Read.lean` 380, `ReadTest.lean` 130; 1c-2 407,
+180 and 85 with `For.lean` 82; 1c-3 1,010, 123 and 54 with
+`Loop.lean` 182, `Refine.lean` 89, `Gen.lean` 181 and the optimizer's
+159: 4,390 in all, where 1,400 to 2,600 and the optimizer's 300 to
+600 were estimated.
 
 Others, smaller: that the code fits one contract (known at stage 6,
 and the cut is designed); that a function called by a turn may branch

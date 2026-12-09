@@ -15,14 +15,19 @@ each was measured.
   rewriting the example loses the rule's one use. A tamper case proves two
   things: the mutant's instruction table is honest, and the checker
   refuses the run. Rules no artifact passes through, by the names the
-  generated files use: `ways_to` and `forkVal_to` (a branch in a loop's
-  body is not laid out) and `forkVal_at` (no function that writes at an
+  generated files use: `ways_to` (a jump by a table in a loop's body is
+  not laid out) and `forkVal_at` (no function that writes at an
   address branches by a JUMPI). None passes through an example alone:
   `ways_at` and the tamper cases `join` and `mask`, which the
   leanSPHINCS verifier alone had, are `landWays`'s of `tests/control`
   too. `mask` can be written only where a side has no code: with code
   on every side the table's byte 0 leads to a JUMPDEST, and the code
   with a wider mask is still right.
+  `forkVal_to` is taken by the test of a loop that stops, with
+  `loop_stops`, `frozenOk`, `stopOk` and the upper check's `maskOk`:
+  `sumUntil`, `firstOver` and `mixUntil` of `tests/do`, whose tamper
+  files hold a case for each (`control-flow.md`: a loop the code
+  leaves). `mixUntil` alone has a call in such a turn.
 
 ## The cost model beside the runs
 

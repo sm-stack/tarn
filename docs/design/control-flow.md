@@ -332,3 +332,140 @@ is A's three paths that revert, and it changes `Lang.lean`; shape ii
 alone opens nothing that is written. The design stays here as it is,
 and is looked at again when a second function needs it, with the
 memory a kernel writes (`memory.md`), which waits on the same.
+
+## A loop the code leaves: built, 2026-12-09
+
+Stage 1c-3 of `stark-verifier.md`. The two shapes above were proposals
+for the kernel language; this is neither. The kernel's loop takes every
+turn and keeps a word that says done (`reader.md`: `fore`), so its
+meaning is what it was, and the trusted files and `Check.lean` do not
+change. Two rules were added, one to each layer.
+
+**STOP, the lower check (`Loop.lean`).** A turn begins by testing the
+word; where it is not zero the code jumps past the loop.
+
+- `frozenOk c next vf f size`: `vf` is component `f` of the state, and
+  where it is not zero the turn the kernel writes leaves every
+  component as it was (`keptAt`: the next of component `j` is `wvar j`,
+  or an `ite` on `vf` whose first arm is `wvar j`).
+- `stopOk c size s`: the state at the exit names only literals,
+  calldata words and components of the loop's state, and its memory
+  only literal words.
+- `loop_stops`: as `loop_to`, with those two and a body that has a
+  third way out, to the exit, where `vf` is not zero. By `frozen_turns`
+  every turn left leaves the state, so the exit's state is `wturns` of
+  the whole count. The turn itself is joined from rules there were:
+  `forkVal_to` at the test, `seg_to` for the six steps of the stub,
+  `choose_sound` where the turn goes on (each component is then the
+  arm of its `ite` for a zero word).
+- A body that fails has no rule of its own: the failure is the same
+  word, and the requirement after the loop is `forkValOk` and
+  `revertOk` as for any other.
+- The plan's line: `STOP <vf> <steps to the JUMPI> <steps of the
+  stub>`, the first line of a turn. `Gen` checks `stopf` (`forkValOk`),
+  `stops` (`segOk` from the taken side to the exit's state, exactly),
+  `frozen`, `stopped` and `chose` (`chooseOk`).
+
+**MASK, the upper check (`Refine.lean`).** `maskOk`: an `add x (mul
+(sub y x) (iszero c))` of the kernel of words stands for the source's
+`ite c x y`, its three premises the facts of `c`, `x` and `y` as exact
+words. `mask_sound` by `sel_word`. `factAt` tries it after `ruleOk` and
+`convOk`. A choice between residues is still refused.
+
+**The code (`lower.rs`, `structured.rs`).** A word `ite` in a turn that
+is neither the pair of a hash put in order nor a component's own
+`ite (var 0) ..` is lowered to the mask, one ISZERO for each test
+(`zeros`). The loop: after the LOOP cut a stub `JUMPDEST PUSH0
+SWAPn POP PUSH2 done JUMP` (the counter made 0, so the exit's state is
+the one the test's JUMPI leaves); at the body's start `DUPn PUSH2 stub
+JUMPI`; `done` is a JUMPDEST after the loop's JUMPI. A turn is 16 gas
+more and the exit 1; a call that leaves is 36 from the test to `done`,
+written `side <JUMPI> <2 turns - 36> 0` for the cost check. A loop on
+one side of a branch is moved before it (`settled`). The entry of a
+loop that stops is searched as deep as a call's arguments
+(`deep_entry`): a done word of zero above three more zeros was past
+five moves. A word hashed in the turn is not stored before a loop that
+stops (`stopOk` keeps no word of the state in memory), and a store at
+offset 0 before a loop is priced as PUSH0 (it was 6 for 5, found by
+`evmrun cost` on the draw).
+
+**Not followed, refused by `Gen` with the reason:** a loop that stops
+in a function that writes at an address; a mask between residues.
+
+**Tamper (`Gen`, `stopCases` and the fact's kind `isMask`), each
+refused in `tests/do` for `sumUntil`, `firstOver` and `mixUntil`:** a
+turn that changes the state said to keep it (`frozenOk`); another
+component said to be the done word (`frozenOk`); the test said to be of
+another component (`forkValOk`); an exit that names what a turn
+computes (`stopOk`); a mask with its arms exchanged (`maskOk`).
+
+**The users.** STOP and MASK: the three kernels of `tests/do`, and
+held out `rpow`, the draw and `_verify`. Gas, execution alone, by
+`evmrun diff` (means over 5,000 calls) and `evmrun gas` (one call):
+
+| | Path | Baseline | Here | |
+|---|---|---|---|---|
+| `sumUntil` (168 B for 205) | mean | 617 | 725 | 1.175, loses |
+| `firstOver` (124 B for 183) | mean | 696 | 700 | 1.006, loses |
+| `mixUntil` (148 B for 273) | mean | 1,310 | 1,092 | 0.834 |
+| `rpow` (309 B for Solady's 208 in a wrapper) | `y` 0 or 1 | 286 | 688 | 2.41, loses |
+| | `y` 2 or 3 | 514 | 1,161 | 2.26, loses |
+| | `y` 255 | 1,882 | 3,999 | 2.12, loses |
+| | `y` 256 | 1,431 | 4,472 | 3.13, loses |
+| | `y` 65535 | 3,706 | 7,783 | 2.10, loses |
+| | `y` 65536 | 2,479 | 8,256 | 3.33, loses |
+| | `x` 0, `y` 65535 | 201 | 7,807 | 38.8, loses |
+| | overflow at the first square | 327 | 678 | 2.07, loses |
+| | mean | 3,274 | 12,673 | 3.87, loses |
+| | a turn | 131 or 228 | 473 | |
+| the draw (420 B for 389) | one hash | 785 | 847 | 1.079, loses |
+| | two hashes | 1,130 | 1,542 | 1.365, loses |
+| | a turn | 345 | 695 | |
+| `_verify`, the library's shape | a level | 19,405 to 19,501 | 24,072 | 1.24, loses |
+| | depth 1 | 66,855 | 24,325 | 0.364 |
+| | depth 8 | 202,928 | 192,829 | 0.950 |
+| | depth 16 | 358,360 | 385,405 | 1.075, loses |
+| | depth 32 | 669,086 | 770,557 | 1.152, loses |
+| | an index not 0 or 1 | 198,454 | 211,511 | 1.066, loses |
+| | a sibling not below the modulus | 189,523 | 200,834 | 1.060, loses |
+| | both | 143,221 | 143,615 | 1.003, loses |
+| | mean | 195,246 | 190,735 | 0.977 |
+
+`rpow`'s `x` and base are 1.000000001e18 and 1e18. The library's
+`_verify` pays 25,096 before its first line for the two words it reads
+from storage (`examples/imt`: `Entry`), which is why the whole call
+wins where the level loses. `examples/imt` as it is: a level 12,139,
+the mean 119,565, and the three rows 192,701, 192,677 and 192,687.
+
+Why each loses, measured (`evmrun split`, `rpow` at `y` 65535:
+computing 3,161 for Solady's 964, copies 2,384 for 920, SWAP and POP
+1,709 for 569, branches 529 for 1,253):
+
+- A turn computes every side. `rpow`'s turn squares, rounds, tests
+  both overflows and multiplies into `z` whatever the bit is, and
+  chooses by about ten masks: the done word over each of six
+  components, the two requirements under their tests, the inner `if`.
+  Solady's turn is 131 where the bit is 0.
+- `x` 0 does not skip the loop: a loop on one side of an `if` is laid
+  out before it and runs whichever side is taken.
+- `_verify`'s `if index == 0` has a call on each side, and both are
+  made: two hashes a level. The level that fails is now the last one
+  hashed (the row of both errors is the library's within 400), where
+  `examples/imt` hashes every level.
+- The draw computes the eight reductions and the two words on a hash
+  it refuses as well.
+
+A jump for an `if` that does work is stage 4. Three smaller things
+that would not wait for it, none done: a choice pushed into the
+arguments where the two sides call one function (a pass over `Dp`
+with a lemma that a body reads only the variables it names, which
+`Do.lean` does not have); a `break` as an event of the turn and not a
+join (a mask less for each component); `ite c 1 0` as two ISZERO.
+
+**Measured.** `Loop.lean` alone 2.2 s, 505 MB; the library 15 s
+(1,225 MB in one process, 1,303 MB together); `tests/do` regenerated
+128 s (1,517 MB, 1,521 MB) and its check 33 s (1,414 MB, 4,170 MB);
+the held-out artifacts 1.7 s and 1,758 MB (`rpow`), 2.1 s and 1,865 MB
+(the draw), 80 s and 2,994 MB (`_verify`). Lines: `Loop.lean` 182,
+`Refine.lean` 89, `Gen.lean` 181, `lower.rs` 70, `structured.rs` 80,
+`words.rs` 9.

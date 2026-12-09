@@ -490,6 +490,15 @@ impl Side<'_> {
                             cert.emit(format!("{w} {tag} | {}", reads.join(" ")))
                         }
                         LOp::Pick(..) => cert.emit(format!("{w} val {s} {:x} |", low.modulus - U256::from(1))),
+                        // A choice computed with no branch (`maskOk`): the
+                        // condition and the two it chooses between.
+                        LOp::WAdd(x, m) if matches!(source, FNode::Ite(..)) => {
+                            let FNode::Ite(sc, sx, sy) = *source else { unreachable!() };
+                            let LOp::WMul(d, z) = low.ops[m as usize] else { panic!("node {s} is a choice lowered to no mask") };
+                            let (LOp::WSub(y, _), LOp::IsZero(c)) = (low.ops[d as usize], low.ops[z as usize]) else { panic!("node {s} is a choice lowered to no mask") };
+                            let reads = format!("{} {} {}", cert.entry(sc, c), cert.entry(sx, x), cert.entry(sy, y));
+                            cert.emit(format!("{w} is {s} | {reads}"))
+                        }
                         ref other => {
                             let (_, args) = exact_op(other).unwrap_or_else(|| panic!("no word form for {other:?}"));
                             let reads = exact_args(source);

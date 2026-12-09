@@ -316,6 +316,188 @@ theorem loop_to [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxO
         exact loop_to hc hQ hfork hbody hstep r _ m'' (step_transfer hc hstep hm'') k
       · simp [wloopEnv_apply] at hz
 
+/-! ### A loop that stops
+
+A word of the state, component `f`, says the loop is done: where it is not
+zero a turn leaves every component as it is, so the turns left change
+nothing and the code may leave at once. -/
+
+/-- Node `o`, what a turn leaves of component `j`, is the component itself
+    where node `vf` is not zero: an `ite` on `vf` whose first arm is the
+    component, or the component. -/
+def keptAt (c : Ctx) (vf o j : Nat) : Bool :=
+  match c.node o with
+  | some (.wvar j') => decide (j' = j)
+  | some (.ite x t e) =>
+    decide (x = vf) && decide (x < o ∧ t < o ∧ e < o) &&
+      (match c.node t with
+        | some (.wvar j') => decide (j' = j)
+        | _ => false)
+  | _ => false
+
+def keptFrom (c : Ctx) (vf : Nat) : List Nat → Nat → Bool
+  | [], _ => true
+  | o :: os, j => keptAt c vf o j && keptFrom c vf os (j + 1)
+
+/-- Node `vf` is component `f` of the state, and where it is not zero a
+    turn leaves the state it found. -/
+def frozenOk (c : Ctx) (next : List Nat) (vf f size : Nat) : Bool :=
+  (match c.node vf with
+    | some (.wvar f') => decide (f' = f)
+    | _ => false) && decide (f < size) && decide (next.length = size) && keptFrom c vf next 0
+
+/-- A slot of the state the loop is left in, which says the same of any
+    turns left and of any state with the same components: a literal, a
+    calldata word, or a component of the state. -/
+def slotStop (c : Ctx) (size : Nat) (a b : Tag) : Bool :=
+  decide (a = b) &&
+    match a with
+    | .lit _ => true
+    | .word _ => true
+    | .is v =>
+      match c.node v with
+      | some (.wvar j) => decide (j < size)
+      | _ => false
+    | _ => false
+
+/-- The state at a loop's exit names nothing but the state's components. -/
+def stopOk (c : Ctx) (size : Nat) (s : CState) : Bool :=
+  all2 (slotStop c size) s.tags s.tags && memLits s.mem
+
+theorem keptAt_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {vf o j : Nat} {env : Env}
+    (h : keptAt c vf o j = true) (hnz : den μ cd Lb env body vf ≠ 0) :
+    den μ cd Lb env body o = env j := by
+  unfold keptAt at h
+  split at h
+  · rename_i j' hn
+    have hj : j' = j := of_decide_eq_true h
+    subst hj
+    exact den_wvar μ cd Lb env body (ctx_node hc hn)
+  · rename_i x t e hn
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hx, hlt⟩, ht⟩ := h
+    subst hx
+    rw [den_ite μ cd Lb env body (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2, if_neg hnz]
+    split at ht
+    · rename_i j' hn'
+      have hj : j' = j := of_decide_eq_true ht
+      subst hj
+      exact den_wvar μ cd Lb env body (ctx_node hc hn')
+    · cases ht
+  · cases h
+
+theorem kept_nth {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {vf : Nat} {env : Env}
+    (hnz : den μ cd Lb env body vf ≠ 0) :
+    ∀ (next : List Nat) (i j : Nat), keptFrom c vf next i = true → j < next.length →
+      nth (next.map (den μ cd Lb env body)) j = env (i + j)
+  | [], _, _, _, hj => absurd hj (Nat.not_lt_zero _)
+  | o :: os, i, 0, h, _ => by
+      simp only [keptFrom, Bool.and_eq_true] at h
+      exact keptAt_sound hc h.1 hnz
+  | o :: os, i, j + 1, h, hj => by
+      simp only [keptFrom, Bool.and_eq_true] at h
+      have ih := kept_nth hc hnz os (i + 1) j h.2 (Nat.lt_of_succ_lt_succ hj)
+      show nth (os.map (den μ cd Lb env body)) j = env (i + (j + 1))
+      rw [ih, Nat.add_assoc, Nat.add_comm 1 j]
+
+theorem frozen_turns {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {next : List Nat}
+    {vf f size : Nat} (h : frozenOk c next vf f size = true) :
+    ∀ (r : Nat) (σ : List Nat), nth σ f ≠ 0 →
+      ∀ j, j < size → nth (wturns μ cd Lb body next size r σ) j = nth σ j
+  | 0, _, _, _, _ => rfl
+  | r + 1, σ, hnz, j, hj => by
+      have h' := h
+      simp only [frozenOk, Bool.and_eq_true, decide_eq_true_eq] at h'
+      obtain ⟨⟨⟨hvf, hf⟩, hlen⟩, hkept⟩ := h'
+      have hstep : ∀ i, i < size → nth (wturn μ cd Lb body next size (r + 1) σ) i = nth σ i := by
+        intro i hi
+        have hden : den μ cd Lb (wloopEnv size σ (r + 1)) body vf ≠ 0 := by
+          split at hvf
+          · rename_i f' hn
+            have hff : f' = f := of_decide_eq_true hvf
+            subst hff
+            rw [den_wvar μ cd Lb _ body (ctx_node hc hn), wloopEnv_apply, if_neg (Nat.ne_of_lt hf)]
+            exact hnz
+          · cases hvf
+        have hk := kept_nth hc hden next 0 i hkept (by rw [hlen]; exact hi)
+        rw [wturn, hk, Nat.zero_add, wloopEnv_apply, if_neg (Nat.ne_of_lt hi)]
+      show nth (wturns μ cd Lb body next size r (wturn μ cd Lb body next size (r + 1) σ)) j = nth σ j
+      rw [frozen_turns hc h r _ (by rw [hstep f hf]; exact hnz) j hj, hstep j hj]
+
+theorem slotStop_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {size r r' : Nat}
+    {σ σ' : List Nat} (hσ : ∀ j, j < size → nth σ' j = nth σ j) (a b : Tag) (v : Nat)
+    (h : slotStop c size a b = true) (hb : TagOk μ cd Lb (wloopEnv size σ r) body b v) :
+    TagOk μ cd Lb (wloopEnv size σ' r') body a v := by
+  simp only [slotStop, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hab, hs⟩ := h
+  subst hab
+  split at hs
+  · exact hb
+  · exact hb
+  · rename_i x
+    split at hs
+    · rename_i j hn
+      have hj : j < size := of_decide_eq_true hs
+      obtain ⟨hval, hw⟩ := hb
+      refine ⟨?_, hw⟩
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hn), wloopEnv_apply, if_neg (Nat.ne_of_lt hj)] at hval
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hn), wloopEnv_apply, if_neg (Nat.ne_of_lt hj), hσ j hj]
+      exact hval
+    · cases hs
+  · cases hs
+
+/-- What the state at the exit says of one state and number of turns left,
+    it says of any state with the same components. -/
+theorem stop_transfer {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {size r r' : Nat}
+    {σ σ' : List Nat} (hσ : ∀ j, j < size → nth σ' j = nth σ j) {s : CState} {m : Machine}
+    (h : stopOk c size s = true) (hm : StateOk μ cd Lb (wloopEnv size σ r) body s m) :
+    StateOk μ cd Lb (wloopEnv size σ' r') body s m := by
+  simp only [stopOk, Bool.and_eq_true] at h
+  obtain ⟨mpc, mst, mmem⟩ := hm
+  exact ⟨mpc, all2_rel (slotStop_sound hc hσ) _ _ _ h.1 mst, memOk_lits _ _ h.2 mmem⟩
+
+/-- STOP. A loop whose turn may leave it: as `loop_to`, and from the state
+    a turn starts in the code may also reach the exit, where node `vf` is
+    not zero. That node is a word of the state that, once set, every turn
+    keeps with the rest of the state (`frozenOk`), so the state then is the
+    state the turns left would end in. -/
+theorem loop_stops [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {next : List Nat} {size vf f nF : Nat} {head taken exit back : CState} {wF : List Nat}
+    (hfork : forkOk μ c nF head size taken exit wF = true)
+    (hfrozen : frozenOk c next vf f size = true)
+    (hstop : stopOk c size exit = true)
+    (hbody : ∀ (r : Nat) (σ : List Nat) (m : Machine),
+      StateOk μ cd Lb (wloopEnv size σ (r + 1)) body taken m →
+      (∀ m', StateOk μ cd Lb (wloopEnv size σ (r + 1)) body back m' → Q m') →
+      (den μ cd Lb (wloopEnv size σ (r + 1)) body vf ≠ 0 →
+        ∀ m', StateOk μ cd Lb (wloopEnv size σ (r + 1)) body exit m' → Q m') → Q m)
+    (hstep : stepOk c next size head back = true) :
+    ∀ (r : Nat) (σ : List Nat) (m : Machine),
+      StateOk μ cd Lb (wloopEnv size σ r) body head m →
+      (∀ m', StateOk μ cd Lb (wloopEnv size (wturns μ cd Lb body next size r σ) 0) body exit m' → Q m') →
+      Q m
+  | 0, σ, m, hm, k => by
+      refine fork_to hc hQ hfork hm (fun hne => ?_) (fun _ m' hm' => k m' hm')
+      simp [wloopEnv_apply] at hne
+  | r + 1, σ, m, hm, k => by
+      refine fork_to hc hQ hfork hm (fun _ m' hm' => ?_) (fun hz => ?_)
+      · refine hbody r σ m' hm' (fun m'' hm'' => ?_) (fun hnz m'' hm'' => ?_)
+        · exact loop_stops hc hQ hfork hfrozen hstop hbody hstep r _ m'' (step_transfer hc hstep hm'') k
+        · have h' := hfrozen
+          simp only [frozenOk, Bool.and_eq_true, decide_eq_true_eq] at h'
+          have hf : nth σ f ≠ 0 := by
+            have hvf := h'.1.1.1
+            split at hvf
+            · rename_i f' hn
+              have hff : f' = f := of_decide_eq_true hvf
+              subst hff
+              rw [den_wvar μ cd Lb _ body (ctx_node hc hn), wloopEnv_apply, if_neg (Nat.ne_of_lt h'.1.1.2)] at hnz
+              exact hnz
+            · cases hvf
+          exact k m'' (stop_transfer hc (fun j hj => frozen_turns hc hfrozen (r + 1) σ hf j hj) hstop hm'')
+      · simp [wloopEnv_apply] at hz
+
 /-! ### Into the loop -/
 
 

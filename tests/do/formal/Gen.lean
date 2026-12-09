@@ -2,6 +2,7 @@ import Adder.Gen
 import Do.Pow
 import Do.Sum
 import Do.For
+import Do.Stop
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -19,6 +20,12 @@ def main (args : List String) : IO UInt32 :=
     Adder.Gen.main Do.verifyAt.kernel "Do.verifyAt.kernel" ["Do.For"] rest (some "Do.verifyAt.outcome")
   | "rounds" :: rest =>
     Adder.Gen.main Do.rounds.kernel "Do.rounds.kernel" ["Do.For"] rest (some "Do.rounds.outcome")
+  | "sum-until" :: rest =>
+    Adder.Gen.main Do.sumUntil.kernel "Do.sumUntil.kernel" ["Do.Stop"] rest (some "Do.sumUntil.outcome")
+  | "first-over" :: rest =>
+    Adder.Gen.main Do.firstOver.kernel "Do.firstOver.kernel" ["Do.Stop"] rest (some "Do.firstOver.outcome")
+  | "mix-until" :: rest =>
+    Adder.Gen.main Do.mixUntil.kernel "Do.mixUntil.kernel" ["Do.Stop"] rest (some "Do.mixUntil.outcome")
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: pow, sum-checked-by1, sum-checked-by4, verify, verify-at, rounds, sum-until,\n      first-over, mix-until"
     return 1

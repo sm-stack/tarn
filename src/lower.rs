@@ -255,6 +255,9 @@ pub struct Lowered {
     pub tables: Vec<Vec<U256>>,
     /// The graph's modulus: p, where a comment here says p.
     pub modulus: U256,
+    /// Of a loop's body: the component of the state that says the loop is
+    /// done, where there is one (`stops`).
+    pub stop: Option<u32>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -302,7 +305,7 @@ fn model_cost(op: &LOp) -> u64 {
 
 /// Lower with the additions in `forced` reduced even where a plain ADD would fit.
 fn lower_with(g: &FGraph, outputs: &[u32], forced: &HashSet<u32>, shifts: bool) -> Lowered {
-    lower_graph(g, outputs, forced, shifts, &[], true, &[], &[], &[])
+    lower_graph(g, outputs, forced, shifts, &[], true, &[], &[], &[], false)
 }
 
 thread_local! {
@@ -328,7 +331,7 @@ fn lower_fn(number: u32, body: &Body, bodies: &[Body], args: &[U256], exact: &[b
     let run = |forced: &HashSet<u32>| {
         let mut forced = forced.clone();
         loop {
-            let low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &[], exact);
+            let low = lower_graph(g, &body.next, &forced, false, args, false, bodies, &[], exact, false);
             // A product left unreduced and then reduced is one MULMOD instead.
             let again = low.reduced_products();
             if again.is_empty() {
@@ -372,7 +375,7 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     let mut forced = forced;
     let mut head = init.to_vec();
     loop {
-        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &[], &words);
+        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &[], &words, true);
         // A product left unreduced and then reduced is one MULMOD instead.
         let again = low.reduced_products();
         if !again.is_empty() {
@@ -387,12 +390,41 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     }
 }
 
+/// The component of a loop's state that says the loop is done, where a
+/// turn has the shape of one that stops: each component it leaves is the
+/// component itself, or a choice on that one word between the component
+/// and something else. Once the word is not zero no turn changes the
+/// state, so the code may leave the loop (`loop_stops`).
+pub fn stops(g: &FGraph, next: &[u32]) -> Option<u32> {
+    let mut flag = None;
+    for (j, &o) in next.iter().enumerate() {
+        match g.nodes[o as usize] {
+            FNode::WVar(i) if i as usize == j => {}
+            FNode::Ite(c, x, _) => {
+                let FNode::WVar(f) = g.nodes[c as usize] else { return None };
+                if g.nodes[x as usize] != FNode::WVar(j as u32) || flag.is_some_and(|known| known != f) {
+                    return None;
+                }
+                flag = Some(f);
+            }
+            _ => return None,
+        }
+    }
+    flag.filter(|&f| (f as usize) < next.len())
+}
+
 /// `vars` bounds the graph's parameters, if it is a loop body. Outputs are made
 /// canonical only where `canonical`: a body's are not, they are the next state.
 ///
 /// Where an operation must read a field element as the exact word it is, and
 /// the element is not known to be below p, a MOD right after the element's own
 /// operation gives the copy that is read.
+///
+/// With `masks` the graph is a turn of a loop, where no branch is laid out:
+/// a choice between words is computed with no branch, an ADD of one and
+/// the product of their difference with ISZERO of the condition (the
+/// upper checker's `maskOk`). What a turn of a loop that stops leaves is
+/// not computed: the head tests the word that says done.
 #[allow(clippy::too_many_arguments)]
 fn lower_graph(
     g: &FGraph,
@@ -404,6 +436,7 @@ fn lower_graph(
     bodies: &[Body],
     requires: &[u32],
     exact_outs: &[bool],
+    masks: bool,
 ) -> Lowered {
     // Output `i` is the exact value: all of a kernel's, and of a body's the
     // components kept as words.
@@ -704,9 +737,15 @@ fn lower_graph(
             }
         }
     }
+    let stop = if masks { stops(g, outputs) } else { None };
+    let masked: HashSet<usize> = (0..n)
+        .filter(|&id| masks && live[id] && word[id] && matches!(ops[id], LOp::Ite(..)) && !chosen.contains(&id))
+        .filter(|&id| stop.is_none() || !outputs.contains(&(id as u32)))
+        .collect();
     let mut renumber = vec![u32::MAX; n];
     let mut renumber_reduced = vec![u32::MAX; n];
     let (mut dense, mut dense_bound, mut dense_word, mut origin) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut zeros: HashMap<u32, u32> = HashMap::new();
     let mut cost = 0;
     for id in 0..n {
         if !live[id] {
@@ -719,6 +758,28 @@ fn lower_graph(
         let exact_copy = |x: u32, renumber: &[u32], renumber_reduced: &[u32]| if reduce[x as usize] { renumber_reduced[x as usize] } else { renumber[x as usize] };
         let op = match (ops[id], placed.get(&id)) {
             (LOp::Ite(..), _) if chosen.contains(&id) => LOp::Sel(to[0], to[1], to[2]),
+            (LOp::Ite(..), _) if masked.contains(&id) => {
+                // ISZERO of the condition, once for the choices on it, the
+                // difference and their product: none is a node of the source.
+                let zero = *zeros.entry(to[0]).or_insert_with(|| {
+                    dense.push(LOp::IsZero(to[0]));
+                    dense_bound.push(U256::from(1));
+                    dense_word.push(true);
+                    origin.push(u32::MAX);
+                    cost += 3;
+                    dense.len() as u32 - 1
+                });
+                let base = dense.len() as u32;
+                dense.push(LOp::WSub(to[2], to[1]));
+                dense.push(LOp::WMul(base, zero));
+                for _ in 0..2 {
+                    dense_bound.push(U256::MAX);
+                    dense_word.push(true);
+                    origin.push(u32::MAX);
+                }
+                cost += 8;
+                LOp::WAdd(to[1], base + 1)
+            }
             (LOp::Read(_), _) if copied.contains(&id) => LOp::Data(to[0]),
             (LOp::HashOf(parts), _) if paired.contains_key(&id) => {
                 let (i, b, stored, from, first) = paired[&id];
@@ -803,6 +864,7 @@ fn lower_graph(
         requires,
         tables: g.tables.clone(),
         modulus: p,
+        stop,
     }
 }
 
@@ -933,7 +995,7 @@ pub fn lower_structured(g: &FGraph, outputs: &[u32], bodies: &[Body], requires: 
             }
         }
     }
-    let run = |forced: &HashSet<u32>| lower_graph(g, outputs, forced, false, &[], true, bodies, &nodes, &[]);
+    let run = |forced: &HashSet<u32>| lower_graph(g, outputs, forced, false, &[], true, bodies, &nodes, &[], false);
     let mut candidates: Vec<u32> = (0..g.nodes.len() as u32).filter(|id| is_add(g, *id) && !forced.contains(id)).collect();
     let (mut forced, mut best) = with_inputs(g, &forced, &run);
     // And the products left unreduced, and each calldata word: see `lower`.

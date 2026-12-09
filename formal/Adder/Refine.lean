@@ -633,11 +633,32 @@ def readsOk (w : Nat) : Node → Bool
   | .call _ args [] (.word _) => allBelowB w args
   | _ => true
 
+/-- MASK. An ADD of a word `x` and the product of `y - x` with the ISZERO
+    of a word `c` is the source's `ite` on `c` between the two, where the
+    three are exactly the source's: `x` where `c` is not zero and `y` where
+    it is. A choice computed with no branch. -/
+def maskOk (μ : Nat) (src ir : Ctx) (T : Trie Entry) (k : Nat) (f : Fact) : Bool :=
+  match ir.node f.w, f.tag, f.pre with
+  | some (.op .add [x, m]), .is r, [ic, ix, iy] =>
+    match ir.node m with
+    | some (.op .mul [d, z]) =>
+      match ir.node d, ir.node z with
+      | some (.op .sub [y, x']), some (.op .iszero [c]) =>
+        match prem T k ic, prem T k ix, prem T k iy, src.node r with
+        | some fc, some fx, some fy, some (.ite sc sx sy) =>
+          decide (x' = x) && decide (x < f.w ∧ m < f.w ∧ d < m ∧ z < m ∧ y < d ∧ x < d ∧ c < z) &&
+            fc.w == c && fx.w == x && fy.w == y && exactIs μ src fc.tag sc && exactIs μ src fx.tag sx &&
+            exactIs μ src fy.tag sy && decide (sc < r ∧ sx < r ∧ sy < r)
+        | _, _, _, _ => false
+      | _, _ => false
+    | _ => false
+  | _, _, _ => false
+
 /-- `f`, taken as fact number `k`, is about a node of the lowered kernel `ir`
     and follows from the facts before it. -/
 def factAt (μ : Nat) (F : Frame) (src ir : Ctx) (T : Trie Entry) (k : Nat) (f : Fact) : Bool :=
   match ir.node f.w with
-  | some nd => readsOk f.w nd && (ruleOk μ F src T k f nd || convOk src T k f)
+  | some nd => readsOk f.w nd && (ruleOk μ F src T k f nd || convOk src T k f || maskOk μ src ir T k f)
   | none => false
 
 /-- The same for a sum. -/
@@ -1859,6 +1880,69 @@ theorem conv_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
     · cases h
   · cases h
 
+/-- The arithmetic of a mask: on words it is the choice. -/
+theorem sel_word {a b : Nat} (c : Nat) (ha : a < W) (hb : b < W) :
+    (a + ((b + W - a) % W * (if c = 0 then 1 else 0)) % W) % W = if c = 0 then b else a := by
+  by_cases hc : c = 0
+  · rw [if_pos hc, if_pos hc, Nat.mul_one, Nat.mod_mod]
+    rcases Nat.lt_or_ge b a with hlt | hge
+    · have h1 : b + W - a < W := by omega
+      have h2 : a + (b + W - a) = b + W := by omega
+      rw [Nat.mod_eq_of_lt h1, h2, Nat.add_mod_right, Nat.mod_eq_of_lt hb]
+    · have h1 : b + W - a = (b - a) + W := by omega
+      have h2 : a + (b - a) = b := by omega
+      rw [h1, Nat.add_mod_right, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le b a) hb), h2, Nat.mod_eq_of_lt hb]
+  · rw [if_neg hc, if_neg hc, Nat.mul_zero, Nat.zero_mod, Nat.add_zero, Nat.mod_eq_of_lt ha]
+
+theorem mask_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+    {src ic : Ctx} (hg : CtxOk g src) (hi : CtxOk ir ic) {T : Trie Entry} {k : Nat} {f : Fact}
+    (hpre : ∀ i f', prem T k i = some f' → f'.Holds μ cd L env g Li envi ir)
+    (h : maskOk μ src ic T k f = true) : f.Holds μ cd L env g Li envi ir := by
+  obtain ⟨w, tag, pre⟩ := f
+  simp only [Fact.Holds]
+  unfold maskOk at h
+  simp only at h
+  split at h
+  · rename_i x m r jc jx jy hn
+    split at h
+    · rename_i d z hm
+      split at h
+      · rename_i y x' c hd hz
+        split at h
+        · rename_i fc fx fy sc sx sy hfc hfx hfy hs
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+          obtain ⟨⟨⟨⟨⟨⟨⟨⟨hxx, hlt⟩, hcw⟩, hxw⟩, hyw⟩, hec⟩, hex⟩, hey⟩, hsl⟩ := h
+          subst hxx
+          have hc' := hpre _ fc hfc
+          have hx' := hpre _ fx hfx
+          have hy' := hpre _ fy hfy
+          simp only [Fact.Holds] at hc' hx' hy'
+          rw [hcw] at hc'
+          rw [hxw] at hx'
+          rw [hyw] at hy'
+          obtain ⟨ec, _⟩ := exactIs_sound hg hc' hec
+          obtain ⟨ex, lx⟩ := exactIs_sound hg hx' hex
+          obtain ⟨ey, ly⟩ := exactIs_sound hg hy' hey
+          have hw : den μ cd Li envi ir w =
+              if den μ cd Li envi ir c = 0 then den μ cd Li envi ir y else den μ cd Li envi ir x' := by
+            rw [den_op μ cd Li envi ir (ctx_node hi hn) ⟨hlt.1, hlt.2.1, trivial⟩]
+            show (den μ cd Li envi ir x' + den μ cd Li envi ir m) % W = _
+            rw [den_op μ cd Li envi ir (ctx_node hi hm) ⟨hlt.2.2.1, hlt.2.2.2.1, trivial⟩]
+            show (den μ cd Li envi ir x' + (den μ cd Li envi ir d * den μ cd Li envi ir z) % W) % W = _
+            rw [den_op μ cd Li envi ir (ctx_node hi hd) ⟨hlt.2.2.2.2.1, hlt.2.2.2.2.2.1, trivial⟩,
+              den_op μ cd Li envi ir (ctx_node hi hz) ⟨hlt.2.2.2.2.2.2, trivial⟩]
+            exact sel_word _ lx ly
+          refine ⟨?_, ?_⟩
+          · rw [hw, den_ite μ cd L env g (ctx_node hg hs) hsl.1 hsl.2.1 hsl.2.2, ← ec, ← ex, ← ey]
+          · rw [hw]
+            split
+            · exact ly
+            · exact lx
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
 /-- Checked entries hold: each by the rule it passed, from those before it. -/
 theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
     (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
@@ -1891,9 +1975,10 @@ theorem entries_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : L
       split at hok
       · rename_i nd hnd
         simp only [Bool.and_eq_true, Bool.or_eq_true] at hok
-        rcases hok.2 with hr | hc
+        rcases hok.2 with (hr | hc) | hmk
         · exact rule_sound hg hE hL hprem (ctx_node hi hnd) hok.1 hr
         · exact conv_sound hg hent hc
+        · exact mask_sound hg hi hprem hmk
       · cases hok
     | lin l =>
       simp only [linAt] at hok

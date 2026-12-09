@@ -562,3 +562,43 @@ file and no rule of the checker changes). Stage 1c-2 of
   together), three threads to a Lean process.
 - Lines: `Do.lean` 407 more (1,735), `For.lean` 82, `Read.lean` 180
   more, `ReadTest.lean` 85, the test 75 and its statements 60.
+
+## A `for` a turn may leave: `break` and `throw`
+
+Built on 2026-12-09 (`Do.lean`, `Read.lean`; no trusted file changes).
+Stage 1c-3 of `stark-verifier.md`. What the checker and the optimizer
+do with it is in `control-flow.md` (a loop the code leaves).
+
+- What is read: in a `for i in [0:n] do` of a function that returns
+  `May`, `break` and `throw data` under the body's `if`s, before, after
+  or between its assignments. Each ends the turn. Where one side of an
+  `if` ends the turn and the other goes on, what follows the `if` in
+  the body is read as the side's that goes on (`mayIf` reads both sides
+  `through`).
+- The layer: `Dp.fore count init ws cw cr codes body rest`. Its loop in
+  the kernel keeps one word more, first in the state: 0 while the loop
+  goes on, 1 after a `break`, the place of the error in `codes` plus 2
+  after a `throw`. A turn leaves `ite (var 0) (var 0) (evt ...)` for
+  that word and, for each component, `ite (var 0) (what it had) (what
+  the body gives)`. After the loop a requirement asks the word for each
+  error of `codes`, in their order, with its bytes. `fore_turns` holds
+  `loopExc` of the body to that loop, and `run_prog` goes through it.
+  The kernel's loop takes every turn of the count; nothing of the
+  kernel language, `Lang.lean` or `Plain.lean` was added for it.
+- An `if` is `E.ite` everywhere in `Do.lean`: that a choice in a turn
+  is computed with no branch is the optimizer's (a mask), and that the
+  code leaves the loop at the first turn the word is set is the
+  optimizer's and the checker's.
+- An `if` whose two sides call a function is two calls and a choice of
+  what they give. A turn then runs both: `_verify` below.
+- Refused, each with its reason in the message: a `for` in a `for`'s
+  body (as before); a `for` that may leave and assigns nothing (the
+  state would be the one word). `ReadTest.lean` reads `breaks`,
+  `raisesIn` and `exitsBoth`.
+- The tests (`tests/do/formal/Do/Stop.lean`, each against Solidity
+  written here, `baseline/src/Stop.sol`, on 5,000 calls of `do-rs
+  stop`): `sumUntil` (a `break` and a `throw` before the assignments),
+  `firstOver` (a `break` on one side of an `if`, an assignment on the
+  other), `mixUntil` (a call and a hash in the turn).
+- Lines: `Do.lean` 1,010 more (2,745), `Read.lean` 123, `ReadTest.lean`
+  54; the test 76, its Solidity 43, its inputs 70, its statements 54.

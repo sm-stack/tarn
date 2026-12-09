@@ -911,6 +911,7 @@ def exacts : Dp → List Bool
   | .ret _ => []
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b => exacts b
   | .forl _ _ _ _ _ body b => exacts body ++ exacts b
+  | .fore _ _ _ _ _ _ body b => exacts body ++ exacts b
   | .nat .sub x _ _ b => x :: exacts b
   | .nat _ _ _ _ b => exacts b
   | .join _ a b _ rest => exacts a ++ exacts b ++ exacts rest
@@ -920,6 +921,7 @@ def joins : Dp → Nat
   | .ret _ => 0
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
   | .forl _ _ _ _ _ body b => joins body + joins b
+  | .fore _ _ _ _ _ _ body b => joins body + joins b
   | .join _ a b _ rest => 1 + joins a + joins b + joins rest
 
 -- With no requirement between them, `x - y` stops at 0 by a choice.
@@ -1063,9 +1065,15 @@ def breaks (n x : Nat) : May (List Nat) := do
     acc := wadd acc 1
   return [acc]
 
-/-- error: the reader cannot read a loop: a turn of a `for` ends in the next state: `break` is not read -/
-#guard_msgs (whitespace := lax) in
+-- A `break` ends the loop with the state it has: the turns after it change nothing.
 plain_kernel breaks
+
+#guard (match breaks 10 3 with | .ok l => l == [4] | .error _ => false)
+#guard (match breaks 2 3 with | .ok l => l == [2] | .error _ => false)
+
+/-- info: 'Adder.ReadTest.breaks.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms breaks.outcome
 
 def raisesIn (n x : Nat) : May (List Nat) := do
   let mut acc := 0
@@ -1074,10 +1082,46 @@ def raisesIn (n x : Nat) : May (List Nat) := do
     acc := wadd acc 1
   return [acc]
 
-/-- error: the reader cannot read a loop: a turn of a `for` binds, calls and joins the sides of an `if`: it does
-not raise, and a loop inside it is one in a function it calls -/
-#guard_msgs (whitespace := lax) in
+-- A `throw` in a turn: the call reverts with its bytes, whatever the turns after it would do.
 plain_kernel raisesIn
+
+#guard (match raisesIn 10 3 with | .ok _ => false | .error e => e == [7])
+#guard (match raisesIn 3 3 with | .ok l => l == [3] | .error _ => false)
+
+/-- info: 'Adder.ReadTest.raisesIn.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms raisesIn.outcome
+
+/-- Two errors, one of them on a side of an `if` after a binding, and a
+    `break` after an assignment: the first that happens is what the call
+    does. -/
+def exitsBoth (n x y : Nat) : May (List Nat) := do
+  let mut acc := 0
+  let mut seen := 0
+  for i in [0:n] do
+    if acc > x then throw [7]
+    if wand i 1 = 1 then
+      let t := wadd acc y
+      if t > 100 then throw [8, 9]
+      acc := t
+    else
+      acc := wadd acc 1
+    if acc = 50 then
+      seen := wadd i 1
+      break
+  return [acc, seen]
+
+plain_kernel exitsBoth
+
+#guard (match exitsBoth 9 1000 7 with | .ok l => l == [33, 0] | .error _ => false)
+#guard (match exitsBoth 200 1000 0 with | .ok l => l == [50, 99] | .error _ => false)
+#guard (match exitsBoth 9 3 7 with | .error e => e == [7] | .ok _ => false)
+#guard (match exitsBoth 40 1000 90 with | .error e => e == [8, 9] | .ok _ => false)
+#guard (match exitsBoth 60 1000 49 with | .ok l => l == [50, 2] | .error _ => false)
+
+/-- info: 'Adder.ReadTest.exitsBoth.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms exitsBoth.outcome
 
 def nestedFor (n m : Nat) : May (List Nat) := do
   let mut acc := 0

@@ -1029,7 +1029,9 @@ impl<'a> Emitter<'a> {
             };
             let mut tail = push_bytes(U256::from(offset));
             tail.push(0x52);
-            Op { req, imms, commutes: false, result: None, tail, gas: 6, wit: None, places: vec![], more: vec![], call: None }
+            // Offset 0 is a PUSH0.
+            let gas = if offset == 0 { 5 } else { 6 };
+            Op { req, imms, commutes: false, result: None, tail, gas, wit: None, places: vec![], more: vec![], call: None }
         };
         self.loops[l].pre.iter().map(store).collect()
     }
@@ -1120,6 +1122,22 @@ impl<'a> Emitter<'a> {
         // address. Then the slots as they lie, from the top.
         let slots: Vec<String> = shape.order.iter().rev().map(|slot| slot.to_string()).collect();
         self.plan.push(format!("HEAD 3 : {}", slots.join(" ")));
+        // A loop that stops (`Lowered::stop`): a turn begins by testing the
+        // word that says done, and where it is set jumps to a piece that
+        // puts 0 in the counter's slot, as the exit has it, and goes there.
+        let stop = self.low.loops[l].body.stop.map(|f| f as usize);
+        let depth = shape.order.iter().rev().position(|&slot| slot == size).expect("a shape has the counter");
+        let (stub, done) = (self.label(), self.label());
+        if stop.is_some() {
+            if depth > 15 {
+                return Err("a loop that stops keeps its counter deeper than a swap reaches".into());
+            }
+            self.place(stub);
+            self.code.extend([0x5f, 0x90 + depth as u8, 0x50]);
+            self.push_label(done);
+            self.code.push(0x56);
+            self.steps = 0;
+        }
         // A next value that lies on the stack takes its name where it lies: no
         // instruction, and nothing brought to the top for it. One that two
         // components start from, or that is a number, is copied or pushed.
@@ -1134,6 +1152,17 @@ impl<'a> Emitter<'a> {
         });
 
         self.place(body);
+        let mut left = None;
+        if let Some(f) = stop {
+            let at = shape.order.iter().rev().position(|&slot| slot == f).expect("a shape has each component");
+            self.code.push(0x80 + at as u8);
+            self.push_label(stub);
+            left = Some(self.marks.len());
+            self.marks.push((self.code.len(), Mark::Side(0, 0)));
+            self.code.push(0x57);
+            self.plan.push(format!("STOP {} {} 6", self.position[ids.state[f] as usize], self.steps + 1));
+            self.steps = 0;
+        }
         let mut reads = vec![0u32; need.len()];
         for op in &ops {
             op.values().for_each(|v| reads[v as usize] += 1);
@@ -1150,17 +1179,26 @@ impl<'a> Emitter<'a> {
         self.cut("BODY");
 
         self.place(test);
-        let depth = shape.order.iter().rev().position(|&slot| slot == size).expect("a shape has the counter");
         self.code.push(0x80 + depth as u8);
         self.push_label(body);
-        self.loops_at.push((self.code.len(), turned.cost + 18));
+        // The test of the word that says done is 16 a turn, and the exit a
+        // JUMPDEST. A turn that leaves is 36 from the loop's JUMPI to the
+        // exit, and its JUMPI is counted as a turn that never ends: 36 for
+        // two turns.
+        let (tested, landed) = if stop.is_some() { (16, 1) } else { (0, 0) };
+        let turn = turned.cost + 18 + tested;
+        self.loops_at.push((self.code.len(), turn));
         self.code.push(0x57);
-        self.turns[l] = turned.cost + 18;
+        self.turns[l] = turn;
         // Not taken: no turns are left, and what follows the loop is next.
         self.steps = 0;
+        if let Some(mark) = left {
+            self.marks[mark].1 = Mark::Side(2 * turn - 36, 0);
+            self.place(done);
+        }
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
         let loaded = if matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
-        Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * 17 + 1 + turned.cost })
+        Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * 17 + 1 + turned.cost + tested + landed })
     }
 
     /// Lay out `region`, then `tail`.
@@ -2176,7 +2214,8 @@ fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> (Vec<usize>, Has
 /// Where another result lies on a side that place is not on the way to,
 /// as with a value and a condition one test chooses, no side can make the
 /// call: it is made in the innermost region that holds every result,
-/// whichever side is then taken, and what it reads with it.
+/// whichever side is then taken, and what it reads with it. A loop is
+/// outside every side.
 fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<usize, (usize, usize)>) -> Vec<usize> {
     let n = low.ops.len();
     let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
@@ -2202,6 +2241,14 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
         region[made] = home;
         results.iter().for_each(|&i| region[i] = home);
         moved = true;
+    }
+    // A loop is laid out in no side: one that only a side reads runs before
+    // the branch, whichever side is then taken, with what it starts from.
+    for id in (0..n).filter(|&id| all[id]) {
+        if matches!(low.ops[id], LOp::LoopOut(l, _) if low.loops[l as usize].count.is_some()) && region[id] != 0 {
+            region[id] = 0;
+            moved = true;
+        }
     }
     while moved {
         moved = false;
@@ -2475,7 +2522,9 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
 fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
-    let opt = &Options { deep_entry: several, ..*opt };
+    // A loop that stops starts from a done word of zero above its state.
+    let stops = low.loops.iter().any(|lp| lp.body.stop.is_some());
+    let opt = &Options { deep_entry: several || stops, ..*opt };
     let mut b = Builder::new(low, opt);
     // What a call costs is what the function does.
     let cost_of = |numbers: &[usize], loops: &[crate::lower::LoopLow]| -> HashMap<u32, u32> {
@@ -2759,8 +2808,12 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         if lp.body.loops.iter().any(|inner| inner.count.is_some()) {
             return Err("a loop in a loop's body is not laid out: make the inner loop a function".into());
         }
-        if lp.body.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
-            return Err("a branch inside a loop's body is not laid out: there a `choose` may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
+        // A choice between words was lowered to a mask. What a turn of a loop
+        // that stops leaves is no instruction: the head tests the word.
+        let stop = lp.body.stop;
+        let leaves = |id: usize| stop.is_some() && lp.body.outputs.contains(&(id as u32));
+        if lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !leaves(id)) {
+            return Err("a branch inside a loop's body is not laid out: there a `choose` between residues may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
         }
         let (size, nb) = (lp.init.len(), lp.body.ops.len() as u32);
         let base = values;
@@ -2787,7 +2840,9 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             _ => None,
         }).collect();
         let mut seeds: Vec<(u32, usize, (u8, u8), u32)> = Vec::new();
-        if let [parts] = hashes[..] {
+        // Not of a loop that stops: its exit keeps no word of the state in
+        // memory (`stopOk`).
+        if let ([parts], None) = (&hashes[..], stop) {
             let (words, cuts) = (parts.words(), parts.cuts());
             let (_, at) = window(&cuts);
             for i in 0..cuts.len() {
@@ -2875,6 +2930,11 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         let dec = ops.len();
         ops.push(Op { req: vec![ctr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(ctr2), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         for (j, &next) in lp.body.outputs.iter().enumerate() {
+            // Of a loop that stops, what the turn leaves where it goes on.
+            let next = match lp.body.ops[next as usize] {
+                LOp::Ite(_, _, y) if stop.is_some() => y,
+                _ => next,
+            };
             let (req, imms) = match lp.body.ops[next as usize] {
                 LOp::Const(c) | LOp::Num(c) => (vec![IMM], vec![c]),
                 _ => (vec![base + next], vec![]),

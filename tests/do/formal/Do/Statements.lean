@@ -5,13 +5,13 @@ What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Do/Pow.lean`, `Do/Sum.lean`, with
 `Exp64.log2`, `Exp64.pow2` and `Calldata.sumFrom` which they call, in the
 examples; `Do/For.lean`, with `Merkle.hashPair` and
-`Control.roundConstants`), what they are written with
+`Control.roundConstants`; `Do/Stop.lean`), what they are written with
 (`formal/Adder/Plain.lean`: `May`, which is `Except (List Nat)`, and
 `Outcome.of`, which reads a value returned as the words returned and the
 bytes raised as the bytes of the revert; the arithmetic on words,
 `iterate`, `dataSize`, `callValue`, the hash, the field arithmetic and
 `entryAt`), Lean's own `do`, `if`, `throw`, `for ... in [0:n]` with
-`let mut`, and Nat's `+`, `*`, `-`, `<`, `≤`, `=`, and `Evm.lean` with `Call`, `W` and
+`let mut` and `break`, and Nat's `+`, `*`, `-`, `<`, `≤`, `=`, and `Evm.lean` with `Call`, `W` and
 `Outcome` from `Lang.lean`. Nothing of the kernel language, of `Do.lean`
 or of the reader: a `+` of the function is Nat's, whatever the code does
 to compute it.
@@ -22,7 +22,10 @@ files need no review: Lean's kernel checks them.
 What these do not say. That the functions are the examples' (`Exp64.powChecked`,
 `Calldata.sumChecked`, `Merkle.verify`, `Merkle.verifyAt`,
 `Control.roundsPlain`): `make same` and `make diff` compare the codes, by
-bytes and by runs, and no theorem here states it. The hash is a parameter
+bytes and by runs, and no theorem here states it. That `sumUntil`,
+`firstOver` and `mixUntil` are the Solidity under `baseline/`: `make diff` runs both on
+5,000 calls laid out as the ABI lays them out, and a call that is not so
+laid out is not compared. The hash is a parameter
 (`Chain`): nothing here is about Keccak-256. The model has no gas.
 -/
 import Adder.Sound
@@ -34,6 +37,10 @@ import Do.For
 import Do.VerifyArtifact
 import Do.VerifyAtArtifact
 import Do.RoundsArtifact
+import Do.Stop
+import Do.SumUntilArtifact
+import Do.FirstOverArtifact
+import Do.MixUntilArtifact
 
 open Adder
 
@@ -45,6 +52,8 @@ example : (compile sumChecked.kernel).modulus = P := rfl
 example : (compile verify.kernel).modulus = P := rfl
 example : (compile verifyAt.kernel).modulus = P := rfl
 example : (compile rounds.kernel).modulus = P := rfl
+example : (compile sumUntil.kernel).modulus = P := rfl
+example : (compile firstOver.kernel).modulus = P := rfl
 
 /-- The bytes compiled from `powChecked`. -/
 def powCode : List Nat := PowArtifact.code
@@ -104,5 +113,44 @@ theorem rounds_bytecode (cd : Call) : Runs cd roundsCode (.of (rounds (cd 4) (cd
 /-- info: 'Do.rounds_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms rounds_bytecode
+
+/-- The bytes compiled from `sumUntil`. -/
+def sumUntilCode : List Nat := SumUntilArtifact.code
+
+/-- On every call the code does what `sumUntil` does: it returns the sum
+    of the words before the first zero, or reverts with `TooBig`'s four
+    bytes where a word before it is over the limit. The `for` runs as many
+    turns as the function's does: the code leaves it where it breaks or
+    raises. -/
+theorem sumUntil_bytecode (cd : Call) : Runs cd sumUntilCode (.of (sumUntil cd (cd 4) (cd 36))) :=
+  SumUntilArtifact.function cd
+
+/-- info: 'Do.sumUntil_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sumUntil_bytecode
+
+/-- The bytes compiled from `firstOver`. -/
+def firstOverCode : List Nat := FirstOverArtifact.code
+
+/-- On every call the code does what `firstOver` does, a `break` on one
+    side of an `if` in its `for`. -/
+theorem firstOver_bytecode (cd : Call) : Runs cd firstOverCode (.of (firstOver cd (cd 4) (cd 36))) :=
+  FirstOverArtifact.function cd
+
+/-- info: 'Do.firstOver_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms firstOver_bytecode
+
+/-- The bytes compiled from `mixUntil`. -/
+def mixUntilCode : List Nat := MixUntilArtifact.code
+
+/-- On every call the code does what `mixUntil` does, a call of `blend`
+    and a hash in each turn of a `for` it may leave. -/
+theorem mixUntil_bytecode (cd : Call) : Runs cd mixUntilCode (.of (mixUntil cd (cd 4) (cd 36))) :=
+  MixUntilArtifact.function cd
+
+/-- info: 'Do.mixUntil_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms mixUntil_bytecode
 
 end Do
