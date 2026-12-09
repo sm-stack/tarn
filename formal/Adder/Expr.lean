@@ -735,10 +735,13 @@ def readsB (g : List Node) (k : Nat) : Node → Bool
   | .call _ args _ => belowB k args
   | .wcall _ args _ => belowB k args
 
-/-- Every node of the list, the first being node `k` of `g`, passes. -/
+/-- Every node of the list, the first being node `k` of `g`, passes. The
+    count goes up by `Nat.add k 1`: the reader writes a binding's number so
+    (`comp`), and with `k + 1` here Lean's kernel, which a function's
+    check evaluates this in, worked each number out again from the first. -/
 def inOrder (g : List Node) : Nat → List Node → Bool
   | _, [] => true
-  | k, n :: ns => readsB g k n && inOrder g (k + 1) ns
+  | k, n :: ns => readsB g k n && inOrder g (Nat.add k 1) ns
 
 /-- An operand of field arithmetic: any variable, or what passes as `s` says. -/
 def loose (a : E) (s : Bool) : Bool :=
@@ -823,8 +826,8 @@ theorem inOrder_at {g : List Node} : ∀ (ns : List Node) (k i : Nat) (n : Node)
   | _ :: ns, k, i + 1, n, hs, h => by
       simp only [inOrder, Bool.and_eq_true] at hs
       have h' : nodeAt ns i = some n := by simpa [nodeAt] using h
-      have := inOrder_at ns (k + 1) i n hs.2 h'
-      rw [show k + (i + 1) = k + 1 + i by omega]
+      have := inOrder_at ns (Nat.add k 1) i n hs.2 h'
+      rw [show k + (i + 1) = Nat.add k 1 + i by show _ = k + 1 + i; omega]
       exact this
 
 /-- A node of `G` after `pre` and `mid`: it is there, it reads only earlier
