@@ -1817,3 +1817,171 @@ Everything else is `evmrun`.
   `factsOk`; not designed further.
 - The draw (a loop until enough are drawn, eight a hash) and
   `batchInv` were not written by hand.
+
+## Step c-1: the optimizer lays out arrays, every access tested, 2026-12-10
+
+`src/` and `evmrun` alone: no line of `formal/`, no theorem. The
+scratch is `/tmp/adder-dx/c1`.
+
+### What is built
+
+- **The text** (`graph.rs`). Array nodes as `Kernel.lean` has them:
+  `anew n v`, `aset a i v`, `aite c x y`, `aget a i`, `alen a`, `AV j`
+  for a body's array, `harr a start count width` for a hash of
+  entries, `XL body count kind j init... | ainit...` for a loop whose
+  state has arrays (`kind` `r`, `w` or `a`: a residue, a word, an
+  array of what it ends in), `xcall` the same for a call, and a
+  body's line `AN` for the arrays it leaves. `alit`, `amk` and
+  `apush` are not read.
+- **Arrays into memory** (`arrays.rs`, new). After the shared copy is
+  made, `flatten` rewrites every array node into words and four
+  operations on memory (`mload`, `mstore`, `base`, `hashmem`), and
+  the rest of the optimizer sees words alone. An array is its base
+  address, a word. A store leaves the base under a new name, at no
+  instruction, so that what reads the array afterwards comes after
+  it. A body takes each array's base as one more word of its state
+  after its own, and its length as another unless it keeps that
+  length as a word no turn changes.
+- **Every access is tested.** A read is `mload(lt(i, n) * (base + 32
+  i))`, a write `mstore(g * address, g * v)` with `g` the same test:
+  past the end a read finds word 0 and a write puts 0 there.
+  `aite c (aset a i v) a` is one store whose test is `c` and the
+  index's together.
+- **Where a region lies.** The first array's base is past the code's
+  own memory, found by laying the kernel out twice; a second array's
+  is the first's end, `base + 32 n`. `anew` is taken with entries of
+  0 alone (memory nothing wrote), and its length must be under a
+  requirement of the kernel, `n < c` with `c` at most 2^32, so that
+  no address wraps: a kernel without one is refused.
+- **Word 0 stays zero.** Nothing is kept at address 0 before the
+  return, and a kernel with arrays that also hashes words is refused
+  (the words of such a hash are stored from 0 on).
+- **An array is written in place**: a read of an array after an entry
+  of it is set, or after a loop or a call that writes it, is refused
+  (`arrays.rs`'s `taken`). No copy is made.
+- **The model** (`<name>.gas`). Two new lines: `grows`, memory is as
+  long as a call says and its cost is not one figure; `hash
+  <offset>`, a KECCAK256 over an array, counted at 30 whatever words
+  it takes. `evmrun` reads both (`Model`), the one change outside
+  `src/`; every other comparison is as before.
+- Rust tests: six of `flatten` and two of the layout.
+
+**Provisional:** the kernel of words and the facts `adder lean`
+writes for a kernel with arrays say `mload`, `mstore`, `base` and
+`hashmem`, which `Gen` does not read. c-2 decides what they say: the
+design keeps the kernel of words at the level of arrays (`aget`,
+`aset`), with an address a tag and not a node.
+
+### Gate 1: the sort, laid out
+
+`sortUniqueKernel` of `tests/meaning`, exported in scratch
+(`SortGraph.lean`, `lake env lean` in `tests/meaning/formal`), with
+three changes the layout asks, none for gas: the two lengths under a
+requirement (`n < 2^32`, the count of positions the same); the inner
+loop in a function of its own, a loop in a loop's body; the inner
+turn's stop written `ite cond 0 1`, where the kernel has `iszero
+cond` (below). Held to `sortUniqueCall` on the test's calls
+(`#guard agree`). `adder lean`: 32 s, 37 MB.
+
+`evmrun diff` against `SortOnly`, `each`: the 5,000 calls and the 209
+edge calls all agree, none dearer than the baseline, each at its
+model's price. `evmrun cost` on those and one call that reverts
+(`n` = 2^32): the model agrees, 1,336,932 turns of 5 loops. The
+second requirement's revert no call reaches.
+
+| | `SortOnly` (solc) | by hand, `checked` | the optimizer | of `checked` |
+|---|---|---|---|---|
+| bytes | 770 | 386 | **577** | 1.49 |
+| mean, the 5,000 calls | 89,531 | 42,182 | 42,579 | 1.009 |
+| mean, the 209 edge calls | 71,111 | 34,368 | 35,448 | 1.031 |
+| 19 words, a call (bar 31,232) | 59,771 | 28,393 | 28,972 | 1.020 |
+| 22 words | 75,439 | 35,690 | 36,207 | 1.014 |
+| 31 words (bar 68,312) | 132,578 | 62,102 | 62,214 | 1.002 |
+| 19 words, the sort and the positions alone | 56,301 | 26,461 | 27,006 | 1.021 |
+| 22 words, the same | 71,495 | 33,452 | 33,934 | 1.014 |
+| 31 words, the same | 127,211 | 58,945 | 59,022 | 1.001 |
+| a shift of the sort (bar 183) | 380 | 166 | 154 | 0.93 |
+| 31 words in order, a call | | 22,686 | **25,028** | 1.10 |
+| no word; one word | 1,022; 1,580 | 235; 598 | **364; 810** | 1.55; 1.35 |
+
+The three bars are met. Against the hand code the optimizer's code
+loses on its size, on a call of no or one word, and on what an outer
+turn costs apart from its shifts (31 words in order: 2,342 more, 75
+a turn); it wins a shift by 12, and the two meet near 31 words.
+Commands: `evmrun diff ... in:<file> each`; `evmrun gas` on lines 1,
+2, 7 and 8 of `edge.txt`; `mid.pl` (`evmrun stretches`, cut after
+the copy's last CALLDATALOAD, the 21st at 19 words, and after the
+KECCAK256); `evmrun split` at 19 words: computing 10,242, copies
+needed 9,281, SWAP and POP 4,412, branches and loops 4,602, calls
+432 (by hand 9,465, 8,586, 3,730, 6,611, 0).
+
+Seen in the code and not acted on:
+
+- The inner loop is a function: a call there and back each outer
+  turn, and its state passed: most of the 75, by estimate.
+- The store under a choice leaves a copy of its address on the stack
+  that the next instruction but one drops (DUP3, POP: 5 a shift).
+- `n` is read from the call's data four times.
+
+### Gate 2: a region in `decide +kernel`
+
+Scratch (`probe/gen.pl`): `Check.lean`'s lines up to `lastOk` copied,
+with `Place.region`, five tags (`addr`, `off`, `entry`, `guarded`,
+`arr`) and one rule `carr` (SHL by 5 of an index, ADD of the base,
+MUL by the guard, MLOAD, MSTORE) tried before `cexec`. The segment is
+the inner turn's own bytes as laid out above, offsets 471 to 512: 39
+instructions, one tested read, one store under a choice, a kernel of
+17 nodes at the level of arrays, a witness of 12, the table and the
+graph as trie literals. `LEAN_NUM_THREADS=3 /usr/bin/time -l lake env
+lean`, in `formal/`:
+
+| | real | process peak |
+|---|---|---|
+| the file without the theorem | 0.68 s | 482 MB |
+| `segOk ... = true := by decide +kernel`, memory of two regions and word 0 | 0.72 s | 500 MB |
+| the same with 16 other words written | 0.73 s | 503 MB |
+| with 64 | 0.76 s | 513 MB |
+| for reference, `tests/do`'s `LargestArtifact.lean` whole, 24 `decide` | 0.90 s | 1,454 MB |
+
+A segment through a region costs 0.04 s and 18 MB over the file, as
+a segment of words does; a tampered end state (the region left
+holding the `aset` and not the `aite`) is refused. No bottleneck:
+the list of writes is kept. A region is one entry that a store
+replaces where it lies, so the list does not grow with the stores,
+and 64 other writes add 0.04 s to the segment.
+
+What the probe says to c-2:
+
+- At the level of arrays a base is no node: the stack's word is a
+  tag of the region (`addr id`), and a loop's head and a function's
+  entry carry it as they carry `exact k`.
+- A store under a choice needs its test to be 0 or 1, and `isBit`
+  knows an AND only with the number 1: the AND of two comparisons
+  must be known as a bit.
+- A read whose guard has a test besides the index's is refused: 0
+  is not the entry.
+- The rule for SHL takes the index's node from the witness, and must
+  not take a SHL of two literals from `cexec`.
+
+### Found on the way
+
+- **A stop written `iszero cond` is not laid out**: `sign` knows a
+  turn's way out where the stop is a test, a number or a choice of
+  numbers on a test. The kernel of `tests/meaning` writes the first.
+  Open, for c-2: `sign` learns ISZERO of a test, held to every
+  artifact's bytes.
+- **A turn that leaves must have computed what it leaves before the
+  jump**: the store under a choice is laid at the `aset` when its
+  test is computed by then, not at the `aite`.
+
+### Not done, and what no proof covers
+
+Nothing here is proved: the code is held to the baseline by 5,209
+runs and to its model by `evmrun cost`, and `Gen` reads no array.
+Unbuilt: an access without a test, `apush`, `alit`, `amk`, an array
+with entries that are not 0 at first, a hash of part of an array, a
+kernel with arrays and a hash of words, an array read after it is
+written. Regression: `make test` (53 of `adder`'s pass); `make rerun
+DIRS="tests/hash tests/control examples/math examples/calldata"`,
+every artifact byte for byte (214 s, peak 1,185 MB, group 1,254 MB).
+The whole `make rerun` and `make check` wait for c-2's end.
