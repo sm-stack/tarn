@@ -24,3 +24,4 @@ import Adder.Bridge
 import Adder.KernelProps
 import Adder.Region
 import Adder.ArrLoop
+import Adder.RegionTest
