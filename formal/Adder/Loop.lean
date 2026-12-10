@@ -339,7 +339,8 @@ def knownOf : List (Nat × Bool) → Nat → Option Bool
   | (y, b) :: K, x => if y = x then some b else knownOf K x
 
 /-- Whether node `x` is not zero on a path that knows `K`: as `K` says, or
-    the node a number, or an `ite` whose test is settled the same way. -/
+    the node a number, or an `ite` whose test is settled the same way, or
+    the ISZERO of a node that is. -/
 def signOf (c : Ctx) (K : List (Nat × Bool)) : Nat → Nat → Option Bool
   | 0, _ => none
   | fuel + 1, x =>
@@ -353,6 +354,12 @@ def signOf (c : Ctx) (K : List (Nat × Bool)) : Nat → Nat → Option Bool
           match signOf c K fuel t with
           | some true => signOf c K fuel a
           | some false => signOf c K fuel b
+          | none => none
+        else none
+      | some (.op .iszero [t]) =>
+        if t < x then
+          match signOf c K fuel t with
+          | some b => some (!b)
           | none => none
         else none
       | _ => none
@@ -422,6 +429,23 @@ theorem signOf_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c
               have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
               rw [if_pos h0]
               exact signOf_sound hc hK fuel e h
+            · cases h
+          · cases h
+        · rename_i t hn
+          split at h
+          · rename_i hlt
+            rw [den_op μ cd Lb env body (ctx_node hc hn) ⟨hlt, trivial⟩]
+            show Chosen (if den μ cd Lb env body t = 0 then 1 else 0) b
+            split at h
+            · rename_i b' ht
+              cases h
+              cases b'
+              · have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
+                rw [if_pos h0]
+                exact Nat.one_ne_zero
+              · have h1 : den μ cd Lb env body t ≠ 0 := signOf_sound hc hK fuel t ht
+                rw [if_neg h1]
+                rfl
             · cases h
           · cases h
         · cases h

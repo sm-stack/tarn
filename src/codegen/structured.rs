@@ -1570,6 +1570,7 @@ impl<'a> Emitter<'a> {
         match self.low.ops[v as usize] {
             LOp::Num(k) => Some(!k.is_zero()),
             LOp::Ite(c, x, y) => self.sign(known, c).and_then(|nonzero| self.sign(known, if nonzero { x } else { y })),
+            LOp::IsZero(x) => self.sign(known, x).map(|nonzero| !nonzero),
             _ => None,
         }
     }
@@ -3151,6 +3152,19 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         return Err("no chain of tests of one node of few values".into());
     }
     tests.iter().for_each(|&test| ops[test].clear());
+    // A stop that is the ISZERO of a test and that nothing reads is, as a
+    // choice of numbers nothing reads, a word the branches that leave
+    // stand for (`leaving`): it is not computed.
+    if let Some(stop) = low.stop_at.filter(|&stop| matches!(low.ops[stop as usize], LOp::IsZero(_))) {
+        let read = low.ops.iter().any(|op| match *op {
+            LOp::Ite(c, x, y) => [c, x, y].contains(&stop),
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.contains(&stop) || low.loops[l as usize].count == Some(stop),
+            op => op.reads(false).iter().any(|&(x, _)| x == stop),
+        });
+        if !read && !low.outputs.contains(&stop) {
+            ops[stop as usize].clear();
+        }
+    }
     let regions: BTreeSet<usize> = region.iter().copied().collect();
     for which in regions {
         let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
