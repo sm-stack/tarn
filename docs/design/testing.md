@@ -1692,3 +1692,31 @@ inside the region the file shows it found in the one and not in the
 other. `tests/hash` runs it on `leaf4-called`
 (`Leaf4CalledAsideTamper.lean`). The rule's two theorems are each
 taken there: `aside_in` by `leaf4-called`, `aside_to` by `leaf4-walk`.
+
+## Directories checked and laid out at once, 2026-12-10
+
+The root Makefile runs each directory's `check` and each directory's
+lines of `rerun` as a target of its own (`check@<dir>`, `rerun@<dir>`)
+under a make of `CHECK_JOBS` (2) or `RERUN_JOBS` (4) jobs, each into
+its log; a directory's own make has one job, so what its `check`
+lists still runs in the order written. A directory whose Lake package
+requires another's by a path waits for it (`tests/do` for
+`tests/control`, `examples/imt` for `examples/poseidon`).
+`LEAN_NUM_THREADS` is 3 unless given.
+
+Measured (the watch script: seconds, the largest process, the largest
+sum of the group):
+
+| | | |
+|---|---|---|
+| `make rerun DIRS="tests/hash examples/math examples/calldata examples/merkle examples/exp64"` | 328 s, 1,181 MB, 1,811 MB | at most four of `adder lean` at once (counted each second), every artifact byte for byte |
+| the same four of them with `examples/exp64`'s graph taken away | 324 s, exit 2 | "failed in examples/exp64" with the end of its log; the three started finish first |
+| `make rules`, nothing to rebuild | 39 s, 1,193 MB, 1,258 MB | two directories at a time, `tests/do` after `tests/control` |
+| `make -j2 check@tests/meaning check@tests/hash MAKE=false` | exit 2 | each named as failed with its log |
+
+Not measured: `make check` whole, and the peak of two directories
+whose proofs are built from nothing at once; the 12 GB of the group
+is held by the watch script, not by the Makefile. `make rerun` whole
+was 2,491 s one directory at a time; four at a time it is bounded
+below by its longest directory, `tests/do` (about 12 minutes of it
+`sum-odd`).

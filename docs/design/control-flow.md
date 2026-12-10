@@ -921,7 +921,7 @@ with no rule and no proof, as row 1 of the plain `sphincs` was:
 |---|---|---|---|---|
 | a | `Prog.comp` writes `Kernel.Node`s, words only | one proof file of `tests/do` (`pow`) written by hand over `Kernel.lean`, without `upBody` and `outcome_src`: its build time and peak beside today's. The step changes no code, so what can go wrong is the check | 1,100 to 1,400 touched in `Expr.lean` and `Do.lean`, 60 to 100 in `Gen.lean`; 2,300 to 3,000 doubled | every artifact of a kernel read from a function is the same bytes (`make rerun` names none), `make check` passes within a tenth of its time before, and no generated file of such a kernel names `Bridge` |
 | b | A stop and a failure: the flag and `loop_stops` go | held-out `rpow`'s code with the flag taken out by hand: no slot of the state, no mask on a turn's outputs, the REVERT where the test is. Run beside the 7,447 built and Solady's 3,274 (`evmrun call`, `evmrun split`) | 900 lines of `Do.lean` go, 250 to 400 new; `KernelProps` 150 to 250; `Refine` 300 to 500 and 100 to 200 of Rust; `loop_leaves` 320 to about 200; a rule for a REVERT in a turn 150 to 250 with its mutant; 1,900 to 3,200 doubled | `tests/do`'s four loops that stop and held-out `rpow` are rebuilt with their theorems, none dearer on any path; every other artifact the same bytes; the mutant is refused; `rpow`'s figure is within a tenth of the hand measure |
-| c | Arrays: an array in a loop's state, with a count | `sortUnique` of `tests/meaning` as code written by hand, the array in memory in place, beside the baseline's `_sampleQueryPositions` (24,320 to 51,209): what the bound on an index costs where it is tested and where a fact removes the test | 900 to 1,400, 1,800 to 2,800 doubled (`stark-verifier.md`, stage 4); what an ordinary function writes an array with is added to `Plain.lean`, a change to what is trusted, of about 8 lines | the queries (sampled, sorted, duplicates dropped) and `batchInv` are built and proved and compared with the baseline's functions, losing rows beside winning ones; a kernel under `tests/` has an array in a loop's state; the new place in the checker has a mutant and two users |
+| c | Arrays: an array in a loop's state, with a count | `sortUnique` of `tests/meaning` as code written by hand, the array in memory in place, beside the baseline's `_sampleQueryPositions` (24,320 to 51,209): what the bound on an index costs where it is tested and where a fact removes the test | 900 to 1,400, 1,800 to 2,800 doubled (`stark-verifier.md`, stage 4); what an ordinary function writes an array with is added to `Plain.lean`, a change to what is trusted, of about 8 lines: **asked for and approved before the file is edited**. The array's place is designed as a region of memory with row 5 of `layout.md` in the same machine: calldata copied once (`CALLDATACOPY`) and the bytes of a hash fixed before a loop written once are regions the checker knows by the same facts, not a second mechanism beside the array's | the queries (sampled, sorted, duplicates dropped) and `batchInv` are built and proved and compared with the baseline's functions, losing rows beside winning ones; a kernel under `tests/` has an array in a loop's state; the new place in the checker has a mutant and two users |
 
 What each hand measure decides. Before a: if the proof file over
 `Kernel.lean` is slower to check than today's, the shape of the
@@ -931,6 +931,33 @@ alone. Before b: if the flag is under a third of the 4,173 between
 is looked for elsewhere (a turn that computes every side). Before c:
 if code written by hand does not beat the baseline's function, the
 layout of an array is designed again before a rule is.
+
+**The measure before a, taken 2026-12-10** (scratch, `/tmp/adder-dx`;
+nothing of the repository changed). `tests/do`'s `PowArtifact.lean`
+beside the same file written by hand over `Kernel.lean`: `src_ok`,
+`outs_ok` and `reqs_ok` of the kernel's nodes as `Kernel.Node`s, `runs`
+stated over `Kernel.outcomeOf` with no `outcome_src`, no `upBody` and
+no `upNode`, and a file standing for the reader that hands over the
+nodes and the outcome. Each `LEAN_NUM_THREADS=3 /usr/bin/time -l lean
+<file>`, three runs, in turn:
+
+| | Seconds | Peak of the process |
+|---|---|---|
+| the file as generated today | 28.0 to 29.1 | 2,303 to 2,400 MB |
+| by hand, the nodes written out (a literal of 1,188) | 25.8 to 26.0 | 2,053 to 2,182 MB |
+| by hand, the nodes computed where they are named (`compile` and a map) | 29.9 to 30.5 | 2,301 to 2,402 MB |
+
+The hand file builds and its `function` rests on `propext` and
+`Quot.sound`. So the check does not get slower or larger for being
+stated over `Kernel.lean`: it is within a tenth either way, and which
+way is where the nodes come from, not the bridge. The generated
+file's shape needs nothing first. What step a can take with it: the
+reader declaring the kernel's nodes as a literal it ties to the
+function once, for a tenth off the file's time and 0.2 GB. Not
+measured: a kernel with a loop or a call, whose bodies go through
+`upBody` and `Agree` today (`pow` has none), and `refine_outcome`
+still names `upReqs`, which the library and not the file would
+restate.
 
 **After the arrays**, by what the Tornado call spends (2,330,568:
 quotients 955,027, the evaluator's body 519,163, FRI 440,074, the
