@@ -24,7 +24,7 @@ Decisions already made; do not reopen them without being asked:
 - The EVM model is our own, in Lean core.
 - Control flow in the checker is segments between checker states, joined by
   proved rules: `seg_sound`, `forkVal_sound`, `choose_sound`, `ways_sound`,
-  `loop_sound`, `loop_stops`, `call_to`.
+  `loop_sound`, `loop_stops`, `call_to`, `aside_to`.
 - The check has two layers: the code computes the kernel of words the
   optimizer hands over, and that computes the source (`Refine.lean`).
 

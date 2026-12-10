@@ -10,6 +10,7 @@ import Adder.Loop
 import Adder.Frame
 import Adder.Dispatch
 import Adder.Call
+import Adder.Aside
 import Adder.Refine
 import Adder.Plain
 import Adder.Expr

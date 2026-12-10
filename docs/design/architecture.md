@@ -55,7 +55,7 @@ each was measured.
   turns), `Frame.lean` (what a stretch of checked code leaves of memory,
   and the rules for a region), `Call.lean` (the rule for a call of a
   function of the kernel, and what a function's code does as a statement
-  of its own),
+  of its own), `Aside.lean` (the rule for memory put aside over a loop),
   `Dispatch.lean` (the rules for a contract of several functions),
   `Plain.lean` (the arithmetic of a kernel written as a function),
   `Expr.lean` (such a function as a body and as nodes, and that they

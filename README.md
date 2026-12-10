@@ -995,6 +995,7 @@ repository any more.
       Loop.lean        the rule for a loop with an input number of turns
       Frame.lean       what a stretch of checked code leaves of memory
       Call.lean        the rule for a call of a function of the kernel
+      Aside.lean       the rule for memory put aside over a loop
       Dispatch.lean    the rules for a contract of several functions
       Trie.lean        a lookup structure the kernel reads quickly
       Gen.lean         writes the Lean file that proves an artifact (untrusted)

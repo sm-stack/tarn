@@ -11,6 +11,7 @@ import Adder.Check
 import Adder.Refine
 import Adder.Loop
 import Adder.Call
+import Adder.Aside
 
 namespace Adder.Kernel.Gen
 
@@ -1351,6 +1352,14 @@ structure Written where
   ends : List (String × CState) := []
   /-- In a function: the writes its pieces added, which its region is to hold. -/
   wrote : List Seg := []
+  /-- What a loop's exit forgets of memory is put aside over the loop
+      (`aside_to`) wherever a value stored before it would be lost: set
+      for a second pass where the plan is not followed without. -/
+  asides : Bool := false
+  /-- Each loop memory was put aside over: its region, the state that
+      arrives at it, the state it leaves, and that state with what was
+      remembered before. -/
+  put : List (Region × CState × CState × CState) := []
   /-- The region each function followed so far may write, and what it
       remembers of memory at its last JUMP. -/
   regions : List (Nat × Region × List Seg) := []
@@ -1365,6 +1374,18 @@ structure Written where
   forks : List (Option Nat × Nat × CState × CState × CState) := []
 
 abbrev GenM := StateT Written (Except String)
+
+/-- A job run from nothing written; where it fails, once more with memory
+    put aside over each loop (`Written.asides`), and the first failure
+    where that fails too. A file that was written without is written the
+    same. -/
+def GenM.whole {α : Type} (job : GenM α) : Except String (α × Written) :=
+  match job.run {} with
+  | .ok done => .ok done
+  | .error why =>
+    match job.run { asides := true } with
+    | .ok done => .ok done
+    | .error again => .error (if again == why then why else s!"{why}; with memory put aside over its loops: {again}")
 
 def fresh : GenM Nat := modifyGet fun w => (w.next, { w with next := w.next + 1 })
 
@@ -1941,7 +1962,6 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         follow μ c r facts atJoin (.turns b count size (steps - 400) wit' head order turn rest) s' name' h'
     let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
     let some init := loopInit r.kernel.nodes b count | throw s!"the kernel has no loop on body {b}"
-    if r.span.isSome then throw "a loop in a function that writes at an address is not followed yet"
     match advance μ c steps 0 s wit with
     | .at n arrive _ =>
       let i ← fresh
@@ -1978,6 +1998,19 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let nameA ← addState arrive
       addCheck s!"seg{i}" s!"segOk μ {r.ctx} {n} {name} {nameA} {← addWitness wit}"
       let wr ← inRegionCheck r i s arrive name nameA
+      -- What was remembered of memory and the loop's exit forgets, a value
+      -- stored before the loop, is put aside while the loop is followed
+      -- (`aside_in`): the loop is then followed as in a region of its own,
+      -- what its pieces write, and what lies outside it is still there
+      -- after. In a function that writes at an address, always: the
+      -- loop's rule is of a region at literal offsets.
+      let lost := arrive.mem.any fun w => !afterMem.contains w
+      let plainLoop := stopped.isNone && leaves.isNone
+      if r.span.isSome && !plainLoop then throw "a loop that stops in a function that writes at an address is not followed yet"
+      let aside := plainLoop && (r.span.isSome || ((← get).asides && lost))
+      let outer := r
+      let r : Reading := if aside then { r with back := some s!"hA{i}", region := some s!"aside{i}", span := none } else r
+      let wroteBefore := (← get).wrote.length
       addDef s!"def nodes{i} : List Node := {list (body.nodes.map node)}"
       addDef s!"def next{i} : List Nat := {list (body.next.map toString)}"
       addDef s!"def bodyT{i} : Trie Node :=\n  {trie node cb.graph}"
@@ -2115,6 +2148,30 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"    (fun {turned} _{zero} t{i} k{i}{leaves} => {turnTerm}) step{i} (den μ cd {r.sem} {count}) _ _{starts}\n" ++
         s!"    ({entered} {r.ctx}_ok inside{i}_ok entry{i} {a}) fun _ d{i} =>"
       let out := s!"(exit_transfer {r.ctx}_ok inside{i}_ok (loop{i} cd) {exitCheck} d{i})"
+      if aside then
+        -- The loop's region: where its pieces wrote, a function's among them.
+        let region ← match regionOf ((← get).wrote.drop wroteBefore) [] with
+          | .ok region => pure region
+          | .error why => throw why
+        addDef s!"/-- The stretches of memory the loop on body {b} may write. -/\ndef aside{i} : Region := {regionText region}"
+        let kept : CState := ⟨after.pc, after.tags, gone region ++ arrive.mem⟩
+        let nameK ← addState kept
+        modify fun w => { w with put := w.put ++ [(region, arrive, after, kept)] }
+        addCheck s!"kept{i}" s!"asideOk aside{i} {nameA} {nameU} {nameK}"
+        -- In a function: the loop's region lies in the function's.
+        let (asideRule, sub) ← match outer.region with
+          | some mine => do
+            addCheck s!"sub{i}" s!"regionSub aside{i} {mine}"
+            pure ("aside_in", if outer.span.isSome then s!" (fun _ hin => inRegion_right (regionSub_in sub{i} hin))"
+              else s!" (fun _ hin => regionSub_in sub{i} hin)")
+          | none => pure ("aside_to", "")
+        let inner ← if hidden.isEmpty then pure s!"{looped s!"b{i}"}\n    kA{i} _ {out}" else do
+          addCheck s!"under{i}" s!"underOk {seen} {nameA} {nameP} {nameN} {nameU}"
+          pure <| s!"under_in hA{i} under{i} b{i}\n" ++
+            s!"  (fun _ hQ{i} _ p{i} kont{i} => {looped s!"p{i}"}\n    kont{i} _ {out})\n  fun _ u{i} => kA{i} _ u{i}"
+        let restTerm ← follow μ c outer facts atJoin rest kept nameK s!"s{i}"
+        return s!"({outer.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {asideRule} {outer.q}{sub} kept{i} a{i}\n" ++
+          s!"  (fun _ hA{i} _ b{i} kA{i} => {inner})\n  fun _ s{i} =>\n  {restTerm})"
       if hidden.isEmpty then
         let restTerm ← follow μ c r facts atJoin rest after nameU out
         return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {looped s!"a{i}"}\n  {restTerm})"
@@ -2236,7 +2293,8 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       | .at _ arrive _, some body, some init =>
         seenBy size arrive.tags < arrive.tags.length || !(keptBefore μ c body init size arrive.mem).isEmpty
       | _, _, _ => false
-    if r.back.isSome || aside then
+    -- And so on the second pass, where memory may be put aside over it.
+    if r.back.isSome || aside || (← get).asides then
       return ← follow μ c r facts atJoin (.turns b count size steps wit head order (.back turn turnWit) rest) s name h
     let some body := bodyAt r.kernel.bodies b | throw s!"the kernel has no loop body {b}"
     let some init := loopInit r.kernel.nodes b count | throw s!"the kernel has no loop on body {b}"
@@ -2586,13 +2644,15 @@ def structured (μ : Nat) (k : K (List V)) (t : Target) (codeHex irText factsTex
     for fn in fns do
       sections := sections ++ (← functionText μ l.bodies l.low reading fn)
     return (sections, ← follow μ l.low reading [] noJoin parsed ⟨0, [], []⟩ "s" "h")
-  let ((sections, term), written) ← job.run {}
+  let ((sections, term), written) ← job.whole
   let above ← upper μ k l source
   -- The rules for a call and for what a loop does not see are in `Call.lean`:
   -- a file that uses neither imports what it did before there were any.
   let proof := written.checks ++ term ++ String.join written.joins
   let calls := !fns.isEmpty || ["under_to", "loop_to", "turnedOf_body"].any fun rule => (proof.splitOn rule).length > 1
-  let mut out := header t (if calls then ["Adder.Refine", "Adder.Call"] else ["Adder.Refine"]) ++
+  -- The rule for memory put aside over a loop is a module of its own.
+  let aside := if written.put.isEmpty then [] else ["Adder.Aside"]
+  let mut out := header t ((if calls then ["Adder.Refine", "Adder.Call"] else ["Adder.Refine"]) ++ aside) ++
     modulusDefs μ source ++ lowerDefs l codeHex
   out := out ++ "/-- What the kernel of words requires, each with the data to revert with. -/\n"
   out := out ++ s!"abbrev reqs : List (Nat × List Nat) := {requirements l.reqs}\n\n"
@@ -2782,7 +2842,7 @@ def contract (fs : List Fn) (t : Target) (codeHex plan irText factsText : String
     out := out ++ s!"/-! Function {i}: `{f.kernel}`, selector {hex f.selector}. -/\n\nnamespace F{i}\n\n"
     let (c, low, source) := (l.low, l.sem, s!"(compile {f.kernel})")
     let reading : Reading := { sem := low, goal := s!"(outcomeOf μ cd {low} ctx.outs (upReqs reqs))", kernel := ⟨l.nodes, l.outs, l.bodies, l.reqs, μ⟩, bodies := "lowBodies" }
-    let (term, written) ← (follow μ c reading [] noJoin parsed start "s" "h").run {}
+    let (term, written) ← (follow μ c reading [] noJoin parsed start "s" "h").whole
     let above ← upper μ f.k l source
     out := out ++ modulusDefs μ source ++ wordDefs l
     out := out ++ s!"abbrev ctx : Ctx := ⟨graphT, {c.nodes}, tableT, {stop}, code, {list (c.outs.map toString)}⟩\n\n"
@@ -3769,7 +3829,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
   let followed (code : List Nat) : Except String Written := do
     let dry : GenM Unit := do
       for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
-    let (_, followed) ← dry.run {}
+    let (_, followed) ← dry.whole
     return followed
   let followedWith (code : List Nat) : Except String (List (Nat × Region × List Seg)) := do
     return (← followed code).regions
@@ -3780,7 +3840,7 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
   let own : GenM Unit := do
     for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
     discard <| follow μ (a.context code) reading [] (fun _ _ _ _ => throw "JOIN outside a branch") main ⟨0, [], []⟩ "s" "h"
-  let forks ← match own.run {} with
+  let forks ← match own.whole with
     | .ok (_, written) => pure written.forks
     | .error _ => (·.forks) <$> followed code
   let mut out := header t ["Adder.Call"] ++ modulusDef μ
@@ -4244,6 +4304,44 @@ def tamperCalls (μ : Nat) (a : Against) (t : Target) (codeHex plan : String)
     if !found.contains kind then throw s!"no tamper case of the kind `{kind}` could be written for this kernel"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
+/-- A file of what `asideOk` refuses, from an artifact whose plan puts
+    memory aside over a loop: the state after the first such loop that
+    still remembers what was stored before it where the loop may write. -/
+def tamperAside (μ : Nat) (a : Against) (t : Target) (codeHex plan : String) : Except String String := do
+  let code := fromHex codeHex
+  let (main, after) ← parsePlan μ (plan.splitOn "\n")
+  let fns ← parseFns μ after
+  let ctxOf (nodes : List Node) (code : List Nat) : Ctx :=
+    let (table, stop) := tableOf code
+    ⟨ofList nodes, nodes.length, table, stop, code, []⟩
+  let reading : Reading := { sem := "", goal := "", kernel := ⟨a.nodes, a.outs, a.bodies, [], μ⟩, bodies := "lowBodies",
+                             fns := fns }
+  let own : GenM Unit := do
+    for fn in fns do discard <| functionText μ a.bodies (ctxOf a.nodes code) reading fn
+    discard <| follow μ (a.context code) reading [] (fun _ _ _ _ => throw "JOIN outside a branch") main ⟨0, [], []⟩ "s" "h"
+  let (_, written) ← own.whole
+  let some (region, arrive, left, kept) := written.put.head? | throw "the plan puts no memory aside over a loop"
+  let bare : CState := ⟨left.pc, left.tags, arrive.mem⟩
+  if !asideOk region arrive left kept || asideOk region arrive left bare then
+    throw "no tamper case of memory put aside could be written for this kernel"
+  let mut out := header t ["Adder.Aside"] ++ modulusDef μ
+  out := out ++ "/-! Refused: a state after a loop that still remembers, where the loop may write, what was\n    stored before it. -/\n\n"
+  out := out ++ s!"def region0 : Region := {regionText region}\n\ndef at0 : CState := {state arrive}\n\n"
+  out := out ++ s!"def left0 : CState := {state left}\n\ndef kept0 : CState := {state kept}\n\n"
+  out := out ++ s!"def bare0 : CState := {state bare}\n\n"
+  out := out ++ "example : asideOk region0 at0 left0 kept0 = true := by decide +kernel\n\n"
+  out := out ++ "example : asideOk region0 at0 left0 bare0 = false := by decide +kernel\n\n"
+  -- A word stored before the loop where the loop writes: found if the
+  -- state after still has it, and not found once it is put aside.
+  let stored := arrive.mem.filterMap fun w => match w.place with
+    | .lit off => if (wordTag none bare.mem off).isSome && (wordTag none kept.mem off).isNone then some off else none
+    | _ => none
+  if let some off := stored.head? then
+    out := out ++ s!"/-- The word at {off}, stored before the loop, where the loop writes. -/\n"
+    out := out ++ s!"example : (wordTag none bare0.mem {off}).isSome = true := by decide +kernel\n\n"
+    out := out ++ s!"example : wordTag none kept0.mem {off} = none := by decide +kernel\n\n"
+  return out ++ s!"end\n\nend {t.namespace_}\n"
+
 /-- The witness in a file: its numbers, or those of a plan of one piece. -/
 def witnessOf (μ : Nat) (text : String) : Except String (List Nat) :=
   if text.startsWith "END" then
@@ -4319,6 +4417,10 @@ def main (k : K (List V)) (kernel : String) (imports : List String) (args : List
     let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)
     finish outFile do
       tamperCalls μ (← Against.words ir) ⟨kernel, imports, namespace_⟩ code plan
+  | ["tamper-aside", namespace_, hexFile, irFile, planFile, outFile] =>
+    let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)
+    finish outFile do
+      tamperAside μ (← Against.words ir) ⟨kernel, imports, namespace_⟩ code plan
   -- The same, for the kinds of case named: a kernel has those its code gives rise to.
   | "tamper-calls" :: namespace_ :: hexFile :: irFile :: planFile :: outFile :: kinds =>
     let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)

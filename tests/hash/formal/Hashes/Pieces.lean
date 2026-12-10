@@ -24,6 +24,13 @@ verifier writes it.
 
 `chain3` is three steps of a WOTS chain in a straight line: a step's hash
 takes 48 bytes, and the step is one byte of the address, stored alone.
+
+`leaf4` is not the verifier's: four walks of a hash, each a loop of the
+steps two bits say, and the hash of their ends, written here for what the
+checker says of memory around a loop. With `walk` kept a function the
+loop is in a function that may write at an address; with `walk` written
+out where it is called (`leaf4.placing.walk`) the kernel's own code has
+four loops, and an end stored before a loop is read after it.
 -/
 import Adder.Read
 
@@ -83,8 +90,24 @@ def step (cd : Call) (a : Nat) (k : Nat) (value : Nat) : Nat := stepIn cd a 0 k 
     position 0. -/
 def chain3 (cd : Call) (a sigma : Nat) : Nat := step cd a 2 (step cd a 1 (step cd a 0 sigma))
 
+/-- `n` steps of a hash of two words from `value`, under `a`: a function
+    that holds a loop. -/
+@[plain_fn] def walk (cd : Call) (a value n : Nat) : Nat :=
+  iterate n value fun _ v => keccakOf cd [(a, 0, 32), (v, 0, 32)]
+
+/-- `leaf4(uint256 a, uint256 h, bytes32 x0, bytes32 x1, bytes32 x2,
+    bytes32 x3)`: the hash of `a` and the ends of four walks, each of the
+    steps two bits of `h` say. -/
+def leaf4 (cd : Call) (a h x0 x1 x2 x3 : Nat) : Nat :=
+  keccakOf cd [(a, 0, 32), (walk cd a x0 (wand h 3), 0, 32), (walk cd (wadd a 1) x1 (wand (wshr 2 h) 3), 0, 32),
+    (walk cd (wadd a 2) x2 (wand (wshr 4 h) 3), 0, 32), (walk cd (wadd a 3) x3 (wand (wshr 6 h) 3), 0, 32)]
+
 plain_kernel climb unrolled 4 8
 plain_kernel climb8
 plain_kernel chain3
+-- With `walk` called, and with it written out where it is called: four
+-- loops in the kernel's own code, each end stored before the next loop.
+plain_kernel leaf4 called
+plain_kernel leaf4 placing
 
 end Hashes

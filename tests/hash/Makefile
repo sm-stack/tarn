@@ -10,6 +10,15 @@
 #   chain3   three steps of a WOTS chain in a line: a hash of 48 bytes, one
 #            of them stored alone.
 #
+# And one written here, for a loop in a function and after a store:
+#
+#   leaf4    four walks of a hash, each of the steps two bits say, and the
+#            hash of their ends. A walk is a function that holds a loop;
+#            it is laid out called (`leaf4-called`) and written out where
+#            it is called (`leaf4-walk`: four loops in the kernel's own
+#            code, an end stored before the next loop), and `leaf4` is
+#            the cheaper of the two.
+#
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
 # regen   rebuild them from the Lean sources.
 # proofs  rewrite only the Lean files that prove them.
@@ -30,6 +39,11 @@ CLIMB4  := a24e7abf
 CLIMB   := fa08470a
 # chain(uint256,bytes32,uint256)
 CHAIN   := e0ec66a8
+# leaf4(uint256,uint256,bytes32,bytes32,bytes32,bytes32)
+LEAF4   := 6184460f
+OUT4    := baseline/out-r200/Leaf4.sol
+# `leaf4` as the optimizer keeps it, and its two forms each kept.
+LEAVES  := leaf4 leaf4-called leaf4-walk
 
 .PHONY: check lean tamper diff cost gas regen proofs tools harness
 
@@ -70,7 +84,10 @@ tamper-run: lean
 	cd formal && $(GEN) climb8 tamper-facts Hashes.Climb8FactsTamper Hashes.Climb8Artifact ../artifacts/climb8.hex ../artifacts/climb8.ir ../artifacts/climb8.facts Climb8FactsTamper.lean
 	cd formal && $(GEN) climb-$$(cat ../artifacts/climb.form) tamper-facts Hashes.ClimbFactsTamper Hashes.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan ClimbFactsTamper.lean
 	cd formal && $(GEN) chain3 tamper-facts Hashes.Chain3FactsTamper Hashes.Chain3Artifact ../artifacts/chain3.hex ../artifacts/chain3.ir ../artifacts/chain3.facts Chain3FactsTamper.lean
-	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts Chain3Facts; do lake env lean $${m}Tamper.lean || exit 1; done
+	cd formal && $(GEN) leaf4-called tamper-calls Hashes.Leaf4CalledCallsTamper ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.plan Leaf4CalledCallsTamper.lean return argument result
+	cd formal && $(GEN) leaf4-called tamper-aside Hashes.Leaf4CalledAsideTamper ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.plan Leaf4CalledAsideTamper.lean
+	grep -q "still remembers, where the loop may write" formal/Leaf4CalledAsideTamper.lean
+	cd formal && for m in Climb8 Chain3 Climb8Facts ClimbFacts Chain3Facts Leaf4CalledCalls Leaf4CalledAside; do lake env lean $${m}Tamper.lean || exit 1; done
 
 # Each piece against the verifier's own statements for it. The climbs on
 # calls laid out as the ABI lays out a path: written out for eight levels,
@@ -85,6 +102,7 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/climb8.hex 10 0 $(CLIMB8) in:out/climb8.txt
 	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
+	for k in $(LEAVES); do $(EVMRUN) diff $(OUT4)/Leaf4.json artifacts/$$k.hex 6 5000 $(LEAF4) || exit 1; done
 
 # The optimizer's cost model beside revm. `adder` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
@@ -100,6 +118,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/climb8.hex artifacts/climb8.gas 10 0 $(CLIMB8) in:out/climb8.txt
 	$(EVMRUN) cost artifacts/climb.hex artifacts/climb.gas 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) cost artifacts/chain3.hex artifacts/chain3.gas 3 0 $(CHAIN) in:out/chain3.txt
+	for k in $(LEAVES); do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 6 5000 $(LEAF4) || exit 1; done
 
 # Three steps of a chain; eight levels written out, and four of the
 # verifier's (a call of the four goes through one more test of the selector
@@ -129,12 +148,21 @@ regen: tools
 	cd formal && for k in $(LOOPS); do for f in by4 by8; do $(EXPORT) $$k-$$f > ../out/$$k-$$f.graph || exit 1; done; done
 	for k in $(filter-out $(LOOPS),$(KERNELS)); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(LOOPS); do $(ADDER) lean out/$$k.graph artifacts $$k --as by1 --form by4=out/$$k-by4.graph --form by8=out/$$k-by8.graph --turns $(TURNS) || exit 1; done
+	# `leaf4` with `walk` called and with it written out where it is called:
+	# the cheaper is kept (`leaf4.form`), and each is kept as it is too.
+	cd formal && for k in leaf4 leaf4-walk; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	$(ADDER) lean out/leaf4.graph artifacts leaf4 --as called --form walk=out/leaf4-walk.graph
+	$(ADDER) lean out/leaf4.graph artifacts leaf4-called
+	$(ADDER) lean out/leaf4-walk.graph artifacts leaf4-walk
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Hashes.Pieces
 	cd formal && $(GEN) climb-$$(cat ../artifacts/climb.form) structured Hashes.ClimbArtifact ../artifacts/climb.hex ../artifacts/climb.ir ../artifacts/climb.facts ../artifacts/climb.plan Hashes/ClimbArtifact.lean
+	cd formal && $(GEN) leaf4-$$(cat ../artifacts/leaf4.form) structured Hashes.Leaf4Artifact ../artifacts/leaf4.hex ../artifacts/leaf4.ir ../artifacts/leaf4.facts ../artifacts/leaf4.plan Hashes/Leaf4Artifact.lean
+	cd formal && $(GEN) leaf4-called structured Hashes.Leaf4CalledArtifact ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.facts ../artifacts/leaf4-called.plan Hashes/Leaf4CalledArtifact.lean
+	cd formal && $(GEN) leaf4-walk structured Hashes.Leaf4WalkArtifact ../artifacts/leaf4-walk.hex ../artifacts/leaf4-walk.ir ../artifacts/leaf4-walk.facts ../artifacts/leaf4-walk.plan Hashes/Leaf4WalkArtifact.lean
 	cd formal && for pair in climb8:Climb8 chain3:Chain3; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Hashes.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Hashes/$${m}Artifact.lean || exit 1; done

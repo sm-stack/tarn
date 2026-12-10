@@ -1,6 +1,8 @@
 /-
 STATEMENTS for two pieces of the leanSPHINCS verifier, kept as tests: a
-tree's climb, as a loop and written out, and three steps of a chain.
+tree's climb, as a loop and written out, and three steps of a chain; and
+for `leaf4`, four walks of a hash and the hash of their ends, written
+here, in the form the optimizer kept and in each of its two forms.
 
 What to read. Each theorem states an ordinary Lean function: the function
 (`Hashes/Pieces.lean`), what it is written with (the arithmetic on words,
@@ -27,6 +29,9 @@ import Hashes.Pieces
 import Hashes.ClimbArtifact
 import Hashes.Climb8Artifact
 import Hashes.Chain3Artifact
+import Hashes.Leaf4Artifact
+import Hashes.Leaf4CalledArtifact
+import Hashes.Leaf4WalkArtifact
 
 open Adder
 
@@ -38,6 +43,8 @@ namespace Hashes
 example : (compile climb.kernel).modulus = P := rfl
 example : (compile climb8.kernel).modulus = P := rfl
 example : (compile chain3.kernel).modulus = P := rfl
+example : (compile leaf4.kernel).modulus = P := rfl
+example : (compile leaf4.placing.walk.kernel).modulus = P := rfl
 
 /-- The bytes compiled from the function `climb`. -/
 def climbCode : List Nat := ClimbArtifact.code
@@ -79,5 +86,40 @@ theorem chain3_bytecode (cd : Call) :
 /-- info: 'Hashes.chain3_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms chain3_bytecode
+
+/-- The bytes compiled from the function `leaf4`: the form the optimizer
+    kept, and each of the two forms kept as it is. All three state the
+    function as it is written. -/
+def leaf4Code : List Nat := Leaf4Artifact.code
+def leaf4CalledCode : List Nat := Leaf4CalledArtifact.code
+def leaf4WalkCode : List Nat := Leaf4WalkArtifact.code
+
+/-- On every call the code returns `leaf4` of the call and its six
+    argument words. -/
+theorem leaf4_bytecode (cd : Call) :
+    Returns cd leaf4Code [leaf4 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
+  Leaf4Artifact.function cd
+
+/-- The same of the code with `walk` called. -/
+theorem leaf4_called_bytecode (cd : Call) :
+    Returns cd leaf4CalledCode [leaf4 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
+  Leaf4CalledArtifact.function cd
+
+/-- The same of the code with `walk` written out where it is called. -/
+theorem leaf4_walk_bytecode (cd : Call) :
+    Returns cd leaf4WalkCode [leaf4 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)] :=
+  Leaf4WalkArtifact.function cd
+
+/-- info: 'Hashes.leaf4_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms leaf4_bytecode
+
+/-- info: 'Hashes.leaf4_called_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms leaf4_called_bytecode
+
+/-- info: 'Hashes.leaf4_walk_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms leaf4_walk_bytecode
 
 end Hashes
