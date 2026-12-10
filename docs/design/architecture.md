@@ -73,7 +73,8 @@ each was measured.
 - `src/`: the optimizer, a library plus the `adder` binary. `graph.rs`
   (hash-consed graph, its text form, the Rust recorder), `period.rs` (loop
   detection), `lower.rs` (ADD vs ADDMOD from value bounds), `words.rs` (the
-  kernel of words and its certificate), `hint.rs` (the certificate of a
+  kernel of words and its certificate), `arrays.rs` (arrays into
+  stretches of memory, every access tested), `hint.rs` (the certificate of a
   kernel of words lowered from a second graph of the function, found by
   linear algebra), `codegen.rs`
   (stack scheduling by beam search; standalone and fragment forms; its

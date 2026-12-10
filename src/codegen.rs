@@ -81,11 +81,15 @@ pub struct Options {
     /// How deep a swap goes where values are sent to memory: 16, the
     /// deepest there is, unless a measurement asks for less.
     pub reach: usize,
+    /// Where in memory the first array of a kernel that keeps arrays
+    /// lies: past the code's own memory, which `emit_structured` finds by
+    /// laying the kernel out once before. 0 where it keeps none.
+    pub array_base: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, array_base: 0 }
     }
 }
 
@@ -531,6 +535,8 @@ struct Builder<'a> {
     /// stores have their place already (`ahead`).
     pub(crate) stores: HashMap<usize, (usize, usize)>,
     runs: u64,
+    /// See `Options::array_base`.
+    array_base: usize,
 }
 
 impl<'a> Builder<'a> {
@@ -580,6 +586,7 @@ impl<'a> Builder<'a> {
             fn_writes: HashMap::new(),
             stores: HashMap::new(),
             runs: opt.runs,
+            array_base: opt.array_base,
         }
     }
 
@@ -1024,6 +1031,28 @@ impl<'a> Builder<'a> {
             LOp::Shl(1, a) => self.emit(ops, &[a, a], false, true, r, 0x01, 3, None),
             LOp::Shl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
             LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
+            // An entry of an array, at its address.
+            LOp::MLoad(a) => self.emit(ops, &[a], false, false, r, 0x51, 3, None),
+            // The address on top of the word; then the array's base under
+            // the name that what reads the array from here on knows it
+            // by, so that it runs after the store: no instruction.
+            LOp::MStore(a, v, base) => {
+                self.emit(ops, &[v, a], false, false, None, 0x52, 3, None);
+                ops.last_mut().expect("just pushed").wit = r;
+                self.emit(ops, &[base], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+            LOp::Base(None) => {
+                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail: push_bytes(U256::from(self.array_base)), gas: 3, wit: None, places: vec![], more: vec![], call: None });
+            }
+            // Where the array before it ends, under another name.
+            LOp::Base(Some(end)) => {
+                self.emit(ops, &[end], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
+            // The offset on top of the length. Its gas grows with the
+            // length, 6 a word, which the model leaves to the run.
+            LOp::HashMem(a, len) => self.emit(ops, &[len, a], false, false, r, 0x20, 30, None),
         }
         // The checker takes a node for each of these: an addition or a product,
         // and the reduction of a raw calldata word.
@@ -1034,7 +1063,7 @@ impl<'a> Builder<'a> {
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
-            LOp::Mod(_) | LOp::Byte(..) => true,
+            LOp::Mod(_) | LOp::Byte(..) | LOp::MLoad(_) | LOp::HashMem(..) => true,
             _ => false,
         };
         if asks && ops.len() > before {

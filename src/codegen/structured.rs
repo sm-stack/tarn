@@ -130,6 +130,38 @@ pub struct Structured {
     pub memory: u64,
     /// The same jumps as they lie inside one another (`Step`).
     pub trace: Vec<Step>,
+    /// The highest byte of memory the kernel's own code touches at a
+    /// literal place, and whether it keeps arrays past that, as long as a
+    /// call says: memory then costs what the call makes it.
+    pub top: usize,
+    pub grows: bool,
+}
+
+/// Whether some operation of `low`, of its bodies or of theirs, is one of
+/// `which`.
+fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
+    low.ops.iter().any(which) || low.loops.iter().any(|lp| any_op(&lp.body, which))
+}
+
+/// An operation on an array's memory (`arrays::flatten`).
+fn on_array(op: &LOp) -> bool {
+    matches!(op, LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::HashMem(..))
+}
+
+/// The places in `code` of each KECCAK256 whose length and offset are not
+/// both pushed just before it: a hash of an array's entries, whose gas
+/// grows with the array.
+fn array_hashes(code: &[u8]) -> Vec<usize> {
+    let (mut at, mut pushed, mut found) = (0, [false; 2], Vec::new());
+    while at < code.len() {
+        let push = (0x5f..=0x7f).contains(&code[at]);
+        if code[at] == 0x20 && pushed != [true; 2] {
+            found.push(at);
+        }
+        pushed = [pushed[1], push];
+        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    found
 }
 
 /// A jump where a call may leave the costlier path, with those laid out
@@ -355,7 +387,13 @@ impl Structured {
                 Mark::Revert(upto, tail) => format!("revert {at} {upto} {tail}\n"),
             })
             .collect();
-        format!("gas {}\nmemory {}\n{turns}{marks}", self.gas, self.memory)
+        // Arrays: memory is the call's to pay for, and so are the words
+        // of a hash of an array, at the places named.
+        let arrays: String = match self.grows {
+            true => std::iter::once("grows\n".to_string()).chain(array_hashes(&self.code).into_iter().map(|at| format!("hash {at}\n"))).collect(),
+            false => String::new(),
+        };
+        format!("gas {}\nmemory {}\n{arrays}{turns}{marks}", self.gas, self.memory)
     }
 }
 
@@ -1951,7 +1989,27 @@ fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (
 /// The code of each function the kernel calls follows the kernel's own,
 /// once, in the order of their numbers, which puts a function after those
 /// it calls. The plan of each follows the kernel's, after an `FN` line.
+///
+/// A kernel that keeps arrays is laid out twice: once to find where its
+/// own memory ends, and then with its first array there. The word at
+/// address 0 is left to the reads and stores whose index is past an
+/// array's end: nothing else is kept there, and such a kernel may not
+/// hash words, which would be stored there.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
+    if !any_op(low, &on_array) {
+        return emit_whole(low, places, opt, base);
+    }
+    if any_op(low, &|op| matches!(op, LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..))) {
+        return Err("a kernel that keeps arrays and hashes words is not laid out: the words would be stored where a read past an array's end finds zero".into());
+    }
+    let first = emit_whole(low, places, &Options { array_base: 1 << 15, ..*opt }, base)?;
+    let from = first.top.max(first.memory_end).max(32).div_ceil(32) * 32;
+    let mut built = emit_whole(low, places, &Options { array_base: from, ..*opt }, base)?;
+    built.grows = true;
+    Ok(built)
+}
+
+fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     let mut found = BTreeMap::new();
     gather(low, places, &mut found);
     let mut functions: BTreeMap<usize, Function> = BTreeMap::new();
@@ -1991,6 +2049,9 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     // them hashes or returns: a call leaves the caller's memory outside
     // what the function writes, and the checker holds it to that.
     let mut memory = 32 * low.outputs.len().max(low.scratch_without(&fed));
+    if opt.array_base > 0 {
+        memory = memory.max(32);
+    }
     let mut notes: Vec<String> = Vec::new();
     for (&number, &(body, inside, args)) in &found {
         let lens = into.get(&number).cloned().unwrap_or_default();
@@ -2284,7 +2345,7 @@ fn find_switches(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, 
 /// requirement, a loop, a hash a bit places.
 fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usize)>) -> Option<Vec<usize>> {
     let n = low.ops.len();
-    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..))) {
+    if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..)) || on_array(op)) {
         return None;
     }
     // The branch each side belongs to.
@@ -2352,7 +2413,7 @@ fn late_order(low: &Lowered, region: &[usize], arms: &HashMap<usize, (usize, usi
 fn needed_order(low: &Lowered) -> Option<Vec<usize>> {
     let n = low.ops.len();
     let placed_by_order = |op: &LOp| {
-        matches!(op, LOp::Ite(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_) | LOp::Pick(..) | LOp::Turns)
+        matches!(op, LOp::Ite(..) | LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..) | LOp::Sel(..) | LOp::Data(_) | LOp::Pick(..) | LOp::Turns) || on_array(op)
     };
     if !low.requires.is_empty() || low.loops.iter().any(|l| l.count.is_some()) || low.ops.iter().any(placed_by_order) {
         return None;
@@ -2568,6 +2629,11 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
         up(a, region).into_iter().find(|r| above.contains(r)).expect("region 0 holds every other")
     };
     let mut moved = false;
+    // What reads or writes an array's memory runs where the source has
+    // it, on every way: a side would run it later, past a store.
+    for id in (0..n).filter(|&id| all[id] && on_array(&low.ops[id])) {
+        moved |= std::mem::replace(&mut region[id], 0) != 0;
+    }
     for l in (0..low.loops.len() as u32).filter(|&l| !outside || low.loops[l as usize].count.is_none()) {
         let results: Vec<usize> = (0..n).filter(|&i| all[i] && matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)).collect();
         let Some(made) = (0..n).find(|&i| matches!(low.ops[i], LOp::LoopOut(of, _) if of == l)) else { continue };
@@ -3398,7 +3464,8 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         for at in 0..dec {
             let Some(result) = ops[at].result else { continue };
             let readers: Vec<usize> = (0..ops.len()).filter(|&j| j != at && ops[j].values().any(|v| v == result)).collect();
-            if ops[at].tail.len() != 1 || readers.len() != 1 || readers[0] <= dec {
+            // A load stays where it is written: before the stores after it.
+            if ops[at].tail.len() != 1 || ops[at].tail == [0x51] || readers.len() != 1 || readers[0] <= dec {
                 continue;
             }
             let made = |v: u32| (0..at).rev().find(|&j| ops[j].result == Some(v));
@@ -3488,7 +3555,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     // Where the memory of its own that it touches ends: its tables, and
     // the hashes its calls write into.
     let table_end = if memory_top > fed_top || !fed.is_empty() { memory_top } else { 0 };
-    let mut memory = 0;
+    let (mut memory, mut highest) = (0, 0);
     if let (Some(turn), Some((start, end))) = (turn, &frame) {
         e.steps = turn.steps;
         end.iter().for_each(|&v| need[v as usize] += 1);
@@ -3539,6 +3606,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             // nothing is returned.
             let end = if low.outputs.is_empty() { 4 } else { 5 };
             memory = memory_gas(top.div_ceil(32) as u64);
+            highest = top;
             at.cost as u64 + end + memory
         }
         Some((start, end)) => {
@@ -3599,7 +3667,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             mark => (at, mark),
         })
         .collect();
-    Ok(Laid::Whole(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps") }))
+    Ok(Laid::Whole(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false }))
 }
 
 #[cfg(test)]
@@ -3687,6 +3755,44 @@ mod tests {
             at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
         }
         count
+    }
+
+    /// n words of the call into an array, and its entry 1 returned.
+    const FILL: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nread 5\naset 2 3 6\nAN 7\nN 0\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\nU 1\naget 5 6\n";
+
+    #[test]
+    fn an_array_lies_past_the_code_s_own_memory_and_word_0_is_kept() {
+        // Arrange
+        let text = format!("{FILL}O 7\nQ 2\n");
+
+        // Act
+        let (_, _, built) = laid(&text);
+
+        // Assert: a store a turn and the read, then the result stored
+        // for the return; the array past word 0, its base pushed; and a
+        // model that says memory is as long as the call says.
+        let code = built.linked();
+        assert_eq!((count_of(&code, 0x52), count_of(&code, 0x51)), (2, 1));
+        assert!(built.grows && built.memory_end >= 32);
+        let base = [0x60, built.memory_end.div_ceil(32) as u8 * 32];
+        assert!(code.windows(2).any(|pair| pair == base));
+        assert!(built.model().lines().any(|line| line == "grows"));
+    }
+
+    #[test]
+    fn a_kernel_that_keeps_an_array_and_hashes_words_is_refused() {
+        // Arrange: the entry and the hash of the count, added.
+        let text = format!("{FILL}keccak 0\nwadd 7 8\nO 9\nQ 2\n");
+        let source = crate::graph::parse(&text);
+        let shared = crate::words::Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, crate::words::AtOnce::Nowhere);
+        let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+        let words = crate::words::words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+
+        // Act
+        let built = emit_structured(&low, &words.places, &Options::default(), 0);
+
+        // Assert
+        assert!(built.is_err_and(|why| why.contains("hashes words")));
     }
 
     #[test]

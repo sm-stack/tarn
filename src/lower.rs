@@ -106,6 +106,18 @@ pub enum LOp {
     /// y, data, bit]`: `y` is stored at `p`, the place the bit gives it,
     /// and the bytes of `data`, a `Data`, are copied to `q`, the other.
     HashPair(Parts, u32, [u32; 5]),
+    /// The word of memory at an address: an entry of an array
+    /// (`arrays::flatten`).
+    MLoad(u32),
+    /// A word (second) stored at an address (first); its value is the
+    /// base (third) of the array written, under a new name.
+    MStore(u32, u32, u32),
+    /// The base of a new array: where the code's own memory ends, or the
+    /// address this is, the end of the array before.
+    Base(Option<u32>),
+    /// The hash of as many bytes of memory as (second) says from an
+    /// address (first): of an array's entries.
+    HashMem(u32, u32),
 }
 
 /// Where in memory the bytes a hash of parts takes begin, so that every
@@ -145,6 +157,10 @@ impl LOp {
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
             LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
             LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
+            LOp::MLoad(a) => vec![(a, true)],
+            LOp::MStore(a, v, base) => vec![(a, true), (v, true), (base, true)],
+            LOp::Base(end) => end.map(|end| (end, true)).into_iter().collect(),
+            LOp::HashMem(a, len) => vec![(a, true), (len, true)],
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
             LOp::Size | LOp::Value | LOp::Turns => vec![],
         }
@@ -201,6 +217,10 @@ impl LOp {
                 LOp::Hash(count, words)
             }
             LOp::Sel(..) => LOp::Sel(to[0], to[1], to[2]),
+            LOp::MLoad(_) => LOp::MLoad(to[0]),
+            LOp::MStore(..) => LOp::MStore(to[0], to[1], to[2]),
+            LOp::Base(Some(_)) => LOp::Base(Some(to[0])),
+            LOp::HashMem(..) => LOp::HashMem(to[0], to[1]),
             LOp::HashAt(_) => {
                 let mut all = [0u32; 6];
                 all.copy_from_slice(&to[..6]);
@@ -301,6 +321,10 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::WExp(..) => 60,
         // DUP, mask, AND, shift, SHL, base, ADD, MLOAD.
         LOp::Pick(..) => 24,
+        LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
+        LOp::Base(Some(_)) => 0,
+        // And 6 a word, which the call gives.
+        LOp::HashMem(..) => 30,
     }
 }
 
@@ -557,6 +581,13 @@ fn lower_graph(
             FNode::SMod(a, b) => (LOp::SMod(a, b), U256::MAX, true),
             FNode::SLt(a, b) => (LOp::SLt(a, b), U256::MAX, true),
             FNode::WExp(a, b) => (LOp::WExp(a, b), U256::MAX, true),
+            FNode::MLoad(a) => (LOp::MLoad(a), U256::MAX, true),
+            FNode::MStore(a, v, base) => (LOp::MStore(a, v, base), U256::MAX, true),
+            FNode::Base(end) => (LOp::Base(end), U256::MAX, true),
+            FNode::HashMem(a, len) => (LOp::HashMem(a, len), U256::MAX, true),
+            FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) => {
+                panic!("an array is memory before it is lowered (`arrays::flatten`)")
+            }
             FNode::Add(a, b) => {
                 let lazy = !forced.contains(&(id as u32));
                 if a == b {

@@ -86,6 +86,37 @@ pub enum FNode {
     HashOf(Parts),
     /// Byte `i` of a word, the first the most significant: `(i, word)`.
     Byte(u32, u32),
+    /// An array of as many entries as the first says, each the second.
+    ANew(u32, u32),
+    /// The array (first) with its entry (second) set to (third); itself
+    /// where the entry is past its end.
+    ASet(u32, u32, u32),
+    /// The second array where the first is not zero, the third where it is.
+    AIte(u32, u32, u32),
+    /// Array parameter `j` of the body this graph is.
+    AVar(u32),
+    /// Entry (second) of the array (first); 0 past its end.
+    AGet(u32, u32),
+    /// The number of entries of an array.
+    ALen(u32),
+    /// The hash of entries of the array (first): as many as (third) says
+    /// from entry (second) on, each as its last (fourth, a number) bytes.
+    HashArr(u32, u32, u32, u32),
+    /// Array (second) of the state the graph's loop (first) ends in, or
+    /// of what its function returns.
+    ALoop(u32, u32),
+    /// What `arrays::flatten` leaves of those. The word of memory at an
+    /// address.
+    MLoad(u32),
+    /// A word (second) stored at an address (first): the node is the base
+    /// (third) of the array written, as it is after the store.
+    MStore(u32, u32, u32),
+    /// The base of a new array: the first, or the address the node given
+    /// is, where the array before it ends.
+    Base(Option<u32>),
+    /// The hash of as many bytes of memory as (second) says from an
+    /// address (first).
+    HashMem(u32, u32),
 }
 
 /// The words a hash takes.
@@ -153,6 +184,17 @@ impl FNode {
         use FNode::*;
         match *self {
             Input(_) | Const(_) | Var(_) | Loop(..) | Word(_) | Num(_) | Pick(..) => *self,
+            AVar(_) | ALoop(..) | Base(None) => *self,
+            ANew(n, v) => ANew(to(n), to(v)),
+            ASet(a, i, v) => ASet(to(a), to(i), to(v)),
+            AIte(c, x, y) => AIte(to(c), to(x), to(y)),
+            AGet(a, i) => AGet(to(a), to(i)),
+            ALen(a) => ALen(to(a)),
+            HashArr(a, start, count, width) => HashArr(to(a), to(start), to(count), width),
+            MLoad(a) => MLoad(to(a)),
+            MStore(a, v, base) => MStore(to(a), to(v), to(base)),
+            Base(Some(end)) => Base(Some(to(end))),
+            HashMem(a, len) => HashMem(to(a), to(len)),
             WVar(_) | WLoop(..) | Size | Value => *self,
             Read(a) => Read(to(a)),
             Hash(count, words) => {
@@ -208,6 +250,8 @@ pub struct LoopSpec {
     /// function, called once on `init`, its arguments.
     pub count: Option<u32>,
     pub init: Vec<u32>,
+    /// The arrays it starts from, or the function is given.
+    pub ainit: Vec<u32>,
 }
 
 /// A loop body: its nodes, and for each component of the state the node that
@@ -216,6 +260,9 @@ pub struct LoopSpec {
 pub struct Body {
     pub graph: FGraph,
     pub next: Vec<u32>,
+    /// The same for each array of the state; of a function, the arrays it
+    /// returns.
+    pub anext: Vec<u32>,
     /// The nodes a turn requires to be nonzero, each with the data the call
     /// reverts with from inside the loop where it is the first that is not.
     pub requires: Vec<(u32, Vec<u8>)>,
@@ -227,7 +274,7 @@ pub struct Body {
 impl Body {
     /// A body with no requirement and no stop.
     pub fn plain(graph: FGraph, next: Vec<u32>) -> Body {
-        Body { graph, next, requires: Vec::new(), stop: None }
+        Body { graph, next, anext: Vec::new(), requires: Vec::new(), stop: None }
     }
 
     /// Whether a turn may end the loop or the call by itself.
@@ -372,14 +419,32 @@ impl FGraph {
         self.nodes.iter().all(|node| matches!(node, FNode::Input(_) | FNode::Const(_) | FNode::Add(..) | FNode::Mul(..)))
     }
 
-    /// Component `j` of the state a loop ends in: as a residue, or with
-    /// `word` as the word it is.
-    pub fn loop_out(&mut self, spec: LoopSpec, j: u32, word: bool) -> u32 {
+    /// The number of a loop among the graph's.
+    fn spec_at(&mut self, spec: LoopSpec) -> u32 {
         let at = self.loops.iter().position(|known| *known == spec).unwrap_or_else(|| {
             self.loops.push(spec);
             self.loops.len() - 1
         });
-        self.intern(if word { FNode::WLoop(at as u32, j) } else { FNode::Loop(at as u32, j) })
+        at as u32
+    }
+
+    /// Component `j` of the state a loop ends in: as a residue, or with
+    /// `word` as the word it is.
+    pub fn loop_out(&mut self, spec: LoopSpec, j: u32, word: bool) -> u32 {
+        let at = self.spec_at(spec);
+        self.intern(if word { FNode::WLoop(at, j) } else { FNode::Loop(at, j) })
+    }
+
+    /// Array `j` of the state a loop ends in.
+    pub fn loop_arr(&mut self, spec: LoopSpec, j: u32) -> u32 {
+        let at = self.spec_at(spec);
+        self.intern(FNode::ALoop(at, j))
+    }
+
+    /// Whether some node is an array, or reads one.
+    pub fn has_arrays(&self) -> bool {
+        use FNode::*;
+        self.nodes.iter().any(|node| matches!(node, ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | HashArr(..) | ALoop(..)))
     }
 
     /// The same graph with equal nodes shared and constants folded, and
@@ -446,11 +511,17 @@ impl FGraph {
                 FNode::Const(c) => out.constant(c),
                 FNode::Add(a, b) => out.add(t(a), t(b)),
                 FNode::Mul(a, b) => out.mul(t(a), t(b)),
-                FNode::Loop(l, j) | FNode::WLoop(l, j) => {
+                FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
                     let spec = &self.loops[l as usize];
-                    let spec = LoopSpec { body: spec.body, count: spec.count.map(|c| t(c)), init: spec.init.iter().map(|&i| t(i)).collect() };
-                    out.loop_out(spec, j, matches!(node, FNode::WLoop(..)))
+                    let spec = LoopSpec { body: spec.body, count: spec.count.map(|c| t(c)), init: spec.init.iter().map(|&i| t(i)).collect(), ainit: spec.ainit.iter().map(|&i| t(i)).collect() };
+                    match node {
+                        FNode::ALoop(..) => out.loop_arr(spec, j),
+                        _ => out.loop_out(spec, j, matches!(node, FNode::WLoop(..))),
+                    }
                 }
+                FNode::AVar(_) | FNode::Base(None) => out.node(*node),
+                array @ (FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..)) => out.node(array.reading(t)),
+                memory @ (FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
@@ -492,9 +563,9 @@ impl FGraph {
     /// then its count.
     fn reads(&self, id: u32) -> Vec<u32> {
         match self.nodes[id as usize] {
-            FNode::Loop(l, _) | FNode::WLoop(l, _) => {
+            FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
                 let spec = &self.loops[l as usize];
-                spec.init.iter().copied().chain(spec.count).collect()
+                spec.init.iter().chain(&spec.ainit).copied().chain(spec.count).collect()
             }
             node => node.reads(),
         }
@@ -523,7 +594,7 @@ impl FGraph {
         // The nodes of each loop: all are kept where one is needed.
         let mut of_loop: HashMap<u32, Vec<u32>> = HashMap::new();
         for (id, node) in self.nodes.iter().enumerate() {
-            if let FNode::Loop(l, _) | FNode::WLoop(l, _) = *node {
+            if let FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) = *node {
                 of_loop.entry(l).or_default().push(id as u32);
             }
         }
@@ -538,7 +609,7 @@ impl FGraph {
                 continue;
             }
             let first_of_loop = match self.nodes[id as usize] {
-                FNode::Loop(l, _) | FNode::WLoop(l, _) => {
+                FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
                     stack.extend(of_loop[&l].iter().copied());
                     of_loop[&l][0] == id
                 }
@@ -604,7 +675,11 @@ impl FGraph {
             to[id as usize] = at as u32;
         }
         let mut out = FGraph { tables: self.tables.clone(), ..FGraph::over(self.modulus) };
-        out.loops = self.loops.iter().map(|spec| LoopSpec { body: spec.body, count: spec.count.map(|c| to[c as usize]), init: spec.init.iter().map(|&i| to[i as usize]).collect() }).collect();
+        out.loops = self
+            .loops
+            .iter()
+            .map(|spec| LoopSpec { body: spec.body, count: spec.count.map(|c| to[c as usize]), init: spec.init.iter().map(|&i| to[i as usize]).collect(), ainit: spec.ainit.iter().map(|&i| to[i as usize]).collect() })
+            .collect();
         for &id in &sequence {
             let node = match self.nodes[id as usize].reading(|a| to[a as usize]) {
                 FNode::Add(a, b) => FNode::Add(a.min(b), a.max(b)),
@@ -619,7 +694,7 @@ impl FGraph {
 
     /// Some node branches or loops on an input, so the code is not one straight run.
     pub fn structured(&self) -> bool {
-        self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..) | FNode::WLoop(..)))
+        self.nodes.iter().any(|node| matches!(node, FNode::Ite(..) | FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)))
     }
 
     /// Value of every node for the given calldata, which reads as zeros past its end.
@@ -651,7 +726,9 @@ impl FGraph {
                 FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
-                FNode::Hash(..) | FNode::HashOf(..) => panic!("a hash is not evaluated here"),
+                FNode::Hash(..) | FNode::HashOf(..) | FNode::HashArr(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
+                FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) => panic!("arrays are not evaluated here"),
+                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
                     Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
                     _ => U256::ZERO,
@@ -725,6 +802,14 @@ impl FGraph {
 /// asks that the loop node `node` is a component of did not fail, and
 /// `ranif:c:node` asks it only where node `c` is not zero. A `P hex` line before them all names the modulus, where it
 /// is not the one a kernel has by default.
+///
+/// Arrays: `anew n v`, `aset a i v`, `aite c x y`, `aget a i`, `alen a` and
+/// `AV j` for an array parameter; `harr a start count width` for the hash
+/// of entries; `XL body count kind j init... | ainit...` for what a loop
+/// with arrays in its state ends in, `kind` being `r` for a residue, `w`
+/// for a word and `a` for an array, and `xcall body kind j args... |
+/// aargs...` the same of a function; and in a body an `AN anext...` line
+/// before its `N` line, the next arrays or the arrays returned.
 pub struct Parsed {
     pub graph: FGraph,
     pub outputs: Vec<u32>,
@@ -777,6 +862,7 @@ pub fn parse(text: &str) -> Parsed {
     // What the body being read requires, and its stop.
     let mut asked: Vec<(u32, Vec<u8>)> = Vec::new();
     let mut stop: Option<u32> = None;
+    let mut anext: Vec<u32> = Vec::new();
     // The kernel's own graph and positions, set aside while a body is read.
     let mut outer: Option<(FGraph, Vec<u32>)> = None;
     for line in text.lines() {
@@ -794,7 +880,7 @@ pub fn parse(text: &str) -> Parsed {
             "N" => {
                 let next = (0..args.len()).map(at).collect();
                 let (kernel, positions) = outer.take().expect("N without B");
-                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next, requires: std::mem::take(&mut asked), stop: stop.take() });
+                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next, anext: std::mem::take(&mut anext), requires: std::mem::take(&mut asked), stop: stop.take() });
                 here = positions;
                 continue;
             }
@@ -843,16 +929,39 @@ pub fn parse(text: &str) -> Parsed {
             }
             "L" => {
                 let init = (3..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: Some(at(1)), init }, number(2), false)
+                graph.loop_out(LoopSpec { body: number(0), count: Some(at(1)), init, ainit: Vec::new() }, number(2), false)
             }
             "WL" => {
                 let init = (3..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: Some(at(1)), init }, number(2), true)
+                graph.loop_out(LoopSpec { body: number(0), count: Some(at(1)), init, ainit: Vec::new() }, number(2), true)
             }
             // A function's result: the body, which result, then the arguments.
             "call" | "wcall" => {
                 let init = (2..args.len()).map(at).collect();
-                graph.loop_out(LoopSpec { body: number(0), count: None, init }, number(1), kind == "wcall")
+                graph.loop_out(LoopSpec { body: number(0), count: None, init, ainit: Vec::new() }, number(1), kind == "wcall")
+            }
+            // With arrays: the words, a bar, the arrays.
+            "XL" | "xcall" => {
+                let from = if kind == "XL" { 4 } else { 3 };
+                let bar = args.iter().position(|&arg| arg == "|").expect("a bar before the arrays");
+                let spec = LoopSpec { body: number(0), count: (kind == "XL").then(|| at(1)), init: (from..bar).map(at).collect(), ainit: (bar + 1..args.len()).map(at).collect() };
+                let j = number(from - 1);
+                match args[from - 2] {
+                    "a" => graph.loop_arr(spec, j),
+                    out => graph.loop_out(spec, j, out == "w"),
+                }
+            }
+            "AV" => graph.node(FNode::AVar(number(0))),
+            "anew" => graph.node(FNode::ANew(at(0), at(1))),
+            "aset" => graph.node(FNode::ASet(at(0), at(1), at(2))),
+            "aite" => graph.node(FNode::AIte(at(0), at(1), at(2))),
+            "aget" => graph.node(FNode::AGet(at(0), at(1))),
+            "alen" => graph.node(FNode::ALen(at(0))),
+            "harr" => graph.node(FNode::HashArr(at(0), at(1), at(2), number(3))),
+            "AN" => {
+                assert!(outer.is_some(), "next arrays outside a body");
+                anext = (0..args.len()).map(at).collect();
+                continue;
             }
             "WV" => graph.node(FNode::WVar(number(0))),
             "read" => graph.node(FNode::Read(at(0))),
@@ -962,6 +1071,32 @@ impl FGraph {
                     let entries: Vec<String> = self.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
                     format!("K {mask} {j} {}\n", entries.join(" "))
                 }
+                FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) if matches!(node, FNode::ALoop(..)) || !self.loops[l as usize].ainit.is_empty() => {
+                    let spec = &self.loops[l as usize];
+                    let list = |nodes: &[u32]| nodes.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" ");
+                    let kind = match node {
+                        FNode::ALoop(..) => "a",
+                        FNode::WLoop(..) => "w",
+                        _ => "r",
+                    };
+                    match spec.count {
+                        Some(count) => format!("XL {} {count} {kind} {j} {} | {}\n", spec.body, list(&spec.init), list(&spec.ainit)),
+                        None => format!("xcall {} {kind} {j} {} | {}\n", spec.body, list(&spec.init), list(&spec.ainit)),
+                    }
+                }
+                FNode::ALoop(..) => unreachable!("an array of a loop is written above"),
+                FNode::AVar(j) => format!("AV {j}\n"),
+                FNode::ANew(n, v) => format!("anew {n} {v}\n"),
+                FNode::ASet(a, i, v) => format!("aset {a} {i} {v}\n"),
+                FNode::AIte(c, x, y) => format!("aite {c} {x} {y}\n"),
+                FNode::AGet(a, i) => format!("aget {a} {i}\n"),
+                FNode::ALen(a) => format!("alen {a}\n"),
+                FNode::HashArr(a, start, count, width) => format!("harr {a} {start} {count} {width}\n"),
+                FNode::MLoad(a) => format!("mload {a}\n"),
+                FNode::MStore(a, v, base) => format!("mstore {a} {v} {base}\n"),
+                FNode::Base(None) => "base\n".to_string(),
+                FNode::Base(Some(end)) => format!("base {end}\n"),
+                FNode::HashMem(a, len) => format!("hashmem {a} {len}\n"),
                 FNode::Loop(l, j) | FNode::WLoop(l, j) => {
                     let spec = &self.loops[l as usize];
                     let init: Vec<String> = spec.init.iter().map(|i| i.to_string()).collect();

@@ -17,8 +17,14 @@
 //! a hint, and not from the source's own (`Shared::with_hint`): no node of
 //! the source became a word of it, and its certificate is `hint.rs`'s.
 //!
+//! A kernel that keeps arrays is lowered with them as memory
+//! (`arrays::flatten`), and its text here is of that: `mload`, `mstore`,
+//! `base` and `hashmem` lines, and an `arr` entry for each node of the
+//! source that is an array or reads one. No checker reads those yet.
+//!
 //! Nothing here is checked: the Lean checker reads what this writes.
 
+use crate::arrays;
 use crate::graph::{hashed, Body, FGraph, FNode};
 use crate::hint;
 use crate::lower::{LOp, Lowered, Numbering, Numbers};
@@ -75,20 +81,36 @@ impl Shared {
             .iter()
             .map(|body| {
                 // What a turn asks and its stop are kept as what it leaves is.
-                let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).collect();
+                let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).collect();
                 let (graph, to) = copy(&body.graph, &roots, &roots[..body.requires.len()], fold != AtOnce::Nowhere);
                 let requires = body.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
-                (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), requires, stop: body.stop.map(|s| to[s as usize]), graph }, to)
+                (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), anext: body.anext.iter().map(|&n| to[n as usize]).collect(), requires, stop: body.stop.map(|s| to[s as usize]), graph }, to)
             })
             .unzip();
+        let requires: Vec<(u32, Vec<u8>)> = requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
+        let copy = Shared { outputs: outputs.iter().map(|&o| to[o as usize]).collect(), requires, graph, to, hinted: vec![false; bodies.len()], bodies, body_to };
+        copy.flat()
+    }
+
+    /// The copy with its arrays as memory, where it has any: what is
+    /// lowered then.
+    fn flat(self) -> Shared {
+        if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
+            return self;
+        }
+        let flat = arrays::flatten(&self.graph, &self.bodies, &self.requires).unwrap_or_else(|why| {
+            eprintln!("not laid out: {why}");
+            std::process::exit(1)
+        });
+        let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| flat[t as usize]).collect() };
         Shared {
-            outputs: outputs.iter().map(|&o| to[o as usize]).collect(),
-            requires: requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect(),
-            graph,
-            to,
-            hinted: vec![false; bodies.len()],
-            bodies,
-            body_to,
+            outputs: through(&self.outputs, &flat.to),
+            requires: self.requires.iter().map(|(r, data)| (flat.to[*r as usize], data.clone())).collect(),
+            to: through(&self.to, &flat.to),
+            body_to: self.body_to.iter().zip(&flat.body_to).map(|(to, flat)| through(to, flat)).collect(),
+            graph: flat.graph,
+            bodies: flat.bodies,
+            hinted: self.hinted,
         }
     }
 
@@ -158,6 +180,10 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::HashAt([_, _, _, _, m0, m1]) => ("keccak", vec![m0, m1]),
         LOp::Size => ("size", vec![]),
         LOp::Value => ("value", vec![]),
+        LOp::MLoad(a) => ("mload", vec![a]),
+        LOp::MStore(a, v, base) => ("mstore", vec![a, v, base]),
+        LOp::Base(end) => ("base", end.into_iter().collect()),
+        LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
         _ => return None,
     })
 }
@@ -406,7 +432,10 @@ impl Side<'_> {
             let Some(ops) = ops_of.get(&self.to[s as usize]) else { continue };
             for &i in ops {
                 let (w, bound) = (self.node[i as usize], low.bound[i as usize]);
-                let entry = if let Some((kept, gone)) = self.folded_into(s) {
+                let array = matches!(source, FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..));
+                let entry = if array {
+                    cert.emit(format!("{w} arr {s} |"))
+                } else if let Some((kept, gone)) = self.folded_into(s) {
                     // The operand's word is this node's too: its sum, by the
                     // node's definition and the constant the other operand is.
                     let from = cert.entry(kept, i);
