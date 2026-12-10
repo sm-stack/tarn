@@ -53,7 +53,10 @@ each was measured.
   taken and where it is not; `ways <offset> <place>:<n> ...` for a JUMP
   by a table, the same for each place it leads to; `revert <offset> <n>
   <m>` for the JUMPI of a requirement, the gas of the costlier path up
-  to it and with it, and of the revert's own code.
+  to it and with it, and of the revert's own code. A code that keeps
+  arrays says `grows`, memory as long as a call says, whose cost is
+  then not compared; and `hash <offset>` for a KECCAK256 over an
+  array, counted at 30 whatever words it takes.
 - `evmrun diff` holds each call of its second code to that file where
   one lies beside it, so no input of a `diff` is left out: a call that
   returns must cost the costlier path less what its sides and ways say,

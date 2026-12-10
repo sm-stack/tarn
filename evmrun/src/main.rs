@@ -52,7 +52,13 @@
 //!                                                             a table, the same for each place it
 //!                                                             goes; `revert <offset> <n> <m>` for a
 //!                                                             requirement, the gas up to its JUMPI
-//!                                                             not taken and of the revert after it.
+//!                                                             not taken and of the revert after it;
+//!                                                             `grows` where the code keeps arrays as
+//!                                                             long as a call says, so that memory's
+//!                                                             cost is no one figure and is not
+//!                                                             compared; `hash <offset>` for a
+//!                                                             KECCAK256 over an array, counted at 30
+//!                                                             whatever words it takes.
 //!                                                             Every call must cost what the model
 //!                                                             says of the way it took, memory apart:
 //!                                                             one that returns the costlier path
@@ -429,6 +435,12 @@ struct Model {
     /// By the place of a requirement's JUMPI: the gas up to it and with
     /// it, and of the revert that follows.
     reverts: HashMap<usize, (i64, i64)>,
+    /// The code keeps arrays as long as a call says (`grows`): what a call
+    /// pays for memory is then not held to the model's figure.
+    grows: bool,
+    /// The place of each KECCAK256 over an array's entries (`hash`): it
+    /// is counted at 30, the words it takes being the call's.
+    hashes: HashSet<usize>,
 }
 
 /// What the calls run so far came to beside a model.
@@ -452,12 +464,15 @@ impl Model {
         let number = |word: &str| -> i64 { word.parse().unwrap_or_else(|_| panic!("{figures}: {word}")) };
         let (mut gas, mut memory, mut loops) = (None, None, Vec::new());
         let (mut sides, mut ways, mut reverts) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let (mut grows, mut hashes) = (false, HashSet::new());
         for line in text.lines() {
             let parts: Vec<&str> = line.split_whitespace().collect();
             match parts[..] {
                 ["gas", said] => gas = Some(number(said)),
                 ["memory", said] => memory = Some(number(said)),
                 ["turn", at, said] => loops.push((number(at) as usize, number(said))),
+                ["grows"] => grows = true,
+                ["hash", at] => drop(hashes.insert(number(at) as usize)),
                 ["side", at, taken, other] => drop(sides.insert(number(at) as usize, (number(taken), number(other)))),
                 ["revert", at, upto, tail] => drop(reverts.insert(number(at) as usize, (number(upto), number(tail)))),
                 ["ways", at, ref places @ ..] => {
@@ -467,7 +482,7 @@ impl Model {
                 _ => panic!("{figures}: {line}"),
             }
         }
-        Model { figures: figures.to_string(), gas: gas.expect("a gas line"), memory, loops, sides, ways, reverts }
+        Model { figures: figures.to_string(), gas: gas.expect("a gas line"), memory, loops, sides, ways, reverts, grows, hashes }
     }
 
     fn tally(&self) -> Tally {
@@ -495,7 +510,11 @@ impl Model {
         let mut failed: Option<(usize, i64, i64, i64)> = None;
         for (i, &(pc, op, gas)) in profile.steps.iter().enumerate() {
             let memory = memory_gas(profile.memory[i]);
-            spent += if op == 0x0a { 60 } else { gas as i64 - (memory - paid) };
+            spent += match op {
+                0x0a => 60,
+                0x20 if self.hashes.contains(&pc) => 30,
+                _ => gas as i64 - (memory - paid),
+            };
             paid = memory;
             let next = profile.steps.get(i + 1).map(|step| step.0);
             let jumped = next.is_some_and(|next| next != pc + 1);
@@ -553,7 +572,7 @@ impl Model {
         if run != model {
             tally.wrong.push(format!("call {n} returns: {run} at the costlier way's price, the model {model} ({less} less by the ways it took, {beyond} for its turns)"));
         }
-        if self.memory.is_some_and(|memory| paid > memory) {
+        if !self.grows && self.memory.is_some_and(|memory| paid > memory) {
             tally.wrong.push(format!("call {n} pays {paid} for memory, the model {} at most", self.memory.unwrap_or(0)));
         }
     }
@@ -608,7 +627,7 @@ fn cost_model(code: &str, figures: &str, words: usize, count: usize, rest: &[Str
             tally.wrong.push(format!("no call takes the loop at {pc} one turn"));
         }
     }
-    if tally.returned > 0 && model.memory.is_some_and(|memory| tally.memory != memory) {
+    if tally.returned > 0 && !model.grows && model.memory.is_some_and(|memory| tally.memory != memory) {
         tally.wrong.push(format!("memory is {} in the model and {} in the call that pays most for it", model.memory.unwrap_or(0), tally.memory));
     }
     if tally.dearest == 0 && any.is_empty() {
