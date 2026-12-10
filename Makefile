@@ -10,14 +10,27 @@
 #         the lines of its directory's `regen` that run `adder lean`, and
 #         any artifact that differs said. Needs the graphs a `regen` left
 #         under `out/`. A directory with no such line has nothing the
-#         optimizer lays out (`tests/meaning`). About half an hour;
-#         `DIRS="tests/do tests/hash"` for some. Not part of check.
+#         optimizer lays out (`tests/meaning`). `DIRS="tests/do tests/hash"`
+#         for some. Not part of check.
+#
+# The directories of `rules` and of `check` are checked `CHECK_JOBS` at a
+# time (2) and those of `rerun` laid out `RERUN_JOBS` at a time (4), each
+# into a log of its own, `target/check/<directory>.log` and
+# `target/rerun/<directory>.out`. One that fails ends the run, after
+# those already started, with the end of its log.
 
 EXAMPLES := $(wildcard examples/*)
 TESTS    := $(wildcard tests/*)
 HELDOUT  := $(patsubst %/Makefile,%,$(wildcard .context/heldout/*/Makefile))
+ALL      := $(TESTS) $(EXAMPLES)
 
-.PHONY: build test lean rules check heldout rerun
+CHECK_JOBS ?= 2
+RERUN_JOBS ?= 4
+# Each `lake build` starts several of Lean: with two directories at once
+# the threads of each are held to this.
+export LEAN_NUM_THREADS ?= 3
+
+.PHONY: build test lean rules check heldout rerun $(addprefix check@,$(ALL)) $(addprefix rerun@,$(ALL) $(HELDOUT))
 
 build:
 	cargo build --release --workspace
@@ -32,24 +45,42 @@ lean:
 rules: build test lean
 	./target/release/adder opcodes > target/opcodes.txt
 	cd formal && lake env lean --run Opcodes.lean | diff ../target/opcodes.txt -
-	for dir in $(TESTS); do $(MAKE) -C $$dir check || exit 1; done
+	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(TESTS))
 
 check: rules
-	for dir in $(EXAMPLES); do $(MAKE) -C $$dir check || exit 1; done
+	@$(MAKE) -j$(CHECK_JOBS) $(addprefix check@,$(EXAMPLES))
+
+# One directory's check, into its log. The directory's own make is given
+# one job, so that what its `check` lists runs in the order written.
+$(addprefix check@,$(ALL)): check@%:
+	@mkdir -p target/check
+	@echo "$*: check started"
+	@$(MAKE) -j1 -C $* check > target/check/$(subst /,-,$*).log 2>&1 \
+	  || { echo "failed in $*, the end of target/check/$(subst /,-,$*).log:"; tail -30 target/check/$(subst /,-,$*).log; exit 1; }
+	@echo "$*: check passed"
+
+# A directory whose Lake package requires another's by a path is checked
+# after that one, where both are of the tests or both of the examples:
+# two builds of one package at once may each write its files.
+requires = $(patsubst $(CURDIR)/%/formal,%,$(abspath $(addprefix $(1)/formal/,$(shell sed -n 's/^path *= *"\(.*\)"/\1/p' $(1)/formal/lakefile.toml))))
+beside   = $(if $(filter $(1),$(TESTS)),$(TESTS),$(EXAMPLES))
+$(foreach d,$(ALL),$(eval check@$(d): $(addprefix check@,$(filter $(call beside,$(d)),$(call requires,$(d))))))
 
 heldout: build
 	for dir in $(HELDOUT); do $(MAKE) -C $$dir check || exit 1; done
 
+rerun: build
+	@$(MAKE) -j$(RERUN_JOBS) $(addprefix rerun@,$(or $(DIRS),$(ALL)))
+	@if git status --short -- $(or $(DIRS),$(ALL)) | grep -E '^.[MD] .*artifacts/'; \
+	  then echo "an artifact differs"; exit 1; else echo "every artifact is rebuilt byte for byte"; fi
+
 # The lines are read from each Makefile, so a kernel added to a `regen`
 # is rerun here with the options it is built with. An artifact that is
 # new, not yet committed, is none that differs.
-rerun: build
-	@for dir in $(or $(DIRS),$(TESTS) $(EXAMPLES)); do \
-	  $(MAKE) -n -C $$dir regen 2>/dev/null | sed -e ':a' -e '/\$$/N; s/\\n//; ta' \
-	    | grep -E 'adder lean|^rm -f artifacts/' > target/rerun.sh; \
-	  echo "$$dir: $$(grep -c 'adder lean' target/rerun.sh) lines of the optimizer"; \
-	  (cd $$dir && sh -e $(CURDIR)/target/rerun.sh > $(CURDIR)/target/rerun.out 2>&1) \
-	    || { echo "failed in $$dir:"; tail -3 target/rerun.out; exit 1; }; \
-	done
-	@if git status --short -- $(or $(DIRS),$(TESTS) $(EXAMPLES)) | grep -E '^.[MD] .*artifacts/'; \
-	  then echo "an artifact differs"; exit 1; else echo "every artifact is rebuilt byte for byte"; fi
+$(addprefix rerun@,$(ALL) $(HELDOUT)): rerun@%:
+	@mkdir -p target/rerun
+	@$(MAKE) -j1 -n -C $* regen 2>/dev/null | sed -e ':a' -e '/\$$/N; s/\\n//; ta' \
+	  | grep -E 'adder lean|^rm -f artifacts/' > target/rerun/$(subst /,-,$*).sh; true
+	@echo "$*: $$(grep -c 'adder lean' target/rerun/$(subst /,-,$*).sh) lines of the optimizer"
+	@(cd $* && sh -e $(CURDIR)/target/rerun/$(subst /,-,$*).sh) > target/rerun/$(subst /,-,$*).out 2>&1 \
+	  || { echo "failed in $*, the end of target/rerun/$(subst /,-,$*).out:"; tail -10 target/rerun/$(subst /,-,$*).out; exit 1; }
