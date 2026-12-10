@@ -25,3 +25,4 @@ import Adder.KernelProps
 import Adder.Region
 import Adder.ArrLoop
 import Adder.RegionTest
+import Adder.GenArr

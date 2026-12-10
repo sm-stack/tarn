@@ -145,6 +145,57 @@ def exportGraph {α : Type} [Exports α] (k : α) : IO Unit :=
   | .ok g => g.print
   | .error why => throw (IO.userError why)
 
+def outText : Kernel.Out → String
+  | .res j => s!"r {j}"
+  | .word j => s!"w {j}"
+  | .arr j => s!"a {j}"
+
+/-- A node's line where a kernel keeps arrays: the lines above, and one
+    for a loop or a call with arrays in its state, for an array made, set,
+    chosen, a parameter, read or counted, and for the hash of the entries
+    of one. -/
+def exportArrayNode : Kernel.Node → Except String String
+  | .loop b count init [] (.res j) => pure s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
+  | .loop b count init [] (.word j) => pure s!"WL {b} {count} {j} {" ".intercalate (init.map toString)}"
+  | .loop b count init ainit out =>
+    pure s!"XL {b} {count} {outText out} {" ".intercalate (init.map toString)} | {" ".intercalate (ainit.map toString)}"
+  | .call f args [] (.res j) => pure s!"call {f} {j} {" ".intercalate (args.map toString)}"
+  | .call f args [] (.word j) => pure s!"wcall {f} {j} {" ".intercalate (args.map toString)}"
+  | .call f args aargs out =>
+    pure s!"xcall {f} {outText out} {" ".intercalate (args.map toString)} | {" ".intercalate (aargs.map toString)}"
+  | .anew n v => pure s!"anew {n} {v}"
+  | .aset a i v => pure s!"aset {a} {i} {v}"
+  | .aite c x y => pure s!"aite {c} {x} {y}"
+  | .avar j => pure s!"AV {j}"
+  | .aget a i => pure s!"aget {a} {i}"
+  | .alen a => pure s!"alen {a}"
+  | .hashOf [.arr a start count width] => pure s!"harr {a} {start} {count} {width}"
+  | n => exportKernelNode n
+
+/-- Print a kernel that keeps arrays for the optimizer: a body's arrays
+    after a turn on an `AN` line before its `N`. Its bodies ask nothing,
+    and it asks only that nodes be nonzero. -/
+def exportArrays (k : Kernel.Compiled) : IO Unit := do
+  let put (n : Kernel.Node) : IO Unit :=
+    match exportArrayNode n with
+    | .ok line => IO.println line
+    | .error why => throw (IO.userError why)
+  if k.modulus != Compiled.empty.modulus then
+    IO.println s!"P {hexDigits k.modulus}"
+  for b in k.bodies do
+    unless b.requires.isEmpty do throw (IO.userError "a body that keeps arrays and asks is not laid out")
+    IO.println "B"
+    for n in b.nodes do put n
+    if let some s := b.stop then IO.println s!"stop {s}"
+    if !b.anext.isEmpty then IO.println ("AN " ++ " ".intercalate (b.anext.map toString))
+    IO.println ("N " ++ " ".intercalate (b.next.map toString))
+  for n in k.nodes do put n
+  IO.println ("O " ++ " ".intercalate (k.outs.map toString))
+  if Kernel.upReqs (Kernel.downReqs k.requires) != k.requires then
+    throw (IO.userError "the graph text has no line for what a kernel that keeps arrays asks beyond nodes that are nonzero")
+  let asks := (Kernel.downReqs k.requires).map askText
+  if !asks.isEmpty then IO.println ("Q " ++ " ".intercalate asks)
+
 /-- Print a contract for the optimizer: each function's selector on an `X`
     line, then the function as `exportGraph` prints it. -/
 def exportContract {α : Type} [Exports α] (fs : List (Nat × α)) : IO Unit := do

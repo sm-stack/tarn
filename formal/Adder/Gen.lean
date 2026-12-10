@@ -1555,6 +1555,11 @@ structure Written where
       where its two sides end, the side taken first, and the state they
       are read as at the join. -/
   forks : List (Option Nat × Nat × CState × CState × CState) := []
+  /-- Of a kernel that keeps arrays (`GenArr`): each check of something
+      wrong that the checker refuses, under the rule and what was changed. -/
+  mutants : List (String × String) := []
+  /-- Of the same: the rules for regions the code's instructions took. -/
+  took : List String := []
 
 abbrev GenM := StateT Written (Except String)
 
