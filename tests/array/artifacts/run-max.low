@@ -1,0 +1,50 @@
+B
+WV 0
+WV 1
+WV 2
+AV 0
+wsub 0 2
+U 20
+wmul 5 4
+wadd 1 6
+read 7
+aset 3 4 8
+AN 9
+N 0 1
+B
+WV 0
+WV 1
+WV 2
+WV 3
+AV 0
+wsub 0 3
+aget 4 5
+U 0
+S 7 6
+S 6 1
+D 8 9
+aset 4 5 1
+S 1 6
+T 12 6 1
+U 1
+wadd 2 14
+T 8 15 2
+aite 10 11 4
+Z 8
+stop 18
+AN 17
+N 0 13 16
+W 36
+U 0
+U 100000000
+S 0 2
+anew 0 1
+U 44
+XL 0 0 a 0 0 5 | 4
+XL 1 0 w 1 0 1 1 | 6
+XL 1 0 w 2 0 1 1 | 6
+XL 1 0 a 0 0 1 1 | 6
+alen 9
+harr 9 1 10 32
+O 8 7 11
+Q 3

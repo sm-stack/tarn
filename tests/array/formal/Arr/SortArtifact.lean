@@ -2,6 +2,7 @@
 import Adder.Loop
 import Arr.Kernels
 import Adder.ArrLoop
+import Adder.RefineArr
 
 open Adder hiding Body Compiled Env Loops Node ReadsBelow Step applied bodyAt bodyAt_lt callEnv calledBelow_at calledOf_at den den_add den_call den_const den_eq den_hash den_input den_ite den_keccak den_loop den_mul den_neg den_num den_ofWord den_op den_pick den_read den_size den_value den_var den_wcall den_wloop den_word den_wvar eval evalFrom evalFrom_at evalFrom_prefix evalNode evalNode_congr graphOk graph_node holds_get loopEnv loopsBelow loopsBelow_at loopsOf loopsOf_at noEnv noLoops nodeAt nodeAt_lt outcomeOf turn turns
 open Adder.Kernel
@@ -680,15 +681,311 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   (fun _ _ => trivial))
   (fun f5 _ h5 => revert_in (outcomeOf_refused (Refused.here f5)) (arevert_sound ctx_ok revert5 h5)))
 
-/-! The upper check: the nodes the checks ran against are the kernel's. -/
+/-! The kernel's nodes and bodies, written out, and where each node is in
+the copy the checks above ran against. -/
 
-theorem nodes_same : Arr.sortUniqueK.nodes = lowNodes := by decide +kernel
+def srcNodes : List Node := [
+  .word 36,
+  .num 0x0,
+  .num 0x100000000,
+  .op .lt [0, 2],
+  .anew 0 1,
+  .num 0x44,
+  .loop 0 0 [0, 5] [4] (.arr 0),
+  .num 0x1,
+  .op .sub [0, 7],
+  .ite 0 8 1,
+  .loop 3 9 [0] [6] (.arr 0),
+  .loop 4 0 [0, 1] [10] (.word 1),
+  .loop 4 0 [0, 1] [10] (.arr 0),
+  .op .lt [11, 2],
+  .anew 11 1,
+  .loop 5 0 [0, 1] [12, 14] (.arr 1),
+  .alen 15,
+  .hashOf [.arr 15 1 16 32]]
 
-theorem bodies_same : Arr.sortUniqueK.bodies = lowBodies := by decide +kernel
+def srcBody0 : List Node := [
+  .wvar 0,
+  .wvar 1,
+  .wvar 2,
+  .avar 0,
+  .op .sub [0, 2],
+  .num 0x20,
+  .op .mul [5, 4],
+  .op .add [1, 6],
+  .read 7,
+  .aset 3 4 8]
 
-theorem outs_same : Arr.sortUniqueK.outs = ctx.outs := by decide +kernel
+def srcB0 : Body := ⟨srcBody0, [0, 1], [9], [], none⟩
 
-theorem reqs_same : Arr.sortUniqueK.requires = reqs := by decide +kernel
+def srcBody1 : List Node := [
+  .wvar 0,
+  .wvar 1,
+  .avar 0,
+  .num 0x1,
+  .op .sub [0, 3],
+  .aget 2 4,
+  .num 0x0,
+  .op .lt [6, 0],
+  .op .lt [1, 5],
+  .op .and [7, 8],
+  .aset 2 0 5,
+  .ite 9 4 0,
+  .aite 9 10 2,
+  .op .iszero [9]]
+
+def srcB1 : Body := ⟨srcBody1, [11, 1], [12], [], (some 13)⟩
+
+def srcBody2 : List Node := [
+  .wvar 0,
+  .wvar 1,
+  .avar 0,
+  .loop 1 0 [0, 1] [2] (.word 0),
+  .loop 1 0 [0, 1] [2] (.arr 0)]
+
+def srcB2 : Body := ⟨srcBody2, [3], [4], [], none⟩
+
+def srcBody3 : List Node := [
+  .wvar 0,
+  .wvar 1,
+  .avar 0,
+  .op .sub [0, 1],
+  .aget 2 3,
+  .call 2 [3, 4] [2] (.word 0),
+  .call 2 [3, 4] [2] (.arr 0),
+  .aset 6 5 4]
+
+def srcB3 : Body := ⟨srcBody3, [0], [7], [], none⟩
+
+def srcBody4 : List Node := [
+  .wvar 0,
+  .wvar 1,
+  .wvar 2,
+  .avar 0,
+  .op .sub [0, 2],
+  .aget 3 4,
+  .num 0x1,
+  .op .sub [4, 6],
+  .aget 3 7,
+  .op .iszero [4],
+  .op .eq [5, 8],
+  .op .iszero [10],
+  .op .or [9, 11],
+  .op .add [1, 12]]
+
+def srcB4 : Body := ⟨srcBody4, [0, 13], [3], [], none⟩
+
+def srcBody5 : List Node := [
+  .wvar 0,
+  .wvar 1,
+  .wvar 2,
+  .avar 0,
+  .avar 1,
+  .op .sub [0, 2],
+  .aget 3 5,
+  .num 0x1,
+  .op .sub [5, 7],
+  .aget 3 8,
+  .op .iszero [5],
+  .op .eq [6, 9],
+  .op .iszero [11],
+  .op .or [10, 12],
+  .aset 4 1 6,
+  .op .add [1, 13],
+  .aite 13 14 4]
+
+def srcB5 : Body := ⟨srcBody5, [0, 15], [3, 16], [], none⟩
+
+def srcBodies : List Body := [srcB0, srcB1, srcB2, srcB3, srcB4, srcB5]
+
+def srcT : Trie Node :=
+  (.node (some (.word 36)) (.node (some (.num 0x0)) (.node (some (.op .lt [0, 2])) (.node (some (.num 0x1)) (.node (some (.loop 5 0 [0, 1] [12, 14] (.arr 1))) .nil .nil) .nil) (.node (some (.loop 4 0 [0, 1] [10] (.word 1))) .nil .nil)) (.node (some (.num 0x44)) (.node (some (.ite 0 8 1)) (.node (some (.hashOf [.arr 15 1 16 32])) .nil .nil) .nil) (.node (some (.op .lt [11, 2])) .nil .nil))) (.node (some (.num 0x100000000)) (.node (some (.anew 0 1)) (.node (some (.op .sub [0, 7])) (.node (some (.alen 15)) .nil .nil) .nil) (.node (some (.loop 4 0 [0, 1] [10] (.arr 0))) .nil .nil)) (.node (some (.loop 0 0 [0, 5] [4] (.arr 0))) (.node (some (.loop 3 9 [0] [6] (.arr 0))) .nil .nil) (.node (some (.anew 11 1)) .nil .nil))))
+
+def srcT0 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.avar 0)) (.node (some (.op .add [1, 6])) .nil .nil) .nil) (.node (some (.num 0x20)) (.node (some (.aset 3 4 8)) .nil .nil) .nil)) (.node (some (.wvar 2)) (.node (some (.op .sub [0, 2])) (.node (some (.read 7)) .nil .nil) .nil) (.node (some (.op .mul [5, 4])) .nil .nil)))
+
+def srcT1 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.num 0x1)) (.node (some (.op .lt [6, 0])) .nil .nil) (.node (some (.ite 9 4 0)) .nil .nil)) (.node (some (.aget 2 4)) (.node (some (.op .and [7, 8])) .nil .nil) (.node (some (.op .iszero [9])) .nil .nil))) (.node (some (.avar 0)) (.node (some (.op .sub [0, 3])) (.node (some (.op .lt [1, 5])) .nil .nil) (.node (some (.aite 9 10 2)) .nil .nil)) (.node (some (.num 0x0)) (.node (some (.aset 2 0 5)) .nil .nil) .nil)))
+
+def srcT2 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.loop 1 0 [0, 1] [2] (.word 0))) .nil .nil) .nil) (.node (some (.avar 0)) (.node (some (.loop 1 0 [0, 1] [2] (.arr 0))) .nil .nil) .nil))
+
+def srcT3 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.op .sub [0, 1])) (.node (some (.aset 6 5 4)) .nil .nil) .nil) (.node (some (.call 2 [3, 4] [2] (.word 0))) .nil .nil)) (.node (some (.avar 0)) (.node (some (.aget 2 3)) .nil .nil) (.node (some (.call 2 [3, 4] [2] (.arr 0))) .nil .nil)))
+
+def srcT4 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.avar 0)) (.node (some (.op .sub [4, 6])) .nil .nil) (.node (some (.op .iszero [10])) .nil .nil)) (.node (some (.aget 3 4)) (.node (some (.op .iszero [4])) .nil .nil) (.node (some (.op .add [1, 12])) .nil .nil))) (.node (some (.wvar 2)) (.node (some (.op .sub [0, 2])) (.node (some (.aget 3 7)) .nil .nil) (.node (some (.op .or [9, 11])) .nil .nil)) (.node (some (.num 0x1)) (.node (some (.op .eq [5, 8])) .nil .nil) .nil)))
+
+def srcT5 : Trie Node :=
+  (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.avar 0)) (.node (some (.num 0x1)) (.node (some (.op .add [1, 13])) .nil .nil) .nil) (.node (some (.op .eq [6, 9])) .nil .nil)) (.node (some (.op .sub [0, 2])) (.node (some (.aget 3 8)) .nil .nil) (.node (some (.op .or [10, 12])) .nil .nil))) (.node (some (.wvar 2)) (.node (some (.avar 1)) (.node (some (.op .sub [5, 7])) (.node (some (.aite 13 14 4)) .nil .nil) .nil) (.node (some (.op .iszero [11])) .nil .nil)) (.node (some (.aget 3 5)) (.node (some (.op .iszero [5])) .nil .nil) (.node (some (.aset 4 1 6)) .nil .nil))))
+
+abbrev src : Ctx := ⟨srcT, 18, ctx.table, ctx.stop, ctx.code, [11, 17]⟩
+
+abbrev src0 : Ctx := ⟨srcT0, 10, ctx.table, ctx.stop, ctx.code, []⟩
+
+abbrev src1 : Ctx := ⟨srcT1, 14, ctx.table, ctx.stop, ctx.code, []⟩
+
+abbrev src2 : Ctx := ⟨srcT2, 5, ctx.table, ctx.stop, ctx.code, []⟩
+
+abbrev src3 : Ctx := ⟨srcT3, 8, ctx.table, ctx.stop, ctx.code, []⟩
+
+abbrev src4 : Ctx := ⟨srcT4, 14, ctx.table, ctx.stop, ctx.code, []⟩
+
+abbrev src5 : Ctx := ⟨srcT5, 17, ctx.table, ctx.stop, ctx.code, []⟩
+
+theorem src_ok : CtxOk srcNodes src := ⟨by decide +kernel, table_ok⟩
+
+theorem src0_ok : CtxOk srcBody0 src0 := ⟨by decide +kernel, table_ok⟩
+
+theorem srcAt0 : bodyAt srcBodies 0 = some srcB0 := rfl
+
+theorem src1_ok : CtxOk srcBody1 src1 := ⟨by decide +kernel, table_ok⟩
+
+theorem srcAt1 : bodyAt srcBodies 1 = some srcB1 := rfl
+
+theorem src2_ok : CtxOk srcBody2 src2 := ⟨by decide +kernel, table_ok⟩
+
+theorem srcAt2 : bodyAt srcBodies 2 = some srcB2 := rfl
+
+theorem src3_ok : CtxOk srcBody3 src3 := ⟨by decide +kernel, table_ok⟩
+
+theorem srcAt3 : bodyAt srcBodies 3 = some srcB3 := rfl
+
+theorem src4_ok : CtxOk srcBody4 src4 := ⟨by decide +kernel, table_ok⟩
+
+theorem srcAt4 : bodyAt srcBodies 4 = some srcB4 := rfl
+
+theorem src5_ok : CtxOk srcBody5 src5 := ⟨by decide +kernel, table_ok⟩
+
+theorem srcAt5 : bodyAt srcBodies 5 = some srcB5 := rfl
+
+/-- What the kernel asks. -/
+abbrev srcReqs : List Req := [.nonzero 3 [] [], .nonzero 13 [] []]
+
+def mapT : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (7)) (.node (some (15)) .nil .nil) .nil) (.node (some (11)) .nil .nil)) (.node (some (5)) (.node (some (9)) (.node (some (17)) .nil .nil) .nil) (.node (some (13)) .nil .nil))) (.node (some (2)) (.node (some (4)) (.node (some (8)) (.node (some (16)) .nil .nil) .nil) (.node (some (12)) .nil .nil)) (.node (some (6)) (.node (some (10)) .nil .nil) (.node (some (14)) .nil .nil))))
+
+def mapT0 : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (7)) .nil .nil) .nil) (.node (some (5)) (.node (some (9)) .nil .nil) .nil)) (.node (some (2)) (.node (some (4)) (.node (some (8)) .nil .nil) .nil) (.node (some (6)) .nil .nil)))
+
+def mapT1 : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (7)) .nil .nil) (.node (some (11)) .nil .nil)) (.node (some (5)) (.node (some (9)) .nil .nil) (.node (some (13)) .nil .nil))) (.node (some (2)) (.node (some (4)) (.node (some (8)) .nil .nil) (.node (some (12)) .nil .nil)) (.node (some (6)) (.node (some (10)) .nil .nil) .nil)))
+
+def mapT2 : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) .nil .nil) .nil) (.node (some (2)) (.node (some (4)) .nil .nil) .nil))
+
+def mapT3 : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (7)) .nil .nil) .nil) (.node (some (5)) .nil .nil)) (.node (some (2)) (.node (some (4)) .nil .nil) (.node (some (6)) .nil .nil)))
+
+def mapT4 : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (7)) .nil .nil) (.node (some (11)) .nil .nil)) (.node (some (5)) (.node (some (9)) .nil .nil) (.node (some (13)) .nil .nil))) (.node (some (2)) (.node (some (4)) (.node (some (8)) .nil .nil) (.node (some (12)) .nil .nil)) (.node (some (6)) (.node (some (10)) .nil .nil) .nil)))
+
+def mapT5 : Trie Nat :=
+  (.node (some (0)) (.node (some (1)) (.node (some (3)) (.node (some (7)) (.node (some (15)) .nil .nil) .nil) (.node (some (11)) .nil .nil)) (.node (some (5)) (.node (some (9)) .nil .nil) (.node (some (13)) .nil .nil))) (.node (some (2)) (.node (some (4)) (.node (some (8)) (.node (some (16)) .nil .nil) .nil) (.node (some (12)) .nil .nil)) (.node (some (6)) (.node (some (10)) .nil .nil) (.node (some (14)) .nil .nil))))
+
+/-- The arrays every turn of each body leaves as they were. -/
+def keeps : List (List Nat) := [[], [], [], [], [0], [0]]
+
+/-! The upper check: the copy computes the kernel. -/
+
+theorem upK_0 : nodesOkA keeps src ctx mapT 5 0 18 = true := by decide +kernel
+
+theorem covK : CovA keeps src ctx mapT 5 0 18 :=
+  covA_of upK_0
+
+theorem upB0_0 : nodesOkA keeps src0 inside0 mapT0 5 0 10 = true := by decide +kernel
+
+theorem covB0 : CovA keeps src0 inside0 mapT0 5 0 10 :=
+  covA_of upB0_0
+
+theorem upB1_0 : nodesOkA keeps src1 inside1 mapT1 5 0 14 = true := by decide +kernel
+
+theorem covB1 : CovA keeps src1 inside1 mapT1 5 0 14 :=
+  covA_of upB1_0
+
+theorem upB2_0 : nodesOkA keeps src2 inside2 mapT2 5 0 5 = true := by decide +kernel
+
+theorem covB2 : CovA keeps src2 inside2 mapT2 5 0 5 :=
+  covA_of upB2_0
+
+theorem upB3_0 : nodesOkA keeps src3 inside3 mapT3 5 0 8 = true := by decide +kernel
+
+theorem covB3 : CovA keeps src3 inside3 mapT3 5 0 8 :=
+  covA_of upB3_0
+
+theorem upB4_0 : nodesOkA keeps src4 inside4 mapT4 5 0 14 = true := by decide +kernel
+
+theorem covB4 : CovA keeps src4 inside4 mapT4 5 0 14 :=
+  covA_of upB4_0
+
+theorem upB5_0 : nodesOkA keeps src5 inside5 mapT5 5 0 17 = true := by decide +kernel
+
+theorem covB5 : CovA keeps src5 inside5 mapT5 5 0 17 :=
+  covA_of upB5_0
+
+theorem upEnds0 : endsOkA keeps inside0 mapT0 5 10 srcB0 lowB0 = true := by decide +kernel
+
+theorem upKeep0 : keepOkA keeps inside0 5 lowB0.anext (keptOf keeps 0) = true := by decide +kernel
+
+theorem upEntry0 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 0 :=
+  EntryA.of srcAt0 bodyAt0 src0_ok inside0_ok rfl rfl covB0 upEnds0 upKeep0
+
+theorem upEnds1 : endsOkA keeps inside1 mapT1 5 14 srcB1 lowB1 = true := by decide +kernel
+
+theorem upKeep1 : keepOkA keeps inside1 5 lowB1.anext (keptOf keeps 1) = true := by decide +kernel
+
+theorem upEntry1 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 1 :=
+  EntryA.of srcAt1 bodyAt1 src1_ok inside1_ok rfl rfl covB1 upEnds1 upKeep1
+
+theorem upEnds2 : endsOkA keeps inside2 mapT2 5 5 srcB2 lowB2 = true := by decide +kernel
+
+theorem upKeep2 : keepOkA keeps inside2 5 lowB2.anext (keptOf keeps 2) = true := by decide +kernel
+
+theorem upEntry2 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 2 :=
+  EntryA.of srcAt2 bodyAt2 src2_ok inside2_ok rfl rfl covB2 upEnds2 upKeep2
+
+theorem upEnds3 : endsOkA keeps inside3 mapT3 5 8 srcB3 lowB3 = true := by decide +kernel
+
+theorem upKeep3 : keepOkA keeps inside3 5 lowB3.anext (keptOf keeps 3) = true := by decide +kernel
+
+theorem upEntry3 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 3 :=
+  EntryA.of srcAt3 bodyAt3 src3_ok inside3_ok rfl rfl covB3 upEnds3 upKeep3
+
+theorem upEnds4 : endsOkA keeps inside4 mapT4 5 14 srcB4 lowB4 = true := by decide +kernel
+
+theorem upKeep4 : keepOkA keeps inside4 5 lowB4.anext (keptOf keeps 4) = true := by decide +kernel
+
+theorem upEntry4 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 4 :=
+  EntryA.of srcAt4 bodyAt4 src4_ok inside4_ok rfl rfl covB4 upEnds4 upKeep4
+
+theorem upEnds5 : endsOkA keeps inside5 mapT5 5 17 srcB5 lowB5 = true := by decide +kernel
+
+theorem upKeep5 : keepOkA keeps inside5 5 lowB5.anext (keptOf keeps 5) = true := by decide +kernel
+
+theorem upEntry5 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 5 :=
+  EntryA.of srcAt5 bodyAt5 src5_ok inside5_ok rfl rfl covB5 upEnds5 upKeep5
+
+theorem entries (cd : Call) : EntriesA μ cd keeps srcBodies lowBodies 6 :=
+  ((((((EntriesA.zero μ cd keeps srcBodies lowBodies).succ (upEntry0 cd)).succ (upEntry1 cd)).succ (upEntry2 cd)).succ (upEntry3 cd)).succ (upEntry4 cd)).succ (upEntry5 cd)
+
+/-- The copy's bodies compute what the kernel's do. -/
+theorem loops_same (cd : Call) :
+    loopsOf μ cd lowBodies = loopsOf μ cd srcBodies ∧ LoopsKeep keeps (loopsOf μ cd lowBodies) :=
+  loopsOf_same rfl (entries cd)
+
+theorem outs_up : wordsOkA mapT 18 src.outs ctx.outs = true := by decide +kernel
+
+theorem reqs_up : reqsOkA mapT 18 srcReqs reqs = true := by decide +kernel
+
+/-! The nodes the upper check ran against are the kernel's. -/
+
+theorem nodes_same : Arr.sortUniqueK.nodes = srcNodes := by decide +kernel
+
+theorem bodies_same : Arr.sortUniqueK.bodies = srcBodies := by decide +kernel
+
+theorem outs_same : Arr.sortUniqueK.outs = src.outs := by decide +kernel
+
+theorem reqs_same : Arr.sortUniqueK.requires = srcReqs := by decide +kernel
 
 /-- On every call the code does what the kernel says: it reverts where a
     requirement fails, and returns the outputs where none does. -/
@@ -699,6 +996,9 @@ theorem runs (cd : Call) :
   have h := run cd
   rw [show goal cd = outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from
     outcomeOf_laid μ cd (sem cd) 96 (caps cd) lowNodes ctx.outs reqs] at h
+  have e := arr_refine (μ := μ) (cd := cd) (L := sem cd) (env := noEnv) src_ok ctx_ok (loops_same cd).2
+    covK outs_up srcReqs reqs reqs_up
+  rw [← (loops_same cd).1, ← e]
   exact h
 
 end

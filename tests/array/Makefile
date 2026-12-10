@@ -5,11 +5,14 @@
 # power, the power a function) and `runMax` (a loop that stops, a store
 # under a choice). Each is written by hand as a kernel of `Kernel.lean`
 # beside the Lean function it is of, and held to Solidity written here
-# (`baseline/`).
+# (`baseline/`). `sortRead` and `runMaxRead` are the first and the last
+# once more, as a reader of the function would write the kernel: a node
+# for each time an entry is named, a choice of arrays over a choice, an
+# array read by its old name after a loop that only reads it.
 # A test of the rules for regions (`formal/Adder/Region.lean`,
-# `ArrLoop.lean`, `carr` in `Check.lean`) and of the generator for them
-# (`GenArr.lean`), not an example. The upper check is that the nodes the
-# checks ran against are the kernel's: nothing is shared or rewritten.
+# `ArrLoop.lean`, `carr` in `Check.lean`), of the upper check of a kernel
+# that keeps arrays (`RefineArr.lean`) and of the generator for both
+# (`GenArr.lean`), not an example.
 #
 # check   Lean proofs, tamper rejection, the EVM comparison and the cost
 #         model.
@@ -28,7 +31,7 @@ SORT    := 54ab6f1c
 LAYER   := 5be0e822
 BATCH   := b9e82f1c
 MAX     := 001b1f1c
-KERNELS := sort-unique layer batch-inv run-max
+KERNELS := sort-unique layer batch-inv run-max sort-read run-max-read
 BASE    := baseline/out-r500/Array.sol
 # The rules every one of the four takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk aforkOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -38,6 +41,19 @@ CHOICE  := ctest "an address under a choice's test" "a word to store under a cho
 CALL    := aenterOk abackOk
 # A second region after one whose length is no literal: `sortUnique`, `layer`.
 SECOND  := "the end of a region, where the next starts"
+# The upper check, of every one: a node under the map, what a body keeps
+# and leaves, the outputs, what is asked.
+UPPER   := sentOk keepOkA endsOkA wordsOkA reqsOkA
+# The module, the Lean file and the tamper file of each kernel.
+sort-unique  := Sort
+layer        := Layer
+batch-inv    := Batch
+run-max      := Max
+sort-read    := SortRead
+run-max-read := MaxRead
+# The files of a kernel's code, as the generator takes them.
+FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
+TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
@@ -59,11 +75,13 @@ lean:
 # refuses each again.
 tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
-	cd formal && $(GEN) sort-unique tamper Arr.SortTamper Arr.SortArtifact ../artifacts/sort-unique.hex ../artifacts/sort-unique.facts ../artifacts/sort-unique.plan SortTamper.lean $(EACH) $(CHOICE) $(CALL) $(SECOND)
-	cd formal && $(GEN) layer tamper Arr.LayerTamper Arr.LayerArtifact ../artifacts/layer.hex ../artifacts/layer.facts ../artifacts/layer.plan LayerTamper.lean $(EACH) $(SECOND)
-	cd formal && $(GEN) batch-inv tamper Arr.BatchTamper Arr.BatchArtifact ../artifacts/batch-inv.hex ../artifacts/batch-inv.facts ../artifacts/batch-inv.plan BatchTamper.lean $(EACH) $(CALL) achooseOk
-	cd formal && $(GEN) run-max tamper Arr.MaxTamper Arr.MaxArtifact ../artifacts/run-max.hex ../artifacts/run-max.facts ../artifacts/run-max.plan MaxTamper.lean $(EACH) $(CHOICE)
-	cd formal && lake env lean SortTamper.lean && lake env lean LayerTamper.lean && lake env lean BatchTamper.lean && lake env lean MaxTamper.lean
+	$(call TAMPERED,sort-unique) $(CHOICE) $(CALL) $(SECOND)
+	$(call TAMPERED,layer) $(SECOND)
+	$(call TAMPERED,batch-inv) $(CALL) achooseOk
+	$(call TAMPERED,run-max) $(CHOICE)
+	$(call TAMPERED,sort-read) $(CHOICE) $(CALL) $(SECOND) rootOf
+	$(call TAMPERED,run-max-read) $(CHOICE) mergeOk
+	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
 # to be 2^32 words long, on which code and baseline revert alike.
@@ -78,6 +96,9 @@ diff: tools
 	$(EVMRUN) diff $(BASE)/Layer.json artifacts/layer.hex 1 0 $(LAYER) in:out/words.txt
 	$(EVMRUN) diff $(BASE)/BatchInv.json artifacts/batch-inv.hex 1 0 $(BATCH) in:out/words.txt
 	$(EVMRUN) diff $(BASE)/RunMax.json artifacts/run-max.hex 1 0 $(MAX) in:out/words.txt
+	$(EVMRUN) diff $(BASE)/SortUnique.json artifacts/sort-read.hex 1 0 $(SORT) in:out/sort.txt
+	$(EVMRUN) diff $(BASE)/SortUnique.json artifacts/sort-read.hex 1 0 $(SORT) in:out/words.txt
+	$(EVMRUN) diff $(BASE)/RunMax.json artifacts/run-max-read.hex 1 0 $(MAX) in:out/words.txt
 	$(EVMRUN) diff $(BASE)/RunMax.json artifacts/run-max.hex 1 0 $(MAX) in:out/sort.txt
 
 # `batchInv`'s costlier path multiplies on every turn of its power, which
@@ -87,6 +108,8 @@ cost: diff
 	$(EVMRUN) cost artifacts/layer.hex artifacts/layer.gas 1 0 $(LAYER) in:out/words.txt
 	$(EVMRUN) cost artifacts/batch-inv.hex artifacts/batch-inv.gas 1 0 $(BATCH) in:out/words.txt path:any
 	$(EVMRUN) cost artifacts/run-max.hex artifacts/run-max.gas 1 0 $(MAX) in:out/words.txt
+	$(EVMRUN) cost artifacts/sort-read.hex artifacts/sort-read.gas 1 0 $(SORT) in:out/sort.txt
+	$(EVMRUN) cost artifacts/run-max-read.hex artifacts/run-max-read.gas 1 0 $(MAX) in:out/words.txt
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean
@@ -99,7 +122,4 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Arr.Kernels
-	cd formal && $(GEN) sort-unique structured Arr.SortArtifact ../artifacts/sort-unique.hex ../artifacts/sort-unique.facts ../artifacts/sort-unique.plan Arr/SortArtifact.lean
-	cd formal && $(GEN) layer structured Arr.LayerArtifact ../artifacts/layer.hex ../artifacts/layer.facts ../artifacts/layer.plan Arr/LayerArtifact.lean
-	cd formal && $(GEN) batch-inv structured Arr.BatchArtifact ../artifacts/batch-inv.hex ../artifacts/batch-inv.facts ../artifacts/batch-inv.plan Arr/BatchArtifact.lean
-	cd formal && $(GEN) run-max structured Arr.MaxArtifact ../artifacts/run-max.hex ../artifacts/run-max.facts ../artifacts/run-max.plan Arr/MaxArtifact.lean
+	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true

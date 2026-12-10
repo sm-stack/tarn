@@ -1,0 +1,107 @@
+B
+WV 0
+WV 1
+WV 2
+AV 0
+wsub 0 2
+U 20
+wmul 5 4
+wadd 1 6
+read 7
+aset 3 4 8
+AN 9
+N 0 1
+B
+WV 0
+WV 1
+AV 0
+U 1
+wsub 0 3
+aget 2 4
+U 0
+S 6 0
+S 1 5
+D 7 8
+aset 2 0 5
+T 9 4 0
+aite 9 10 2
+Z 9
+stop 13
+AN 12
+N 11 1
+B
+WV 0
+WV 1
+AV 0
+XL 1 0 w 0 0 1 | 2
+XL 1 0 a 0 0 1 | 2
+AN 4
+N 3
+B
+WV 0
+WV 1
+AV 0
+wsub 0 1
+aget 2 3
+xcall 2 w 0 3 4 | 2
+xcall 2 a 0 3 4 | 2
+aset 6 5 4
+AN 7
+N 0
+B
+WV 0
+WV 1
+WV 2
+AV 0
+wsub 0 2
+aget 3 4
+U 1
+wsub 4 6
+aget 3 7
+Z 4
+E 5 8
+Z 10
+or 9 11
+wadd 1 12
+AN 3
+N 0 13
+B
+WV 0
+WV 1
+WV 2
+AV 0
+AV 1
+wsub 0 2
+aget 3 5
+U 1
+wsub 5 7
+aget 3 8
+Z 5
+E 6 9
+Z 11
+or 10 12
+aset 4 1 6
+wadd 1 13
+aite 13 14 4
+AN 3 16
+N 0 15
+W 36
+U 0
+U 100000000
+S 0 2
+anew 0 1
+U 44
+XL 0 0 a 0 0 5 | 4
+U 1
+wsub 0 7
+T 0 8 1
+XL 3 9 a 0 0 | 6
+XL 4 0 w 1 0 1 | 10
+XL 4 0 a 0 0 1 | 10
+S 11 2
+anew 11 1
+XL 5 0 a 1 0 1 | 12 14
+alen 15
+harr 15 1 16 32
+O 11 17
+Q 3 13

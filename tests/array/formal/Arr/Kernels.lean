@@ -11,9 +11,13 @@ power, a function; `runMax` raises each word to the largest before it and
 stops at the first zero. Each takes one `uint256[]` or `bytes32[]` as
 Solidity lays it out.
 
-A kernel is written as the lower check can follow it: an array a loop
-takes is read after the loop as what the loop left, a hash of all of an
-array counts its entries with `alen`, and no node is written twice.
+The four are written as the lower check can follow them: an array a
+loop takes is read after the loop as what the loop left, a hash of all
+of an array counts its entries with `alen`, and no node is written
+twice. Two are written once more as a reader of the function would
+write them, which keeps to none of that (`sortReadKernel`,
+`maxReadKernel`): the copy the optimizer lowers is then another kernel
+than the one stated, and the upper check holds the two together.
 
 What this file does not do: prove a function is its kernel. Each pair is
 compared on sample calls; that proof is a reader's, when there is one.
@@ -316,12 +320,79 @@ def maxKernel (at_ : Nat) : Compiled :=
     return ([seen, best, h], [ok])
   { nodes := r.2, outs := r.1.1, bodies := [fillBody, maxBody], requires := r.1.2.map fun x => .nonzero x [] [] }
 
+/-! ### As a reader would write them
+
+A node for each time the function names an entry, each assignment under
+a `break` a choice on its test, and an array named after a loop that
+only reads it as it was named before. -/
+
+/-- `keepBody`, with `raw[i]!` a node each time it is written. -/
+def keepReadBody : Body := body do
+  let n ← wv 0; let u ← wv 1; let r ← wv 2
+  let raw ← emit (.avar 0); let pos ← emit (.avar 1)
+  let i ← op .sub [n, r]
+  let (fresh, _) ← isNew raw i
+  let kept ← emit (.aset pos u (← emit (.aget raw i)))
+  return ([n, ← op .add [u, fresh]], [raw, ← emit (.aite fresh kept pos)], none)
+
+/-- `sortKernel`, the sorted array read by the one name after the loop
+    that counts: that loop hands back no array here. -/
+def sortReadKernel (at_ : Nat) : Compiled :=
+  let r := nodesOf do
+    let n ← emit (.word at_); let z0 ← num 0
+    let cap ← num most
+    let ok ← op .lt [n, cap]
+    let raw0 ← emit (.anew n z0)
+    let raw ← emit (.loop 0 n [n, ← num (at_ + 32)] [raw0] (.arr 0))
+    let count ← ite n (← op .sub [n, ← num 1]) z0
+    let sorted ← emit (.loop 3 count [n] [raw] (.arr 0))
+    let nUnique ← emit (.loop 4 n [n, ← num 0] [sorted] (.word 1))
+    let ok2 ← op .lt [nUnique, cap]
+    let pos0 ← emit (.anew nUnique z0)
+    let pos ← emit (.loop 5 n [n, ← num 0] [sorted, pos0] (.arr 1))
+    let h ← emit (.hashOf [.arr pos z0 (← emit (.alen pos)) 32])
+    return ([nUnique, h], [ok, ok2])
+  { nodes := r.2, outs := r.1.1, bodies := [fillBody, shiftBody, shiftFn, sortBody, countBody, keepReadBody],
+    requires := r.1.2.map fun x => .nonzero x [] [] }
+
+/-- `maxBody` from `runMax` line by line: `a[i]!` three times, the
+    `break` a test every assignment after it is under, the array too,
+    and `n` carried. Words: best, seen, n. Array: a. -/
+def maxReadBody : Body := body do
+  let best ← wv 0; let seen ← wv 1; let n ← wv 2; let r ← wv 3
+  let a ← emit (.avar 0)
+  let i ← op .sub [n, r]
+  let brk ← op .iszero [← emit (.aget a i)]
+  let low ← op .lt [← emit (.aget a i), best]
+  let raised ← emit (.aset a i best)
+  let best' ← ite low best (← emit (.aget a i))
+  let a' ← emit (.aite low raised a)
+  let seen' ← op .add [seen, ← num 1]
+  let stop ← ite brk (← num 1) (← num 0)
+  return ([← ite brk best best', ← ite brk seen seen', n], [← emit (.aite brk a a')], some stop)
+
+def maxReadKernel (at_ : Nat) : Compiled :=
+  let r := nodesOf do
+    let n ← emit (.word at_); let z0 ← num 0
+    let ok ← op .lt [n, ← num most]
+    let a0 ← emit (.anew n z0)
+    let a ← emit (.loop 0 n [n, ← num (at_ + 32)] [a0] (.arr 0))
+    let st := [z0, ← num 0, n]
+    let best ← emit (.loop 1 n st [a] (.word 0))
+    let seen ← emit (.loop 1 n st [a] (.word 1))
+    let out ← emit (.loop 1 n st [a] (.arr 0))
+    let h ← emit (.hashOf [.arr out z0 (← emit (.alen out)) 32])
+    return ([seen, best, h], [ok])
+  { nodes := r.2, outs := r.1.1, bodies := [fillBody, maxReadBody], requires := r.1.2.map fun x => .nonzero x [] [] }
+
 /-- The kernels laid out: the array is the call's one argument, after a
     selector and the offset Solidity puts before it. -/
 def sortUniqueK : Compiled := sortKernel 36
 def layerK : Compiled := layerKernel 36
 def batchInvK : Compiled := batchKernel 36
 def runMaxK : Compiled := maxKernel 36
+def sortReadK : Compiled := sortReadKernel 36
+def runMaxReadK : Compiled := maxReadKernel 36
 
 /-! ### The two, on sample calls -/
 
@@ -356,5 +427,7 @@ def maxCalls : List (List Nat) :=
   [[0], [1, 9], [1, 0], [2, 9, 3], [3, 1, 2, 3], [5, 4, 9, 3, 0, 12], [4, 2 ^ 256 - 1, 7, 7, 2 ^ 255], [3, 5, 5, 0]]
 
 #guard agree (maxKernel 0) (runMax 0) maxCalls
+#guard agree (sortReadKernel 0) (sortUnique 0) sortCalls
+#guard agree (maxReadKernel 0) (runMax 0) maxCalls
 
 end Arr

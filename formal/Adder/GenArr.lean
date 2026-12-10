@@ -1,19 +1,21 @@
 /-
-The generator for a kernel that keeps arrays: from the kernel, written by
-hand in `Kernel.lean`'s language, and what the optimizer wrote of its
-code (the bytes, the plan, the lines of the facts that say what each
-position of the optimizer's own graph is in the kernel), the artifact
-file. The file's checks are those of `Region.lean` and `ArrLoop.lean`,
-against the kernel itself: there is no kernel of words between, and the
-upper check is that the nodes the checks ran against are the kernel's.
+The generator for a kernel that keeps arrays: from the kernel, in
+`Kernel.lean`'s language, and what the optimizer wrote of its code (the
+bytes, the plan, the copy of the kernel it lowered with its arrays, the
+lines of the facts that say what each position of the optimizer's own
+graph is in that copy and what each node of the kernel is in it), the
+artifact file. The file's checks are two layers: those of `Region.lean`
+and `ArrLoop.lean`, of the code against the copy, and those of
+`RefineArr.lean`, of the copy against the kernel. There is no kernel of
+words between.
 
-What it does not do: a kernel read from an ordinary function, a
-requirement inside a body, a jump by a table, a function that writes at
-an address it is given. Nothing here is trusted: whatever it writes, the
-kernel checks.
+What it does not do: a requirement inside a body, a jump by a table, a
+function that writes at an address it is given. Nothing here is trusted:
+whatever it writes, the kernel checks.
 -/
 import Adder.Gen
 import Adder.ArrLoop
+import Adder.RefineArr
 
 namespace Adder.Kernel.GenArr
 
@@ -113,6 +115,87 @@ def nodesText (ns : List Node) : String := "[\n  " ++ ",\n  ".intercalate (ns.ma
 
 def boolText (b : Bool) : String := if b then "true" else "false"
 
+/-! ### The copy the optimizer lowered -/
+
+def parseOut (kind j : String) : Option Out :=
+  match kind with
+  | "r" => j.toNat?.map .res
+  | "w" => j.toNat?.map .word
+  | "a" => j.toNat?.map .arr
+  | _ => none
+
+/-- A node from the graph text of a kernel that keeps arrays
+    (`Export.lean`: `exportArrayNode`). -/
+def parseArrNode (line : String) : Option Node :=
+  -- The words of a state or of arguments, `|`, then the arrays.
+  let sides (l : List String) : Option (List Nat × List Nat) := do
+    return (← (l.takeWhile (· ≠ "|")).mapM String.toNat?, ← ((l.dropWhile (· ≠ "|")).drop 1).mapM String.toNat?)
+  match words line with
+  | "XL" :: b :: count :: kind :: j :: rest => do
+    let (init, ainit) ← sides rest
+    return .loop (← b.toNat?) (← count.toNat?) init ainit (← parseOut kind j)
+  | "xcall" :: f :: kind :: j :: rest => do
+    let (args, aargs) ← sides rest
+    return .call (← f.toNat?) args aargs (← parseOut kind j)
+  | ["anew", n, v] => do return .anew (← n.toNat?) (← v.toNat?)
+  | ["aset", a, i, v] => do return .aset (← a.toNat?) (← i.toNat?) (← v.toNat?)
+  | ["aite", c, x, y] => do return .aite (← c.toNat?) (← x.toNat?) (← y.toNat?)
+  | ["AV", j] => j.toNat?.map .avar
+  | ["aget", a, i] => do return .aget (← a.toNat?) (← i.toNat?)
+  | ["alen", a] => a.toNat?.map .alen
+  | ["harr", a, start, count, width] => do
+    return .hashOf [.arr (← a.toNat?) (← start.toNat?) (← count.toNat?) (← width.toNat?)]
+  | _ => parseNode line
+
+/-- The copy of a kernel that keeps arrays, from its graph text
+    (`<name>.low`): each body first, with its arrays after a turn on an
+    `AN` line before its `N`. -/
+def parseLow (μ : Nat) (text : String) : Except String Kernel.Compiled := do
+  let mut nodes : List Node := []
+  let mut outs : List Nat := []
+  let mut asks : List Req := []
+  let mut bodies : List Body := []
+  let mut anext : List Nat := []
+  let mut stop : Option Nat := none
+  let mut inBody := false
+  for line in (text.splitOn "\n").filter (· ≠ "") do
+    if line = "B" then
+      if !nodes.isEmpty then throw "a loop body after the copy's nodes"
+      inBody := true
+    else if line.startsWith "P " then pure ()
+    else if line.startsWith "AN" then anext := (words line).filterMap String.toNat?
+    else if line.startsWith "N" then
+      bodies := bodies ++ [⟨nodes, (words line).filterMap String.toNat?, anext, [], stop⟩]
+      nodes := []
+      anext := []
+      stop := none
+      inBody := false
+    else if line.startsWith "O" then outs := (words line).filterMap String.toNat?
+    else if line.startsWith "Q" then
+      if inBody then throw "a body of the copy asks: a requirement inside a body"
+      asks := ((words line).drop 1).filterMap parseAsk
+    else if line.startsWith "stop" then stop := ((words line).drop 1).head?.bind String.toNat?
+    else match parseArrNode line with
+      | some n => nodes := nodes ++ [n]
+      | none => throw s!"the copy has a line that is no node: {line}"
+  return ⟨nodes, outs, bodies, asks, μ⟩
+
+/-- The lines `M <unit> <node or -> ...` of the facts: for each node of
+    the kernel (unit 0) or of body `b` (unit `b + 1`), the node of the
+    copy it is, where the copy kept it. -/
+def parseMaps (text : String) : List (Nat × List (Option Nat)) :=
+  (text.splitOn "\n").filterMap fun line =>
+    match words line with
+    | "M" :: u :: rest => u.toNat?.map (·, rest.map String.toNat?)
+    | _ => none
+
+/-- A map as the trie the upper check looks nodes up in. -/
+def mapTrie (m : List (Option Nat)) : Trie Nat :=
+  (m.zip (List.range m.length)).foldl (fun t (w, s) =>
+    match w with
+    | some w => set 64 t s w
+    | none => t) .nil
+
 /-! ### Following the plan -/
 
 /-- What a check is run against and how the file names it: the kernel,
@@ -129,7 +212,16 @@ def View.ok (v : View) : String := s!"{v.name}_ok"
 
 structure Job where
   μ : Nat
+  /-- The copy the optimizer lowered: what the code is checked against. -/
   k : Kernel.Compiled
+  /-- The kernel the theorem is of. -/
+  src : Kernel.Compiled
+  /-- For each unit, the node of the copy each source node is. -/
+  maps : List (Nat × List (Option Nat))
+  /-- For each body, the arrays every turn of it leaves as they were. -/
+  keeps : List (List Nat)
+  /-- How many loops an array is read back through, at most. -/
+  fuel : Nat
   code : List Nat
   table : Trie (Instr × Nat)
   stop : Nat
@@ -929,7 +1021,8 @@ def defs (j : Job) (codeHex : String) : Except String String := do
     "abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs\n\n"
   return out
 
-def jobOf (k : Kernel.Compiled) (codeHex factsText planText : String) : Except String (Job × Plan) := do
+def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) : Except String (Job × Plan) := do
+  let k ← parseLow src.modulus lowText
   let code := fromHex codeHex
   let (table, stop) := tableOf code
   let (lo, lines) ← match planText.splitOn "\n" with
@@ -939,7 +1032,12 @@ def jobOf (k : Kernel.Compiled) (codeHex factsText planText : String) : Except S
     | [] => throw "an empty plan"
   let (plan, after) ← parsePlan k.modulus lines
   let fns ← parseFns k.modulus after
-  return (⟨k.modulus, k, code, table, stop, parseWits factsText, fns, lo⟩, plan)
+  let loops (ns : List Node) : Nat := (ns.filter fun | .loop _ _ _ _ (.arr _) => true | _ => false).length
+  let fuel := (k.nodes :: k.bodies.map (·.nodes)).foldl (fun m ns => max m (loops ns)) 0 + 1
+  let keeps := k.bodies.foldl (fun (K : List (List Nat)) B =>
+    let c : Ctx := ⟨ofList B.nodes, B.nodes.length, table, stop, code, []⟩
+    K ++ [(List.range B.anext.length).filter fun a => keepOkA K c fuel B.anext [a]]) []
+  return (⟨k.modulus, k, src, parseMaps factsText, keeps, fuel, code, table, stop, parseWits factsText, fns, lo⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -952,25 +1050,219 @@ def start (j : Job) : GenM (CState × String × String × String) := do
     (fun _ => zeroOk ⟨0, [], []⟩ ⟨0, [], [Seg.word 0 (.lit 1)]⟩)
   news j [] 64 s1 name1 "h0" ""
 
+/-! ### The upper check
+
+The copy computes the kernel (`RefineArr.lean`): each unit's nodes in
+pieces of 400, what each body leaves, the arrays each keeps, then the
+outputs and what is asked. -/
+
+/-- A unit of the kernel beside the same unit of the copy. -/
+structure Side where
+  tag : String
+  src : Ctx
+  low : Ctx
+  map : Trie Nat
+  nodes : List Node
+  srcName : String
+  lowName : String
+  mapName : String
+  body : Option Nat
+
+def Job.mapOf (j : Job) (u : Nat) : Except String (Trie Nat) :=
+  match j.maps.find? (·.1 == u) with
+  | some (_, m) => .ok (mapTrie m)
+  | none => .error s!"the facts do not say where the nodes of unit {u} are in the copy"
+
+/-- The kernel, then each body. -/
+def Job.sides (j : Job) : Except String (List Side) := do
+  unless j.src.bodies.length == j.k.bodies.length do
+    throw s!"the copy has {j.k.bodies.length} bodies, the kernel {j.src.bodies.length}"
+  let top : Side := ⟨"K", ⟨ofList j.src.nodes, j.src.nodes.length, j.table, j.stop, j.code, j.src.outs⟩, j.top.c,
+    ← j.mapOf 0, j.src.nodes, "src", "ctx", "mapT", none⟩
+  let rest ← (indexed j.src.bodies).mapM fun (B, b) => do
+    let (v, _) ← j.inside b
+    pure (⟨s!"B{b}", ⟨ofList B.nodes, B.nodes.length, j.table, j.stop, j.code, []⟩, v.c, ← j.mapOf (b + 1), B.nodes,
+      s!"src{b}", s!"inside{b}", s!"mapT{b}", some b⟩ : Side)
+  return top :: rest
+
+def mapText (m : Trie Nat) : String := s!"(({trie toString m}) : Trie Nat)"
+
+def keepsText (K : List (List Nat)) : String := s!"({list (K.map nums)} : List (List Nat))"
+
+def stopText : Option Nat → String
+  | some st => s!"(some {st})"
+  | none => "none"
+
+/-- The kernel's nodes and bodies written out, the tries, the maps and
+    the arrays each body keeps. -/
+def upperDefs (j : Job) : Except String String := do
+  let k := j.src
+  let mut out := "/-! The kernel's nodes and bodies, written out, and where each node is in\n" ++
+    "the copy the checks above ran against. -/\n\n" ++
+    s!"def srcNodes : List Node := {nodesText k.nodes}\n\n"
+  for (B, b) in indexed k.bodies do
+    unless B.requires.isEmpty do throw s!"body {b} of the kernel asks: a requirement inside a body"
+    out := out ++ s!"def srcBody{b} : List Node := {nodesText B.nodes}\n\n" ++
+      s!"def srcB{b} : Body := ⟨srcBody{b}, {nums B.next}, {nums B.anext}, [], {stopText B.stop}⟩\n\n"
+  out := out ++ s!"def srcBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"srcB{b}")}\n\n"
+  out := out ++ s!"def srcT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
+  for (B, b) in indexed k.bodies do
+    out := out ++ s!"def srcT{b} : Trie Node :=\n  {trie anode (ofList B.nodes)}\n\n"
+  out := out ++ s!"abbrev src : Ctx := ⟨srcT, {k.nodes.length}, ctx.table, ctx.stop, ctx.code, {nums k.outs}⟩\n\n"
+  for (B, b) in indexed k.bodies do
+    out := out ++ s!"abbrev src{b} : Ctx := ⟨srcT{b}, {B.nodes.length}, ctx.table, ctx.stop, ctx.code, []⟩\n\n"
+  out := out ++ "theorem src_ok : CtxOk srcNodes src := ⟨by decide +kernel, table_ok⟩\n\n"
+  for (_, b) in indexed k.bodies do
+    out := out ++ s!"theorem src{b}_ok : CtxOk srcBody{b} src{b} := ⟨by decide +kernel, table_ok⟩\n\n" ++
+      s!"theorem srcAt{b} : bodyAt srcBodies {b} = some srcB{b} := rfl\n\n"
+  let reqs ← k.requires.mapM reqText
+  out := out ++ s!"/-- What the kernel asks. -/\nabbrev srcReqs : List Req := {list reqs}\n\n"
+  out := out ++ s!"def mapT : Trie Nat :=\n  {trie toString (← j.mapOf 0)}\n\n"
+  for (_, b) in indexed k.bodies do
+    out := out ++ s!"def mapT{b} : Trie Nat :=\n  {trie toString (← j.mapOf (b + 1))}\n\n"
+  out := out ++ "/-- The arrays every turn of each body leaves as they were. -/\n" ++
+    s!"def keeps : List (List Nat) := {list (j.keeps.map nums)}\n\n"
+  return out
+
+/-- The checks of the copy against the kernel, and what follows of them:
+    the two have the same loops. -/
+def upper (j : Job) (sides : List Side) : Except String String := do
+  let mut out := "/-! The upper check: the copy computes the kernel. -/\n\n"
+  for sd in sides do
+    let n := sd.nodes.length
+    let at_ := s!"keeps {sd.srcName} {sd.lowName} {sd.mapName} {j.fuel}"
+    if let some s := (List.range n).find? fun s => !nodeOkA j.keeps sd.src sd.low sd.map j.fuel s then
+      let said : String := match sd.map.get s with
+        | some w => s!"node {w} of the copy, {(sd.low.node w).map anode}"
+        | none => "nothing"
+      throw s!"the upper check refuses node {s} of unit {sd.tag}: {(sd.nodes[s]?).map anode} is said to be {said}"
+    let pieces := (List.range ((n + 399) / 400)).map fun i => (400 * i, min 400 (n - 400 * i))
+    for ((lo, m), i) in indexed pieces do
+      out := out ++ s!"theorem up{sd.tag}_{i} : nodesOkA {at_} {lo} {m} = true := by decide +kernel\n\n"
+    let chain := match indexed pieces with
+      | [] => "fun s _ h => absurd h (Nat.not_lt_zero s)"
+      | _ :: rest =>
+        rest.foldl (fun (acc : String) (piece : (Nat × Nat) × Nat) => s!"({acc}).append (covA_of up{sd.tag}_{piece.2})")
+          s!"covA_of up{sd.tag}_0"
+    out := out ++ s!"theorem cov{sd.tag} : CovA {at_} 0 {n} :=\n  {chain}\n\n"
+  for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
+    let some b := sd.body | throw "a body without its number"
+    let n := sd.nodes.length
+    unless endsOkA j.keeps sd.low sd.map j.fuel n B B' do
+      throw s!"the upper check refuses what body {b} of the copy leaves: {nums B'.next}, arrays {nums B'.anext}"
+    unless keepOkA j.keeps sd.low j.fuel B'.anext (keptOf j.keeps b) do
+      throw s!"body {b} of the copy does not leave the arrays {nums (keptOf j.keeps b)} as they were"
+    out := out ++
+      s!"theorem upEnds{b} : endsOkA keeps {sd.lowName} {sd.mapName} {j.fuel} {n} srcB{b} lowB{b} = true := by decide +kernel\n\n" ++
+      s!"theorem upKeep{b} : keepOkA keeps {sd.lowName} {j.fuel} lowB{b}.anext (keptOf keeps {b}) = true := by decide +kernel\n\n" ++
+      s!"theorem upEntry{b} (cd : Call) : EntryA μ cd keeps srcBodies lowBodies {b} :=\n" ++
+      s!"  EntryA.of srcAt{b} bodyAt{b} {sd.srcName}_ok {sd.lowName}_ok rfl rfl cov{sd.tag} upEnds{b} upKeep{b}\n\n"
+  let count := j.k.bodies.length
+  let entries := (List.range count).foldl (fun acc b => s!"({acc}).succ (upEntry{b} cd)")
+    "EntriesA.zero μ cd keeps srcBodies lowBodies"
+  out := out ++ s!"theorem entries (cd : Call) : EntriesA μ cd keeps srcBodies lowBodies {count} :=\n  {entries}\n\n" ++
+    "/-- The copy's bodies compute what the kernel's do. -/\n" ++
+    "theorem loops_same (cd : Call) :\n" ++
+    "    loopsOf μ cd lowBodies = loopsOf μ cd srcBodies ∧ LoopsKeep keeps (loopsOf μ cd lowBodies) :=\n" ++
+    "  loopsOf_same rfl (entries cd)\n\n"
+  let n := j.src.nodes.length
+  let some top := sides.head? | throw "no unit"
+  unless wordsOkA top.map n j.src.outs j.k.outs do
+    throw s!"the upper check refuses the copy's outputs: {nums j.k.outs} for the kernel's {nums j.src.outs}"
+  unless reqsOkA top.map n j.src.requires j.k.requires do
+    throw "the upper check refuses what the copy asks"
+  out := out ++ s!"theorem outs_up : wordsOkA mapT {n} src.outs ctx.outs = true := by decide +kernel\n\n" ++
+    s!"theorem reqs_up : reqsOkA mapT {n} srcReqs reqs = true := by decide +kernel\n\n"
+  return out
+
+/-- The mutants of the upper check: a map, the arrays kept, an output,
+    what is asked or what a body leaves with one thing wrong. -/
+def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
+  let F := j.fuel
+  let none_ : List (List Nat) := j.keeps.map fun _ => []
+  for sd in sides do
+    let nodeText (K : String) (m : Trie Nat) (s : Nat) : String :=
+      s!"nodeOkA {K} {sd.srcName} {sd.lowName} {mapText m} {F} {s}"
+    let ok (m : Trie Nat) (s : Nat) : Bool := nodeOkA j.keeps sd.src sd.low m F s
+    let other (w : Nat) : Option Nat := (List.range sd.nodes.length).findSome? fun t =>
+      (sd.map.get t).bind fun w' => if w' == w then none else some w'
+    for (n, s) in indexed sd.nodes do
+      let some w := sd.map.get s | continue
+      let wrong (x : Nat) (to : Nat) : Trie Nat := set 64 sd.map x to
+      if sentOk j.keeps sd.low sd.map F n w then
+        addMutant "sentOk" "a node of the kernel said to be the copy's next node"
+          (fun _ => nodeText "keeps" (wrong s (w + 1)) s) (fun _ => ok (wrong s (w + 1)) s)
+        if let some w' := other w then
+          addMutant "sentOk" "two nodes of the kernel that differ said to be one node of the copy"
+            (fun _ => nodeText "keeps" (wrong s w') s) (fun _ => ok (wrong s w') s)
+        addMutant "rootOf" "a loop that leaves an array as it was said to leave none so"
+          (fun _ => s!"nodeOkA {keepsText none_} {sd.srcName} {sd.lowName} {sd.mapName} {F} {s}")
+          (fun _ => nodeOkA none_ sd.src sd.low sd.map F s)
+      else if mergeOk j.keeps sd.src sd.low sd.map F s n w then
+        if let .aite c x y := n then
+          if let some c' := sd.map.get c then
+            addMutant "mergeOk" "the test of a choice over a choice said to be another node"
+              (fun _ => nodeText "keeps" (wrong c (c' + 1)) s) (fun _ => ok (wrong c (c' + 1)) s)
+          if let some (.aite c2 x2 y2) := sd.src.node y then
+            if let some x' := sd.map.get x2 then
+              addMutant "mergeOk" "the array the choice inside ends in said to be the one it stores to"
+                (fun _ => nodeText "keeps" (wrong y2 x') s) (fun _ => ok (wrong y2 x') s)
+            if let some c2' := sd.map.get c2 then
+              addMutant "mergeOk" "the test of the choice inside said to be another node"
+                (fun _ => nodeText "keeps" (wrong c2 (c2' + 1)) s) (fun _ => ok (wrong c2 (c2' + 1)) s)
+          let _ := x
+  for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
+    let some b := sd.body | continue
+    let n := sd.nodes.length
+    for a in List.range B'.anext.length do
+      unless (keptOf j.keeps b).contains a do
+        let K := j.keeps.set b (a :: keptOf j.keeps b)
+        addMutant "keepOkA" "a body said to leave as it was an array a turn of it writes"
+          (fun _ => s!"keepOkA {keepsText K} {sd.lowName} {F} lowB{b}.anext (keptOf {keepsText K} {b})")
+          (fun _ => keepOkA K sd.low F B'.anext (keptOf K b))
+    let left (what : String) (next anext : List Nat) (stop : Option Nat) : GenM Unit :=
+      addMutant "endsOkA" what
+        (fun _ => s!"endsOkA keeps {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, [], {stopText stop}⟩")
+        (fun _ => endsOkA j.keeps sd.low sd.map F n B ⟨B'.nodes, next, anext, [], stop⟩)
+    for next in wrongNats B'.next do
+      left "a word a turn leaves said to be another node" next B'.anext B'.stop
+    for anext in wrongNats B'.anext do
+      left "an array a turn leaves said to be another node" B'.next anext B'.stop
+    if let some st := B'.stop then
+      left "the node that stops a loop said to be another" B'.next B'.anext (some (st + 1))
+  let n := j.src.nodes.length
+  let some top := sides.head? | return
+  for outs in wrongNats j.k.outs do
+    addMutant "wordsOkA" "an output said to be another node of the copy"
+      (fun _ => s!"wordsOkA mapT {n} src.outs {nums outs}") (fun _ => wordsOkA top.map n j.src.outs outs)
+  if let .nonzero r d args :: rest := j.k.requires then
+    let asks : List Req := .nonzero (r + 1) d args :: rest
+    if let .ok texts := asks.mapM reqText then
+      addMutant "reqsOkA" "what is asked said to be asked of another node"
+        (fun _ => s!"reqsOkA mapT {n} srcReqs {list texts}") (fun _ => reqsOkA top.map n j.src.requires asks)
+
 /-- The artifact file of a kernel that keeps arrays. -/
-def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText : String) : Except String String := do
-  let (j, plan) ← jobOf k codeHex factsText planText
+def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String) :
+    Except String String := do
+  let (j, plan) ← jobOf k codeHex factsText planText lowText
+  let sides ← j.sides
   let job : GenM String := do
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t ["Adder.ArrLoop"] ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t ["Adder.ArrLoop", "Adder.RefineArr"] ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
   out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"
   out := out ++ "  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)\n"
   out := out ++ s!"  exact (\n  {term})\n\n"
-  out := out ++ "/-! The upper check: the nodes the checks ran against are the kernel's. -/\n\n"
-  out := out ++ s!"theorem nodes_same : {t.kernel}.nodes = lowNodes := by decide +kernel\n\n"
-  out := out ++ s!"theorem bodies_same : {t.kernel}.bodies = lowBodies := by decide +kernel\n\n"
-  out := out ++ s!"theorem outs_same : {t.kernel}.outs = ctx.outs := by decide +kernel\n\n"
-  out := out ++ s!"theorem reqs_same : {t.kernel}.requires = reqs := by decide +kernel\n\n"
+  out := out ++ (← upperDefs j) ++ (← upper j sides)
+  out := out ++ "/-! The nodes the upper check ran against are the kernel's. -/\n\n"
+  out := out ++ s!"theorem nodes_same : {t.kernel}.nodes = srcNodes := by decide +kernel\n\n"
+  out := out ++ s!"theorem bodies_same : {t.kernel}.bodies = srcBodies := by decide +kernel\n\n"
+  out := out ++ s!"theorem outs_same : {t.kernel}.outs = src.outs := by decide +kernel\n\n"
+  out := out ++ s!"theorem reqs_same : {t.kernel}.requires = srcReqs := by decide +kernel\n\n"
   out := out ++ "/-- On every call the code does what the kernel says: it reverts where a\n"
   out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
@@ -980,23 +1272,29 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText : 
   out := out ++ "  have h := run cd\n"
   out := out ++ "  rw [show goal cd = outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from\n"
   out := out ++ s!"    outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes ctx.outs reqs] at h\n"
+  out := out ++ "  have e := arr_refine (μ := μ) (cd := cd) (L := sem cd) (env := noEnv) src_ok ctx_ok (loops_same cd).2\n"
+  out := out ++ "    covK outs_up srcReqs reqs reqs_up\n"
+  out := out ++ "  rw [← (loops_same cd).1, ← e]\n"
   out := out ++ "  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- The tamper file of a kernel that keeps arrays: every mutant kept as
     the plan was followed, each stated refused. `rules` are those a
     mutant must have been kept of. -/
-def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex factsText planText : String)
+def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex factsText planText lowText : String)
     (rules : List String) : Except String String := do
-  let (j, plan) ← jobOf k codeHex factsText planText
+  let (j, plan) ← jobOf k codeHex factsText planText lowText
+  let sides ← j.sides
   let job : GenM String := do
     let (s, name, h, made) ← start j
-    return made ++ (← follow j j.top [] {} plan s name h)
+    let term ← follow j j.top [] {} plan s name h
+    upperMutants j sides
+    return made ++ term
   let (_, written) ← job.run {}
   for rule in rules do
     unless written.mutants.any (·.1.startsWith s!"{rule}: ") || written.took.any (·.startsWith rule) do
       throw s!"`{rule}`: the code takes no such rule, or no mutant of it is refused for this kernel"
-  let mut out := header t ["Adder.ArrLoop", artifact] ++ s!"open {artifact}\n\n" ++
+  let mut out := header t ["Adder.ArrLoop", "Adder.RefineArr", artifact] ++ s!"open {artifact}\n\n" ++
     "/-! The rules for regions the code's instructions take:\n" ++
     "".intercalate (written.took.map (s!"- {·}\n")) ++ "-/\n\n"
   for (key, claim) in written.mutants do
@@ -1004,9 +1302,9 @@ def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex facts
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- From a file that names the kernel, `lake env lean --run <file>` and
-    `structured <namespace> <code.hex> <code.facts> <code.plan> <out.lean>`,
-    or `tamper <namespace> <artifact module> <code.hex> <code.facts>
-    <code.plan> <out.lean> [<rule> ...]`. -/
+    `structured <namespace> <code.hex> <code.facts> <code.plan> <code.low>
+    <out.lean>`, or `tamper <namespace> <artifact module> <code.hex>
+    <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]`. -/
 def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args : List String) : IO UInt32 := do
   if let .error why := modulusOk k.modulus kernel then
     IO.eprintln why
@@ -1020,14 +1318,14 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       IO.eprintln why
       return 1
   match args with
-  | ["structured", namespace_, hexFile, factsFile, planFile, outFile] =>
+  | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile))
-  | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: outFile :: rules =>
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile))
+  | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: lowFile :: outFile :: rules =>
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) rules)
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules)
   | _ =>
-    IO.eprintln "usage: structured <namespace> <code.hex> <code.facts> <code.plan> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <out.lean> [<rule> ...]"
+    IO.eprintln "usage: structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
     return 1
 
 end Adder.Kernel.GenArr

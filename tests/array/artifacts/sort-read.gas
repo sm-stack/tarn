@@ -1,0 +1,13 @@
+gas 1173
+memory 6
+grows
+hash 450
+turn 98 99
+turn 212 374
+turn 303 136
+turn 443 202
+turn 569 164
+revert 14 28 4
+side 103 3 0
+revert 315 825 4
+side 516 0 173
