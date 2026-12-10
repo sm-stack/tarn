@@ -2405,3 +2405,195 @@ Three ways on, none taken:
   first and third causes stay.
 - `comp` shares nodes as it writes. Every kernel read today changes,
   and its generated file with it; the first and third stay.
+
+## Step c-3, the upper check of arrays (`c-3-refine`), 2026-12-10
+
+The way taken from the checkpoint is the first: a kernel that keeps
+arrays is checked in two layers, as a kernel of words is. The code is
+checked against the copy of the kernel the optimizer lowered
+(`Region.lean`, `ArrLoop.lean`, unchanged), and the copy against the
+kernel (`RefineArr.lean`, new). The theorem names the kernel alone.
+The three causes of the checkpoint are gone: `runMax` in the shape the
+reader would write is proved, with `diff` and `cost`, and so is the
+sort with its array read by its old name. `Lang.lean`, `Plain.lean`,
+`Evm.lean`, `Check.lean`, `Region.lean`, `ArrLoop.lean` and
+`Refine.lean`: no line changed.
+
+### The upper check
+
+Both are kernels of `Kernel.lean` with the same bodies by number, on
+the same loops' meaning and the same `Env`. The relation is equality:
+a node of the copy is the same word and the same array as the source
+node it stands for (`Same`). Nothing is said of bounds, so nothing of
+`Refine.lean`'s machinery for residues is here; a kernel that keeps
+arrays computes on words.
+
+The certificate is a map for the kernel and for each body: for each
+source node the node of the copy it is, or nothing (`M` lines of the
+facts, a `Trie Nat` in the file). Beside it, for each body, the arrays
+of its state every turn leaves as they were (`keeps`), which the
+generator computes and the check holds.
+
+| rule | what it accepts | sound by |
+|---|---|---|
+| `sentOk` | the copy's node is the source node with each name sent through the map; an array name is compared as `rootOf` gives it | `sent_sound`, `evalNode_sent` |
+| `rootOf`, `keepOkA` | an array a loop of the copy took and every turn left as it was is, after the loop, the array before it: at the end of a turn the body's array is its parameter | `rootOf_sound`, `turn_keeps`, `turns_keep`, `LoopsKeep` |
+| `mergeOk` | `aite c x (aite c2 x2 y2)`, `y2` the array `x` is, for `aite (and (iszero c) b) x2 x` in the copy, `b` being `c2` where that is 0 or 1 (`isBit`) and its ISZERO twice where not | `merge_sound`, `bitFor_sound`, `land_bits` |
+| `endsOkA` | what the copy's body leaves, and where it stops, are the source's under the map; neither asks | `turn_same`, `applied_same` |
+| `wordsOkA`, `reqsOkA` | the outputs and the requirements, paired | `arr_refine` |
+
+Two source nodes written alike are one node of the copy under
+`sentOk`: sharing needs no rule of its own. The bodies are joined one
+after another (`EntryA.of`, `EntriesA.succ`, `loopsOf_same`): with the
+bodies below it the same and keeping what is said, a body's turn and
+its call are the source's on every state, so the two kernels have the
+same `loopsOf`, as values. Then `arr_refine`: the copy reverts where
+the source does, with the same bytes, and returns what it returns.
+
+Each node is one `nodeOkA`, a unit's nodes one `decide +kernel` per
+400. A generated file's upper part is its source nodes and tries, the
+maps, 13 to 25 statements for the kernel and a term; `lake build`
+reads the largest (`SortReadArtifact.lean`) in 2.6 s, the lower part
+with it.
+
+Written, proved and taken out again, having no user: a choice between
+an array and itself (`aliasOk`), a choice with its sides exchanged
+under ISZERO (`flipOk`). The optimizer writes neither.
+
+### The optimizer
+
+`Shared::of` already shared equal nodes of a kernel with arrays; the
+facts then named source nodes, which held only while nothing was
+shared. Now the copy with its arrays is kept (`Low`), written as graph
+text (`<name>.low`, an artifact), and the `A` lines name its nodes.
+Before its arrays become memory the copy is made ready
+(`arrays::tidy`):
+
+- an array read after a loop that took it and left it as it was is
+  read as what the loop left, whose node is put beside the loop's
+  first (`carried` says which arrays a body leaves so);
+- a choice of arrays over a choice is one choice, made where the
+  choice inside is when the outer test comes before that: the store it
+  becomes must come before the branch on the `break`'s test, or the
+  way out of the turn has no array to leave ("a way out of a turn
+  leaves a value that is not computed by then", the layout's refusal
+  met on the way);
+- what no root then needs is left out.
+
+A copy `tidy` does not change is the copy as before, so the four
+kernels by hand are laid out byte for byte. A kernel with arrays has
+the one copy, shared: as written it may read a node twice, and sums at
+once are not something the upper check knows.
+
+### The checkpoint's causes
+
+| cause at the checkpoint | now |
+|---|---|
+| `aite brk a (aite low raised a)` refused by the optimizer | one choice in the copy, `mergeOk` in the check |
+| three `aget a i` refused by the lower check | one node of the copy, three entries of the map to it |
+| an array read by its old name after a loop that only reads it | the loop's node in the copy, `rootOf` in the check |
+
+### The kernels
+
+`tests/array` holds six: the four by hand and two as a reader would
+write them, `sortRead` (the sorted array named after the counting loop
+as before it, `raw[i]!` a node each time) and `runMaxRead` (the
+checkpoint's kernel: `a[i]!` three times, every assignment a choice on
+the `break`'s test, the array's too, `n` carried, the stop `ite brk 1
+0`). Both agree with the Lean functions on the sample calls (`#guard
+agree`) and are held to the same Solidity as the hand kernels.
+
+| kernel | source nodes | nodes of the copy | bytes | modelled, the costlier path | mean of 5,000 calls | baseline |
+|---|---|---|---|---|---|---|
+| `sortUnique` | 86 | 86 | 578 | 1,173 | 16,509 | 34,744 |
+| `layer` | 36 | 36 | 253 | 563 | 2,354 | 5,918 |
+| `batchInv` | 61 | 60 | 500 | 629 | 27,888 | 45,591 |
+| `runMax` | 41 | 41 | 244 | 497 | 2,244 | 5,134 |
+| `sortRead` | 88 | 86 | 578 | 1,173 | 16,509 | 34,744 |
+| `runMaxRead` | 45 | 42 | 247 | 501 | 2,208 | 5,134 |
+
+Commands: `adder lean` on each graph; `make -C tests/array cost`
+(`evmrun diff` on 5,000 calls and one that reverts, every call at its
+model's price, then `evmrun cost`). The four by hand: `.hex`, `.ir`,
+`.plan` and `.gas` are c-2b's files byte for byte (`git diff`), so
+every figure of c-2b stands, the sort's table beside `SortOnly` and
+the code by hand among them (578 bytes; 29,098, 36,355 and 62,425 at
+19, 22 and 31 words; a shift 154): not run again. `sortRead` is laid
+out as `sortUnique`'s code, byte for byte (`cmp`). `runMaxRead` is 3
+bytes and 4 modelled gas over `runMax` on the costlier path and 36
+under it in the mean: its test is the ISZERO of the entry where the
+hand kernel has `0 < entry`, and where the difference goes was not
+looked into further.
+
+### The rules, each with a mutant refused and two users
+
+`make -C tests/array tamper`: 575 checks of something wrong in six
+files, 50 of them of the upper check, each kept because the check
+refused it and refused again by Lean's kernel. S, L, B, M are the hand
+kernels, SR and MR the two read; T is `RefineArrTest.lean`, two
+kernels and their copies written by hand with the theorem that each
+copy does what its kernel does, and eight copies or certificates
+refused.
+
+| rule | taken by | a mutant refused |
+|---|---|---|
+| `sentOk` | all six, T | a source node said to be the copy's next node; two source nodes that differ said to be one; in T, two reads said to be one where the copy reads another array |
+| `rootOf` through a loop | SR, T | the loop said to leave no array as it was; in T, the read of what another loop left |
+| `keepOkA` | all six, T | a body said to leave as it was an array a turn of it writes |
+| `mergeOk` | MR, T | the outer test, the inner test, or the array the inner choice ends in, said to be another; in T, the copy's test without the ISZERO, an inner test that is no bit joined as it is, an inner choice that ends in another array |
+| `endsOkA` | all six, T | a word or an array a turn leaves, or the node that stops it, said to be another |
+| `wordsOkA`, `reqsOkA` | all six | an output, or what is asked, said to be of another node |
+
+The inner test that is no bit is the mutant that matters: with 2 for
+it, `and (iszero 0) 2` is 0, and a copy that joined the tests as they
+are would leave unset an entry the source sets.
+
+### What the theorems do not say
+
+As c-2, second part: each states a kernel in `Kernel.lean`'s language,
+which is read with it. That a kernel is the Lean function beside it
+is sample calls, not a proof, and for the two written as a reader
+would there is no reader yet: they are written by hand in its shape.
+That it is the Solidity is 5,000 runs. The hash is a parameter, the
+model's memory has no end, nothing is said of gas. The copy
+(`<name>.low`) and the maps are not read: both checks are of them.
+
+### Not done
+
+- `batchInv` still hands `pre` to its power, which does not read it.
+  The upper check follows an array through a loop that leaves it, not
+  through a function, and the lower check still forgets an array a
+  loop or a function does not take: that is `Region.lean` and
+  `ArrLoop.lean`'s to learn, with a rule, a mutant and two users, and
+  was not started.
+- `rootOf` through a call; a body of the copy with other arrays than
+  the source's; a body that asks; residues or sums at once in a
+  kernel with arrays.
+- `Plain.lean`'s nine lines, the reader of `Array Nat`, the held-out
+  `queries` and `batchInv` from functions: c-3a, next.
+
+### What was run
+
+All under the watch (8 GB a process, 12 GB together),
+`LEAN_NUM_THREADS=3`. None was killed by the watch. Stopped by hand:
+the first `make rerun`, a minute in, because it compares with what is
+committed and the new facts were not yet; run again after the commit.
+Refused on the way: `runMaxRead`'s first layout (the store after the
+branch that leaves, above).
+
+| command | result | time | process peak | group peak |
+|---|---|---|---|---|
+| `adder lean`, `runMaxRead` alone | 247 B | 61 s | 910 MB | 910 MB |
+| `adder lean`, `sortRead` alone | 578 B | 55 s | 164 MB | 164 MB |
+| `adder lean`, the four by hand at once, then `runMaxRead` | each as committed | 209 s | 678 MB | 680 MB |
+| `make -C tests/array proofs` | six files | 13 s | 1,244 MB | 1,302 MB |
+| `make -C tests/array tamper-run` | 575 refused | 9 s | 449 MB | 508 MB |
+| `make -C tests/array cost` | `diff` and `cost` pass | 21 s | 622 MB | 734 MB |
+| `make test` | 56 tests of `adder` | | | |
+| `make check` (2 at a time) | 18 directories pass | 251 s | 2,569 MB | 3,091 MB |
+| `make rerun` (4 at a time) | every artifact byte for byte | 458 s | 1,348 MB | 1,841 MB |
+| `make heldout` | passes | 31 s | 116 MB | 123 MB |
+
+`make check` ran before `RefineArrTest.lean` lost its import of the
+generator (a map it now builds itself); `make lean` was run after, and
+passes.

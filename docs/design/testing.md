@@ -44,6 +44,12 @@ each was measured.
   or more and with mutants its tamper files hold; the mutants change
   what is said of the artifact's code, not the code, so the table is
   the artifact's (`control-flow.md`: step c-2, second part).
+  The upper check of a kernel that keeps arrays (`RefineArr.lean`) is
+  taken by the six kernels there; its mutants change the map, the
+  arrays said kept, an output or what a body leaves. A choice over a
+  choice and an array read through a loop have one kernel each, and
+  `RefineArrTest.lean` as the second user (`control-flow.md`:
+  `c-3-refine`).
 
 ## The cost model beside the runs
 
