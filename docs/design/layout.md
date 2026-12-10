@@ -14,7 +14,7 @@ table and today's value of each row.
 
 | | Today | The bar |
 |---|---|---|
-| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
+| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 100,428, with its theorem (102,959 and none until rows 0 and 2 of 2026-12-09) | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
 | one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
@@ -2342,8 +2342,9 @@ loop; the one loop of the kernel is `chain`'s. So there is no
 `unrollOk` to write, and what the 4,216 is was read wrongly from the
 two sources. Counted in the two graphs, a FORS tree of the plain
 source has 30 `or` and 20 shifts by a word where the shaped source has
-21 and 2, and one product, two differences and four `xor` fewer: 22
-operations a tree, 2.4 a level. They are the hand mask of the shaped
+21 and 2, and one product, two differences and four `xor` fewer: 20
+operations a tree, 2.2 a level (27 more and 7 fewer; 22 was written
+here first, a sum made wrongly). They are the hand mask of the shaped
 source (`w = u * 0x40004`, then `(w >> lam) & mask` for the two fields
 of a level's address, where the scheme's text shifts and masks the
 index twice) and a level's number written as a literal. Recovering it
@@ -2509,3 +2510,208 @@ one.
   an address, stays refused. A value a turn computes kept in memory
   for the next turn is the loop's state and not this.
 - **Lines.** 50 of `Aside.lean`, 80 to 120 of `Gen.lean`.
+
+## Rows 0 and 2 of the plain `sphincs`: built, 2026-12-09
+
+What the two sections before designed, as it came out. The held-out
+source has its theorem as it stands, and comes from 102,959 to
+**100,428**, not to 85,900: row 3 was no transformation (said before
+anything was built), and row 2 gave 2,531 of its 12,900.
+
+**Built.**
+
+- *Row 2, the reader.* `plain_kernel f placing`: for each function `g`
+  marked `plain_fn` that `f` reaches, `f.placing.g` is the kernel read
+  from `f` with `g` alone written out where it is called, and its
+  theorem states `f`. One that cannot be read so is left out and said.
+  The optimizer is given each as a form (`--form`) and keeps the
+  cheapest by gas over the calls expected and 200 a byte; a form whose
+  code is past what a contract may hold (EIP-170) is no candidate.
+  `Read.lean` 69 lines, `main.rs` 9.
+- *Row 2, the optimizer.* The form with `chain` written out was not
+  laid out at first: the end of each loop lay on the stack until the
+  hash of all 64, past any swap's reach. A hash of parts that takes the
+  ends of two loops or more laid out in the same code is now given
+  memory of its own, as a hash calls write into is, and each part is
+  stored there as it is made, a loop's end at the loop's end
+  (`apart_hashes`, and `stores_early` held back only by a call that may
+  write there). Not chosen by the cost model: wherever the shape is
+  found, in a kernel that does not branch. `codegen.rs` 71 lines,
+  `structured.rs` 24.
+- *Row 0.* `Adder/Aside.lean` (62 lines): `asideOk`, `aside_in`,
+  `aside_to`, as designed. `Gen` (117 lines) follows a loop in a region
+  of its own: always in a function that writes at an address, and
+  elsewhere on a second pass, taken only where the first fails. No
+  generated file that existed is written differently (the last check
+  of this stage).
+
+The estimates were 50 and 80 to 120 for row 0 (62 and 117), and 400
+to 700 for row 2 (173 in all): row 2 as a form of the reader's needs
+no certificate, which was most of its estimate.
+
+**Two defects of `Gen` this met**, both fixed there, neither in a
+checker:
+
+- What a loop's head keeps of the writes before it (`keptBefore`) took
+  a write that a later one had run over, and the head then promised a
+  whole word where part of it was another's. The kernel refused each
+  such entry (`entryKeeps`), as it must; `Gen` now keeps a write only
+  while its bytes are read as it wrote them.
+- A loop's check was named `exit{i}` by its state's number, and what a
+  function leaves of memory `exit{f}` by the function's: in a kernel of
+  65 functions the two met. A loop's is `exitOf{i}` where a function
+  has that number.
+
+**Users of the rule.** `tests/hash`'s `leaf4`: `leaf4-called` takes
+`aside_in` (the loop of `walk`, a function that writes at an address)
+and `leaf4-walk` takes `aside_to` four times (four loops in the
+kernel's own code, the end of each stored before the next). The
+mutant is `Leaf4CalledAsideTamper.lean`. Held out, the plain `sphincs`
+takes `aside_in` 64 times. No example under `examples/` takes it.
+
+**`leaf4`** (`make -C tests/hash regen`, `diff`, `cost`; the baseline
+is a Solidity version written here, so no ratio is a result):
+
+| Form | Code | Model, a turn of each loop | Mean of 5,000 calls |
+|---|---|---|---|
+| `walk` called | 181 B | 892 | 1,058 |
+| `walk` written out, kept | 328 B | 774 | 928 |
+| the same before a hash was given memory of its own | 332 B | 780 | 934 |
+
+**The plain `sphincs`, by form** (`make regen` there: 1,486 s for the
+five, peak 3,781 MB, group 3,829 MB; the optimizer's model, a turn of
+each loop):
+
+| Form | Code | Model | Cost over 500 calls | |
+|---|---|---|---|---|
+| every function called | 5,393 B | 102,968 | 52,562,600 | |
+| `chain` written out | 10,801 B | 100,437 | 52,378,700 | **kept** |
+| `forsTree` written out | | | | not laid out: a value 19 deep among 19 |
+| `layer8` written out | 12,335 B | 106,721 | 55,827,500 | **loses**, 3,753 |
+| `accepts` written out | 5,374 B | 102,926 | 52,537,800 | gains 42 |
+
+One function at a time: no form has two written out. The form kept
+agrees with the verifier's own code in revm on 5,038 of the example's
+inputs (6, 8, 24, 200 and 4,800 of its five files), each call at its
+model's price (`make diff` there), and
+`SphincsPlain.verify_bytecode` states `verify` as written and depends
+on `propext` and `Quot.sound` (the artifact file builds in 248 s,
+peak 5,366 MB, group 5,414 MB).
+
+**By unit**, the first known answer (`evmrun call`, and `evmrun
+stretches … KECCAK256 12 13 22 243 244 245 307 308 309 310 311`; a
+chain's start is a layer's 64 chains less 64 steps, over 64):
+
+| | Plain, called | Plain, `chain` written out | Shaped | By hand |
+|---|---|---|---|---|
+| a chain's step | 111 | 117 | 63 | 63 |
+| a chain's start | 162 | 127 | 94 | 42 |
+| a FORS tree, hashes 12 to 22 | 1,806 | 1,873 | 1,630 | 1,352 |
+| a layer (the bottom) | 19,181 | 17,802 | 11,870 | about 8,455 |
+| a call | 102,959 | 100,428 | 77,006 | 58,850 |
+
+**Why 2,531 and not 12,900.** The 12,900 was "a chain 162 to 94",
+read off the shaped source. There a chain is no loop: it is entered
+in the middle of its copies (row 1). With the loop kept, writing it
+out takes off the call and the result written at an address, 35 a
+chain, and the loop's entry and exit stay; the step is 6 dearer, the
+loop's state now lying over more of a layer's stack. So rows 1 and 2
+were not two gains to add: most of row 2's is row 1's.
+
+**A loss inside the gain.** A FORS tree is 67 dearer in the form
+kept, 1,600 over the 24. The copy of the kernel with shared nodes is
+not laid out with `chain` written out ("function 65: operation 2: no
+stack arrangement within reach: what it reads lies up to 10 deep
+among the 11 values on the stack"), so the copy as written is kept,
+and `forsTree` is dearer in it. Why an arrangement ten deep is out of
+reach there was not looked at. With it the form would be about 98,800.
+
+**Not done.** Row 1 and rows 4 to 6. A loop that stops in a function
+that writes at an address. Two functions written out in one form. A
+hash given memory of its own in a kernel that branches, or by the
+cost model. The mask of a FORS level's address (the 20 operations a
+tree of the section before).
+
+**What the theorems do not say.** As `Statements.lean` of
+`tests/hash` has it: nothing of Keccak-256 and nothing of gas.
+`placing` is the reader's: no theorem says that two forms of one
+function are the same code, only that each code computes the
+function. The held-out theorem is of a package outside the
+repository, and no `make check` builds it.
+
+## The layout with stores where the old way succeeds: measured, 2026-12-09
+
+The layout that sends a value to memory while the stack is laid out
+is taken only where a straight kernel fails the old way. Forced here
+by an option that is off by default (`--places P`, with `--reach R`
+the depth of swap it may use; the old way is `--places 0`), to see
+what it gives elsewhere. Nothing committed is changed by it: the
+artifacts are rebuilt byte for byte without the options. Each figure
+is the optimizer's model, held to revm by `evmrun cost`, and each code
+is held to its baseline, or to the old way's code of the same graph,
+by `evmrun diff`. Places and reach are written `P/R`.
+
+**Kernels the old way lays out.**
+
+| Kernel | Old way | 17/6 | 17/10 | 17/16 | 14/10 | 12/16 | 8/16 | |
+|---|---|---|---|---|---|---|---|---|
+| `poseidon2` `sponge` | 6,533 B, 26,432 | the same | the same | the same | | | | it branches: not applied |
+| `mimc` `sponge` | 11,082 B, 16,964 | the same | | the same | the same | the same | the same | no value is sent |
+| `starknet` `pedersen-x` | 19,077 B, 10,757 | the same | | the same | the same | the same | the same | no value is sent |
+| `poseidon` T3, no hint | 10,722 B, 16,333 | the same | 10,720 B, 16,329 | 10,781 B, 16,513 | 11,102 B, 17,101 | 11,437 B, 17,790 | 12,033 B, 18,563 | gains 4 at 17/10, 6 at 17/12; **loses** 180 at 17/16 |
+| `poseidon2` `permute` (the straight part) | 6,385 B, 13,138 | the same | 6,490 B, 13,419 | 6,509 B, 13,468 | 6,490 B, 13,419 | 6,674 B, 13,952 | 7,309 B, 15,223 | **loses** at every reach past 6 |
+
+T3 also at 17/4 (the same), 17/8 (10,721 B, 16,330), 17/12 (10,719 B,
+16,327), 16/6 (10,845 B, 16,702) and 15/6 (10,912 B, 16,718);
+`permute` at 17/4, 16/6 and 15/6 (the same), 17/8 (6,463 B, 13,337)
+and 17/12 (6,508 B, 13,465). The T3 of `examples/poseidon` is built
+from a hint and flat (13,199 B, 11,658): the structured way does not
+use the hint, and is 4,675 dearer with or without the stores.
+
+**A piece of the Tornado evaluator** (held out,
+`.context/heldout/stwo/formal/Stwo/SboxPiece.lean`): [TC-C1] of
+`evalOods` over the first eight lanes, 16 constraints added by
+Horner's rule, reading the verifier's own call
+(`out/calls-tornado/call-1.hex`). What it returns in revm is what Lean
+evaluates the function to on that call (`RunPiece.lean`).
+
+| | Code | Gas of the call | A lane |
+|---|---|---|---|
+| the old way | not laid out (321 s): a value 20 deep among 26 | | |
+| 17/16 | 8,738 B | 25,161 | 3,145 |
+| 17/10 | 9,444 B | 26,909 | 3,364, **loses** 219 |
+| 17/6 | 10,747 B | 30,301 | 3,788, **loses** 643 |
+| the baseline's loop, 16 lanes (`tools/prof`, phases at lines 168 and 184 of `_evalOods`) | | 66,884 | 4,180 |
+
+Ours is a call of its own, entry and return included, that reads the
+array from calldata; the baseline's stretch is inside a call and reads
+memory. The two are not the same unit, and the 0.75 is a guide to
+whether a whole evaluator would win, no result. A layout takes 102 to
+113 s.
+
+**Read.** Where the old way succeeds the stores give nothing: no
+value is sent in two kernels, and in the two where some are, the best
+setting gains 6 in 16,333 and the default loses. So the layout stays
+where it is, taken on failure. The depth of swap has no one best
+value: 16 is best where the stack is deep (the piece, and `hash2`
+before it) and 6 where the old way succeeds (T3 loses 1.1% at 16,
+`permute` 2.5%). 17 places is the best count wherever a count was
+tried. A choice of reach by the cost model, both laid out and the
+cheaper kept, would cost a second layout: not built.
+
+**What keeps it from a loop's turn and a function's body** (read in
+`emit_laid`, not built; lines estimated):
+
+- The condition `straight`: no loop, no branch, no function, no turn.
+  What it stands for is that nothing says a value sent to memory is
+  still there after a branch, a loop or a call.
+- A turn: the places must be the same memory on every turn and
+  outside what the turn's hash and tables write, and the turn's frame
+  must say which are live at its head. 80 to 150 lines, and the
+  checker's head already keeps literal words only, so `Gen` would put
+  them aside as it now does a hash's parts (`Aside.lean`).
+- A function's body: places in the function's own memory, counted in
+  what it may write (`Function::writes`), so a caller forgets them.
+  100 to 200 lines.
+- Branches: a value sent on one side and read after the join. 150 to
+  300 lines, and the search (`emit_sent`) is per region.

@@ -240,3 +240,19 @@ array is the one shape that opens a function whole and that function is
 J alone, while it changes what a turn means. The design stays here and
 is looked at again when a second function needs it. A loop that ends
 early waits on the same since 2026-12-08 (`control-flow.md`).
+
+## Memory put aside over a loop, 2026-12-09
+
+A loop's head keeps of memory the literal words and the words of its
+state, so a value stored before a loop and read after it was forgotten
+at the loop's exit. `Adder/Aside.lean`: `asideOk R a b after` says the
+state after is the state the loop left with, of memory, what the state
+before remembered and nothing inside `R`, the stretches the loop's
+pieces may write (`gone R ++ a.mem`); `aside_in` and `aside_to` prove
+it of a stretch of code that keeps memory outside `R`. No change to
+`Check.lean`: the rule rests on what a call's already does
+(`BackIn.kept`, `memOk_gone`). The design, the users and the mutant:
+`layout.md`, "Row 0, corrected before it is built" and "Rows 0 and 2
+of the plain `sphincs`: built". What it does not do: a value a turn
+computes kept in memory for the next turn, which is the loop's state
+and the goal above.

@@ -169,6 +169,19 @@ each was measured.
   it passes and gets: 25 gas a call here. In place that function is
   27,072 B (the shared copy has no stack layout, and as written every
   constant is pushed where it is read), which is not kept.
+- Between every function called and every function written out,
+  since 2026-12-09: `plain_kernel f placing`, after `plain_kernel f
+  called`, declares for each function `g` marked `plain_fn` that `f`
+  reaches (through the definitions it names that are no part of Lean or
+  of this library) a kernel `f.placing.g`, read from `f` with `g` alone
+  written out where it is called; with functions named, for those
+  alone. Each theorem states `f`. One that cannot be read so, a loop
+  then lying inside a loop, is left out and said. Each is a form the
+  optimizer may be given (`--form g=<graph>`), and it keeps the
+  cheapest; one whose code is past what a contract may hold is no
+  candidate. No rule of a checker and no certificate: the reader proves
+  each reading against the function as it does `f.placed` and `f.by4`.
+  The first users and what they gave: `layout.md`, rows 0 and 2 built.
 
 ## A choice between outcomes
 

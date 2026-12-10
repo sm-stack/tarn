@@ -28,7 +28,7 @@ table and today's value of each row.
 
 | | Today | The bar |
 |---|---|---|
-| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 102,959, no theorem (`Gen` refuses it) | 58,850 or less: the code assembled by hand, as published |
+| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 100,428, with its theorem (102,959 and none until rows 0 and 2 of 2026-12-09) | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
 | one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |

@@ -1652,3 +1652,14 @@ defect. Open ones:
 Held-out functions that have a Makefile are checked by `make heldout`,
 which runs `check` in each `.context/heldout/*/` that has one and
 names none; it is not part of `make check`.
+
+### The case of memory put aside over a loop, 2026-12-09
+
+`Gen tamper-aside` writes, for the first loop of a plan that memory is
+put aside over, the state after it that still remembers what was
+stored before where the loop may write: `asideOk` is true of the
+honest state and false of that one, and where a word was stored
+inside the region the file shows it found in the one and not in the
+other. `tests/hash` runs it on `leaf4-called`
+(`Leaf4CalledAsideTamper.lean`). The rule's two theorems are each
+taken there: `aside_in` by `leaf4-called`, `aside_to` by `leaf4-walk`.
