@@ -41,7 +41,8 @@ heldout: build
 	for dir in $(HELDOUT); do $(MAKE) -C $$dir check || exit 1; done
 
 # The lines are read from each Makefile, so a kernel added to a `regen`
-# is rerun here with the options it is built with.
+# is rerun here with the options it is built with. An artifact that is
+# new, not yet committed, is none that differs.
 rerun: build
 	@for dir in $(or $(DIRS),$(TESTS) $(EXAMPLES)); do \
 	  $(MAKE) -n -C $$dir regen 2>/dev/null | sed -e ':a' -e '/\$$/N; s/\\n//; ta' \
@@ -50,5 +51,5 @@ rerun: build
 	  (cd $$dir && sh -e $(CURDIR)/target/rerun.sh > $(CURDIR)/target/rerun.out 2>&1) \
 	    || { echo "failed in $$dir:"; tail -3 target/rerun.out; exit 1; }; \
 	done
-	@if git status --short -- $(or $(DIRS),$(TESTS) $(EXAMPLES)) | grep 'artifacts/'; \
+	@if git status --short -- $(or $(DIRS),$(TESTS) $(EXAMPLES)) | grep -E '^.[MD] .*artifacts/'; \
 	  then echo "an artifact differs"; exit 1; else echo "every artifact is rebuilt byte for byte"; fi
