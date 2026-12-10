@@ -17,6 +17,8 @@ def main (args : List String) : IO UInt32 :=
   | "leaf4-walk" :: rest =>
     Adder.Gen.main Hashes.leaf4.placing.walk.kernel "Hashes.leaf4.placing.walk.kernel" ["Hashes.Pieces"] rest
       (some "Hashes.leaf4.placing.walk.denote")
+  | "hops" :: rest =>
+    Adder.Gen.main Hashes.hops.upto.kernel "Hashes.hops.upto.kernel" ["Hashes.Pieces"] rest (some "Hashes.hops.upto.denote")
   | _ => do
-    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb-by1, climb-by4, climb-by8, climb8, chain3, leaf4-called, leaf4-walk"
+    IO.eprintln "usage: <kernel> ..., with <kernel> one of: climb-by1, climb-by4, climb-by8, climb8, chain3, leaf4-called, leaf4-walk, hops"
     return 1

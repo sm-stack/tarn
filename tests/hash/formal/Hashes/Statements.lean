@@ -3,6 +3,8 @@ STATEMENTS for two pieces of the leanSPHINCS verifier, kept as tests: a
 tree's climb, as a loop and written out, and three steps of a chain; and
 for `leaf4`, four walks of a hash and the hash of their ends, written
 here, in the form the optimizer kept and in each of its two forms.
+And for `hops`, two such walks of at most five steps, read with `walk`
+by cases of its steps: the theorem states `hops` as written, a loop each.
 
 What to read. Each theorem states an ordinary Lean function: the function
 (`Hashes/Pieces.lean`), what it is written with (the arithmetic on words,
@@ -32,6 +34,7 @@ import Hashes.Chain3Artifact
 import Hashes.Leaf4Artifact
 import Hashes.Leaf4CalledArtifact
 import Hashes.Leaf4WalkArtifact
+import Hashes.HopsArtifact
 
 open Adder
 
@@ -121,5 +124,18 @@ theorem leaf4_walk_bytecode (cd : Call) :
 /-- info: 'Hashes.leaf4_walk_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms leaf4_walk_bytecode
+
+/-- The bytes compiled from the function `hops`, read with `walk` by cases
+    of its steps. -/
+def hopsCode : List Nat := HopsArtifact.code
+
+/-- On every call the code returns `hops` of the call and its four
+    argument words: the function as it is written, each walk a loop. -/
+theorem hops_bytecode (cd : Call) : Returns cd hopsCode [hops cd (cd 4) (cd 36) (cd 68) (cd 100)] :=
+  HopsArtifact.function cd
+
+/-- info: 'Hashes.hops_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms hops_bytecode
 
 end Hashes

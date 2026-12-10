@@ -18,6 +18,10 @@
 #            it is called (`leaf4-walk`: four loops in the kernel's own
 #            code, an end stored before the next loop), and `leaf4` is
 #            the cheaper of the two.
+#   hops     two such walks of at most five steps, the bound a remainder's
+#            and a mask's: `walk` by cases of its steps, which the reader
+#            writes because every call of it has the bound (`hops.upto`).
+#            No loop is left in the code.
 #
 # check   Lean proofs, tamper rejection and EVM comparison of the proved artifacts.
 # regen   rebuild them from the Lean sources.
@@ -44,6 +48,9 @@ LEAF4   := 6184460f
 OUT4    := baseline/out-r200/Leaf4.sol
 # `leaf4` as the optimizer keeps it, and its two forms each kept.
 LEAVES  := leaf4 leaf4-called leaf4-walk
+# hops(uint256,uint256,bytes32,bytes32)
+HOPS    := 72e8c175
+OUTH    := baseline/out-r200/Hops.sol
 
 .PHONY: check lean tamper diff cost gas regen proofs tools harness
 
@@ -103,6 +110,7 @@ diff: tools harness
 	$(EVMRUN) diff $(OUT)/Looped.json artifacts/climb.hex 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) diff $(OUT)/Theirs.json artifacts/chain3.hex 3 0 $(CHAIN) in:out/chain3.txt
 	for k in $(LEAVES); do $(EVMRUN) diff $(OUT4)/Leaf4.json artifacts/$$k.hex 6 5000 $(LEAF4) || exit 1; done
+	$(EVMRUN) diff $(OUTH)/Hops.json artifacts/hops.hex 4 5000 $(HOPS)
 
 # The optimizer's cost model beside revm. `adder` writes beside each code what
 # its model says a call costs (`<name>.gas`), and `diff` holds each call of a
@@ -119,6 +127,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/climb.hex artifacts/climb.gas 6 0 $(CLIMB) in:out/climb.txt
 	$(EVMRUN) cost artifacts/chain3.hex artifacts/chain3.gas 3 0 $(CHAIN) in:out/chain3.txt
 	for k in $(LEAVES); do $(EVMRUN) cost artifacts/$$k.hex artifacts/$$k.gas 6 5000 $(LEAF4) || exit 1; done
+	$(EVMRUN) cost artifacts/hops.hex artifacts/hops.gas 4 5000 $(HOPS)
 
 # Three steps of a chain; eight levels written out, and four of the
 # verifier's (a call of the four goes through one more test of the selector
@@ -154,6 +163,8 @@ regen: tools
 	$(ADDER) lean out/leaf4.graph artifacts leaf4 --as called --form walk=out/leaf4-walk.graph
 	$(ADDER) lean out/leaf4.graph artifacts leaf4-called
 	$(ADDER) lean out/leaf4-walk.graph artifacts leaf4-walk
+	cd formal && $(EXPORT) hops > ../out/hops.graph
+	$(ADDER) lean out/hops.graph artifacts hops
 	$(MAKE) proofs
 
 proofs:
@@ -163,6 +174,7 @@ proofs:
 	cd formal && $(GEN) leaf4-$$(cat ../artifacts/leaf4.form) structured Hashes.Leaf4Artifact ../artifacts/leaf4.hex ../artifacts/leaf4.ir ../artifacts/leaf4.facts ../artifacts/leaf4.plan Hashes/Leaf4Artifact.lean
 	cd formal && $(GEN) leaf4-called structured Hashes.Leaf4CalledArtifact ../artifacts/leaf4-called.hex ../artifacts/leaf4-called.ir ../artifacts/leaf4-called.facts ../artifacts/leaf4-called.plan Hashes/Leaf4CalledArtifact.lean
 	cd formal && $(GEN) leaf4-walk structured Hashes.Leaf4WalkArtifact ../artifacts/leaf4-walk.hex ../artifacts/leaf4-walk.ir ../artifacts/leaf4-walk.facts ../artifacts/leaf4-walk.plan Hashes/Leaf4WalkArtifact.lean
+	cd formal && $(GEN) hops structured Hashes.HopsArtifact ../artifacts/hops.hex ../artifacts/hops.ir ../artifacts/hops.facts ../artifacts/hops.plan Hashes/HopsArtifact.lean
 	cd formal && for pair in climb8:Climb8 chain3:Chain3; do \
 	  k=$${pair%%:*}; m=$${pair##*:}; \
 	  $(GEN) $$k structured Hashes.$${m}Artifact ../artifacts/$$k.hex ../artifacts/$$k.ir ../artifacts/$$k.facts ../artifacts/$$k.plan Hashes/$${m}Artifact.lean || exit 1; done

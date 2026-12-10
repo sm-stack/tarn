@@ -85,6 +85,17 @@ follows the `if` is read as that side's. An `if` with a call on each side
 is two calls and a choice of what they give. Not read: a `for` inside a
 `for`, a `for` unrolled, and a `for` that may leave with no state.
 
+A function marked `plain_fn` that loops a count given it, where every
+place it is called gives a count with a bound the reader knows (a mask, a
+remainder, a number written less such a one; at most `uptoMost`), is
+declared once more by cases of the count, each case the loop written out
+(`g.upto<n>`, and `g.upto<n>.same` by `upto_eq` while the count is within
+the bound), and what calls it once more with that one in its place
+(`f.upto`, the condition discharged at each call by `plain_bound`):
+`plain_kernel f placing` declares the kernel read from it, stating `f`.
+Not so read: a loop in the function's own body whose count has a bound,
+and a function that returns more than a number.
+
 Nothing here is trusted: what it declares, Lean's kernel checks. It enters a
 `let`, a function and the arm of a `match` without substituting into them,
 and keeps an argument that is a function, or the rest of a body that may
@@ -1667,6 +1678,206 @@ partial def keptBelow (name : Name) : CoreM (Array Name) := do
     return (met, kept)
   return (go name (#[name], #[])).2
 
+/-- The name of `c` with each function whose count has a bound taken by
+    cases of the count; and of such a function by cases to `n`, which is
+    another for each bound. -/
+def uptoName (c : Name) : Name := c ++ `upto
+def uptoCasesName (g : Name) (n : Nat) : Name := g ++ Name.mkSimple s!"upto{n}"
+
+/-- A count of more than this is not taken by cases. -/
+def uptoMost : Nat := 8
+
+/-- What a number is at most, where that is plain: the number, what bounds
+    it as a term, and the proof. Of a number written, a mask or a
+    remainder by one, a number written less one no greater, and what a
+    `let` names. -/
+partial def bound (e : Expr) : MetaM (Option (Nat × Expr × Expr)) := do
+  let e ← instantiateMVars e
+  let lit (x : Expr) : Option Nat := x.nat? <|> x.rawNatLit?
+  if let some v := lit e then return some (v, e, mkApp (mkConst ``Nat.le_refl) e)
+  if let .fvar x := e then
+    let some v ← x.getValue? | return none
+    return ← bound v
+  if e.isAppOfArity ``wand 2 || e.isAppOfArity ``wmod 2 then
+    let (a, b) := (e.appFn!.appArg!, e.appArg!)
+    let mod := e.isAppOf ``wmod
+    if let (some m, true) := (lit b, mod) then
+      return some (m - 1, ← mkAppM ``HSub.hSub #[b, mkNatLit 1], mkApp2 (mkConst ``wmod_le) a b)
+    if let some m := lit b then return some (m, b, mkApp2 (mkConst ``wand_le_right) a b)
+    if let (some m, false) := (lit a, mod) then
+      return some (m, a, mkApp2 (mkConst ``wand_le_left) a b)
+    return none
+  if e.isAppOfArity ``wsub 2 then
+    let (a, b) := (e.appFn!.appArg!, e.appArg!)
+    let some m := lit a | return none
+    let some (v, c, hb) ← bound b | return none
+    unless v ≤ m && m < 2 ^ 256 do return none
+    let hc ← mkDecideProof (← mkAppM ``LE.le #[c, a])
+    let ha ← mkDecideProof (← mkAppM ``LT.lt #[a, ← mkAppM ``HPow.hPow #[mkNatLit 2, mkNatLit 256]])
+    return some (m, a, mkApp6 (mkConst ``wsub_le) a b c hb hc ha)
+  return none
+
+/-- Closes `e ≤ N` where `bound` shows it: what discharges the condition
+    of a function taken by cases, at each place it is called. -/
+elab "plain_bound" : tactic => Lean.Elab.Tactic.withMainContext do
+  let goal ← Lean.Elab.Tactic.getMainGoal
+  let type ← instantiateMVars (← goal.getType)
+  unless type.isAppOfArity ``LE.le 4 do throwError "plain_bound: no bound to show"
+  let (e, n) := (type.appFn!.appArg!, type.appArg!)
+  let some (_, b, h) ← bound e | throwError "plain_bound: {e} has no bound the reader knows"
+  let within ← mkAppM ``LE.le #[b, n]
+  unless (← whnfD (← mkDecide within)).isConstOf ``Bool.true do
+    throwError "plain_bound: {e} is at most {b}, which is not shown to be at most {n}"
+  goal.assign (← mkAppM ``Nat.le_trans #[h, ← mkDecideProof within])
+
+/-- The definitions `name` reaches that are no part of Lean or of this
+    library, itself first. -/
+partial def reached (name : Name) : CoreM (Array Name) := do
+  let env ← getEnv
+  let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
+    | some i => ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
+    | none => true
+  let rec go (c : Name) (met : Array Name) : Array Name := Id.run do
+    let mut met := met
+    let some (.defnInfo info) := env.find? c | return met
+    for used in info.value.getUsedConstants do
+      if met.contains used || !ours used then continue
+      met := go used (met.push used)
+    return met
+  return go name #[name]
+
+/-- Which argument of `c` is the count of a loop in its body, where `c`
+    returns a number: a function that may be taken by cases of it. -/
+def countOf (c : Name) : MetaM (Option Nat) := do
+  let some (.defnInfo info) := (← getEnv).find? c | return none
+  lambdaTelescope info.value fun xs body => do
+    unless (← whnf (← inferType body)).isConstOf ``Nat do return none
+    let some loop := body.find? fun x => x.isAppOfArity ``iterate 4 && xs.contains (x.getArg! 1)
+      | return none
+    return xs.findIdx? (· == loop.getArg! 1)
+
+/-- For each function marked `plain_fn` that `name` reaches and that loops
+    a count given it: which argument that is, and the most it is at every
+    place the function is called, where each has a bound and none is past
+    `uptoMost`. -/
+def countBounds (name : Name) : MetaM (NameMap (Nat × Nat)) := do
+  let all ← reached name
+  let mut counts : NameMap Nat := {}
+  for c in all do
+    if plainFn.hasTag (← getEnv) c then
+      if let some i ← countOf c then counts := counts.insert c i
+  if counts.isEmpty then return {}
+  let found ← IO.mkRef ({} : NameMap (Option Nat))
+  for c in all do
+    let some (.defnInfo info) := (← getEnv).find? c | continue
+    let at_ := counts
+    Meta.forEachExpr info.value fun x => do
+      let .const g _ := x.getAppFn | return
+      let some i := at_.find? g | return
+      -- A function met with fewer arguments is the head of a call met whole.
+      unless i < x.getAppNumArgs do return
+      let most := (← bound (x.getArg! i)).map (·.1)
+      found.modify fun m => m.insert g (match m.find? g, most with
+        | none, some v => some v
+        | some (some w), some v => some (max v w)
+        | _, _ => none)
+  let mut out : NameMap (Nat × Nat) := {}
+  for (g, most) in (← found.get).toList do
+    if let (some n, some i) := (most, counts.find? g) then
+      if 1 ≤ n && n ≤ uptoMost then out := out.insert g (i, n)
+  return out
+
+/-- `g`, whose argument `i` is the count of a loop, by cases of it from 0
+    to `n`, the last with no test: the definition `g.upto<n>`, each case
+    the body with the count written, so that its loop is read written out;
+    and `g.upto<n>.same`, that while the count is at most `n` it is `g`, by
+    `upto_eq`. It stays a function kept as one. -/
+def uptoCases (g : Name) (i n : Nat) : CommandElabM Unit := do
+  let name := uptoCasesName g n
+  if (← getEnv).contains name then return
+  let some (.defnInfo info) := (← getEnv).find? g | return
+  let us := info.levelParams.map mkLevelParam
+  let (value, type, proof) ← liftTermElabM <| lambdaTelescope info.value fun xs body => do
+    let count := xs[i]!
+    let case (k : Nat) : Expr := body.replaceFVar count (mkNatLit k)
+    let mut value := case n
+    for j in [0:n] do
+      let k := n - 1 - j
+      value := mkApp3 (mkConst ``choose) (mkApp2 (mkConst ``weq) count (mkNatLit k)) (case k) value
+    -- By hand: the function by cases is not yet declared.
+    let eq := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkAppN (mkConst name us) xs) (mkAppN (mkConst g us) xs)
+    withLocalDeclD `h (← mkAppM ``LE.le #[count, mkNatLit n]) fun h => do
+      let by_ := mkApp4 (mkConst ``upto_eq) (mkNatLit n) count (← mkLambdaFVars #[count] body) h
+      return (← mkLambdaFVars xs value, ← mkForallFVars (xs.push h) eq, ← mkLambdaFVars (xs.push h) by_)
+  liftCoreM <| addDecl (.defnDecl { info with name, value })
+  elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+  liftCoreM <| addDecl (.thmDecl { name := name ++ `same, levelParams := info.levelParams, type, value := proof })
+
+/-- `c` with each function of `seen` in the place of the one it is by
+    cases, and each definition it names in the place of its own such: the
+    definition `c.upto` and `c.upto.same : @c.upto = @c`, each condition
+    discharged where the function is called (`plain_bound`). None where
+    `c` reaches no such function. -/
+partial def upto (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Option Name) := do
+  if let some found := (← get).find? c then return found
+  modify (·.insert c none)
+  let env ← getEnv
+  let .defnInfo info := env.find? c |>.getD (.axiomInfo default) | return none
+  if ofLean env c then return none
+  let mut subs : NameMap Name := {}
+  for used in info.value.getUsedConstants do
+    if let some by_ ← upto used then subs := subs.insert used by_
+  if subs.isEmpty then return none
+  let value ← liftCoreM <| Core.transform info.value (post := fun x => do
+    if let .const name us := x then
+      if let some by_ := subs.find? name then return .done (mkConst by_ us)
+    return .continue)
+  let name := uptoName c
+  unless env.contains name do
+    liftCoreM <| addDecl (.defnDecl { info with name, value })
+    if plainFn.hasTag env c then
+      elabCommand (← `(attribute [plain_fn] $(mkIdent (`_root_ ++ name))))
+    let lemmas ← subs.toList.toArray.mapM fun (_, by_) =>
+      `(Lean.Parser.Tactic.simpLemma| $(mkIdent (`_root_ ++ by_ ++ `same)):term)
+    let (new, old) := (mkIdent (`_root_ ++ name), mkIdent (`_root_ ++ c))
+    -- Not put off: a proof that fails is known here, and nothing is declared.
+    elabCommand (← `(set_option linter.unusedSimpArgs false in set_option Elab.async false in
+      theorem $(mkIdent (`_root_ ++ name ++ `same)) : @$new = @$old := by
+        delta $new $old
+        simp (disch := plain_bound) only [$lemmas,*]))
+  modify (·.insert c (some name))
+  return some name
+
+/-- The kernel read from `name` with each function it reaches whose count
+    of turns has a bound taken by cases of the count, under `name.upto`,
+    stating `name`: whether there is one. Nothing where no function is
+    such. `less` takes each bound that much smaller than it is found, to
+    show that a bound too small is refused: the theorem that the function
+    by cases is the function then has no proof. -/
+def uptoForm (name : Name) (less : Nat := 0) : CommandElabM Bool := do
+  let base := (← (counted name).run' {}).getD name
+  let bounds ← liftTermElabM <| countBounds base
+  if bounds.isEmpty then return false
+  let saved ← get
+  for (g, i, n) in bounds.toList do uptoCases g i (n - less)
+  let seen := bounds.foldl (fun m g (_, n) => m.insert g (some (uptoCasesName g (n - less))))
+    ({} : NameMap (Option Name))
+  let refuse (why : MessageData) : CommandElabM Unit := do
+    set saved
+    let names := bounds.toList.map fun (g, _, n) => m!"{g} at most {n - less}"
+    throwError "{name}: a count is not shown to be within its bound ({MessageData.joinSep names ", "}): {why}"
+  let top? ← try (upto base).run' seen catch e => refuse e.toMessageData; pure none
+  let some top := top? | set saved; return false
+  if (← get).messages.hasErrors then refuse "the proof that it is the function fails"
+  let mut same := top ++ `same
+  if base != name then
+    same := top ++ `says
+    let (t, f) := (mkIdent (`_root_ ++ top), mkIdent (`_root_ ++ name))
+    elabCommand (← `(theorem $(mkIdent (`_root_ ++ same)) : @$t = @$f :=
+      Eq.trans $(mkIdent (`_root_ ++ top ++ `same)) $(mkIdent (`_root_ ++ base ++ `same))))
+  discard <| declare top false (some (name, same)) (some (uptoName name))
+  return true
+
 /-- Declares what the module's header lists, for the function `f`; and
     where the function calls one kept as a function (`plain_fn`), the same
     under `f.placed` for the kernel with every function written out where
@@ -1695,7 +1906,8 @@ elab "plain_kernel " f:ident &" called" : command => do
     it is written; which is laid out is the optimizer's to choose, by
     what each costs. With functions named, for those alone. One that
     cannot be read so, a loop then lying inside a loop, is left out and
-    said. -/
+    said. With none named, also `f.upto` where a function `f` reaches
+    loops a count that has a bound wherever it is called (`uptoForm`). -/
 elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let given ← liftCoreM <| gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g
@@ -1708,6 +1920,13 @@ elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
     if !done || (← get).messages.hasErrors then
       set saved
       logInfo m!"{name} with {g} written out where it is called is not read"
+  -- And with each function whose count has a bound taken by cases of it.
+  if given.isEmpty then
+    let saved ← get
+    try discard <| uptoForm name catch e =>
+      set saved
+      logInfo m!"{name} with a function by cases of its count is not read: {e.toMessageData}"
+    if (← get).messages.hasErrors then set saved
 
 /-- `plain_kernel f unrolled 4 8`: as `plain_kernel f`, and for each number
     given, a power of two, the same once more under `f.by4`, `f.by8`: the

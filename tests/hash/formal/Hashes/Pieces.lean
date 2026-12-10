@@ -102,6 +102,13 @@ def leaf4 (cd : Call) (a h x0 x1 x2 x3 : Nat) : Nat :=
   keccakOf cd [(a, 0, 32), (walk cd a x0 (wand h 3), 0, 32), (walk cd (wadd a 1) x1 (wand (wshr 2 h) 3), 0, 32),
     (walk cd (wadd a 2) x2 (wand (wshr 4 h) 3), 0, 32), (walk cd (wadd a 3) x3 (wand (wshr 6 h) 3), 0, 32)]
 
+/-- `hops(uint256 a, uint256 h, bytes32 x0, bytes32 x1)`: the hash of `a`
+    and the ends of two walks, each of at most five steps: a remainder,
+    and five less a mask. -/
+def hops (cd : Call) (a h x0 x1 : Nat) : Nat :=
+  keccakOf cd [(a, 0, 32), (walk cd a x0 (wmod h 6), 0, 32),
+    (walk cd (wadd a 1) x1 (wsub 5 (wand (wshr 8 h) 5)), 0, 32)]
+
 plain_kernel climb unrolled 4 8
 plain_kernel climb8
 plain_kernel chain3
@@ -109,5 +116,16 @@ plain_kernel chain3
 -- loops in the kernel's own code, each end stored before the next loop.
 plain_kernel leaf4 called
 plain_kernel leaf4 placing
+
+-- A walk of `hops` is of at most five steps wherever it is called. With
+-- the bound taken one less the function by cases is not the function at
+-- those places, and nothing is declared.
+/-- error: Hashes.hops: a count is not shown to be within its bound (Hashes.walk at most 4): the proof that it is the function fails -/
+#guard_msgs in
+run_cmd discard <| Adder.Read.uptoForm ``hops (less := 1)
+
+-- With `walk` by cases of its steps, none to five (`hops.upto`): no loop
+-- is left, and the cases are entered by a table.
+plain_kernel hops placing
 
 end Hashes

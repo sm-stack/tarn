@@ -8,6 +8,10 @@ unrolled`): `iterateBy`, a loop taken several turns at a time, and that it
 is the loop (`iterateBy_eq`). A theorem about a kernel read so still
 states the function as written, with `iterate`.
 
+And what it takes a function by cases of its count with, where the count
+has a bound (`upto`): `uptoFrom`, that it is the function (`upto_eq`), and
+the bounds of a count it knows.
+
 Not here: anything about the words or the arithmetic modulo a number.
 -/
 import Adder.Plain
@@ -117,6 +121,41 @@ theorem iterateBy_eq {σ : Type} (e : Nat) (he : e < 256) (n : Nat) (init : σ) 
   have hr : wand n (2 ^ e - 1) = n % 2 ^ e := and_low e n
   rw [hq, hr, ← times_mul, ← times_add, Nat.div_add_mod']
 
+/-- A function of a number taken by cases of it, from `k` on: `d` tests,
+    and past them the case `k + d`. What the reader writes a function
+    with whose count of turns has a bound (`Read.lean`, `upto`), each case
+    a loop of a count that is written. -/
+def uptoFrom : Nat → Nat → Nat → (Nat → Nat) → Nat
+  | 0, k, _, G => G k
+  | d + 1, k, n, G => choose (weq n k) (G k) (uptoFrom d (k + 1) n G)
+
+theorem uptoFrom_eq (G : Nat → Nat) : ∀ (d k n : Nat), k ≤ n → n ≤ k + d → uptoFrom d k n G = G n
+  | 0, k, n, h1, h2 => by
+    have h : n = k := by omega
+    rw [h]; rfl
+  | d + 1, k, n, h1, h2 => by
+    unfold uptoFrom
+    by_cases h : n = k
+    · rw [h]; simp [choose, weq]
+    · have ih := uptoFrom_eq G d (k + 1) n (by omega) (by omega)
+      simp [choose, weq, h, ih]
+
+/-- UPTO. While the number is at most `N`, the cases `0` to `N` of a
+    function of it are the function. -/
+theorem upto_eq (N n : Nat) (G : Nat → Nat) (h : n ≤ N) : uptoFrom N 0 n G = G n :=
+  uptoFrom_eq G N 0 n (Nat.zero_le n) (by omega)
+
+/-- Bounds the reader shows a count to have: of a mask, of a remainder, and of
+    a number written less one no greater. -/
+theorem wand_le_left (a b : Nat) : wand a b ≤ a := Nat.and_le_left
+theorem wand_le_right (a b : Nat) : wand a b ≤ b := Nat.and_le_right
+theorem wsub_le (a b c : Nat) (hb : b ≤ c) (hc : c ≤ a) (ha : a < 2 ^ 256) : wsub a b ≤ a := by
+  unfold wsub; omega
+theorem wmod_le (a b : Nat) : wmod a b ≤ b - 1 := by
+  unfold wmod; split
+  · omega
+  · have := Nat.mod_lt a (show b > 0 by omega); omega
+
 /-- While the turns left are at most the table's length, `Mod.entry` is the
     entry before that position: the last turn reads `table[0]`, and a loop
     of `table.length` turns reads the whole table, from its end. -/
@@ -147,3 +186,7 @@ end Adder
 /-- info: 'Adder.iterateBy_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.iterateBy_eq
+
+/-- info: 'Adder.upto_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.upto_eq
