@@ -1,0 +1,201 @@
+/-
+Tests of `RefineArr.lean`: two kernels that keep arrays written by hand,
+each beside a copy as the optimizer would lower it, held to it by the
+upper check, and the copies and certificates that check refuses. One has
+a choice of arrays over a choice and an entry read twice, the other an
+array read after a loop that only reads it by the name it had before.
+
+No code is here and no lower check: what is tested is that the rules
+join into a theorem that the copy does what the kernel does, and that a
+wrong copy or certificate is refused, not that the optimizer writes
+either.
+-/
+import Adder.Gen
+import Adder.RefineArr
+
+namespace Adder.Kernel.RefineArrTest
+
+noncomputable section
+
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+def ctxOf (nodes : List Node) (outs : List Nat) : Ctx :=
+  ⟨Gen.ofList nodes, nodes.length, (Gen.tableOf []).1, 0, [], outs⟩
+
+/-- A map from the node of the copy each source node is, in order. -/
+def mapOf (m : List (Option Nat)) : Trie Nat :=
+  (m.zip (List.range m.length)).foldl (fun t (w, s) =>
+    match w with
+    | some w => Gen.set 64 t s w
+    | none => t) .nil
+
+/-! ### A choice over a choice -/
+
+/-- Four zeros; entry 0 set to `cd 32` where that is below 4, unless
+    `cd 0` is not zero; entry 0 read twice and added. -/
+def srcNodes : List Node := [
+  Node.num 4,
+  Node.num 0,
+  Node.anew 0 1,
+  Node.word 0,
+  Node.word 32,
+  Node.op .lt [4, 0],
+  Node.aset 2 1 4,
+  Node.aite 5 6 2,
+  Node.aite 3 2 7,
+  Node.aget 8 1,
+  Node.aget 8 1,
+  Node.op .add [9, 10]]
+
+/-- The same with one choice, under both tests, and one read. -/
+def lowNodes : List Node := [
+  Node.num 4,
+  Node.num 0,
+  Node.anew 0 1,
+  Node.word 0,
+  Node.word 32,
+  Node.op .lt [4, 0],
+  Node.aset 2 1 4,
+  Node.op .iszero [3],
+  Node.op .and [7, 5],
+  Node.aite 8 6 2,
+  Node.aget 9 1,
+  Node.op .add [10, 10]]
+
+abbrev src : Ctx := ctxOf srcNodes [11]
+abbrev low : Ctx := ctxOf lowNodes [11]
+
+def map : Trie Nat := mapOf [some 0, some 1, some 2, some 3, some 4, some 5, some 6, none, some 9, some 10, some 10, some 11]
+
+theorem src_ok : CtxOk srcNodes src := ⟨by decide +kernel, by decide +kernel⟩
+theorem low_ok : CtxOk lowNodes low := ⟨by decide +kernel, by decide +kernel⟩
+theorem up : nodesOkA [] src low map 1 0 12 = true := by decide +kernel
+theorem outs_up : wordsOkA map 12 [11] [11] = true := by decide +kernel
+
+/-- On every call the copy returns what the kernel returns. -/
+theorem merged (cd : Call) :
+    outcomeOf μ cd noLoops noEnv lowNodes [11] [] = outcomeOf μ cd noLoops noEnv srcNodes [11] [] :=
+  arr_refine src_ok low_ok (loopsKeep_none []) (covA_of up) outs_up [] [] rfl
+
+/-- info: 'Adder.Kernel.RefineArrTest.merged' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms merged
+
+/-! Refused: the copy's test without the ISZERO of the outer test. -/
+
+def lowPlain : List Node := (lowNodes.set 8 (Node.op .and [3, 5]))
+
+example : nodeOkA [] src (ctxOf lowPlain [11]) map 1 8 = false := by decide +kernel
+
+/-! Refused: an inner test that is no bit joined as it is. With `cd 32`
+for the test, 2 and the ISZERO of 0 have no bit in common, and the copy
+would leave the entry unset where the kernel sets it. -/
+
+def srcWord : List Node := (srcNodes.set 7 (Node.aite 4 6 2))
+def lowWord : List Node := (lowNodes.set 8 (Node.op .and [7, 4]))
+
+example : nodeOkA [] (ctxOf srcWord [11]) (ctxOf lowWord [11]) map 1 8 = false := by decide +kernel
+
+/-! Refused: a choice inside that ends in another array than the outer
+choice keeps. -/
+
+def srcOther : List Node := (srcNodes.set 7 (Node.aite 5 6 6))
+
+example : nodeOkA [] (ctxOf srcOther [11]) low map 1 8 = false := by decide +kernel
+
+/-! Refused: the two reads said to be one where the copy reads another
+array. -/
+
+example : nodeOkA [] src (ctxOf (lowNodes.set 10 (Node.aget 2 1)) [11]) map 1 9 = false := by decide +kernel
+
+/-! ### An array a loop only reads -/
+
+/-- A turn adds entry `r` of the array to the sum. Words: the sum. -/
+def sumBody : List Node := [
+  Node.wvar 0,
+  Node.wvar 1,
+  Node.avar 0,
+  Node.aget 2 1,
+  Node.op .add [0, 3]]
+
+def sumB : Body := ⟨sumBody, [4], [2], [], none⟩
+
+/-- Three zeros, entry 0 set to `cd 0`; the sum of three turns, and entry
+    0 of the array as it is named before the loop. -/
+def readSrc : List Node := [
+  Node.num 3,
+  Node.num 0,
+  Node.anew 0 1,
+  Node.word 0,
+  Node.aset 2 1 3,
+  Node.loop 0 0 [1] [4] (.word 0),
+  Node.aget 4 1,
+  Node.op .add [5, 6]]
+
+/-- The same, the entry read of what the loop left. -/
+def readLow : List Node := [
+  Node.num 3,
+  Node.num 0,
+  Node.anew 0 1,
+  Node.word 0,
+  Node.aset 2 1 3,
+  Node.loop 0 0 [1] [4] (.word 0),
+  Node.loop 0 0 [1] [4] (.arr 0),
+  Node.aget 6 1,
+  Node.op .add [5, 7]]
+
+abbrev rsrc : Ctx := ctxOf readSrc [7]
+abbrev rlow : Ctx := ctxOf readLow [8]
+abbrev inside : Ctx := ctxOf sumBody []
+
+def rmap : Trie Nat := mapOf [some 0, some 1, some 2, some 3, some 4, some 5, some 7, some 8]
+def same : Trie Nat := mapOf [some 0, some 1, some 2, some 3, some 4]
+def keeps : List (List Nat) := [[0]]
+
+theorem rsrc_ok : CtxOk readSrc rsrc := ⟨by decide +kernel, by decide +kernel⟩
+theorem rlow_ok : CtxOk readLow rlow := ⟨by decide +kernel, by decide +kernel⟩
+theorem inside_ok : CtxOk sumBody inside := ⟨by decide +kernel, by decide +kernel⟩
+theorem rup : nodesOkA keeps rsrc rlow rmap 2 0 8 = true := by decide +kernel
+theorem bup : nodesOkA keeps inside inside same 2 0 5 = true := by decide +kernel
+theorem ends : endsOkA keeps inside same 2 5 sumB sumB = true := by decide +kernel
+theorem keep : keepOkA keeps inside 2 sumB.anext (keptOf keeps 0) = true := by decide +kernel
+theorem routs : wordsOkA rmap 8 [7] [8] = true := by decide +kernel
+
+theorem entries (cd : Call) : EntriesA μ cd keeps [sumB] [sumB] 1 :=
+  (EntriesA.zero μ cd keeps [sumB] [sumB]).succ (EntryA.of rfl rfl inside_ok inside_ok rfl rfl (covA_of bup) ends keep)
+
+/-- On every call the copy returns what the kernel returns. -/
+theorem kept (cd : Call) :
+    outcomeOf μ cd (loopsOf μ cd [sumB]) noEnv readLow [8] [] =
+      outcomeOf μ cd (loopsOf μ cd [sumB]) noEnv readSrc [7] [] :=
+  arr_refine rsrc_ok rlow_ok (loopsOf_same rfl (entries cd)).2 (covA_of rup) routs [] [] rfl
+
+/-- info: 'Adder.Kernel.RefineArrTest.kept' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms kept
+
+/-! Refused: the read after the loop, where the loop is not said to leave
+its array as it was. -/
+
+example : nodeOkA [[]] rsrc rlow rmap 2 6 = false := by decide +kernel
+
+/-! Refused: a body that sets an entry said to leave its array as it was. -/
+
+def setBody : List Node := sumBody ++ [Node.aset 2 1 4]
+
+example : keepOkA keeps (ctxOf setBody []) 2 [5] (keptOf keeps 0) = false := by decide +kernel
+
+/-! Refused: a copy whose body leaves another sum than the kernel's. -/
+
+example : endsOkA keeps inside same 2 5 sumB ⟨sumBody, [3], [2], [], none⟩ = false := by decide +kernel
+
+/-! Refused: the read of what another loop left, one with another start. -/
+
+example : nodeOkA keeps rsrc (ctxOf (readLow.set 6 (Node.loop 0 0 [1] [2] (.arr 0))) [8]) rmap 2 6 = false := by
+  decide +kernel
+
+end
+
+end Adder.Kernel.RefineArrTest

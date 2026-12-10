@@ -1,0 +1,1085 @@
+/-
+The upper check of a kernel that keeps arrays: the kernel the lower check
+ran against (`Region.lean`, `ArrLoop.lean`) computes the source kernel.
+
+The two are kernels of `Kernel.lean` over the same bodies by number. The
+optimizer lowers a copy of the source with equal nodes shared, and the
+certificate is a map: for each source node that the copy kept, the node of
+the copy it is. A source node passes where the copy's node is the same node
+under the map (`sentOk`), so two source nodes that are written alike are one
+node of the copy. Beyond that:
+
+- an array that a loop of the copy takes and every turn leaves as it was is,
+  after the loop, the array before it (`rootOf`, `keepOkA`): the source
+  reads it by the name it had, the copy as what the loop left;
+- a choice whose other side is a choice that ends in the same array is one
+  choice under both tests (`mergeOk`): `aite c a (aite d b a)` is
+  `aite (and (iszero c) d) b a`.
+
+A body is checked like the kernel, and a turn or a call of the copy's is
+then the source's on every state (`EntryA`), so the two kernels have the
+same loops (`loopsOf_same`) and the same outcome (`arr_refine`).
+
+What it does not do: residues read as words within bounds, sums, numbers
+added at once (`Refine.lean` has those, for a kernel of words); a body
+that asks; a body of the copy with more arrays than the source's; an array
+kept through a function.
+-/
+import Adder.Sound
+
+namespace Adder.Kernel
+
+variable {μ : Nat}
+
+/-! ### A node under other names -/
+
+/-- A part with each word it names sent by `fw`, each array by `fa`. -/
+def Part.sent (fw fa : Nat → Nat) : Part → Part
+  | .word x start len => .word (fw x) start len
+  | .data off len => .data (fw off) (fw len)
+  | .arr a start count width => .arr (fa a) (fw start) (fw count) width
+
+/-- A node with each word it names sent by `fw`, each array by `fa`. -/
+def Node.sent (fw fa : Nat → Nat) : Node → Node
+  | .input off => .input off
+  | .const c => .const c
+  | .add x y => .add (fw x) (fw y)
+  | .mul x y => .mul (fw x) (fw y)
+  | .ite c x y => .ite (fw c) (fw x) (fw y)
+  | .neg x => .neg (fw x)
+  | .word off => .word off
+  | .read x => .read (fw x)
+  | .size => .size
+  | .value => .value
+  | .keccak args => .keccak (args.map fw)
+  | .hash args cuts => .hash (args.map fw) cuts
+  | .num c => .num c
+  | .ofWord x => .ofWord (fw x)
+  | .op o args => .op o (args.map fw)
+  | .var j => .var j
+  | .pick table mask j => .pick table mask j
+  | .wvar j => .wvar j
+  | .loop b count init ainit out => .loop b (fw count) (init.map fw) (ainit.map fa) out
+  | .call f args aargs out => .call f (args.map fw) (aargs.map fa) out
+  | .anew n v => .anew (fw n) (fw v)
+  | .alit table => .alit table
+  | .amk xs => .amk (xs.map fw)
+  | .aset a i v => .aset (fa a) (fw i) (fw v)
+  | .apush a v => .apush (fa a) (fw v)
+  | .aite c x y => .aite (fw c) (fa x) (fa y)
+  | .avar j => .avar j
+  | .aget a i => .aget (fa a) (fw i)
+  | .alen a => .alen (fa a)
+  | .hashOf parts => .hashOf (parts.map (Part.sent fw fa))
+
+def Part.wrefs : Part → List Nat
+  | .word x _ _ => [x]
+  | .data off len => [off, len]
+  | .arr _ start count _ => [start, count]
+
+def Part.arefs : Part → List Nat
+  | .word _ _ _ => []
+  | .data _ _ => []
+  | .arr a _ _ _ => [a]
+
+/-- The nodes a node reads as words. -/
+def Node.wrefs : Node → List Nat
+  | .input _ => []
+  | .const _ => []
+  | .add x y => [x, y]
+  | .mul x y => [x, y]
+  | .ite c x y => [c, x, y]
+  | .neg x => [x]
+  | .word _ => []
+  | .read x => [x]
+  | .size => []
+  | .value => []
+  | .keccak args => args
+  | .hash args _ => args
+  | .num _ => []
+  | .ofWord x => [x]
+  | .op _ args => args
+  | .var _ => []
+  | .pick _ _ _ => []
+  | .wvar _ => []
+  | .loop _ count init _ _ => count :: init
+  | .call _ args _ _ => args
+  | .anew n v => [n, v]
+  | .alit _ => []
+  | .amk xs => xs
+  | .aset _ i v => [i, v]
+  | .apush _ v => [v]
+  | .aite c _ _ => [c]
+  | .avar _ => []
+  | .aget _ i => [i]
+  | .alen _ => []
+  | .hashOf parts => parts.flatMap Part.wrefs
+
+/-- The nodes a node reads as arrays. -/
+def Node.arefs : Node → List Nat
+  | .input _ => []
+  | .const _ => []
+  | .add _ _ => []
+  | .mul _ _ => []
+  | .ite _ _ _ => []
+  | .neg _ => []
+  | .word _ => []
+  | .read _ => []
+  | .size => []
+  | .value => []
+  | .keccak _ => []
+  | .hash _ _ => []
+  | .num _ => []
+  | .ofWord _ => []
+  | .op _ _ => []
+  | .var _ => []
+  | .pick _ _ _ => []
+  | .wvar _ => []
+  | .loop _ _ _ ainit _ => ainit
+  | .call _ _ aargs _ => aargs
+  | .anew _ _ => []
+  | .alit _ => []
+  | .amk _ => []
+  | .aset a _ _ => [a]
+  | .apush a _ => [a]
+  | .aite _ x y => [x, y]
+  | .avar _ => []
+  | .aget a _ => [a]
+  | .alen a => [a]
+  | .hashOf parts => parts.flatMap Part.arefs
+
+theorem map_sent {v v' : List Nat} {f : Nat → Nat} :
+    ∀ (l : List Nat), (∀ x, x ∈ l → nth v (f x) = nth v' x) → (l.map f).map (nth v) = l.map (nth v')
+  | [], _ => rfl
+  | x :: l, h => by
+      simp only [List.map]
+      rw [h x (by simp), map_sent l (fun y hy => h y (by simp [hy]))]
+
+theorem amap_sent {a a' : List (List Nat)} {f : Nat → Nat} :
+    ∀ (l : List Nat), (∀ x, x ∈ l → anth a (f x) = anth a' x) → (l.map f).map (anth a) = l.map (anth a')
+  | [], _ => rfl
+  | x :: l, h => by
+      simp only [List.map]
+      rw [h x (by simp), amap_sent l (fun y hy => h y (by simp [hy]))]
+
+theorem part_sent (cd : Call) {v v' : List Nat} {a a' : List (List Nat)} {fw fa : Nat → Nat} (p : Part)
+    (hw : ∀ x, x ∈ p.wrefs → nth v (fw x) = nth v' x) (ha : ∀ x, x ∈ p.arefs → anth a (fa x) = anth a' x) :
+    partBytes cd v a (p.sent fw fa) = partBytes cd v' a' p := by
+  cases p with
+  | word x s l =>
+    simp only [Part.sent, partBytes]
+    rw [hw x (by simp [Part.wrefs])]
+  | data o l =>
+    simp only [Part.sent, partBytes]
+    rw [hw o (by simp [Part.wrefs]), hw l (by simp [Part.wrefs])]
+  | arr a0 s c w =>
+    simp only [Part.sent, partBytes]
+    rw [ha a0 (by simp [Part.arefs]), hw s (by simp [Part.wrefs]), hw c (by simp [Part.wrefs])]
+
+theorem parts_sent (cd : Call) {v v' : List Nat} {a a' : List (List Nat)} {fw fa : Nat → Nat} :
+    ∀ (parts : List Part), (∀ x, x ∈ parts.flatMap Part.wrefs → nth v (fw x) = nth v' x) →
+      (∀ x, x ∈ parts.flatMap Part.arefs → anth a (fa x) = anth a' x) →
+      (parts.map (Part.sent fw fa)).flatMap (partBytes cd v a) = parts.flatMap (partBytes cd v' a')
+  | [], _, _ => rfl
+  | p :: ps, hw, ha => by
+      simp only [List.map, List.flatMap_cons]
+      rw [part_sent cd p (fun x hx => hw x (by simp [List.flatMap_cons, hx]))
+          (fun x hx => ha x (by simp [List.flatMap_cons, hx])),
+        parts_sent cd ps (fun x hx => hw x (by simp only [List.flatMap_cons, List.mem_append]; exact Or.inr hx))
+          (fun x hx => ha x (by simp only [List.flatMap_cons, List.mem_append]; exact Or.inr hx))]
+
+/-- A node under other names is the node, where each name it reads has
+    the value the node's own has. -/
+theorem evalNode_sent (μ : Nat) (cd : Call) (L : Loops) (env : Env) {v v' : List Nat} {a a' : List (List Nat)}
+    {fw fa : Nat → Nat} (n : Node) (hw : ∀ x, x ∈ n.wrefs → nth v (fw x) = nth v' x)
+    (ha : ∀ x, x ∈ n.arefs → anth a (fa x) = anth a' x) :
+    evalNode μ cd L env v a (n.sent fw fa) = evalNode μ cd L env v' a' n := by
+  cases n with
+  | input off => rfl
+  | const c => rfl
+  | add x y =>
+    simp only [Node.sent, evalNode]
+    rw [hw x (by simp [Node.wrefs]), hw y (by simp [Node.wrefs])]
+  | mul x y =>
+    simp only [Node.sent, evalNode]
+    rw [hw x (by simp [Node.wrefs]), hw y (by simp [Node.wrefs])]
+  | ite c x y =>
+    simp only [Node.sent, evalNode]
+    rw [hw x (by simp [Node.wrefs]), hw y (by simp [Node.wrefs]), hw c (by simp [Node.wrefs])]
+  | neg x =>
+    simp only [Node.sent, evalNode]
+    rw [hw x (by simp [Node.wrefs])]
+  | word off => rfl
+  | read x =>
+    simp only [Node.sent, evalNode]
+    rw [hw x (by simp [Node.wrefs])]
+  | size => rfl
+  | value => rfl
+  | keccak args =>
+    simp only [Node.sent, evalNode]
+    rw [map_sent args hw]
+  | hash args cuts =>
+    simp only [Node.sent, evalNode]
+    rw [map_sent args hw]
+  | num c => rfl
+  | ofWord x =>
+    simp only [Node.sent, evalNode]
+    rw [hw x (by simp [Node.wrefs])]
+  | op o args =>
+    simp only [Node.sent, evalNode]
+    rw [map_sent args hw]
+  | var j => rfl
+  | pick table mask j => rfl
+  | wvar j => rfl
+  | loop b count init ainit out =>
+    simp only [Node.sent, evalNode, stOf]
+    rw [hw count (by simp [Node.wrefs]), map_sent init (fun x hx => hw x (by simp [Node.wrefs, hx])), amap_sent ainit ha]
+  | call f args aargs out =>
+    simp only [Node.sent, evalNode, stOf]
+    rw [map_sent args hw, amap_sent aargs ha]
+  | anew n v =>
+    simp only [Node.sent, evalNode]
+    rw [hw n (by simp [Node.wrefs]), hw v (by simp [Node.wrefs])]
+  | alit table => rfl
+  | amk xs =>
+    simp only [Node.sent, evalNode]
+    rw [map_sent xs hw]
+  | aset a0 i v =>
+    simp only [Node.sent, evalNode]
+    rw [ha a0 (by simp [Node.arefs]), hw i (by simp [Node.wrefs]), hw v (by simp [Node.wrefs])]
+  | apush a0 v =>
+    simp only [Node.sent, evalNode]
+    rw [ha a0 (by simp [Node.arefs]), hw v (by simp [Node.wrefs])]
+  | aite c x y =>
+    simp only [Node.sent, evalNode]
+    rw [ha x (by simp [Node.arefs]), ha y (by simp [Node.arefs]), hw c (by simp [Node.wrefs])]
+  | avar j => rfl
+  | aget a0 i =>
+    simp only [Node.sent, evalNode]
+    rw [ha a0 (by simp [Node.arefs]), hw i (by simp [Node.wrefs])]
+  | alen a0 =>
+    simp only [Node.sent, evalNode]
+    rw [ha a0 (by simp [Node.arefs])]
+  | hashOf parts =>
+    simp only [Node.sent, evalNode]
+    rw [parts_sent cd parts hw ha]
+
+/-! ### What a node reads comes before it -/
+
+theorem allBelowB_append {k : Nat} : ∀ (l r : List Nat), allBelowB k (l ++ r) = (allBelowB k l && allBelowB k r)
+  | [], r => by simp [allBelowB]
+  | x :: l, r => by simp [allBelowB, allBelowB_append l r, Bool.and_assoc]
+
+theorem allBelowB_mem {k : Nat} : ∀ (l : List Nat), allBelowB k l = true → ∀ x, x ∈ l → x < k
+  | [], _, _, hx => by simp at hx
+  | a :: l, h, x, hx => by
+      simp only [allBelowB, Bool.and_eq_true, decide_eq_true_eq] at h
+      simp only [List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact h.1
+      · exact allBelowB_mem l h.2 x hx
+
+/-- Every node a node reads is below `k`. -/
+def Node.readsB (k : Nat) (n : Node) : Bool := allBelowB k n.wrefs && allBelowB k n.arefs
+
+theorem partsBelow_of {k : Nat} : ∀ (parts : List Part), allBelowB k (parts.flatMap Part.wrefs) = true →
+    allBelowB k (parts.flatMap Part.arefs) = true → partsBelow k parts
+  | [], _, _ => trivial
+  | p :: ps, hw, ha => by
+      simp only [List.flatMap_cons, allBelowB_append, Bool.and_eq_true] at hw ha
+      refine ⟨?_, partsBelow_of ps hw.2 ha.2⟩
+      cases p with
+      | word x s l => simpa [Part.wrefs, allBelowB, PartBelow] using hw.1
+      | data o l => simpa [Part.wrefs, allBelowB, PartBelow] using hw.1
+      | arr a s c w =>
+        have h1 : a < k := by simpa [Part.arefs, allBelowB] using ha.1
+        have h2 : s < k ∧ c < k := by simpa [Part.wrefs, allBelowB] using hw.1
+        exact ⟨h1, h2.1, h2.2⟩
+
+theorem readsB_sound {k : Nat} (n : Node) (h : n.readsB k = true) : ReadsBelow k n := by
+  simp only [Node.readsB, Bool.and_eq_true] at h
+  obtain ⟨hw, ha⟩ := h
+  cases n with
+  | input off => trivial
+  | const c => trivial
+  | add x y => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | mul x y => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | ite c x y => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | neg x => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | word off => trivial
+  | read x => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | size => trivial
+  | value => trivial
+  | keccak args => exact allBelowB_sound _ hw
+  | hash args cuts => exact allBelowB_sound _ hw
+  | num c => trivial
+  | ofWord x => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | op o args => exact allBelowB_sound _ hw
+  | var j => trivial
+  | pick table mask j => trivial
+  | wvar j => trivial
+  | loop b count init ainit out =>
+    simp only [Node.wrefs, allBelowB, Bool.and_eq_true, decide_eq_true_eq] at hw
+    exact ⟨hw.1, allBelowB_sound _ hw.2, allBelowB_sound _ ha⟩
+  | call f args aargs out => exact ⟨allBelowB_sound _ hw, allBelowB_sound _ ha⟩
+  | anew n v => simpa [Node.wrefs, allBelowB, ReadsBelow] using hw
+  | alit table => trivial
+  | amk xs => exact allBelowB_sound _ hw
+  | aset a i v =>
+    have h1 : a < k := by simpa [Node.arefs, allBelowB] using ha
+    have h2 : i < k ∧ v < k := by simpa [Node.wrefs, allBelowB] using hw
+    exact ⟨h1, h2.1, h2.2⟩
+  | apush a v =>
+    have h1 : a < k := by simpa [Node.arefs, allBelowB] using ha
+    have h2 : v < k := by simpa [Node.wrefs, allBelowB] using hw
+    exact ⟨h1, h2⟩
+  | aite c x y =>
+    have h1 : x < k ∧ y < k := by simpa [Node.arefs, allBelowB] using ha
+    have h2 : c < k := by simpa [Node.wrefs, allBelowB] using hw
+    exact ⟨h2, h1.1, h1.2⟩
+  | avar j => trivial
+  | aget a i =>
+    have h1 : a < k := by simpa [Node.arefs, allBelowB] using ha
+    have h2 : i < k := by simpa [Node.wrefs, allBelowB] using hw
+    exact ⟨h1, h2⟩
+  | alen a => simpa [Node.arefs, allBelowB, ReadsBelow] using ha
+  | hashOf parts => exact partsBelow_of parts hw ha
+
+/-! ### An array a loop leaves as it was -/
+
+def hasN : List Nat → Nat → Bool
+  | [], _ => false
+  | a :: l, j => Nat.beq a j || hasN l j
+
+/-- The arrays of its state that body `b` leaves as they were, by the
+    certificate. -/
+def keptOf (K : List (List Nat)) (b : Nat) : List Nat :=
+  match nth? K b with
+  | some ks => ks
+  | none => []
+
+def keepsAt (K : List (List Nat)) (b j : Nat) : Bool := hasN (keptOf K b) j
+
+/-- The array a node of the copy is, read back through the loops that
+    took it and left it as it was. `fuel` bounds the loops followed. -/
+def rootOf (K : List (List Nat)) (ic : Ctx) : Nat → Nat → Nat
+  | 0, x => x
+  | fuel + 1, x =>
+    match ic.node x with
+    | some (.loop b c init ainit (.arr j)) =>
+      if keepsAt K b j = true ∧ (Node.loop b c init ainit (.arr j)).readsB x = true then
+        match nth? ainit j with
+        | some a => rootOf K ic fuel a
+        | none => x
+      else x
+    | _ => x
+
+/-- The loops leave the arrays the certificate says as they were, and do
+    not fail. -/
+def LoopsKeep (K : List (List Nat)) (L : Loops) : Prop :=
+  ∀ b j, keepsAt K b j = true → ∀ r σ, anth (L.turned b r σ).arrs j = anth σ.arrs j
+
+theorem anth_map_at {f : Nat → List Nat} : ∀ (l : List Nat) (j a : Nat), nth? l j = some a → anth (l.map f) j = f a
+  | [], _, _, h => by simp [nth?] at h
+  | x :: _, 0, a, h => by
+      have : x = a := by simpa [nth?] using h
+      subst this
+      rfl
+  | _ :: l, j + 1, a, h => by
+      have h' : nth? l j = some a := by simpa [nth?] using h
+      simpa [anth] using anth_map_at l j a h'
+
+theorem rootOf_sound {cd : Call} {L : Loops} {env : Env} {ir : List Node} {ic : Ctx} (hi : CtxOk ir ic)
+    {K : List (List Nat)} (hK : LoopsKeep K L) :
+    ∀ (fuel x : Nat), aden μ cd L env ir (rootOf K ic fuel x) = aden μ cd L env ir x
+  | 0, _ => rfl
+  | fuel + 1, x => by
+      unfold rootOf
+      split
+      · rename_i b c init ainit j hn
+        split
+        · rename_i hk
+          split
+          · rename_i a ha
+            rw [rootOf_sound hi hK fuel a, aden_eq μ cd L env ir x _ (ctx_node hi hn) (readsB_sound _ hk.2)]
+            show _ = anth (L.turned b _ (stOf _ _ init ainit)).arrs j
+            rw [hK b j hk.1]
+            exact (anth_map_at ainit j a ha).symm
+          · rfl
+        · rfl
+      · rfl
+
+/-! ### The check of a node -/
+
+/-- The node of the copy a source node is, by the certificate. -/
+def mw (M : Trie Nat) (x : Nat) : Nat :=
+  match M.get x with
+  | some w => w
+  | none => 0
+
+def mappedAll (M : Trie Nat) : List Nat → Bool
+  | [] => true
+  | x :: l => (M.get x).isSome && mappedAll M l
+
+theorem mappedAll_mem {M : Trie Nat} : ∀ (l : List Nat), mappedAll M l = true → ∀ x, x ∈ l → M.get x = some (mw M x)
+  | [], _, _, hx => by simp at hx
+  | a :: l, h, x, hx => by
+      simp only [mappedAll, Bool.and_eq_true] at h
+      simp only [List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · unfold mw
+        cases hm : M.get x with
+        | some w => rfl
+        | none => rw [hm] at h; simp at h
+      · exact mappedAll_mem l h.2 x hx
+
+/-- SAME. The copy's node `w` is the source's node `n` under the map,
+    an array read through the loops that left it as it was. -/
+def sentOk (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Node) (w : Nat) : Bool :=
+  mappedAll M n.wrefs && mappedAll M n.arefs &&
+    match ic.node w with
+    | some n' =>
+      n'.readsB w &&
+        decide (n'.sent id (rootOf K ic fuel) = n.sent (mw M) (fun x => rootOf K ic fuel (mw M x)))
+    | none => false
+
+/-- Node `p` of the copy is the ISZERO of what source node `c` is. -/
+def notOf (ic : Ctx) (M : Trie Nat) (p c : Nat) : Bool :=
+  match ic.node p, M.get c with
+  | some (.op .iszero [pc]), some c' => decide (pc < p) && pc == c'
+  | _, _ => false
+
+/-- Node `q` of the copy is 0 or 1, and 0 where source node `c` is: the
+    node itself where it is a bit, or the ISZERO of its ISZERO. -/
+def bitFor (ic : Ctx) (M : Trie Nat) (q c : Nat) : Bool :=
+  match M.get c with
+  | some c' =>
+    (q == c' && isBit ic q) ||
+      (match ic.node q with
+        | some (.op .iszero [z]) =>
+          decide (z < q) &&
+            (match ic.node z with
+              | some (.op .iszero [u]) => decide (u < z) && u == c'
+              | _ => false)
+        | _ => false)
+  | none => false
+
+/-- MERGE. `aite c x (aite c2 x2 y2)`, where `y2` is the array `x` is, is
+    one choice in the copy: `x2` where `c` is zero and `c2` is not, under
+    the AND of the two tests, and `x` elsewhere. -/
+def mergeOk (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) (n : Node) (w : Nat) : Bool :=
+  match n, ic.node w with
+  | .aite c x y, some (.aite t x' y') =>
+    (match src.node y, ic.node t with
+      | some (.aite c2 x2 y2), some (.op .and [p, q]) =>
+        decide (y < s ∧ c2 < y ∧ x2 < y ∧ y2 < y ∧ t < w ∧ x' < w ∧ y' < w ∧ p < t ∧ q < t) &&
+          ((notOf ic M p c && bitFor ic M q c2) || (notOf ic M q c && bitFor ic M p c2)) &&
+          (match M.get x, M.get x2, M.get y2 with
+            | some mx, some mx2, some my2 =>
+              rootOf K ic fuel x' == rootOf K ic fuel mx2 && rootOf K ic fuel y' == rootOf K ic fuel mx &&
+                rootOf K ic fuel my2 == rootOf K ic fuel mx
+            | _, _, _ => false)
+      | _, _ => false)
+  | _, _ => false
+
+/-- Source node `s` passes: the certificate says nothing of it, or the
+    node of the copy it names is it by one of the rules. -/
+def nodeOkA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) : Bool :=
+  match M.get s with
+  | none => true
+  | some w =>
+    match src.node s with
+    | some n =>
+      n.readsB s &&
+        (sentOk K ic M fuel n w || mergeOk K src ic M fuel s n w)
+    | none => false
+
+/-- The same for the `n` source nodes from `lo`. -/
+def nodesOkA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (lo : Nat) : Nat → Bool
+  | 0 => true
+  | n + 1 => nodeOkA K src ic M fuel (lo + n) && nodesOkA K src ic M fuel lo n
+
+/-- Every source node from `lo` up to `hi` is checked. -/
+def CovA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (lo hi : Nat) : Prop :=
+  ∀ s, lo ≤ s → s < hi → nodeOkA K src ic M fuel s = true
+
+theorem covA_of {K : List (List Nat)} {src ic : Ctx} {M : Trie Nat} {fuel lo : Nat} :
+    ∀ {n : Nat}, nodesOkA K src ic M fuel lo n = true → CovA K src ic M fuel lo (lo + n)
+  | 0, _ => fun s h1 h2 => absurd h2 (by omega)
+  | n + 1, h => by
+      simp only [nodesOkA, Bool.and_eq_true] at h
+      intro s h1 h2
+      by_cases hs : s = lo + n
+      · rw [hs]; exact h.1
+      · exact covA_of h.2 s h1 (by omega)
+
+theorem CovA.append {K : List (List Nat)} {src ic : Ctx} {M : Trie Nat} {fuel a b c : Nat}
+    (h1 : CovA K src ic M fuel a b) (h2 : CovA K src ic M fuel b c) : CovA K src ic M fuel a c := by
+  intro s hs1 hs2
+  by_cases hb : s < b
+  · exact h1 s hs1 hb
+  · exact h2 s (by omega) hs2
+
+/-! ### Checked nodes are the source's -/
+
+/-- What the certificate says of source node `s` holds: the node of the
+    copy it names is the same word and the same array. -/
+def Same (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g ir : List Node) (M : Trie Nat) (s : Nat) : Prop :=
+  ∀ w, M.get s = some w →
+    den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s
+
+theorem notOf_sound {cd : Call} {L : Loops} {env : Env} {ir : List Node} {ic : Ctx} (hi : CtxOk ir ic)
+    {M : Trie Nat} {p c : Nat} (h : notOf ic M p c = true) :
+    ∃ c', M.get c = some c' ∧ den μ cd L env ir p = if den μ cd L env ir c' = 0 then 1 else 0 := by
+  unfold notOf at h
+  split at h
+  · rename_i pc c' hp hc
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+    refine ⟨c', hc, ?_⟩
+    rw [den_op μ cd L env ir (ctx_node hi hp) ⟨h.1, trivial⟩, ← h.2]
+    rfl
+  · cases h
+
+theorem bitFor_sound {cd : Call} {L : Loops} {env : Env} {ir : List Node} {ic : Ctx} (hi : CtxOk ir ic)
+    {M : Trie Nat} {q c : Nat} (h : bitFor ic M q c = true) :
+    ∃ c', M.get c = some c' ∧ (den μ cd L env ir q = 0 ∨ den μ cd L env ir q = 1) ∧
+      (den μ cd L env ir q = 0 ↔ den μ cd L env ir c' = 0) := by
+  unfold bitFor at h
+  split at h
+  · rename_i c' hc
+    refine ⟨c', hc, ?_⟩
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+    rcases h with ⟨hq, hb⟩ | h
+    · subst hq
+      exact ⟨isBit_sound hi hb, Iff.rfl⟩
+    · split at h
+      · rename_i z hqn
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨hz, h⟩ := h
+        split at h
+        · rename_i u hzn
+          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+          obtain ⟨hu, he⟩ := h
+          subst he
+          have eq : den μ cd L env ir q = if den μ cd L env ir z = 0 then 1 else 0 := by
+            rw [den_op μ cd L env ir (ctx_node hi hqn) ⟨hz, trivial⟩]; rfl
+          have ez : den μ cd L env ir z = if den μ cd L env ir u = 0 then 1 else 0 := by
+            rw [den_op μ cd L env ir (ctx_node hi hzn) ⟨hu, trivial⟩]; rfl
+          by_cases h0 : den μ cd L env ir u = 0
+          · rw [eq, ez, h0]; simp
+          · rw [eq, ez, if_neg h0]; simp [h0]
+        · cases h
+      · cases h
+  · cases h
+
+theorem land_bits {a b : Nat} (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1) :
+    (Nat.land a b = 0 ↔ a = 0 ∨ b = 0) ∧ (Nat.land b a = 0 ↔ a = 0 ∨ b = 0) := by
+  rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;> decide
+
+section
+variable {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : List (List Nat)}
+  {M : Trie Nat} {fuel : Nat}
+
+/-- An array of the copy that the map gives for a source array, read
+    through its root. -/
+theorem root_same (hi : CtxOk ir ic) (hK : LoopsKeep K L) {x x' : Nat} (hx : M.get x = some x')
+    (h : Same μ cd L env g ir M x) :
+    aden μ cd L env ir (rootOf K ic fuel x') = aden μ cd L env g x := by
+  rw [rootOf_sound hi hK]
+  exact (h x' hx).2
+
+theorem sent_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s w : Nat} {n : Node}
+    (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
+    (h : sentOk K ic M fuel n w = true) :
+    den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
+  simp only [sentOk, Bool.and_eq_true] at h
+  obtain ⟨⟨hmw, hma⟩, h⟩ := h
+  split at h
+  · rename_i n' hn'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hr', heq⟩ := h
+    have hr2 := hr
+    simp only [Node.readsB, Bool.and_eq_true] at hr2
+    have e1 : evalNode μ cd L env (eval μ cd L env ir).1 (eval μ cd L env ir).2 (n'.sent id (rootOf K ic fuel)) =
+        evalNode μ cd L env (eval μ cd L env ir).1 (eval μ cd L env ir).2 n' :=
+      evalNode_sent μ cd L env n' (fun _ _ => rfl) (fun x _ => rootOf_sound hi hK fuel x)
+    have e2 : evalNode μ cd L env (eval μ cd L env ir).1 (eval μ cd L env ir).2
+          (n.sent (mw M) (fun x => rootOf K ic fuel (mw M x))) =
+        evalNode μ cd L env (eval μ cd L env g).1 (eval μ cd L env g).2 n :=
+      evalNode_sent μ cd L env n
+        (fun x hx => (hih x (allBelowB_mem _ hr2.1 x hx) _ (mappedAll_mem _ hmw x hx)).1)
+        (fun x hx => root_same hi hK (mappedAll_mem _ hma x hx) (hih x (allBelowB_mem _ hr2.2 x hx)))
+    have e : evalNode μ cd L env (eval μ cd L env ir).1 (eval μ cd L env ir).2 n' =
+        evalNode μ cd L env (eval μ cd L env g).1 (eval μ cd L env g).2 n := by
+      rw [← e1, heq, e2]
+    rw [den_eq μ cd L env ir w _ (ctx_node hi hn') (readsB_sound _ hr'),
+      aden_eq μ cd L env ir w _ (ctx_node hi hn') (readsB_sound _ hr'),
+      den_eq μ cd L env g s _ (ctx_node hg hn) (readsB_sound _ hr),
+      aden_eq μ cd L env g s _ (ctx_node hg hn) (readsB_sound _ hr), e]
+    exact ⟨rfl, rfl⟩
+  · cases h
+
+/-- A source choice of arrays: what it reads comes before it, and its
+    word and its array. -/
+theorem aite_src (hg : CtxOk g src) {s c x y : Nat} (hn : src.node s = some (.aite c x y))
+    (hr : (Node.aite c x y).readsB s = true) :
+    (c < s ∧ x < s ∧ y < s) ∧ den μ cd L env g s = 0 ∧
+      aden μ cd L env g s = if den μ cd L env g c = 0 then aden μ cd L env g y else aden μ cd L env g x := by
+  have hb := readsB_sound _ hr
+  refine ⟨hb, ?_, aden_aite μ cd L env g (ctx_node hg hn) hb.1 hb.2.1 hb.2.2⟩
+  rw [den_eq μ cd L env g s _ (ctx_node hg hn) hb]
+  rfl
+
+/-- A choice of arrays in the copy. -/
+theorem aite_low (hi : CtxOk ir ic) {w t x' y' : Nat} (hn : ic.node w = some (.aite t x' y'))
+    (hlt : t < w ∧ x' < w ∧ y' < w) :
+    den μ cd L env ir w = 0 ∧
+      aden μ cd L env ir w = if den μ cd L env ir t = 0 then aden μ cd L env ir y' else aden μ cd L env ir x' := by
+  refine ⟨?_, aden_aite μ cd L env ir (ctx_node hi hn) hlt.1 hlt.2.1 hlt.2.2⟩
+  rw [den_eq μ cd L env ir w _ (ctx_node hi hn) hlt]
+  rfl
+
+theorem merge_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s w : Nat} {n : Node}
+    (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
+    (h : mergeOk K src ic M fuel s n w = true) :
+    den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
+  unfold mergeOk at h
+  split at h
+  · rename_i c x y t x' y' hn'
+    obtain ⟨hlt, hd, ha⟩ := aite_src (μ := μ) (cd := cd) (L := L) (env := env) hg hn hr
+    split at h
+    · rename_i c2 x2 y2 p q hy ht
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨hlts, htest⟩, h⟩ := h
+      obtain ⟨hys, hc2, hx2, hy2, htw, hx'w, hy'w, hpt, hqt⟩ := hlts
+      obtain ⟨hd', ha'⟩ := aite_low (μ := μ) (cd := cd) (L := L) (env := env) hi hn' ⟨htw, hx'w, hy'w⟩
+      have hay := aden_aite μ cd L env g (ctx_node hg hy) hc2 hx2 hy2
+      have et : den μ cd L env ir t = Nat.land (den μ cd L env ir p) (den μ cd L env ir q) := by
+        rw [den_op μ cd L env ir (ctx_node hi ht) ⟨hpt, hqt, trivial⟩]; rfl
+      -- The test of the copy is zero but where `c` is zero and `c2` is not.
+      have htest' : den μ cd L env ir t = 0 ↔ ¬(den μ cd L env g c = 0 ∧ den μ cd L env g c2 ≠ 0) := by
+        simp only [Bool.or_eq_true, Bool.and_eq_true] at htest
+        rcases htest with ⟨hnot, hbit⟩ | ⟨hnot, hbit⟩
+        · obtain ⟨c', hc, hp⟩ := notOf_sound (μ := μ) (cd := cd) (L := L) (env := env) hi hnot
+          obtain ⟨c2', hc2', hq01, hq0⟩ := bitFor_sound (μ := μ) (cd := cd) (L := L) (env := env) hi hbit
+          have ec := (hih c hlt.1 c' hc).1
+          have ec2 := (hih c2 (Nat.lt_trans hc2 hys) c2' hc2').1
+          rw [ec] at hp
+          rw [ec2] at hq0
+          have hp01 : den μ cd L env ir p = 0 ∨ den μ cd L env ir p = 1 := by
+            rw [hp]; by_cases h0 : den μ cd L env g c = 0 <;> simp [h0]
+          rw [et, (land_bits hp01 hq01).1, hq0, hp]
+          by_cases h0 : den μ cd L env g c = 0 <;> simp [h0]
+        · obtain ⟨c', hc, hp⟩ := notOf_sound (μ := μ) (cd := cd) (L := L) (env := env) hi hnot
+          obtain ⟨c2', hc2', hq01, hq0⟩ := bitFor_sound (μ := μ) (cd := cd) (L := L) (env := env) hi hbit
+          have ec := (hih c hlt.1 c' hc).1
+          have ec2 := (hih c2 (Nat.lt_trans hc2 hys) c2' hc2').1
+          rw [ec] at hp
+          rw [ec2] at hq0
+          have hp01 : den μ cd L env ir q = 0 ∨ den μ cd L env ir q = 1 := by
+            rw [hp]; by_cases h0 : den μ cd L env g c = 0 <;> simp [h0]
+          rw [et, (land_bits hp01 hq01).2, hq0, hp]
+          by_cases h0 : den μ cd L env g c = 0 <;> simp [h0]
+      split at h
+      · rename_i mx mx2 my2 hx hmx2 hmy2
+        simp only [Bool.and_eq_true, beq_iff_eq] at h
+        obtain ⟨⟨h1, h2⟩, h3⟩ := h
+        have ex := root_same (fuel := fuel) hi hK hx (hih x hlt.2.1)
+        have ex2 := root_same (fuel := fuel) hi hK hmx2 (hih x2 (Nat.lt_trans hx2 hys))
+        have ey2 := root_same (fuel := fuel) hi hK hmy2 (hih y2 (Nat.lt_trans hy2 hys))
+        have e1 : aden μ cd L env ir x' = aden μ cd L env g x2 := by rw [← rootOf_sound hi hK fuel x', h1, ex2]
+        have e2 : aden μ cd L env ir y' = aden μ cd L env g x := by rw [← rootOf_sound hi hK fuel y', h2, ex]
+        have e3 : aden μ cd L env g y2 = aden μ cd L env g x := by rw [← ey2, h3, ex]
+        refine ⟨by rw [hd, hd'], ?_⟩
+        rw [ha, ha', hay, e1, e2, e3]
+        by_cases h0 : den μ cd L env g c = 0
+        · by_cases h2' : den μ cd L env g c2 = 0
+          · have : den μ cd L env ir t = 0 := htest'.2 (fun hh => hh.2 h2')
+            simp [h0, h2', this]
+          · have : ¬ den μ cd L env ir t = 0 := fun hh => htest'.1 hh ⟨h0, h2'⟩
+            simp [h0, h2', this]
+        · have : den μ cd L env ir t = 0 := htest'.2 (fun hh => h0 hh.1)
+          simp [h0, this]
+      · cases h
+    · cases h
+  · cases h
+
+/-- Checked nodes are the source's: each node of the copy that the map
+    gives for a source node is the same word and the same array. -/
+theorem nodes_same (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {n : Nat}
+    (h : CovA K src ic M fuel 0 n) : ∀ s, s < n → Same μ cd L env g ir M s := by
+  intro s
+  induction s using Nat.strongRecOn with
+  | _ s ih =>
+    intro hs w hw
+    have hih : ∀ x, x < s → Same μ cd L env g ir M x := fun x hx => ih x hx (by omega)
+    have hok := h s (Nat.zero_le s) hs
+    unfold nodeOkA at hok
+    rw [hw] at hok
+    simp only at hok
+    split at hok
+    · rename_i nd hnd
+      simp only [Bool.and_eq_true, Bool.or_eq_true] at hok
+      obtain ⟨hr, hrule⟩ := hok
+      rcases hrule with h1 | h4
+      · exact sent_sound hg hi hK hnd hr hih h1
+      · exact merge_sound hg hi hK hnd hr hih h4
+    · cases hok
+
+end
+
+/-! ### What a body leaves, what a kernel returns and asks -/
+
+/-- The copy's nodes `ws` are the source's `os`, one for one. -/
+def wordsOkA (M : Trie Nat) (n : Nat) : List Nat → List Nat → Bool
+  | [], [] => true
+  | o :: os, w :: ws => decide (o < n) && decide (M.get o = some w) && wordsOkA M n os ws
+  | _, _ => false
+
+/-- The copy's nodes `ws` are the arrays the source's `os` are. -/
+def arrsOkA (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) : List Nat → List Nat → Bool
+  | [], [] => true
+  | o :: os, w :: ws =>
+    decide (o < n) &&
+      (match M.get o with
+        | some o' => rootOf K ic fuel o' == rootOf K ic fuel w
+        | none => false) && arrsOkA K ic M fuel n os ws
+  | _, _ => false
+
+section
+variable {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : List (List Nat)}
+  {M : Trie Nat} {fuel n : Nat}
+
+theorem words_same (hs : ∀ s, s < n → Same μ cd L env g ir M s) :
+    ∀ (os ws : List Nat), wordsOkA M n os ws = true →
+      ws.map (nth (eval μ cd L env ir).1) = os.map (nth (eval μ cd L env g).1) ∧ ws.length = os.length
+  | [], [], _ => ⟨rfl, rfl⟩
+  | o :: os, w :: ws, h => by
+      simp only [wordsOkA, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨ho, hm⟩, hrest⟩ := h
+      obtain ⟨ih, il⟩ := words_same hs os ws hrest
+      have e : nth (eval μ cd L env ir).1 w = nth (eval μ cd L env g).1 o := (hs o ho w hm).1
+      simp [List.map, e, ih, il]
+  | [], _ :: _, h => by simp [wordsOkA] at h
+  | _ :: _, [], h => by simp [wordsOkA] at h
+
+theorem arrs_same (hi : CtxOk ir ic) (hK : LoopsKeep K L) (hs : ∀ s, s < n → Same μ cd L env g ir M s) :
+    ∀ (os ws : List Nat), arrsOkA K ic M fuel n os ws = true →
+      ws.map (anth (eval μ cd L env ir).2) = os.map (anth (eval μ cd L env g).2)
+  | [], [], _ => rfl
+  | o :: os, w :: ws, h => by
+      simp only [arrsOkA, Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨ho, hm⟩, hrest⟩ := h
+      have ih := arrs_same hi hK hs os ws hrest
+      split at hm
+      · rename_i o' ho'
+        simp only [beq_iff_eq] at hm
+        have e : anth (eval μ cd L env ir).2 w = anth (eval μ cd L env g).2 o := by
+          have h1 := root_same (fuel := fuel) hi hK ho' (hs o ho)
+          have h2 := rootOf_sound (μ := μ) (cd := cd) (env := env) hi hK fuel w
+          rw [hm, h2] at h1
+          exact h1
+        simp only [List.map, e, ih]
+      · cases hm
+  | [], _ :: _, h => by simp [arrsOkA] at h
+  | _ :: _, [], h => by simp [arrsOkA] at h
+
+end
+
+/-- What the copy's body leaves and where it stops are the source's, and
+    neither asks. -/
+def endsOkA (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) (B B' : Body) : Bool :=
+  B.requires.isEmpty && B'.requires.isEmpty && wordsOkA M n B.next B'.next &&
+    arrsOkA K ic M fuel n B.anext B'.anext &&
+    (match B.stop, B'.stop with
+      | none, none => true
+      | some s, some s' => decide (s < n) && decide (M.get s = some s')
+      | _, _ => false)
+
+theorem isEmpty_nil {α : Type} : ∀ {l : List α}, l.isEmpty = true → l = []
+  | [], _ => rfl
+  | _ :: _, h => by simp at h
+
+section
+variable {cd : Call} {L : Loops} {sb ib : List Node} {src ic : Ctx} {K : List (List Nat)}
+  {M : Trie Nat} {fuel n : Nat}
+
+/-- A turn of the copy's body is the source's, on every state. -/
+theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep K L)
+    (h : CovA K src ic M fuel 0 n) {B B' : Body} (hB : B.nodes = sb) (hB' : B'.nodes = ib)
+    (he : endsOkA K ic M fuel n B B' = true) (r : Nat) (σ : St) :
+    turn μ cd L B' r σ = turn μ cd L B r σ := by
+  obtain ⟨nodes, next, anext, reqs, stop⟩ := B
+  obtain ⟨nodes', next', anext', reqs', stop'⟩ := B'
+  simp only at hB hB'
+  subst hB hB'
+  simp only [endsOkA, Bool.and_eq_true] at he
+  obtain ⟨⟨⟨⟨hq, hq'⟩, hnext⟩, hanext⟩, hstop⟩ := he
+  have hq := isEmpty_nil hq
+  have hq' := isEmpty_nil hq'
+  subst hq hq'
+  have hlen : next'.length = next.length :=
+    (words_same (μ := μ) (cd := cd) (L := L) (env := loopEnv next.length σ r)
+      (nodes_same hg hi hK h) next next' hnext).2
+  have hs := nodes_same (μ := μ) (cd := cd) (L := L) (env := loopEnv next.length σ r) hg hi hK h
+  have hw := (words_same hs next next' hnext).1
+  have ha := arrs_same hi hK hs anext anext' hanext
+  simp only [turn, firstFailure, hlen, hw, ha]
+  split at hstop
+  · rfl
+  · rename_i s s'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hstop
+    have e : nth (eval μ cd L (loopEnv next.length σ r) nodes').1 s' =
+        nth (eval μ cd L (loopEnv next.length σ r) nodes).1 s := (hs s hstop.1 s' hstop.2).1
+    simp only [e]
+  · cases hstop
+
+/-- A call of the copy's body is the source's, on every arguments. -/
+theorem applied_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep K L)
+    (h : CovA K src ic M fuel 0 n) {B B' : Body} (hB : B.nodes = sb) (hB' : B'.nodes = ib)
+    (he : endsOkA K ic M fuel n B B' = true) (args : St) :
+    applied μ cd L B' args = applied μ cd L B args := by
+  obtain ⟨nodes, next, anext, reqs, stop⟩ := B
+  obtain ⟨nodes', next', anext', reqs', stop'⟩ := B'
+  simp only at hB hB'
+  subst hB hB'
+  simp only [endsOkA, Bool.and_eq_true] at he
+  obtain ⟨⟨⟨⟨hq, hq'⟩, hnext⟩, hanext⟩, _⟩ := he
+  have hq := isEmpty_nil hq
+  have hq' := isEmpty_nil hq'
+  subst hq hq'
+  have hs := nodes_same (μ := μ) (cd := cd) (L := L) (env := callEnv args) hg hi hK h
+  have hw := (words_same hs next next' hnext).1
+  have ha := arrs_same hi hK hs anext anext' hanext
+  simp only [applied, firstFailure, hw, ha]
+
+end
+
+/-! ### A body that leaves an array as it was -/
+
+/-- The copy's body asks nothing, and each array `ks` names is, at the end
+    of a turn, the parameter it was. -/
+def keepOkA (K : List (List Nat)) (ic : Ctx) (fuel : Nat) (anext : List Nat) : List Nat → Bool
+  | [] => true
+  | j :: ks =>
+    (match nth? anext j with
+      | some o =>
+        (match ic.node (rootOf K ic fuel o) with
+          | some (.avar j') => j' == j
+          | _ => false)
+      | none => false) && keepOkA K ic fuel anext ks
+
+/-- A turn that goes on or stops with array `j` as it was. -/
+def Step.keeps (j : Nat) (σ : St) : Step → Prop
+  | .go σ' => anth σ'.arrs j = anth σ.arrs j
+  | .stop σ' => anth σ'.arrs j = anth σ.arrs j
+  | .fail _ => False
+
+theorem keepOkA_at {K : List (List Nat)} {ic : Ctx} {fuel : Nat} {anext : List Nat} :
+    ∀ (ks : List Nat), keepOkA K ic fuel anext ks = true → ∀ j, hasN ks j = true →
+      ∃ o, nth? anext j = some o ∧ ic.node (rootOf K ic fuel o) = some (.avar j)
+  | [], _, _, hj => by simp [hasN] at hj
+  | k :: ks, h, j, hj => by
+      simp only [keepOkA, Bool.and_eq_true] at h
+      simp only [hasN, Bool.or_eq_true] at hj
+      rcases hj with hj | hj
+      · have hkj : k = j := Nat.eq_of_beq_eq_true hj
+        subst hkj
+        have h1 := h.1
+        split at h1
+        · rename_i o ho
+          split at h1
+          · rename_i j' hn
+            simp only [beq_iff_eq] at h1
+            subst h1
+            exact ⟨o, ho, hn⟩
+          · cases h1
+        · cases h1
+      · exact keepOkA_at ks h.2 j hj
+
+theorem turn_keeps {cd : Call} {L : Loops} {ib : List Node} {ic : Ctx} (hi : CtxOk ib ic) {K : List (List Nat)}
+    (hK : LoopsKeep K L) {fuel : Nat} {B' : Body} (hB' : B'.nodes = ib) (hq : B'.requires.isEmpty = true)
+    {ks : List Nat} (hk : keepOkA K ic fuel B'.anext ks = true) {j : Nat} (hj : hasN ks j = true) (r : Nat) (σ : St) :
+    (turn μ cd L B' r σ).keeps j σ := by
+  obtain ⟨nodes', next', anext', reqs', stop'⟩ := B'
+  simp only at hB' hq hk
+  subst hB'
+  have hq := isEmpty_nil hq
+  subst hq
+  obtain ⟨o, ho, hn⟩ := keepOkA_at ks hk j hj
+  have e : anth (anext'.map (anth (eval μ cd L (loopEnv next'.length σ r) nodes').2)) j = anth σ.arrs j := by
+    rw [anth_map_at anext' j o ho]
+    have h1 := rootOf_sound (μ := μ) (cd := cd) (env := loopEnv next'.length σ r) hi hK fuel o
+    have h2 := aden_avar μ cd L (loopEnv next'.length σ r) nodes' (ctx_node hi hn)
+    rw [h2] at h1
+    exact h1.symm
+  simp only [turn, firstFailure]
+  cases stop' with
+  | none => exact e
+  | some s =>
+    simp only
+    split
+    · exact e
+    · exact e
+
+theorem turns_keep {cd : Call} {L : Loops} {B : Body} {j : Nat} (h : ∀ r σ, (turn μ cd L B r σ).keeps j σ) :
+    ∀ (r : Nat) (σ : St), anth (turns μ cd L B r σ).arrs j = anth σ.arrs j
+  | 0, _ => rfl
+  | r + 1, σ => by
+      have ht := h (r + 1) σ
+      simp only [turns]
+      generalize turn μ cd L B (r + 1) σ = t at ht
+      cases t with
+      | go σ' => exact (turns_keep h r σ').trans ht
+      | stop σ' => exact ht
+      | fail d => cases ht
+
+theorem turns_same {cd : Call} {L : Loops} {B B' : Body} (h : ∀ r σ, turn μ cd L B' r σ = turn μ cd L B r σ) :
+    ∀ (r : Nat) (σ : St), turns μ cd L B' r σ = turns μ cd L B r σ
+  | 0, _ => rfl
+  | r + 1, σ => by
+      simp only [turns, h]
+      cases turn μ cd L B (r + 1) σ with
+      | go σ' => exact turns_same h r σ'
+      | stop σ' => rfl
+      | fail d => rfl
+
+/-! ### The bodies, one after another -/
+
+/-- Body `b` of the copy is the source's body `b`: under loops that keep
+    what the certificate says, a turn and a call of one are the other's,
+    and its own turns keep what the certificate says of it. -/
+def EntryA (μ : Nat) (cd : Call) (K : List (List Nat)) (Bs Ba : List Body) (b : Nat) : Prop :=
+  ∃ B B', bodyAt Bs b = some B ∧ bodyAt Ba b = some B' ∧ ∀ L, LoopsKeep K L →
+    (∀ r σ, turn μ cd L B' r σ = turn μ cd L B r σ) ∧ (∀ σ, applied μ cd L B' σ = applied μ cd L B σ) ∧
+    (∀ j, keepsAt K b j = true → ∀ r σ, (turn μ cd L B' r σ).keeps j σ)
+
+/-- A body, checked. -/
+theorem EntryA.of {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} {b : Nat} {B B' : Body}
+    {sb ib : List Node} {src ic : Ctx} {M : Trie Nat} {fuel n : Nat}
+    (hBs : bodyAt Bs b = some B) (hBa : bodyAt Ba b = some B') (hg : CtxOk sb src) (hi : CtxOk ib ic)
+    (hB : B.nodes = sb) (hB' : B'.nodes = ib) (h : CovA K src ic M fuel 0 n)
+    (he : endsOkA K ic M fuel n B B' = true) (hk : keepOkA K ic fuel B'.anext (keptOf K b) = true) :
+    EntryA μ cd K Bs Ba b := by
+  refine ⟨B, B', hBs, hBa, fun L hK => ⟨turn_same hg hi hK h hB hB' he, applied_same hg hi hK h hB hB' he, ?_⟩⟩
+  intro j hj r σ
+  have hq : B'.requires.isEmpty = true := by
+    simp only [endsOkA, Bool.and_eq_true] at he
+    exact he.1.1.1.2
+  exact turn_keeps hi hK hB' hq hk hj r σ
+
+/-- The first `n` bodies are checked. -/
+def EntriesA (μ : Nat) (cd : Call) (K : List (List Nat)) (Bs Ba : List Body) (n : Nat) : Prop :=
+  ∀ b, b < n → EntryA μ cd K Bs Ba b
+
+theorem EntriesA.zero (μ : Nat) (cd : Call) (K : List (List Nat)) (Bs Ba : List Body) : EntriesA μ cd K Bs Ba 0 :=
+  fun b hb => absurd hb (Nat.not_lt_zero b)
+
+theorem EntriesA.succ {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} {n : Nat}
+    (h : EntriesA μ cd K Bs Ba n) (he : EntryA μ cd K Bs Ba n) : EntriesA μ cd K Bs Ba (n + 1) := by
+  intro b hb
+  rcases Nat.lt_or_ge b n with h' | h'
+  · exact h b h'
+  · have : b = n := by omega
+    subst this
+    exact he
+
+theorem loopsKeep_none (K : List (List Nat)) : LoopsKeep K noLoops := fun _ _ _ _ _ => rfl
+
+/-- With the first `n` bodies checked, the first `n` bodies of the two
+    kernels compute the same, and the copy's keep what the certificate
+    says. -/
+theorem loopsBelow_same {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} :
+    ∀ (n : Nat), EntriesA μ cd K Bs Ba n →
+      loopsBelow μ cd Ba n = loopsBelow μ cd Bs n ∧ LoopsKeep K (loopsBelow μ cd Ba n)
+  | 0, _ => ⟨rfl, loopsKeep_none K⟩
+  | n + 1, h => by
+      obtain ⟨ih, ihK⟩ := loopsBelow_same n (fun b hb => h b (by omega))
+      obtain ⟨B, B', hBs, hBa, hrel⟩ := h n (by omega)
+      obtain ⟨hturn, happ, hkeep⟩ := hrel _ ihK
+      have hturns : ∀ r σ, turns μ cd (loopsBelow μ cd Ba n) B' r σ = turns μ cd (loopsBelow μ cd Bs n) B r σ := by
+        intro r σ
+        rw [turns_same hturn r σ, ih]
+      have happ' : ∀ σ, applied μ cd (loopsBelow μ cd Ba n) B' σ = applied μ cd (loopsBelow μ cd Bs n) B σ := by
+        intro σ
+        rw [happ σ, ih]
+      constructor
+      · show Loops.mk _ _ = Loops.mk _ _
+        congr 1
+        · funext b r σ
+          by_cases hb : b = n
+          · simp only [hb, if_true, hBa, hBs]
+            exact hturns r σ
+          · simp only [hb, if_false, ih]
+        · funext f σ
+          by_cases hf : f = n
+          · simp only [hf, if_true, hBa, hBs]
+            exact happ' σ
+          · simp only [hf, if_false, ih]
+      · intro b j hj r σ
+        show anth ((if b = n then _ else _ : Ended)).arrs j = _
+        by_cases hb : b = n
+        · subst hb
+          rw [if_pos rfl, hBa]
+          exact turns_keep (hkeep j hj) r σ
+        · rw [if_neg hb]
+          exact ihK b j hj r σ
+
+/-- With every body checked, the two kernels have the same loops. -/
+theorem loopsOf_same {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} (hlen : Ba.length = Bs.length)
+    (h : EntriesA μ cd K Bs Ba Ba.length) :
+    loopsOf μ cd Ba = loopsOf μ cd Bs ∧ LoopsKeep K (loopsOf μ cd Ba) := by
+  have := loopsBelow_same Ba.length h
+  unfold loopsOf
+  rw [← hlen]
+  exact this
+
+/-! ### The kernel -/
+
+/-- Each thing the copy asks is what the source asks at the same place:
+    that a node is not zero, with the same bytes. -/
+def reqsOkA (M : Trie Nat) (n : Nat) : List Req → List Req → Bool
+  | [], [] => true
+  | .nonzero r d [] :: rs, .nonzero w d' [] :: ws =>
+    decide (d = d') && decide (r < n) && decide (M.get r = some w) && reqsOkA M n rs ws
+  | _, _ => false
+
+/-- REFINEMENT, of a kernel that keeps arrays: with every node checked
+    and the outputs and the requirements paired, the copy reverts where
+    the source does, with the same bytes, and returns what it returns. -/
+theorem arr_refine {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : List (List Nat)}
+    {M : Trie Nat} {fuel n : Nat} (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L)
+    (h : CovA K src ic M fuel 0 n) {outs irOuts : List Nat} (ho : wordsOkA M n outs irOuts = true) :
+    ∀ (reqs irReqs : List Req), reqsOkA M n reqs irReqs = true →
+      outcomeOf μ cd L env ir irOuts irReqs = outcomeOf μ cd L env g outs reqs
+  | [], [], _ => by
+      have hs := nodes_same (μ := μ) (cd := cd) (L := L) (env := env) hg hi hK h
+      simp only [outcomeOf, firstFailure, (words_same hs outs irOuts ho).1]
+  | .nonzero r d [] :: rs, .nonzero w d' [] :: ws, hr => by
+      simp only [reqsOkA, Bool.and_eq_true, decide_eq_true_eq] at hr
+      obtain ⟨⟨⟨hd, hrn⟩, hm⟩, hrest⟩ := hr
+      subst hd
+      have hs := nodes_same (μ := μ) (cd := cd) (L := L) (env := env) hg hi hK h
+      rw [outcomeOf_nonzero, outcomeOf_nonzero, (hs r hrn w hm).1, arr_refine hg hi hK h ho rs ws hrest]
+  | [], _ :: _, hr => by simp [reqsOkA] at hr
+  | .nonzero _ _ [] :: _, [], hr => by simp [reqsOkA] at hr
+  | .nonzero _ _ (_ :: _) :: _, _, hr => by simp [reqsOkA] at hr
+  | .ran _ :: _, _, hr => by simp [reqsOkA] at hr
+  | .ranIf _ _ :: _, _, hr => by simp [reqsOkA] at hr
+  | .nonzero _ _ [] :: _, .nonzero _ _ (_ :: _) :: _, hr => by simp [reqsOkA] at hr
+  | .nonzero _ _ [] :: _, .ran _ :: _, hr => by simp [reqsOkA] at hr
+  | .nonzero _ _ [] :: _, .ranIf _ _ :: _, hr => by simp [reqsOkA] at hr
+
+end Adder.Kernel
+
+/-- info: 'Adder.Kernel.arr_refine' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.arr_refine
+
+/-- info: 'Adder.Kernel.loopsOf_same' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.loopsOf_same
+
+/-- info: 'Adder.Kernel.EntryA.of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.EntryA.of
