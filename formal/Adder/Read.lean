@@ -249,6 +249,9 @@ structure Reading where
   /-- Every function is written out where it is called: the kernel with
       no function, which the optimizer lays out beside the one with. -/
   placed : Bool := false
+  /-- The functions written out where they are called though marked
+      `plain_fn`, each other one kept: a kernel between the two. -/
+  place : Array Name := #[]
   /-- The function returns `May`: its body is a `Dp` (`Do.lean`). -/
   may : Bool := false
   /-- Where a side of an `if` of a `do` function is read: what was kept
@@ -515,7 +518,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
       -- A function kept as one: a call, unless every function is written out.
-      if !(← get).placed && plainFn.hasTag (← getEnv) name then
+      if !(← get).placed && !(← get).place.contains name && plainFn.hasTag (← getEnv) name then
         if let some v ← call name us args then return v
       match ← getConstInfo name with
       | .defnInfo info =>
@@ -1286,10 +1289,10 @@ def readMay (name : Name) (call : Expr) : ReadM Expr := do
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
-def readFunction (name : Name) (placed : Bool := false) : MetaM Expr := do
+def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) : MetaM Expr := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
-    modify fun s => { s with placed := placed, may := kind == .may }
+    modify fun s => { s with placed := placed, place := place, may := kind == .may }
     let mut params := #[]
     if call then
       let given ← mkFreshExprMVar (mkConst ``Call) .syntheticOpaque
@@ -1337,6 +1340,12 @@ elab "reify_may_placed% " f:ident : term => do
 /-- The same with every function written out where it is called. -/
 elab "reify_placed% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f) true
+
+/-- The same with the functions named written out where they are called,
+    and each other one kept. -/
+elab "reify_placing% " f:ident gs:ident* : term => do
+  readFunction (← realizeGlobalConstNoOverloadWithInfo f) false
+    (← gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g)
 
 register_option adder.kernelSeconds : Nat := {
   defValue := 120
@@ -1535,10 +1544,15 @@ partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Op
     a function of its own. With `say`, a function that `name` is and the
     theorem that it is (`@name = @say`): the theorems then state that
     function, of the kernel read from `name`. -/
-def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) (as : Option Name := none) :
-    CommandElabM Bool := do
+def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) (as : Option Name := none)
+    (place : Option Name := none) : CommandElabM Bool := do
   let (takesCall, arity, kind) ← liftTermElabM <| signature name
-  let under := if placed then as.getD name ++ `placed else as.getD name
+  -- With `place`, under `name.placing.g` for that function `g`, written
+  -- out where it is called while each other one is kept.
+  let under := match place with
+    | some g => as.getD name ++ `placing ++ Name.mkSimple g.getString!
+    | none => if placed then as.getD name ++ `placed else as.getD name
+  let placing := (place.map fun g => #[mkIdent (`_root_ ++ g)]).getD #[]
   let part (suffix : Name) : Ident := mkIdent (`_root_ ++ under ++ suffix)
   let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
   let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
@@ -1550,12 +1564,17 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
   let (read, expr, link, kernel, checked) := (part `read, part `expr, part `link, part `kernel, part `checked)
   let (body, fns, fits) := (part `body, part `fns, part `fits)
   if kind == .may then
-    if placed then
+    if place.isSome then
+      elabCommand (← `(set_option maxRecDepth 1000000 in
+        def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_placing% $fn $placing*))
+    else if placed then
       elabCommand (← `(set_option maxRecDepth 1000000 in
         def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_may_placed% $fn))
     else
       elabCommand (← `(set_option maxRecDepth 1000000 in
         def $read : Nat × List (Nat × Nat × Adder.Prog) × Adder.Dp := reify_may% $fn))
+  else if place.isSome then
+    elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placing% $fn $placing*))
   else if placed then
     elabCommand (← `(set_option maxRecDepth 1000000 in def $read : Nat × Adder.Prog := reify_placed% $fn))
   else
@@ -1624,10 +1643,29 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
 
 /-- `declare`, of the function with each `for` as `loopExc` where it has
     one: under `name` still, and stating `name`. -/
-def declareFor (name : Name) (placed : Bool) : CommandElabM Bool := do
+def declareFor (name : Name) (placed : Bool) (place : Option Name := none) : CommandElabM Bool := do
   match ← (counted name).run' {} with
-  | some c => declare c placed (some (name, c ++ `same)) (some name)
-  | none => declare name placed
+  | some c => declare c placed (some (name, c ++ `same)) (some name) place
+  | none => declare name placed none none place
+
+/-- The functions marked `plain_fn` that `name` reaches, in the order they
+    are met: through the definitions it names that are no part of Lean or
+    of this library, which the reader would follow. -/
+partial def keptBelow (name : Name) : CoreM (Array Name) := do
+  let env ← getEnv
+  let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
+    | some i => ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
+    | none => true
+  let rec go (c : Name) (seen : Array Name × Array Name) : Array Name × Array Name := Id.run do
+    let mut (met, kept) := seen
+    let some (.defnInfo info) := env.find? c | return seen
+    for used in info.value.getUsedConstants do
+      if met.contains used || !ours used then continue
+      met := met.push used
+      if plainFn.hasTag env used then kept := kept.push used
+      (met, kept) := go used (met, kept)
+    return (met, kept)
+  return (go name (#[name], #[])).2
 
 /-- Declares what the module's header lists, for the function `f`; and
     where the function calls one kept as a function (`plain_fn`), the same
@@ -1649,6 +1687,27 @@ elab "plain_kernel " f:ident : command => do
 elab "plain_kernel " f:ident &" called" : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   discard <| declareFor name false
+
+/-- `plain_kernel f placing`: after `plain_kernel f called`, for each
+    function `g` marked `plain_fn` that `f` reaches, the same once more
+    under `f.placing.g`: the kernel read from `f` with `g` written out
+    where it is called and each other function kept. Each states `f` as
+    it is written; which is laid out is the optimizer's to choose, by
+    what each costs. With functions named, for those alone. One that
+    cannot be read so, a loop then lying inside a loop, is left out and
+    said. -/
+elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
+  let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  let given ← liftCoreM <| gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g
+  let each ← if given.isEmpty then liftCoreM (keptBelow name) else pure given
+  if each.isEmpty then throwError "{name} reaches no function marked `plain_fn`"
+  for g in each do
+    let saved ← get
+    -- What `declareFor` answers is whether a function is left, not this.
+    let done ← try discard <| declareFor name false (some g); pure true catch _ => pure false
+    if !done || (← get).messages.hasErrors then
+      set saved
+      logInfo m!"{name} with {g} written out where it is called is not read"
 
 /-- `plain_kernel f unrolled 4 8`: as `plain_kernel f`, and for each number
     given, a power of two, the same once more under `f.by4`, `f.by8`: the

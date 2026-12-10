@@ -623,6 +623,11 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             // work of its search: past it, it is no candidate.
             let limited = codegen::Options { limit: if label == first { opt.limit } else { opt.limit.min(FORM_WORK) }, ..*opt };
             match Kernel::of(read_graph(&graph), share).laid_out(&limited, 0, &label) {
+                // Nor is one whose code no contract may hold (EIP-170),
+                // where it is not the kernel as written.
+                Some((built, _)) if label != first && built.linked().len() > adder::pack::CODE_LIMIT => {
+                    println!("  [forms] {label}: {} B, past the {} a contract may hold", built.linked().len(), adder::pack::CODE_LIMIT);
+                }
                 Some((built, lowered)) => {
                     let price = cost(built.gas_at, built.linked().len(), opt.runs);
                     println!("  [forms] {label}: {} B, modelled gas {} with one turn of each loop and {} with {} expected, cost {price}", built.linked().len(), built.gas, built.gas_at, opt.turns);
