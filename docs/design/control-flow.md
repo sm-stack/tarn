@@ -1055,3 +1055,129 @@ Not measured: the function is not built, and its baseline figure
 alone is not in these notes. If the count were computed first (the
 nibbles above the lowest that is not zero) the cases would apply as
 they do to a chain, but that is another function than the source's.
+
+## Step b: measured by hand and designed, 2026-12-10
+
+Nothing of the repository's code changed. The gate before step b
+("The order toward the Tornado verifier"): held-out `rpow` with the
+flag taken out by hand.
+
+### The measure
+
+Scratch, `/tmp/adder-dx/rpow`: `asm.pl`, an assembler of forty lines,
+and two codes written by hand. `noflag.asm` is what step b is to
+give: the loop's state is `x`, `z`, `y` and the count of 256 turns
+(no flag), nothing a turn computes is masked, each `throw` is a
+REVERT where its test is, the `break` a jump past the loop.
+`nocount.asm` is the same with no count: the loop ends where `y` is
+0 and nowhere else, which step b does not give.
+
+Every figure is `evmrun` (revm, Osaka, execution gas) over
+`out/inputs.txt`, 5,000 calls, 3,934 that return and 1,066 that
+revert (told apart by `evmrun call` on the baseline); each code
+agrees with the baseline on all of them (`evmrun diff … 3 0 67b870af
+in:<file>`). A turn is `evmrun call` at `y` = 2^9 and 2^17, and at
+2^9 - 1 and 2^17 - 1, the difference over 8, with `x` 1.000000001e18
+and `b` 1e18.
+
+| | Solady (solc) | `rpow` as built | by hand, no flag | by hand, no flag and no count |
+|---|---|---|---|---|
+| bytes | 208 | 377 | 156 | 147 |
+| mean of all | 3,274 | 7,447 (2.27) | 3,625 (1.11, **loses**) | 3,059 (0.93) |
+| mean where it returns | 3,894 | 8,903 (2.29) | 4,349 (1.12, **loses**) | 3,663 (0.94) |
+| mean where it reverts | 986 | 2,070 (2.10) | 952 (0.97) | 827 (0.84) |
+| a turn, the bit of `y` clear | 131 | 417 | 159 (**loses**) | 125 |
+| a turn, the bit set | 228 | 428 | 261 (**loses**) | 227 |
+| `y` = 0 or 1, no turn | 286 | 581 | 125 | 121 |
+
+Where it returns, by kind (`evmrun split`):
+
+| | computing | copies needed | SWAP, POP, other copies | branches and loops |
+|---|---|---|---|---|
+| Solady | 986 | 967 | 545 | 1,394 |
+| as built | 1,246 | 1,651 | 1,802 | 4,202 |
+| no flag | 1,177 | 1,090 | 836 | 1,245 |
+| no flag, no count | 1,056 | 970 | 652 | 983 |
+
+**The flag's share.** Between `rpow` as built and Solady there are
+4,173 (7,447 less 3,274). The hand code with no flag takes 3,822 of
+them, 92 in 100. That is a bound from above: the hand code is also
+laid out by hand. From below, one turn with the bit clear read in
+`evmrun trace` (417 gas, each instruction given a reason by hand, an
+estimate of where the measured gas goes): 115 are tests of the flag
+repeated before each statement of the turn (seven JUMPI with their
+targets, where the function tests three things), 86 the upkeep of the
+flag and the joins those tests make (values put back, the flag set to
+0, four JUMP), 20 the other side of the `if` computed before its test
+(`z * x` and its rounding, in a turn that does not use them), and 196
+what the function asks (159 by hand). So 201 of the 286 a turn loses
+to Solady are the flag's, 70 in 100; the gate was a third.
+
+**What is left without the flag** (by hand, 351 over Solady in the
+mean, 28 and 33 a turn): the count. The source's loop is `for _ in
+[0:256]` with a `break`, the library's is `for {} y {}`; the count
+costs 34 a turn (159 less 125) and with it gone the hand code is
+under Solady on every row. Taking it out is not step b: it asks for
+the fact that the `break` comes before the count ends (`y` halves
+each turn, 256 turns are enough for a word), which is the reader's
+`upto` in another shape. The other side of an `if` computed first (20
+a turn as built) is the optimizer's choice, not the flag's, and may
+stay after b.
+
+### What step b changes, by file
+
+The meaning is there already and is not touched: `Kernel.lean`'s
+`Body` has `requires` and `stop`, `turn` is `Step.go`, `stop` or
+`fail`, `turns` ends where a turn does, and `Req.ran` asks about a
+loop that failed (`asksAll`). No line of `Lang.lean`, `Plain.lean`,
+`Evm.lean` or `Check.lean`; what is read of a function read stays the
+function. Lines are estimates, the second figure the first doubled.
+
+| File | What | Lines |
+|---|---|---|
+| `Do.lean` | the flag goes: `fore` as a loop of the kernel that keeps a word saying done, its bounds, and that the two are the same (the sections at 198, 608 and 1743), about 900 to 1,100 lines. In their place `fore` writes a body with `requires` (one for each `throw`: a node that is 1 on every way that does not reach it) and `stop` (the `break`s reached), `next` the state at the way out taken, and after the loop's node `.ran`; and that `Dp.run` of it is `Kernel.turns` of that body | 250 to 400 new; 500 to 800 |
+| `Expr.lean` | `Prog.comp_ok` knows bodies as `.plain` (`Known`). It has to take a body that asks and stops and an outcome that is the loop's failure. **The least known part**: the estimate of step a for this file was five times what was written, this one may err the other way | 300 to 500; 600 to 1,000 |
+| `KernelProps.lean` | a stop and a failure get lemmas: what `turns` is after one, congruence, the bound | 150 to 250 |
+| `Loop.lean` | `loop_stops` and its section go (about 180 lines; its one user is held-out `rpow`). `loop_leaves` is written again without the turns left (`frozenOk`, `keptAt`, `slotStop` go): about 320 to 200. New, a rule for a REVERT in a turn: the code reverts with the bytes of the body's requirement that fails there, which is `Step.fail`, the loop's failure, and by `.ran` the kernel's outcome. With a mutant | 150 to 250 new; 300 to 500 |
+| `Refine.lean` | `body_rel`, `loops_rel` and `refine_outcome` take bodies that ask and stop on both sides, and `.ran` among what is asked (`reqsOk` is of pairs today) | 300 to 500; 600 to 1,000 |
+| `Gen.lean`, `Export.lean` | a body's `Q` and `S` lines in the graph text (a body with neither prints as today, so every other graph is the same bytes); the plan's lines for a REVERT in a turn and a way out, `STOP` goes; `Src.ofRead` and `Exports` stop refusing what is asked beyond pairs | 150 to 250 |
+| `src/` | `graph.rs` and `words.rs` carry a body's requirements and stop; `lower.rs`'s `stops` (the flag by its shape) goes; `codegen.rs` lays a requirement of a body out as a branch to a REVERT and a stop as a jump out, each test once, and prices them (`<name>.gas`) | 200 to 400 |
+| `tests/do`, held-out `rpow` and `draw` | rebuilt: `sum-until`, `first-over`, `mix-until`, `sum-odd` take `loop_leaves` today, `draw` too, `rpow` takes `loop_stops` | a `regen` each |
+
+In all 1,500 to 2,500 new or written again and about 1,100 to 1,300
+gone, 3,000 to 5,000 doubled.
+
+**One thing decided here, to be probed first in the next turn.** A
+`break` or a `throw` in the middle of a turn leaves the kernel's
+`next`, `stop` and requirement nodes as choices (`ite` on the tests
+passed so far): the masks stay in the meaning. They must not stay in
+the code: a turn is laid out by its ways (`ways_sound`,
+`choose_sound`, built 2026-12-09), each test once, and on a way the
+choices are their arms. The hand code is that layout. If the
+optimizer instead tests a condition again at each node that names it,
+as it does the flag today, the 115 a turn come back under another
+name. So the first thing built is `rpow`'s kernel in the new form
+laid out by the optimizer with no proof, and its turn counted: one
+JUMPI for each test the function writes and one for the loop.
+
+### Ends when
+
+- `Do.lean` has no flag and `Loop.lean` no `loop_stops`; no trusted
+  file and no line of `Check.lean` changed.
+- `tests/do`'s four loops that stop and held-out `rpow` and `draw`
+  are rebuilt with their theorems (stated of the functions, as
+  today; `propext` and `Quot.sound`), none dearer on any path.
+- `rpow`: within a tenth of the hand measure, so a mean of 3,988 or
+  less over `out/inputs.txt`, 175 and 287 or less a turn; reported
+  beside Solady's 3,274, where it still loses by the count.
+- Every other artifact is the same bytes (`make rerun`), every graph
+  of a kernel with no `break` and no `throw` the same text.
+- Mutants refused: a REVERT in a turn with other bytes, one where no
+  requirement of the body fails, and a way out whose state is not the
+  turn's `next`. The new rule's users are `tests/do`'s loops that
+  raise and `rpow`.
+- `make check` and `make heldout` pass, with both peaks.
+
+Corrected here: the table of "The reader down to `Kernel.lean`" says
+no artifact takes `loop_stops`. None under `tests/` or `examples/`
+does; held-out `rpow` does.
