@@ -685,7 +685,10 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     }
     let mut kernel = Kernel::of(read_graph(path), share);
     println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
-    let straight_line = kernel.source.graph.plain() && kernel.source.requires.is_empty();
+    // With `--places`, a kernel in a straight line is laid out as one that
+    // is more, its values sent to memory past that many on the stack: to
+    // measure that layout where the other builds. No Rust check then.
+    let straight_line = kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
     // A hint for a kernel that is more is a hint for one of its functions.
     if let (false, Some(path)) = (straight_line, hint) {
         kernel.hint(path);
@@ -931,6 +934,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--runs" => opt.runs = value as u64,
             "--spill" => opt.spill = value,
             "--places" => opt.places = value,
+            "--reach" => opt.reach = value,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,
             "--turns" => opt.turns = value as u64,

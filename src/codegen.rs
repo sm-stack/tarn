@@ -78,11 +78,14 @@ pub struct Options {
     pub places: usize,
     /// Where in memory the first of those values goes.
     pub kept_from: usize,
+    /// How deep a swap goes where values are sent to memory: 16, the
+    /// deepest there is, unless a measurement asks for less.
+    pub reach: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16 }
     }
 }
 
@@ -1211,7 +1214,7 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
             // SWAP reaches, and a value read for the last time lies
             // anywhere in it: a swap to any depth brings it up, where a
             // copy would leave it to be dropped.
-            let max_swap = if opt.places > 0 { 16 } else { opt.max_swap };
+            let max_swap = if opt.places > 0 { opt.reach.max(opt.max_swap) } else { opt.max_swap };
             for j in 1..=max_swap.min(len.saturating_sub(1)) {
                 // Past the depth of the search as given, only to bring up
                 // what the operation reads.
