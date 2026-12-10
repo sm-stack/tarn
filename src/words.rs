@@ -73,8 +73,11 @@ impl Shared {
         let (bodies, body_to): (Vec<Body>, Vec<Vec<u32>>) = bodies
             .iter()
             .map(|body| {
-                let (graph, to) = copy(&body.graph, &body.next, fold != AtOnce::Nowhere);
-                (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), graph }, to)
+                // What a turn asks and its stop are kept as what it leaves is.
+                let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).collect();
+                let (graph, to) = copy(&body.graph, &roots, fold != AtOnce::Nowhere);
+                let requires = body.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
+                (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), requires, stop: body.stop.map(|s| to[s as usize]), graph }, to)
             })
             .unzip();
         Shared {
@@ -529,7 +532,7 @@ impl Side<'_> {
 /// with its outputs, bodies and requirements; `shared` the copy `low` was
 /// lowered from. None where a body lowered from a hint has no certificate,
 /// with the reason.
-pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], shared: &Shared, low: &Lowered) -> Result<Words, String> {
+pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], ran: &[(usize, u32, Option<u32>)], shared: &Shared, low: &Lowered) -> Result<Words, String> {
     let join = |numbers: &mut dyn Iterator<Item = u32>| numbers.map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
     let (mut graph, mut facts, mut notes) = (String::new(), String::new(), Vec::new());
     let numbers = Numbering::default().of(low);
@@ -540,17 +543,40 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
     facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o))));
-    if !low.requires.is_empty() {
-        let hex = |data: &[u8]| data.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let reqs: Vec<String> = low
-            .requires
-            .iter()
-            .map(|(r, data)| if data.is_empty() { node[*r as usize].to_string() } else { format!("{}:{}", node[*r as usize], hex(data)) })
-            .collect();
+    if !low.requires.is_empty() || !ran.is_empty() {
+        let mut reqs: Vec<String> = low.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
+        let mut known: Vec<String> = requires.iter().zip(&low.requires).map(|((s, _), (r, _))| cert.entry(*s, *r).to_string()).collect();
+        // A loop asked not to have failed, where it stands among them: the
+        // first node of the loop's state after it, and the node it is
+        // asked under with what that node stands for.
+        for &(place, of, under) in ran.iter().rev() {
+            let lowered = |s: u32| low.at(shared.to[s as usize]);
+            let Some((op, LOp::LoopOut(_, j))) = lowered(of).map(|op| (op, low.ops[op as usize])) else {
+                return Err("a loop that may fail and that nothing reads is not laid out".into());
+            };
+            let first = node[op as usize] - j;
+            let (line, fact) = match under {
+                None => (format!("ran:{first}"), "ran".to_string()),
+                Some(c) => {
+                    let at = lowered(c).ok_or("a loop is asked about under a node nothing reads")?;
+                    (format!("ranif:{}:{first}", node[at as usize]), format!("ranif:{}", cert.entry(c, at)))
+                }
+            };
+            reqs.insert(place, line);
+            known.insert(place, fact);
+        }
         graph += &format!("Q {}\n", reqs.join(" "));
-        facts += &format!("Q {}\n", join(&mut requires.iter().zip(&low.requires).map(|((s, _), (r, _))| cert.entry(*s, *r))));
+        facts += &format!("Q {}\n", known.join(" "));
     }
     Ok(Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside }, notes })
+}
+
+/// A requirement in the graph text: its node, and the bytes it reverts with.
+fn asked(node: u32, data: &[u8]) -> String {
+    if data.is_empty() {
+        return node.to_string();
+    }
+    format!("{node}:{}", data.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
 /// The bodies of `low`'s loops and functions, each after the bodies it
@@ -566,7 +592,16 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
         let (text, node) = nodes(&lp.body, lp.head.len() as u32, &numbers.inner[l]);
         if numbers.of[l] == *written {
             *written += 1;
-            let leaves = format!("{text}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
+            // What a turn requires and its stop, before what it leaves.
+            let mut ends = String::new();
+            if !lp.body.requires.is_empty() {
+                let reqs: Vec<String> = lp.body.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
+                ends += &format!("Q {}\n", reqs.join(" "));
+            }
+            if let Some(stop) = lp.body.stop_at {
+                ends += &format!("stop {}\n", node[stop as usize]);
+            }
+            let leaves = format!("{text}{ends}N {}\n", join(&mut lp.body.outputs.iter().map(|&o| node[o as usize])));
             // A result read as a word is one, and reduced.
             let exact = |j: usize, o: u32| lp.body.word[o as usize] || lp.exact.get(j) == Some(&true);
             let (lines, next) = if shared.hinted[number] {
@@ -577,7 +612,15 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             } else {
                 let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
                 let cert = side.certify();
-                let next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
+                let mut next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
+                // After what a turn leaves: what each requirement of the
+                // turn stands for, and its stop.
+                if !lp.body.requires.is_empty() {
+                    next += &format!("\nQ {}", join(&mut bodies[number].requires.iter().zip(&lp.body.requires).map(|((s, _), (r, _))| cert.entry(*s, *r))));
+                }
+                if let (Some(s), Some(o)) = (bodies[number].stop, lp.body.stop_at) {
+                    next += &format!("\nS {}", cert.entry(s, o));
+                }
                 (cert.lines, next)
             };
             *graph += &format!("B\n{leaves}");

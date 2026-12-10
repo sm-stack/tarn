@@ -258,6 +258,10 @@ pub struct Lowered {
     /// Of a loop's body: the component of the state that says the loop is
     /// done, where there is one (`stops`).
     pub stop: Option<u32>,
+    /// Of a loop's body: the operation that ends the loop where its word is
+    /// not zero (`Body::stop`). A body with one, or that requires, keeps its
+    /// choices as choices: a turn of it is laid out by its ways.
+    pub stop_at: Option<u32>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -384,8 +388,17 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     let forced: HashSet<u32> = body.next.iter().copied().filter(|&o| is_sum_or_product(&body.graph, o)).collect();
     let mut forced = forced;
     let mut head = init.to_vec();
+    // What a turn asks and its stop are read as exact words, after what it leaves.
+    let asks: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).collect();
+    forced.extend(asks.iter().copied().filter(|&r| is_sum_or_product(&body.graph, r)));
     loop {
-        let low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &[], &words, true);
+        let mut low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &asks, &words, !body.ends());
+        if body.stop.is_some() {
+            low.stop_at = low.requires.pop().map(|(at, _)| at);
+        }
+        for (lowered, (_, data)) in low.requires.iter_mut().zip(&body.requires) {
+            lowered.1 = data.clone();
+        }
         // A product left unreduced and then reduced is one MULMOD instead.
         let again = low.reduced_products();
         if !again.is_empty() {
@@ -875,6 +888,7 @@ fn lower_graph(
         tables: g.tables.clone(),
         modulus: p,
         stop,
+        stop_at: None,
     }
 }
 
@@ -1102,6 +1116,12 @@ impl Numbering {
 }
 
 impl Lowered {
+    /// The operation a node of the graph it was lowered from became, where
+    /// it is live.
+    pub fn at(&self, node: u32) -> Option<u32> {
+        self.index_of.get(node as usize).copied().filter(|&op| op != u32::MAX)
+    }
+
     /// The words of memory from offset 0 that hashing uses, here and in the
     /// loop bodies: what else is kept in memory starts after them.
     pub fn scratch(&self) -> usize {

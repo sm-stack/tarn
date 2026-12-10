@@ -243,7 +243,7 @@ impl Kernel {
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<adder::words::Words, String> {
-        words(&self.source.graph, &self.source.outputs, &self.source.bodies, &self.source.requires, shared, low)
+        words(&self.source.graph, &self.source.outputs, &self.source.bodies, &self.source.requires, &self.source.ran, shared, low)
     }
 
     /// More copies: each that is not of sums at once, with a function's
@@ -300,7 +300,7 @@ impl Kernel {
                 };
                 to.push(at);
             }
-            adder::graph::Body { next: copy.outputs.iter().map(|&o| to[o as usize]).collect(), graph }
+            adder::graph::Body::plain(graph, copy.outputs.iter().map(|&o| to[o as usize]).collect())
         };
         let mut more = Vec::new();
         for number in functions.into_iter().filter(|&number| fits(&source.bodies[number])) {

@@ -323,7 +323,10 @@ pub enum Mark {
     Ways(Vec<(usize, u32)>),
     /// The JUMPI of a requirement: the gas of the costlier path up to it
     /// and with it where it is not taken, and of the revert that follows.
-    Revert(u32, u32),
+    /// Of a requirement in a turn of a loop the first is the path's with
+    /// the turns before this one and a whole turn taken off, as a run
+    /// counts them (`lay_loop`): it may be below zero.
+    Revert(i64, u32),
 }
 
 impl Mark {
@@ -1079,7 +1082,7 @@ impl<'a> Emitter<'a> {
         self.code.push(0x5f);
         self.plan.push(format!("REVERT {}", instructions(&self.code[before..])));
         self.code.push(0xfd);
-        self.marks.push((jumpi, Mark::Revert(at.cost + 13, revert_gas(&self.code[before..]))));
+        self.marks.push((jumpi, Mark::Revert(at.cost as i64 + 13, revert_gas(&self.code[before..]))));
         self.trace.last_mut().expect("a list of steps").push(Step::Revert { asked, upto: at.cost + 13, tail: revert_gas(&self.code[before..]) });
         self.place(holds);
         // PUSH2, JUMPI and the JUMPDEST.
@@ -1307,11 +1310,28 @@ impl<'a> Emitter<'a> {
         }
         let turned = if let Some(piece) = piece {
             if leaves {
-                let f = self.low.loops[l].body.stop.expect("a turn leaves a loop that stops") as usize;
-                self.plan.push(format!("LEAVES {}", self.position[ids.state[f] as usize]));
+                // By the word that says done, or by the body's own stop.
+                match self.low.loops[l].body.stop {
+                    Some(f) => self.plan.push(format!("LEAVES {}", self.position[ids.state[f as usize] as usize])),
+                    None => self.plan.push("LEAVES stop".to_string()),
+                }
             }
             let (steps, wit, cost) = (piece.steps, piece.wit.join(" "), piece.cost);
+            let (marks, apart) = (self.marks.len(), self.apart.len());
             self.take(piece, done);
+            // A requirement of the turn: its gas was counted from the
+            // turn's start. A run takes a turn off for each time the
+            // loop's JUMPI is taken, the one that enters this turn too, so
+            // up to the requirement it has what led to the loop, the jump
+            // to the test, and this turn so far less a whole turn.
+            let loaded = if matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
+            let shift = at.cost as i64 + loaded + 11 - cost as i64;
+            let moved = self.marks[marks..].iter_mut().chain(self.apart[apart..].iter_mut().flat_map(|apart| apart.marks.iter_mut()));
+            for mark in moved {
+                if let Mark::Revert(upto, _) = &mut mark.1 {
+                    *upto += shift;
+                }
+            }
             self.plan.push(format!("BODY {steps} : {wit}"));
             self.steps = 0;
             At { stack: Vec::new(), cost }
@@ -1688,7 +1708,7 @@ impl<'a> Emitter<'a> {
     fn dearer(&mut self, marks: std::ops::Range<usize>, apart: std::ops::Range<usize>, by: u32, steps: &mut [Step]) {
         let add = |mark: &mut (usize, Mark)| {
             if let Mark::Revert(upto, _) = &mut mark.1 {
-                *upto += by;
+                *upto += by as i64;
             }
         };
         self.marks[marks].iter_mut().for_each(add);
@@ -3227,7 +3247,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
         let lay = |state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(turn.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
         frame = Some((lay(&state, b.ptr), lay(&next, less)));
-        if turn.leave.is_some() {
+        if turn.leave.is_some() || low.stop_at.is_some() {
             // At the exit the counter's slot holds 0, as where no turn is left.
             let zero = fresh();
             let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
@@ -3281,6 +3301,10 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         // A choice left a choice (`lower::turn_jumps`) is a branch of the
         // turn, and the turn a code of its own: `lay_loop`.
         let branched = lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !leaves(id));
+        // A turn that requires, or that ends the loop by a node of its
+        // own (`Lowered::stop_at`), is a code of its own too: its REVERT
+        // and its way out are laid out as a kernel's are.
+        let branched = branched || lp.body.stop_at.is_some() || !lp.body.requires.is_empty();
         if branched && lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !lp.body.word[id]) {
             return Err("a branch inside a loop's body is not laid out: there a `choose` between residues may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
         }
@@ -3534,10 +3558,12 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     if let (Some(turn), Some((start, end))) = (turn, &frame) {
         e.steps = turn.steps;
         end.iter().for_each(|&v| need[v as usize] += 1);
-        if let (Some(f), Some(mut exit)) = (turn.leave, leaving) {
+        // What says the turn leaves: the word of the state that says done
+        // as the turn makes it, or the body's own stop.
+        if let (Some(done), Some(mut exit)) = (turn.leave.map(|f| low.outputs[f]).or(low.stop_at), leaving) {
             exit.label = e.label();
             e.exit = Some(exit);
-            e.leaves = e.leaving(low.outputs[f])?;
+            e.leaves = e.leaving(done)?;
             // What a side that leaves reads is kept until its branch.
             for (_, values) in e.leaves.values() {
                 values.iter().filter(|&&v| !e.number(v)).for_each(|&v| need[v as usize] += 1);
@@ -3695,5 +3721,94 @@ mod tests {
         assert!(answers.iter().all(|(apart, walked, _)| apart == walked));
         assert!(answers.iter().filter(|(_, walked, alone)| *walked && *alone > 0).count() > 100);
         assert!(answers.iter().filter(|(_, walked, alone)| !*walked && *alone > 0).count() > 100);
+    }
+
+    /// A kernel's text lowered and laid out as `adder lean` does its shared
+    /// copy: what was lowered, the kernel of words and the code.
+    fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
+        use crate::words::{words, AtOnce, Shared};
+        let source = crate::graph::parse(text);
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere);
+        let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+        let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+        let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
+        (low, words, built)
+    }
+
+    /// A turn adds n to a sum and takes one from n. With `ends` it stops
+    /// at n = 0 and requires the sum not to wrap.
+    fn summing(ends: bool) -> &'static str {
+        if ends {
+            "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nQ 7:01\nstop 2\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n"
+        } else {
+            "B\nWV 0\nWV 1\nwadd 0 1\nU 1\nwsub 1 3\nN 2 4\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\n"
+        }
+    }
+
+    /// How many of the code's bytes are the opcode, outside what a PUSH
+    /// carries.
+    fn count_of(code: &[u8], opcode: u8) -> usize {
+        let (mut at, mut count) = (0, 0);
+        while at < code.len() {
+            count += (code[at] == opcode) as usize;
+            at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+        }
+        count
+    }
+
+    #[test]
+    fn a_turn_that_stops_and_requires_leaves_and_reverts_inside_the_loop() {
+        // Arrange
+        let text = summing(true);
+
+        // Act
+        let (low, words, built) = laid(text);
+
+        // Assert: the stop and the requirement are tests of the turn, one
+        // JUMPI each beside the loop's own, and the model has the revert.
+        let body = &low.loops[0].body;
+        assert!(body.stop_at.is_some());
+        assert_eq!(body.requires.len(), 1);
+        let line = |head: &str| built.plan.iter().filter(|line| line.starts_with(head)).count();
+        assert_eq!((line("LEAVES stop"), line("REQUIRE"), line("REVERT")), (1, 1, 1));
+        assert_eq!(count_of(&built.linked(), 0x57), 3);
+        assert_eq!(built.model().lines().filter(|line| line.starts_with("revert")).count(), 1);
+        // The kernel of words says the same of its body, and asks the loop.
+        let has = |head: &str| words.graph.lines().any(|line| line.starts_with(head));
+        assert!(has("stop ") && has("Q ran:"));
+        assert!(words.graph.lines().any(|line| line.starts_with("Q ") && line.ends_with(":01")));
+        assert!(words.facts.lines().any(|line| line.starts_with("S ")));
+    }
+
+    #[test]
+    fn a_turn_that_neither_stops_nor_requires_is_laid_out_as_before() {
+        // Arrange
+        let text = summing(false);
+
+        // Act
+        let (low, words, built) = laid(text);
+
+        // Assert: one JUMPI, the loop's, and nothing of a stop anywhere.
+        assert!(low.loops[0].body.stop_at.is_none());
+        assert!(!built.plan.iter().any(|line| line.starts_with("LEAVES") || line.starts_with("REVERT")));
+        assert_eq!(count_of(&built.linked(), 0x57), 1);
+        assert!(!words.graph.lines().any(|line| line.starts_with("stop ") || line.starts_with("Q ")));
+        assert!(!words.facts.lines().any(|line| line.starts_with("S ") || line.starts_with("Q ")));
+    }
+
+    #[test]
+    fn a_loop_that_may_fail_and_that_nothing_reads_is_refused() {
+        // Arrange: the loop's result is asked to have run and not returned.
+        use crate::words::{words, AtOnce, Shared};
+        let text = summing(true).replace("O 3\n", "O 0\n");
+        let source = crate::graph::parse(&text);
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere);
+        let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+
+        // Act
+        let refused = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low);
+
+        // Assert
+        assert!(refused.is_err_and(|why| why.contains("nothing reads")));
     }
 }

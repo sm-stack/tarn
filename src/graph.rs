@@ -216,9 +216,25 @@ pub struct LoopSpec {
 pub struct Body {
     pub graph: FGraph,
     pub next: Vec<u32>,
+    /// The nodes a turn requires to be nonzero, each with the data the call
+    /// reverts with from inside the loop where it is the first that is not.
+    pub requires: Vec<(u32, Vec<u8>)>,
+    /// The node that ends the loop where it is not zero: the state the loop
+    /// ends in is then what this turn leaves, and no turn follows.
+    pub stop: Option<u32>,
 }
 
 impl Body {
+    /// A body with no requirement and no stop.
+    pub fn plain(graph: FGraph, next: Vec<u32>) -> Body {
+        Body { graph, next, requires: Vec::new(), stop: None }
+    }
+
+    /// Whether a turn may end the loop or the call by itself.
+    pub fn ends(&self) -> bool {
+        self.stop.is_some() || !self.requires.is_empty()
+    }
+
     /// Which components of the state the body takes as words: those its
     /// parameter is a `WVar` for.
     pub fn words(&self) -> Vec<bool> {
@@ -686,7 +702,11 @@ impl FGraph {
 /// then `Q` and the nodes required to be nonzero, if any, each as `node` or
 /// `node:hex` with the bytes it reverts with. Loop bodies come
 /// first, each from a `B` line to an `N next...` line, with `V j` for its
-/// parameters. A `P hex` line before them all names the modulus, where it
+/// parameters; before its `N` line a body may have a `Q` line of its own,
+/// what a turn requires, and a `stop node` line, the node that ends the
+/// loop where it is not zero. An entry `ran:node` of the kernel's `Q` line
+/// asks that the loop node `node` is a component of did not fail, and
+/// `ranif:c:node` asks it only where node `c` is not zero. A `P hex` line before them all names the modulus, where it
 /// is not the one a kernel has by default.
 pub struct Parsed {
     pub graph: FGraph,
@@ -699,6 +719,11 @@ pub struct Parsed {
     /// Nodes the kernel requires to be nonzero, each with the data it reverts
     /// with: the call reverts with the data of the first that is zero.
     pub requires: Vec<(u32, Vec<u8>)>,
+    /// Loops asked not to have failed: where in `requires` each stands, a
+    /// node that is a component of the loop, and the node it is asked
+    /// under, if any. The code has nothing to do for one, since a turn
+    /// that fails reverts where it does.
+    pub ran: Vec<(usize, u32, Option<u32>)>,
 }
 
 /// The functions of a contract's text, each with its selector: an `X hex`
@@ -731,6 +756,10 @@ pub fn parse(text: &str) -> Parsed {
     let mut inputs: Vec<u32> = Vec::new();
     let mut bodies: Vec<Body> = Vec::new();
     let mut requires: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut ran: Vec<(usize, u32, Option<u32>)> = Vec::new();
+    // What the body being read requires, and its stop.
+    let mut asked: Vec<(u32, Vec<u8>)> = Vec::new();
+    let mut stop: Option<u32> = None;
     // The kernel's own graph and positions, set aside while a body is read.
     let mut outer: Option<(FGraph, Vec<u32>)> = None;
     for line in text.lines() {
@@ -748,7 +777,7 @@ pub fn parse(text: &str) -> Parsed {
             "N" => {
                 let next = (0..args.len()).map(at).collect();
                 let (kernel, positions) = outer.take().expect("N without B");
-                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next });
+                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next, requires: std::mem::take(&mut asked), stop: stop.take() });
                 here = positions;
                 continue;
             }
@@ -836,10 +865,27 @@ pub fn parse(text: &str) -> Parsed {
             }
             "Q" => {
                 for arg in &args {
+                    let place = |node: &str| here[node.parse::<usize>().expect("number")];
+                    if let Some(node) = arg.strip_prefix("ran:") {
+                        assert!(outer.is_none(), "a body asks about no loop");
+                        ran.push((requires.len(), place(node), None));
+                        continue;
+                    }
+                    if let Some((under, node)) = arg.strip_prefix("ranif:").and_then(|rest| rest.split_once(':')) {
+                        assert!(outer.is_none(), "a body asks about no loop");
+                        ran.push((requires.len(), place(node), Some(place(under))));
+                        continue;
+                    }
                     let (node, data) = arg.split_once(':').unwrap_or((arg, ""));
                     let bytes = (0..data.len() / 2).map(|i| u8::from_str_radix(&data[2 * i..2 * i + 2], 16).expect("hex")).collect();
-                    requires.push((here[node.parse::<usize>().expect("number")], bytes));
+                    let asks = (here[node.parse::<usize>().expect("number")], bytes);
+                    if outer.is_some() { asked.push(asks) } else { requires.push(asks) }
                 }
+                continue;
+            }
+            "stop" => {
+                assert!(outer.is_some(), "a stop outside a body");
+                stop = Some(at(0));
                 continue;
             }
             other => panic!("unknown node kind {other}"),
@@ -850,7 +896,7 @@ pub fn parse(text: &str) -> Parsed {
         here.push(id);
     }
     inputs.sort();
-    Parsed { graph, outputs, inputs, position, bodies, requires }
+    Parsed { graph, outputs, inputs, position, bodies, requires, ran }
 }
 
 impl FGraph {
@@ -1072,5 +1118,52 @@ mod tests {
 
         // Assert
         assert_eq!(shared.nodes[to[2] as usize], FNode::Const(U256::from(4)));
+    }
+
+    #[test]
+    fn a_body_s_requirements_and_stop_are_read_with_the_loop_asked_to_have_run() {
+        // Arrange: a turn adds n to a sum and takes one from n, stops at
+        // n = 0 and requires the sum not to wrap; the kernel asks the loop
+        // to have run.
+        let text = "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nQ 7:01\nstop 2\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+        // Act
+        let parsed = parse(text);
+
+        // Assert: the requirement and the stop are the body's, not the kernel's.
+        let body = &parsed.bodies[0];
+        assert_eq!(body.requires, vec![(7, vec![1u8])]);
+        assert_eq!(body.stop, Some(2));
+        assert!(body.ends());
+        assert!(parsed.requires.is_empty());
+        assert_eq!(parsed.ran, vec![(0, 3, None)]);
+    }
+
+    #[test]
+    fn a_loop_asked_under_a_node_stands_among_the_kernel_s_requirements() {
+        // Arrange: the same turn, the loop asked to have run where the first
+        // word is not zero, after a requirement of the kernel's own.
+        let text = "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nT 2 0 3\nstop 2\nN 4 1\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ 1:02 ranif:0:3\n";
+
+        // Act
+        let parsed = parse(text);
+
+        // Assert
+        assert_eq!(parsed.requires, vec![(1, vec![2u8])]);
+        assert_eq!(parsed.ran, vec![(1, 3, Some(0))]);
+        assert_eq!((parsed.bodies[0].stop, parsed.bodies[0].requires.len()), (Some(2), 0));
+    }
+
+    #[test]
+    fn a_body_with_no_requirement_and_no_stop_ends_nowhere() {
+        // Arrange: a turn that adds its two words.
+        let text = "B\nWV 0\nWV 1\nwadd 0 1\nN 2 1\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\n";
+
+        // Act
+        let parsed = parse(text);
+
+        // Assert
+        assert!(!parsed.bodies[0].ends());
+        assert!(parsed.ran.is_empty());
     }
 }
