@@ -746,11 +746,13 @@ def EnvRel (μ : Nat) (inv : List Nat) (envi envs : Env) : Prop :=
 
 /-- The loops of the two kernels: from related states, any number of turns
     that is a word, of body `b` and of the source's body it stands for, end
-    in related states. -/
+    in related states, or fail with the same bytes: that, of a body that
+    has bounds, which one that nothing is said of has not (`invsSeen`). -/
 def LoopsRel (μ : Nat) (invs : List (List Nat × Nat)) (fns : List (Nat × List Nat × List Nat × Nat))
     (Li Ls : Loops) : Prop :=
   (∀ b inv sb, nth? invs b = some (inv, sb) →
-    ∀ r σi σs, r < W → StateRel μ inv σi σs → StateRel μ inv (Li b r σi) (Ls sb r σs)) ∧
+    ∀ r σi σs, r < W → StateRel μ inv σi σs → StateRel μ inv (Li b r σi) (Ls sb r σs) ∧
+      (inv ≠ [] → (Li.turned b r ⟨σi, []⟩).failure = (Ls.turned sb r ⟨σs, []⟩).failure)) ∧
   -- And the functions: on related arguments, as many as the function takes, related results.
   ∀ f inv out sb, lookup fns f = some (inv, out, sb) →
     ∀ ai as, ai.length = inv.length → as.length = inv.length → StateRel μ inv ai as →
@@ -1216,7 +1218,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
       have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
-      obtain ⟨e, l, _⟩ := hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j b hbound
+      obtain ⟨e, l, _⟩ := (hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel).1 j b hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
       exact ⟨by rw [den_loop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]; exact e, l⟩
     · cases h
@@ -1277,7 +1279,7 @@ theorem rule_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List
       obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
       have hrel := initsOk_sound hg (fun i f hf => hpre i f hf) inv init sinit pre hinit
       simp only [readsOk, Bool.and_eq_true, decide_eq_true_eq] at hreads
-      obtain ⟨_, _, hw⟩ := hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel j W hbound
+      obtain ⟨_, _, hw⟩ := (hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel).1 j W hbound
       rw [den_wloop μ cd Li envi ir hnd hreads.1 (allBelowB_sound _ hreads.2), ec]
       refine ⟨?_, (hw rfl).2⟩
       rw [den_wloop μ cd L env g (ctx_node hg hn) hclt (allBelowB_sound _ hbelow)]
@@ -2060,18 +2062,157 @@ theorem turns_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (h
       exact turns_rel hg hi hin h hb r _ _ (by omega) (turn_rel hg hi hin h hb hr hσ)
 
 /-- What a checked body gives: its loop in the lowered kernel against the
-    source's, each body seeing the loops given for it. -/
+    source's, each body seeing the loops given for it. From related states
+    the two end in related states, or fail with the same bytes. -/
 def BodyRel (μ : Nat) (cd : Call) (Li Ls : Loops) (inv : List Nat) (BI BS : Body) : Prop :=
   ∀ r σi σs, r < W → StateRel μ inv σi σs →
-    StateRel μ inv (wturns μ cd Li BI.nodes BI.next BI.next.length r σi)
-      (wturns μ cd Ls BS.nodes BS.next BS.next.length r σs)
+    StateRel μ inv (turns μ cd Li BI r ⟨σi, []⟩).words (turns μ cd Ls BS r ⟨σs, []⟩).words ∧
+      (turns μ cd Li BI r ⟨σi, []⟩).failure = (turns μ cd Ls BS r ⟨σs, []⟩).failure
 
 theorem body_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
     {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
     (h : Covered μ F src ic T 0 n)
     {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true) :
-    BodyRel μ cd Li Ls F.inv (.plain ib inext) (.plain sb snext) :=
-  fun r σi σs hr hσ => turns_rel hg hi hin h hb r σi σs hr hσ
+    BodyRel μ cd Li Ls F.inv (.plain ib inext) (.plain sb snext) := by
+  intro r σi σs hr hσ
+  rw [turns_plain, turns_plain]
+  exact ⟨turns_rel hg hi hin h hb r σi σs hr hσ, rfl⟩
+
+/-- Each requirement of the lowered kernel is exactly the source requirement
+    it is paired with, and reverts with the same data. -/
+def reqsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) :
+    List (Nat × List Nat) → List (Nat × List Nat) → List Nat → Bool
+  | [], [], [] => true
+  | (r, d) :: rs, (w, d') :: ws, k :: ks =>
+    decide (d = d') &&
+      (match prem T n k with
+        | some f => f.w == w && exactIs μ src f.tag r
+        | none => false) && reqsOk μ src T n rs ws ks
+  | _, _, _ => false
+
+/-! ### A body that asks and stops
+
+Its requirements are paired with the source's like a kernel's, each node
+exactly the source's with the same bytes, and so are the nodes that stop
+the two. Then a turn of one fails, stops or goes on as the other's does. -/
+
+/-- The requirements of the two bodies are paired, and so are the nodes
+    that stop them: fact `ss` says the lowered body's is exactly the
+    source's. -/
+def endsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) (sreqs ireqs : List (Nat × List Nat)) (js : List Nat)
+    (sstop istop : Option Nat) (ss : List Nat) : Bool :=
+  reqsOk μ src T n sreqs ireqs js &&
+    match sstop, istop, ss with
+    | none, none, [] => true
+    | some s, some i, [k] =>
+      (match prem T n k with
+        | some f => f.w == i && exactIs μ src f.tag s
+        | none => false)
+    | _, _, _ => false
+
+/-- Paired requirements fail alike. -/
+theorem reqs_same [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env}
+    {src : Ctx} (hg : CtxOk g src) {T : Trie Entry} {n : Nat}
+    (hpre : ∀ i f', prem T n i = some f' → f'.Holds μ cd L env g Li envi ir) :
+    ∀ (reqs irReqs : List (Nat × List Nat)) (js : List Nat), reqsOk μ src T n reqs irReqs js = true →
+      wfails μ cd Li envi ir irReqs = wfails μ cd L env g reqs
+  | [], [], [], _ => rfl
+  | (r, d) :: rs, (w, d') :: ws, k :: js, hr => by
+      simp only [reqsOk, Bool.and_eq_true, decide_eq_true_eq] at hr
+      obtain ⟨⟨hd, hone⟩, hrest⟩ := hr
+      have ih := reqs_same hg hpre rs ws js hrest
+      subst hd
+      split at hone
+      · rename_i f hf
+        simp only [Bool.and_eq_true, beq_iff_eq] at hone
+        have hholds := hpre k f hf
+        simp only [Fact.Holds] at hholds
+        rw [hone.1] at hholds
+        obtain ⟨e, _⟩ := exactIs_sound hg hholds hone.2
+        simp only [wfails, e, ih]
+      · cases hone
+  | [], _ :: _, _, hr => by simp [reqsOk] at hr
+  | [], [], _ :: _, hr => by simp [reqsOk] at hr
+  | _ :: _, [], _, hr => by simp [reqsOk] at hr
+  | (_, _) :: _, (_, _) :: _, [], hr => by simp [reqsOk] at hr
+
+/-- How a turn of the lowered body ends against how the source's does. -/
+def StepRel (μ : Nat) (inv : List Nat) : Step → Step → Prop
+  | .go a, .go b => ∃ σi σs, a = ⟨σi, []⟩ ∧ b = ⟨σs, []⟩ ∧ StateRel μ inv σi σs
+  | .stop a, .stop b => ∃ σi σs, a = ⟨σi, []⟩ ∧ b = ⟨σs, []⟩ ∧ StateRel μ inv σi σs
+  | .fail d, .fail d' => d = d'
+  | _, _ => False
+
+theorem stateRel_nil (inv : List Nat) : StateRel μ inv [] [] :=
+  fun _ _ _ => ⟨rfl, Nat.zero_le _, fun _ => ⟨rfl, Nat.two_pow_pos 256⟩⟩
+
+/-- One turn of a body that asks and stops, against the source's. -/
+theorem turn_ends_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n)
+    {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true)
+    {sreqs ireqs : List (Nat × List Nat)} {js : List Nat} {sstop istop : Option Nat} {ss : List Nat}
+    (he : endsOk μ src T n sreqs ireqs js sstop istop ss = true) {r : Nat} (hr : r < W)
+    {σi σs : List Nat} (hσ : StateRel μ F.inv σi σs) :
+    StepRel μ F.inv (turn μ cd Li (.ends ib inext ireqs istop) r ⟨σi, []⟩)
+      (turn μ cd Ls (.ends sb snext sreqs sstop) r ⟨σs, []⟩) := by
+  have hnext := turn_rel (cd := cd) hg hi hin h hb hr hσ
+  have hb' := hb
+  simp only [bodyOk, Bool.and_eq_true, decide_eq_true_eq] at hb'
+  obtain ⟨⟨hli, hls⟩, _⟩ := hb'
+  simp only [endsOk, Bool.and_eq_true] at he
+  obtain ⟨hreqs, hstop⟩ := he
+  have hpre : ∀ i f', prem T n i = some f' →
+      f'.Holds μ cd Ls (wloopEnv F.inv.length σs r) sb Li (wloopEnv F.inv.length σi r) ib :=
+    fun i f' hp => prem_sound hg hi (envRel_loop hσ hr) hin h hp
+  have hf := reqs_same hg hpre sreqs ireqs js hreqs
+  rw [turn_ends, turn_ends, hli, hls, hf]
+  rw [hli, hls] at hnext
+  cases wfails μ cd Ls (wloopEnv F.inv.length σs r) sb sreqs with
+  | some d => rfl
+  | none =>
+    split at hstop
+    · exact ⟨_, _, rfl, rfl, hnext⟩
+    · rename_i s i k
+      split at hstop
+      · rename_i f hfk
+        simp only [Bool.and_eq_true, beq_iff_eq] at hstop
+        have hholds := hpre k f hfk
+        simp only [Fact.Holds] at hholds
+        rw [hstop.1] at hholds
+        obtain ⟨e, _⟩ := exactIs_sound hg hholds hstop.2
+        simp only [e]
+        split
+        · exact ⟨_, _, rfl, rfl, hnext⟩
+        · exact ⟨_, _, rfl, rfl, hnext⟩
+      · cases hstop
+    · cases hstop
+
+/-- LOOP, in the upper check, of a body that asks and stops: any number of
+    turns ends in related states, or fails with the same bytes. -/
+theorem body_ends [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg : CtxOk sb src) (hi : CtxOk ib ic)
+    {F : Frame} {Li Ls : Loops} (hin : LoopsRel μ F.invs F.fns Li Ls) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n)
+    {snext inext ks : List Nat} (hb : bodyOk μ src T n F.inv snext inext ks = true)
+    {sreqs ireqs : List (Nat × List Nat)} {js : List Nat} {sstop istop : Option Nat} {ss : List Nat}
+    (he : endsOk μ src T n sreqs ireqs js sstop istop ss = true) :
+    BodyRel μ cd Li Ls F.inv (.ends ib inext ireqs istop) (.ends sb snext sreqs sstop) := by
+  intro r
+  induction r with
+  | zero => exact fun σi σs _ hσ => ⟨hσ, rfl⟩
+  | succ r ih =>
+    intro σi σs hr hσ
+    have ht := turn_ends_rel (cd := cd) hg hi hin h hb he hr hσ
+    simp only [turns]
+    generalize turn μ cd Li (.ends ib inext ireqs istop) (r + 1) ⟨σi, []⟩ = ti at ht
+    generalize turn μ cd Ls (.ends sb snext sreqs sstop) (r + 1) ⟨σs, []⟩ = ts at ht
+    cases ti <;> cases ts <;> simp only [StepRel] at ht
+    · obtain ⟨σi', σs', rfl, rfl, hrel⟩ := ht
+      exact ih σi' σs' (by omega) hrel
+    · obtain ⟨σi', σs', rfl, rfl, hrel⟩ := ht
+      exact ⟨hrel, rfl⟩
+    · subst ht
+      exact ⟨stateRel_nil _, rfl⟩
 
 /-- What a checked function body gives: on related arguments, as many as
     its bounds, the results in the lowered kernel against the source's. -/
@@ -2118,9 +2259,8 @@ theorem fn_rel [Modulus μ] {cd : Call} {sb ib : List Node} {src ic : Ctx} (hg :
     it is a function, as one. Each of the two sees the bodies before it. -/
 def EntryRel (μ : Nat) (cd : Call) (Bs Ba : List Body) (invs : List (List Nat × Nat))
     (fns : List (Nat × List Nat × List Nat × Nat)) (b : Nat) : Prop :=
-  (∀ inv sb, nth? invs b = some (inv, sb) → ∃ ni xi ns xs, bodyAt Ba b = some (.plain ni xi) ∧
-    bodyAt Bs sb = some (.plain ns xs) ∧
-    BodyRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv (.plain ni xi) (.plain ns xs)) ∧
+  (∀ inv sb, nth? invs b = some (inv, sb) → ∃ BI BS, bodyAt Ba b = some BI ∧ bodyAt Bs sb = some BS ∧
+    BodyRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv BI BS) ∧
   ∀ inv out sb, lookup fns b = some (inv, out, sb) → ∃ ni xi ns xs, bodyAt Ba b = some (.plain ni xi) ∧
     bodyAt Bs sb = some (.plain ns xs) ∧
     FnRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv out (.plain ni xi) (.plain ns xs)
@@ -2146,15 +2286,15 @@ theorem Rels.succ {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)
 
 /-- A loop body, checked. -/
 theorem EntryRel.loop {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
-    {fns : List (Nat × List Nat × List Nat × Nat)} {b : Nat} {inv : List Nat} {sb : Nat} {ni ns : List Node} {xi xs : List Nat}
+    {fns : List (Nat × List Nat × List Nat × Nat)} {b : Nat} {inv : List Nat} {sb : Nat} {BI BS : Body}
     (hinv : nth? invs b = some (inv, sb)) (hfn : lookup fns b = none)
-    (hBI : bodyAt Ba b = some (.plain ni xi)) (hBS : bodyAt Bs sb = some (.plain ns xs))
-    (h : BodyRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv (.plain ni xi) (.plain ns xs)) :
+    (hBI : bodyAt Ba b = some BI) (hBS : bodyAt Bs sb = some BS)
+    (h : BodyRel μ cd (loopsBelow μ cd Ba b) (loopsBelow μ cd Bs sb) inv BI BS) :
     EntryRel μ cd Bs Ba invs fns b := by
   refine ⟨fun inv' sb' h' => ?_, fun inv' out' sb' h' => by rw [hfn] at h'; cases h'⟩
   rw [hinv] at h'
   cases h'
-  exact ⟨ni, xi, ns, xs, hBI, hBS, h⟩
+  exact ⟨_, _, hBI, hBS, h⟩
 
 /-- A function body, checked. As a loop it has no state to keep. -/
 theorem EntryRel.fn {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
@@ -2166,7 +2306,9 @@ theorem EntryRel.fn {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Na
   refine ⟨fun inv' sb' h' => ?_, fun inv' out' sb' h' => ?_⟩
   · rw [hinv] at h'
     cases h'
-    exact ⟨ni, xi, ns, xs, hBI, hBS, fun _ _ _ _ _ j b hj => by simp [nth?] at hj⟩
+    refine ⟨_, _, hBI, hBS, fun r σi σs _ _ => ?_⟩
+    rw [turns_plain, turns_plain]
+    exact ⟨fun j b hj => by simp [nth?] at hj, rfl⟩
   · rw [hfn] at h'
     cases h'
     exact ⟨ni, xi, ns, xs, hBI, hBS, h⟩
@@ -2248,10 +2390,10 @@ theorem below_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)
   · intro b inv sb hb r σi σs hr hσ
     have hlt := hs.1 _ (nth?_mem _ b _ hb)
     obtain ⟨hbn, hb'⟩ := nth?_take invs n b _ hb
-    obtain ⟨ni, xi, ns, xs, hBI, hBS, hrel⟩ := (h b hbn).1 inv sb hb'
-    show StateRel μ inv ((loopsBelow μ cd Ba n).wturned b r σi) ((loopsBelow μ cd Bs s).wturned sb r σs)
-    rw [loopsBelow_at μ cd hBI n hbn, loopsBelow_at μ cd hBS s hlt]
-    exact hrel r σi σs hr hσ
+    obtain ⟨BI, BS, hBI, hBS, hrel⟩ := (h b hbn).1 inv sb hb'
+    show StateRel μ inv ((loopsBelow μ cd Ba n).turned b r ⟨σi, []⟩).words ((loopsBelow μ cd Bs s).turned sb r ⟨σs, []⟩).words ∧ _
+    rw [turnedBelow_at μ cd hBI n hbn, turnedBelow_at μ cd hBS s hlt]
+    exact ⟨(hrel r σi σs hr hσ).1, fun _ => (hrel r σi σs hr hσ).2⟩
   · intro f inv out sb hf ai as hai has hσ
     have hlt := hs.2 _ (lookup_mem _ f _ hf)
     obtain ⟨hfn, hf'⟩ := lookup_below fns f _ hf
@@ -2325,12 +2467,11 @@ theorem seen_rel {cd : Call} {Bs Ba : List Body} {invs : List (List Nat × Nat)}
   · intro b inv sb hb r σi σs hr hσ
     rcases nth?_seen _ b inv sb hb with ⟨hb, hlt⟩ | rfl
     · obtain ⟨hbn, hb'⟩ := nth?_take invs n b _ hb
-      obtain ⟨ni, xi, ns, xs, hBI, hBS, hrel⟩ := (h b hbn).1 inv sb hb'
-      show StateRel μ inv ((loopsBelow μ cd Ba n).wturned b r σi) ((loopsBelow μ cd Bs s).wturned sb r σs)
-      rw [loopsBelow_at μ cd hBI n hbn, loopsBelow_at μ cd hBS s hlt]
-      exact hrel r σi σs hr hσ
-    · intro j b' hj
-      simp [nth?] at hj
+      obtain ⟨BI, BS, hBI, hBS, hrel⟩ := (h b hbn).1 inv sb hb'
+      show StateRel μ inv ((loopsBelow μ cd Ba n).turned b r ⟨σi, []⟩).words ((loopsBelow μ cd Bs s).turned sb r ⟨σs, []⟩).words ∧ _
+      rw [turnedBelow_at μ cd hBI n hbn, turnedBelow_at μ cd hBS s hlt]
+      exact ⟨(hrel r σi σs hr hσ).1, fun _ => (hrel r σi σs hr hσ).2⟩
+    · exact ⟨fun j b' hj => by simp [nth?] at hj, fun hne => absurd rfl hne⟩
   · intro f inv out sb hf ai as hai has hσ
     rcases lookup_seen _ f inv out sb hf with ⟨hf, hlt⟩ | rfl
     · obtain ⟨hfn, hf'⟩ := lookup_below fns f _ hf
@@ -2387,18 +2528,6 @@ theorem refine_outs [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : Lis
   | _ :: _, [], _, ho => by simp [outsOk] at ho
   | _ :: _, _ :: _, [], ho => by simp [outsOk] at ho
 
-/-- Each requirement of the lowered kernel is exactly the source requirement
-    it is paired with, and reverts with the same data. -/
-def reqsOk (μ : Nat) (src : Ctx) (T : Trie Entry) (n : Nat) :
-    List (Nat × List Nat) → List (Nat × List Nat) → List Nat → Bool
-  | [], [], [] => true
-  | (r, d) :: rs, (w, d') :: ws, k :: ks =>
-    decide (d = d') &&
-      (match prem T n k with
-        | some f => f.w == w && exactIs μ src f.tag r
-        | none => false) && reqsOk μ src T n rs ws ks
-  | _, _, _ => false
-
 /-- REFINEMENT, with requirements: the lowered kernel reverts where the source
     does, with the same data, and returns what it returns where it does not. -/
 theorem refine_outcome [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
@@ -2428,6 +2557,147 @@ theorem refine_outcome [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : 
   | _ :: _, [], _, hr => by simp [reqsOk] at hr
   | (_, _) :: _, (_, _) :: _, [], hr => by simp [reqsOk] at hr
 
+/-! ### A kernel that asks of a loop that it did not fail -/
+
+/-- Loop node `w` of the lowered kernel and loop node `r` of the source:
+    the lowered body stands for the source's, fact `kc` says the count is
+    exactly the source's, and facts `pre` that what the loop starts from
+    stands for what the source's starts from, within the body's bounds. -/
+def ranOk (μ : Nat) (F : Frame) (src ic : Ctx) (T : Trie Entry) (n : Nat) (r w : Nat) : List Nat → Bool
+  | kc :: pre =>
+    match ic.node w, src.node r, prem T n kc with
+    | some (.loop lb count init [] _), some (.loop lb' count' sinit [] _), some fc =>
+      (match nth? F.invs lb with
+        | some (inv, sb) =>
+          sb == lb' && fc.w == count && exactIs μ src fc.tag count' && initsOk μ src T n inv init sinit pre &&
+            !inv.isEmpty
+        | none => false)
+    | _, _, _ => false
+  | [] => false
+
+/-- One thing the lowered kernel asks is what the source asks: a node
+    exactly the source's, with the same bytes; a loop that stands for the
+    source's; a loop asked under a node exactly the source's. -/
+def askOk (μ : Nat) (F : Frame) (src ic : Ctx) (T : Trie Entry) (n : Nat) : Req → Req → List Nat → Bool
+  | .nonzero r d [], .nonzero w d' [], [k] =>
+    decide (d = d') &&
+      (match prem T n k with
+        | some f => f.w == w && exactIs μ src f.tag r
+        | none => false)
+  | .ran r, .ran w, k => ranOk μ F src ic T n r w k
+  | .ranIf c r, .ranIf ci w, kc :: k =>
+    (match prem T n kc with
+      | some f => f.w == ci && exactIs μ src f.tag c
+      | none => false) && ranOk μ F src ic T n r w k
+  | _, _, _ => false
+
+/-- Each thing the lowered kernel asks is what the source asks at the same
+    place. -/
+def asksOk (μ : Nat) (F : Frame) (src ic : Ctx) (T : Trie Entry) (n : Nat) : List Req → List Req → List (List Nat) → Bool
+  | [], [], [] => true
+  | q :: rs, qi :: ws, k :: ks => askOk μ F src ic T n q qi k && asksOk μ F src ic T n rs ws ks
+  | _, _, _ => false
+
+/-- Such loops fail alike. -/
+theorem ranOk_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n) {r w : Nat} {ks : List Nat} (hr : ranOk μ F src ic T n r w ks = true) :
+    (nodeAt ir w).bind (failureAt Li (eval μ cd Li envi ir).1 (eval μ cd Li envi ir).2) =
+      (nodeAt g r).bind (failureAt L (eval μ cd L env g).1 (eval μ cd L env g).2) := by
+  unfold ranOk at hr
+  split at hr
+  · rename_i kc pre
+    split at hr
+    · rename_i lb count init _ lb' count' sinit _ fc hnw hnr hfc
+      split at hr
+      · rename_i inv sb hinv
+        simp only [Bool.and_eq_true, beq_iff_eq] at hr
+        obtain ⟨⟨⟨⟨hb', hc⟩, hcx⟩, hinit⟩, hne⟩ := hr
+        subst hb'
+        have hac := prem_sound (cd := cd) hg hi hE hL h hfc
+        simp only [Fact.Holds] at hac
+        rw [hc] at hac
+        obtain ⟨ec, lc⟩ := exactIs_sound hg hac hcx
+        have hrel := initsOk_sound hg (fun i f' hp => prem_sound (cd := cd) hg hi hE hL h hp) inv init sinit pre hinit
+        rw [failure_loop μ cd Li envi ir (ctx_node hi hnw), failure_loop μ cd L env g (ctx_node hg hnr), ec]
+        exact (hL.1 lb inv sb hinv (den μ cd L env g count') _ _ (by rw [← ec]; exact lc) hrel).2
+          (fun he => by rw [he] at hne; cases hne)
+      · cases hr
+    · cases hr
+  · cases hr
+
+theorem ask_same [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n) {q qi : Req} {k : List Nat} (hq : askOk μ F src ic T n q qi k = true)
+    {rs ws : List Req}
+    (ih : firstFailure Li ir (eval μ cd Li envi ir).1 (eval μ cd Li envi ir).2 ws =
+      firstFailure L g (eval μ cd L env g).1 (eval μ cd L env g).2 rs) :
+    firstFailure Li ir (eval μ cd Li envi ir).1 (eval μ cd Li envi ir).2 (qi :: ws) =
+      firstFailure L g (eval μ cd L env g).1 (eval μ cd L env g).2 (q :: rs) := by
+  unfold askOk at hq
+  split at hq
+  · rename_i r d w d' k'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hq
+    obtain ⟨hd, hone⟩ := hq
+    subst hd
+    split at hone
+    · rename_i f hf
+      simp only [Bool.and_eq_true, beq_iff_eq] at hone
+      have hholds := prem_sound (cd := cd) hg hi hE hL h hf
+      simp only [Fact.Holds] at hholds
+      rw [hone.1] at hholds
+      obtain ⟨e, _⟩ := exactIs_sound hg hholds hone.2
+      have e' : nth (eval μ cd Li envi ir).1 w = nth (eval μ cd L env g).1 r := e
+      simp only [firstFailure, e', ih, List.flatMap_nil]
+    · cases hone
+  · simp only [firstFailure, ranOk_sound (cd := cd) hg hi hE hL h hq, ih]
+  · rename_i c r ci w kc k'
+    simp only [Bool.and_eq_true] at hq
+    obtain ⟨hone, hran⟩ := hq
+    split at hone
+    · rename_i f hf
+      simp only [Bool.and_eq_true, beq_iff_eq] at hone
+      have hholds := prem_sound (cd := cd) hg hi hE hL h hf
+      simp only [Fact.Holds] at hholds
+      rw [hone.1] at hholds
+      obtain ⟨e, _⟩ := exactIs_sound hg hholds hone.2
+      have e' : nth (eval μ cd Li envi ir).1 ci = nth (eval μ cd L env g).1 c := e
+      simp only [firstFailure, e', ranOk_sound (cd := cd) hg hi hE hL h hran, ih]
+    · cases hone
+  · cases hq
+
+theorem asks_same [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n) :
+    ∀ (reqs irReqs : List Req) (js : List (List Nat)), asksOk μ F src ic T n reqs irReqs js = true →
+      firstFailure Li ir (eval μ cd Li envi ir).1 (eval μ cd Li envi ir).2 irReqs =
+        firstFailure L g (eval μ cd L env g).1 (eval μ cd L env g).2 reqs
+  | [], [], [], _ => rfl
+  | q :: rs, qi :: ws, k :: ks, hr => by
+      simp only [asksOk, Bool.and_eq_true] at hr
+      exact ask_same hg hi hE hL h hr.1 (asks_same hg hi hE hL h rs ws ks hr.2)
+  | [], _ :: _, _, hr => by simp [asksOk] at hr
+  | [], [], _ :: _, hr => by simp [asksOk] at hr
+  | _ :: _, [], _, hr => by simp [asksOk] at hr
+  | _ :: _, _ :: _, [], hr => by simp [asksOk] at hr
+
+/-- REFINEMENT, of a kernel that asks of its loops that they did not fail:
+    the lowered kernel reverts where the source does, with the same bytes,
+    a loop's own among them, and returns what it returns where it does not. -/
+theorem refine_asked [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {Li : Loops} {envi : Env} {src ic : Ctx}
+    (hg : CtxOk g src) (hi : CtxOk ir ic) {F : Frame} (hE : EnvRel μ F.inv envi env)
+    (hL : LoopsRel μ F.invs F.fns Li L) {T : Trie Entry} {n : Nat}
+    (h : Covered μ F src ic T 0 n) {outs irOuts ks : List Nat} (ho : outsOk μ src T n outs irOuts ks = true)
+    {reqs irReqs : List Req} {js : List (List Nat)} (hr : asksOk μ F src ic T n reqs irReqs js = true) :
+    outcomeOf μ cd Li envi ir irOuts irReqs = outcomeOf μ cd L env g outs reqs := by
+  have ho' : irOuts.map (nth (eval μ cd Li envi ir).1) = outs.map (nth (eval μ cd L env g).1) :=
+    refine_outs (cd := cd) hg hi hE hL h outs irOuts ks ho
+  unfold outcomeOf
+  simp only [asks_same (cd := cd) hg hi hE hL h reqs irReqs js hr, ho']
+
 end Adder.Kernel
 
 /-- info: 'Adder.Kernel.refine_outcome' depends on axioms: [propext, Quot.sound] -/
@@ -2441,3 +2711,11 @@ end Adder.Kernel
 /-- info: 'Adder.Kernel.loops_rel' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.Kernel.loops_rel
+
+/-- info: 'Adder.Kernel.refine_asked' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.refine_asked
+
+/-- info: 'Adder.Kernel.body_ends' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.body_ends

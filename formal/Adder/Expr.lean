@@ -307,6 +307,13 @@ inductive Prog where
   | let_ (a : E) (b : Prog)
   | req (c : E) (data : List Nat) (b : Prog)
   | loop (count : E) (init : List E) (ws : List Bool) (cw cr : List E) (body rest : Prog)
+  /-- A loop a turn may leave or fail in. Its state is words. `body`
+      returns, before the next state, a word that is not zero where the
+      turn is the last, and for each of `datas` a word that is zero where
+      the turn fails with those bytes. Where the loop fails the call
+      reverts with them: only where `under` is not zero, if there is one.
+      The state bound for `rest` is then zeros. -/
+  | loopE (count : E) (init : List E) (cw cr : List E) (datas : List (List Nat)) (under : Option E) (body rest : Prog)
   /-- A function of `k` words, for `rest` to call: `body`, whose variables
       0 up to `k` are the arguments, returns its results. It is body `idx`
       of the kernel, after the bodies of its own loops. -/
@@ -418,6 +425,50 @@ def Prog.tupOf (μ : Nat) (cd : Call) (F : Fns) (k : Nat) : Prog → Trie Nat �
 def loopTup (k n : Nat) (start : Tup k) (κ : List Nat) (step : Trie Nat → Nat → Tup k) : List Nat :=
   untup k (iterate n start fun t s => step (puts .nil 0 (untup k s ++ κ)) t)
 
+/-- The bytes of the first of a turn's requirements whose word is zero. -/
+def firstZero : List Nat → List (List Nat) → Option (List Nat)
+  | v :: vs, data :: datas => if v = 0 then some data else firstZero vs datas
+  | _, _ => none
+
+/-- A loop a turn may leave or fail in: at most `n` turns from a state.
+    `step` is what a turn returns: whether it is the last, a word for
+    each requirement, then the next state. -/
+def loopMay (datas : List (List Nat)) (κ : List Nat) (step : Trie Nat → Nat → List Nat) :
+    Nat → List Nat → Except (List Nat) (List Nat)
+  | 0, σ => .ok σ
+  | n + 1, σ =>
+    match firstZero ((step (puts .nil 0 (σ ++ κ)) (n + 1)).drop 1) datas with
+    | some data => .error data
+    | none =>
+      if nth (step (puts .nil 0 (σ ++ κ)) (n + 1)) 0 = 0 then
+        loopMay datas κ step n ((step (puts .nil 0 (σ ++ κ)) (n + 1)).drop (1 + datas.length))
+      else .ok ((step (puts .nil 0 (σ ++ κ)) (n + 1)).drop (1 + datas.length))
+
+/-- The state such a loop leaves for what follows: zeros where it failed.
+    It is `k` words whatever the loop did, each still to be worked out:
+    Lean's kernel, comparing a function with what is read of it, finds
+    the variables after the loop without running it. -/
+def ended (k : Nat) (may : Except (List Nat) (List Nat)) : List Nat :=
+  untup k (tup k (match may with
+    | .ok σ => σ
+    | .error _ => []))
+
+/-- What the call reverts with for it: what it failed with, where `on`
+    is not zero. -/
+def raised : Except (List Nat) (List Nat) → Nat → Option (List Nat)
+  | .ok _, _ => none
+  | .error data, on => if on = 0 then none else some data
+
+/-- The word a loop's failure is asked under: 1 where it is always asked. -/
+def onOf (μ : Nat) (cd : Call) : Option E → Trie Nat → Nat → Nat
+  | none, _, _ => 1
+  | some u, ctx, r => u.den μ cd ctx r
+
+/-- How a loop a turn may leave or fail in ends, `step` being its turn. -/
+def mayOf (μ : Nat) (cd : Call) (count : E) (init cw cr : List E) (datas : List (List Nat))
+    (step : Trie Nat → Nat → List Nat) (ctx : Trie Nat) (r : Nat) : Except (List Nat) (List Nat) :=
+  loopMay datas (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r) step (count.den μ cd ctx r) (denOuts μ cd init ctx r)
+
 /-- What a body returns where no requirement fails; `d` bindings are around it. -/
 def Prog.den (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat → List Nat
   | .ret outs, _, ctx, _, r => denOuts μ cd outs ctx r
@@ -427,6 +478,9 @@ def Prog.den (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat 
     rest.den μ cd F (puts ctx d (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
       fun c t => body.tupOf μ cd F init.length c (init.length + cw.length + cr.length) t)) (d + init.length) r
+  | .loopE count init cw cr datas _ body rest, F, ctx, d, r =>
+    rest.den μ cd F (puts ctx d (ended init.length (mayOf μ cd count init cw cr datas
+      (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) ctx r))) (d + init.length) r
   -- A function is its body on the arguments, with no turns left to read.
   | .fn idx k body rest, F, ctx, d, r =>
     rest.den μ cd (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) ctx d r
@@ -446,6 +500,13 @@ def Prog.out (μ : Nat) (cd : Call) : Prog → Fns → Trie Nat → Nat → Nat 
     rest.out μ cd F (puts ctx d (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
       fun c t => body.tupOf μ cd F init.length c (init.length + cw.length + cr.length) t)) (d + init.length) r
+  | .loopE count init cw cr datas under body rest, F, ctx, d, r =>
+    match raised (mayOf μ cd count init cw cr datas
+        (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) ctx r) (onOf μ cd under ctx r) with
+    | some data => .reverts data
+    | none =>
+      rest.out μ cd F (puts ctx d (ended init.length (mayOf μ cd count init cw cr datas
+        (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) ctx r))) (d + init.length) r
   | .fn idx k body rest, F, ctx, d, r =>
     rest.out μ cd (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) ctx d r
   | .call idx args m rest, F, ctx, d, r =>
@@ -598,13 +659,13 @@ def compOuts (μ : Nat) (w : Bool) : List E → Trie Nat → Nat → Nat → Lis
     let rs := compOuts μ w es ctx sz (n + r.2.length)
     (r.1 :: rs.1, r.2 ++ rs.2)
 
-/-- A body as nodes: the nodes, those it returns, those it requires to be
-    nonzero, each with the data to revert with, the first asked first, and
-    the bodies of its loops. -/
+/-- A body as nodes: the nodes, those it returns, what it asks, the first
+    asked first (a node to be nonzero, with the data to revert with, or a
+    loop not to have failed), and the bodies of its loops. -/
 structure Flat where
   nodes : List Kernel.Node
   outs : List Nat
-  requires : List (Nat × List Nat)
+  requires : List Kernel.Req
   bodies : List Kernel.Body
 
 /-- Result `j` of function `f` on these arguments, a word, as a node. -/
@@ -632,7 +693,26 @@ def compAsked (μ : Nat) : List (E × List Nat) → List E → Trie Nat → Nat 
   | (c, data) :: l, outs, ctx, sz, n =>
     let rc := Adder.comp μ c ctx sz n
     let rb := compAsked μ l outs ctx sz (n + rc.2.length)
-    ⟨rc.2 ++ rb.nodes, rb.outs, (rc.1, data) :: rb.requires, []⟩
+    ⟨rc.2 ++ rb.nodes, rb.outs, .nonzero rc.1 data [] :: rb.requires, []⟩
+
+/-- The requirements of a turn: each of these nodes, with its bytes. -/
+def zipAsk : List Nat → List (List Nat) → List (Nat × List Nat)
+  | x :: xs, data :: datas => (x, data) :: zipAsk xs datas
+  | _, _ => []
+
+/-- The node a loop's failure is asked under, where there is one. -/
+def compUnder (μ : Nat) : Option E → Trie Nat → Nat → Nat → Nat × List Kernel.Node
+  | none, _, _, _ => (0, [])
+  | some u, ctx, sz, n => Adder.comp μ u ctx sz n
+
+/-- What a kernel asks of a loop whose turns have requirements, node
+    `first`: that it did not fail, where node `u` is not zero if it is
+    asked under one. A loop whose turns ask nothing is not asked about. -/
+def askRan (datas : List (List Nat)) (under : Option E) (u first : Nat) (reqs : List Kernel.Req) : List Kernel.Req :=
+  match datas, under with
+  | [], _ => reqs
+  | _ :: _, none => .ran first :: reqs
+  | _ :: _, some _ => .ranIf u first :: reqs
 
 /-- `d` bindings are around the body, its first node is node `n`, and `nb`
     loops come before it. A loop's nodes are its count, what it carries,
@@ -649,7 +729,7 @@ def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat →
   | .req c data b, ctx, d, sz, n, nb =>
     let rc := Adder.comp μ c ctx sz n
     let rb := b.comp μ ctx d sz (n + rc.2.length) nb
-    ⟨rc.2 ++ rb.nodes, rb.outs, (rc.1, data) :: rb.requires, rb.bodies⟩
+    ⟨rc.2 ++ rb.nodes, rb.outs, .nonzero rc.1 data [] :: rb.requires, rb.bodies⟩
   | .loop count init ws cw cr body rest, ctx, d, sz, n, nb =>
     let k := init.length
     let m := cw.length
@@ -666,6 +746,27 @@ def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat →
       rb.requires,
       -- The body's parameters are its first nodes; what it carries stays.
       .plain ((List.range' 0 size).map (param ws k m) ++ fb.nodes) (fb.outs ++ List.range' k (m + cr.length)) :: rb.bodies⟩
+  -- A loop a turn may leave: the same nodes, with the node its failure is
+  -- asked under before its own. Its body asks and stops, and all of its
+  -- state is words.
+  | .loopE count init cw cr datas under body rest, ctx, d, sz, n, nb =>
+    let k := init.length
+    let m := cw.length
+    let size := k + m + cr.length
+    let rn := Adder.comp μ count ctx sz n
+    let rw := compOuts μ false cw ctx sz (n + rn.2.length)
+    let rc := compOuts μ true cr ctx sz (n + rn.2.length + rw.2.length)
+    let ri := compOuts μ false init ctx sz (n + rn.2.length + rw.2.length + rc.2.length)
+    let ru := compUnder μ under ctx sz (n + rn.2.length + rw.2.length + rc.2.length + ri.2.length)
+    let first := n + rn.2.length + rw.2.length + rc.2.length + ri.2.length + ru.2.length
+    let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size nb
+    let rb := rest.comp μ (puts ctx d (List.range' first k)) (d + k) sz (first + size) (nb + 1)
+    ⟨rn.2 ++ (rw.2 ++ (rc.2 ++ (ri.2 ++ (ru.2 ++
+        ((List.range' 0 size).map (result (List.replicate k true) k m nb rn.1 (ri.1 ++ (rw.1 ++ rc.1))) ++ rb.nodes))))),
+      rb.outs, askRan datas under ru.1 first rb.requires,
+      .ends ((List.range' 0 size).map (param (List.replicate k true) k m) ++ fb.nodes)
+        (fb.outs.drop (1 + datas.length) ++ List.range' k (m + cr.length)) (zipAsk (fb.outs.drop 1) datas)
+        (some (nth fb.outs 0)) :: rb.bodies⟩
   -- A function is no node where it is defined: a body of the kernel, after
   -- the bodies of its own loops. Its parameters are words.
   | .fn _ k body rest, ctx, d, sz, n, nb =>
@@ -803,6 +904,18 @@ def Prog.ok (μ : Nat) (lo hi : Nat) : Prog → Nat → List (Nat × Nat × Nat)
     !init.isEmpty && init.all (strict lo hi) && cr.all (fun e => loose e (strict lo hi e)) && body.simple
       && body.ok μ (k + m) size nb fs && inOrder nodes 0 nodes && decide (fb.outs.length = k) && residues nodes ws fb.outs
       && rest.ok μ lo hi (nb + 1) fs && strict lo hi count && cw.all (strict lo hi)
+  | .loopE count init cw cr datas under body rest, nb, fs =>
+    let k := init.length
+    let m := cw.length
+    let size := k + m + cr.length
+    let fb := body.comp μ (puts .nil 0 (List.range' 0 size)) size size size nb
+    let nodes := (List.range' 0 size).map (param (List.replicate k true) k m) ++ fb.nodes
+    !init.isEmpty && init.all (strict lo hi) && cr.all (fun e => loose e (strict lo hi e)) && body.simple
+      && body.ok μ (k + m) size nb fs && inOrder nodes 0 nodes && decide (fb.outs.length = 1 + datas.length + k)
+      && rest.ok μ lo hi (nb + 1) fs && strict lo hi count && cw.all (strict lo hi)
+      && (match under with
+          | some u => strict lo hi u
+          | none => true)
   -- A function's body passes on its own, its nodes are in order, and it
   -- is the body of the number it is called by.
   | .fn idx k body rest, nb, fs =>
@@ -1259,6 +1372,94 @@ theorem turns_ok {cd : Call} {Lb : Kernel.Loops} {nodes : List Kernel.Node} {nex
       rw [Kernel.wturns, ht]
       exact ih
 
+/-- The requirements of a turn fail as the words of their nodes say. -/
+theorem wfails_zipAsk (cd : Call) (L : Kernel.Loops) (env : Kernel.Env) (g : List Kernel.Node) :
+    ∀ (xs : List Nat) (datas : List (List Nat)),
+      Kernel.wfails μ cd L env g (zipAsk xs datas) = firstZero (xs.map (Kernel.den μ cd L env g)) datas
+  | [], datas => by cases datas <;> rfl
+  | _ :: _, [] => rfl
+  | x :: xs, data :: datas => by
+      simp only [zipAsk, Kernel.wfails, List.map, firstZero, wfails_zipAsk cd L env g xs datas]
+
+theorem replicate_getD : ∀ (k i : Nat), i < k → (List.replicate k true).getD i false = true
+  | 0, _, h => absurd h (Nat.not_lt_zero _)
+  | _ + 1, 0, _ => rfl
+  | k + 1, i + 1, h => by
+      have := replicate_getD k i (Nat.lt_of_succ_lt_succ h)
+      simpa [List.replicate] using this
+
+theorem nth_replicate : ∀ (k i : Nat), nth (List.replicate k 0) i = 0
+  | 0, i => nth_ge [] i (Nat.zero_le _)
+  | _ + 1, 0 => rfl
+  | k + 1, i + 1 => nth_replicate k i
+
+theorem ended_ok {k : Nat} {σ : List Nat} (h : σ.length = k) : ended k (.ok σ) = σ := untup_tup k σ h
+
+theorem ended_length (k : Nat) (may : Except (List Nat) (List Nat)) : (ended k may).length = k := untup_length k _
+
+theorem ended_error : ∀ (k : Nat) (data : List Nat), ended k (.error data) = List.replicate k 0
+  | 0, _ => rfl
+  | 1, _ => rfl
+  | k + 2, data => by
+      have ih := ended_error (k + 1) data
+      simp only [ended] at ih ⊢
+      simp only [untup, tup, nth, List.drop_nil, ih, List.replicate]
+
+theorem firstZero_nil : ∀ (l : List Nat), firstZero l [] = none
+  | [] => rfl
+  | _ :: _ => rfl
+
+/-- A loop whose turns ask nothing does not fail. -/
+theorem loopMay_nil (κ : List Nat) (step : Trie Nat → Nat → List Nat) :
+    ∀ (n : Nat) (σ : List Nat), ∃ σ', loopMay [] κ step n σ = .ok σ'
+  | 0, σ => ⟨σ, rfl⟩
+  | n + 1, σ => by
+      simp only [loopMay, firstZero_nil]
+      by_cases h0 : nth (step (puts .nil 0 (σ ++ κ)) (n + 1)) 0 = 0
+      · rw [if_pos h0]; exact loopMay_nil κ step n _
+      · rw [if_neg h0]; exact ⟨_, rfl⟩
+
+/-- MAYS. Where one turn of a body fails, goes on or stops as a step on
+    the state says, what it carries kept, the body's turns end as the
+    steps do: failing with the same bytes, or in the same state. -/
+theorem mays_ok {cd : Call} {Lb : Kernel.Loops} {B : Kernel.Body} {k : Nat} {κ' : List Nat}
+    (datas : List (List Nat)) (κ : List Nat) (step : Trie Nat → Nat → List Nat)
+    (hturn : ∀ (t : Nat) (σ : List Nat), σ.length = k →
+      Kernel.turn μ cd Lb B t ⟨σ ++ κ', []⟩ =
+        (match firstZero ((step (puts .nil 0 (σ ++ κ)) t).drop 1) datas with
+        | some data => .fail data
+        | none =>
+          if nth (step (puts .nil 0 (σ ++ κ)) t) 0 = 0 then
+            .go ⟨(step (puts .nil 0 (σ ++ κ)) t).drop (1 + datas.length) ++ κ', []⟩
+          else .stop ⟨(step (puts .nil 0 (σ ++ κ)) t).drop (1 + datas.length) ++ κ', []⟩) ∧
+      ((step (puts .nil 0 (σ ++ κ)) t).drop (1 + datas.length)).length = k) :
+    ∀ (n : Nat) (σ : List Nat), σ.length = k →
+      Kernel.turns μ cd Lb B n ⟨σ ++ κ', []⟩ =
+        (match loopMay datas κ step n σ with
+        | .ok σ' => .done ⟨σ' ++ κ', []⟩
+        | .error data => .failed data) ∧
+      ∀ σ', loopMay datas κ step n σ = .ok σ' → σ'.length = k
+  | 0, _, hl => ⟨rfl, fun _ h => by cases h; exact hl⟩
+  | n + 1, σ, hl => by
+      obtain ⟨ht, hk⟩ := hturn (n + 1) σ hl
+      have ih := mays_ok datas κ step hturn n _ hk
+      simp only [loopMay]
+      generalize step (puts .nil 0 (σ ++ κ)) (n + 1) = o at ht hk ih ⊢
+      cases hz : firstZero (o.drop 1) datas with
+      | some data =>
+        rw [hz] at ht
+        exact ⟨Kernel.turns_fail μ cd Lb B n _ data ht, fun _ h => by cases h⟩
+      | none =>
+        rw [hz] at ht
+        by_cases h0 : nth o 0 = 0
+        · rw [if_pos h0] at ht
+          simp only [if_pos h0]
+          rw [Kernel.turns_go μ cd Lb B n _ _ ht]
+          exact ih
+        · rw [if_neg h0] at ht
+          simp only [if_neg h0]
+          exact ⟨Kernel.turns_stop μ cd Lb B n _ _ ht, fun _ h => by cases h; exact hk⟩
+
 /-- A residue: a field node's value. -/
 theorem res_lt [Modulus μ] {cd : Call} {L : Kernel.Loops} {env : Kernel.Env} {G : List Kernel.Node} (hs : inOrder G 0 G = true)
     {x : Nat} (h : resAt G x = true) : Kernel.den μ cd L env G x < μ := by
@@ -1397,6 +1598,7 @@ theorem simple_bodies : ∀ (p : Prog) (ci : Trie Nat) (d sz n nb : Nat), p.simp
   | .call _ _ _ b, _, _, _, _, _, h => simple_bodies b _ _ _ _ _ h
   | .req .., _, _, _, _, _, h => by simp [Prog.simple] at h
   | .loop .., _, _, _, _, _, h => by simp [Prog.simple] at h
+  | .loopE .., _, _, _, _, _, h => by simp [Prog.simple] at h
   | .fn .., _, _, _, _, _, h => by simp [Prog.simple] at h
 
 /-- The tuple of some expressions is the tuple of their values. -/
@@ -1418,6 +1620,7 @@ theorem Prog.tupOf_eq (μ : Nat) (cd : Call) (F : Fns) (k : Nat) : ∀ (p : Prog
   | .call _ _ m b, ctx, d, r, h => Prog.tupOf_eq μ cd F k b _ (d + m) r h
   | .req .., _, _, _, h => by simp [Prog.simple] at h
   | .loop .., _, _, _, h => by simp [Prog.simple] at h
+  | .loopE .., _, _, _, h => by simp [Prog.simple] at h
   | .fn .., _, _, _, h => by simp [Prog.simple] at h
 
 /-- A loop with its state a tuple throughout is the loop on the values. -/
@@ -1468,12 +1671,12 @@ theorem compAsked_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) 
       ∀ (pre rest : List Kernel.Node), G = pre ++ ((compAsked μ l outs ci sz pre.length).nodes ++ rest) →
         (compAsked μ l outs ci sz pre.length).outs.map (Kernel.den μ cd L env G) = denOuts μ cd outs cv r ∧
           Kernel.outcomeOf μ cd L env G (compAsked μ l outs ci sz pre.length).outs
-            (Kernel.upReqs (compAsked μ l outs ci sz pre.length).requires)
+            (compAsked μ l outs ci sz pre.length).requires
             = asks (l.map fun q => (q.1.den μ cd cv r, q.2)) (.returns (denOuts μ cd outs cv r))
   | [], _, pre, rest, hG => by
       simp only [compAsked] at hG ⊢
       have h := compOuts_ok hs hr ht outs ho pre rest hG
-      exact ⟨h, by rw [Kernel.outcomeOf_nil, h]; rfl⟩
+      exact ⟨h, (Kernel.outcomeOf_nil μ cd L env G _).trans (by rw [h]; rfl)⟩
   | (c, data) :: l, hl, pre, rest, hG => by
       simp only [List.all_cons, Bool.and_eq_true] at hl
       simp only [compAsked, List.append_assoc] at hG ⊢
@@ -1481,7 +1684,7 @@ theorem compAsked_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) 
       have hb := compAsked_ok hs hr ht outs ho l hl.2 (pre ++ (comp μ c ci sz pre.length).2) rest
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at hb
-      exact ⟨hb.1, by simp only [Kernel.outcomeOf_cons, vc, hb.2, List.map, asks, Outcome.require]⟩
+      exact ⟨hb.1, by simp only [Kernel.outcomeOf_nonzero, vc, hb.2, List.map, asks, Outcome.require]⟩
 
 theorem asks_append (l l' : List (Nat × List Nat)) (X : Outcome) : asks (l ++ l') X = asks l (asks l' X) := by
   induction l with
@@ -1516,7 +1719,7 @@ theorem asks_side (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) 
         (by intro c; rw [hg]; cases live <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [guard, E.den, choose, h])
       simp only [Prog.sideAsks, List.map_append, asks_append, ha, hb]
       cases ne <;> cases live <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [Prog.out, h]
-  | .let_ _ _, hp, _, _, _, _ | .loop _ _ _ _ _ _ _, hp, _, _, _, _ | .fn _ _ _ _, hp, _, _, _, _
+  | .let_ _ _, hp, _, _, _, _ | .loop _ _ _ _ _ _ _, hp, _, _, _, _ | .loopE _ _ _ _ _ _ _ _, hp, _, _, _, _ | .fn _ _ _ _, hp, _, _, _, _
   | .call _ _ _ _, hp, _, _, _, _ => by simp [Prog.side] at hp
 
 theorem zipIte_den (μ : Nat) (cd : Call) (t : E) (ctx : Trie Nat) (r : Nat) :
@@ -1546,7 +1749,7 @@ theorem sideOuts_den (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Na
       rw [Prog.sideOuts, zipIte_den μ cd t ctx r _ _ (Nat.eq_of_beq_eq_true hp.2), sideOuts_den μ cd F ctx d r a hp.1.1,
         sideOuts_den μ cd F ctx d r b hp.1.2]
       cases ne <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [Prog.den, h]
-  | .let_ _ _, hp | .loop _ _ _ _ _ _ _, hp | .fn _ _ _ _, hp | .call _ _ _ _, hp => by simp [Prog.side] at hp
+  | .let_ _ _, hp | .loop _ _ _ _ _ _ _, hp | .loopE _ _ _ _ _ _ _ _, hp | .fn _ _ _ _, hp | .call _ _ _ _, hp => by simp [Prog.side] at hp
 
 /-- A side that returns, returns what `den` says of it. -/
 theorem side_next (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) :
@@ -1565,7 +1768,7 @@ theorem side_next (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) 
       have ha := side_next μ cd F ctx d r a hp.1.1
       have hb := side_next μ cd F ctx d r b hp.1.2
       cases ne <;> by_cases h : t.den μ cd ctx r = 0 <;> simp [Prog.out, Prog.den, h, ha, hb]
-  | .let_ _ _, hp | .loop _ _ _ _ _ _ _, hp | .fn _ _ _ _, hp | .call _ _ _ _, hp => by simp [Prog.side] at hp
+  | .let_ _ _, hp | .loop _ _ _ _ _ _ _, hp | .loopE _ _ _ _ _ _ _ _, hp | .fn _ _ _ _, hp | .call _ _ _ _, hp => by simp [Prog.side] at hp
 
 /-- BODY. The nodes of a body that passes compute it, loops and all: what
     it returns where no requirement fails, and what a call of it does. -/
@@ -1581,11 +1784,11 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         bpre.length + (p.comp μ ci d sz pre.length bpre.length).bodies.length ≤ N →
         (p.comp μ ci d sz pre.length bpre.length).outs.map (Kernel.den μ cd L env G) = p.den μ cd F cv d r ∧
           Kernel.outcomeOf μ cd L env G (p.comp μ ci d sz pre.length bpre.length).outs
-            (Kernel.upReqs (p.comp μ ci d sz pre.length bpre.length).requires) = p.out μ cd F cv d r
+            (p.comp μ ci d sz pre.length bpre.length).requires = p.out μ cd F cv d r
   | .ret outs, L, N, F, fs, env, G, Bs, sz, r, lo, hi, _, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, _, hok, hG, _, _ => by
       simp only [Prog.comp, Prog.den, Prog.out, Prog.ok] at hG hok ⊢
       have h := compOuts_ok hs hr ht outs hok pre rest hG
-      exact ⟨h, by rw [Kernel.outcomeOf_nil, h]⟩
+      exact ⟨h, (Kernel.outcomeOf_nil μ cd L env G _).trans (by rw [h])⟩
   | .let_ a b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK, hok, hG, hB, hN => by
       simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hN hok ⊢
       obtain ⟨la, va⟩ := Adder.comp_ok hs hr a cv ci ht hok.1 pre _ hG
@@ -1604,7 +1807,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         (by rw [List.length_append, List.append_assoc]; exact hG) (by rw [List.length_append]; exact hB)
         (by rw [List.length_append]; exact hN)
       rw [List.length_append] at hb
-      exact ⟨hb.1, by simp only [Kernel.outcomeOf_cons, vc, hb.2, Outcome.require]⟩
+      exact ⟨hb.1, by simp only [Kernel.outcomeOf_nonzero, vc, hb.2, Outcome.require]⟩
   -- A choice: its nodes are its sides' requirements under their tests,
   -- which ask what the side taken asks (`asks_side`).
   | .choice ne t a b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, _, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, _, hok, hG,
@@ -1896,12 +2099,283 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       rw [e, List.length_append, List.length_singleton] at hb
       exact hb
 
+  -- A loop a turn may leave: a turn of its body's nodes fails, goes on or
+  -- stops as the body says (`mays_ok`), and the kernel asks of its failure
+  -- what a call of the body does with it.
+  | .loopE count init cw cr datas under body rest', L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre,
+      rest, bpre, brest, hK, hok, hG, hB, hN => by
+      simp only [Prog.ok, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hok
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hne, hinit⟩, hcar⟩, hsimple⟩, hbody⟩, hbs⟩, hlen⟩, hrest⟩, hcnt⟩, hcw⟩, hund⟩ := hok
+      have hk : 0 < init.length := by cases init <;> simp_all
+      simp only [Prog.comp, Prog.den, Prog.out, mayOf, List.append_assoc, List.cons_append, List.length_cons] at hG hB hN ⊢
+      obtain ⟨_, vn⟩ := Adder.comp_ok hs hr count cv ci ht hcnt pre _ hG
+      generalize Adder.comp μ count ci sz pre.length = rn at hG hB hN vn ⊢
+      generalize count.den μ cd cv r = turnsN at vn ⊢
+      have e0 : pre.length + rn.2.length = (pre ++ rn.2).length := by simp
+      rw [← List.append_assoc] at hG
+      simp only [e0] at hG hB hN ⊢
+      generalize pre ++ rn.2 = q at hG hB hN ⊢
+      -- What is carried, where the loop starts from, and what its failure is asked under.
+      have hω := compOuts_ok hs hr ht cw hcw q _ hG
+      have hκ := liftOuts_ok hs hr ht cr hcar (q ++ (compOuts μ false cw ci sz q.length).2) _
+        (by rw [List.length_append, List.append_assoc]; exact hG)
+      rw [List.length_append] at hκ
+      have hσ := compOuts_ok hs hr ht init hinit
+        (q ++ ((compOuts μ false cw ci sz q.length).2 ++
+          (compOuts μ true cr ci sz (q.length + (compOuts μ false cw ci sz q.length).2.length)).2)) _
+        (by rw [List.length_append, List.length_append, ← Nat.add_assoc]; simp only [List.append_assoc]; exact hG)
+      rw [List.length_append, List.length_append, ← Nat.add_assoc] at hσ
+      have hωl := denOuts_length μ cd cw cv r
+      have hκl := denOuts_length μ cd cr cv r
+      have hσl := denOuts_length μ cd init cv r
+      generalize compOuts μ false cw ci sz q.length = rv at hG hB hN hω hκ hσ ⊢
+      generalize compOuts μ true cr ci sz (q.length + rv.2.length) = rc at hG hB hN hκ hσ ⊢
+      generalize compOuts μ false init ci sz (q.length + rv.2.length + rc.2.length) = ri at hG hB hN hσ ⊢
+      generalize denOuts μ cd cw cv r = ω at hω hωl ⊢
+      generalize denOuts μ cd cr cv r = κ at hκ hκl ⊢
+      generalize denOuts μ cd init cv r = σ₀ at hσ hσl ⊢
+      have e1 : (q ++ (rv.2 ++ (rc.2 ++ ri.2))).length = q.length + rv.2.length + rc.2.length + ri.2.length := by
+        simp [Nat.add_assoc]
+      have hu : ∀ u, under = some u →
+          Kernel.den μ cd L env G (compUnder μ under ci sz (q.length + rv.2.length + rc.2.length + ri.2.length)).1 =
+            u.den μ cd cv r := by
+        intro u hu
+        subst hu
+        simp only [compUnder] at hG ⊢
+        have := (Adder.comp_ok hs hr u cv ci ht hund (q ++ (rv.2 ++ (rc.2 ++ ri.2))) _
+          (by rw [e1]; simp only [List.append_assoc]; exact hG)).2
+        rw [e1] at this
+        exact this
+      generalize compUnder μ under ci sz (q.length + rv.2.length + rc.2.length + ri.2.length) = ru at hG hB hN hu ⊢
+      -- The loop's nodes: one for each component of the state it ends in, a word.
+      have hnode : ∀ j, j < init.length + cw.length + cr.length →
+          Kernel.nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + j) =
+            some (.loop bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) [] (.word j)) ∨
+          Kernel.nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + j) =
+            some (.loop bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) [] (.res j)) := by
+        intro j hj
+        have : Kernel.nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + j) =
+            some (result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) j) := by
+          rw [hG, ← List.append_assoc ri.2, ← List.append_assoc rc.2, ← List.append_assoc rv.2, ← List.append_assoc q,
+            show q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length =
+                (q ++ (rv.2 ++ (rc.2 ++ (ri.2 ++ ru.2)))).length by simp [Nat.add_assoc],
+            show result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) j =
+                result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) (0 + j) by
+              rw [Nat.zero_add]]
+          exact block_at _ _ 0 _ _ j hj
+        rw [this]
+        unfold result
+        cases isWord (List.replicate init.length true) init.length cw.length j
+        · exact Or.inr rfl
+        · exact Or.inl rfl
+      have hword : ∀ j, j < init.length →
+          Kernel.nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + j) =
+            some (.loop bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) [] (.word j)) := by
+        intro j hj
+        have : Kernel.nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + j) =
+            some (result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) j) := by
+          rw [hG, ← List.append_assoc ri.2, ← List.append_assoc rc.2, ← List.append_assoc rv.2, ← List.append_assoc q,
+            show q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length =
+                (q ++ (rv.2 ++ (rc.2 ++ (ri.2 ++ ru.2)))).length by simp [Nat.add_assoc],
+            show result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) j =
+                result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) (0 + j) by
+              rw [Nat.zero_add]]
+          exact block_at _ _ 0 _ _ j (by omega)
+        have hiw : isWord (List.replicate init.length true) init.length cw.length j = true := by
+          unfold isWord; rw [decide_eq_true hj]; exact replicate_getD _ _ hj
+        rw [this]
+        simp only [result, hiw, cond_true]
+      -- One turn of the body's nodes is the body, once.
+      obtain ⟨fb, hfb⟩ : ∃ fb, fb = Prog.comp μ body (puts .nil 0 (List.range' 0 (init.length + cw.length + cr.length)))
+          (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
+          (init.length + cw.length + cr.length) bpre.length := ⟨_, rfl⟩
+      rw [← hfb] at hB hbs hlen
+      have hbody_at : Kernel.bodyAt Bs bpre.length =
+          some (.ends ((List.range' 0 (init.length + cw.length + cr.length)).map
+              (param (List.replicate init.length true) init.length cw.length) ++ fb.nodes)
+            (fb.outs.drop (1 + datas.length) ++ List.range' init.length (cw.length + cr.length))
+            (zipAsk (fb.outs.drop 1) datas) (some (nth fb.outs 0))) := by rw [hB]; exact bodyAt_append _ _ _
+      have hLb : ∀ t τ, L.turned bpre.length t τ = Kernel.turns μ cd (Kernel.loopsBelow μ cd Bs bpre.length) _ t τ :=
+        fun t τ => by
+          rw [hLN]
+          exact Kernel.turnedBelow_at μ cd hbody_at N (by omega) t τ
+      generalize hLbdef : Kernel.loopsBelow μ cd Bs bpre.length = Lb at hLb
+      have hnl : (fb.outs.drop (1 + datas.length) ++ List.range' init.length (cw.length + cr.length)).length =
+          init.length + cw.length + cr.length := by
+        simp only [List.length_append, List.length_drop, List.length_range', hlen]; omega
+      have hturn : ∀ (t : Nat) (σ : List Nat), σ.length = init.length →
+          Kernel.turn μ cd Lb (.ends ((List.range' 0 (init.length + cw.length + cr.length)).map
+                (param (List.replicate init.length true) init.length cw.length) ++ fb.nodes)
+              (fb.outs.drop (1 + datas.length) ++ List.range' init.length (cw.length + cr.length))
+              (zipAsk (fb.outs.drop 1) datas) (some (nth fb.outs 0))) t ⟨σ ++ (ω ++ κ.map (· % μ)), []⟩ =
+            (match firstZero ((body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).drop 1)
+                datas with
+            | some data => .fail data
+            | none =>
+              if nth (body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t) 0 = 0 then
+                .go ⟨(body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).drop
+                  (1 + datas.length) ++ (ω ++ κ.map (· % μ)), []⟩
+              else .stop ⟨(body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).drop
+                  (1 + datas.length) ++ (ω ++ κ.map (· % μ)), []⟩) ∧
+          ((body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).drop
+            (1 + datas.length)).length = init.length := by
+        intro t σ hl
+        have hτ : (σ ++ (ω ++ κ.map (· % μ))).length = init.length + cw.length + cr.length := by
+          simp [hl, hωl, hκl, Nat.add_assoc]
+        have htied := params_tied (μ := μ) (cd := cd) (Lb := Lb) (List.replicate init.length true) fb.nodes σ ω κ t
+          (fun i hi hw => by rw [hl] at hi; rw [replicate_getD _ _ hi] at hw; cases hw)
+        rw [hτ, hl, hωl, hκl] at htied
+        have ih := (Prog.comp_ok cd body Lb bpre.length F fs _ _ Bs (init.length + cw.length + cr.length) t
+          (init.length + cw.length) (init.length + cw.length + cr.length) hLbdef.symm hbs (by simp [Kernel.wloopEnv, Kernel.loopEnv]) _ _
+          (init.length + cw.length + cr.length) htied
+          ((List.range' 0 (init.length + cw.length + cr.length)).map (param (List.replicate init.length true) init.length cw.length)) []
+          bpre _ hK hbody (by rw [hfb]; simp)
+          (by rw [simple_bodies body _ _ _ _ _ hsimple, List.nil_append]; exact hB)
+          (by rw [simple_bodies body _ _ _ _ _ hsimple]; exact Nat.le_refl _)).1
+        simp only [List.length_map, List.length_range'] at ih
+        rw [← hfb] at ih
+        have hcar' := map_range' (Kernel.den μ cd Lb (Kernel.wloopEnv (init.length + cw.length + cr.length) (σ ++ (ω ++ κ.map (· % μ))) t)
+            ((List.range' 0 (init.length + cw.length + cr.length)).map (param (List.replicate init.length true) init.length cw.length) ++
+              fb.nodes))
+          (ω ++ κ.map (· % μ)) init.length fun j hj => by
+            have hj' : init.length + j < (σ ++ (ω ++ κ.map (· % μ))).length := by
+              simp only [List.length_append, List.length_map] at hj ⊢
+              omega
+            have hd := param_den (μ := μ) (cd := cd) (Lb := Lb) (List.replicate init.length true) init.length cw.length fb.nodes
+              (σ ++ (ω ++ κ.map (· % μ))) t hj'
+            have e : nth (σ ++ (ω ++ κ.map (· % μ))) (init.length + j) = nth (ω ++ κ.map (· % μ)) j := by
+              rw [← hl]; exact nth_append_right _ _ _
+            rw [hτ, e] at hd
+            have a : ¬ init.length + j < init.length := by omega
+            by_cases h2 : j < ω.length
+            · have b : init.length + j < init.length + cw.length := by omega
+              have hw : isWord (List.replicate init.length true) init.length cw.length (init.length + j) = true := by
+                simp [isWord, a, b]
+              rw [hw] at hd
+              exact hd
+            · have b : ¬ init.length + j < init.length + cw.length := by omega
+              have hw : isWord (List.replicate init.length true) init.length cw.length (init.length + j) = false := by
+                simp [isWord, a, b]
+              rw [hw] at hd
+              simp only [cond_false] at hd
+              obtain ⟨j', rfl⟩ : ∃ j', j = ω.length + j' := ⟨j - ω.length, by omega⟩
+              rw [nth_append_right, nth_mod, Nat.mod_mod, ← nth_mod] at hd
+              rw [nth_append_right]
+              exact hd
+        rw [List.length_append, List.length_map, hωl, hκl] at hcar'
+        refine ⟨?_, by rw [← ih, List.length_drop, List.length_map, hlen]; omega⟩
+        have hstop : Kernel.den μ cd Lb (Kernel.wloopEnv (init.length + cw.length + cr.length) (σ ++ (ω ++ κ.map (· % μ))) t)
+            ((List.range' 0 (init.length + cw.length + cr.length)).map (param (List.replicate init.length true) init.length cw.length) ++
+              fb.nodes) (nth fb.outs 0) =
+            nth (body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t) 0 := by
+          rw [← ih, nth_map_at _ _ _ (by omega)]
+        have hnext : Kernel.wturn μ cd Lb
+            ((List.range' 0 (init.length + cw.length + cr.length)).map (param (List.replicate init.length true) init.length cw.length) ++
+              fb.nodes)
+            (fb.outs.drop (1 + datas.length) ++ List.range' init.length (cw.length + cr.length))
+            (init.length + cw.length + cr.length) t (σ ++ (ω ++ κ.map (· % μ))) =
+            (body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).drop (1 + datas.length) ++
+              (ω ++ κ.map (· % μ)) := by
+          rw [Kernel.wturn, List.map_append, List.map_drop, ih, hcar']
+        rw [Kernel.turn_ends, hnl, wfails_zipAsk, List.map_drop, ih]
+        simp only [hstop, hnext]
+        cases firstZero ((body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t).drop 1) datas <;> rfl
+      -- So the loop ends as the steps do, from where it starts.
+      obtain ⟨hturns, hendl⟩ := mays_ok (κ' := ω ++ κ.map (· % μ)) datas (ω ++ κ)
+        (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) hturn turnsN σ₀ hσl
+      generalize hmay : loopMay datas (ω ++ κ) (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) turnsN σ₀ =
+        may at hturns hendl ⊢
+      have hrun : L.turned bpre.length (Kernel.den μ cd L env G rn.1)
+            ⟨(ri.1 ++ (rv.1 ++ rc.1)).map (Kernel.den μ cd L env G), []⟩ =
+          (match (generalizing := false) may with
+          | .ok σ' => .done ⟨σ' ++ (ω ++ κ.map (· % μ)), []⟩
+          | .error data => .failed data) := by
+        rw [vn, List.map_append, List.map_append, hσ, hω, hκ, hLb]
+        exact hturns
+      have hloop : ∀ j, j < init.length →
+          Kernel.den μ cd L env G (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + j) =
+            nth (ended init.length may) j := by
+        intro j hj
+        have hat := hword j hj
+        have hb := inOrder_at G 0 _ _ hs hat
+        simp only [Nat.zero_add, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
+        rw [Kernel.den_wloop μ cd L env G hat hb.1 (belowB_sound _ hb.2), Kernel.Loops.wturned, hrun]
+        cases may with
+        | ok σ' =>
+          have hl' : σ'.length = init.length := hendl σ' rfl
+          rw [ended_ok hl']
+          exact nth_append_left _ _ _ (by rw [hl']; exact hj)
+        | error data =>
+          rw [ended_error, nth_replicate]
+          exact nth_ge [] j (Nat.zero_le _)
+      -- The state the loop ends in is bound for what follows.
+      have htied : Tied (Bound μ cd L env G lo hi) (puts cv d (ended init.length may))
+          (puts ci d (List.range' (q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length) init.length)) :=
+        ht.puts d (by rw [List.length_range', ended_length]) fun j hj => by
+          have hj' : j < init.length := by rwa [ended_length] at hj
+          rw [nth_range' _ _ _ hj']
+          exact ⟨nodeAt_within _ _ _ (hword j hj'), by rw [hloop j hj'], fun _ => hloop j hj'⟩
+      have e : (q ++ (rv.2 ++ (rc.2 ++ (ri.2 ++ (ru.2 ++ (List.range' 0 (init.length + cw.length + cr.length)).map
+          (result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)))))))).length =
+          q.length + rv.2.length + rc.2.length + ri.2.length + ru.2.length + (init.length + cw.length + cr.length) := by
+        simp only [List.length_append, List.length_map, List.length_range']
+        omega
+      have hb := Prog.comp_ok cd rest' L N F fs env G Bs sz r lo hi hLN hs hr _ _ (d + init.length) htied
+        (q ++ (rv.2 ++ (rc.2 ++ (ri.2 ++ (ru.2 ++ (List.range' 0 (init.length + cw.length + cr.length)).map
+          (result (List.replicate init.length true) init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)))))))) rest
+        (bpre ++ [.ends ((List.range' 0 (init.length + cw.length + cr.length)).map
+              (param (List.replicate init.length true) init.length cw.length) ++ fb.nodes)
+            (fb.outs.drop (1 + datas.length) ++ List.range' init.length (cw.length + cr.length))
+            (zipAsk (fb.outs.drop 1) datas) (some (nth fb.outs 0))]) brest
+        (by rw [List.length_append, List.length_singleton]; exact hK.mono (Nat.le_succ _))
+        (by rw [List.length_append, List.length_singleton]; exact hrest)
+        (by rw [e, List.length_append, List.length_singleton]; simp only [List.append_assoc]; exact hG)
+        (by rw [e, List.length_append, List.length_singleton]
+            simp only [List.append_assoc, List.cons_append, List.nil_append]; exact hB)
+        (by rw [e, List.length_append, List.length_singleton]; omega)
+      rw [e, List.length_append, List.length_singleton] at hb
+      refine ⟨hb.1, ?_⟩
+      -- What the kernel asks of the loop's failure.
+      have h0 := hword 0 hk
+      rw [Nat.add_zero] at h0
+      have hfail : (L.turned bpre.length (Kernel.den μ cd L env G rn.1)
+            ⟨(ri.1 ++ (rv.1 ++ rc.1)).map (Kernel.den μ cd L env G), []⟩).failure =
+          (match (generalizing := false) may with
+          | .ok _ => none
+          | .error data => some data) := by
+        rw [hrun]; cases may <;> rfl
+      cases datas with
+      | nil =>
+        obtain ⟨σ', hσ'⟩ := loopMay_nil (ω ++ κ) (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) turnsN σ₀
+        rw [hσ'] at hmay
+        subst hmay
+        exact hb.2
+      | cons data0 datas' =>
+        cases under with
+        | none =>
+          simp only [askRan]
+          rw [Kernel.outcomeOf_ran μ cd L env G _ _ _ h0, hfail]
+          cases may with
+          | ok σ' => exact hb.2
+          | error data => rfl
+        | some u =>
+          simp only [askRan]
+          rw [Kernel.outcomeOf_ranIf μ cd L env G _ _ _ _ h0, hfail, hu u rfl]
+          cases may with
+          | ok σ' =>
+            simp only [raised, ite_self]
+            exact hb.2
+          | error data =>
+            by_cases hz : u.den μ cd cv r = 0
+            · simp only [raised, onOf, hz, ↓reduceIte]; exact hb.2
+            · simp only [raised, onOf, hz, ↓reduceIte]
+
 /-! ### The kernel of a function -/
 
 /-- A kernel that is these nodes, with these outputs, requirements and loop
     bodies, and this modulus: of `Kernel.lean`'s language, as it is written
     here, with nothing of `Lang.lean` between. -/
-def kernelOf (μ : Nat) (f : Flat) : Kernel.Compiled := ⟨f.nodes, f.outs, f.bodies, Kernel.upReqs f.requires, μ⟩
+def kernelOf (μ : Nat) (f : Flat) : Kernel.Compiled := ⟨f.nodes, f.outs, f.bodies, f.requires, μ⟩
 
 /-- The kernel a function's body compiles to. -/
 def Prog.kernel (μ : Nat) (p : Prog) : Kernel.Compiled := kernelOf μ (p.comp μ .nil 0 0 0 0)

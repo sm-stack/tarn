@@ -114,6 +114,9 @@ tamper-run: lean
 	cd formal && lake env lean SumOddFactsTamper.lean
 	grep -q "a way out of a turn on the path where the turn goes on" formal/FirstOverFactsTamper.lean
 	grep -q "the end of a turn read as what the kernel's turn leaves without how the test came out" formal/FirstOverFactsTamper.lean
+	grep -q "a way out of a turn with another state than the turn leaves" formal/FirstOverFactsTamper.lean
+	grep -q "a REVERT in a turn said to carry other bytes" formal/SumUntilFactsTamper.lean
+	grep -q "a REVERT in a turn on the path where its requirement holds" formal/SumUntilFactsTamper.lean
 
 # The baseline is the example's own code, which its check holds to the
 # library's: the same inputs as there, a value sent among them.

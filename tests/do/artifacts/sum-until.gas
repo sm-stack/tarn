@@ -1,6 +1,5 @@
-gas 219
+gas 173
 memory 3
-turn 108 117
-side 30 174 0
-side 45 0 128
-revert 117 205 19
+turn 99 96
+side 28 145 0
+revert 36 18 19

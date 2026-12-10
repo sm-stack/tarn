@@ -72,57 +72,72 @@ def exportKernelNode : Kernel.Node → Except String String
   | .call f args [] (.word j) => pure s!"wcall {f} {j} {" ".intercalate (args.map toString)}"
   | _ => throw "the graph text has no line for a node over arrays"
 
-/-- A kernel as the text has it: each body's lines and next state, the
-    kernel's own lines, its outputs, what it requires. -/
+/-- A kernel as the text has it: each body's lines, what it asks, the
+    node that stops it and its next state; the kernel's own lines, its
+    outputs, what it requires, each entry as the text has it. -/
 structure Graph where
   modulus : Nat
-  bodies : List (List String × List Nat)
+  bodies : List (List String × List String × Option Nat × List Nat)
   nodes : List String
   outs : List Nat
-  requires : List (Nat × List Nat)
+  requires : List String
+
+/-- A requirement that a node is not zero, as the text has it: the node,
+    then the bytes it reverts with where it has any. -/
+def askText : Nat × List Nat → String
+  | (r, []) => toString r
+  | (r, data) =>
+    let byte (b : Nat) : String := String.ofList ((Nat.toDigits 16 (b / 16)) ++ (Nat.toDigits 16 (b % 16)))
+    s!"{r}:{"".intercalate (data.map byte)}"
 
 def Graph.print (c : Graph) : IO Unit := do
   if c.modulus == 0 then
     throw (IO.userError "the kernel's modulus is 0: `modulo` comes before any node, and names a number above 0")
   if c.modulus != Compiled.empty.modulus then
     IO.println s!"P {hexDigits c.modulus}"
-  -- Each loop body first: `B`, its nodes, then `N` and its next-state nodes.
-  for (lines, next) in c.bodies do
+  -- Each loop body first: `B`, its nodes, what it asks (`Q`), the node
+  -- that stops it (`stop`), then `N` and its next-state nodes.
+  for (lines, asks, stop, next) in c.bodies do
     IO.println "B"
     for line in lines do
       IO.println line
+    if !asks.isEmpty then
+      IO.println ("Q " ++ " ".intercalate asks)
+    if let some s := stop then
+      IO.println s!"stop {s}"
     IO.println ("N " ++ " ".intercalate (next.map toString))
   for line in c.nodes do
     IO.println line
   IO.println ("O " ++ " ".intercalate (c.outs.map toString))
   if !c.requires.isEmpty then
-    let byte (b : Nat) : String := String.ofList ((Nat.toDigits 16 (b / 16)) ++ (Nat.toDigits 16 (b % 16)))
-    let one : Nat × List Nat → String
-      | (r, []) => toString r
-      | (r, data) => s!"{r}:{"".intercalate (data.map byte)}"
-    IO.println ("Q " ++ " ".intercalate (c.requires.map one))
+    IO.println ("Q " ++ " ".intercalate c.requires)
 
 /-- What `exportGraph` prints: a kernel written with `Build`, or one of
     `Kernel.lean` read from a function, which has the text only while it
-    is over words and asks only that nodes be nonzero, with fixed bytes. -/
+    is over words. A body asks only that nodes be nonzero, with fixed
+    bytes; the kernel may also ask that a loop did not fail (`ran:`), or
+    that under a node (`ranif:`). -/
 class Exports (α : Type) where
   graph : α → Except String Graph
 
 instance : Exports (K (List V)) where
   graph k :=
     let c := compile k
-    pure ⟨c.modulus, c.bodies.map fun body => (body.nodes.map exportNode, body.next), c.nodes.map exportNode,
-      c.outs, c.requires⟩
+    pure ⟨c.modulus, c.bodies.map fun body => (body.nodes.map exportNode, [], none, body.next), c.nodes.map exportNode,
+      c.outs, c.requires.map askText⟩
 
 instance : Exports Kernel.Compiled where
   graph c := do
     let bodies ← c.bodies.mapM fun body => do
-      if !body.anext.isEmpty || !body.requires.isEmpty || body.stop.isSome then
-        throw "the graph text has no line for a body with arrays, requirements or a stop"
-      pure (← body.nodes.mapM exportKernelNode, body.next)
-    if Kernel.upReqs (Kernel.downReqs c.requires) != c.requires then
-      throw "the graph text has no line for what the kernel asks beyond nodes that are nonzero"
-    pure ⟨c.modulus, bodies, ← c.nodes.mapM exportKernelNode, c.outs, Kernel.downReqs c.requires⟩
+      if !body.anext.isEmpty || Kernel.upReqs (Kernel.downReqs body.requires) != body.requires then
+        throw "the graph text has no line for a body with arrays, or one that asks beyond nodes that are nonzero"
+      pure (← body.nodes.mapM exportKernelNode, (Kernel.downReqs body.requires).map askText, body.stop, body.next)
+    let asks ← c.requires.mapM fun
+      | .nonzero r data [] => pure (askText (r, data))
+      | .ran r => pure s!"ran:{r}"
+      | .ranIf g r => pure s!"ranif:{g}:{r}"
+      | _ => throw "the graph text has no line for a requirement that reverts with the words of nodes"
+    pure ⟨c.modulus, bodies, ← c.nodes.mapM exportKernelNode, c.outs, asks⟩
 
 /-- Print a kernel for the optimizer. -/
 def exportGraph {α : Type} [Exports α] (k : α) : IO Unit :=

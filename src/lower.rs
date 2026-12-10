@@ -255,9 +255,6 @@ pub struct Lowered {
     pub tables: Vec<Vec<U256>>,
     /// The graph's modulus: p, where a comment here says p.
     pub modulus: U256,
-    /// Of a loop's body: the component of the state that says the loop is
-    /// done, where there is one (`stops`).
-    pub stop: Option<u32>,
     /// Of a loop's body: the operation that ends the loop where its word is
     /// not zero (`Body::stop`). A body with one, or that requires, keeps its
     /// choices as choices: a turn of it is laid out by its ways.
@@ -413,29 +410,6 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     }
 }
 
-/// The component of a loop's state that says the loop is done, where a
-/// turn has the shape of one that stops: each component it leaves is the
-/// component itself, or a choice on that one word between the component
-/// and something else. Once the word is not zero no turn changes the
-/// state, so the code may leave the loop (`loop_stops`).
-pub fn stops(g: &FGraph, next: &[u32]) -> Option<u32> {
-    let mut flag = None;
-    for (j, &o) in next.iter().enumerate() {
-        match g.nodes[o as usize] {
-            FNode::WVar(i) if i as usize == j => {}
-            FNode::Ite(c, x, _) => {
-                let FNode::WVar(f) = g.nodes[c as usize] else { return None };
-                if g.nodes[x as usize] != FNode::WVar(j as u32) || flag.is_some_and(|known| known != f) {
-                    return None;
-                }
-                flag = Some(f);
-            }
-            _ => return None,
-        }
-    }
-    flag.filter(|&f| (f as usize) < next.len())
-}
-
 /// `vars` bounds the graph's parameters, if it is a loop body. Outputs are made
 /// canonical only where `canonical`: a body's are not, they are the next state.
 ///
@@ -446,8 +420,7 @@ pub fn stops(g: &FGraph, next: &[u32]) -> Option<u32> {
 /// With `masks` the graph is a turn of a loop, where no branch is laid out:
 /// a choice between words is computed with no branch, an ADD of one and
 /// the product of their difference with ISZERO of the condition (the
-/// upper checker's `maskOk`). What a turn of a loop that stops leaves is
-/// not computed: the head tests the word that says done.
+/// upper checker's `maskOk`).
 #[allow(clippy::too_many_arguments)]
 fn lower_graph(
     g: &FGraph,
@@ -760,10 +733,8 @@ fn lower_graph(
             }
         }
     }
-    let stop = if masks { stops(g, outputs) } else { None };
     let masked: HashSet<usize> = (0..n)
         .filter(|&id| masks && !TURN_JUMPS.with(|kept| kept.get()) && live[id] && word[id] && matches!(ops[id], LOp::Ite(..)) && !chosen.contains(&id))
-        .filter(|&id| stop.is_none() || !outputs.contains(&(id as u32)))
         .collect();
     let mut renumber = vec![u32::MAX; n];
     let mut renumber_reduced = vec![u32::MAX; n];
@@ -887,7 +858,6 @@ fn lower_graph(
         requires,
         tables: g.tables.clone(),
         modulus: p,
-        stop,
         stop_at: None,
     }
 }

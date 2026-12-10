@@ -3214,6 +3214,193 @@ theorem revert_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data
   rw [outcomeOf_failsAt hf]
   exact h
 
+/-! ### Requirements of a kernel whose loop may fail
+
+A kernel asks of such a loop that it did not fail (`Req.ran`, `Req.ranIf`),
+among its requirements. `Asked` and `Refused` are `Held` and `FailsAt`
+for that list. -/
+
+/-- The loop node `r` names did not fail. -/
+def Ran (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (r : Nat) : Prop :=
+  (nodeAt g r).bind (failureAt L (eval μ cd L env g).1 (eval μ cd L env g).2) = none
+
+/-- It failed with these bytes. -/
+def Failed (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (r : Nat) (data : List Nat) : Prop :=
+  (nodeAt g r).bind (failureAt L (eval μ cd L env g).1 (eval μ cd L env g).2) = some data
+
+/-- A loop of words whose turns are done did not fail. -/
+theorem ran_done {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {x b count : Nat}
+    {init : List Nat} {out : Out} (hn : c.node x = some (.loop b count init [] out)) {e : Ended} {σ : St}
+    (h : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩ = e) (he : e = .done σ) :
+    Ran μ cd L env g x := by
+  rw [Ran, failure_loop μ cd L env g (ctx_node hc hn), h, he]; rfl
+
+/-- One whose turns failed did, with their bytes. -/
+theorem failed_with {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {x b count : Nat}
+    {init : List Nat} {out : Out} (hn : c.node x = some (.loop b count init [] out)) {e : Ended} {data : List Nat}
+    (h : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩ = e) (he : e = .failed data) :
+    Failed μ cd L env g x data := by
+  rw [Failed, failure_loop μ cd L env g (ctx_node hc hn), h, he]; rfl
+
+/-- Everything the list asks is known to hold. -/
+def Asked (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : List Req → Prop
+  | [] => True
+  | .nonzero r _ _ :: reqs => den μ cd L env g r ≠ 0 ∧ Asked μ cd L env g reqs
+  | .ran r :: reqs => Ran μ cd L env g r ∧ Asked μ cd L env g reqs
+  | .ranIf c r :: reqs => (den μ cd L env g c = 0 ∨ Ran μ cd L env g r) ∧ Asked μ cd L env g reqs
+
+theorem Asked.nil {cd : Call} {L : Loops} {env : Env} {g : List Node} : Asked μ cd L env g [] := trivial
+
+theorem Asked.cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} {data args : List Nat}
+    {reqs : List Req} (hr : Chosen (den μ cd L env g r) true) (h : Asked μ cd L env g reqs) :
+    Asked μ cd L env g (.nonzero r data args :: reqs) := ⟨hr, h⟩
+
+theorem Asked.ran {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} {reqs : List Req}
+    (hr : Ran μ cd L env g r) (h : Asked μ cd L env g reqs) : Asked μ cd L env g (.ran r :: reqs) := ⟨hr, h⟩
+
+/-- A loop asked under a node that is zero is not asked. -/
+theorem Asked.skip {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {reqs : List Req}
+    (hc : Chosen (den μ cd L env g c) false) (h : Asked μ cd L env g reqs) :
+    Asked μ cd L env g (.ranIf c r :: reqs) := ⟨Or.inl hc, h⟩
+
+theorem Asked.ranIf {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {reqs : List Req}
+    (hr : Ran μ cd L env g r) (h : Asked μ cd L env g reqs) : Asked μ cd L env g (.ranIf c r :: reqs) := ⟨Or.inr hr, h⟩
+
+/-- A loop asked under a node, known not to be asked or not to have failed. -/
+theorem Asked.passed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {reqs : List Req}
+    (hr : den μ cd L env g c = 0 ∨ Ran μ cd L env g r) (h : Asked μ cd L env g reqs) :
+    Asked μ cd L env g (.ranIf c r :: reqs) := ⟨hr, h⟩
+
+theorem outcomeOf_asked {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs : List Nat} :
+    ∀ {reqs : List Req}, Asked μ cd L env g reqs → outcomeOf μ cd L env g outs reqs = .returns (outs.map (den μ cd L env g))
+  | [], _ => outcomeOf_nil ..
+  | .nonzero r _ _ :: reqs, ⟨hr, hrest⟩ => by
+      have ih := outcomeOf_asked (outs := outs) hrest
+      have hr' : ¬ nth (eval μ cd L env g).1 r = 0 := hr
+      simp only [outcomeOf, firstFailure, hr', if_false] at ih ⊢
+      exact ih
+  | .ran r :: reqs, ⟨hr, hrest⟩ => by
+      have ih := outcomeOf_asked (outs := outs) hrest
+      simp only [outcomeOf, firstFailure, Ran] at ih hr ⊢
+      rw [hr]
+      exact ih
+  | .ranIf c r :: reqs, ⟨hr, hrest⟩ => by
+      have ih := outcomeOf_asked (outs := outs) hrest
+      simp only [outcomeOf, firstFailure, Ran] at ih hr ⊢
+      rcases hr with hc | hr
+      · have hc' : nth (eval μ cd L env g).1 c = 0 := hc
+        rw [if_pos hc']
+        exact ih
+      · by_cases hc' : nth (eval μ cd L env g).1 c = 0
+        · rw [if_pos hc']
+          exact ih
+        · rw [if_neg hc', hr]
+          exact ih
+
+/-- The first thing asked that does not hold fails with `data`: what is
+    asked before it is known to hold. -/
+def Refused (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : List Req → List Nat → Prop
+  | [], _ => False
+  | .nonzero r d args :: reqs, data =>
+    (den μ cd L env g r = 0 ∧ d ++ args.flatMap (fun a => wordBytes (den μ cd L env g a)) = data) ∨
+      (den μ cd L env g r ≠ 0 ∧ Refused μ cd L env g reqs data)
+  | .ran r :: reqs, data => Failed μ cd L env g r data ∨ (Ran μ cd L env g r ∧ Refused μ cd L env g reqs data)
+  | .ranIf c r :: reqs, data =>
+    (den μ cd L env g c ≠ 0 ∧ Failed μ cd L env g r data) ∨
+      ((den μ cd L env g c = 0 ∨ Ran μ cd L env g r) ∧ Refused μ cd L env g reqs data)
+
+theorem Refused.here {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} {data : List Nat}
+    {reqs : List Req} (hr : Chosen (den μ cd L env g r) false) :
+    Refused μ cd L env g (.nonzero r data [] :: reqs) data := Or.inl ⟨hr, by simp⟩
+
+theorem Refused.skip {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} {d args data : List Nat}
+    {reqs : List Req} (hr : Chosen (den μ cd L env g r) true) (h : Refused μ cd L env g reqs data) :
+    Refused μ cd L env g (.nonzero r d args :: reqs) data := Or.inr ⟨hr, h⟩
+
+theorem Refused.failed {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} {data : List Nat}
+    {reqs : List Req} (hr : Failed μ cd L env g r data) : Refused μ cd L env g (.ran r :: reqs) data := Or.inl hr
+
+theorem Refused.ran {cd : Call} {L : Loops} {env : Env} {g : List Node} {r : Nat} {data : List Nat}
+    {reqs : List Req} (hr : Ran μ cd L env g r) (h : Refused μ cd L env g reqs data) :
+    Refused μ cd L env g (.ran r :: reqs) data := Or.inr ⟨hr, h⟩
+
+theorem Refused.failedIf {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {data : List Nat}
+    {reqs : List Req} (hc : Chosen (den μ cd L env g c) true) (hr : Failed μ cd L env g r data) :
+    Refused μ cd L env g (.ranIf c r :: reqs) data := Or.inl ⟨hc, hr⟩
+
+theorem Refused.unasked {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {data : List Nat}
+    {reqs : List Req} (hc : Chosen (den μ cd L env g c) false) (h : Refused μ cd L env g reqs data) :
+    Refused μ cd L env g (.ranIf c r :: reqs) data := Or.inr ⟨Or.inl hc, h⟩
+
+theorem Refused.ranIf {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {data : List Nat}
+    {reqs : List Req} (hr : Ran μ cd L env g r) (h : Refused μ cd L env g reqs data) :
+    Refused μ cd L env g (.ranIf c r :: reqs) data := Or.inr ⟨Or.inr hr, h⟩
+
+theorem Refused.passed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c r : Nat} {data : List Nat}
+    {reqs : List Req} (hr : den μ cd L env g c = 0 ∨ Ran μ cd L env g r) (h : Refused μ cd L env g reqs data) :
+    Refused μ cd L env g (.ranIf c r :: reqs) data := Or.inr ⟨hr, h⟩
+
+theorem outcomeOf_refused {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data : List Nat} :
+    ∀ {reqs : List Req}, Refused μ cd L env g reqs data → outcomeOf μ cd L env g outs reqs = .reverts data
+  | [], h => nomatch h
+  | .nonzero r d args :: reqs, h => by
+      rcases h with ⟨hz, rfl⟩ | ⟨hnz, hrest⟩
+      · have hz' : nth (eval μ cd L env g).1 r = 0 := hz
+        simp only [outcomeOf, firstFailure, hz', if_true, den]
+      · have ih := outcomeOf_refused (outs := outs) hrest
+        have hnz' : ¬ nth (eval μ cd L env g).1 r = 0 := hnz
+        simp only [outcomeOf, firstFailure, hnz', if_false] at ih ⊢
+        exact ih
+  | .ran r :: reqs, h => by
+      rcases h with hf | ⟨hr, hrest⟩
+      · simp only [outcomeOf, firstFailure, Failed] at hf ⊢
+        rw [hf]
+      · have ih := outcomeOf_refused (outs := outs) hrest
+        simp only [outcomeOf, firstFailure, Ran] at ih hr ⊢
+        rw [hr]
+        exact ih
+  | .ranIf c r :: reqs, h => by
+      rcases h with ⟨hc, hf⟩ | ⟨hr, hrest⟩
+      · have hc' : ¬ nth (eval μ cd L env g).1 c = 0 := hc
+        simp only [outcomeOf, firstFailure, Failed, hc', if_false] at hf ⊢
+        rw [hf]
+      · have ih := outcomeOf_refused (outs := outs) hrest
+        simp only [outcomeOf, firstFailure, Ran] at ih hr ⊢
+        rcases hr with hc | hr
+        · have hc' : nth (eval μ cd L env g).1 c = 0 := hc
+          rw [if_pos hc']
+          exact ih
+        · by_cases hc' : nth (eval μ cd L env g).1 c = 0
+          · rw [if_pos hc']
+            exact ih
+          · rw [if_neg hc', hr]
+            exact ih
+
+/-- LAST SEGMENT of a kernel that asks, everything asked known to hold on
+    this path. -/
+theorem last_asked [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {n : Nat} {a : CState} {w : List Nat} (h : lastOk μ c n a w = true)
+    {m : Machine} (hm : StateOk μ cd L env g a m) {reqs : List Req} (hr : Asked μ cd L env g reqs) :
+    Reaches cd c.code m (outcomeOf μ cd L env g c.outs reqs) := by
+  rw [outcomeOf_asked hr]
+  exact last_sound hc h hm
+
+/-- On a path where the first thing asked that does not hold fails with
+    this data, reverting with it is the kernel's outcome. -/
+theorem revert_asked {cd : Call} {L : Loops} {env : Env} {g : List Node} {outs data : List Nat}
+    {reqs : List Req} (hf : Refused μ cd L env g reqs data) {code : List Nat} {m : Machine}
+    (h : Reaches cd code m (.reverts data)) : Reaches cd code m (outcomeOf μ cd L env g outs reqs) := by
+  rw [outcomeOf_refused hf]
+  exact h
+
+/-- A REVERT in a turn of a loop that the kernel asks about: where the
+    loop then fails with what the code reverts with, and that is the
+    kernel's outcome, the outcome is reached. -/
+theorem revert_in {cd : Call} {code : List Nat} {m : Machine} {data : List Nat} {out : Outcome}
+    (hout : out = .reverts data) (h : Reaches cd code m (.reverts data)) : Reaches cd code m out := by
+  rw [hout]
+  exact h
+
 /-- The machine starts as the first checker state says: at offset 0, empty. -/
 theorem start_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : StateOk μ cd L env g ⟨0, [], []⟩ ⟨0, [], fun _ => 0⟩ :=
   ⟨rfl, by simp [Rel], memOk_nil' _⟩

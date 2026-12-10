@@ -911,7 +911,7 @@ def exacts : Dp → List Bool
   | .ret _ => []
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b => exacts b
   | .forl _ _ _ _ _ body b => exacts body ++ exacts b
-  | .fore _ _ _ _ _ _ body b => exacts body ++ exacts b
+  | .fore _ _ _ _ body b => exacts body ++ exacts b
   | .nat .sub x _ _ b => x :: exacts b
   | .nat _ _ _ _ b => exacts b
   | .join _ a b _ rest => exacts a ++ exacts b ++ exacts rest
@@ -921,7 +921,7 @@ def joins : Dp → Nat
   | .ret _ => 0
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
   | .forl _ _ _ _ _ body b => joins body + joins b
-  | .fore _ _ _ _ _ _ body b => joins body + joins b
+  | .fore _ _ _ _ body b => joins body + joins b
   | .join _ a b _ rest => 1 + joins a + joins b + joins rest
 
 -- With no requirement between them, `x - y` stops at 0 by a choice.

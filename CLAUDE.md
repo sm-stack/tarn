@@ -24,7 +24,7 @@ Decisions already made; do not reopen them without being asked:
 - The EVM model is our own, in Lean core.
 - Control flow in the checker is segments between checker states, joined by
   proved rules: `seg_sound`, `forkVal_sound`, `choose_sound`, `ways_sound`,
-  `loop_sound`, `loop_stops`, `call_to`, `aside_to`.
+  `loop_sound`, `loop_leaves`, `revert_in`, `call_to`, `aside_to`.
 - The check has two layers: the code computes the kernel of words the
   optimizer hands over, and that computes the source (`Refine.lean`).
 
@@ -36,7 +36,7 @@ words or of bytes of words. A loop's count is a
 node of the kernel, its state is residues, words or both, its body sees
 only its state and the turns left. A function is a body called on some
 arguments; a loop inside a loop is a loop in a function the outer loop's
-body calls. A revert carries
+body calls. A body may require, and may stop its loop. A revert carries
 bytes fixed in the kernel. Memory a kernel writes, a value a turn of a
 loop computes kept in memory for the next and precompiles are goals, not
 features.

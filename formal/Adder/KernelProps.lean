@@ -7,9 +7,12 @@ The checker takes none of the nodes that only `Kernel.lean` has, so its
 proofs speak of words: `L.wturned` and `L.wcalled` are a loop's end and a
 function's results as lists of words, `wturns` and `wapplied` what a body
 of words alone (`Body.plain`) computes, and `loopsBelow_at` and its like
-say that for such a body the two are the same. An array, a stop and a
-failure have no lemma here: nothing can be concluded about a node the
-checker would have to refuse.
+say that for such a body the two are the same. A body of words that
+asks and stops (`Body.ends`) has its own: a turn goes on, stops or fails
+(`turn_ends`), `turns_go`, `turns_stop` and `turns_fail` say how a loop
+of them ends, and `outcomeOf_ran` and `outcomeOf_ranIf` what a kernel
+that asks its loop to have run does. An array has no lemma here: nothing
+can be concluded about a node the checker would have to refuse.
 
 Not trusted, and no final theorem is stated with a definition of it.
 -/
@@ -399,6 +402,98 @@ theorem loopsOf_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {nodes 
     (loopsOf μ cd bodies).wturned b r σ = wturns μ cd (loopsBelow μ cd bodies b) nodes next next.length r σ :=
   loopsBelow_at μ cd h bodies.length (bodyAt_lt bodies b _ h) r σ
 
+/-! ### A body of words that asks and stops
+
+A loop's body may require nodes to be nonzero and name a node that says
+the turn is the last (`Body.ends`). A turn of it fails with the bytes of
+the first requirement whose node is zero (`wfails`); where none is, it
+leaves the next words as a plain body does, and stops there where the
+node is not zero. -/
+
+/-- A body of words alone that asks these nodes to be nonzero, each with
+    the bytes it fails with, and stops where node `stop` is not zero. -/
+def Body.ends (nodes : List Node) (next : List Nat) (reqs : List (Nat × List Nat)) (stop : Option Nat) : Body :=
+  ⟨nodes, next, [], upReqs reqs, stop⟩
+
+/-- A plain body asks nothing and has no node that stops it. -/
+theorem Body.plain_ends (nodes : List Node) (next : List Nat) : Body.plain nodes next = Body.ends nodes next [] none := rfl
+
+/-- The bytes of the first of these requirements whose node is zero. -/
+def wfails (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : List (Nat × List Nat) → Option (List Nat)
+  | [] => none
+  | (x, d) :: reqs => if den μ cd L env g x = 0 then some d else wfails μ cd L env g reqs
+
+theorem firstFailure_wfails (μ : Nat) (cd : Call) (L L' : Loops) (env : Env) (g g' : List Node) :
+    ∀ (reqs : List (Nat × List Nat)),
+      firstFailure L' g' (eval μ cd L env g).1 (eval μ cd L env g).2 (upReqs reqs) = wfails μ cd L env g reqs
+  | [] => rfl
+  | (x, d) :: reqs => by
+      have ih := firstFailure_wfails μ cd L L' env g g' reqs
+      simp only [upReqs, List.map] at ih ⊢
+      by_cases hz : nth (eval μ cd L env g).1 x = 0 <;> simp [firstFailure, wfails, den, hz, ih]
+
+/-- A turn of a body that asks and stops. -/
+theorem turn_ends (μ : Nat) (cd : Call) (inner : Loops) (body : List Node) (next : List Nat)
+    (reqs : List (Nat × List Nat)) (stop : Option Nat) (r : Nat) (σ : List Nat) :
+    turn μ cd inner (.ends body next reqs stop) r ⟨σ, []⟩ =
+      match wfails μ cd inner (wloopEnv next.length σ r) body reqs with
+      | some d => .fail d
+      | none =>
+        match stop with
+        | none => .go ⟨wturn μ cd inner body next next.length r σ, []⟩
+        | some s =>
+          if den μ cd inner (wloopEnv next.length σ r) body s = 0 then .go ⟨wturn μ cd inner body next next.length r σ, []⟩
+          else .stop ⟨wturn μ cd inner body next next.length r σ, []⟩ := by
+  simp only [turn, Body.ends, firstFailure_wfails, wloopEnv, wturn, den, List.map_nil]
+  cases wfails μ cd inner (loopEnv next.length ⟨σ, []⟩ r) body reqs <;> rfl
+
+/-- No turn left: the loop is done with the state it has. -/
+theorem turns_zero (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (σ : St) : turns μ cd inner B 0 σ = .done σ := rfl
+
+theorem turns_go (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (r : Nat) (σ σ' : St)
+    (h : turn μ cd inner B (r + 1) σ = .go σ') : turns μ cd inner B (r + 1) σ = turns μ cd inner B r σ' := by
+  simp only [turns, h]
+
+theorem turns_stop (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (r : Nat) (σ σ' : St)
+    (h : turn μ cd inner B (r + 1) σ = .stop σ') : turns μ cd inner B (r + 1) σ = .done σ' := by
+  simp only [turns, h]
+
+theorem turns_fail (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (r : Nat) (σ : St) (d : List Nat)
+    (h : turn μ cd inner B (r + 1) σ = .fail d) : turns μ cd inner B (r + 1) σ = .failed d := by
+  simp only [turns, h]
+
+/-- Among the loops of the first `n` bodies, body `b` below `n` is turned
+    with the loops of the bodies before it: any body. -/
+theorem turnedBelow_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B) :
+    ∀ (n : Nat), b < n → ∀ (r : Nat) (σ : St),
+      (loopsBelow μ cd bodies n).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) B r σ
+  | 0, hb, _, _ => absurd hb (Nat.not_lt_zero _)
+  | n + 1, hb, r, σ => by
+      by_cases hn : b = n
+      · subst hn
+        show (if b = b then _ else _) = _
+        rw [if_pos rfl, h]
+      · have := turnedBelow_at μ cd h n (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ hb) hn) r σ
+        show (if b = n then _ else _) = _
+        rw [if_neg hn]
+        exact this
+
+theorem turnedOf_at (μ : Nat) (cd : Call) {bodies : List Body} {b : Nat} {B : Body} (h : bodyAt bodies b = some B)
+    (r : Nat) (σ : St) : (loopsOf μ cd bodies).turned b r σ = turns μ cd (loopsBelow μ cd bodies b) B r σ :=
+  turnedBelow_at μ cd h bodies.length (bodyAt_lt bodies b _ h) r σ
+
+/-- A loop that ended is its words. -/
+theorem wturned_done {L : Loops} {b r : Nat} {σ σ' : List Nat} {e : Ended} (h : L.turned b r ⟨σ, []⟩ = e)
+    (he : e = .done ⟨σ', []⟩) : L.wturned b r σ = σ' := by
+  rw [Loops.wturned, h, he]; rfl
+
+/-- Whether the loop a node names failed, as its body's turns say. -/
+theorem failure_loop (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {x b count : Nat} {init : List Nat}
+    {out : Out} (h : nodeAt g x = some (.loop b count init [] out)) :
+    (nodeAt g x).bind (failureAt L (eval μ cd L env g).1 (eval μ cd L env g).2) =
+      (L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩).failure := by
+  rw [h]; rfl
+
 /-! ### Requirements that ask only that a node is not zero (`upReqs`) -/
 
 theorem outcomeOf_nil (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) :
@@ -417,6 +512,47 @@ theorem outcomeOf_cons (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List 
     simp [outcomeOf, upReqs, firstFailure, hz, hz']
   · have hz' : ¬ nth (eval μ cd L env g).1 r = 0 := hz
     simp [outcomeOf, upReqs, firstFailure, hz, hz']
+
+/-- The same, whatever is asked after it. -/
+theorem outcomeOf_nonzero (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) (r : Nat)
+    (d : List Nat) (reqs : List Req) :
+    outcomeOf μ cd L env g outs (.nonzero r d [] :: reqs) =
+      if den μ cd L env g r = 0 then .reverts d else outcomeOf μ cd L env g outs reqs := by
+  by_cases hz : den μ cd L env g r = 0
+  · have hz' : nth (eval μ cd L env g).1 r = 0 := hz
+    simp [outcomeOf, firstFailure, hz, hz']
+  · have hz' : ¬ nth (eval μ cd L env g).1 r = 0 := hz
+    simp [outcomeOf, firstFailure, hz, hz']
+
+/-- A kernel that asks first that a loop did not fail reverts with what
+    the loop failed with. -/
+theorem outcomeOf_ran (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) (x : Nat)
+    (reqs : List Req) {b count : Nat} {init : List Nat} {out : Out}
+    (h : nodeAt g x = some (.loop b count init [] out)) :
+    outcomeOf μ cd L env g outs (.ran x :: reqs) =
+      match (L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩).failure with
+      | some d => .reverts d
+      | none => outcomeOf μ cd L env g outs reqs := by
+  have hf := failure_loop μ cd L env g h
+  simp only [outcomeOf, firstFailure, hf]
+  cases (L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩).failure <;> rfl
+
+/-- And one that asks it only where a node is not zero. -/
+theorem outcomeOf_ranIf (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (outs : List Nat) (c x : Nat)
+    (reqs : List Req) {b count : Nat} {init : List Nat} {out : Out}
+    (h : nodeAt g x = some (.loop b count init [] out)) :
+    outcomeOf μ cd L env g outs (.ranIf c x :: reqs) =
+      if den μ cd L env g c = 0 then outcomeOf μ cd L env g outs reqs else
+      match (L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩).failure with
+      | some d => .reverts d
+      | none => outcomeOf μ cd L env g outs reqs := by
+  have hf := failure_loop μ cd L env g h
+  by_cases hz : den μ cd L env g c = 0
+  · have hz' : nth (eval μ cd L env g).1 c = 0 := hz
+    simp only [outcomeOf, firstFailure, hz, hz', if_true]
+  · have hz' : ¬ nth (eval μ cd L env g).1 c = 0 := hz
+    simp only [outcomeOf, firstFailure, hf, hz, hz', if_false]
+    cases (L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), []⟩).failure <;> rfl
 
 /-! ### A trie that stands for a list of these nodes (`Trie.lean` has the same for `Lang.lean`'s) -/
 

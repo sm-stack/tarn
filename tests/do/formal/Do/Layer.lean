@@ -39,21 +39,21 @@ plain_kernel layerStep
 def ends : Dp → Nat
   | .ret _ => 1
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .forl _ _ _ _ _ _ b | .call _ _ _ b
-  | .nat _ _ _ _ b | .fore _ _ _ _ _ _ _ b => ends b
+  | .nat _ _ _ _ b | .fore _ _ _ _ _ b => ends b
   | .join _ _ _ _ rest => ends rest
 
 def joins : Dp → Nat
   | .ret _ => 0
   | .let_ _ b | .req _ _ b | .need _ _ b | .loop _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => joins b
   | .forl _ _ _ _ _ body b => joins body + joins b
-  | .fore _ _ _ _ _ _ body b => joins body + joins b
+  | .fore _ _ _ _ body b => joins body + joins b
   | .join _ a b _ rest => 1 + joins a + joins b + joins rest
 
 def asks : Dp → Nat
   | .ret _ => 0
   | .req _ _ b | .need _ _ b => 1 + asks b
   | .let_ _ b | .loop _ _ _ _ _ _ b | .forl _ _ _ _ _ _ b | .call _ _ _ b | .nat _ _ _ _ b => asks b
-  | .fore _ _ _ _ _ _ body b => asks body + asks b
+  | .fore _ _ _ _ body b => asks body + asks b
   | .join _ a b _ rest => asks a + asks b + asks rest
 
 /-- One end, one join, and the body's three requirements after the one

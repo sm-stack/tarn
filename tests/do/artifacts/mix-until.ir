@@ -10,34 +10,30 @@ B
 WV 0
 WV 1
 WV 2
-WV 3
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-read 2
-Z 5
-keccak 3 5
-wcall 0 0 1 7
+read 1
+Z 4
+keccak 2 4
+wcall 0 0 0 6
 U 20
-wadd 2 9
+wadd 1 8
 U 1
 U 0
-T 6 11 12
-T 6 1 8
-T 6 2 10
-T 0 0 13
-T 0 1 14
-T 0 2 15
-N 16 17 18 3
+T 5 10 11
+T 5 0 7
+T 5 1 9
+stop 12
+N 13 14 2
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-U 0
 W 4
 U 4
-wadd 2 3
+wadd 1 2
 U 20
-wadd 4 5
-read 4
+wadd 3 4
+read 3
+U 0
 W 36
-WL 1 7 0 1 1 6 8
-WL 1 7 1 1 1 6 8
-WL 1 7 2 1 1 6 8
-WL 1 7 3 1 1 6 8
-O 10
+WL 1 6 0 7 5 8
+WL 1 6 1 7 5 8
+WL 1 6 2 7 5 8
+O 9

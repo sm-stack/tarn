@@ -31,14 +31,13 @@ about bytecode states the function.
   left, a SUB with no choice, since the turns left do not pass the count
   (`forF`), where the count has a bound (`forB`).
 - A `for` whose body may `break` or `throw` is `fore`: the kernel's loop
-  keeps one word more, first in its state, 0 while it goes on, 1 after a
-  `break` and the error's place in `codes` plus 2 after a `throw`. A turn
-  leaves that word (`Dp.evt`) and, of each component, what the body gives
-  where the word is 0 and what it had where it is not (`maskOuts`); the
-  requirements after the loop ask the word for each error (`posts`), and
-  `fore_turns` says the loop is `loopExc` of the body. The kernel's loop
-  takes every turn of the count: that the code leaves it sooner is the
-  optimizer's, and the checker's rule for it (`loop_stops`, `Loop.lean`).
+  has a body that asks and stops (`Prog.loopE`, `Expr.lean`). A turn
+  gives, before the next state, a word that is not zero where it breaks,
+  and the body's requirements are the turn's own, each under the tests of
+  the joins around it (`Dp.asks`). The kernel asks that the loop did not
+  fail, under the test of the side the `for` is on where it is on one
+  (`sideOn`), and `fore_turns` says the loop ends as `loopExc` of the
+  body does: in the same state, or raising the same bytes.
 
 What it does not do: a bound learned on a side of an `if` (a requirement
 there, or the test itself) is not used for that side's arithmetic. A
@@ -127,8 +126,7 @@ inductive Dp where
   | join (c : Cnd) (a b : Dp) (m : Nat) (rest : Dp)
   | loop (count : E) (init : List E) (ws : List Bool) (cw cr : List E) (body : Prog) (rest : Dp)
   | forl (count : E) (init : List E) (ws : List Bool) (cw cr : List E) (body : Dp) (rest : Dp)
-  | fore (count : E) (init : List E) (ws : List Bool) (cw cr : List E) (codes : List (List Nat)) (body : Dp)
-      (rest : Dp)
+  | fore (count : E) (init : List E) (cw cr : List E) (body : Dp) (rest : Dp)
   | call (idx : Nat) (args : List E) (m : Nat) (rest : Dp)
 
 /-- How many variables a body binds. A join binds its test, each side's
@@ -142,7 +140,7 @@ def Dp.width : Dp → Nat
   | .join _ a b m rest => 1 + a.width + b.width + m + rest.width
   | .loop _ init _ _ _ _ rest => init.length + rest.width
   | .forl _ init _ _ _ _ rest => init.length + rest.width
-  | .fore _ init _ _ _ _ _ rest => init.length + 1 + rest.width
+  | .fore _ init _ _ _ rest => init.length + rest.width
   | .call _ _ m rest => m + rest.width
 
 /-- What a body gives at its end. -/
@@ -155,7 +153,7 @@ def Dp.outs : Dp → List E
   | .join _ _ _ _ rest => rest.outs
   | .loop _ _ _ _ _ _ rest => rest.outs
   | .forl _ _ _ _ _ _ rest => rest.outs
-  | .fore _ _ _ _ _ _ _ rest => rest.outs
+  | .fore _ _ _ _ _ rest => rest.outs
   | .call _ _ _ rest => rest.outs
 
 /-! ### A `for` over a range
@@ -197,46 +195,25 @@ def natE : NOp → Bool → E → E → E
 
 /-! ### A `for` that may break or raise
 
-Its kernel loop runs every turn. A word before the state, the flag, says
-why the turns stopped: 0 while they go on, 1 after a `break`, and from 2
-on the error raised, by its place in `codes`. A turn whose flag is set
-leaves the flag and the state as they were, so the loop ends in what the
-function's ends in, and the requirements after it (`posts`) raise what
-the function raised. The body gives, before the next state, 1 where it
-breaks and 0 where it goes on. -/
+Its kernel loop has a body that asks and stops. The body gives, before
+the next state, 1 where it breaks and 0 where it goes on, and its
+requirements are the turn's: the turn's `Prog` returns that word, a word
+for each requirement, zero where it fails, and the next state. -/
 
-/-- Variables `i` up to `i + n`. -/
-def varsFrom : Nat → Nat → List E
-  | _, 0 => []
-  | i, n + 1 => .var i :: varsFrom (i + 1) n
-
-/-- Where an error stands among `codes`: their number where it does not. -/
-def idxOf (data : List Nat) : List (List Nat) → Nat
-  | [] => 0
-  | x :: xs => cond (x == data) 0 (idxOf data xs + 1)
-
-/-- The word a turn sets the flag to: the code of the first requirement
-    that fails, in the order they are asked, and `z` where none does. `g`
-    is the tests of the joins around a requirement, `d` the first binding. -/
-def Dp.evt (codes : List (List Nat)) (g : E → E) : Dp → Nat → E → E
-  | .let_ _ b, d, z => b.evt codes g (d + 1) z
-  | .nat _ _ _ _ rest, d, z => rest.evt codes g (d + 1) z
-  | .req c data b, d, z => .ite (g c.nword) (b.evt codes g d z) (.num (idxOf data codes + 2))
-  | .need c data b, d, z => .ite (g c.word) (b.evt codes g d z) (.num (idxOf data codes + 2))
-  | .join _ a b m rest, d, z =>
-    a.evt codes (fun q => g (guard (.var d) true q)) (d + 1)
-      (b.evt codes (fun q => g (guard (.var d) false q)) (d + 1 + a.width)
-        (rest.evt codes g (d + 1 + a.width + b.width + m) z))
-  | .call _ _ m rest, d, z => rest.evt codes g (d + m) z
-  | _, _, z => z
-
-/-- What a turn of the kernel loop leaves: the flag, then the state; both
-    as they were where the flag is set. The body's variable 0 is the flag,
-    the `k` after it the state, and `D` its first binding. -/
-def maskOuts (codes : List (List Nat)) (body : Dp) (k D : Nat) : List E :=
-  match body.outs with
-  | [] => []
-  | m :: outs => .ite (.var 0) (.var 0) (body.evt codes (fun q => q) D m) :: zipIte (.var 0) (varsFrom 1 k) outs
+/-- A turn's requirements in the order they are asked, each a word that
+    is zero where it fails, with what it raises. `g` is the tests of the
+    joins around a requirement, `d` the first binding. -/
+def Dp.asks (g : E → E) : Dp → Nat → List (E × List Nat)
+  | .let_ _ b, d => b.asks g (d + 1)
+  | .nat _ _ _ _ rest, d => rest.asks g (d + 1)
+  | .req c data b, d => (g c.nword, data) :: b.asks g d
+  | .need c data b, d => (g c.word, data) :: b.asks g d
+  | .join _ a b m rest, d =>
+    a.asks (fun q => g (guard (.var d) true q)) (d + 1) ++
+      (b.asks (fun q => g (guard (.var d) false q)) (d + 1 + a.width) ++
+        rest.asks g (d + 1 + a.width + b.width + m))
+  | .call _ _ m rest, d => rest.asks g (d + m)
+  | _, _ => []
 
 /-- A turn's bindings before `t`, its requirements left out. -/
 def Dp.pure : Dp → Nat → Prog → Prog
@@ -250,53 +227,63 @@ def Dp.pure : Dp → Nat → Prog → Prog
   | .call idx args m rest, d, t => .call idx args m (rest.pure (d + m) t)
   | _, _, t => t
 
-/-- The requirements after the loop, on its flag, variable `d`: error `j`
-    of `codes` is raised where the flag is `j + 2`. -/
-def posts (g : E → E) (d : Nat) : List (List Nat) → Nat → Prog → Prog
-  | [], _, t => t
-  | data :: l, j, t => .req (g (.op1 .iszero (.op2 .eq (.var d) (.num (j + 2))))) data (posts g d l (j + 1) t)
+/-- What a turn returns to the kernel's loop: whether it breaks, a word
+    for each requirement, then the next state. `D` is its first binding. -/
+def foreRet (body : Dp) (D : Nat) : List E :=
+  match body.outs with
+  | [] => []
+  | m :: outs => m :: ((body.asks (fun q => q) D).map (·.1) ++ outs)
+
+/-- The turn as the body of the kernel's loop, and what its requirements raise. -/
+abbrev Dp.turnProg (body : Dp) (D : Nat) : Prog := body.pure D (.ret (foreRet body D))
+
+abbrev Dp.datas (body : Dp) (D : Nat) : List (List Nat) := (body.asks (fun q => q) D).map (·.2)
+
+/-- What a loop's failure is asked under on a side of a join whose test
+    is `t`: `u`, what it is asked under around the join, and the test. -/
+def sideOn (u : Option E) (t : E) (yes : Bool) : Option E :=
+  match u, yes with
+  | none, true => some t
+  | none, false => some (.op1 .iszero t)
+  | some w, true => some (.ite t w (.num 0))
+  | some w, false => some (.ite t (.num 0) w)
 
 /-- The body's bindings and requirements before `t`, the first binding
     being variable `d`. `g` is the tests of the joins around it: a
     requirement of a side is asked under them. -/
-def Dp.items (g : E → E) : Dp → Nat → Prog → Prog
+def Dp.items (g : E → E) (u : Option E) : Dp → Nat → Prog → Prog
   | .ret _, _, t => t
-  | .let_ a b, d, t => .let_ a (b.items g (d + 1) t)
-  | .nat o x a b rest, d, t => .let_ (natE o x a b) (rest.items g (d + 1) t)
-  | .req c data b, d, t => .req (g c.nword) data (b.items g d t)
-  | .need c data b, d, t => .req (g c.word) data (b.items g d t)
+  | .let_ a b, d, t => .let_ a (b.items g u (d + 1) t)
+  | .nat o x a b rest, d, t => .let_ (natE o x a b) (rest.items g u (d + 1) t)
+  | .req c data b, d, t => .req (g c.nword) data (b.items g u d t)
+  | .need c data b, d, t => .req (g c.word) data (b.items g u d t)
   | .join c a b m rest, d, t =>
-    .let_ c.word (a.items (fun q => g (guard (.var d) true q)) (d + 1)
-      (b.items (fun q => g (guard (.var d) false q)) (d + 1 + a.width)
-        (lets (zipIte (.var d) a.outs b.outs) (rest.items g (d + 1 + a.width + b.width + m) t))))
-  | .loop count init ws cw cr body rest, d, t => .loop count init ws cw cr body (rest.items g (d + init.length) t)
+    .let_ c.word (a.items (fun q => g (guard (.var d) true q)) (sideOn u (.var d) true) (d + 1)
+      (b.items (fun q => g (guard (.var d) false q)) (sideOn u (.var d) false) (d + 1 + a.width)
+        (lets (zipIte (.var d) a.outs b.outs) (rest.items g u (d + 1 + a.width + b.width + m) t))))
+  | .loop count init ws cw cr body rest, d, t => .loop count init ws cw cr body (rest.items g u (d + init.length) t)
   | .forl count init ws cw cr body rest, d, t =>
     .loop count init ws cw cr
-      (body.items (fun q => q) (init.length + cw.length + cr.length) (.ret body.outs))
-      (rest.items g (d + init.length) t)
-  | .fore count init ws cw cr codes body rest, d, t =>
-    .loop count (.num 0 :: init) (true :: ws) cw cr
-      (body.pure (init.length + 1 + cw.length + cr.length)
-        (.ret (maskOuts codes body init.length (init.length + 1 + cw.length + cr.length))))
-      (posts g d codes 0 (rest.items g (d + (init.length + 1)) t))
-  | .call idx args m rest, d, t => .call idx args m (rest.items g (d + m) t)
+      (body.items (fun q => q) none (init.length + cw.length + cr.length) (.ret body.outs))
+      (rest.items g u (d + init.length) t)
+  | .fore count init cw cr body rest, d, t =>
+    .loopE count init cw cr (body.datas (init.length + cw.length + cr.length)) u
+      (body.turnProg (init.length + cw.length + cr.length)) (rest.items g u (d + init.length) t)
+  | .call idx args m rest, d, t => .call idx args m (rest.items g u (d + m) t)
 
 /-- The body as `Expr.lean` knows one. -/
-def Dp.prog (p : Dp) : Prog := p.items (fun q => q) 0 (.ret p.outs)
+def Dp.prog (p : Dp) : Prog := p.items (fun q => q) none 0 (.ret p.outs)
 
 /-- A loop's body as `Expr.lean` knows one: its bindings from variable `d`
     on, then the state it leaves. -/
-abbrev Dp.bodyProg (p : Dp) (d : Nat) : Prog := p.items (fun q => q) d (.ret p.outs)
+abbrev Dp.bodyProg (p : Dp) (d : Nat) : Prog := p.items (fun q => q) none d (.ret p.outs)
 
-/-- The words the kernel loop of a `for` that may break or raise ends in,
-    the flag first. -/
-def foreTup (μ : Nat) (cd : Call) (F : Fns) (count : E) (init cw cr : List E) (codes : List (List Nat)) (body : Dp)
-    (ctx : Trie Nat) (r : Nat) : List Nat :=
-  loopTup (init.length + 1) (count.den μ cd ctx r) (denTup μ cd (init.length + 1) (.num 0 :: init) ctx r)
-    (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
-    fun c t => (body.pure (init.length + 1 + cw.length + cr.length)
-        (.ret (maskOuts codes body init.length (init.length + 1 + cw.length + cr.length)))).tupOf μ cd F
-      (init.length + 1) c (init.length + 1 + cw.length + cr.length) t
+/-- How the kernel loop of a `for` that may break or raise ends. -/
+def foreMay (μ : Nat) (cd : Call) (F : Fns) (count : E) (init cw cr : List E) (body : Dp)
+    (ctx : Trie Nat) (r : Nat) : Except (List Nat) (List Nat) :=
+  mayOf μ cd count init cw cr (body.datas (init.length + cw.length + cr.length))
+    (fun c t => (body.turnProg (init.length + cw.length + cr.length)).den μ cd F c (init.length + cw.length + cr.length) t)
+    ctx r
 
 /-- How a turn ends: it breaks where the first number it gives is not 0. -/
 def stepOf {σ : Type} (m : Nat) (s : σ) : ForInStep σ :=
@@ -336,8 +323,8 @@ def Dp.flat (μ : Nat) (cd : Call) : Dp → Fns → Trie Nat → Nat → Nat →
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
       fun c t => (body.bodyProg (init.length + cw.length + cr.length)).tupOf μ cd F init.length c
         (init.length + cw.length + cr.length) t)) (d + init.length) r
-  | .fore count init _ cw cr codes body rest, F, ctx, d, r =>
-    rest.flat μ cd F (puts ctx d (foreTup μ cd F count init cw cr codes body ctx r)) (d + (init.length + 1)) r
+  | .fore count init cw cr body rest, F, ctx, d, r =>
+    rest.flat μ cd F (puts ctx d (ended init.length (foreMay μ cd F count init cw cr body ctx r))) (d + init.length) r
   | .call idx args m rest, F, ctx, d, r =>
     rest.flat μ cd F (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r
 
@@ -376,16 +363,14 @@ def Dp.run (μ : Nat) (cd : Call) :
             fun outs c => .ok (.yield (denTup μ cd init.length outs c (min t (count.den μ cd ctx r)))))
         (count.den μ cd ctx r) (denTup μ cd init.length init ctx r))
       fun s => rest.run μ cd F (puts ctx d (untup init.length s)) (d + init.length) r α K
-  | .fore count init _ cw cr codes body rest, F, ctx, d, r, α, K =>
+  | .fore count init cw cr body rest, F, ctx, d, r, α, K =>
     Except.bind
       (loopExc (fun t s =>
-          body.run μ cd F (puts .nil 0 (0 :: (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))))
-            (init.length + 1 + cw.length + cr.length) (min t (count.den μ cd ctx r)) (ForInStep (Tup init.length))
+          body.run μ cd F (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)))
+            (init.length + cw.length + cr.length) (min t (count.den μ cd ctx r)) (ForInStep (Tup init.length))
             fun outs c => endOf μ cd init.length outs c (min t (count.den μ cd ctx r)))
         (count.den μ cd ctx r) (denTup μ cd init.length init ctx r))
-      fun s => rest.run μ cd F
-        (puts ctx d (nth (foreTup μ cd F count init cw cr codes body ctx r) 0 :: untup init.length s))
-        (d + (init.length + 1)) r α K
+      fun s => rest.run μ cd F (puts ctx d (untup init.length s)) (d + init.length) r α K
   | .call idx args m rest, F, ctx, d, r, α, K =>
     rest.run μ cd F (puts ctx d (F idx (denOuts μ cd args ctx r))) (d + m) r α K
 
@@ -504,7 +489,7 @@ def Dp.bnd : Dp → Trie Nat → Nat → Trie Nat
     rest.bnd (bindsB (zipIte (.var d) a.outs b.outs) Bb (d + 1 + a.width + b.width)) (d + 1 + a.width + b.width + m)
   | .loop _ init _ _ _ _ rest, B, d => rest.bnd B (d + init.length)
   | .forl _ init _ _ _ _ rest, B, d => rest.bnd B (d + init.length)
-  | .fore _ init _ _ _ _ _ rest, B, d => rest.bnd B (d + (init.length + 1))
+  | .fore _ init _ _ _ rest, B, d => rest.bnd B (d + init.length)
   | .call _ _ m rest, B, d => rest.bnd B (d + m)
 
 /-- Where the count stands among what a `for`'s body takes from outside. -/
@@ -547,21 +532,6 @@ def Dp.scoped : Dp → Nat → Bool
   | .call _ _ m rest, d => rest.scoped (d + m)
   | _, _ => false
 
-/-- Each error the turn raises is among `codes`. -/
-def Dp.coded (codes : List (List Nat)) : Dp → Bool
-  | .let_ _ b => b.coded codes
-  | .nat _ _ _ _ rest => rest.coded codes
-  | .req _ data b => Nat.blt (idxOf data codes) codes.length && b.coded codes
-  | .need _ data b => Nat.blt (idxOf data codes) codes.length && b.coded codes
-  | .join _ a b _ rest => a.coded codes && b.coded codes && rest.coded codes
-  | .call _ _ _ rest => rest.coded codes
-  | _ => true
-
-/-- The first of what a turn gives, which says whether it breaks, is 0 or 1. -/
-def markOk (B : Trie Nat) : List E → Bool
-  | m :: _ => (match m.hi B with | some h => Nat.ble h 1 | none => false)
-  | [] => false
-
 /-- A turn of a `for`: bindings, joins and calls. It requires nothing and
     holds no loop: a loop inside one is in a function the body calls. -/
 def Dp.plain : Dp → Bool
@@ -596,13 +566,10 @@ def Dp.fits (top : Bool) : Dp → Trie Nat → List (E × E) → Nat → Bool
     body.plain && body.fits false (forB count cw B init.length) (forF count cw init.length)
         (init.length + cw.length + cr.length)
       && rest.fits top B fs (d + init.length)
-  | .fore count init _ cw cr codes body rest, B, fs, d =>
-    body.scoped (init.length + 1 + cw.length + cr.length) && body.coded codes
-      && Nat.beq body.outs.length (init.length + 1)
-      && body.fits false (forB count cw B (init.length + 1)) (forF count cw (init.length + 1))
-        (init.length + 1 + cw.length + cr.length)
-      && markOk (body.bnd (forB count cw B (init.length + 1)) (init.length + 1 + cw.length + cr.length)) body.outs
-      && rest.fits top B fs (d + (init.length + 1))
+  | .fore count init cw cr body rest, B, fs, d =>
+    body.scoped (init.length + cw.length + cr.length) && Nat.beq body.outs.length (init.length + 1)
+      && body.fits false (forB count cw B init.length) (forF count cw init.length) (init.length + cw.length + cr.length)
+      && rest.fits top B fs (d + init.length)
   | .call _ _ m rest, B, fs, d => rest.fits top B fs (d + m)
 
 /-! ### The two are the same -/
@@ -1149,7 +1116,7 @@ theorem flat_ext (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) : ∀ (ctx 
     intro ctx d; exact (Ext.puts d ctx _ (Nat.le_refl _)).trans (ih _ _) (Nat.le_add_right _ _)
   | forl count init ws cw cr body rest _ ih =>
     intro ctx d; exact (Ext.puts d ctx _ (Nat.le_refl _)).trans (ih _ _) (Nat.le_add_right _ _)
-  | fore count init ws cw cr codes body rest _ ih =>
+  | fore count init cw cr body rest _ ih =>
     intro ctx d; exact (Ext.puts d ctx _ (Nat.le_refl _)).trans (ih _ _) (Nat.le_add_right _ _)
   | call idx args m rest ih =>
     intro ctx d; exact (Ext.puts d ctx _ (Nat.le_refl _)).trans (ih _ _) (Nat.le_add_right _ _)
@@ -1216,11 +1183,11 @@ theorem flat_good (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     rw [← Nat.add_assoc]
     exact ih B fs _ _ hfit.2 (hi.ext (Ext.puts d ctx _ (Nat.le_refl _)) (Nat.le_add_right _ _))
       (hf.ext (Ext.puts d ctx _ (Nat.le_refl _)) (Nat.le_add_right _ _))
-  | fore count init ws cw cr codes body rest _ ih =>
+  | fore count init cw cr body rest _ ih =>
     intro B fs d ctx hfit hi hf
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     simp only [Dp.bnd, Dp.flat, Dp.width]
-    rw [show d + (init.length + 1 + rest.width) = d + (init.length + 1) + rest.width by omega]
+    rw [← Nat.add_assoc]
     exact ih B fs _ _ hfit.2 (hi.ext (Ext.puts d ctx _ (Nat.le_refl _)) (Nat.le_add_right _ _))
       (hf.ext (Ext.puts d ctx _ (Nat.le_refl _)) (Nat.le_add_right _ _))
   | call idx args m rest ih =>
@@ -1294,112 +1261,110 @@ theorem join_chosen (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (c : Cnd) (a b : 
   unfold jez
   rw [binds_zipIte μ cd r d a.outs b.outs _ _ (by omega) aa' ab hl, hv, denOuts_ext μ cd r xb a.outs aa]
 
-/-! The requirements after a `for` that may break or raise. -/
+/-! What a loop's failure is asked under, on a side of a join. -/
 
-/-- Under a test that does not take them they ask nothing. -/
-theorem posts_off (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (g : E → E) (d : Nat) (t : Prog) (ctx : Trie Nat) (D : Nat)
-    (hoff : ∀ q, (g q).den μ cd ctx r = 1) : ∀ (l : List (List Nat)) (j : Nat),
-      (posts g d l j t).out μ cd F ctx D r = t.out μ cd F ctx D r
-  | [], _ => rfl
-  | data :: l, j => by
-      simp only [posts, Prog.out]
-      rw [hoff]
-      show (if (1 : Nat) = 0 then _ else _) = _
-      rw [if_neg (by decide)]
-      exact posts_off μ cd F r g d t ctx D hoff l (j + 1)
+theorem sideOn_true (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (u : Option E) (d : Nat) :
+    onOf μ cd (sideOn u (.var d) true) ctx r = 0 ↔ onOf μ cd u ctx r = 0 ∨ val ctx d = 0 := by
+  cases u with
+  | none =>
+    show (E.var d).den μ cd ctx r = 0 ↔ (1 : Nat) = 0 ∨ val ctx d = 0
+    rw [evar_den]
+    exact ⟨Or.inr, fun h => h.elim (fun h => absurd h (by decide)) id⟩
+  | some w =>
+    show (E.ite (.var d) w (.num 0)).den μ cd ctx r = 0 ↔ w.den μ cd ctx r = 0 ∨ val ctx d = 0
+    have hv : (E.ite (.var d) w (.num 0)).den μ cd ctx r = if val ctx d = 0 then 0 else w.den μ cd ctx r := by
+      simp only [E.den, choose]; rfl
+    rw [hv]
+    by_cases h : val ctx d = 0
+    · rw [if_pos h]; exact ⟨fun _ => Or.inr h, fun _ => rfl⟩
+    · rw [if_neg h]; exact ⟨Or.inl, fun h' => h'.elim id (fun h' => absurd h' h)⟩
 
-/-- The word of one: zero exactly where the flag is its code. -/
-theorem post_den (μ : Nat) (cd : Call) (ctx : Trie Nat) (r d c : Nat) :
-    (E.op1 .iszero (.op2 .eq (.var d) (.num c))).den μ cd ctx r = if val ctx d = c then 0 else 1 := by
-  have h2 : (E.op1 .iszero (.op2 .eq (.var d) (.num c))).den μ cd ctx r = wiszero (weq (val ctx d) c) := by
-    simp only [E.den, un, bin]; rfl
-  rw [h2]; unfold wiszero weq
-  by_cases h : val ctx d = c
-  · rw [if_pos h, if_pos h, if_neg (by decide)]
-  · rw [if_neg h, if_neg h, if_pos rfl]
+theorem sideOn_false (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) (u : Option E) (d : Nat) :
+    onOf μ cd (sideOn u (.var d) false) ctx r = 0 ↔ onOf μ cd u ctx r = 0 ∨ val ctx d ≠ 0 := by
+  cases u with
+  | none =>
+    show (E.op1 .iszero (.var d)).den μ cd ctx r = 0 ↔ (1 : Nat) = 0 ∨ val ctx d ≠ 0
+    have hv : (E.op1 .iszero (.var d)).den μ cd ctx r = wiszero (val ctx d) := by
+      simp only [E.den, un]; rfl
+    rw [hv, wiszero_zero]
+    exact ⟨Or.inr, fun h => h.elim (fun h => absurd h (by decide)) id⟩
+  | some w =>
+    show (E.ite (.var d) (.num 0) w).den μ cd ctx r = 0 ↔ w.den μ cd ctx r = 0 ∨ val ctx d ≠ 0
+    have hv : (E.ite (.var d) (.num 0) w).den μ cd ctx r = if val ctx d = 0 then w.den μ cd ctx r else 0 := by
+      simp only [E.den, choose]; rfl
+    rw [hv]
+    by_cases h : val ctx d = 0
+    · rw [if_pos h]; exact ⟨Or.inl, fun h' => h'.elim id (fun h' => absurd h h')⟩
+    · rw [if_neg h]; exact ⟨fun _ => Or.inr h, fun _ => rfl⟩
 
-/-- A flag below every code left passes them all. -/
-theorem posts_pass (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (g : E → E) (d : Nat) (t : Prog) (ctx : Trie Nat) (D : Nat)
-    (hon : ∀ q, (g q).den μ cd ctx r = q.den μ cd ctx r) : ∀ (l : List (List Nat)) (j : Nat), val ctx d < j + 2 →
-      (posts g d l j t).out μ cd F ctx D r = t.out μ cd F ctx D r
-  | [], _, _ => rfl
-  | data :: l, j, hv => by
-      have hne : ¬ val ctx d = j + 2 := by omega
-      simp only [posts, Prog.out]
-      rw [hon, post_den, if_neg hne]
-      show (if (1 : Nat) = 0 then _ else _) = _
-      rw [if_neg (by decide)]
-      exact posts_pass μ cd F r g d t ctx D hon l (j + 1) (by omega)
+/-- A loop that may fail does what follows it where it does not revert,
+    and reverts with what it raises. -/
+theorem loopE_none {μ : Nat} {cd : Call} {F : Fns} {count : E} {init cw cr : List E} {datas : List (List Nat)}
+    {under : Option E} {body rest : Prog} {ctx : Trie Nat} {d r : Nat}
+    (h : raised (mayOf μ cd count init cw cr datas
+      (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) ctx r) (onOf μ cd under ctx r) = none) :
+    (Prog.loopE count init cw cr datas under body rest).out μ cd F ctx d r =
+      rest.out μ cd F (puts ctx d (ended init.length (mayOf μ cd count init cw cr datas
+        (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) ctx r))) (d + init.length) r := by
+  simp only [Prog.out, h]
 
-/-- A flag that is an error's code raises that error. -/
-theorem posts_hit (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (g : E → E) (d : Nat) (t : Prog) (ctx : Trie Nat) (D : Nat)
-    (hon : ∀ q, (g q).den μ cd ctx r = q.den μ cd ctx r) : ∀ (l : List (List Nat)) (j : Nat) (e : List Nat),
-      idxOf e l < l.length → val ctx d = idxOf e l + j + 2 → (posts g d l j t).out μ cd F ctx D r = .reverts e
-  | [], _, _, h, _ => by simp only [List.length_nil, Nat.not_lt_zero] at h
-  | data :: l, j, e, hi, hv => by
-      simp only [posts, Prog.out]
-      rw [hon, post_den]
-      cases hb : (data == e) with
-      | true =>
-        have hde : data = e := eq_of_beq hb
-        simp only [idxOf, hb, cond_true, Nat.zero_add] at hv
-        rw [if_pos hv, hde]
-        show (if (0 : Nat) = 0 then _ else _) = _
-        rw [if_pos rfl]
-      | false =>
-        simp only [idxOf, hb, cond_false, List.length_cons] at hi hv
-        have hne : ¬ val ctx d = j + 2 := by omega
-        rw [if_neg hne]
-        show (if (1 : Nat) = 0 then _ else _) = _
-        rw [if_neg (by decide)]
-        exact posts_hit μ cd F r g d t ctx D hon l (j + 1) e (by omega) (by omega)
+theorem loopE_some {μ : Nat} {cd : Call} {F : Fns} {count : E} {init cw cr : List E} {datas : List (List Nat)}
+    {under : Option E} {body rest : Prog} {ctx : Trie Nat} {d r : Nat} {data : List Nat}
+    (h : raised (mayOf μ cd count init cw cr datas
+      (fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) ctx r) (onOf μ cd under ctx r) = some data) :
+    (Prog.loopE count init cw cr datas under body rest).out μ cd F ctx d r = .reverts data := by
+  simp only [Prog.out, h]
+
+/-- A loop asked about under a word that is zero reverts nothing. -/
+theorem raised_off (may : Except (List Nat) (List Nat)) : raised may 0 = none := by
+  cases may <;> rfl
 
 /-- OFF. Under a test that does not take it, a side's requirements ask
     nothing: its items are its bindings. -/
 theorem items_off (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
-    ∀ (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (g : E → E) (tail : Prog),
+    ∀ (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (g : E → E) (u : Option E) (tail : Prog),
       p.fits false B fs d = true → Inv B d ctx → FactsOk μ cd r fs d ctx →
-      (∀ ctx' q, Ext d ctx ctx' → (g q).den μ cd ctx' r = 1) →
-      (p.items g d tail).out μ cd F ctx d r = tail.out μ cd F (p.flat μ cd F ctx d r) (d + p.width) r := by
+      (∀ ctx' q, Ext d ctx ctx' → (g q).den μ cd ctx' r = 1 ∧ onOf μ cd u ctx' r = 0) →
+      (p.items g u d tail).out μ cd F ctx d r = tail.out μ cd F (p.flat μ cd F ctx d r) (d + p.width) r := by
   induction p with
-  | ret outs => intro B fs d ctx g tail _ _ _ _; rfl
+  | ret outs => intro B fs d ctx g u tail _ _ _ _; rfl
   | let_ a b ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     have x := Ext.put d ctx (a.den μ cd ctx r) (Nat.le_refl d)
-    rw [ih _ fs (d + 1) _ g tail hfit (bput_inv hi _ _ (hi_sound μ cd r hi a)) (hf.ext x (Nat.le_succ _))
+    rw [ih _ fs (d + 1) _ g u tail hfit (bput_inv hi _ _ (hi_sound μ cd r hi a)) (hf.ext x (Nat.le_succ _))
       (fun ctx' q hx => hoff ctx' q (x.trans hx (Nat.le_succ _))),
       show d + (1 + b.width) = d + 1 + b.width by omega]
   | nat o x a b rest ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     have hn := natE_den μ cd r hi hf o x a b hfit.1
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     rw [hn.1]
     have x := Ext.put d ctx (o.den (a.den μ cd ctx r) (b.den μ cd ctx r)) (Nat.le_refl d)
-    rw [ih _ fs (d + 1) _ g tail hfit.2
+    rw [ih _ fs (d + 1) _ g u tail hfit.2
       (bput_inv hi (some _) _ (fun h hh => by have := Option.some.inj hh; subst this; exact hn.2))
       (hf.ext x (Nat.le_succ _)) (fun ctx' q hx => hoff ctx' q (x.trans hx (Nat.le_succ _))),
       show d + (1 + rest.width) = d + 1 + rest.width by omega]
   | req c data b ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits, cond_false] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
-    rw [hoff ctx _ (Ext.refl d ctx)]
+    rw [(hoff ctx _ (Ext.refl d ctx)).1]
     show (if (1 : Nat) = 0 then _ else _) = _
     rw [if_neg (by decide)]
-    exact ih B fs d ctx g tail hfit hi hf hoff
+    exact ih B fs d ctx g u tail hfit hi hf hoff
   | need c data b ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits, cond_false] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
-    rw [hoff ctx _ (Ext.refl d ctx)]
+    rw [(hoff ctx _ (Ext.refl d ctx)).1]
     show (if (1 : Nat) = 0 then _ else _) = _
     rw [if_neg (by decide)]
-    exact ih B fs d ctx g tail hfit hi hf hoff
+    exact ih B fs d ctx g u tail hfit hi hf hoff
   | join c a b m rest iha ihb ihr =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     obtain ⟨⟨⟨⟨⟨⟨fa, la⟩, _⟩, fb⟩, lb⟩, _⟩, fr⟩ := hfit
     have la := Nat.eq_of_beq_eq_true la
@@ -1410,26 +1375,28 @@ theorem items_off (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     have xb : Ext d ctx (jeb μ cd F c a b ctx d r) := xa.trans (flat_ext μ cd F r b _ _) (by omega)
     have xz : Ext d ctx (jez μ cd F c a b ctx d r) := xb.trans (binds_ext μ cd r _ _ _ (Nat.le_refl _)) (by omega)
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
-    rw [iha _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ fa i0 f0
-        (fun ctx' q hx => hoff ctx' _ (x0.trans hx (Nat.le_succ _))),
-      ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) _ _ fb ia fa'
-        (fun ctx' q hx => hoff ctx' _ (xa.trans hx (by omega))),
+    rw [iha _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ fa i0 f0
+        (fun ctx' q hx => ⟨(hoff ctx' _ (x0.trans hx (Nat.le_succ _))).1,
+          (sideOn_true μ cd ctx' r u d).mpr (Or.inl (hoff ctx' q (x0.trans hx (Nat.le_succ _))).2)⟩),
+      ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) _ _ _ fb ia fa'
+        (fun ctx' q hx => ⟨(hoff ctx' _ (xa.trans hx (by omega))).1,
+          (sideOn_false μ cd ctx' r u d).mpr (Or.inl (hoff ctx' q (xa.trans hx (by omega))).2)⟩),
       lets_out, zipIte_length _ _ _ m la lb,
-      ihr _ fs (d + 1 + a.width + b.width + m) (jez μ cd F c a b ctx d r) g tail fr iz fz
+      ihr _ fs (d + 1 + a.width + b.width + m) (jez μ cd F c a b ctx d r) g u tail fr iz fz
         (fun ctx' q hx => hoff ctx' q (xz.trans hx (by omega))),
       show d + (1 + a.width + b.width + m + rest.width) = d + 1 + a.width + b.width + m + rest.width by omega]
   | loop count init ws cw cr body rest ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     have x := Ext.puts d ctx (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
       fun c t => body.tupOf μ cd F init.length c (init.length + cw.length + cr.length) t) (Nat.le_refl d)
     rw [show d + (init.length + rest.width) = d + init.length + rest.width by omega]
-    exact ih B fs _ _ g tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    exact ih B fs _ _ g u tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hoff ctx' q (x.trans hx (Nat.le_add_right _ _)))
   | forl count init ws cw cr body rest _ ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     have x := Ext.puts d ctx (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
@@ -1437,26 +1404,27 @@ theorem items_off (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       fun c t => (body.bodyProg (init.length + cw.length + cr.length)).tupOf μ cd F init.length c
         (init.length + cw.length + cr.length) t) (Nat.le_refl d)
     rw [show d + (init.length + rest.width) = d + init.length + rest.width by omega]
-    exact ih B fs _ _ g tail hfit.2 (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    exact ih B fs _ _ g u tail hfit.2 (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hoff ctx' q (x.trans hx (Nat.le_add_right _ _)))
-  | fore count init ws cw cr codes body rest _ ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+  | fore count init cw cr body rest _ ih =>
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits, Bool.and_eq_true] at hfit
-    simp only [Dp.items, Prog.out, Dp.flat, Dp.width, List.length_cons]
-    have x := Ext.puts d ctx (foreTup μ cd F count init cw cr codes body ctx r) (Nat.le_refl d)
-    rw [show d + (init.length + 1 + rest.width) = d + (init.length + 1) + rest.width by omega]
-    show (posts g d codes 0 (rest.items g (d + (init.length + 1)) tail)).out μ cd F
-      (puts ctx d (foreTup μ cd F count init cw cr codes body ctx r)) (d + (init.length + 1)) r = _
-    rw [posts_off μ cd F r g d _ _ _ (fun q => hoff _ q x) codes 0]
-    exact ih B fs _ _ g tail hfit.2 (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    simp only [Dp.items, Dp.flat, Dp.width]
+    have x := Ext.puts d ctx (ended init.length (foreMay μ cd F count init cw cr body ctx r)) (Nat.le_refl d)
+    have hr : raised (mayOf μ cd count init cw cr (body.datas (init.length + cw.length + cr.length))
+        (fun c t => (body.turnProg (init.length + cw.length + cr.length)).den μ cd F c
+          (init.length + cw.length + cr.length) t) ctx r) (onOf μ cd u ctx r) = none := by
+      rw [(hoff ctx (.num 0) (Ext.refl d ctx)).2]; exact raised_off _
+    rw [loopE_none hr, show d + (init.length + rest.width) = d + init.length + rest.width by omega]
+    exact ih B fs _ _ g u tail hfit.2 (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hoff ctx' q (x.trans hx (Nat.le_add_right _ _)))
   | call idx args m rest ih =>
-    intro B fs d ctx g tail hfit hi hf hoff
+    intro B fs d ctx g u tail hfit hi hf hoff
     simp only [Dp.fits] at hfit
     simp only [Dp.items, Prog.out, Dp.flat, Dp.width]
     have x := Ext.puts d ctx (F idx (denOuts μ cd args ctx r)) (Nat.le_refl d)
     rw [show d + (m + rest.width) = d + m + rest.width by omega]
-    exact ih B fs _ _ g tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    exact ih B fs _ _ g u tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hoff ctx' q (x.trans hx (Nat.le_add_right _ _)))
 
 theorem lets_tupOf (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (t : Prog) :
@@ -1469,33 +1437,33 @@ theorem lets_tupOf (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (t : Prog) :
 
 /-- A turn's items leave the variables the body's bindings do. -/
 theorem plain_tup (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (p : Dp) :
-    ∀ (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (g : E → E) (tail : Prog),
+    ∀ (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (g : E → E) (u : Option E) (tail : Prog),
       p.plain = true → p.fits false B fs d = true → Inv B d ctx → FactsOk μ cd r fs d ctx →
-      (p.items g d tail).tupOf μ cd F k ctx d r = tail.tupOf μ cd F k (p.flat μ cd F ctx d r) (d + p.width) r := by
+      (p.items g u d tail).tupOf μ cd F k ctx d r = tail.tupOf μ cd F k (p.flat μ cd F ctx d r) (d + p.width) r := by
   induction p with
-  | ret outs => intro B fs d ctx g tail _ _ _ _; rfl
+  | ret outs => intro B fs d ctx g u tail _ _ _ _; rfl
   | let_ a b ih =>
-    intro B fs d ctx g tail hp hfit hi hf
+    intro B fs d ctx g u tail hp hfit hi hf
     simp only [Dp.fits] at hfit
     simp only [Dp.plain] at hp
     simp only [Dp.items, Prog.tupOf, Dp.flat, Dp.width]
-    rw [ih _ fs (d + 1) _ g tail hp hfit (bput_inv hi _ _ (hi_sound μ cd r hi a))
+    rw [ih _ fs (d + 1) _ g u tail hp hfit (bput_inv hi _ _ (hi_sound μ cd r hi a))
         (hf.ext (Ext.put d ctx _ (Nat.le_refl d)) (Nat.le_succ _)),
       show d + (1 + b.width) = d + 1 + b.width by omega]
   | nat o x a b rest ih =>
-    intro B fs d ctx g tail hp hfit hi hf
+    intro B fs d ctx g u tail hp hfit hi hf
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     simp only [Dp.plain] at hp
     have hn := natE_den μ cd r hi hf o x a b hfit.1
     simp only [Dp.items, Prog.tupOf, Dp.flat, Dp.width]
-    rw [hn.1, ih _ fs (d + 1) _ g tail hp hfit.2
+    rw [hn.1, ih _ fs (d + 1) _ g u tail hp hfit.2
         (bput_inv hi (some _) _ (fun h hh => by have := Option.some.inj hh; subst this; exact hn.2))
         (hf.ext (Ext.put d ctx _ (Nat.le_refl d)) (Nat.le_succ _)),
       show d + (1 + rest.width) = d + 1 + rest.width by omega]
-  | req c data b _ => intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
-  | need c data b _ => intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
+  | req c data b _ => intro _ _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
+  | need c data b _ => intro _ _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
   | join c a b m rest iha ihb ihr =>
-    intro B fs d ctx g tail hp hfit hi hf
+    intro B fs d ctx g u tail hp hfit hi hf
     simp only [Dp.plain, Bool.and_eq_true] at hp
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     obtain ⟨⟨⟨⟨⟨⟨fa, la⟩, _⟩, fb⟩, lb⟩, _⟩, fr⟩ := hfit
@@ -1503,22 +1471,22 @@ theorem plain_tup (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (p : Dp) :
     have lb := Nat.eq_of_beq_eq_true lb
     obtain ⟨⟨i0, f0⟩, ⟨ia, fa'⟩, _, iz, fz⟩ := join_good μ cd F r c a b m hi hf fa la fb lb
     simp only [Dp.items, Prog.tupOf, Dp.flat, Dp.width]
-    rw [iha _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ hp.1.1 fa i0 f0,
-      ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) _ _ hp.1.2 fb ia fa',
+    rw [iha _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ hp.1.1 fa i0 f0,
+      ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) _ _ _ hp.1.2 fb ia fa',
       lets_tupOf, zipIte_length _ _ _ m la lb,
-      ihr _ fs (d + 1 + a.width + b.width + m) (jez μ cd F c a b ctx d r) g tail hp.2 fr iz fz,
+      ihr _ fs (d + 1 + a.width + b.width + m) (jez μ cd F c a b ctx d r) g u tail hp.2 fr iz fz,
       show d + (1 + a.width + b.width + m + rest.width) = d + 1 + a.width + b.width + m + rest.width by omega]
-  | loop count init ws cw cr body rest _ => intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
-  | forl count init ws cw cr body rest _ _ => intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
-  | fore count init ws cw cr codes body rest _ _ =>
-    intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
+  | loop count init ws cw cr body rest _ => intro _ _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
+  | forl count init ws cw cr body rest _ _ => intro _ _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
+  | fore count init cw cr body rest _ _ =>
+    intro _ _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
   | call idx args m rest ih =>
-    intro B fs d ctx g tail hp hfit hi hf
+    intro B fs d ctx g u tail hp hfit hi hf
     simp only [Dp.fits] at hfit
     simp only [Dp.plain] at hp
     simp only [Dp.items, Prog.tupOf, Dp.flat, Dp.width]
     have x := Ext.puts d ctx (F idx (denOuts μ cd args ctx r)) (Nat.le_refl d)
-    rw [ih B fs _ _ g tail hp hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _)),
+    rw [ih B fs _ _ g u tail hp hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _)),
       show d + (m + rest.width) = d + m + rest.width by omega]
 
 /-- A turn does what follows it, of what it gives and the variables its
@@ -1571,7 +1539,7 @@ theorem plain_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       exact hrest
   | loop count init ws cw cr body rest _ => intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
   | forl count init ws cw cr body rest _ _ => intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
-  | fore count init ws cw cr codes body rest _ _ =>
+  | fore count init cw cr body rest _ _ =>
     intro _ _ _ _ _ _ hp; simp only [Dp.plain, Bool.false_eq_true] at hp
   | call idx args m rest ih =>
     intro B fs d ctx α K hp hfit
@@ -1734,84 +1702,13 @@ theorem for_turns (μ : Nat) (cd : Call) (F : Fns) (body : Dp) (count : E) (init
       show denTup μ cd init.length body.outs (body.flat μ cd F
           (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)))
           (init.length + cw.length + cr.length) t) t =
-        (body.items (fun q => q) (init.length + cw.length + cr.length) (.ret body.outs)).tupOf μ cd F init.length
+        (body.items (fun q => q) none (init.length + cw.length + cr.length) (.ret body.outs)).tupOf μ cd F init.length
           (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)))
           (init.length + cw.length + cr.length) t
-      rw [plain_tup μ cd F init.length t body _ _ _ _ (fun q => q) _ hp hfit hI hF]
+      rw [plain_tup μ cd F init.length t body _ _ _ _ (fun q => q) none _ hp hfit hI hF]
       rfl) _ _ (Nat.le_refl _))
 
 /-! ### A `for` that may break or raise -/
-
-/-- A tuple with a word before it, and the two parts of one. -/
-def Tup.cons : (k : Nat) → Nat → Tup k → Tup (k + 1)
-  | 0, a, _ => a
-  | _ + 1, a, s => (a, s)
-
-def Tup.head : (k : Nat) → Tup (k + 1) → Nat
-  | 0, a => a
-  | _ + 1, s => s.1
-
-def Tup.tail : (k : Nat) → Tup (k + 1) → Tup k
-  | 0, _ => ()
-  | _ + 1, s => s.2
-
-theorem untup_cons : ∀ (k a : Nat) (s : Tup k), untup (k + 1) (Tup.cons k a s) = a :: untup k s
-  | 0, _, _ => rfl
-  | _ + 1, _, _ => rfl
-
-theorem cons_eta : ∀ (k : Nat) (x : Tup (k + 1)), Tup.cons k (Tup.head k x) (Tup.tail k x) = x
-  | 0, _ => rfl
-  | _ + 1, _ => rfl
-
-theorem head_cons : ∀ (k a : Nat) (s : Tup k), Tup.head k (Tup.cons k a s) = a
-  | 0, _, _ => rfl
-  | _ + 1, _, _ => rfl
-
-theorem tail_cons : ∀ (k a : Nat) (s : Tup k), Tup.tail k (Tup.cons k a s) = s
-  | 0, _, _ => rfl
-  | _ + 1, _, _ => rfl
-
-theorem tup_cons : ∀ (k a : Nat) (l : List Nat), tup (k + 1) (a :: l) = Tup.cons k a (tup k l)
-  | 0, _, _ => rfl
-  | _ + 1, _, _ => rfl
-
-theorem tup_untup : ∀ (k : Nat) (s : Tup k), tup k (untup k s) = s
-  | 0, _ => rfl
-  | 1, _ => rfl
-  | k + 2, s => by
-      show (s.1, tup (k + 1) (untup (k + 1) s.2)) = s
-      rw [tup_untup (k + 1) s.2]
-      rfl
-
-theorem varsFrom_length : ∀ (n i : Nat), (varsFrom i n).length = n
-  | 0, _ => rfl
-  | n + 1, i => by simp only [varsFrom, List.length_cons, varsFrom_length n (i + 1)]
-
-/-- A choice of each pair is one list or the other. -/
-theorem denOuts_zipIte (μ : Nat) (cd : Call) (r : Nat) (ctx : Trie Nat) (t : E) : ∀ (xs ys : List E),
-    xs.length = ys.length →
-    denOuts μ cd (zipIte t xs ys) ctx r =
-      if t.den μ cd ctx r = 0 then denOuts μ cd ys ctx r else denOuts μ cd xs ctx r
-  | [], [], _ => by simp only [zipIte, denOuts, ite_self]
-  | [], _ :: _, h => by simp only [List.length_nil, List.length_cons] at h; omega
-  | _ :: _, [], h => by simp only [List.length_nil, List.length_cons] at h; omega
-  | x :: xs, y :: ys, h => by
-      have ih := denOuts_zipIte μ cd r ctx t xs ys (by simp only [List.length_cons] at h; omega)
-      simp only [zipIte, denOuts, ih, E.den, choose]
-      by_cases hz : t.den μ cd ctx r = 0
-      · simp only [if_pos hz]
-      · simp only [if_neg hz]
-
-theorem denOuts_vars (μ : Nat) (cd : Call) (r : Nat) (ctx : Trie Nat) : ∀ (l : List Nat) (i : Nat),
-    (∀ j, j < l.length → val ctx (i + j) = nth l j) → denOuts μ cd (varsFrom i l.length) ctx r = l
-  | [], _, _ => rfl
-  | v :: l, i, h => by
-      simp only [List.length_cons, varsFrom, denOuts]
-      rw [evar_den, denOuts_vars μ cd r ctx l (i + 1) (fun j hj => by
-        have := h (j + 1) (by simp only [List.length_cons]; omega)
-        rw [show i + 1 + j = i + (j + 1) by omega]; exact this)]
-      have := h 0 (by simp only [List.length_cons]; omega)
-      rw [Nat.add_zero] at this; rw [this]; rfl
 
 /-- An expression of variables below `lim` is the same wherever they are. -/
 theorem under_ext (μ : Nat) (cd : Call) {lim : Nat} {ctx ctx' : Trie Nat} (r : Nat) (hx : Ext lim ctx ctx') :
@@ -1824,65 +1721,6 @@ theorem under_ext (μ : Nat) (cd : Call) {lim : Nat} {ctx ctx' : Trie Nat} (r : 
     simp only [E.under, Nat.blt_eq] at h
     exact ⟨by rw [evar_den, evar_den, hx.val h], by simp only [E.dens]⟩
   | _ => intro h; simp_all [E.under, E.den, E.dens]
-
-/-- A state whose turns leave it as it is, is what the loop ends in. -/
-theorem iterate_frozen {τ : Type} (G : Nat → τ → τ) (x : τ) (h : ∀ t, G t x = x) : ∀ (n : Nat), iterate n x G = x
-  | 0 => rfl
-  | n + 1 => by
-      show iterate n (G (n + 1) x) G = x
-      rw [h]; exact iterate_frozen G x h n
-
-/-- FLAG. A loop that may break or raise, as one that runs every turn on a
-    flag and its state: where the flag is set a turn changes nothing, and
-    where it is not, the turn sets it as the first ended. -/
-theorem loopExc_flag {ε σ τ : Type} (f : Nat → σ → Except ε (ForInStep σ)) (G : Nat → τ → τ)
-    (mk : Nat → σ → τ) (fl : τ → Nat) (st : τ → σ) (code : ε → Nat) (P : ε → Prop)
-    (hfl : ∀ a s, fl (mk a s) = a) (hst : ∀ a s, st (mk a s) = s) (hmk : ∀ x, mk (fl x) (st x) = x)
-    (hstop : ∀ t a s, a ≠ 0 → G t (mk a s) = mk a s)
-    (he : ∀ t s e, f t s = .error e → fl (G t (mk 0 s)) = code e ∧ code e ≠ 0 ∧ P e)
-    (hy : ∀ t s s', f t s = .ok (.yield s') → G t (mk 0 s) = mk 0 s')
-    (hd : ∀ t s s', f t s = .ok (.done s') → G t (mk 0 s) = mk 1 s') :
-    ∀ (n : Nat) (s : σ),
-      (∀ e, loopExc f n s = .error e → fl (iterate n (mk 0 s) G) = code e ∧ P e) ∧
-      (∀ s', loopExc f n s = .ok s' → fl (iterate n (mk 0 s) G) ≤ 1 ∧ st (iterate n (mk 0 s) G) = s')
-  | 0, s => by
-      refine ⟨fun e h => ?_, fun s' h => ?_⟩
-      · simp only [loopExc, reduceCtorEq] at h
-      · simp only [loopExc, Except.ok.injEq] at h
-        subst h
-        show fl (mk 0 s) ≤ 1 ∧ st (mk 0 s) = s
-        rw [hfl, hst]; exact ⟨Nat.zero_le _, rfl⟩
-  | n + 1, s => by
-      show (∀ e, loopExc f (n + 1) s = .error e → fl (iterate n (G (n + 1) (mk 0 s)) G) = code e ∧ P e) ∧
-        (∀ s', loopExc f (n + 1) s = .ok s' →
-          fl (iterate n (G (n + 1) (mk 0 s)) G) ≤ 1 ∧ st (iterate n (G (n + 1) (mk 0 s)) G) = s')
-      cases hf : f (n + 1) s with
-      | error e =>
-        have ⟨h1, h2, h3⟩ := he _ _ _ hf
-        have hfz : iterate n (G (n + 1) (mk 0 s)) G = G (n + 1) (mk 0 s) :=
-          iterate_frozen G _ (fun t => by
-            rw [← hmk (G (n + 1) (mk 0 s))]; exact hstop t _ _ (by rw [h1]; exact h2)) n
-        rw [hfz]
-        refine ⟨fun e' h => ?_, fun s' h => ?_⟩
-        · simp only [loopExc, hf, Except.error.injEq] at h
-          subst h; exact ⟨h1, h3⟩
-        · simp only [loopExc, hf, reduceCtorEq] at h
-      | ok stp =>
-        cases stp with
-        | done s1 =>
-          have hfz : iterate n (mk 1 s1) G = mk 1 s1 := iterate_frozen G _ (fun t => hstop t 1 s1 (by decide)) n
-          rw [hd _ _ _ hf, hfz]
-          refine ⟨fun e' h => ?_, fun s' h => ?_⟩
-          · simp only [loopExc, hf, reduceCtorEq] at h
-          · simp only [loopExc, hf, Except.ok.injEq] at h
-            subst h
-            rw [hfl, hst]; exact ⟨Nat.le_refl _, rfl⟩
-        | yield s1 =>
-          rw [hy _ _ _ hf]
-          have ih := loopExc_flag f G mk fl st code P hfl hst hmk hstop he hy hd n s1
-          refine ⟨fun e' h => ih.1 e' ?_, fun s' h => ih.2 s' ?_⟩
-          · simp only [loopExc, hf] at h; exact h
-          · simp only [loopExc, hf] at h; exact h
 
 /-- The first error a turn raises, in the order its requirements are asked. -/
 def Dp.err (μ : Nat) (cd : Call) : Dp → Fns → Trie Nat → Nat → Nat → Option (List Nat)
@@ -1974,7 +1812,7 @@ theorem scoped_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
         exact hrest
   | loop count init ws cw cr body rest _ => intro _ _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | forl count init ws cw cr body rest _ _ => intro _ _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
-  | fore count init ws cw cr codes body rest _ _ =>
+  | fore count init cw cr body rest _ _ =>
     intro _ _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | call idx args m rest ih =>
     intro B fs d ctx α K hs hfit
@@ -1983,129 +1821,108 @@ theorem scoped_run (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     simp only [Dp.run, Dp.outs, Dp.flat, Dp.err]
     exact ih B fs _ _ α K hs hfit
 
-/-- An error a turn raises is among the loop's. -/
-theorem err_coded (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (codes : List (List Nat)) (p : Dp) :
-    ∀ (ctx : Trie Nat) (d : Nat) (e : List Nat), p.coded codes = true → p.err μ cd F ctx d r = some e →
-      idxOf e codes < codes.length := by
-  induction p with
-  | ret outs => intro ctx d e _ h; simp only [Dp.err, reduceCtorEq] at h
-  | let_ a b ih => intro ctx d e hc h; simp only [Dp.coded] at hc; simp only [Dp.err] at h; exact ih _ _ e hc h
-  | nat o x a b rest ih =>
-    intro ctx d e hc h; simp only [Dp.coded] at hc; simp only [Dp.err] at h; exact ih _ _ e hc h
-  | req c data b ih =>
-    intro ctx d e hc h
-    simp only [Dp.coded, Bool.and_eq_true, Nat.blt_eq] at hc
-    simp only [Dp.err] at h
-    by_cases hh : c.holds μ cd ctx r
-    · rw [if_pos hh] at h; have := Option.some.inj h; subst this; exact hc.1
-    · rw [if_neg hh] at h; exact ih _ _ e hc.2 h
-  | need c data b ih =>
-    intro ctx d e hc h
-    simp only [Dp.coded, Bool.and_eq_true, Nat.blt_eq] at hc
-    simp only [Dp.err] at h
-    by_cases hh : c.holds μ cd ctx r
-    · rw [if_pos hh] at h; exact ih _ _ e hc.2 h
-    · rw [if_neg hh] at h; have := Option.some.inj h; subst this; exact hc.1
-  | join c a b m rest iha ihb ihr =>
-    intro ctx d e hc h
-    simp only [Dp.coded, Bool.and_eq_true] at hc
-    simp only [Dp.err] at h
-    by_cases hh : c.holds μ cd ctx r
-    · simp only [if_pos hh] at h
-      cases ha : a.err μ cd F (jc0 μ cd c ctx d r) (d + 1) r with
-      | some e' => rw [ha] at h; have := Option.some.inj h; subst this; exact iha _ _ _ hc.1.1 ha
-      | none => rw [ha] at h; exact ihr _ _ e hc.2 h
-    · simp only [if_neg hh] at h
-      cases hb : b.err μ cd F (jea μ cd F c a ctx d r) (d + 1 + a.width) r with
-      | some e' => rw [hb] at h; have := Option.some.inj h; subst this; exact ihb _ _ _ hc.1.2 hb
-      | none => rw [hb] at h; exact ihr _ _ e hc.2 h
-  | loop count init ws cw cr body rest _ => intro ctx d e _ h; simp only [Dp.err, reduceCtorEq] at h
-  | forl count init ws cw cr body rest _ _ => intro ctx d e _ h; simp only [Dp.err, reduceCtorEq] at h
-  | fore count init ws cw cr codes' body rest _ _ => intro ctx d e _ h; simp only [Dp.err, reduceCtorEq] at h
-  | call idx args m rest ih =>
-    intro ctx d e hc h; simp only [Dp.coded] at hc; simp only [Dp.err] at h; exact ih _ _ e hc h
+/-- The bytes of the first requirement whose word is zero. -/
+def firstBad : List (Nat × List Nat) → Option (List Nat)
+  | [] => none
+  | (v, data) :: l => if v = 0 then some data else firstBad l
 
-/-- Under a test that does not take it a side sets no flag. -/
-theorem evt_off (μ : Nat) (cd : Call) (r : Nat) (codes : List (List Nat)) (fin : Trie Nat) (p : Dp) :
-    ∀ (g : E → E) (d : Nat) (z : E), (∀ q, (g q).den μ cd fin r = 1) →
-      (p.evt codes g d z).den μ cd fin r = z.den μ cd fin r := by
-  induction p with
-  | ret outs => intro g d z _; rfl
-  | let_ a b ih => intro g d z h; simp only [Dp.evt]; exact ih g _ z h
-  | nat o x a b rest ih => intro g d z h; simp only [Dp.evt]; exact ih g _ z h
-  | req c data b ih =>
-    intro g d z h
-    simp only [Dp.evt, E.den, h, choose]
-    rw [if_neg (by decide)]; exact ih g d z h
-  | need c data b ih =>
-    intro g d z h
-    simp only [Dp.evt, E.den, h, choose]
-    rw [if_neg (by decide)]; exact ih g d z h
-  | join c a b m rest iha ihb ihr =>
-    intro g d z h
-    simp only [Dp.evt]
-    rw [iha _ _ _ (fun q => h _), ihb _ _ _ (fun q => h _)]
-    exact ihr g _ z h
-  | loop count init ws cw cr body rest _ => intro g d z _; rfl
-  | forl count init ws cw cr body rest _ _ => intro g d z _; rfl
-  | fore count init ws cw cr codes' body rest _ _ => intro g d z _; rfl
-  | call idx args m rest ih => intro g d z h; simp only [Dp.evt]; exact ih g _ z h
+theorem firstBad_append : ∀ (l l' : List (Nat × List Nat)),
+    firstBad (l ++ l') =
+      match firstBad l with
+      | some e => some e
+      | none => firstBad l'
+  | [], _ => rfl
+  | (v, data) :: l, l' => by
+      simp only [List.cons_append, firstBad]
+      by_cases h : v = 0
+      · rw [if_pos h, if_pos h]
+      · rw [if_neg h, if_neg h]; exact firstBad_append l l'
 
-/-- The flag a turn sets is the code of its first error, and `z` where it
-    has none: read where every binding of the turn is made. -/
-theorem evt_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (codes : List (List Nat)) (fin : Trie Nat) (p : Dp) :
-    ∀ (g : E → E) (d : Nat) (ctx : Trie Nat) (z : E), p.scoped d = true →
+/-- The words of some requirements, where every binding of the turn is made. -/
+def evAsks (μ : Nat) (cd : Call) (fin : Trie Nat) (r : Nat) (l : List (E × List Nat)) : List (Nat × List Nat) :=
+  l.map fun q => (q.1.den μ cd fin r, q.2)
+
+theorem evAsks_cons (μ : Nat) (cd : Call) (fin : Trie Nat) (r : Nat) (e : E) (data : List Nat) (l : List (E × List Nat)) :
+    evAsks μ cd fin r ((e, data) :: l) = (e.den μ cd fin r, data) :: evAsks μ cd fin r l := rfl
+
+theorem evAsks_append (μ : Nat) (cd : Call) (fin : Trie Nat) (r : Nat) (l l' : List (E × List Nat)) :
+    evAsks μ cd fin r (l ++ l') = evAsks μ cd fin r l ++ evAsks μ cd fin r l' := by
+  simp only [evAsks, List.map_append]
+
+/-- Under a test that does not take it a side's requirements all pass. -/
+theorem asks_off (μ : Nat) (cd : Call) (r : Nat) (fin : Trie Nat) (p : Dp) :
+    ∀ (g : E → E) (d : Nat), (∀ q, (g q).den μ cd fin r = 1) →
+      firstBad (evAsks μ cd fin r (p.asks g d)) = none := by
+  induction p with
+  | ret outs => intro g d _; rfl
+  | let_ a b ih => intro g d h; simp only [Dp.asks]; exact ih g _ h
+  | nat o x a b rest ih => intro g d h; simp only [Dp.asks]; exact ih g _ h
+  | req c data b ih =>
+    intro g d h
+    simp only [Dp.asks, evAsks_cons, firstBad, h]
+    rw [if_neg (by decide)]; exact ih g d h
+  | need c data b ih =>
+    intro g d h
+    simp only [Dp.asks, evAsks_cons, firstBad, h]
+    rw [if_neg (by decide)]; exact ih g d h
+  | join c a b m rest iha ihb ihr =>
+    intro g d h
+    simp only [Dp.asks, evAsks_append, firstBad_append, iha _ _ (fun q => h _), ihb _ _ (fun q => h _), ihr g _ h]
+  | loop count init ws cw cr body rest _ => intro g d _; rfl
+  | forl count init ws cw cr body rest _ _ => intro g d _; rfl
+  | fore count init cw cr body rest _ _ => intro g d _; rfl
+  | call idx args m rest ih => intro g d h; simp only [Dp.asks]; exact ih g _ h
+
+/-- The first of a turn's requirements whose word is zero is the first
+    error the turn raises: read where every binding of the turn is made. -/
+theorem asks_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (fin : Trie Nat) (p : Dp) :
+    ∀ (g : E → E) (d : Nat) (ctx : Trie Nat), p.scoped d = true →
       Ext (d + p.width) (p.flat μ cd F ctx d r) fin → (∀ q, (g q).den μ cd fin r = q.den μ cd fin r) →
-      (p.evt codes g d z).den μ cd fin r =
-        match p.err μ cd F ctx d r with
-        | some e => idxOf e codes + 2
-        | none => z.den μ cd fin r := by
+      firstBad (evAsks μ cd fin r (p.asks g d)) = p.err μ cd F ctx d r := by
   induction p with
-  | ret outs => intro g d ctx z _ _ _; rfl
+  | ret outs => intro g d ctx _ _ _; rfl
   | let_ a b ih =>
-    intro g d ctx z hs hx hg
+    intro g d ctx hs hx hg
     simp only [Dp.scoped] at hs
     simp only [Dp.flat, Dp.width] at hx
-    simp only [Dp.evt, Dp.err]
-    exact ih g (d + 1) _ z hs (by rw [show d + 1 + b.width = d + (1 + b.width) by omega]; exact hx) hg
+    simp only [Dp.asks, Dp.err]
+    exact ih g (d + 1) _ hs (by rw [show d + 1 + b.width = d + (1 + b.width) by omega]; exact hx) hg
   | nat o x a b rest ih =>
-    intro g d ctx z hs hx hg
+    intro g d ctx hs hx hg
     simp only [Dp.scoped] at hs
     simp only [Dp.flat, Dp.width] at hx
-    simp only [Dp.evt, Dp.err]
-    exact ih g (d + 1) _ z hs (by rw [show d + 1 + rest.width = d + (1 + rest.width) by omega]; exact hx) hg
+    simp only [Dp.asks, Dp.err]
+    exact ih g (d + 1) _ hs (by rw [show d + 1 + rest.width = d + (1 + rest.width) by omega]; exact hx) hg
   | req c data b ih =>
-    intro g d ctx z hs hx hg
+    intro g d ctx hs hx hg
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.flat, Dp.width] at hx
     have hxc : Ext d ctx fin := (flat_ext μ cd F r b ctx d).trans hx (Nat.le_add_right _ _)
     have hden : (g c.nword).den μ cd fin r = c.nword.den μ cd ctx r := by
       rw [hg, (under_ext μ cd r hxc c.nword hs.1).1]
-    simp only [Dp.evt, Dp.err, E.den]
+    simp only [Dp.asks, evAsks_cons, firstBad, Dp.err]
     rw [hden]
     by_cases hc : c.holds μ cd ctx r
-    · rw [if_pos hc, (word_den μ cd ctx r c).2.mpr hc]; rfl
-    · rw [if_neg hc]
-      have hnz : c.nword.den μ cd ctx r ≠ 0 := fun h => hc ((word_den μ cd ctx r c).2.mp h)
-      unfold choose; rw [if_neg hnz]
-      exact ih g d ctx z hs.2 hx hg
+    · rw [if_pos hc, if_pos ((word_den μ cd ctx r c).2.mpr hc)]
+    · have hnz : c.nword.den μ cd ctx r ≠ 0 := fun h => hc ((word_den μ cd ctx r c).2.mp h)
+      rw [if_neg hc, if_neg hnz]
+      exact ih g d ctx hs.2 hx hg
   | need c data b ih =>
-    intro g d ctx z hs hx hg
+    intro g d ctx hs hx hg
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.flat, Dp.width] at hx
     have hxc : Ext d ctx fin := (flat_ext μ cd F r b ctx d).trans hx (Nat.le_add_right _ _)
     have hden : (g c.word).den μ cd fin r = c.word.den μ cd ctx r := by
       rw [hg, (under_ext μ cd r hxc c.word hs.1).1]
-    simp only [Dp.evt, Dp.err, E.den]
+    simp only [Dp.asks, evAsks_cons, firstBad, Dp.err]
     rw [hden]
     by_cases hc : c.holds μ cd ctx r
-    · rw [if_pos hc]
-      have hnz : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
-      unfold choose; rw [if_neg hnz]
-      exact ih g d ctx z hs.2 hx hg
-    · rw [if_neg hc, (word_den μ cd ctx r c).1.mpr hc]; rfl
+    · have hnz : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
+      rw [if_pos hc, if_neg hnz]
+      exact ih g d ctx hs.2 hx hg
+    · rw [if_neg hc, if_pos ((word_den μ cd ctx r c).1.mpr hc)]
   | join c a b m rest iha ihb ihr =>
-    intro g d ctx z hs hx hg
+    intro g d ctx hs hx hg
     simp only [Dp.scoped, Bool.and_eq_true] at hs
     simp only [Dp.flat, Dp.width] at hx
     have xa := flat_ext μ cd F r a (jc0 μ cd c ctx d r) (d + 1)
@@ -2125,50 +1942,62 @@ theorem evt_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (codes : List (List N
       rw [x0f.val (Nat.lt_succ_self d)]
       unfold val jc0
       rw [Trie.get_put_same _ _ _ _ (Nat.lt_succ_self d)]
-    have hr := ihr g _ (jez μ cd F c a b ctx d r) z hs.2 hx' hg
-    simp only [Dp.evt, Dp.err]
+    have hr := ihr g _ (jez μ cd F c a b ctx d r) hs.2 hx' hg
+    simp only [Dp.asks, evAsks_append, firstBad_append, Dp.err]
     by_cases hc : c.holds μ cd ctx r
     · have hw : val fin d ≠ 0 := by rw [hv]; exact fun h => (word_den μ cd ctx r c).1.mp h hc
-      have hoffb := evt_off μ cd r codes fin b (fun q => g (guard (.var d) false q)) (d + 1 + a.width)
-        (rest.evt codes g (d + 1 + a.width + b.width + m) z) (fun q => by rw [hg, guard_den, if_neg hw]; rfl)
-      rw [iha (fun q => g (guard (.var d) true q)) (d + 1) (jc0 μ cd c ctx d r) _ hs.1.1 xaf
-        (fun q => by rw [hg, guard_den, if_neg hw]; rfl)]
+      rw [iha (fun q => g (guard (.var d) true q)) (d + 1) (jc0 μ cd c ctx d r) hs.1.1 xaf
+          (fun q => by rw [hg, guard_den, if_neg hw]; rfl),
+        asks_off μ cd r fin b (fun q => g (guard (.var d) false q)) (d + 1 + a.width)
+          (fun q => by rw [hg, guard_den, if_neg hw]; rfl), hr]
       simp only [if_pos hc]
-      cases a.err μ cd F (jc0 μ cd c ctx d r) (d + 1) r with
-      | some e => rfl
-      | none => rw [hoffb]; exact hr
     · have hw : val fin d = 0 := by rw [hv]; exact (word_den μ cd ctx r c).1.mpr hc
-      rw [evt_off μ cd r codes fin a (fun q => g (guard (.var d) true q)) (d + 1) _
+      rw [asks_off μ cd r fin a (fun q => g (guard (.var d) true q)) (d + 1)
           (fun q => by rw [hg, guard_den, if_pos hw]; rfl),
-        ihb (fun q => g (guard (.var d) false q)) (d + 1 + a.width) (jea μ cd F c a ctx d r) _ hs.1.2 xbf
-          (fun q => by rw [hg, guard_den, if_pos hw]; rfl)]
+        ihb (fun q => g (guard (.var d) false q)) (d + 1 + a.width) (jea μ cd F c a ctx d r) hs.1.2 xbf
+          (fun q => by rw [hg, guard_den, if_pos hw]; rfl), hr]
       simp only [if_neg hc]
-      cases b.err μ cd F (jea μ cd F c a ctx d r) (d + 1 + a.width) r with
-      | some e => rfl
-      | none => exact hr
-  | loop count init ws cw cr body rest _ => intro _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
-  | forl count init ws cw cr body rest _ _ => intro _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
-  | fore count init ws cw cr codes' body rest _ _ =>
-    intro _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
+  | loop count init ws cw cr body rest _ => intro _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
+  | forl count init ws cw cr body rest _ _ => intro _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
+  | fore count init cw cr body rest _ _ => intro _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | call idx args m rest ih =>
-    intro g d ctx z hs hx hg
+    intro g d ctx hs hx hg
     simp only [Dp.scoped] at hs
     simp only [Dp.flat, Dp.width] at hx
-    simp only [Dp.evt, Dp.err]
-    exact ih g (d + m) _ z hs (by rw [show d + m + rest.width = d + (m + rest.width) by omega]; exact hx) hg
+    simp only [Dp.asks, Dp.err]
+    exact ih g (d + m) _ hs (by rw [show d + m + rest.width = d + (m + rest.width) by omega]; exact hx) hg
+
+/-- As the kernel's loop reads them: the words, then what each raises. -/
+theorem firstZero_asks (μ : Nat) (cd : Call) (fin : Trie Nat) (r : Nat) : ∀ (l : List (E × List Nat)) (tl : List Nat),
+    firstZero (denOuts μ cd (l.map (·.1)) fin r ++ tl) (l.map (·.2)) = firstBad (evAsks μ cd fin r l)
+  | [], tl => firstZero_nil _
+  | (e, data) :: l, tl => by
+      simp only [List.map, denOuts, List.cons_append, firstZero, evAsks_cons, firstBad, firstZero_asks μ cd fin r l tl]
+
+theorem denOuts_append (μ : Nat) (cd : Call) (ctx : Trie Nat) (r : Nat) : ∀ (xs ys : List E),
+    denOuts μ cd (xs ++ ys) ctx r = denOuts μ cd xs ctx r ++ denOuts μ cd ys ctx r
+  | [], _ => rfl
+  | x :: xs, ys => by simp only [List.cons_append, denOuts, denOuts_append μ cd ctx r xs ys]
+
+theorem lets_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (t : Prog) : ∀ (es : List E) (ctx : Trie Nat) (d : Nat),
+    (lets es t).den μ cd F ctx d r = t.den μ cd F (binds μ cd es ctx d r) (d + es.length) r
+  | [], _, _ => rfl
+  | e :: es, ctx, d => by
+      simp only [lets, Prog.den, binds, List.length_cons]
+      rw [lets_den μ cd F r t es, show d + 1 + es.length = d + (es.length + 1) by omega]
 
 /-- The kernel's turn leaves the variables the body's bindings do. -/
-theorem pure_tup (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (p : Dp) :
+theorem pure_den (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     ∀ (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (tail : Prog),
       p.scoped d = true → p.fits false B fs d = true → Inv B d ctx → FactsOk μ cd r fs d ctx →
-      (p.pure d tail).tupOf μ cd F k ctx d r = tail.tupOf μ cd F k (p.flat μ cd F ctx d r) (d + p.width) r := by
+      (p.pure d tail).den μ cd F ctx d r = tail.den μ cd F (p.flat μ cd F ctx d r) (d + p.width) r := by
   induction p with
   | ret outs => intro B fs d ctx tail _ _ _ _; rfl
   | let_ a b ih =>
     intro B fs d ctx tail hs hfit hi hf
     simp only [Dp.fits] at hfit
     simp only [Dp.scoped] at hs
-    simp only [Dp.pure, Prog.tupOf, Dp.flat, Dp.width]
+    simp only [Dp.pure, Prog.den, Dp.flat, Dp.width]
     rw [ih _ fs (d + 1) _ tail hs hfit (bput_inv hi _ _ (hi_sound μ cd r hi a))
         (hf.ext (Ext.put d ctx _ (Nat.le_refl d)) (Nat.le_succ _)),
       show d + (1 + b.width) = d + 1 + b.width by omega]
@@ -2177,7 +2006,7 @@ theorem pure_tup (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (p : Dp) :
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     simp only [Dp.scoped] at hs
     have hn := natE_den μ cd r hi hf o x a b hfit.1
-    simp only [Dp.pure, Prog.tupOf, Dp.flat, Dp.width]
+    simp only [Dp.pure, Prog.den, Dp.flat, Dp.width]
     rw [hn.1, ih _ fs (d + 1) _ tail hs hfit.2
         (bput_inv hi (some _) _ (fun h hh => by have := Option.some.inj hh; subst this; exact hn.2))
         (hf.ext (Ext.put d ctx _ (Nat.le_refl d)) (Nat.le_succ _)),
@@ -2202,312 +2031,205 @@ theorem pure_tup (μ : Nat) (cd : Call) (F : Fns) (k r : Nat) (p : Dp) :
     have la := Nat.eq_of_beq_eq_true la
     have lb := Nat.eq_of_beq_eq_true lb
     obtain ⟨⟨i0, f0⟩, ⟨ia, fa'⟩, _, iz, fz⟩ := join_good μ cd F r c a b m hi hf fa la fb lb
-    simp only [Dp.pure, Prog.tupOf, Dp.flat, Dp.width]
+    simp only [Dp.pure, Prog.den, Dp.flat, Dp.width]
     rw [iha _ fs (d + 1) (jc0 μ cd c ctx d r) _ hs.1.1 fa i0 f0,
       ihb _ fs (d + 1 + a.width) (jea μ cd F c a ctx d r) _ hs.1.2 fb ia fa',
-      lets_tupOf, zipIte_length _ _ _ m la lb,
+      lets_den, zipIte_length _ _ _ m la lb,
       ihr _ fs (d + 1 + a.width + b.width + m) (jez μ cd F c a b ctx d r) tail hs.2 fr iz fz,
       show d + (1 + a.width + b.width + m + rest.width) = d + 1 + a.width + b.width + m + rest.width by omega]
   | loop count init ws cw cr body rest _ => intro _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | forl count init ws cw cr body rest _ _ => intro _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
-  | fore count init ws cw cr codes body rest _ _ =>
-    intro _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
+  | fore count init cw cr body rest _ _ => intro _ _ _ _ _ hs; simp only [Dp.scoped, Bool.false_eq_true] at hs
   | call idx args m rest ih =>
     intro B fs d ctx tail hs hfit hi hf
     simp only [Dp.fits] at hfit
     simp only [Dp.scoped] at hs
-    simp only [Dp.pure, Prog.tupOf, Dp.flat, Dp.width]
+    simp only [Dp.pure, Prog.den, Dp.flat, Dp.width]
     have x := Ext.puts d ctx (F idx (denOuts μ cd args ctx r)) (Nat.le_refl d)
     rw [ih B fs _ _ tail hs hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _)),
       show d + (m + rest.width) = d + m + rest.width by omega]
 
-theorem denTup_cons (μ : Nat) (cd : Call) : ∀ (k : Nat) (e : E) (es : List E) (ctx : Trie Nat) (r : Nat),
-    denTup μ cd (k + 1) (e :: es) ctx r = Tup.cons k (e.den μ cd ctx r) (denTup μ cd k es ctx r)
-  | 0, _, _, _, _ => rfl
-  | _ + 1, _, _, _, _ => rfl
-
-/-- A turn of the kernel loop: the flag and the state after it, from those before. -/
-def Dp.mturn (μ : Nat) (cd : Call) (F : Fns) (codes : List (List Nat)) (body : Dp) (k D : Nat) (κ : List Nat) :
-    Nat → Tup (k + 1) → Tup (k + 1) :=
-  fun t x => denTup μ cd (k + 1) (maskOuts codes body k D) (body.flat μ cd F (puts .nil 0 (untup (k + 1) x ++ κ)) D t) t
-
-/-- A turn's first variables: the flag, then the state. -/
-theorem val_turn (k a : Nat) (s : Tup k) (κ : List Nat) :
-    val (puts .nil 0 (untup (k + 1) (Tup.cons k a s) ++ κ)) 0 = a ∧
-    ∀ j, j < k → val (puts .nil 0 (untup (k + 1) (Tup.cons k a s) ++ κ)) (j + 1) = nth (untup k s) j := by
-  rw [untup_cons]
-  refine ⟨?_, fun j hj => ?_⟩
-  · rw [val_puts_nil _ _ (by simp only [List.cons_append, List.length_cons]; omega)]; rfl
-  · rw [val_puts_nil _ _ (by
-      simp only [List.cons_append, List.length_cons, List.length_append, untup_length]; omega)]
-    show nth (untup k s ++ κ) j = _
-    exact nth_append_left _ _ _ (by rw [untup_length]; exact hj)
-
-/-- Where the flag is set, a turn leaves the flag and the state as they were. -/
-theorem mturn_stop (μ : Nat) (cd : Call) (F : Fns) (codes : List (List Nat)) (body : Dp) (k D : Nat) (κ : List Nat)
-    (hk : k + 1 ≤ D) (ho : body.outs.length = k + 1) (t a : Nat) (s : Tup k) :
-    a ≠ 0 → body.mturn μ cd F codes k D κ t (Tup.cons k a s) = Tup.cons k a s := by
-  have h0D : 0 < D := Nat.lt_of_lt_of_le (Nat.succ_pos k) hk
-  have hjD : ∀ j, j < k → j + 1 < D := fun j hj => Nat.lt_of_lt_of_le (Nat.succ_lt_succ hj) hk
-  cases hb : body.outs with
-  | nil => rw [hb] at ho; exact absurd ho.symm (Nat.succ_ne_zero k)
-  | cons m outs =>
-    rw [hb] at ho
-    have hol : outs.length = k := Nat.succ.inj ho
-    intro ha
-    have hv := val_turn k a s κ
-    have hx := flat_ext μ cd F t body (puts .nil 0 (untup (k + 1) (Tup.cons k a s) ++ κ)) D
-    have h0 : val (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k a s) ++ κ)) D t) 0 = a := by
-      rw [hx.val h0D]; exact hv.1
-    unfold Dp.mturn maskOuts
-    rw [hb]
-    show denTup μ cd (k + 1)
-      (E.ite (.var 0) (.var 0) (body.evt codes (fun q => q) D m) :: zipIte (.var 0) (varsFrom 1 k) outs)
-      (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k a s) ++ κ)) D t) t = Tup.cons k a s
-    generalize body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k a s) ++ κ)) D t = fin at h0 hx ⊢
-    have hvar : (E.var 0).den μ cd fin t = a := by rw [evar_den]; exact h0
-    have hite : (E.ite (.var 0) (.var 0) (body.evt codes (fun q => q) D m)).den μ cd fin t = a := by
-      simp only [E.den]
-      show choose (val fin 0) (val fin 0) _ = a
-      rw [h0]; unfold choose; rw [if_neg ha]
-    have hvars : denOuts μ cd (varsFrom 1 k) fin t = untup k s := by
-      have := denOuts_vars μ cd t fin (untup k s) 1 (fun j hj => by
-        rw [untup_length] at hj
-        rw [Nat.add_comm, hx.val (hjD j hj)]; exact hv.2 j hj)
-      rw [untup_length] at this; exact this
-    rw [denTup_cons, denTup_eq, denOuts_zipIte μ cd t fin (.var 0) _ _ (by rw [varsFrom_length, hol]), hvar,
-      if_neg ha, hite, hvars, tup_untup]
-
-/-- Where it is not, the flag is the code of the turn's first error, or
-    what the body says of breaking, and the state what the body gives. -/
-theorem mturn_go (μ : Nat) (cd : Call) (F : Fns) (codes : List (List Nat)) (body : Dp) (k D : Nat) (κ : List Nat)
-    (hk : k + 1 ≤ D) (m : E) (outs : List E) (hb : body.outs = m :: outs) (hol : outs.length = k)
-    (hs : body.scoped D = true) (t : Nat) (s : Tup k) :
-    body.mturn μ cd F codes k D κ t (Tup.cons k 0 s) =
-      Tup.cons k
-        (match body.err μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t with
-          | some e => idxOf e codes + 2
-          | none => m.den μ cd (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t) t)
-        (denTup μ cd k outs (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t) t) := by
-  have hv := val_turn k 0 s κ
-  have hx := flat_ext μ cd F t body (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D
-  have h0 : val (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t) 0 = 0 := by
-    rw [hx.val (by omega)]; exact hv.1
-  have hev := evt_den μ cd F t codes (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t)
-    body (fun q => q) D (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) m hs (Ext.refl _ _) (fun _ => rfl)
-  unfold Dp.mturn maskOuts
-  rw [hb]
-  show denTup μ cd (k + 1)
-    (E.ite (.var 0) (.var 0) (body.evt codes (fun q => q) D m) :: zipIte (.var 0) (varsFrom 1 k) outs)
-    (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t) t = _
-  rw [← hev]
-  generalize body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t = fin at h0 ⊢
-  have hvar : (E.var 0).den μ cd fin t = 0 := by rw [evar_den]; exact h0
-  have hite : (E.ite (.var 0) (.var 0) (body.evt codes (fun q => q) D m)).den μ cd fin t =
-      (body.evt codes (fun q => q) D m).den μ cd fin t := by
-    simp only [E.den]
-    show choose (val fin 0) (val fin 0) _ = _
-    rw [h0]; rfl
-  rw [denTup_cons, denTup_eq, denOuts_zipIte μ cd t fin (.var 0) _ _ (by rw [varsFrom_length, hol]), hvar,
-    if_pos rfl, hite, ← denTup_eq]
+/-- What a turn returns to the kernel's loop: whether it breaks, the
+    words of its requirements, the next state. -/
+theorem turn_den (μ : Nat) (cd : Call) (F : Fns) (body : Dp) (D : Nat) {B : Trie Nat} {fs : List (E × E)} (m : E)
+    (outs : List E) (hb : body.outs = m :: outs) (hs : body.scoped D = true) (hfit : body.fits false B fs D = true)
+    (c : Trie Nat) (t : Nat) (hI : Inv B D c) (hF : FactsOk μ cd t fs D c) :
+    (body.turnProg D).den μ cd F c D t =
+      m.den μ cd (body.flat μ cd F c D t) t ::
+        (denOuts μ cd ((body.asks (fun q => q) D).map (·.1)) (body.flat μ cd F c D t) t ++
+          denOuts μ cd outs (body.flat μ cd F c D t) t) := by
+  show (body.pure D (.ret (foreRet body D))).den μ cd F c D t = _
+  rw [pure_den μ cd F t body _ _ _ _ _ hs hfit hI hF]
+  simp only [Prog.den, foreRet, hb, denOuts, denOuts_append]
 
 /-- The function's turn raises the first error, and else ends as the body says. -/
-theorem raw_turn (μ : Nat) (cd : Call) (F : Fns) (body : Dp) (k D : Nat) (κ : List Nat) {B : Trie Nat}
-    {fs : List (E × E)} (m : E) (outs : List E) (hb : body.outs = m :: outs) (hs : body.scoped D = true)
-    (hfit : body.fits false B fs D = true) (t : Nat) (s : Tup k) :
-    body.run μ cd F (puts .nil 0 (0 :: (untup k s ++ κ))) D t (ForInStep (Tup k)) (fun outs c => endOf μ cd k outs c t) =
-      match body.err μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t with
+theorem raw_turn (μ : Nat) (cd : Call) (F : Fns) (body : Dp) (k D : Nat) {B : Trie Nat} {fs : List (E × E)} (m : E)
+    (outs : List E) (hb : body.outs = m :: outs) (hs : body.scoped D = true) (hfit : body.fits false B fs D = true)
+    (c : Trie Nat) (t : Nat) :
+    body.run μ cd F c D t (ForInStep (Tup k)) (fun outs c => endOf μ cd k outs c t) =
+      match body.err μ cd F c D t with
       | some e => .error e
-      | none => .ok (stepOf (m.den μ cd (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t) t)
-          (denTup μ cd k outs (body.flat μ cd F (puts .nil 0 (untup (k + 1) (Tup.cons k 0 s) ++ κ)) D t) t)) := by
-  rw [untup_cons, scoped_run μ cd F t body B fs D _ _ _ hs hfit, hb]
+      | none => .ok (stepOf (m.den μ cd (body.flat μ cd F c D t) t) (denTup μ cd k outs (body.flat μ cd F c D t) t)) := by
+  rw [scoped_run μ cd F t body B fs D _ _ _ hs hfit, hb]
   rfl
 
+/-- MAY. A loop that may break or raise, and the kernel's: where each
+    turn raises, goes on or breaks as the kernel's turn fails, goes on or
+    stops, the two end the same. -/
+theorem loopExc_may {k : Nat} (f : Nat → Tup k → Except (List Nat) (ForInStep (Tup k))) (datas : List (List Nat))
+    (κ : List Nat) (step : Trie Nat → Nat → List Nat) (n : Nat)
+    (h : ∀ (t : Nat) (s : Tup k), t ≤ n →
+      (∃ e, f t s = .error e ∧ firstZero ((step (puts .nil 0 (untup k s ++ κ)) t).drop 1) datas = some e) ∨
+      (∃ s', firstZero ((step (puts .nil 0 (untup k s ++ κ)) t).drop 1) datas = none ∧
+        (step (puts .nil 0 (untup k s ++ κ)) t).drop (1 + datas.length) = untup k s' ∧
+        ((f t s = .ok (.yield s') ∧ nth (step (puts .nil 0 (untup k s ++ κ)) t) 0 = 0) ∨
+          (f t s = .ok (.done s') ∧ nth (step (puts .nil 0 (untup k s ++ κ)) t) 0 ≠ 0)))) :
+    ∀ (j : Nat), j ≤ n → ∀ (s : Tup k),
+      (∃ s', loopExc f j s = .ok s' ∧ loopMay datas κ step j (untup k s) = .ok (untup k s')) ∨
+      (∃ e, loopExc f j s = .error e ∧ loopMay datas κ step j (untup k s) = .error e)
+  | 0, _, s => Or.inl ⟨s, rfl, rfl⟩
+  | j + 1, hj, s => by
+      rcases h (j + 1) s hj with ⟨e, hf, hz⟩ | ⟨s', hz, hd, ⟨hf, h0⟩ | ⟨hf, h0⟩⟩
+      · exact Or.inr ⟨e, by simp only [loopExc, hf], by simp only [loopMay, hz]⟩
+      · rcases loopExc_may f datas κ step n h j (Nat.le_of_succ_le hj) s' with ⟨s'', h1, h2⟩ | ⟨e, h1, h2⟩
+        · refine Or.inl ⟨s'', by simp only [loopExc, hf]; exact h1, ?_⟩
+          simp only [loopMay, hz]
+          rw [if_pos h0, hd]; exact h2
+        · refine Or.inr ⟨e, by simp only [loopExc, hf]; exact h1, ?_⟩
+          simp only [loopMay, hz]
+          rw [if_pos h0, hd]; exact h2
+      · refine Or.inl ⟨s', by simp only [loopExc, hf], ?_⟩
+        simp only [loopMay, hz]
+        rw [if_neg h0, hd]
+
 /-- FORE. The turns of a `for` that may break or raise, and the kernel
-    loop's: where the function's end, the loop's flag is 0 or 1 and its
-    state is theirs; where they raise, the flag is the error's code. -/
+    loop's: where the function's end, the loop ends in their state, and
+    where they raise, the loop fails with the same bytes. -/
 theorem fore_turns (μ : Nat) (cd : Call) (F : Fns) (body : Dp) (count : E) (init cw cr : List E)
-    (codes : List (List Nat)) {B : Trie Nat} {d : Nat} (ctx : Trie Nat) (r : Nat) (hi : Inv B d ctx)
-    (hs : body.scoped (init.length + 1 + cw.length + cr.length) = true) (hcod : body.coded codes = true)
+    {B : Trie Nat} {d : Nat} (ctx : Trie Nat) (r : Nat) (hi : Inv B d ctx)
+    (hs : body.scoped (init.length + cw.length + cr.length) = true)
     (hlen : body.outs.length = init.length + 1)
-    (hfit : body.fits false (forB count cw B (init.length + 1)) (forF count cw (init.length + 1))
-      (init.length + 1 + cw.length + cr.length) = true)
-    (hmark : markOk (body.bnd (forB count cw B (init.length + 1)) (init.length + 1 + cw.length + cr.length))
-      body.outs = true) :
+    (hfit : body.fits false (forB count cw B init.length) (forF count cw init.length)
+      (init.length + cw.length + cr.length) = true) :
     (∃ s : Tup init.length,
       loopExc (fun t s =>
-          body.run μ cd F (puts .nil 0 (0 :: (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))))
-            (init.length + 1 + cw.length + cr.length) (min t (count.den μ cd ctx r)) (ForInStep (Tup init.length))
+          body.run μ cd F (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)))
+            (init.length + cw.length + cr.length) (min t (count.den μ cd ctx r)) (ForInStep (Tup init.length))
             fun outs c => endOf μ cd init.length outs c (min t (count.den μ cd ctx r)))
         (count.den μ cd ctx r) (denTup μ cd init.length init ctx r) = .ok s ∧
-      foreTup μ cd F count init cw cr codes body ctx r =
-        nth (foreTup μ cd F count init cw cr codes body ctx r) 0 :: untup init.length s ∧
-      nth (foreTup μ cd F count init cw cr codes body ctx r) 0 ≤ 1) ∨
+      foreMay μ cd F count init cw cr body ctx r = .ok (untup init.length s)) ∨
     (∃ e : List Nat,
       loopExc (fun t s =>
-          body.run μ cd F (puts .nil 0 (0 :: (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))))
-            (init.length + 1 + cw.length + cr.length) (min t (count.den μ cd ctx r)) (ForInStep (Tup init.length))
+          body.run μ cd F (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)))
+            (init.length + cw.length + cr.length) (min t (count.den μ cd ctx r)) (ForInStep (Tup init.length))
             fun outs c => endOf μ cd init.length outs c (min t (count.den μ cd ctx r)))
         (count.den μ cd ctx r) (denTup μ cd init.length init ctx r) = .error e ∧
-      idxOf e codes < codes.length ∧
-      nth (foreTup μ cd F count init cw cr codes body ctx r) 0 = idxOf e codes + 2) := by
-  have hgood : ∀ (x : Tup (init.length + 1)) (t : Nat), t ≤ count.den μ cd ctx r →
-      Inv (forB count cw B (init.length + 1)) (init.length + 1 + cw.length + cr.length)
-          (puts .nil 0 (untup (init.length + 1) x ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))) ∧
-        FactsOk μ cd t (forF count cw (init.length + 1)) (init.length + 1 + cw.length + cr.length)
-          (puts .nil 0 (untup (init.length + 1) x ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))) :=
-    fun x t ht => turn_good μ cd count cw cr (init.length + 1) x r t hi ht
-  have hft : foreTup μ cd F count init cw cr codes body ctx r =
-      untup (init.length + 1) (iterate (count.den μ cd ctx r) (Tup.cons init.length 0 (denTup μ cd init.length init ctx r))
-        fun t x => body.mturn μ cd F codes init.length (init.length + 1 + cw.length + cr.length)
-          (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r) (min t (count.den μ cd ctx r)) x) := by
-    unfold foreTup loopTup
-    rw [denTup_cons]
-    exact congrArg (untup (init.length + 1)) (iterate_cong _ _ (count.den μ cd ctx r) (fun t x ht => by
-      obtain ⟨hI, hF⟩ := hgood x t ht
-      show (body.pure (init.length + 1 + cw.length + cr.length)
-          (.ret (maskOuts codes body init.length (init.length + 1 + cw.length + cr.length)))).tupOf μ cd F
-        (init.length + 1) (puts .nil 0 (untup (init.length + 1) x ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)))
-        (init.length + 1 + cw.length + cr.length) t = _
-      rw [pure_tup μ cd F (init.length + 1) t body _ _ _ _ _ hs hfit hI hF, Nat.min_eq_left ht]
-      rfl) _ _ (Nat.le_refl _))
-  generalize hκ : denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r = κ at hgood hft ⊢
-  generalize hn : count.den μ cd ctx r = n at hgood hft ⊢
-  generalize denTup μ cd init.length init ctx r = s0 at hft ⊢
-  have hk : init.length + 1 ≤ init.length + 1 + cw.length + cr.length := by omega
+      foreMay μ cd F count init cw cr body ctx r = .error e) := by
   cases hb : body.outs with
   | nil => rw [hb] at hlen; exact absurd hlen.symm (Nat.succ_ne_zero _)
   | cons m outs =>
     have hol : outs.length = init.length := by rw [hb] at hlen; simp only [List.length_cons] at hlen; omega
-    have hmb : ∀ (x : Tup (init.length + 1)) (t : Nat), t ≤ n →
-        m.den μ cd (body.flat μ cd F (puts .nil 0 (untup (init.length + 1) x ++ κ))
-          (init.length + 1 + cw.length + cr.length) t) t ≤ 1 := fun x t ht => by
-      rw [hb] at hmark
-      simp only [markOk] at hmark
-      cases hh : m.hi (body.bnd (forB count cw B (init.length + 1)) (init.length + 1 + cw.length + cr.length)) with
-      | none => rw [hh] at hmark; simp only [Bool.false_eq_true] at hmark
-      | some h =>
-        rw [hh] at hmark
-        have hle : h ≤ 1 := Nat.le_of_ble_eq_true hmark
-        have hI := flat_good μ cd F t body _ _ _ _ hfit (hgood x t ht).1 (hgood x t ht).2
-        exact Nat.le_trans (hi_sound μ cd t hI m h hh) hle
-    have hraw := fun (t : Nat) (s : Tup init.length) =>
-      raw_turn μ cd F body init.length (init.length + 1 + cw.length + cr.length) κ m outs hb hs hfit (min t n) s
-    have hgo := fun (t : Nat) (s : Tup init.length) =>
-      mturn_go μ cd F codes body init.length (init.length + 1 + cw.length + cr.length) κ hk m outs hb hol hs (min t n) s
-    have hfl := loopExc_flag
-      (fun t s => body.run μ cd F (puts .nil 0 (0 :: (untup init.length s ++ κ)))
-        (init.length + 1 + cw.length + cr.length) (min t n) (ForInStep (Tup init.length))
-        fun outs c => endOf μ cd init.length outs c (min t n))
-      (fun t x => body.mturn μ cd F codes init.length (init.length + 1 + cw.length + cr.length) κ (min t n) x)
-      (Tup.cons init.length) (Tup.head init.length) (Tup.tail init.length) (fun e => idxOf e codes + 2)
-      (fun e => idxOf e codes < codes.length)
-      (head_cons init.length) (tail_cons init.length) (cons_eta init.length)
-      (fun t a s ha => mturn_stop μ cd F codes body init.length _ κ hk (by rw [hb, List.length_cons, hol]) (min t n) a s ha)
-      (fun t s e hf => by
-        have hr := hraw t s
-        have hg := hgo t s
-        rw [hr] at hf
-        cases herr : body.err μ cd F (puts .nil 0 (untup (init.length + 1) (Tup.cons init.length 0 s) ++ κ))
-            (init.length + 1 + cw.length + cr.length) (min t n) with
-        | none => simp only [herr, reduceCtorEq] at hf
-        | some e' =>
-          simp only [herr, Except.error.injEq] at hf
-          subst hf
-          rw [hg, head_cons]
-          simp only [herr]
-          exact ⟨trivial, by omega, err_coded μ cd F (min t n) codes body _ _ _ hcod herr⟩)
-      (fun t s s' hf => by
-        have hr := hraw t s
-        have hg := hgo t s
-        have hm := hmb (Tup.cons init.length 0 s) (min t n) (Nat.min_le_right _ _)
-        rw [hr] at hf
-        cases herr : body.err μ cd F (puts .nil 0 (untup (init.length + 1) (Tup.cons init.length 0 s) ++ κ))
-            (init.length + 1 + cw.length + cr.length) (min t n) with
-        | some e' => simp only [herr, reduceCtorEq] at hf
-        | none =>
-          simp only [herr] at hf hg
-          rw [hg]
-          generalize m.den μ cd (body.flat μ cd F (puts .nil 0 (untup (init.length + 1) (Tup.cons init.length 0 s) ++ κ))
-            (init.length + 1 + cw.length + cr.length) (min t n)) (min t n) = mv at hf hm ⊢
-          match mv, hm, hf with
-          | 0, _, hf =>
-            simp only [stepOf, Except.ok.injEq, ForInStep.yield.injEq] at hf
-            rw [hf]
-          | 1, _, hf => simp only [stepOf, Except.ok.injEq, reduceCtorEq] at hf
-          | _ + 2, hm, _ => exact absurd hm (by omega))
-      (fun t s s' hf => by
-        have hr := hraw t s
-        have hg := hgo t s
-        have hm := hmb (Tup.cons init.length 0 s) (min t n) (Nat.min_le_right _ _)
-        rw [hr] at hf
-        cases herr : body.err μ cd F (puts .nil 0 (untup (init.length + 1) (Tup.cons init.length 0 s) ++ κ))
-            (init.length + 1 + cw.length + cr.length) (min t n) with
-        | some e' => simp only [herr, reduceCtorEq] at hf
-        | none =>
-          simp only [herr] at hf hg
-          rw [hg]
-          generalize m.den μ cd (body.flat μ cd F (puts .nil 0 (untup (init.length + 1) (Tup.cons init.length 0 s) ++ κ))
-            (init.length + 1 + cw.length + cr.length) (min t n)) (min t n) = mv at hf hm ⊢
-          match mv, hm, hf with
-          | 0, _, hf => simp only [stepOf, Except.ok.injEq, reduceCtorEq] at hf
-          | 1, _, hf =>
-            simp only [stepOf, Except.ok.injEq, ForInStep.done.injEq] at hf
-            rw [hf]
-          | _ + 2, hm, _ => exact absurd hm (by omega))
-      n s0
-    cases hl : loopExc (fun t s => body.run μ cd F (puts .nil 0 (0 :: (untup init.length s ++ κ)))
-        (init.length + 1 + cw.length + cr.length) (min t n) (ForInStep (Tup init.length))
-        fun outs c => endOf μ cd init.length outs c (min t n)) n s0 with
-    | ok s =>
-      have ⟨h1, h2⟩ := hfl.2 s hl
-      refine Or.inl ⟨s, rfl, ?_, ?_⟩
-      · rw [hft, ← cons_eta init.length (iterate n _ _), untup_cons, h2]; rfl
-      · rw [hft, ← cons_eta init.length (iterate n _ _), untup_cons]; exact h1
-    | error e =>
-      have ⟨h1, h2⟩ := hfl.1 e hl
-      refine Or.inr ⟨e, rfl, h2, ?_⟩
-      rw [hft, ← cons_eta init.length (iterate n _ _), untup_cons]; exact h1
+    have hgood : ∀ (s : Tup init.length) (t : Nat), t ≤ count.den μ cd ctx r →
+        Inv (forB count cw B init.length) (init.length + cw.length + cr.length)
+            (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))) ∧
+          FactsOk μ cd t (forF count cw init.length) (init.length + cw.length + cr.length)
+            (puts .nil 0 (untup init.length s ++ (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r))) :=
+      fun s t ht => turn_good μ cd count cw cr init.length s r t hi ht
+    have hstart : denOuts μ cd init ctx r = untup init.length (denTup μ cd init.length init ctx r) := by
+      rw [denTup_eq, untup_tup _ _ (denOuts_len μ cd ctx r init)]
+    unfold foreMay mayOf
+    rw [hstart]
+    generalize denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r = κ at hgood ⊢
+    generalize count.den μ cd ctx r = n at hgood ⊢
+    generalize denTup μ cd init.length init ctx r = s0
+    refine loopExc_may _ _ κ _ n (fun t s ht => ?_) n (Nat.le_refl n) s0
+    obtain ⟨hI, hF⟩ := hgood s t ht
+    have hraw := raw_turn μ cd F body init.length (init.length + cw.length + cr.length) m outs hb hs hfit
+      (puts .nil 0 (untup init.length s ++ κ)) t
+    have hden := turn_den μ cd F body (init.length + cw.length + cr.length) m outs hb hs hfit
+      (puts .nil 0 (untup init.length s ++ κ)) t hI hF
+    have hask := asks_den μ cd F t (body.flat μ cd F (puts .nil 0 (untup init.length s ++ κ))
+        (init.length + cw.length + cr.length) t) body (fun q => q) (init.length + cw.length + cr.length)
+      (puts .nil 0 (untup init.length s ++ κ)) hs (Ext.refl _ _) (fun _ => rfl)
+    have hfz : firstZero (((body.turnProg (init.length + cw.length + cr.length)).den μ cd F
+          (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) t).drop 1)
+        (body.datas (init.length + cw.length + cr.length)) =
+        body.err μ cd F (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) t := by
+      rw [hden, List.drop_succ_cons, List.drop_zero, firstZero_asks, hask]
+    have hdrop : ((body.turnProg (init.length + cw.length + cr.length)).den μ cd F
+          (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) t).drop
+          (1 + (body.datas (init.length + cw.length + cr.length)).length) =
+        untup init.length (denTup μ cd init.length outs (body.flat μ cd F (puts .nil 0 (untup init.length s ++ κ))
+          (init.length + cw.length + cr.length) t) t) := by
+      rw [hden, Nat.add_comm 1, List.drop_succ_cons,
+        List.drop_left' (by rw [denOuts_len, List.length_map, List.length_map]),
+        denTup_eq, untup_tup _ _ (by rw [denOuts_len]; exact hol)]
+    have h0 : nth ((body.turnProg (init.length + cw.length + cr.length)).den μ cd F
+          (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) t) 0 =
+        m.den μ cd (body.flat μ cd F (puts .nil 0 (untup init.length s ++ κ))
+          (init.length + cw.length + cr.length) t) t := by
+      rw [hden]; rfl
+    have hf : body.run μ cd F (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) (min t n)
+          (ForInStep (Tup init.length)) (fun outs c => endOf μ cd init.length outs c (min t n)) =
+        match body.err μ cd F (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) t with
+        | some e => .error e
+        | none => .ok (stepOf (m.den μ cd (body.flat μ cd F (puts .nil 0 (untup init.length s ++ κ))
+              (init.length + cw.length + cr.length) t) t)
+            (denTup μ cd init.length outs (body.flat μ cd F (puts .nil 0 (untup init.length s ++ κ))
+              (init.length + cw.length + cr.length) t) t)) := by
+      rw [Nat.min_eq_left ht]; exact hraw
+    rw [hfz, hdrop, h0]
+    show (∃ e, body.run μ cd F (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) (min t n)
+          (ForInStep (Tup init.length)) (fun outs c => endOf μ cd init.length outs c (min t n)) = .error e ∧ _) ∨ _
+    rw [hf]
+    cases body.err μ cd F (puts .nil 0 (untup init.length s ++ κ)) (init.length + cw.length + cr.length) t with
+    | some e => exact Or.inl ⟨e, rfl, rfl⟩
+    | none =>
+      refine Or.inr ⟨_, rfl, rfl, ?_⟩
+      cases m.den μ cd (body.flat μ cd F (puts .nil 0 (untup init.length s ++ κ))
+          (init.length + cw.length + cr.length) t) t with
+      | zero => exact Or.inl ⟨rfl, rfl⟩
+      | succ v => exact Or.inr ⟨rfl, Nat.succ_ne_zero v⟩
 
 /-- ON. Where the tests around it take it, a body does what its items do
     before `tail`, given that what follows it does what `tail` does. -/
 theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
-    ∀ (top : Bool) (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (g : E → E)
+    ∀ (top : Bool) (B : Trie Nat) (fs : List (E × E)) (d : Nat) (ctx : Trie Nat) (g : E → E) (u : Option E)
       (K : List E → Trie Nat → May (List Nat)) (tail : Prog),
       p.fits top B fs d = true → Inv B d ctx → FactsOk μ cd r fs d ctx →
-      (∀ ctx' q, Ext d ctx ctx' → (g q).den μ cd ctx' r = q.den μ cd ctx' r) →
+      (∀ ctx' q, Ext d ctx ctx' → (g q).den μ cd ctx' r = q.den μ cd ctx' r ∧ onOf μ cd u ctx' r ≠ 0) →
       Outcome.of (K p.outs (p.flat μ cd F ctx d r)) =
         tail.out μ cd F (p.flat μ cd F ctx d r) (d + p.width) r →
-      Outcome.of (p.run μ cd F ctx d r (List Nat) K) = (p.items g d tail).out μ cd F ctx d r := by
+      Outcome.of (p.run μ cd F ctx d r (List Nat) K) = (p.items g u d tail).out μ cd F ctx d r := by
   induction p with
-  | ret outs => intro top B fs d ctx g K tail _ _ _ _ hK; exact hK
+  | ret outs => intro top B fs d ctx g u K tail _ _ _ _ hK; exact hK
   | let_ a b ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits] at hfit
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     simp only [Dp.items, Prog.out, Dp.run]
     have x := Ext.put d ctx (a.den μ cd ctx r) (Nat.le_refl d)
-    exact ih top _ fs (d + 1) _ g K tail hfit (bput_inv hi _ _ (hi_sound μ cd r hi a)) (hf.ext x (Nat.le_succ _))
+    exact ih top _ fs (d + 1) _ g u K tail hfit (bput_inv hi _ _ (hi_sound μ cd r hi a)) (hf.ext x (Nat.le_succ _))
       (fun ctx' q hx => hon ctx' q (x.trans hx (Nat.le_succ _)))
       (by rw [show d + 1 + b.width = d + (1 + b.width) by omega]; exact hK)
   | nat o x a b rest ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     have hn := natE_den μ cd r hi hf o x a b hfit.1
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     simp only [Dp.items, Prog.out, Dp.run]
     rw [hn.1]
     have x := Ext.put d ctx (o.den (a.den μ cd ctx r) (b.den μ cd ctx r)) (Nat.le_refl d)
-    exact ih top _ fs (d + 1) _ g K tail hfit.2
+    exact ih top _ fs (d + 1) _ g u K tail hfit.2
       (bput_inv hi (some _) _ (fun h hh => by have := Option.some.inj hh; subst this; exact hn.2))
       (hf.ext x (Nat.le_succ _)) (fun ctx' q hx => hon ctx' q (x.trans hx (Nat.le_succ _)))
       (by rw [show d + 1 + rest.width = d + (1 + rest.width) by omega]; exact hK)
   | req c data b ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits] at hfit
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     simp only [Dp.items, Prog.out, Dp.run]
-    rw [hon ctx _ (Ext.refl d ctx)]
+    rw [(hon ctx _ (Ext.refl d ctx)).1]
     by_cases hc : c.holds μ cd ctx r
     · rw [if_pos hc, (word_den μ cd ctx r c).2.mpr hc]
       rfl
@@ -2518,16 +2240,16 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       cases top with
       | true =>
         simp only [cond_true] at hfit
-        exact ih true _ _ d ctx g K tail hfit (learnB_inv μ cd r hi c hc) (learnF_ok μ cd r hf c hc) hon hK
+        exact ih true _ _ d ctx g u K tail hfit (learnB_inv μ cd r hi c hc) (learnF_ok μ cd r hf c hc) hon hK
       | false =>
         simp only [cond_false] at hfit
-        exact ih false B fs d ctx g K tail hfit hi hf hon hK
+        exact ih false B fs d ctx g u K tail hfit hi hf hon hK
   | need c data b ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits] at hfit
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     simp only [Dp.items, Prog.out, Dp.run]
-    rw [hon ctx _ (Ext.refl d ctx)]
+    rw [(hon ctx _ (Ext.refl d ctx)).1]
     by_cases hc : c.holds μ cd ctx r
     · have hnz : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
       have hn : ¬ (Cnd.not c).holds μ cd ctx r := fun h => h hc
@@ -2537,14 +2259,14 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       cases top with
       | true =>
         simp only [cond_true] at hfit
-        exact ih true _ _ d ctx g K tail hfit (learnB_inv μ cd r hi _ hn) (learnF_ok μ cd r hf _ hn) hon hK
+        exact ih true _ _ d ctx g u K tail hfit (learnB_inv μ cd r hi _ hn) (learnF_ok μ cd r hf _ hn) hon hK
       | false =>
         simp only [cond_false] at hfit
-        exact ih false B fs d ctx g K tail hfit hi hf hon hK
+        exact ih false B fs d ctx g u K tail hfit hi hf hon hK
     · rw [if_neg hc, (word_den μ cd ctx r c).1.mpr hc]
       rfl
   | join c a b m rest iha ihb ihr =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     obtain ⟨⟨⟨⟨⟨⟨fa, la⟩, aa⟩, fb⟩, lb⟩, ab⟩, fr⟩ := hfit
     have la := Nat.eq_of_beq_eq_true la
@@ -2559,7 +2281,7 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     have hv0 : val (jc0 μ cd c ctx d r) d = c.word.den μ cd ctx r := by
       unfold val jc0; rw [Trie.get_put_same _ _ _ _ (Nat.lt_succ_self d)]
     have honr : ∀ ctx' q, Ext (d + 1 + a.width + b.width + m) (jez μ cd F c a b ctx d r) ctx' →
-        (g q).den μ cd ctx' r = q.den μ cd ctx' r := fun ctx' q hx => hon ctx' q (xz.trans hx (by omega))
+        (g q).den μ cd ctx' r = q.den μ cd ctx' r ∧ onOf μ cd u ctx' r ≠ 0 := fun ctx' q hx => hon ctx' q (xz.trans hx (by omega))
     have hK' : Outcome.of (K rest.outs
           (rest.flat μ cd F (jez μ cd F c a b ctx d r) (d + 1 + a.width + b.width + m) r)) =
         tail.out μ cd F (rest.flat μ cd F (jez μ cd F c a b ctx d r) (d + 1 + a.width + b.width + m) r)
@@ -2567,19 +2289,25 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       simp only [Dp.outs, Dp.flat, Dp.width] at hK
       rw [show d + 1 + a.width + b.width + m + rest.width = d + (1 + a.width + b.width + m + rest.width) by omega]
       exact hK
-    have hrest := ihr top _ fs _ (jez μ cd F c a b ctx d r) g K tail fr iz fz honr hK'
+    have hrest := ihr top _ fs _ (jez μ cd F c a b ctx d r) g u K tail fr iz fz honr hK'
     simp only [Dp.items, Prog.out, Dp.run]
     by_cases hc : c.holds μ cd ctx r
     · have hw : c.word.den μ cd ctx r ≠ 0 := fun h => (word_den μ cd ctx r c).1.mp h hc
       rw [if_neg hw] at hz
       rw [if_pos hc]
-      refine iha false _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ fa i0 f0 (fun ctx' q hx => ?_) ?_
-      · rw [hon ctx' _ (x0.trans hx (Nat.le_succ _)), guard_den, hx.val (Nat.lt_succ_self d), hv0, if_neg hw]
+      refine iha false _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ _ fa i0 f0 (fun ctx' q hx => ⟨?_, ?_⟩) ?_
+      · rw [(hon ctx' _ (x0.trans hx (Nat.le_succ _))).1, guard_den, hx.val (Nat.lt_succ_self d), hv0, if_neg hw]
         rfl
-      · rw [items_off μ cd F r b _ fs _ (jea μ cd F c a ctx d r) _ _ fb ia fa' (fun ctx' q hx => by
-            rw [hon ctx' _ (xa.trans hx (by omega)), guard_den,
+      · intro h
+        rcases (sideOn_true μ cd ctx' r u d).mp h with h | h
+        · exact (hon ctx' q (x0.trans hx (Nat.le_succ _))).2 h
+        · rw [hx.val (Nat.lt_succ_self d), hv0] at h; exact hw h
+      · rw [items_off μ cd F r b _ fs _ (jea μ cd F c a ctx d r) _ _ _ fb ia fa' (fun ctx' q hx => ⟨by
+            rw [(hon ctx' _ (xa.trans hx (by omega))).1, guard_den,
               (x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0, if_neg hw]
-            rfl),
+            rfl,
+            (sideOn_false μ cd ctx' r u d).mpr (Or.inr (by
+              rw [(x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0]; exact hw))⟩),
           lets_out, zipIte_length _ _ _ m la lb]
         show Outcome.of (rest.run μ cd F (puts (jeb μ cd F c a b ctx d r) (d + 1 + a.width + b.width)
           (denOuts μ cd a.outs (jea μ cd F c a ctx d r) r)) (d + 1 + a.width + b.width + m) r (List Nat) K) = _
@@ -2588,31 +2316,36 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     · have hw : c.word.den μ cd ctx r = 0 := (word_den μ cd ctx r c).1.mpr hc
       rw [if_pos hw] at hz
       rw [if_neg hc]
-      rw [items_off μ cd F r a _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ fa i0 f0 (fun ctx' q hx => by
-          rw [hon ctx' _ (x0.trans hx (Nat.le_succ _)), guard_den, hx.val (Nat.lt_succ_self d), hv0, if_pos hw]
-          rfl)]
-      refine ihb false _ fs _ (jea μ cd F c a ctx d r) _ _ _ fb ia fa' (fun ctx' q hx => ?_) ?_
-      · rw [hon ctx' _ (xa.trans hx (by omega)), guard_den,
+      rw [items_off μ cd F r a _ fs (d + 1) (jc0 μ cd c ctx d r) _ _ _ fa i0 f0 (fun ctx' q hx => ⟨by
+          rw [(hon ctx' _ (x0.trans hx (Nat.le_succ _))).1, guard_den, hx.val (Nat.lt_succ_self d), hv0, if_pos hw]
+          rfl,
+          (sideOn_true μ cd ctx' r u d).mpr (Or.inr (by rw [hx.val (Nat.lt_succ_self d), hv0]; exact hw))⟩)]
+      refine ihb false _ fs _ (jea μ cd F c a ctx d r) _ _ _ _ fb ia fa' (fun ctx' q hx => ⟨?_, ?_⟩) ?_
+      · rw [(hon ctx' _ (xa.trans hx (by omega))).1, guard_den,
           (x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0, if_pos hw]
         rfl
+      · intro h
+        rcases (sideOn_false μ cd ctx' r u d).mp h with h | h
+        · exact (hon ctx' q (xa.trans hx (by omega))).2 h
+        · rw [(x0a.trans hx (by omega)).val (Nat.lt_succ_self d), hv0] at h; exact h hw
       · rw [lets_out, zipIte_length _ _ _ m la lb]
         show Outcome.of (rest.run μ cd F (puts (jeb μ cd F c a b ctx d r) (d + 1 + a.width + b.width)
           (denOuts μ cd b.outs (jeb μ cd F c a b ctx d r) r)) (d + 1 + a.width + b.width + m) r (List Nat) K) = _
         rw [← hz]
         exact hrest
   | loop count init ws cw cr body rest ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits] at hfit
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     simp only [Dp.items, Prog.out, Dp.run]
     have x := Ext.puts d ctx (loopTup init.length (count.den μ cd ctx r) (denTup μ cd init.length init ctx r)
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
       fun c t => body.tupOf μ cd F init.length c (init.length + cw.length + cr.length) t) (Nat.le_refl d)
-    exact ih top B fs _ _ g K tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    exact ih top B fs _ _ g u K tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hon ctx' q (x.trans hx (Nat.le_add_right _ _)))
       (by rw [show d + init.length + rest.width = d + (init.length + rest.width) by omega]; exact hK)
   | forl count init ws cw cr body rest _ ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits, Bool.and_eq_true] at hfit
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     obtain ⟨s, hs, hm⟩ := for_turns μ cd F body count init cw cr ctx r hi hfit.1.1 hfit.1.2
@@ -2624,45 +2357,48 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
       (denOuts μ cd cw ctx r ++ denOuts μ cd cr ctx r)
       fun c t => (body.bodyProg (init.length + cw.length + cr.length)).tupOf μ cd F init.length c
         (init.length + cw.length + cr.length) t) (Nat.le_refl d)
-    exact ih top B fs _ _ g K tail hfit.2 (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    exact ih top B fs _ _ g u K tail hfit.2 (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hon ctx' q (x.trans hx (Nat.le_add_right _ _)))
       (by rw [show d + init.length + rest.width = d + (init.length + rest.width) by omega]; exact hK)
-  | fore count init ws cw cr codes body rest _ ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+  | fore count init cw cr body rest _ ih =>
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits, Bool.and_eq_true] at hfit
-    obtain ⟨⟨⟨⟨⟨hsc, hcod⟩, hlen⟩, hbf⟩, hmark⟩, hrest⟩ := hfit
+    obtain ⟨⟨⟨hsc, hlen⟩, hbf⟩, hrest⟩ := hfit
     have hlen := Nat.eq_of_beq_eq_true hlen
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
-    have x := Ext.puts d ctx (foreTup μ cd F count init cw cr codes body ctx r) (Nat.le_refl d)
-    have hg : ∀ q, (g q).den μ cd (puts ctx d (foreTup μ cd F count init cw cr codes body ctx r)) r =
-        q.den μ cd (puts ctx d (foreTup μ cd F count init cw cr codes body ctx r)) r := fun q => hon _ q x
-    have hv : val (puts ctx d (foreTup μ cd F count init cw cr codes body ctx r)) d =
-        nth (foreTup μ cd F count init cw cr codes body ctx r) 0 := by
-      unfold val
-      rw [get_puts, if_pos ⟨Nat.le_refl _, by unfold foreTup loopTup; rw [untup_length]; omega⟩, Nat.sub_self]
-    simp only [Dp.items, Prog.out, Dp.run, List.length_cons]
-    show Outcome.of (Except.bind _ _) = (posts g d codes 0 (rest.items g (d + (init.length + 1)) tail)).out μ cd F
-      (puts ctx d (foreTup μ cd F count init cw cr codes body ctx r)) (d + (init.length + 1)) r
-    rcases fore_turns μ cd F body count init cw cr codes ctx r hi hsc hcod hlen hbf hmark with
-      ⟨s, hs, hL, hle⟩ | ⟨e, he, hlt, hc⟩
-    · rw [hs]
-      show Outcome.of (rest.run μ cd F
-        (puts ctx d (nth (foreTup μ cd F count init cw cr codes body ctx r) 0 :: untup init.length s))
-        (d + (init.length + 1)) r (List Nat) K) = _
-      rw [← hL, posts_pass μ cd F r g d _ _ _ hg codes 0 (by rw [hv]; omega)]
-      exact ih top B fs _ _ g K tail hrest (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    have x := Ext.puts d ctx (ended init.length (foreMay μ cd F count init cw cr body ctx r)) (Nat.le_refl d)
+    have hnz : onOf μ cd u ctx r ≠ 0 := (hon ctx (.num 0) (Ext.refl d ctx)).2
+    simp only [Dp.items, Dp.run]
+    rcases fore_turns μ cd F body count init cw cr ctx r hi hsc hlen hbf with ⟨s, hs, hm⟩ | ⟨e, he, hm⟩
+    · have hend : ended init.length (foreMay μ cd F count init cw cr body ctx r) = untup init.length s := by
+        rw [hm]; exact ended_ok (untup_length _ _)
+      have hr : raised (mayOf μ cd count init cw cr (body.datas (init.length + cw.length + cr.length))
+          (fun c t => (body.turnProg (init.length + cw.length + cr.length)).den μ cd F c
+            (init.length + cw.length + cr.length) t) ctx r) (onOf μ cd u ctx r) = none := by
+        show raised (foreMay μ cd F count init cw cr body ctx r) _ = none
+        rw [hm]; rfl
+      rw [hs, loopE_none hr]
+      show Outcome.of (rest.run μ cd F (puts ctx d (untup init.length s)) (d + init.length) r (List Nat) K) = _
+      rw [← hend]
+      exact ih top B fs _ _ g u K tail hrest (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
         (fun ctx' q hx => hon ctx' q (x.trans hx (Nat.le_add_right _ _)))
-        (by rw [show d + (init.length + 1) + rest.width = d + (init.length + 1 + rest.width) by omega]; exact hK)
-    · rw [he]
-      show Outcome.reverts e = _
-      rw [posts_hit μ cd F r g d _ _ _ hg codes 0 e hlt (by rw [hv, hc])]
+        (by rw [show d + init.length + rest.width = d + (init.length + rest.width) by omega]; exact hK)
+    · have hr : raised (mayOf μ cd count init cw cr (body.datas (init.length + cw.length + cr.length))
+          (fun c t => (body.turnProg (init.length + cw.length + cr.length)).den μ cd F c
+            (init.length + cw.length + cr.length) t) ctx r) (onOf μ cd u ctx r) = some e := by
+        show raised (foreMay μ cd F count init cw cr body ctx r) _ = some e
+        rw [hm]
+        show (if onOf μ cd u ctx r = 0 then none else some e) = some e
+        rw [if_neg hnz]
+      rw [he, loopE_some hr]
+      rfl
   | call idx args m rest ih =>
-    intro top B fs d ctx g K tail hfit hi hf hon hK
+    intro top B fs d ctx g u K tail hfit hi hf hon hK
     simp only [Dp.fits] at hfit
     simp only [Dp.outs, Dp.flat, Dp.width] at hK
     simp only [Dp.items, Prog.out, Dp.run]
     have x := Ext.puts d ctx (F idx (denOuts μ cd args ctx r)) (Nat.le_refl d)
-    exact ih top B fs _ _ g K tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
+    exact ih top B fs _ _ g u K tail hfit (hi.ext x (Nat.le_add_right _ _)) (hf.ext x (Nat.le_add_right _ _))
       (fun ctx' q hx => hon ctx' q (x.trans hx (Nat.le_add_right _ _)))
       (by rw [show d + m + rest.width = d + (m + rest.width) by omega]; exact hK)
 
@@ -2670,8 +2406,8 @@ theorem run_items (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) :
     knows does: what is proved of that one's kernel is proved of the function. -/
 theorem run_prog (μ : Nat) (cd : Call) (F : Fns) (r : Nat) (p : Dp) (h : p.fits true .nil [] 0 = true) :
     Outcome.of (p.run μ cd F .nil 0 r (List Nat) fun outs c => .ok (denOuts μ cd outs c r)) = p.prog.out μ cd F .nil 0 r :=
-  run_items μ cd F r p true .nil [] 0 .nil (fun q => q) _ _ h (fun _ _ hn => by cases hn)
-    (fun _ _ hm => by cases hm) (fun _ _ _ => rfl) rfl
+  run_items μ cd F r p true .nil [] 0 .nil (fun q => q) none _ _ h (fun _ _ hn => by cases hn)
+    (fun _ _ hm => by cases hm) (fun _ _ _ => ⟨rfl, Nat.one_ne_zero⟩) rfl
 
 /-- info: 'Adder.run_prog' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -2733,11 +2469,11 @@ def Dp.unfit (top : Bool) : Dp → Trie Nat → List (E × E) → Nat → Option
         (init.length + cw.length + cr.length) with
     | some i => some i
     | none => rest.unfit top B fs (d + init.length)
-  | .fore count init _ cw cr _ body rest, B, fs, d =>
-    match body.unfit false (forB count cw B (init.length + 1)) (forF count cw (init.length + 1))
-        (init.length + 1 + cw.length + cr.length) with
+  | .fore count init cw cr body rest, B, fs, d =>
+    match body.unfit false (forB count cw B init.length) (forF count cw init.length)
+        (init.length + cw.length + cr.length) with
     | some i => some i
-    | none => rest.unfit top B fs (d + (init.length + 1))
+    | none => rest.unfit top B fs (d + init.length)
   | .call _ _ m rest, B, fs, d => rest.unfit top B fs (d + m)
 
 end Adder
