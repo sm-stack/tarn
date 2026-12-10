@@ -45,7 +45,8 @@ each was measured.
 - `formal/Adder/`: the Lean library. `Lang.lean` (the language and `eval`),
   `Kernel.lean` (the language the checker is proved about: `Lang.lean`'s
   and arrays, loops that stop or fail; not trusted), `Bridge.lean` (a
-  kernel of `Lang.lean` there has the outcome it has here),
+  kernel of `Lang.lean` there has the outcome it has here: the way of a
+  kernel written with `Build`, not of one read from a function),
   `KernelProps.lean` (a node's word by its constructor, loops over words),
   `Build.lean` (writing a kernel with `do`), `Export.lean` (graph text),
   `Evm.lean` (opcode semantics with a program counter), `Trie.lean` (lookup

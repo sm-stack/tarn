@@ -290,7 +290,9 @@ kernel called once a level).
   the code against that, and its last step rewrites with `den_src` or
   `outcome_src`, which say that a kernel sent there has the node values
   and the outcome it has in `Lang.lean`. The bridge stays: it is how a
-  `Build` kernel's theorem is in the words its reader reads.
+  `Build` kernel's theorem is in the words its reader reads. Since
+  2026-12-10 a kernel read from a function does not go through it:
+  the reader writes `Kernel.lean`'s nodes (`control-flow.md`, step a).
 - **What the checker takes is what it took.** The proofs speak of words:
   `L.wturned` and `L.wcalled` are a loop's end and a function's results
   as words, a body is `Body.plain nodes next` (no array, no requirement,

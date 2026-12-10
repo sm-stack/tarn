@@ -22,7 +22,7 @@ each was measured.
   it does not know standing for themselves, and writes a body (`Prog`):
   each number that gets a name as one binding, each requirement where it
   is asked, then what is returned. It declares `f.kernel` with
-  `f.denote : denote f.kernel cd = f (cd 4) (cd 36) …`, or `f.outcome`
+  `f.denote : f.kernel.denote cd = f (cd 4) (cd 36) …`, or `f.outcome`
   about `outcome`, so the final theorem states the function. `Expr.lean`
   proves once that the nodes compute the body (`denote_plain`,
   `outcome_plain`), and that each operation of `Plain.lean` is the
@@ -489,7 +489,7 @@ raises with `throw`, assigns under `if`, and counts with Nat's `+`.
   `∧` of tests; Nat's `+`, `*`, `-` on numbers not known are bindings.
   Everything the reader read before is read as before, a loop
   (`iterate`) and a function kept as one among them.
-- Its theorem: `f.outcome : outcome f.kernel cd = Outcome.of (f cd (cd
+- Its theorem: `f.outcome : f.kernel.outcome cd = Outcome.of (f cd (cd
   4) …)`, and of the bytes `Runs cd code (.of (f cd …))`. What is read
   of it is the function, `May` and `Outcome.of` in `Plain.lean`, Lean's
   `do`, `if`, `throw` and Nat's operations: nothing of `Do.lean`.

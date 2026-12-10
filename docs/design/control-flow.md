@@ -959,6 +959,70 @@ measured: a kernel with a loop or a call, whose bodies go through
 still names `upReqs`, which the library and not the file would
 restate.
 
+**Step a, built 2026-12-10.** `Prog.comp` writes `Kernel.Node`s, over
+words alone: a loop is `.loop b count init [] (.res j)` or `(.word j)`,
+a call `.call f args [] (.res j)` or `(.word j)`, a body `.plain nodes
+next`, and what is required `upReqs` of the pairs it was. `f.kernel` is
+a `Kernel.Compiled`, and the reader's theorems are `f.kernel.denote cd
+= …` and `f.kernel.outcome cd = …` (`Kernel.lean`: `Compiled.denote`
+is new, `upReqs` moved there from `Bridge.lean`, `downReqs` is its
+way back). `Do.lean` and `For.lean` are not touched: they stop at
+`Prog`.
+
+- **Lines.** `Expr.lean` 227 added and 200 removed (`git diff
+  --numstat`), where the estimate was 1,100 to 1,400 touched:
+  `KernelProps.lean` already had each lemma the proofs name (`den_add`
+  … `den_wcall`, `loopsBelow_at`, `outcomeOf_cons`), so 211 names took
+  `Kernel.` before them and the rest is the loop and call nodes, the
+  bodies and `kernelOf`. `Gen.lean` 131 added and 56 removed,
+  `Export.lean` 73 and 10, where 60 to 100 were estimated for `Gen`.
+- **`Gen` and `Export` take either kind** (`Source`, `Exports`: a
+  kernel written with `Build`, or a `Kernel.Compiled`), so a runner
+  file is what it was. For a kernel read, the file names
+  `K.nodes`, `K.bodies`, `K.outs`, `(downReqs K.requires)`, states
+  `Runs cd code (K.outcome cd)` and ends with `rw [show upReqs
+  (downReqs K.requires) = K.requires from by decide +kernel]` where
+  `outcome_src` was. For one written with `Build` the file is the same
+  text byte for byte: the 17 such files did not change.
+- **A contract of functions read** was `Contract`, a list of `Build`
+  kernels, and `dispatch`. It is `Kernel.Functions` and
+  `Kernel.dispatchOf` (`Expr.lean`), with `dispatchOf_skip`, `_hit` and
+  `_none`: `algebra`'s `mixed` and `starknet`'s `column`, whose
+  theorems name `Kernel.dispatchOf` now. `babyjubjub`'s contract, of
+  `Build` kernels, is as it was. A contract is of one kind.
+- **Ends.** No generated file of a kernel read names `upNode`,
+  `upBody`, `outcome_src` or `den_src` (`grep` over the 82 files under
+  `tests/` and `examples/`: the 17 that do are the `Build` kernels',
+  the 65 others were written again), kernels with loops and calls
+  among them (`tests/control`, `poseidon2`, `sphincs`). The 103 graphs
+  the Makefiles export are the same bytes as before the step but one,
+  held out, that was stale (`sphincs-plain-row1`'s `verify-chain`,
+  whose directory's `regen` did not run to its end before either: not
+  shown to be the same). `make rerun` from those graphs: every
+  artifact byte for byte, 657 s four at a time (2,491 s one at a
+  time), 2,206 MB a process, 3,796 MB together.
+- **Time.** `PowArtifact.lean` as `Gen` writes it now: 29.6 s,
+  2,296 MB (`/usr/bin/time -l lake env lean`, one run), beside 28.0
+  to 29.1 s before: the same within a tenth, as the hand measure said
+  of nodes computed where they are named. `make check` from nothing
+  (Lean's build outputs of the library and of every package removed,
+  two directories at a time): 870 s, 3,002 MB a process, 7,661 MB
+  together (the watch script), beside 1,429 s, 3,000 MB and 5,201 MB
+  one directory at a time before the step. The two differ in the
+  step and in the Makefile at once, and the earlier run kept the
+  library's build: what is the step's alone is the file above.
+- **Not done: the nodes as a literal.** The tenth it would take off a
+  proof file asks the reader to evaluate each kernel it declares and
+  tie it to `Prog.kernel` by a `decide` of its own (`ToExpr` for the
+  nodes, and a check per form declared, used by an artifact or not),
+  which moves the cost to the source file and adds to every
+  `plain_kernel`. Left until a file's time asks for it.
+- **What changed in what is read**: nothing in `Lang.lean`,
+  `Plain.lean`, `Evm.lean` or `Check.lean`. A theorem of a function
+  read states the function, as before. A contract's theorem of
+  functions read states `Kernel.dispatchOf`, and each function by its
+  `outcome` theorem.
+
 **After the arrays**, by what the Tornado call spends (2,330,568:
 quotients 955,027, the evaluator's body 519,163, FRI 440,074, the
 trace's Merkle paths 278,780):

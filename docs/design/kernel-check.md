@@ -130,6 +130,12 @@ they were):
   `bodies.map upBody`, `upReqs`), written the same way in every
   statement so that they match syntactically; the last step is
   `rw [← den_src μ cd (compile k)]` or `outcome_src`.
+- Since 2026-12-10 that is the file of a kernel written with `Build`
+  alone. A kernel read from a function is a `Kernel.Compiled` already:
+  its file names `K.nodes`, `K.bodies` and `(downReqs K.requires)`,
+  states `Runs cd code (K.outcome cd)` (or `K.denote`), and its last
+  step is `rw [show upReqs (downReqs K.requires) = K.requires from by
+  decide +kernel]`. Nothing of `Bridge.lean` is named.
 - Measured before the move, on two artifacts, `lean -Dprofiler=true`:
   the source's check with `map upNode` in it takes 6.30 s for 5.99 s
   (1,761 nodes, 2,367 MB for 2,293) and, for a body of 2,189 nodes,

@@ -1714,9 +1714,12 @@ sum of the group):
 | `make rules`, nothing to rebuild | 39 s, 1,193 MB, 1,258 MB | two directories at a time, `tests/do` after `tests/control` |
 | `make -j2 check@tests/meaning check@tests/hash MAKE=false` | exit 2 | each named as failed with its log |
 
-Not measured: `make check` whole, and the peak of two directories
-whose proofs are built from nothing at once; the 12 GB of the group
-is held by the watch script, not by the Makefile. `make rerun` whole
-was 2,491 s one directory at a time; four at a time it is bounded
-below by its longest directory, `tests/do` (about 12 minutes of it
-`sum-odd`).
+Whole, measured the same day after the reader's step a
+(`control-flow.md`): `make check` from nothing, Lean's build outputs
+removed, 870 s, 3,002 MB, 7,661 MB (1,429 s, 3,000 MB, 5,201 MB one
+directory at a time); nothing to rebuild, 103 s, 1,187 MB, 1,252 MB;
+`make rules` after a change to the library, 231 s, 2,337 MB, 8,373 MB;
+`make rerun`, 657 s, 2,206 MB, 3,796 MB (2,491 s one at a time). The
+12 GB of the group is held by the watch script, not by the Makefile.
+cargo waits on its own lock where two directories ask for the build
+at once ("Blocking waiting for file lock"), and nothing else does.
