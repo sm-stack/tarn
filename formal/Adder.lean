@@ -22,3 +22,5 @@ import Adder.PlainProps
 import Adder.Kernel
 import Adder.Bridge
 import Adder.KernelProps
+import Adder.Region
+import Adder.ArrLoop

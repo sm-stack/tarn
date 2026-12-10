@@ -102,22 +102,54 @@ def Seg.covers (env : Env) (w : Seg) (k : Nat) : Prop :=
   | .when _ _ off => off ≤ k ∧ k < off + w.len
   | .gone off => off ≤ k ∧ k < off + w.len
   | .past j off _ => env j + off ≤ k ∧ k < env j + off + w.len
+  -- A store there whose test fails writes word 0.
+  | .region j _ => k < 32 ∨ (env.base j ≤ k ∧ k < env.base j + 32 * env.cap j)
 
-/-- The writes remembered grew, by `add`, and memory changed only where
-    those reach. -/
+/-- A write that is not a region's: none of the rules here adds one. -/
+def Seg.plain (w : Seg) : Prop := ∀ j lo, w.place ≠ .region j lo
+
+/-- The writes remembered grew, by `add`, none of it a region's, and
+    memory changed only where those reach. -/
 def Grew (env : Env) (old new : List Seg) (mem mem' : Nat → Nat) : Prop :=
-  ∃ add, new = add ++ old ∧ ∀ k, (∀ w, w ∈ add → ¬ w.covers env k) → mem' k = mem k
+  ∃ add, new = add ++ old ∧ (∀ w, w ∈ add → w.plain) ∧ ∀ k, (∀ w, w ∈ add → ¬ w.covers env k) → mem' k = mem k
 
 theorem Grew.none {env : Env} {ws : List Seg} {mem mem' : Nat → Nat} (h : ∀ k, mem' k = mem k) :
     Grew env ws ws mem mem' :=
-  ⟨[], rfl, fun k _ => h k⟩
+  ⟨[], rfl, fun _ hw => (by cases hw), fun k _ => h k⟩
 
 theorem Grew.trans {env : Env} {a b c : List Seg} {m1 m2 m3 : Nat → Nat} (h1 : Grew env a b m1 m2)
     (h2 : Grew env b c m2 m3) : Grew env a c m1 m3 := by
-  obtain ⟨add1, rfl, k1⟩ := h1
-  obtain ⟨add2, rfl, k2⟩ := h2
-  refine ⟨add2 ++ add1, by simp, fun k hk => ?_⟩
+  obtain ⟨add1, rfl, p1, k1⟩ := h1
+  obtain ⟨add2, rfl, p2, k2⟩ := h2
+  refine ⟨add2 ++ add1, by simp, fun w hw => ?_, fun k hk => ?_⟩
+  · rcases List.mem_append.mp hw with h | h
+    · exact p2 w h
+    · exact p1 w h
   rw [k2 k (fun w hw => hk w (by simp [hw])), k1 k (fun w hw => hk w (by simp [hw]))]
+
+theorem segsAt_plain {c : Ctx} {d : Tag} {w w' : List Nat} {ps : List Place} (hp : placesOf c d w = some (ps, w'))
+    (n : Nat) (t : Tag) (s : Nat) : ∀ x, x ∈ segsAt n t s ps → x.plain := by
+  unfold placesOf at hp
+  split at hp
+  · cases hp
+    intro x hx j lo
+    simp only [segsAt, List.mem_singleton] at hx
+    subst hx
+    simp
+  · split at hp
+    · split at hp
+      · cases hp
+        intro x hx j lo
+        simp only [segsAt, List.mem_cons, List.mem_nil_iff, or_false] at hx
+        rcases hx with rfl | rfl <;> simp
+      · cases hp
+    · cases hp
+  · cases hp
+    intro x hx j lo
+    simp only [segsAt, List.mem_singleton] at hx
+    subst hx
+    simp
+  · cases hp
 
 /-- A write at the places `placesOf` gives reaches every byte from the
     offset its tag is. -/
@@ -157,18 +189,25 @@ theorem places_cover [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List 
 
 /-- What the checker adds for a CODECOPY reaches every byte copied. -/
 theorem copyTags_adds (env : Env) : ∀ (n : Nat) (src : List Nat) (dest : Nat) (mem : List Seg),
-    ∃ add, copyTags src dest n mem = add ++ mem ∧
+    ∃ add, copyTags src dest n mem = add ++ mem ∧ (∀ w, w ∈ add → w.plain) ∧
       ∀ k, dest ≤ k → k < dest + 32 * n → ∃ w, w ∈ add ∧ w.covers env k
-  | 0, _, _, mem => ⟨[], rfl, fun k h1 h2 => by
+  | 0, _, _, mem => ⟨[], rfl, fun _ hw => (by cases hw), fun k h1 h2 => by
       rw [Nat.mul_zero, Nat.add_zero] at h2
       exact absurd (Nat.lt_of_le_of_lt h1 h2) (Nat.lt_irrefl _)⟩
   | n + 1, src, dest, mem => by
-      obtain ⟨add, he, hcov⟩ := copyTags_adds env n (drop 32 src) (dest + 32)
+      obtain ⟨add, he, hpl, hcov⟩ := copyTags_adds env n (drop 32 src) (dest + 32)
         (Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0)) :: mem)
-      refine ⟨add ++ [Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0))], ?_, fun k h1 h2 => ?_⟩
+      refine ⟨add ++ [Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0))], ?_, fun w hw => ?_,
+        fun k h1 h2 => ?_⟩
       · simp only [copyTags]
         rw [he, List.append_assoc]
         rfl
+      · rcases List.mem_append.mp hw with h | h
+        · exact hpl w h
+        · have := List.mem_singleton.mp h
+          subst this
+          intro j lo
+          simp
       rcases Nat.lt_or_ge k (dest + 32) with hlt | hge
       · refine ⟨Seg.word dest (.lit (loadWord (fun k => src.getD k 0) 0)),
           List.mem_append.mpr (Or.inr (List.mem_singleton.mpr rfl)), ?_⟩
@@ -244,12 +283,12 @@ theorem ccall_adds {c : Ctx} {i : Instr} {nxt : Nat} {s s' : CState} {w w' : Lis
 /-- What one accepted instruction does to the writes remembered and to
     memory: it adds writes, and memory changes only where those reach. -/
 def Adds (env : Env) (i : Instr) (s s' : CState) (st : List Nat) : Prop :=
-  ∃ add, s'.mem = add ++ s.mem ∧
+  ∃ add, s'.mem = add ++ s.mem ∧ (∀ x, x ∈ add → x.plain) ∧
     ∀ o n, wrote i st = some (o, n) → ∀ k, o ≤ k → k < o + n → ∃ x, x ∈ add ∧ x.covers env k
 
 theorem Adds.of_same {env : Env} {i : Instr} {s s' : CState} {st : List Nat} (h : s'.mem = s.mem ∧ i.writes = false) :
     Adds env i s s' st :=
-  ⟨[], by simpa using h.1, fun o n hw => by rw [wrote_none h.2] at hw; cases hw⟩
+  ⟨[], by simpa using h.1, fun _ hx => (by cases hx), fun o n hw => by rw [wrote_none h.2] at hw; cases hw⟩
 
 theorem cstore_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List Nat} {st : List Nat}
@@ -271,7 +310,9 @@ theorem cstore_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
         have hoff : vo = Op.eval .shl [5, den μ cd L env g b] := by
           rw [ho.1, den_op μ cd L env g (ctx_node hc hno) ⟨hko, hbo, trivial⟩]
           simp only [List.map, isNum_sound hc hk5]
-        refine ⟨[Seg.word 0 (.is m0), Seg.word 32 (.is m1)], rfl, fun o' n hw k h1 h2 => ?_⟩
+        refine ⟨[Seg.word 0 (.is m0), Seg.word 32 (.is m1)], rfl, fun x hx j lo => ?_, fun o' n hw k h1 h2 => ?_⟩
+        · simp only [List.mem_cons, List.mem_nil_iff, or_false] at hx
+          rcases hx with rfl | rfl <;> simp
         simp only [wrote] at hw
         cases hw
         rcases isBit_sound (cd := cd) (L := L) (env := env) hc hbit with hz | hone
@@ -315,7 +356,7 @@ theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
       split at h
       · cases h
         obtain ⟨a, sl0, rfl, ha, _⟩ := rel_cons hs
-        refine ⟨segsAt 32 v 0 ps, rfl, fun o n hw k h1 h2 => ?_⟩
+        refine ⟨segsAt 32 v 0 ps, rfl, segsAt_plain hp 32 v 0, fun o n hw k h1 h2 => ?_⟩
         simp only [wrote] at hw
         cases hw
         exact places_cover hc ha hp 32 v 0 k h1 h2
@@ -329,7 +370,7 @@ theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
       split at h
       · cases h
         obtain ⟨a, sl0, rfl, ha, _⟩ := rel_cons hs
-        refine ⟨segsAt 32 v 0 ps, rfl, fun o n hw k h1 h2 => ?_⟩
+        refine ⟨segsAt 32 v 0 ps, rfl, segsAt_plain hp 32 v 0, fun o n hw k h1 h2 => ?_⟩
         simp only [wrote] at hw
         cases hw
         exact places_cover hc ha hp 32 v 0 k h1 h2
@@ -342,7 +383,7 @@ theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
     · rename_i ps w1 hp
       cases h
       obtain ⟨a, sl0, rfl, ha, _⟩ := rel_cons hs
-      refine ⟨segsAt 1 v 31 ps, rfl, fun o n hw k h1 h2 => ?_⟩
+      refine ⟨segsAt 1 v 31 ps, rfl, segsAt_plain hp 1 v 31, fun o n hw k h1 h2 => ?_⟩
       simp only [wrote] at hw
       cases hw
       exact places_cover hc ha hp 1 v 31 k h1 h2
@@ -359,7 +400,7 @@ theorem cbytes_adds [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
           obtain ⟨a, vo, vn, sl, rfl, ha, _, hn', _⟩ := rel_cons3 hs
           have hvn : vn = n := hn'
           subst hvn
-          refine ⟨segsAt vn t 0 ps, rfl, fun o' n' hw k h1 h2 => ?_⟩
+          refine ⟨segsAt vn t 0 ps, rfl, segsAt_plain hp vn t 0, fun o' n' hw k h1 h2 => ?_⟩
           simp only [wrote] at hw
           cases hw
           exact places_cover hc ha hp vn t 0 k h1 h2
@@ -388,7 +429,10 @@ theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     · split at h
       · cases h
         obtain ⟨sl, rfl, _⟩ := rel_lit hs
-        refine ⟨[_], rfl, fun o' n hw k h1 h2 => ?_⟩
+        refine ⟨[_], rfl, fun x hx j lo => ?_, fun o' n hw k h1 h2 => ?_⟩
+        · have := List.mem_singleton.mp hx
+          subst this
+          simp
         simp only [wrote] at hw
         cases hw
         exact ⟨_, List.mem_singleton.mpr rfl, ⟨h1, h2⟩⟩
@@ -403,8 +447,8 @@ theorem cexec_adds {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
         obtain ⟨sl, rfl, hs1⟩ := rel_lit hs
         obtain ⟨sl1, rfl, hs2⟩ := rel_lit hs1
         obtain ⟨sl2, rfl, _⟩ := rel_lit hs2
-        obtain ⟨add, he, hcov⟩ := copyTags_adds env _ _ _ mt
-        refine ⟨add, he, fun o' n hw k h1 h2 => ?_⟩
+        obtain ⟨add, he, hpl, hcov⟩ := copyTags_adds env _ _ _ mt
+        refine ⟨add, he, hpl, fun o' n hw k h1 h2 => ?_⟩
         simp only [wrote] at hw
         cases hw
         exact hcov k h1 (by have := hcond.2; omega)
@@ -460,8 +504,8 @@ theorem cstep_grew [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
                 cases h
                 exact cbytes_adds hc hst hx
               · exact cexec_adds hst h
-    obtain ⟨add, he', hcov⟩ := hadds
-    refine ⟨add, he', fun k hk => execI_frame he k (fun o n hw => ?_)⟩
+    obtain ⟨add, he', hpl, hcov⟩ := hadds
+    refine ⟨add, he', hpl, fun k hk => execI_frame he k (fun o n hw => ?_)⟩
     rcases Nat.lt_or_ge k o with h1 | h1
     · exact Or.inl h1
     · rcases Nat.lt_or_ge k (o + n) with h2 | h2
@@ -502,6 +546,7 @@ def segIn (R : Region) (P : Span) (w : Seg) : Bool :=
   | .when _ _ off => within R off w.len
   | .gone off => within R off w.len
   | .past j off _ => withinPast P j off w.len
+  | .region _ _ => false
 
 /-- The first `n` writes of a list lie in the region. -/
 def addedIn (R : Region) (P : Span) : Nat → List Seg → Bool
@@ -569,6 +614,7 @@ theorem segIn_covers {env : Env} {R : Region} {P : Span} {w : Seg} {k : Nat} (h 
   · rename_i j off lo hp
     rw [hp] at hc
     exact inRegion_left (withinPast_in env P h hc.1 hc.2)
+  · cases h
 
 theorem addedIn_all {R : Region} {P : Span} : ∀ (add rest : List Seg), addedIn R P add.length (add ++ rest) = true →
     ∀ w, w ∈ add → segIn R P w = true
@@ -594,7 +640,7 @@ theorem added_len (add old : List Seg) : (add ++ old).length - old.length = add.
 theorem grew_kept {env : Env} {R : Region} {P : Span} {old new : List Seg} {mem mem' : Nat → Nat}
     (hg : Grew env old new mem mem') (hw : addedIn R P (new.length - old.length) new = true) :
     Kept (spanAt env P ++ R) mem mem' := by
-  obtain ⟨add, rfl, hk⟩ := hg
+  obtain ⟨add, rfl, _, hk⟩ := hg
   rw [added_len] at hw
   exact fun k hout => hk k (fun w hw' hc => hout (segIn_covers (addedIn_all add old hw w hw') hc))
 

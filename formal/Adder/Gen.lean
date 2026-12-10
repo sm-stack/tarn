@@ -197,6 +197,11 @@ def trie {α : Type} (item : α → String) : Trie α → String
       | none => "none"
     s!"(.node {value} {trie item l} {trie item r})"
 
+/-- The test of an access, if it has one. -/
+def test : Option Nat → String
+  | none => "none"
+  | some t => s!"(some {t})"
+
 def tag : Tag → String
   | .lit c => s!".lit {hex c}"
   | .val id bound => s!".val {id} {hex bound}"
@@ -208,6 +213,15 @@ def tag : Tag → String
   | .slot k mask scale base => s!".slot {k} {mask} {scale} {base}"
   | .base k off lo hi => s!".base {k} {off} {lo} {hi}"
   | .way sel vals => s!".way {sel} [{", ".intercalate (vals.map toString)}]"
+  | .addr j => s!".addr {j}"
+  | .len a => s!".len {a}"
+  | .off x => s!".off {x}"
+  | .size a => s!".size {a}"
+  | .entry j x => s!".entry {j} {x}"
+  | .inside x a t => s!".inside {x} {a} {test t}"
+  | .guarded j x a t => s!".guarded {j} {x} {a} {test t}"
+  | .masked x a t y => s!".masked {x} {a} {test t} {y}"
+  | .arr a => s!".arr {a}"
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
@@ -216,6 +230,7 @@ def place : Place → String
   | .past k off lo => s!".past {k} {off} {lo}"
   | .when b v off => s!".when {b} {v} {off}"
   | .gone off => s!".gone {off}"
+  | .region j lo => s!".region {j} {lo}"
 
 def state (s : CState) : String :=
   let mem := s.mem.map fun w => s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
@@ -1931,6 +1946,7 @@ def regionOf (writes : List Seg) (more : Region) : Except String Region := do
     | .lit off | .when _ _ off | .gone off => spans := (off, w.len) :: spans
     -- Past the address the function is given: in its span, not here.
     | .past .. => pure ()
+    | .region .. => throw "a function that writes an array is not checked this way"
   let sorted := (spans.toArray.qsort fun a b => a.1 < b.1).toList
   let mut out : List (Nat × Nat) := []
   for (off, len) in sorted do
@@ -1968,7 +1984,7 @@ def afterCall (fn : FnPlan) (region : Region) (exit : List Seg) (next res : List
     | _ => ⟨.lit o, 1, .is n, at_⟩ :: acc) []
   let onStack := if fn.at_.isSome then [] else res
   (d, land, ⟨atJump.pc + 1, onStack.map Tag.is ++ atJump.tags.drop (1 + fn.ins.length),
-    land ++ (gone (spanAt ⟨fun _ => d, fun _ => []⟩ fn.span ++ region) ++ atJump.mem)⟩)
+    land ++ (gone (spanAt { word := fun _ => d, arr := fun _ => [] } fn.span ++ region) ++ atJump.mem)⟩)
 
 def segText (w : Seg) : String := s!"⟨{place w.place}, {w.len}, {tag w.tag}, {w.start}⟩"
 
@@ -2214,11 +2230,11 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
         s!"callOk μ {r.ctx} {f} {nats args} {nats fn.ins} {nats fn.outs} {nats onStack} {fn.entry} {ret} region{f} span{f} " ++
         s!"{d} {lo} {hi} exit{f} lowNext{f} {list (land.map segText)} {nameJ} {nameA}"
       -- In a function: the region of the one called lies in its own.
-      let all := spanAt ⟨fun _ => d, fun _ => []⟩ fn.span ++ region
+      let all := spanAt { word := fun _ => d, arr := fun _ => [] } fn.span ++ region
       let sub ← match r.region with
         | some mine => do
           modify fun w => { w with wrote := w.wrote ++ gone all }
-          addCheck s!"sub{i}" s!"regionSub (spanAt ⟨fun _ => {d}, fun _ => []⟩ span{f} ++ region{f}) {mine}"
+          addCheck s!"sub{i}" s!"regionSub (spanAt \{ word := fun _ => {d}, arr := fun _ => [] } span{f} ++ region{f}) {mine}"
           pure s!" sub{i}"
         | none => pure ""
       let restTerm ← follow μ c r facts atJoin rest after nameA s!"h{i}"

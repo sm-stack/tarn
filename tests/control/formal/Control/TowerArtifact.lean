@@ -254,7 +254,7 @@ theorem wr14 : writesIn region2 [] enter2 s15 = true := by decide +kernel
 
 theorem call14 : callOk μ fn2 1 [0, 2] [2, 0, 1] [0] [4] 115 222 region1 span1 0 0 1 exit1 lowNext1 [] s15 s17 = true := by decide +kernel
 
-theorem sub14 : regionSub (spanAt ⟨fun _ => 0, fun _ => []⟩ span1 ++ region1) region2 = true := by decide +kernel
+theorem sub14 : regionSub (spanAt { word := fun _ => 0, arr := fun _ => [] } span1 ++ region1) region2 = true := by decide +kernel
 
 theorem seg18 : segOk μ fn2 4 s17 s19 w20 = true := by decide +kernel
 
@@ -262,7 +262,7 @@ theorem wr18 : writesIn region2 [] s17 s19 = true := by decide +kernel
 
 theorem call18 : callOk μ fn2 1 [1, 2] [2, 0, 1] [0] [5] 115 231 region1 span1 0 0 1 exit1 lowNext1 [] s19 s21 = true := by decide +kernel
 
-theorem sub18 : regionSub (spanAt ⟨fun _ => 0, fun _ => []⟩ span1 ++ region1) region2 = true := by decide +kernel
+theorem sub18 : regionSub (spanAt { word := fun _ => 0, arr := fun _ => [] } span1 ++ region1) region2 = true := by decide +kernel
 
 theorem seg22 : segOk μ fn2 3 s21 s23 w24 = true := by decide +kernel
 

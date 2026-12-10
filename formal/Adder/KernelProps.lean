@@ -318,6 +318,93 @@ theorem den_wcall (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node)
     den μ cd L env g r = nth (L.wcalled f (args.map (den μ cd L env g))) j := by
   rw [den_eq μ cd L env g r _ h ⟨ha, trivial⟩]; rfl
 
+/-! ### Arrays -/
+
+/-- A node's array is its operation applied to what it names. -/
+theorem aden_eq (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (r : Nat) (n : Node)
+    (h : nodeAt g r = some n) (hr : ReadsBelow r n) :
+    aden μ cd L env g r = (evalNode μ cd L env (eval μ cd L env g).1 (eval μ cd L env g).2 n).2 := by
+  have := evalFrom_at μ cd L env g [] [] r n rfl h (by simpa using hr)
+  have := congrArg Prod.snd this
+  simpa [aden, eval] using this
+
+theorem aden_anew (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r n v : Nat}
+    (h : nodeAt g r = some (.anew n v)) (hn : n < r) (hv : v < r) :
+    aden μ cd L env g r = List.replicate (den μ cd L env g n) (den μ cd L env g v) := by
+  rw [aden_eq μ cd L env g r _ h ⟨hn, hv⟩]; rfl
+
+theorem aden_aset (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r a i v : Nat}
+    (h : nodeAt g r = some (.aset a i v)) (ha : a < r) (hi : i < r) (hv : v < r) :
+    aden μ cd L env g r = setAt (aden μ cd L env g a) (den μ cd L env g i) (den μ cd L env g v) := by
+  rw [aden_eq μ cd L env g r _ h ⟨ha, hi, hv⟩]; rfl
+
+theorem aden_aite (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r c x y : Nat}
+    (h : nodeAt g r = some (.aite c x y)) (hc : c < r) (hx : x < r) (hy : y < r) :
+    aden μ cd L env g r = if den μ cd L env g c = 0 then aden μ cd L env g y else aden μ cd L env g x := by
+  rw [aden_eq μ cd L env g r _ h ⟨hc, hx, hy⟩]; rfl
+
+theorem aden_avar (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
+    (h : nodeAt g r = some (.avar j)) : aden μ cd L env g r = env.arr j := by
+  rw [aden_eq μ cd L env g r _ h trivial]; rfl
+
+theorem den_aget (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r a i : Nat}
+    (h : nodeAt g r = some (.aget a i)) (ha : a < r) (hi : i < r) :
+    den μ cd L env g r = nth (aden μ cd L env g a) (den μ cd L env g i) := by
+  rw [den_eq μ cd L env g r _ h ⟨ha, hi⟩]; rfl
+
+theorem den_alen (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r a : Nat}
+    (h : nodeAt g r = some (.alen a)) (ha : a < r) :
+    den μ cd L env g r = (aden μ cd L env g a).length % W := by
+  rw [den_eq μ cd L env g r _ h ha]; rfl
+
+/-- The hash of one array's entries from one on, each a whole word. -/
+theorem den_hashArr (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r a s n : Nat}
+    (h : nodeAt g r = some (.hashOf [.arr a s n 32])) (ha : a < r) (hs : s < r) (hn : n < r) :
+    den μ cd L env g r =
+      cd.chain.hash ((((aden μ cd L env g a).drop (den μ cd L env g s)).take (den μ cd L env g n)).flatMap wordBytes) % W := by
+  rw [den_eq μ cd L env g r _ h ⟨⟨ha, hs, hn⟩, trivial⟩]
+  simp [evalNode, partBytes, den, aden]
+
+theorem setAt_length : ∀ (l : List Nat) (i v : Nat), (setAt l i v).length = l.length
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | _ :: l, i + 1, v => by simp [setAt, setAt_length l i v]
+
+theorem nth_setAt_same : ∀ (l : List Nat) (i v : Nat), i < l.length → nth (setAt l i v) i = v
+  | [], _, _, h => by simp at h
+  | _ :: _, 0, _, _ => rfl
+  | _ :: l, i + 1, v, h => by
+      have h' : i < l.length := by simpa using h
+      simpa [setAt, nth] using nth_setAt_same l i v h'
+
+theorem nth_setAt_other : ∀ (l : List Nat) (i k v : Nat), k ≠ i → nth (setAt l i v) k = nth l k
+  | [], _, _, _, _ => rfl
+  | _ :: _, 0, 0, _, h => absurd rfl h
+  | _ :: _, 0, _ + 1, _, _ => rfl
+  | _ :: _, _ + 1, 0, _, _ => rfl
+  | _ :: l, i + 1, k + 1, v, h => by
+      simpa [setAt, nth] using nth_setAt_other l i k v (by omega)
+
+theorem setAt_past : ∀ (l : List Nat) (i v : Nat), l.length ≤ i → setAt l i v = l
+  | [], _, _, _ => rfl
+  | _ :: _, 0, _, h => by simp at h
+  | a :: l, i + 1, v, h => by
+      have h' : l.length ≤ i := by simpa using h
+      simp [setAt, setAt_past l i v h']
+
+theorem nth_past : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
+  | [], _, _ => rfl
+  | _ :: _, 0, h => by simp at h
+  | _ :: l, i + 1, h => by
+      have h' : l.length ≤ i := by simpa using h
+      simpa [nth] using nth_past l i h'
+
+theorem nth_replicate : ∀ (n v i : Nat), i < n → nth (List.replicate n v) i = v
+  | 0, _, _, h => by omega
+  | _ + 1, _, 0, _ => rfl
+  | n + 1, v, i + 1, h => by
+      simpa [List.replicate, nth] using nth_replicate n v i (by omega)
+
 /-! ### A body of words alone -/
 
 /-- One turn of a body of words alone: the next words. -/

@@ -125,8 +125,12 @@ structure Loops where
 structure Env where
   word : Nat → Nat
   arr : Nat → List Nat
+  /-- Where region `j` of memory starts and how many words it is: what
+      the lower check says of the code's memory. No node reads them. -/
+  base : Nat → Nat := fun _ => 0
+  cap : Nat → Nat := fun _ => 0
 
-def noEnv : Env := ⟨fun _ => 0, fun _ => []⟩
+def noEnv : Env := { word := fun _ => 0, arr := fun _ => [] }
 
 def noLoops : Loops := ⟨fun _ _ σ => .done σ, fun _ _ => .done ⟨[], []⟩⟩
 
@@ -266,10 +270,10 @@ structure Body where
 
 /-- A loop's parameters: its words, then the number of turns left; its arrays. -/
 def loopEnv (size : Nat) (σ : St) (r : Nat) : Env :=
-  ⟨fun j => if j = size then r else nth σ.words j, fun j => anth σ.arrs j⟩
+  { word := fun j => if j = size then r else nth σ.words j, arr := fun j => anth σ.arrs j }
 
 /-- A function's parameters: its arguments. -/
-def callEnv (args : St) : Env := ⟨fun j => nth args.words j, fun j => anth args.arrs j⟩
+def callEnv (args : St) : Env := { word := fun j => nth args.words j, arr := fun j => anth args.arrs j }
 
 /-- What a turn does. -/
 inductive Step where

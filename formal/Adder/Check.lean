@@ -60,6 +60,27 @@ inductive Tag where
       of them where the node is that many or more. What a jump to one of
       several places is computed from. -/
   | way (sel : Nat) (vals : List Nat)
+  /-- Where region `j` of memory starts. -/
+  | addr (j : Nat)
+  /-- The number of entries of array node `a`. -/
+  | len (a : Nat)
+  /-- 32 times node `x`, as a word. -/
+  | off (x : Nat)
+  /-- 32 times the number of entries of array node `a`, as a word. -/
+  | size (a : Nat)
+  /-- Where entry node `x` of region `j` lies, as a word. -/
+  | entry (j x : Nat)
+  /-- 1 where node `x` is below the number of entries of array node `a`,
+      and node `t`, if there is one, is not zero; 0 elsewhere. -/
+  | inside (x a : Nat) (t : Option Nat)
+  /-- Where entry node `x` of region `j` lies where that test holds, 0
+      elsewhere. -/
+  | guarded (j x a : Nat) (t : Option Nat)
+  /-- Node `y` where that test holds, 0 elsewhere. -/
+  | masked (x a : Nat) (t : Option Nat) (y : Nat)
+  /-- What a region holds, never a word: entry i is entry i of array
+      node `a`. -/
+  | arr (a : Nat)
   deriving DecidableEq
 
 def bnd : Tag → Nat
@@ -157,6 +178,11 @@ inductive Place where
       and what it reaches hides the older writes there, which may have
       been written over. -/
   | gone (off : Nat)
+  /-- Region `j`: the words of an array, from an address that is at
+      least `lo`, where region 0 starts. A read or a write at a literal
+      offset below `lo` passes it by; the rules for regions (`carr`)
+      read and write it. -/
+  | region (j lo : Nat)
   deriving DecidableEq
 
 /-- A write the checker remembers: from `place` on lie `len` bytes of the
@@ -205,6 +231,7 @@ def Place.reach (asm : Option Given) : Place → Reach
     | some (.bit b' v') => if b' = b then (if v' = v then .here off else .absent) else .maybe off
     | _ => .maybe off
   | .gone off => .maybe off
+  | .region _ lo => .above lo
 
 /-- The tag of the word whose byte lies at offset `k`, and which byte of it:
     from the latest write that reaches `k`. Nothing where that write may
@@ -388,8 +415,21 @@ def isNum (c : Ctx) (r k : Nat) : Bool :=
   | some (.num k') => k' == k
   | _ => false
 
+/-- Node `r` is a comparison or an ISZERO. -/
+def isTest (c : Ctx) (r : Nat) : Bool :=
+  match c.node r with
+  | some (.op o args) =>
+    allBelowB r args &&
+      match o, args with
+      | .lt, [_, _] => true
+      | .slt, [_, _] => true
+      | .eq, [_, _] => true
+      | .iszero, [_] => true
+      | _, _ => false
+  | _ => false
+
 /-- Node `r` is 0 or 1 whatever it is computed from: a comparison, an ISZERO,
-    or an AND with the number 1. -/
+    an AND with the number 1, or an AND of two of the first. -/
 def isBit (c : Ctx) (r : Nat) : Bool :=
   match c.node r with
   | some (.op o args) =>
@@ -399,7 +439,7 @@ def isBit (c : Ctx) (r : Nat) : Bool :=
       | .slt, [_, _] => true
       | .eq, [_, _] => true
       | .iszero, [_] => true
-      | .and, [x, y] => isNum c x 1 || isNum c y 1
+      | .and, [x, y] => isNum c x 1 || isNum c y 1 || (isTest c x && isTest c y)
       | _, _ => false
   | _ => false
 
@@ -924,6 +964,268 @@ def chooseOk (μ : Nat) (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=
 /-- Within `n` steps from state `a` the checker meets an instruction it refuses. -/
 def refused (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
   match crun μ c n a w with
+  | .fail => true
+  | _ => false
+
+/-! ### Arrays in regions of memory
+
+An array of the kernel lies in a region: entry i is the word at the
+region's start plus 32 i. Where a region starts is no node; a word on
+the stack is tagged as that address (`addr`), and the code reaches an
+entry by SHL by 5 of its index, ADD of the start, and MUL by the test
+that the index is below the array's length. Where the test fails the
+address is 0: a read finds word 0 of memory, which must be the literal
+0, and a write stores 0 there. What a region holds is a write
+remembered like any other, the latest first; a store adds one.
+
+These rules are tried where the others refuse (`astep`), so nothing a
+check without regions accepts is changed. -/
+
+/-- What region `j` holds and where region 0 starts: its latest write,
+    every write since being at a literal offset below the regions, known
+    or no longer, or another region's. `hi` is how far those reach. -/
+def regionAt (j : Nat) : List Seg → Nat → Option (Nat × Tag)
+  | [], _ => none
+  | w :: ws, hi =>
+    match w.place with
+    | .region k lo => cond (Nat.beq k j) (if hi ≤ lo then some (lo, w.tag) else none) (regionAt j ws hi)
+    | .lit off => regionAt j ws (max hi (off + w.len))
+    | .gone off => regionAt j ws (max hi (off + w.len))
+    | _ => none
+
+/-- The array node that array node `a` has the length of: through each
+    `aset`, and through an `aite` of two arrays that come to the same. -/
+def aroot (c : Ctx) : Nat → Nat → Nat
+  | 0, a => a
+  | fuel + 1, a =>
+    match c.node a with
+    | some (.aset b i v) => if b < a ∧ i < a ∧ v < a then aroot c fuel b else a
+    | some (.aite t x y) =>
+      if t < a ∧ x < a ∧ y < a ∧ aroot c fuel x = aroot c fuel y then aroot c fuel x else a
+    | _ => a
+
+/-- Array nodes `a` and `b` have the same number of entries. -/
+def sameLen (c : Ctx) (a b : Nat) : Bool := Nat.beq (aroot c (a + 1) a) (aroot c (b + 1) b)
+
+/-- The word tagged `t` is the number of entries of array node `a`: it
+    is tagged so, or the array was made with as many entries as a node
+    the word is exactly. -/
+def lenIs (μ : Nat) (c : Ctx) (t : Tag) (a : Nat) : Bool :=
+  match t with
+  | .len b => sameLen c a b
+  | _ =>
+    match c.node (aroot c (a + 1) a) with
+    | some (.anew n v) => decide (n < aroot c (a + 1) a ∧ v < aroot c (a + 1) a) && exactIs μ c t n
+    | _ => false
+
+/-- Node `n` is at least the number of entries of array node `a`: its
+    `alen`, or what it was made with. -/
+def lenNode (c : Ctx) (n a : Nat) : Bool :=
+  (match c.node n with
+    | some (.alen b) => decide (b < n) && sameLen c a b
+    | _ => false) ||
+  (match c.node (aroot c (a + 1) a) with
+    | some (.anew n' v) => decide (n' < aroot c (a + 1) a ∧ v < aroot c (a + 1) a) && Nat.beq n' n
+    | _ => false)
+
+/-- The region whose start the word tagged `t` is: tagged so, or the
+    literal at which region 0 starts. -/
+def baseOf (mem : List Seg) (t : Tag) : Option Nat :=
+  match t with
+  | .addr j => some j
+  | .lit b =>
+    match regionAt 0 mem 0 with
+    | some (lo, _) => if lo = b then some 0 else none
+    | none => none
+  | _ => none
+
+/-- Region `j` holds an array with as many entries as array node `a`. -/
+def holdsLen (c : Ctx) (mem : List Seg) (j a : Nat) : Bool :=
+  match regionAt j mem 0 with
+  | some (_, .arr a') => sameLen c a a'
+  | _ => false
+
+/-- Node `r` is array `a` with entry `x` set to `y`: where node `t` is
+    not zero, if there is one, and `a` itself elsewhere. -/
+def setIs (c : Ctx) (r : Nat) (t : Option Nat) (a x y : Nat) : Bool :=
+  match t, c.node r with
+  | none, some (.aset a' x' y') =>
+    Nat.beq a' a && Nat.beq x' x && Nat.beq y' y && decide (a < r ∧ x < r ∧ y < r)
+  | some tt, some (.aite t' s e) =>
+    (match c.node s with
+      | some (.aset a' x' y') =>
+        Nat.beq a' a && Nat.beq x' x && Nat.beq y' y && decide (a < s ∧ x < s ∧ y < s)
+      | _ => false) && Nat.beq t' tt && Nat.beq e a && decide (tt < r ∧ s < r ∧ a < r)
+  | _, _ => false
+
+/-- An address and the test of its index, multiplied. -/
+def cguard (c : Ctx) (next : Nat) (s : CState) (w : List Nat) (x a : Nat) (tt : Option Nat) (j x' : Nat)
+    (t : List Tag) : Option (CState × List Nat) :=
+  if x' = x ∧ holdsLen c s.mem j a = true then some (⟨next, .guarded j x a tt :: t, s.mem⟩, w) else none
+
+/-- A word and the test of an index, multiplied: the witness names the
+    node the word is. -/
+def cmask (μ : Nat) (c : Ctx) (next : Nat) (s : CState) (w : List Nat) (x a : Nat) (tt : Option Nat) (ty : Tag)
+    (t : List Tag) : Option (CState × List Nat) :=
+  match w with
+  | y :: w' => if exactIs μ c ty y = true then some (⟨next, .masked x a tt y :: t, s.mem⟩, w') else none
+  | [] => none
+
+/-- A test of an index and a test that is 0 or 1, joined by AND. -/
+def ctest (c : Ctx) (next : Nat) (s : CState) (w : List Nat) (x a tt : Nat) (t : List Tag) :
+    Option (CState × List Nat) :=
+  if isBit c tt = true then some (⟨next, .inside x a (some tt) :: t, s.mem⟩, w) else none
+
+/-- A start and 32 times an index or a length, added: an entry's
+    address, or the start of the next region. -/
+def cplus (c : Ctx) (next : Nat) (s : CState) (w : List Nat) (tb o : Tag) (t : List Tag) :
+    Option (CState × List Nat) :=
+  match baseOf s.mem tb, o with
+  | some j, .off x => some (⟨next, .entry j x :: t, s.mem⟩, w)
+  | some j, .size a => if holdsLen c s.mem j a = true then some (⟨next, .addr (j + 1) :: t, s.mem⟩, w) else none
+  | _, _ => none
+
+/-- The instructions on a region. -/
+def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
+  match i with
+  -- An index below a length: the witness names the index and the array.
+  | .lt =>
+    (match s.tags, w with
+      | tx :: tn :: t, x :: a :: w' =>
+        if exactIs μ c tx x = true ∧ lenIs μ c tn a = true then some (⟨next, .inside x a none :: t, s.mem⟩, w')
+        else none
+      | _, _ => none)
+  | .and =>
+    (match s.tags with
+      | .is tt :: .inside x a none :: t => ctest c next s w x a tt t
+      | .inside x a none :: .is tt :: t => ctest c next s w x a tt t
+      | _ => none)
+  -- By 5: of a length where the witness names an array, of an index
+  -- where it names the node the word is. A literal is `cexec`'s.
+  | .shl =>
+    (match s.tags, w with
+      | .lit sh :: tn :: t, a :: w' =>
+        if sh = 5 then
+          match tn with
+          | .lit _ => none
+          | .len b => if sameLen c a b = true then some (⟨next, .size a :: t, s.mem⟩, w') else none
+          | _ => if exactIs μ c tn a = true then some (⟨next, .off a :: t, s.mem⟩, w') else none
+        else none
+      | _, _ => none)
+  | .add =>
+    (match s.tags with
+      | .off x :: tb :: t => cplus c next s w tb (.off x) t
+      | .size a :: tb :: t => cplus c next s w tb (.size a) t
+      | tb :: .off x :: t => cplus c next s w tb (.off x) t
+      | tb :: .size a :: t => cplus c next s w tb (.size a) t
+      | _ => none)
+  | .mul =>
+    (match s.tags with
+      | .inside x a tt :: .entry j x' :: t => cguard c next s w x a tt j x' t
+      | .entry j x' :: .inside x a tt :: t => cguard c next s w x a tt j x' t
+      | .inside x a tt :: ty :: t => cmask μ c next s w x a tt ty t
+      | ty :: .inside x a tt :: t => cmask μ c next s w x a tt ty t
+      | _ => none)
+  -- The witness names the `aget`. A test besides the index's is
+  -- refused: where it fails the word read is 0 and the entry is not.
+  | .mload =>
+    (match s.tags, w with
+      | .guarded j x a none :: t, r :: w' =>
+        (match regionAt j s.mem 0, c.node r, lookupWord s.mem 0 with
+          | some (_, .arr a'), some (.aget a'' x'), some (.lit 0) =>
+            if a'' = a' ∧ x' = x ∧ a' < r ∧ x < r ∧ sameLen c a a' = true then
+              some (⟨next, .is r :: t, s.mem⟩, w')
+            else none
+          | _, _, _ => none)
+      | _, _ => none)
+  -- The witness names the array the region then holds.
+  | .mstore =>
+    (match s.tags, w with
+      | .guarded j x a tt :: .masked x' a2 tt' y :: t, r :: w' =>
+        (match regionAt j s.mem 0, lookupWord s.mem 0 with
+          | some (lo, .arr a'), some (.lit 0) =>
+            if x' = x ∧ a2 = a ∧ tt' = tt ∧ sameLen c a a' = true ∧ setIs c r tt a' x y = true then
+              some (⟨next, t, ⟨.region j lo, 0, .arr r, 0⟩ :: s.mem⟩, w')
+            else none
+          | _, _ => none)
+      | _, _ => none)
+  -- Of every entry of a region: the witness names the `hashOf`.
+  | .keccak =>
+    (match s.tags, w with
+      | tb :: .size a :: t, r :: w' =>
+        (match baseOf s.mem tb, c.node r with
+          | some j, some (.hashOf [.arr a' st cnt wd]) =>
+            (match regionAt j s.mem 0 with
+              | some (_, .arr a'') =>
+                if a'' = a' ∧ wd = 32 ∧ a' < r ∧ st < r ∧ cnt < r ∧ sameLen c a a' = true ∧ isNum c st 0 = true ∧
+                    lenNode c cnt a' = true then
+                  some (⟨next, .is r :: t, s.mem⟩, w')
+                else none
+              | _ => none)
+          | _, _ => none)
+      | _, _ => none)
+  | _ => none
+
+/-- A step: as `cstep`, and where that refuses, by the rules for regions. -/
+def astep (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : CStep :=
+  match cstep μ c s w with
+  | .fail =>
+    (match c.instr s.pc with
+      | some (i, len) =>
+        (match carr μ c i (s.pc + len) s w with
+          | some (s', w') => .next s' w'
+          | none => .fail)
+      | none => .fail)
+  | r => r
+
+def arun (μ : Nat) (c : Ctx) : Nat → CState → List Nat → CRun
+  | 0, s, _ => .at s
+  | n + 1, s, w =>
+    match astep μ c s w with
+    | .next s' w' => arun μ c n s' w'
+    | .done => .done
+    | .fail => .fail
+
+/-- `segOk`, `lastOk`, `revertOk`, `forkOk`, `forkValOk` and `refused`
+    with the rules for regions. -/
+def asegOk (μ : Nat) (c : Ctx) (n : Nat) (a b : CState) (w : List Nat) : Bool :=
+  match arun μ c n a w with
+  | .at s => decide (s = b)
+  | _ => false
+
+def alastOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
+  match arun μ c n a w with
+  | .done => true
+  | _ => false
+
+def arevertOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) (data : List Nat) : Bool :=
+  match arun μ c n a w with
+  | .at s => decide (crevert c s = some data)
+  | _ => false
+
+def aforkOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (k : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  match arun μ c n a w with
+  | .at s =>
+    match cfork c k s with
+    | some (t, f) => decide (t = taken) && decide (f = fall)
+    | none => false
+  | _ => false
+
+def aforkValOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall : CState) (w : List Nat) : Bool :=
+  match arun μ c n a w with
+  | .at s =>
+    match cforkVal μ c x s with
+    | some (t, f) => decide (t = taken) && decide (f = fall)
+    | none => false
+  | _ => false
+
+def awaysOk (μ : Nat) (c : Ctx) (n : Nat) (a at_ : CState) (sel : Nat) (states : List CState) (w : List Nat) : Bool :=
+  match arun μ c n a w with
+  | .at s => decide (s = at_) && decide (cways c at_ = some (sel, states))
+  | _ => false
+
+def arefused (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
+  match arun μ c n a w with
   | .fail => true
   | _ => false
 

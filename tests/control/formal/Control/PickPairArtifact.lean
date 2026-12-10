@@ -199,7 +199,7 @@ theorem wr7 : writesIn region1 [] s4 s8 = true := by decide +kernel
 
 theorem call7 : callOk μ fn1 0 [1, 2] [2, 0, 1] [0, 1] [4, 5] 69 103 region0 span0 0 0 1 exit0 lowNext0 [] s8 s10 = true := by decide +kernel
 
-theorem sub7 : regionSub (spanAt ⟨fun _ => 0, fun _ => []⟩ span0 ++ region0) region1 = true := by decide +kernel
+theorem sub7 : regionSub (spanAt { word := fun _ => 0, arr := fun _ => [] } span0 ++ region0) region1 = true := by decide +kernel
 
 theorem seg11 : segOk μ fn1 2 s10 s12 w13 = true := by decide +kernel
 

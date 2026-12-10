@@ -166,7 +166,7 @@ theorem wr3 : writesIn region1 [] enter1 s4 = true := by decide +kernel
 
 theorem call3 : callOk μ fn1 0 [0, 1] [2, 0, 1, 3] [] [] 37 70 region0 span0 192 160 4294967296 exit0 lowNext0 [⟨.lit 208, 32, .is 5, 0⟩, ⟨.lit 192, 16, .is 4, 0⟩] s4 s6 = true := by decide +kernel
 
-theorem sub3 : regionSub (spanAt ⟨fun _ => 192, fun _ => []⟩ span0 ++ region0) region1 = true := by decide +kernel
+theorem sub3 : regionSub (spanAt { word := fun _ => 192, arr := fun _ => [] } span0 ++ region0) region1 = true := by decide +kernel
 
 theorem seg7 : segOk μ fn1 7 s6 s8 w9 = true := by decide +kernel
 
@@ -174,7 +174,7 @@ theorem wr7 : writesIn region1 [] s6 s8 = true := by decide +kernel
 
 theorem call7 : callOk μ fn1 0 [1, 2] [2, 0, 1, 3] [] [] 37 83 region0 span0 224 160 4294967296 exit0 lowNext0 [⟨.lit 240, 32, .is 7, 0⟩, ⟨.lit 224, 16, .is 6, 0⟩] s8 s10 = true := by decide +kernel
 
-theorem sub7 : regionSub (spanAt ⟨fun _ => 224, fun _ => []⟩ span0 ++ region0) region1 = true := by decide +kernel
+theorem sub7 : regionSub (spanAt { word := fun _ => 224, arr := fun _ => [] } span0 ++ region0) region1 = true := by decide +kernel
 
 theorem seg11 : segOk μ fn1 9 s10 s12 w13 = true := by decide +kernel
 

@@ -38,7 +38,7 @@ def upNode : Adder.Node → Node
   | .call f args j => .call f args [] (.res j)
   | .wcall f args j => .call f args [] (.word j)
 
-def upEnv (env : Adder.Env) : Env := ⟨env, fun _ => []⟩
+def upEnv (env : Adder.Env) : Env := { word := env, arr := fun _ => [] }
 
 def upBody (B : Adder.Body) : Body := ⟨B.nodes.map upNode, B.next, [], [], none⟩
 

@@ -359,6 +359,14 @@ theorem copyCode_split (code : List Nat) (off dest m : Nat) (mem : Nat → Nat) 
       · rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
 
 
+/-- The test of an access: node `x` is below the number of entries of
+    array node `a`, and node `t`, if there is one, is not zero. -/
+def passes (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (x a : Nat) (t : Option Nat) : Bool :=
+  (match t with
+    | none => true
+    | some tt => den μ cd L env g tt != 0) &&
+    decide (den μ cd L env g x < (aden μ cd L env g a).length)
+
 /-- What a tag promises about the word it labels. -/
 def TagOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : Tag → Nat → Prop
   | .lit c, v => v = c
@@ -371,6 +379,16 @@ def TagOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : Tag �
   | .slot k mask scale base, v => v = base + scale * Nat.land (env k) mask ∧ base + scale * mask < W
   | .base k off lo hi, v => v = env k + off ∧ lo ≤ env k ∧ env k < hi ∧ hi + off ≤ W
   | .way s ds, v => 0 < ds.length ∧ v = nth ds (min (den μ cd L env g s) (ds.length - 1)) ∧ v < W
+  | .addr j, v => v = env.base j ∧ v < W
+  | .len a, v => v = (aden μ cd L env g a).length ∧ v < W
+  | .off x, v => v = 32 * den μ cd L env g x % W
+  | .size a, v => v = 32 * (aden μ cd L env g a).length % W
+  | .entry j x, v => v = (env.base j + 32 * den μ cd L env g x) % W
+  | .inside x a t, v => v = if passes μ cd L env g x a t = true then 1 else 0
+  | .guarded j x a t, v =>
+    v = (if passes μ cd L env g x a t = true then env.base j + 32 * den μ cd L env g x else 0) ∧ v < W
+  | .masked x a t y, v => v = (if passes μ cd L env g x a t = true then den μ cd L env g y else 0) ∧ v < W
+  | .arr _, _ => False
 
 /-- Two lists related item by item. -/
 def Rel {α β : Type} (R : α → β → Prop) : List α → List β → Prop
@@ -602,6 +620,18 @@ theorem tagOk_lt {cd : Call} {L : Loops} {env : Env} {g : List Node} {t : Tag} {
     obtain ⟨hv, _, hlt, hfit⟩ := ht
     omega
   | way s ds => exact ht.2.2
+  | addr j => exact ht.2
+  | len a => exact ht.2
+  | off x => have : v = _ := ht; rw [this]; exact Nat.mod_lt _ (by decide)
+  | size a => have : v = _ := ht; rw [this]; exact Nat.mod_lt _ (by decide)
+  | entry j x => have : v = _ := ht; rw [this]; exact Nat.mod_lt _ (by decide)
+  | inside x a t =>
+    have hv : v = _ := ht
+    have h1 : (1 : Nat) < W := by decide
+    rw [hv]; split <;> omega
+  | guarded j x a t => exact ht.2
+  | masked x a t y => exact ht.2
+  | arr a => exact ht.elim
 
 /-- A word stored at an offset, with its tag. -/
 theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List Seg}
@@ -665,6 +695,28 @@ theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node}
     have : v < W := ht.2.2
     simp only [bnd]
     omega
+  | addr j => have : v < W := ht.2; simp only [bnd]; omega
+  | len a => have : v < W := ht.2; simp only [bnd]; omega
+  | off x =>
+    have hv : v = _ := ht
+    have : v < W := by rw [hv]; exact Nat.mod_lt _ (by decide)
+    simp only [bnd]; omega
+  | size a =>
+    have hv : v = _ := ht
+    have : v < W := by rw [hv]; exact Nat.mod_lt _ (by decide)
+    simp only [bnd]; omega
+  | entry j x =>
+    have hv : v = _ := ht
+    have : v < W := by rw [hv]; exact Nat.mod_lt _ (by decide)
+    simp only [bnd]; omega
+  | inside x a t =>
+    have hv : v = _ := ht
+    have h1 : (1 : Nat) < W := by decide
+    have : v < W := by rw [hv]; split <;> omega
+    simp only [bnd]; omega
+  | guarded j x a t => have : v < W := ht.2; simp only [bnd]; omega
+  | masked x a t y => have : v < W := ht.2; simp only [bnd]; omega
+  | arr a => exact ht.elim
 
 /-- A word tagged as exactly a node is that node's value, and below 2^256. -/
 theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -725,6 +777,15 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   | slot k mask scale base => simp [exactIs] at h
   | base k off lo hi => simp [exactIs] at h
   | way s ds => simp [exactIs] at h
+  | addr j => simp [exactIs] at h
+  | len a => simp [exactIs] at h
+  | off x => simp [exactIs] at h
+  | size a => simp [exactIs] at h
+  | entry j x => simp [exactIs] at h
+  | inside x a t => simp [exactIs] at h
+  | guarded j x a t => simp [exactIs] at h
+  | masked x a t y => simp [exactIs] at h
+  | arr a => simp [exactIs] at h
 
 theorem checkOuts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {mt : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
@@ -1738,6 +1799,28 @@ theorem isNum_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
     exact den_num μ cd L env g (ctx_node hc hn)
   · cases h
 
+/-- A node `isTest` accepts is 0 or 1. -/
+theorem isTest_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat}
+    (h : isTest c r = true) : den μ cd L env g r = 0 ∨ den μ cd L env g r = 1 := by
+  unfold isTest at h
+  split at h
+  · rename_i o args hn
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨hb, hk⟩ := h
+    rw [den_op μ cd L env g (ctx_node hc hn) (allBelowB_sound _ hb)]
+    split at hk
+    · simp only [List.map, Op.eval]
+      split <;> simp
+    · simp only [List.map, Op.eval, sltW]
+      repeat' split
+      all_goals simp
+    · simp only [List.map, Op.eval]
+      split <;> simp
+    · simp only [List.map, Op.eval]
+      split <;> simp
+    · cases hk
+  · cases h
+
 /-- A node `isBit` accepts is 0 or 1. -/
 theorem isBit_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {r : Nat}
     (h : isBit c r = true) : den μ cd L env g r = 0 ∨ den μ cd L env g r = 1 := by
@@ -1759,13 +1842,16 @@ theorem isBit_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
       split <;> simp
     · rename_i x y
       simp only [List.map, Op.eval]
-      simp only [Bool.or_eq_true] at hk
+      simp only [Bool.or_eq_true, Bool.and_eq_true] at hk
       have hle : Nat.land (den μ cd L env g x) (den μ cd L env g y) ≤ 1 := by
-        rcases hk with hx | hy
+        rcases hk with (hx | hy) | ⟨hx, _⟩
         · rw [isNum_sound hc hx]
           exact Nat.and_le_left
         · rw [isNum_sound hc hy]
           exact Nat.and_le_right
+        · have hb : den μ cd L env g x ≤ 1 := by
+            rcases isTest_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hx with h0 | h1 <;> omega
+          exact Nat.le_trans Nat.and_le_left hb
       omega
     · cases hk
   · cases h
@@ -1865,6 +1951,11 @@ theorem wordTag_mem : ∀ (ws : List Seg) (o : Nat) (t : Tag), wordTag none ws o
         split at h
         · exact next h
         · cases h
+      | region j lo =>
+        simp only [wordTag, hp, Place.reach] at h
+        split at h
+        · exact next h
+        · cases h
 
 /-- And a byte found lies in a write at a literal offset. -/
 theorem byteTag_mem : ∀ (ws : List Seg) (k : Nat) (x : Tag × Nat), byteTag none ws k = some x →
@@ -1897,6 +1988,11 @@ theorem byteTag_mem : ∀ (ws : List Seg) (k : Nat) (x : Tag × Nat), byteTag no
         split at h
         · cases h
         · exact next h
+      | region j lo =>
+        simp only [byteTag, hp, Place.reach] at h
+        split at h
+        · exact next h
+        · cases h
 
 /-- Where a word is found, each of its bytes is found as that word's. -/
 theorem wordTag_bytes (asm : Option Given) : ∀ (ws : List Seg) (o : Nat) (t : Tag),
@@ -2636,6 +2732,15 @@ theorem toPos_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} (
   | .slot _ _ _ _, _, h => h
   | .base _ _ _ _, _, h => h
   | .way _ _, _, h => h
+  | .addr _, _, h => h
+  | .len _, _, h => h
+  | .off _, _, h => h
+  | .size _, _, h => h
+  | .entry _ _, _, h => h
+  | .inside _ _ _, _, h => h
+  | .guarded _ _ _ _, _, h => h
+  | .masked _ _ _ _, _, h => h
+  | .arr _, _, h => h
 
 theorem toZero_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} (hk : env k = 0) :
     ∀ (t : Tag) (v : Nat), TagOk μ cd L env g t v → TagOk μ cd L env g (toZero k t) v
@@ -2657,6 +2762,15 @@ theorem toZero_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} 
   | .slot _ _ _ _, _, h => h
   | .base _ _ _ _, _, h => h
   | .way _ _, _, h => h
+  | .addr _, _, h => h
+  | .len _, _, h => h
+  | .off _, _, h => h
+  | .size _, _, h => h
+  | .entry _ _, _, h => h
+  | .inside _ _ _, _, h => h
+  | .guarded _ _ _ _, _, h => h
+  | .masked _ _ _ _, _, h => h
+  | .arr _, _, h => h
 
 /-- The machine takes the JUMPI when the parameter is not zero and passes it
     when it is; either way the matching state describes it. -/

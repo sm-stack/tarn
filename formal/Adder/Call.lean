@@ -178,13 +178,6 @@ theorem nth?_at : ∀ (l : List Nat) (i : Nat), i < l.length → nth? l i = some
       simp only [nth?, nth]
       exact nth?_at l i (by simpa using h)
 
-theorem nth_past : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
-  | [], _, _ => rfl
-  | _ :: l, 0, h => by simp at h
-  | _ :: l, i + 1, h => by
-      simp only [nth]
-      exact nth_past l i (by simpa using h)
-
 /-- The arguments with the return address and the address to write at
     after them are the arguments, but at those two places. -/
 theorem callEnv_hidden (args : List Nat) (ρ δ : Nat) :
@@ -213,9 +206,9 @@ theorem den_hidden (μ : Nat) (cd : Call) (L : Loops) {env env' : Env} {k : Nat}
     (he : ∀ j, j ≠ k → j ≠ k + 1 → env j = env' j) (ha : env.arr = env'.arr) {g : List Node}
     (h : paramFree k g = true) (h' : paramFree (k + 1) g = true) (i : Nat) :
     den μ cd L env g i = den μ cd L env' g i := by
-  have h1 := den_env μ cd L (env := env) (env' := ⟨fun j => if j = k then env' j else env j, env.arr⟩) (k := k)
+  have h1 := den_env μ cd L (env := env) (env' := { word := fun j => if j = k then env' j else env j, arr := env.arr }) (k := k)
     (fun j hj => by show env j = if j = k then env' j else env j; simp [hj]) rfl h i
-  have h2 := den_env μ cd L (env := ⟨fun j => if j = k then env' j else env j, env.arr⟩) (env' := env') (k := k + 1)
+  have h2 := den_env μ cd L (env := { word := fun j => if j = k then env' j else env j, arr := env.arr }) (env' := env') (k := k + 1)
     (fun j hj => by
       show (if j = k then env' j else env j) = env' j
       by_cases hk : j = k
@@ -532,7 +525,7 @@ def callOk (μ : Nat) (c : Ctx) (f : Nat) (args ins outs res : List Nat) (e r : 
       decide (e' = e) && c.dest e && c.dest r && decide (r < W) && decide (lo ≤ d) && decide (d < hi) && decide (d < W) &&
         P.all (fun p => decide (p.1 = args.length + 1)) && resultsOk c f args res outs &&
         landOk c f args (some (.base (args.length + 1) d)) E next land &&
-        decide (b = ⟨r, res.map Tag.is ++ rest, land ++ (gone (spanAt ⟨fun _ => d, fun _ => []⟩ P ++ R) ++ a.mem)⟩)
+        decide (b = ⟨r, res.map Tag.is ++ rest, land ++ (gone (spanAt { word := fun _ => d, arr := fun _ => [] } P ++ R) ++ a.mem)⟩)
     | none => false
   | _, _ => false
 
@@ -707,7 +700,7 @@ theorem results_rel {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
 
 /-- Stretches past one parameter, where that parameter is `d`. -/
 theorem spanAt_const (env : Env) {j d : Nat} (hd : env j = d) : ∀ (P : Span),
-    P.all (fun p => decide (p.1 = j)) = true → spanAt env P = spanAt ⟨fun _ => d, fun _ => []⟩ P
+    P.all (fun p => decide (p.1 = j)) = true → spanAt env P = spanAt { word := fun _ => d, arr := fun _ => [] } P
   | [], _ => rfl
   | p :: P, h => by
       simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -722,7 +715,7 @@ theorem call_core [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
     (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
     (hL : ∀ xs, L.wcalled f xs = wapplied μ cd Lb body next xs)
     (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
-    (hQf : BackIn cd c.code (spanAt ⟨fun _ => d, fun _ => []⟩ P ++ R) Q)
+    (hQf : BackIn cd c.code (spanAt { word := fun _ => d, arr := fun _ => [] } P ++ R) Q)
     (hjump : ∀ m m', step cd c.code m = .next m' → m'.mem = m.mem → Q m' → Q m)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m := by
@@ -787,7 +780,7 @@ theorem call_in [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node}
     (hfn : FnCode μ cd c.code Lb body next args.length e ins outs R P lo hi E)
     (hL : ∀ xs, L.wcalled f xs = wapplied μ cd Lb body next xs)
     (h : callOk μ c f args ins outs res e r R P d lo hi E next land a b = true)
-    (hsub : regionSub (spanAt ⟨fun _ => d, fun _ => []⟩ P ++ R) Rc = true)
+    (hsub : regionSub (spanAt { word := fun _ => d, arr := fun _ => [] } P ++ R) Rc = true)
     {m : Machine} (hm : StateOk μ cd L env g a m)
     (kont : ∀ m', StateOk μ cd L env g b m' → Q m') : Q m :=
   call_core hc hfn hL h (hQ.mono hsub)
