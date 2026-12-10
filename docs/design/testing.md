@@ -39,6 +39,11 @@ each was measured.
   has one kernel under `tests/` (`sumUntil`; `sumOdd` raises too, and
   its file holds no such case), and a turn that requires and has no
   way out none: held-out `imt-do` alone.
+  The rules for regions (`Region.lean`, `ArrLoop.lean`, `carr`) are
+  taken by the four kernels of `tests/array`, each rule by two of them
+  or more and with mutants its tamper files hold; the mutants change
+  what is said of the artifact's code, not the code, so the table is
+  the artifact's (`control-flow.md`: step c-2, second part).
 
 ## The cost model beside the runs
 

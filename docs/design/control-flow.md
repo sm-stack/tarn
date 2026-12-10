@@ -2127,3 +2127,241 @@ All under the watch (8 GB a process, 12 GB together),
 
 `src/` is as c-1 left it. `Lang.lean`, `Plain.lean` and `Evm.lean`
 are unchanged.
+
+## Step c-2, second part: the optimizer's arrays proved, 2026-12-10
+
+Decided after the first part: a function over arrays is laid where it
+is called (`aenterOk`, `abackOk`; a real CALL with a region's frame
+waits for the Merkle paths), and the upper check of a kernel with
+arrays is that the nodes the lower check ran against are the
+kernel's own (`Refine.lean` learns no arrays here). `Lang.lean`,
+`Plain.lean` and `Evm.lean` are unchanged, and no rule of
+`Check.lean` that was there is weaker.
+
+### What is built
+
+- `src/`: `arrays.rs` says of each node it makes what it is in the
+  kernel (`Why`: the test of an index, 32 times an index or a length,
+  a word under a test, a read, a store, a hash), `words.rs` writes
+  those as lines `A <unit> <position> <kind> ..` of the facts with
+  the kernel's own node numbers, and `structured.rs` starts the plan
+  with `REGIONS <offset>`. Every length is a word of a body's state
+  after its bases, and the length a body leaves is the length of the
+  array it leaves in that place, so that the checker reads it of that
+  array.
+- **An array and a hash of words in one kernel**: where a kernel
+  keeps arrays, a hash of words stores and hashes from offset 32, one
+  gas more for each hash, and the code's own memory is counted from
+  there. Word 0 stays the 0 a read past an array's end finds.
+- **A stop written `iszero c`**: `sign` (`structured.rs`) and
+  `signOf` (`Loop.lean`, with its proof) know the ISZERO of a node
+  whose sign is known, and a stop nothing else reads is not computed.
+  The sort with its stop written so is byte for byte the code of the
+  stop written `ite c 0 1`.
+- `Export.lean`: `exportArrays` writes a kernel of `Kernel.lean`
+  with arrays as graph text.
+- `GenArr.lean`: from the kernel, the code, the facts' `A` lines and
+  the plan, the artifact file. It follows the plan with the rules of
+  `Region.lean` and `ArrLoop.lean` against the kernel's own nodes,
+  then states `K.nodes = lowNodes` (and the bodies, outputs and
+  requirements) by `decide +kernel` and the final theorem
+  `Runs cd code (K.outcome cd)`. With `tamper`, the same run keeps
+  mutants (below).
+- `tests/array`: four kernels with their theorems, mutants, Solidity
+  baselines written here, `diff` and `cost`.
+
+### Added to the checker, each proved
+
+- **What lies under a loop is kept as under a function.** A slot
+  under a loop's state is tagged `kept p` in the body, position `p`
+  of the stack at the loop's entry (`enterTags` in `aentryOk`), and
+  takes back the tag it had there at the exit (`backTags` in
+  `aexitOk`). Before, a slot under a loop lost all that was known of
+  it.
+- **The end of a turn read on the path that came there**
+  (`aread_under`, with `readOk`), and the two sides of a branch
+  joined (`achooseOk`, `achoose_to`): `chooseOk` and the same memory.
+- **A length said of an array made as long as another**: `lenIs`
+  takes `len b` for an array made by `anew n _` where `n` is
+  `alen b'` and `b'` is as long as `b`.
+- Two tags, `any` (a word of which nothing is said) and `kept i`;
+  `isBit` knows the OR of two tests.
+- Removed: `awaysOk` and `arefused`, which nothing used and no
+  theorem was about.
+
+### What a kernel must be for this check
+
+The upper check is an identity, so the optimizer rewrites nothing
+across the kernel's nodes and the kernel is written as the lower
+check can follow it:
+
+- no two nodes that are structurally the same, a number apart (the
+  optimizer's graph holds each once);
+- an array a loop or a function takes is read afterwards as what
+  that loop or function leaves (`(.arr i)` of the same node);
+- a hash of all of an array counts its entries with `alen`;
+- `anew` only in the kernel a call runs, with entries 0 and a length
+  that is a literal or that a requirement `lt n cap` holds below
+  2^32;
+- no requirement inside a body, no jump by a table.
+
+### Gaps found, not closed
+
+- **An array a loop or a function does not take is forgotten after
+  it.** The view of memory in a body holds the regions it is given
+  and nothing of the others, and the exit does not give them back.
+  `batchInv` therefore passes `pre` through its power, which does
+  not read it. A fix is a part of the environment for what is held
+  under a body, as `kept` is for the stack; designed, not built.
+- **An entry at a literal index is not checked**: the optimizer
+  folds `32 * c`, and index 0 into the base, and `carr` knows an
+  offset only as a SHL of a node. The test kernels index by nodes.
+- **`aleaveOk`, `aenterOk`, `abackOk`, the rules under a choice and
+  `ctest` have two kernels each only because a fourth kernel
+  (`runMax`) was written for them and `batchInv`'s power was made a
+  function**: without those they had `sortUnique` alone.
+- `alast_asked` is a theorem, not a check: no mutant is a check of
+  it. A code that returns on a path that has not tested a
+  requirement is refused by the generator, and a proof without the
+  fact does not build; neither is in a tamper file.
+- The mutants change what the generator says of the artifact's code
+  (a state, a list, a witness, a fact), not the code: its table is
+  the artifact's, so no mutant here proves a table of its own
+  honest. The mutants of codes are `RegionTest.lean`'s.
+
+### `tests/array`: the four kernels
+
+`make -C tests/array check`: 26 s after the library, process peak
+625 MB, group peak 1,114 MB. Each theorem depends on `propext` and
+`Quot.sound` (`#guard_msgs` in `Arr/Statements.lean`).
+
+| kernel | what it takes | bytes | baseline, bytes | mean gas of 5,000 calls | baseline |
+|---|---|---|---|---|---|
+| `sortUnique` | a function with a loop that stops, a store under a choice, a second region, a hash of a region | 578 | 839 | 16,509 | 34,744 |
+| `layer` | two regions, a hash of words beside them, a hash of a region | 253 | 604 | 2,354 | 5,918 |
+| `batchInv` | a function, a loop that does not read its array, a loop from the last entry | 500 | 812 | 27,888 | 45,591 |
+| `runMax` | a loop that stops, a store under a choice | 244 | 549 | 2,244 | 5,134 |
+
+Commands: `evmrun diff <baseline> <code> 1 0 <selector> in:<file>`,
+5,000 calls of `array-rs sort` (the sort) or `array-rs words` (the
+others) and one call whose array is said to be 2^32 words long, on
+which code and baseline revert alike; every call at its model's
+price (`evmrun cost`, with `path:any` for `batchInv`, whose costlier
+path multiplies on each of the power's 254 turns). The baselines are
+Solidity written here from the Lean functions, nothing `unchecked`:
+they copy the call's array to memory where the function does.
+
+By the word (`array-rs one <n> <kind>`, `evmrun gas`, the difference
+between 20 words and 10 over 10):
+
+| | code, no word | baseline | code, a word more | baseline |
+|---|---|---|---|---|
+| `layer` | 246 | 1,206 | 215 | 486 |
+| `batchInv` | 25,153 | 38,265 | 273 | 732 |
+| `runMax`, rising | 206 | 882 | 293 | 638 |
+| `runMax`, falling (a store each) | 206 | 882 | 300 | 621 |
+| `sortUnique`, in order | 362 | 1,267 | 814 | 1,595 |
+
+A turn of `layer`'s pairs is 218 in the model, which each call is
+held to: that is this kernel's turn, two reads and a store with
+their tests and one hash of two words, not the held-out verifier's
+Merkle layer, whose row of the bar stays not built.
+
+### The sort beside c-1 and the code by hand
+
+The same inputs as c-1 (`/tmp/adder-dx/sort`: 5,000 calls, 209 edge
+calls, 200 calls each of 19, 22 and 31 words), `evmrun diff` against
+`SortOnly` and `evmrun gas`. c-1's kernel and c-2b's are the same
+function; c-2b's is checked.
+
+| | `SortOnly` (solc) | by hand, `checked` | c-1, the optimizer | c-2b, the optimizer, proved | c-2b of c-1 | of `checked` |
+|---|---|---|---|---|---|---|
+| bytes | 770 | 386 | 577 | **578** | 1.002 | 1.50 |
+| mean, the 5,000 calls | 89,531 | 42,182 | 42,579 | **42,741** | 1.004 | 1.013 |
+| mean, the 209 edge calls | 71,111 | 34,368 | 35,448 | **35,587** | 1.004 | 1.035 |
+| 19 words, a call (bar 31,232) | 59,771 | 28,393 | 28,971 | **29,098** | 1.004 | 1.025 |
+| 22 words | 75,439 | 35,690 | 36,207 | **36,355** | 1.004 | 1.019 |
+| 31 words (bar 68,312) | 132,578 | 62,102 | 62,214 | **62,425** | 1.003 | 1.005 |
+| a shift of the sort (bar 183) | 380 | 166 | 154 | 154 | 1.000 | 0.93 |
+| 31 words in order, a call | 43,679 | 22,686 | 25,028 | **25,239** | 1.008 | 1.11 |
+| no word; one word | 1,022; 1,580 | 235; 598 | 364; 810 | 362; **811** | 0.99; 1.001 | 1.54; 1.36 |
+
+The identity check and the function laid in place cost the sort 127
+gas at 19 words and 211 at 31 over c-1, about 7 an outer turn, and a
+byte; a shift is the same 154. The three bars stay met. Against the
+hand code every row but the shift loses, as in c-1 and by a little
+more. Where the 7 an outer turn go was not looked into: the length a
+function leaves is now a word of its own beside its base.
+
+### The rules, each with a mutant refused and two kernels
+
+`make -C tests/array tamper`: 341 checks of something wrong in four
+files, each kept by the generator because the checker refused it and
+refused again by Lean's kernel (`decide +kernel`, `= false`). The
+generator fails where a rule named in the Makefile has no mutant
+refused or is not taken by the kernel's code. S, L, B and M are
+`sortUnique`, `layer`, `batchInv` and `runMax`.
+
+| rule | taken by | a mutant refused |
+|---|---|---|
+| `zeroOk`, `newOk` | S, L, B, M | word 0 said to hold another word; a region as long as another node says |
+| `carr` LT, SHL, ADD, MUL, MLOAD, MSTORE | S, L, B, M | the index or the array of a test, the index of an offset, the word under a test, the node of a read, the array a store leaves: each changed in the witness |
+| `carr` SHL of a length (`size`), KECCAK256 of a region | S, L, B, M | the array a size is of; the node a hash is |
+| `carr` ADD of a size: the next region's start | S, L | a region's start read as the next's |
+| `ctest`, an address and a word under a choice's test, a store under a choice | S, M | the array a store leaves, changed, in a turn that stores under a choice |
+| `aforkValOk`, `arevertOk` | S, L, B, M | a branch on another node; its sides exchanged; a REVERT with other bytes, or on the path where the requirement holds |
+| `aentryOk`, `aforkOk`, `astepOk`, `aexitOk` | S, L, B, M | a loop from another word, of another array, of another count; a turn that leaves another word or array; a slot kept from below read as the one under it |
+| `aleaveOk`, `readOk` under facts, `signOf` of a stop | S, M | a way out on the path where the turn goes on; the end of a turn read without how the test came out; a turn that comes back where it stops |
+| `achooseOk` | S, B, M | a side joined as the other side of its test |
+| `aenterOk`, `abackOk` | S, B | a function given another word or array, or said to return another |
+| `alastOk` | S, L, B, M | a RETURN a step sooner; a region said to hold another array |
+| `alast_asked` | S, L, B, M | none: a theorem (above) |
+
+Each rule that changes a view (`aentryOk` to `abackOk`, `asegOk`,
+`achooseOk`) is also refused on a state with one thing wrong: another
+offset in the code, a slot read as the next node, a length read as
+another array's, a region's start read as the next's, a region said
+to hold another array.
+
+### What the theorems do not say
+
+Each theorem states a kernel written by hand in `Kernel.lean`'s
+language, so that language is read with it (`Arr/Statements.lean`
+says so): this is not the trust boundary of an example. That a
+kernel is the Lean function beside it is compared on sample calls
+(`#guard agree`) and not proved; that it is the Solidity baseline is
+5,000 runs. The hash is a parameter. The model's memory has no end:
+that a call's arrays fit what a real call can pay for is not said.
+Nothing is said of gas.
+
+### Not done
+
+- `Refine.lean` over arrays: with it the optimizer may share and
+  rewrite across an array again.
+- A real CALL with a region's frame (`Call.lean`).
+- The reader of ordinary functions over `Array Nat` (c-3, with
+  `Plain.lean`'s nine lines, approved and not yet written), the
+  accesses with no test.
+- The two gaps above: an array kept across a loop that does not take
+  it, and an entry at a literal index.
+
+### What was run
+
+All under the watch (8 GB a process, 12 GB together),
+`LEAN_NUM_THREADS=3`. None was killed. Builds that failed on the way
+and were fixed: the sort's generated file, twice (a region's length
+unfolded by the elaborator, now a definition of its own; a body left
+for Lean to infer in `aleave_transfer`, now named).
+
+| command | result | time | process peak | group peak |
+|---|---|---|---|---|
+| `make lean` | built | 37 s | 2,105 MB | 2,426 MB |
+| `make -C tests/array regen` | four artifacts and their files | 326 s | 1,057 MB | 1,061 MB |
+| `make -C tests/array check` | passes | 26 s | 625 MB | 1,114 MB |
+| `make test` | 53 tests of `adder` | | | |
+| `make check` (2 at a time) | 18 directories pass | 642 s | 2,829 MB | 6,204 MB |
+| `make rerun` (4 at a time) | every artifact byte for byte | 518 s | 1,299 MB | 2,315 MB |
+| `make heldout` | passes | 184 s | 2,736 MB | 2,804 MB |
+
+`make -C tests/array regen` took longer than five minutes and was
+not asked about first: its time was not known before it ran.
