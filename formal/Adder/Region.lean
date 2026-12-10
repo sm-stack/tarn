@@ -274,8 +274,26 @@ theorem lenIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
     v = (aden μ cd L env g a).length ∧ v < W := by
   unfold lenIs at h
   split at h
-  · rw [sameLen_sound hc h]
-    exact ht
+  · rename_i b
+    rcases (Bool.or_eq_true _ _).mp h with h1 | h1
+    · rw [sameLen_sound hc h1]
+      exact ht
+    · split at h1
+      · rename_i n z hn
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+        obtain ⟨hlt, h2⟩ := h1
+        split at h2
+        · rename_i b' hb
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+          have h3 := aroot_len (μ := μ) (cd := cd) (L := L) (env := env) hc (a + 1) a
+          rw [aden_anew μ cd L env g (ctx_node hc hn) hlt.1 hlt.2, List.length_replicate,
+            den_alen μ cd L env g (ctx_node hc hb) h2.1, sameLen_sound hc h2.2] at h3
+          have hv : v = (aden μ cd L env g b).length := ht.1
+          have hw : v < W := ht.2
+          rw [← hv, Nat.mod_eq_of_lt hw] at h3
+          exact ⟨h3, hw⟩
+        · cases h2
+      · cases h1
   · split at h
     · rename_i n z hn
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h

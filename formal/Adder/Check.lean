@@ -81,6 +81,11 @@ inductive Tag where
   /-- What a region holds, never a word: entry i is entry i of array
       node `a`. -/
   | arr (a : Nat)
+  /-- A word of which nothing is said. -/
+  | any
+  /-- The word that lay at place `i` of the stack, from the top, where the
+      function being run was entered: its caller's, kept under it. -/
+  | kept (i : Nat)
   deriving DecidableEq
 
 def bnd : Tag → Nat
@@ -440,6 +445,7 @@ def isBit (c : Ctx) (r : Nat) : Bool :=
       | .eq, [_, _] => true
       | .iszero, [_] => true
       | .and, [x, y] => isNum c x 1 || isNum c y 1 || (isTest c x && isTest c y)
+      | .or, [x, y] => isTest c x && isTest c y
       | _, _ => false
   | _ => false
 
@@ -1008,11 +1014,20 @@ def aroot (c : Ctx) : Nat → Nat → Nat
 def sameLen (c : Ctx) (a b : Nat) : Bool := Nat.beq (aroot c (a + 1) a) (aroot c (b + 1) b)
 
 /-- The word tagged `t` is the number of entries of array node `a`: it
-    is tagged so, or the array was made with as many entries as a node
-    the word is exactly. -/
+    is tagged so, also where `a` was made as long as the array the tag
+    names; or `a` was made with as many entries as a node the word is
+    exactly. -/
 def lenIs (μ : Nat) (c : Ctx) (t : Tag) (a : Nat) : Bool :=
   match t with
-  | .len b => sameLen c a b
+  | .len b =>
+    sameLen c a b ||
+      (match c.node (aroot c (a + 1) a) with
+        | some (.anew n v) =>
+          decide (n < aroot c (a + 1) a ∧ v < aroot c (a + 1) a) &&
+            (match c.node n with
+              | some (.alen b') => decide (b' < n) && sameLen c b' b
+              | _ => false)
+        | _ => false)
   | _ =>
     match c.node (aroot c (a + 1) a) with
     | some (.anew n v) => decide (n < aroot c (a + 1) a ∧ v < aroot c (a + 1) a) && exactIs μ c t n
@@ -1217,16 +1232,6 @@ def aforkValOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall
     match cforkVal μ c x s with
     | some (t, f) => decide (t = taken) && decide (f = fall)
     | none => false
-  | _ => false
-
-def awaysOk (μ : Nat) (c : Ctx) (n : Nat) (a at_ : CState) (sel : Nat) (states : List CState) (w : List Nat) : Bool :=
-  match arun μ c n a w with
-  | .at s => decide (s = at_) && decide (cways c at_ = some (sel, states))
-  | _ => false
-
-def arefused (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (w : List Nat) : Bool :=
-  match arun μ c n a w with
-  | .fail => true
   | _ => false
 
 end Adder.Kernel

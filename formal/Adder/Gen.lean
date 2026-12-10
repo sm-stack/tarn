@@ -222,6 +222,8 @@ def tag : Tag → String
   | .guarded j x a t => s!".guarded {j} {x} {a} {test t}"
   | .masked x a t y => s!".masked {x} {a} {test t} {y}"
   | .arr a => s!".arr {a}"
+  | .any => ".any"
+  | .kept i => s!".kept {i}"
 
 def list (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 

@@ -4,14 +4,17 @@ with a value that may be an array of words, a loop that may stop early, a
 loop and a function that may fail, a requirement inside a body, and a hash
 of parts whose place and length are values of the run.
 
-This file is not trusted, and no final theorem is stated with a definition
-of it. A kernel written with `Build` means what `Lang.lean` says, and a
-function read from Lean means what the function says; `Bridge.lean` proves
-that a kernel of `Lang.lean` sent here by `up` has the outcome it has
-there. Nothing uses this file yet but `Bridge.lean` and the tests.
+This file is not trusted by an example: no final theorem of `examples/`
+is stated with a definition of it. A kernel written with `Build` means
+what `Lang.lean` says, and a function read from Lean means what the
+function says; `Bridge.lean` proves that a kernel of `Lang.lean` sent
+here by `up` has the outcome it has there. The kernels of `tests/array`
+are written here by hand, and their theorems state this file's `outcome`:
+there it is read, as that test's `Statements.lean` says.
 
-What it does not do: there is no checker for these nodes here, and no code
-is compiled from them.
+What it does not do: the checker for its arrays is `Region.lean` and
+`ArrLoop.lean`, with `carr` in `Check.lean`; `alit`, `amk` and `apush`
+have none, and no code is compiled from them.
 -/
 import Adder.Lang
 
@@ -129,6 +132,9 @@ structure Env where
       the lower check says of the code's memory. No node reads them. -/
   base : Nat → Nat := fun _ => 0
   cap : Nat → Nat := fun _ => 0
+  /-- The words of its caller's stack where a function was entered: what
+      the lower check says of the words under the function's own. -/
+  kept : Nat → Nat := fun _ => 0
 
 def noEnv : Env := { word := fun _ => 0, arr := fun _ => [] }
 

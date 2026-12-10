@@ -128,6 +128,8 @@ theorem tagIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List N
   | guarded j x a t => simp [tagIs] at h
   | masked x a t y => simp [tagIs] at h
   | arr a => simp [tagIs] at h
+  | any => simp [tagIs] at h
+  | kept i => simp [tagIs] at h
 
 /-- Both operands stand for the two nodes read, in one order or the other. -/
 theorem okPair_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)

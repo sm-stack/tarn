@@ -212,7 +212,7 @@ theorem fentry : aentryOk μ fill fillIn [4] [2] 1 3 before head = true := by de
 theorem ffork : aforkOk μ fillIn 3 head 1 taken exit [] = true := by decide +kernel
 theorem fturn : asegOk μ fillIn 19 taken back [2, 1, 0, 2, 3] = true := by decide +kernel
 theorem fstep : astepOk μ fillIn [0] [3] 1 head back = true := by decide +kernel
-theorem fexit : aexitOk fill fillIn 0 3 [4] [2] 1 exit after = true := by decide +kernel
+theorem fexit : aexitOk fill fillIn 0 3 [4] [2] 1 before exit after = true := by decide +kernel
 theorem flast : alastOk μ fill 30 after [7, 5, 7, 8] = true := by decide +kernel
 
 theorem fillAt : bodyAt fillBodies 0 = some ⟨fillBody, [0], [3], [], none⟩ := rfl
@@ -229,13 +229,13 @@ theorem fillRun (cd : Call) :
   have h : Reaches cd fill.code ⟨0, [], fun _ => 0⟩ out :=
     aseg_to fill_ok (back_reaches cd fill.code out) fseg h2 fun _ hb =>
     aloop_leaves (Lb := loopsBelow μ cd fillBodies 0) (B := ⟨fillBody, [0], [3], [], none⟩)
-      (X := fun _ => True) (E := env) fillIn_ok (back_reaches cd fill.code out) (reqs := []) rfl rfl ffork
+      (X := fun _ => True) fillIn_ok (back_reaches cd fill.code out) (reqs := []) rfl rfl ffork
       (fun r σ _ ht go _ _ =>
         aseg_to fillIn_ok (back_reaches cd fill.code out) fturn ht fun m' hk => go m' Held.nil rfl hk)
       fstep (den μ cd L env fillNodes 3) _ _ (aentry_transfer fill_ok fillIn_ok fentry hb)
       (fun σ' r' m' hd hm' =>
         alast_sound fill_ok flast
-          (aexit_at fill_ok fillIn_ok ((turnedOf_at μ cd fillAt _ _).trans hd) fexit hm'))
+          (aexit_at fill_ok fillIn_ok ((turnedOf_at μ cd fillAt _ _).trans hd) fexit hb hm'))
       (fun _ _ => trivial)
   have e : fill.outs.map (den μ cd L env fillNodes) = [den μ cd L noEnv fillNodes 8] :=
     outs_laid μ cd L 128 (fun _ => 4) fillNodes [8]
@@ -258,7 +258,7 @@ example : aentryOk μ fill fillIn [4] [2] 1 3 ⟨63, [.word 32, .word 0, .word 0
 
 /-- A state after the loop that says the region holds the array the loop
     started from. -/
-example : aexitOk fill fillIn 0 3 [4] [2] 1 exit ⟨68, [.is 6, .lit 0, .len 5], [holds 2, zeroAt]⟩ = false := by
+example : aexitOk fill fillIn 0 3 [4] [2] 1 before exit ⟨68, [.is 6, .lit 0, .len 5], [holds 2, zeroAt]⟩ = false := by
   decide +kernel
 
 /-- info: 'Adder.Kernel.RegionTest.run' depends on axioms: [propext, Quot.sound] -/

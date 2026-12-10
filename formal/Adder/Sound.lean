@@ -389,6 +389,8 @@ def TagOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) : Tag �
     v = (if passes μ cd L env g x a t = true then env.base j + 32 * den μ cd L env g x else 0) ∧ v < W
   | .masked x a t y, v => v = (if passes μ cd L env g x a t = true then den μ cd L env g y else 0) ∧ v < W
   | .arr _, _ => False
+  | .any, v => v < W
+  | .kept i, v => v = env.kept i ∧ v < W
 
 /-- Two lists related item by item. -/
 def Rel {α β : Type} (R : α → β → Prop) : List α → List β → Prop
@@ -632,6 +634,8 @@ theorem tagOk_lt {cd : Call} {L : Loops} {env : Env} {g : List Node} {t : Tag} {
   | guarded j x a t => exact ht.2
   | masked x a t y => exact ht.2
   | arr a => exact ht.elim
+  | any => exact ht
+  | kept i => exact ht.2
 
 /-- A word stored at an offset, with its tag. -/
 theorem memOk_cons {cd : Call} {L : Loops} {env : Env} {g : List Node} {mt : List Seg}
@@ -717,6 +721,8 @@ theorem tag_bound {cd : Call} {L : Loops} {env : Env} {g : List Node}
   | guarded j x a t => have : v < W := ht.2; simp only [bnd]; omega
   | masked x a t y => have : v < W := ht.2; simp only [bnd]; omega
   | arr a => exact ht.elim
+  | any => have : v < W := ht; simp only [bnd]; omega
+  | kept i => have : v < W := ht.2; simp only [bnd]; omega
 
 /-- A word tagged as exactly a node is that node's value, and below 2^256. -/
 theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -786,6 +792,8 @@ theorem exactIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   | guarded j x a t => simp [exactIs] at h
   | masked x a t y => simp [exactIs] at h
   | arr a => simp [exactIs] at h
+  | any => simp [exactIs] at h
+  | kept i => simp [exactIs] at h
 
 theorem checkOuts_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {mt : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g mt mem) :
@@ -1853,6 +1861,12 @@ theorem isBit_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx
             rcases isTest_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hx with h0 | h1 <;> omega
           exact Nat.le_trans Nat.and_le_left hb
       omega
+    · rename_i x y
+      simp only [List.map, Op.eval]
+      simp only [Bool.and_eq_true] at hk
+      rcases isTest_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hk.1 with hx | hx <;>
+        rcases isTest_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hk.2 with hy | hy <;>
+        rw [hx, hy] <;> decide
     · cases hk
   · cases h
 
@@ -2741,6 +2755,8 @@ theorem toPos_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} (
   | .guarded _ _ _ _, _, h => h
   | .masked _ _ _ _, _, h => h
   | .arr _, _, h => h
+  | .any, _, h => h
+  | .kept _, _, h => h
 
 theorem toZero_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} (hk : env k = 0) :
     ∀ (t : Tag) (v : Nat), TagOk μ cd L env g t v → TagOk μ cd L env g (toZero k t) v
@@ -2771,6 +2787,8 @@ theorem toZero_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {k : Nat} 
   | .guarded _ _ _ _, _, h => h
   | .masked _ _ _ _, _, h => h
   | .arr _, _, h => h
+  | .any, _, h => h
+  | .kept _, _, h => h
 
 /-- The machine takes the JUMPI when the parameter is not zero and passes it
     when it is; either way the matching state describes it. -/
