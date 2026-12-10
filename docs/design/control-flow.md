@@ -1181,3 +1181,128 @@ JUMPI for each test the function writes and one for the loop.
 Corrected here: the table of "The reader down to `Kernel.lean`" says
 no artifact takes `loop_stops`. None under `tests/` or `examples/`
 does; held-out `rpow` does.
+
+## Step b-1: the optimizer lays out a body that asks and stops, 2026-12-10
+
+Step b in two turns. This one is `src/` alone: nothing under `formal/`
+changed, `Gen` reads none of the new lines, and the code below has no
+theorem. It closes the risk named above ("One thing decided here"):
+whether the optimizer tests a condition once.
+
+### What `src/` reads and writes
+
+**The graph text.** In a body, before its `N` line: `Q node[:hex] ...`,
+the nodes the turn requires to be nonzero with the bytes each reverts
+with, and `stop <node>`, the node that is nonzero where the turn is
+the last (`S` is `Lt` already). In the kernel's `Q` line, among its
+requirements at the place it is asked: `ran:<node>`, a component of a
+loop asked not to have failed, and `ranif:<c>:<node>`, the same asked
+only where node `c` is nonzero. A body with neither line is read as
+before, and written as before: `Body::plain`, `Body::ends`.
+
+**The form expected** is `Kernel.lean`'s, the masks in the meaning: a
+requirement is 1 on every way that does not reach its `throw` (`T brk
+1 ok`), `next` is the state at the way out taken (`T brk old new`),
+`stop` is the test of the `break`. `lower_body` lowers the
+requirements and the stop with the turn's choices as branches (not
+masks), and `Asking` and `steps_of`, built 2026-12-09 for a function's
+requirements, find each test once: a requirement under a choice is
+tested on that side, a choice on a test already settled is its arm.
+
+**What is written.** `<name>.ir`: the body's `Q` and `stop` lines
+before `N`, the kernel's `Q` with `ran:` or `ranif:`. `<name>.facts`:
+`Q <entries>` and `S <entry>` after a body's `N`, `ran` or
+`ranif:<entry>` in the kernel's `Q`. `<name>.plan`: `LEAVES stop`
+where the loop is left by its body's stop and not by a flag of its
+state, then `LEAVE` and `OUT` as `loop_leaves` has them, and `REQUIRE`
+and `REVERT` among the turn's pieces. All of these are for step b-2 to
+settle: `Gen` and the checker read none of them yet.
+
+**The price.** A REVERT in a turn is a way through the code like any
+other, and `evmrun cost` holds a call to `spent` less the turns its
+loops took. So its mark in `<name>.gas` is what the code spends up to
+the turn's head and from there to the REVERT, less a whole turn (the
+runner counts the turn the call did not finish): `Mark::Revert` may be
+below zero, and `lay_loop` moves the marks of its turn by that much.
+
+**Kept.** `lower.rs`'s `stops`, the flag found by its shape: `Do.lean`
+still writes it, and it goes with the flag in b-2.
+
+### `rpow` in the new form
+
+`/tmp/adder-dx/rpow/rpow-new3.graph`, written by hand from the
+source: the loop's state is `z`, `x`, `y`, `half` and `b` with a count
+of 256, two requirements (`RPowOverflow`), `stop` where `y` is 0, and
+`ranif` under `x`. `adder lean` gives 224 bytes. Every figure is
+`evmrun` as in "The measure", the same inputs and the same calls for
+a turn. `evmrun diff`: all 5,000 agree with the baseline, each at its
+model's price. `evmrun cost … path:any`: the model agrees, 3,934 calls
+that return, 1,066 that revert, 82,753 turns.
+
+| | Solady (solc) | `rpow` as built | by hand, no flag | the optimizer, new form |
+|---|---|---|---|---|
+| bytes | 208 | 377 | 156 | 224 (**loses** to both) |
+| mean of all | 3,274 | 7,447 | 3,625 | 3,554 (1.086, **loses** to Solady) |
+| mean where it returns | 3,894 | 8,903 | 4,349 | 4,256 (1.093, **loses** to Solady) |
+| mean where it reverts | 986 | 2,070 | 952 | 963 (0.977; **loses** to the hand code) |
+| a turn, the bit of `y` clear | 131 | 417 | 159 | 163 (**loses** to both) |
+| a turn, the bit set | 228 | 428 | 261 | 244 (**loses** to Solady) |
+| `y` = 0 or 1, no turn | 286 | 581 | 125 | 189 (**loses** to the hand code) |
+
+The bar was a tenth over the hand code: 3,988, and 175 and 287 a
+turn. Met: 3,554, 163 and 244. Where it returns (`evmrun split`):
+computing 1,145, copies needed 1,090, SWAP, POP and other copies 580,
+branches and loops 1,439.
+
+**The tests of a turn** (`evmrun prof cd:` at the four values of `y`,
+the JUMPI run, the difference over 8): 4 with the bit clear (the
+`break`, the first `throw`, the bit, the loop) and 5 with it set (the
+second `throw`). The function writes four tests, the second `throw`
+inside the `if`; the turn's code holds five JUMPI. No test is made
+twice. A turn with the bit clear also runs one JUMP, past the side it
+does not take, which the hand code has not: the 4 it loses there.
+
+### Found: the order of the text decides the layout
+
+The same kernel written with the first requirement's nodes after the
+choice on the bit (`rpow-new.graph`) is laid out worse: mean 3,742,
+turns of 183 and 245, 1,085 where it reverts. There the second
+requirement is tested as a word chosen after the two sides meet, one
+more JUMPI in a turn with the bit clear, and the product of the other
+side is computed before the first requirement is tested. Under the
+bar of a mean, over it on a turn with the bit clear (183, the bar
+175). The rule is that order which changes gas is a defect, and this
+is one, open: the requirements are tested in the order of the `Q`
+line, and a requirement whose nodes come after a choice is not moved
+into its side. The reader writes a function in its own order, which is
+the order of `rpow-new3.graph`, so b-2 is expected to meet the figures
+above; it is to be measured there, not taken from here.
+
+### Tests, and what was run
+
+Six unit tests (`graph.rs`: a body's requirements and stop, `ranif`
+among a kernel's requirements, a body with neither; `structured.rs`:
+a turn that stops and requires has three JUMPI, `LEAVES stop`, one
+`REQUIRE` and one `REVERT`, a `revert` line in its model and the lines
+of its kernel of words; the same turn with neither is one JUMPI and
+none of those lines; a loop that may fail and that nothing reads is
+refused). `make test` passes. `make rerun DIRS="tests/do tests/control
+tests/hash"`: every artifact is rebuilt byte for byte (394 s, the
+largest process 1,596 MB, all together 2,006 MB). The whole `make
+rerun` and `make check` wait for the end of b-2.
+
+### Not done
+
+- No proof, no `Gen`, no rule: all of b-2. The plan's and the facts'
+  new lines may change there.
+- A loop that may fail and that nothing reads is refused by
+  `words.rs`: its `ran` has no loop node of the kernel of words to
+  name.
+- `FGraph::eval` and the text written back (`to_text`) know nothing
+  of a body's requirements or stop.
+- A turn with several `break`s has one `stop` node, a choice among
+  their tests; only one `break` was laid out.
+- The count stays: 34 a turn by hand, the whole of what is lost to
+  Solady ("What is left without the flag").
+- The JUMP of a turn with the bit clear, and the 64 bytes over the
+  hand code.
