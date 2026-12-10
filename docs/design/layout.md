@@ -2282,6 +2282,10 @@ between them is counted from the units.
 | 7. the hash of a layer's ends | 228: 316 to 240, three | counted | none | with 4 | |
 | *all* | *44,900 to 45,900* | | | *3,200 to 5,500 raw, 5,700 to 9,900* | |
 
+(Rows 1 to 3 of this table do not stand as written: what each was
+read from, and the rows again with what is measured, are in "Row 1
+measured by hand, and the table's rows put right" below.)
+
 So 102,959 comes to 57,000 to 58,100 against 58,850: **within reach
 by the estimates, with 850 to 1,850 to spare**, which is less than the
 error of rows 4 to 6 (their 19,000 is counted or estimated, not
@@ -2715,3 +2719,89 @@ cheaper kept, would cost a second layout: not built.
   100 to 200 lines.
 - Branches: a value sent on one side and read after the join. 150 to
   300 lines, and the search (`emit_sent`) is per region.
+
+## Row 1 measured by hand, and the table's rows put right, 2026-12-09
+
+Nothing built. The plain source's `chain` rewritten by hand in a copy
+of the held-out package (`.context/heldout/sphincs-plain-row1`): the
+loop of at most three steps as its three copies, entered at the step
+the count leaves (a `choose` on the count, as `chainIn` of the shaped
+source has it, with the plain source's own step). Everything else is
+the plain source: `chain` still a function, called 64 times a layer.
+
+**Measured** (`adder lean … --as called --form chain=…`, 354 s, peak
+2,160 MB; `evmrun call`, `evmrun stretches`; the code agrees with the
+verifier's own on the example's 5,038 inputs, each call at its model's
+price). The first known answer; a chain's start is a layer's 64
+chains less 64 steps, over 64.
+
+| | Plain today (`chain` a loop, written out) | Plain, `chain` rewritten by hand, called | Shaped | By hand |
+|---|---|---|---|---|
+| a chain's step | 117 | 63 | 63 | 63 |
+| a chain's start | 127 | 130 | 94 | 42 |
+| a FORS tree, hashes 12 to 22 | 1,873 | 1,806 | 1,630 | 1,352 |
+| a layer (the bottom) | 17,802 | 14,357 | 11,870 | about 8,455 |
+| a call | 100,428 | **88,565** | 77,006 | 58,850 |
+| the code | 10,801 B | 5,459 B | 3,850 B | 22,502 B |
+
+The optimizer lays the rewritten `chain` out as a jump by a table of
+its own accord ("a chain of tests of one node as a jump by a table,
+284 to 246"). Its model's figure, 111,416, is the dearest way, every
+chain at three steps, and is no call's.
+
+**The same with `chain` written out is not laid out**: "function 1:
+operation 2: … what it reads lies up to 17 deep among the 18 values
+on the stack". The 64 ends lie on the stack until their hash, and a
+hash is given memory of its own only for the ends of loops and only
+in a kernel that does not branch; here there is no loop and every
+chain branches. So rows 1 and 2 together were not measured: the
+nearest is the shaped source, where four chains are a function.
+
+**Does `Gen` follow it.** Yes, with the rules there are: `Gen` writes
+the artifact file for the rewritten code and its own run of each
+check passes (2 s; 2,688 lines; `seg_in` 93, `call_in` 91,
+`choose_sound` 98, `forkVal_sound` 8, and the table by `ways_at` with
+`waysOk`, once, in `chain`'s code). The file was not built: that
+Lean's kernel takes each check is not shown. Nothing is missing for
+the code; what is missing is the transformation, since the theorem
+that file would give states the rewritten function, not the loop.
+
+**Why the 12,900 and the 4,216 were wrong.** Both were read off the
+difference of two sources, shaped less plain, split by unit, as if
+each unit's difference were one transformation's.
+
+- *12,900, row 2* was "a chain's start 162 to 94". The 94 is of a
+  source where a chain is no loop and four chains are one function.
+  Writing a loop out where it is called keeps the loop: 162 to 127,
+  2,531 a call (built). And the rewritten chain, called, starts at
+  130: the 36 between it and 94 are the block of four, which is
+  neither row.
+- *4,216, row 3* was "a tree 1,806 to 1,630" and named unrolling. The
+  reader already unrolls. The 176 are the hand mask of a level's
+  address, 20 operations a tree.
+- *9,216, row 1* was "a step 111 to 63, 192 steps" and is low: the
+  rewriting gives 14,394 from the plain source with everything called
+  (102,959 to 88,565), since the loop's entry and exit go with it,
+  and 11,863 from what is built today.
+
+**The rows again.** Measured here or before, and still estimated:
+
+| | From | To | Takes off | |
+|---|---|---|---|---|
+| 1. `chain`'s loop as copies entered in the middle | 100,428 | 88,565 | 11,863 | **measured**, by hand; needs the transformation and its proof (`unrollOk` with the bound) |
+| 2. `chain` written out, with 1 | | | | **not measurable** today: not laid out |
+| 2'. four chains a function (the shaped source's block) | 88,565 | about 81,650 | 6,912: a start 130 to 94, 192 chains | measured as a difference of two sources; no transformation designed |
+| 3'. a FORS level's address by one mask | | about 77,430 | 4,224: 176 a tree | measured as a difference; no general form designed |
+| *the shaped source* | | *77,006* | *423 not placed* | *measured* |
+| 4. each chain with its constants | | | 9,984 | counted from the hand code's generator |
+| 5. calldata copied once, a hash's fixed part written once | | | 5,000 to 6,000 | estimated |
+| 6. the two words of a level's hash placed by a jump | | | 3,800 | estimated |
+| 7. the hash of a layer's ends | | | 228 | counted |
+
+So of the 41,578 between today and the hand code, 11,863 is measured
+as one transformation, 11,136 is measured only as what the shaped
+source has that the plain one has not, by two rewritings with no
+general form, and 19,012 to 20,012 is counted or estimated. With all
+of it the call would be 57,000 to 58,000; with rows 1 and 4 to 7 and
+without 2' and 3', 68,550 to 69,550. **The bar is not reached by the
+transformations that have a design.**

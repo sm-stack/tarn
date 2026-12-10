@@ -766,3 +766,135 @@ the library of `examples/imt` on its 5,000 paths since this was
 written (it had none). Not the layout of `hash2` by hand
 (`Hash2Hand.lean` was built once, by itself), and the plain `sphincs`
 has no proof to build.
+
+## The layers a function goes through: a shorter way, designed 2026-12-09
+
+Nothing built. Asked: the reader going down to `Kernel.lean` itself,
+with `break` and `throw` as its `Ended`, what stays and what goes;
+and how the choice of which function is written out should grow.
+Counts are of the files as they stand (`wc -l`, `grep`), and lines to
+write are estimates from them.
+
+### Today
+
+A `do` function is read to a `Dp` (`Do.lean`, 2,743 lines), a `Dp`
+is a `Prog` (`Dp.whole`; `Expr.lean`, 1,928), a `Prog` writes nodes
+of the old language (`Prog.comp`, into `Lang.lean`'s `Node`),
+`Bridge.lean`'s `up` (181) carries those to `Kernel.lean`'s (389), and
+both checkers are stated there. Five forms for four meanings: `Dp` and
+`Prog` are the reader's, `Lang` is what is read of a kernel written
+with `Build`, `Kernel` is what the checkers mean.
+
+- **`break` and `throw` are a word of the state.** `fore` lowers to a
+  loop with a flag first in its state: 0 while it goes on, 1 after a
+  `break`, the error's number and 2 after a `throw`. A turn whose
+  flag is set keeps everything, the kernel's loop runs every turn of
+  its count, and a requirement on the flag after the loop is each
+  `throw`. About 900 to 950 of `Do.lean`'s lines are of that alone
+  (`Dp.evt`, `maskOuts`, `Dp.pure`, `posts`, `foreTup`, `scoped`,
+  `coded`, `markOk`, and from `loopExc_flag` to `fore_turns`).
+- **The code leaves all the same**, by a rule of the lower checker:
+  `loop_leaves` (`Loop.lean`, 30 lines on 290 of support) says a turn
+  that sets the done word may jump to the exit, because the turns
+  left would keep the state. Four artifacts of `tests/do` take it,
+  none of `examples/`. `loop_stops` (35 lines on 145) is taken by no
+  artifact.
+- **`Kernel.lean` has more than anything uses.** `Step.stop` and
+  `Step.fail`, `Ended.failed`, a body's own requirements (`Req`), and
+  the arrays (`anew`, `aset`, `aget`, `apush`, `aite`, `alen`, a
+  loop's `ainit` and `anext`, a hash's `Part.arr`). Outside the file
+  they appear in `KernelProps.lean` (the cases of `evalNode`), in
+  `Bridge.lean` (one line) and in `tests/meaning` (four hand kernels
+  held to functions: `rpow` with a stop, `sortUnique` and `layer` with
+  arrays). The reader does not import the file; `Check`, `Refine`,
+  `Loop`, `Frame`, `Call`, `Sound` and `Gen` name none of it, and
+  `KernelProps` says so: "An array, a stop and a failure have no
+  lemma here".
+
+### The reader down to `Kernel.lean`
+
+`Prog.comp` would write `Kernel.Node`s, and `fore` a loop whose body
+has `stop` and requirements of its own.
+
+| | Stays, goes or is written again | Lines |
+|---|---|---|
+| `Lang.lean` | **stays as it is.** It is what is read of a kernel written with `Build`, and 12 sources are (`math` 5, `tests/control` 3, `algebra`, `babyjubjub`, `calldata`, `tests/straight` 1 each). Nothing trusted changes: of a function read, what is read is the function, `Plain.lean` and `Evm.lean` | 0 |
+| `Bridge.lean` | **stays**, for those 12. A kernel read from a function no longer goes through it, and its generated file loses `upBody` and `outcome_src` | 0; `Gen.lean` 60 to 100 |
+| `Expr.lean`: `Prog.comp`, `Flat`, `plain_ok` | **written again** over `Kernel.evalNode`. The 18 nodes of words are the same and `KernelProps` has their cases, so most of it is the same proof over another type | 1,100 to 1,400 touched, few new |
+| `Do.lean`: the flag | **goes**: about 900 lines. In its place `fore` as a loop that stops and fails, and that `Dp.run` of it is `Kernel.turns` of that body, which is nearly the definition (`turns` stops where the body says, as `loopExc` does) | 250 to 400 new |
+| `Do.lean`: the rest (`loop`, `forl`, `join`, `call`, `fits`) | stays, restated with `Expr.lean` | in the 1,100 to 1,400 |
+| `KernelProps.lean` | **grows**: a stop and a failure get the lemmas they have not (bound, congruence, what `turns` is after a stop) | 150 to 250 |
+| `Refine.lean`: `body_rel`, `loops_rel`, `refine_outcome` | **written in part**: the upper check has to take a body with `stop` and requirements, in the source and in the kernel of words, so the optimizer's kernel carries them too (`words.rs`) | 300 to 500, and 100 to 200 of Rust |
+| `loop_leaves` | **written again, shorter.** Today it proves the turns left keep the state (`frozenOk`, `keptAt`, `slotStop`); with a loop that stops by its meaning there are no turns left to speak of. The check that the code's exit is the body's `stop` remains | 320 to about 200 |
+| `loop_stops` | **goes**: 180 lines with its section, no artifact takes it, and `control-flow.md` already has it as a case of `loop_leaves` | -180 |
+| a `throw` in a turn | **a new rule**: today the revert is a requirement after the loop on the flag, tested where `revert_sound` knows it. A body that fails needs the lower checker to say a REVERT inside a turn is the kernel's failure there (`Step.fail`) | 150 to 250, with a mutant; its users are `tests/do`'s four and `rpow` |
+| the generated files | each of a kernel read from a function is written again (most of the 81; not counted apart); the code of each is the same bytes | a `regen` each |
+
+In all 2,500 to 3,500 lines touched and about 300 to 600 fewer at the
+end, in the proofs of the reader and the two checkers; nothing in
+`Lang.lean`, `Plain.lean` or `Evm.lean`, and `Check.lean`'s rules for a
+straight line untouched. What it buys by itself: one meaning of a
+loop that ends early where there are two (the flag's, and the code's
+by `loop_leaves`), and the flag off the stack, where it is a slot of
+the state and a mask on each output of a turn. **What the flag costs
+in gas is not measured**: the first user's `rpow` loses to solc by
+2.27 and how much of that is the flag is not known.
+
+### Do the arrays ask for it anyway
+
+Yes for the first half, no for the second. An array is a node of
+`Kernel.lean` alone: giving `Lang.lean` arrays would put them in what
+is read. So the stage that builds arrays has to have `Prog` write
+`Kernel.Node`s, which is the 1,100 to 1,400 lines of `Expr.lean`, and
+has to give the checkers lemmas past words. `Ended` is not asked for
+by an array as such. But the functions arrays are for use both: of
+the four hand kernels of `tests/meaning`, `layer` has arrays and a
+stop and a requirement in its body, `rpow` a stop and a requirement.
+
+### Recommended
+
+1. Not as a stage of its own now. It moves no bar's figure that is
+   known, and it writes every artifact file again.
+2. First a measure, by hand as row 1 was: `rpow` with its flag taken
+   off the stack, beside what is built. If the flag is a small part
+   of the 2.27, the reason for the change is the arrays and nothing
+   else.
+3. When arrays are built, in this order, each a stage that ends with
+   every artifact rebuilt to the same bytes: `Prog.comp` to
+   `Kernel.Node`s, words only; then `stop` and failure, the flag and
+   `loop_stops` deleted; then arrays. The first is the one the
+   arrays cannot do without, and done alone it changes no meaning.
+
+### Which function is written out: forms, and how they grow
+
+`plain_kernel f placing` reads one form a function, and the optimizer
+lays out each whole. Measured on the plain `sphincs`: the source
+alone 222 s; with four forms 1,486 s, 41 s of it the reading; one
+form more is about 300 s. One function at a time is n + 1 builds,
+every pair n(n - 1)/2 more, every subset 2^n. And each form is laid
+out from nothing, though a function not touched by it has the same
+body in each.
+
+| | Forms of the reader (built) | Written out in the optimizer (not built) |
+|---|---|---|
+| what is proved | each form against the function, by the reader, as `placed` and `by4` are | one reading; a certificate that a call's site is the callee's body, checked in the upper check (`inlineOk`, `Refine.lean`) |
+| rules of a checker | none | one, with two users to find; a draft of 660 lines exists, not compiled; 700 to 1,250 with `Gen` and the optimizer |
+| what can be chosen | a function everywhere or nowhere; subsets by the forms given | each site by itself, any subset, in one build |
+| builds | n + 1 and up | 1, with the search inside it |
+| where it fails | a form not laid out is no candidate, and nothing says what would have been (`forsTree`; `chain` by hand) | the same layouts fail, inside one build |
+
+Recommended: keep the forms, and take two small things before a rule.
+
+- Lay a function out once for all forms that leave it alone: a cache
+  by its lowered body and options in `emit_unit`'s caller, untrusted,
+  100 to 150 lines. Estimated effect on the plain `sphincs`: a form
+  costs the functions it changes, 60 to 150 s for 300.
+- After the forms one at a time, one build more of all that gained
+  together: n + 2 builds, no subsets.
+
+The rule in the optimizer is worth its cost when a function needs a
+choice by site (a callee written out in a hot loop and called
+elsewhere), or when n passes what n + 2 builds can carry, about
+eight at these times. No held-out function asks for either yet: in
+`sphincs` all 64 sites of `chain` are alike, and what kept its form
+from the estimate was the layout, not the choice.

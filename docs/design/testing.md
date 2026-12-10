@@ -1648,6 +1648,19 @@ defect. Open ones:
   6,493 B written around its branch and 6,505 B as first written: the
   same function with one test stated the other way. The optimizer
   does not put a test into one form before it compares.
+- **A hash that takes the ends of loops is given memory of its own
+  without the cost model being asked** (`apart_hashes`, 2026-12-09).
+  Wherever a hash of parts takes the ends of two loops or more in a
+  kernel that does not branch, its parts are stored as they are made:
+  no layout with the ends kept on the stack is built beside it and
+  the cheaper kept, as every other choice here is made. It gained
+  where it was measured (`leaf4-walk` 780 to 774; the plain `sphincs`
+  is not laid out without it), and nothing shows it cannot lose: two
+  ends that would have stayed in reach pay a store each and the
+  memory. Closed when both are laid out and compared, or when the
+  rule is taken only where the other layout fails. The same shape
+  with no loop, ends of branches, gets nothing (`layout.md`, row 1 by
+  hand: the chains written out are not laid out).
 
 Held-out functions that have a Makefile are checked by `make heldout`,
 which runs `check` in each `.context/heldout/*/` that has one and
