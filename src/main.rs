@@ -166,6 +166,8 @@ struct Build {
     gas: u64,
     words: String,
     facts: String,
+    /// The copy with its arrays (`Words::low`), for `<name>.low`.
+    low: String,
     /// The extension of the last file, `wit` or `plan`, and its text.
     guide: (&'static str, String),
     /// What the model says it costs (`Structured::model`), for `<name>.gas`.
@@ -180,6 +182,14 @@ const FORM_WORK: u64 = 400_000_000;
 
 fn cost(gas: u64, bytes: usize, runs: u64) -> u128 {
     gas as u128 * runs as u128 + 200 * bytes as u128
+}
+
+/// `<name>.low` beside a build of a kernel that keeps arrays: the copy
+/// the lower check runs against.
+fn write_low(outdir: &str, name: &str, low: &str) {
+    if !low.is_empty() {
+        std::fs::write(format!("{outdir}/{name}.low"), low).expect("write");
+    }
 }
 
 /// What a turn of each loop costs, for a build's report.
@@ -215,14 +225,24 @@ struct Copy {
 }
 
 impl Kernel {
+    /// A kernel that keeps arrays has the one copy, shared: the check
+    /// of its memory reads no node twice, and the check of the copy
+    /// against the source knows no sum at once.
     fn of(source: Parsed, Copies { share, fold }: Copies) -> Kernel {
-        let copy = |share: bool, fold: AtOnce| Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold);
+        let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
+        let (share, fold) = (share || arrays, fold && !arrays);
+        let copy = |share: bool, fold: AtOnce| {
+            Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold).unwrap_or_else(|why| {
+                eprintln!("not laid out: {why}");
+                std::process::exit(1)
+            })
+        };
         let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere) }];
         let differs = |copy: &Shared, nodes: &[adder::graph::FNode], bodies: &[adder::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
-        if share && changed {
+        if share && changed && !arrays {
             copies.push(Copy { how: "as written", share: false, at_once: false, hinted: false, shared: copy(false, AtOnce::Nowhere) });
         }
         for at in 0..if fold { copies.len() } else { 0 } {
@@ -280,7 +300,7 @@ impl Kernel {
         // it as a word.
         let body_of = |share: bool, body: &adder::graph::Body| {
             use adder::graph::FNode;
-            let copy = Shared::of(&other.graph, &other.outputs, &[], &[], share, AtOnce::Nowhere);
+            let copy = Shared::of(&other.graph, &other.outputs, &[], &[], share, AtOnce::Nowhere).expect("a graph without arrays");
             let words = body.params(other.inputs.len());
             let mut graph = adder::graph::FGraph::over(source.graph.modulus);
             let arguments: Vec<u32> = (0..other.inputs.len())
@@ -563,7 +583,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
             .map(|(&ran, &made)| of[&(shared.to[made as usize], matches!(lifted.nodes[ran as usize], lift::WNode::Mod(_)))].to_string())
             .collect();
         let model = format!("gas {}\n", emitted.gas);
-        builds.push(Build { tag, file, code: emitted.code, gas: emitted.gas, words: lowered.graph, facts: lowered.facts, guide: ("wit", wit.join(" ") + "\n"), model });
+        builds.push(Build { tag, file, code: emitted.code, gas: emitted.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("wit", wit.join(" ") + "\n"), model });
     }
     builds
 }
@@ -646,6 +666,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         std::fs::write(format!("{outdir}/{name}.form"), format!("{label}\n")).expect("write");
         std::fs::write(format!("{outdir}/{name}.gas"), built.model()).expect("write");
         std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
+        write_low(outdir, name, &lowered.low);
         std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
         std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
@@ -683,6 +704,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         let Some((built, lowered)) = (if keep_called { called } else { return lean(placed, outdir, name, opt, share, None, first, &[], None) }) else { unreachable!() };
         std::fs::write(format!("{outdir}/{name}.gas"), built.model()).expect("write");
         std::fs::write(format!("{outdir}/{name}.hex"), to_hex(&built.linked())).expect("write");
+        write_low(outdir, name, &lowered.low);
         std::fs::write(format!("{outdir}/{name}.ir"), lowered.graph).expect("write");
         std::fs::write(format!("{outdir}/{name}.facts"), lowered.facts).expect("write");
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
@@ -706,7 +728,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if !straight_line {
         let (built, lowered) = kernel.structured(opt, 0, "structured");
         let code = built.linked();
-        builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
+        builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
         for Copy { how, shared, .. } in &kernel.copies {
             for build in straight(&kernel, how, shared, name, opt, true) {
@@ -735,6 +757,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     for build in builds {
         println!("  [{}] kept: {} B, modelled gas {}", build.tag, build.code.len(), build.gas);
         std::fs::write(format!("{outdir}/{}.hex", build.file), to_hex(&build.code)).expect("write");
+        write_low(outdir, &build.file, &build.low);
         std::fs::write(format!("{outdir}/{}.ir", build.file), build.words).expect("write");
         std::fs::write(format!("{outdir}/{}.facts", build.file), build.facts).expect("write");
         std::fs::write(format!("{outdir}/{}.{}", build.file, build.guide.0), build.guide.1).expect("write");

@@ -21,6 +21,12 @@
 //! once it has set an entry of it or given it to a loop or a function
 //! that writes it: such a kernel is refused, and so is all else named in
 //! the messages below. Nothing here is trusted.
+//!
+//! A source need not be written so. Before its arrays become memory a
+//! copy is made ready (`tidy`): an array read after a loop that only
+//! read it is read as what the loop left, and a choice of arrays over a
+//! choice is one choice. That the copy computes the source is checked in
+//! Lean (`RefineArr.lean`), from where each node went.
 
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use ruint::aliases::U256;
@@ -136,6 +142,233 @@ fn used(body: &Body, below: &[Use]) -> Use {
     Use { writes, roots: body.anext.iter().map(|&a| root[a as usize]).collect() }
 }
 
+/// Whether a node is 0 or 1 whatever it is computed from.
+fn is_bit(g: &FGraph, c: u32) -> bool {
+    match g.nodes[c as usize] {
+        FNode::Lt(..) | FNode::Eq(..) | FNode::IsZero(_) | FNode::SLt(..) => true,
+        FNode::And(a, b) | FNode::Or(a, b) => is_bit(g, a) && is_bit(g, b),
+        _ => false,
+    }
+}
+
+/// Which arrays of its state a loop's body leaves as they were: at the
+/// end of a turn the array is the parameter, read through the loops of
+/// the turn that took it and left it so. `below` is the same of the
+/// bodies before it. What the upper check asks of an array read after a
+/// loop by the name it had before (`keepOkA`).
+pub fn carried(body: &Body, below: &[Vec<bool>]) -> Vec<bool> {
+    let g = &body.graph;
+    let kept = |j: usize| {
+        let mut at = body.anext[j];
+        loop {
+            match g.nodes[at as usize] {
+                FNode::AVar(k) => return k as usize == j,
+                FNode::ALoop(l, k) => {
+                    let spec = &g.loops[l as usize];
+                    let through = spec.count.is_some() && below[spec.body as usize].get(k as usize) == Some(&true);
+                    match spec.ainit.get(k as usize) {
+                        Some(&from) if through => at = from,
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+    };
+    (0..body.anext.len()).map(kept).collect()
+}
+
+/// A graph as `flatten` and the lower check can follow it, and where each
+/// node went (`u32::MAX`: nowhere), with where `roots` went; none where it is
+/// that already.
+///
+/// An array read after a loop that took it and left it as it was
+/// (`below`: which arrays each body leaves so) is read as what the loop
+/// left: the lower check knows a region after a loop only so. A choice
+/// of arrays whose other side is a choice that ends in the same array,
+/// `aite c a (aite d b a)`, is one choice under both tests, `aite (and
+/// (iszero c) d) b a`: what a `break` after a store under a test is.
+/// What nothing then needs is left out. `roots` are the nodes the
+/// kernel or the body returns, requires and stops at. That the result
+/// computes the graph is the upper check's to say (`RefineArr.lean`).
+pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, Vec<u32>, Vec<u32>)> {
+    let mut out = FGraph::over(g.modulus);
+    out.tables = g.tables.clone();
+    let mut to: Vec<u32> = Vec::with_capacity(g.nodes.len());
+    // What an array of `out` is read as from here on, and the arrays a
+    // loop took and leaves as they were: the loop and the place.
+    let mut later: HashMap<u32, u32> = HashMap::new();
+    let mut passed: HashMap<u32, (LoopSpec, u32)> = HashMap::new();
+    let mut specs: HashMap<u32, LoopSpec> = HashMap::new();
+    let mut changed = false;
+    fn now(out: &mut FGraph, later: &mut HashMap<u32, u32>, passed: &HashMap<u32, (LoopSpec, u32)>, changed: &mut bool, mut a: u32) -> u32 {
+        loop {
+            if let Some(&next) = later.get(&a) {
+                *changed = true;
+                a = next;
+            } else if let Some((spec, j)) = passed.get(&a) {
+                let left = out.loop_arr(spec.clone(), *j);
+                later.insert(a, left);
+                *changed = true;
+                a = left;
+            } else {
+                return a;
+            }
+        }
+    }
+    /// `aite c x (aite c2 x2 y2)`, `y2` the array `x` is, as one choice.
+    #[allow(clippy::too_many_arguments)]
+    fn joined(g: &FGraph, out: &mut FGraph, later: &mut HashMap<u32, u32>, passed: &HashMap<u32, (LoopSpec, u32)>, changed: &mut bool, to: &[u32], c: u32, x: u32, y: u32) -> Option<u32> {
+        let FNode::AIte(c2, x2, y2) = g.nodes[y as usize] else { return None };
+        let tx = now(out, later, passed, changed, to[x as usize]);
+        if x2 == y2 || now(out, later, passed, changed, to[y2 as usize]) != tx {
+            return None;
+        }
+        let not = out.node(FNode::IsZero(to[c as usize]));
+        let bit = if is_bit(g, c2) {
+            to[c2 as usize]
+        } else {
+            let zero = out.node(FNode::IsZero(to[c2 as usize]));
+            out.node(FNode::IsZero(zero))
+        };
+        let test = out.node(FNode::And(not, bit));
+        let set = now(out, later, passed, changed, to[x2 as usize]);
+        *changed = true;
+        Some(out.node(FNode::AIte(test, set, tx)))
+    }
+    // A choice over a choice is made where the choice inside is, where
+    // its test and its array come before that: the store it becomes is
+    // then where the source has the store.
+    let mut over: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (s, node) in g.nodes.iter().enumerate() {
+        if let FNode::AIte(c, x, y) = *node {
+            if matches!(g.nodes[y as usize], FNode::AIte(..)) && c < y && x < y {
+                over.entry(y).or_default().push(s as u32);
+            }
+        }
+    }
+    let mut early: HashMap<u32, u32> = HashMap::new();
+    for (at, node) in g.nodes.iter().enumerate() {
+        let t = |x: u32| to[x as usize];
+        // The loop whose first node this is.
+        let mut fresh: Option<u32> = None;
+        let id = match *node {
+            FNode::AIte(..) if early.contains_key(&(at as u32)) => early[&(at as u32)],
+            FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
+                if !specs.contains_key(&l) {
+                    fresh = Some(l);
+                    let spec = &g.loops[l as usize];
+                    let ainit: Vec<u32> = spec.ainit.iter().map(|&a| now(&mut out, &mut later, &passed, &mut changed, t(a))).collect();
+                    let made = LoopSpec { body: spec.body, count: spec.count.map(t), init: spec.init.iter().map(|&i| t(i)).collect(), ainit };
+                    if made.count.is_some() {
+                        for (k, &a) in made.ainit.iter().enumerate() {
+                            if below[made.body as usize].get(k) == Some(&true) {
+                                passed.insert(a, (made.clone(), k as u32));
+                            }
+                        }
+                    }
+                    specs.insert(l, made);
+                }
+                let spec = specs[&l].clone();
+                match node {
+                    FNode::ALoop(..) => {
+                        let left = out.loop_arr(spec.clone(), j);
+                        // The loop's own node for an array it leaves as it was.
+                        if let Some(&a) = spec.ainit.get(j as usize).filter(|a| passed.get(a) == Some(&(spec.clone(), j))) {
+                            later.insert(a, left);
+                        }
+                        left
+                    }
+                    _ => out.loop_out(spec, j, matches!(node, FNode::WLoop(..))),
+                }
+            }
+            FNode::AIte(c, x, y) => match joined(g, &mut out, &mut later, &passed, &mut changed, &to, c, x, y) {
+                Some(one) => one,
+                None => {
+                    let (tx, ty) = (now(&mut out, &mut later, &passed, &mut changed, t(x)), now(&mut out, &mut later, &passed, &mut changed, t(y)));
+                    out.node(FNode::AIte(t(c), tx, ty))
+                }
+            },
+            FNode::ASet(a, i, v) => {
+                let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
+                out.node(FNode::ASet(a, t(i), t(v)))
+            }
+            FNode::AGet(a, i) => {
+                let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
+                out.node(FNode::AGet(a, t(i)))
+            }
+            FNode::ALen(a) => {
+                let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
+                out.node(FNode::ALen(a))
+            }
+            FNode::HashArr(a, start, count, width) => {
+                let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
+                out.node(FNode::HashArr(a, t(start), t(count), width))
+            }
+            other => out.node(other.reading(t)),
+        };
+        to.push(id);
+        // What a loop leaves of an array it took and left as it was has
+        // its node beside the loop's first, read or not: where a source
+        // that names it would have it.
+        if let Some(spec) = fresh.map(|l| specs[&l].clone()) {
+            for (k, &a) in spec.ainit.iter().enumerate() {
+                if passed.get(&a) == Some(&(spec.clone(), k as u32)) {
+                    let left = out.loop_arr(spec.clone(), k as u32);
+                    later.insert(a, left);
+                }
+            }
+        }
+        for &outer in over.get(&(at as u32)).into_iter().flatten() {
+            let FNode::AIte(c, x, y) = g.nodes[outer as usize] else { unreachable!("a choice of arrays") };
+            if let Some(one) = joined(g, &mut out, &mut later, &passed, &mut changed, &to, c, x, y) {
+                early.insert(outer, one);
+            }
+        }
+    }
+    // What a body leaves is read the same way.
+    let roots: Vec<u32> = roots.iter().map(|&r| now(&mut out, &mut later, &passed, &mut changed, to[r as usize])).collect();
+    if !changed {
+        return None;
+    }
+    let reads = |id: u32| match out.nodes[id as usize] {
+        FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
+            let spec = &out.loops[l as usize];
+            spec.init.iter().chain(&spec.ainit).copied().chain(spec.count).collect()
+        }
+        node => node.reads(),
+    };
+    let mut live = vec![false; out.nodes.len()];
+    let mut stack = roots.clone();
+    while let Some(id) = stack.pop() {
+        if !std::mem::replace(&mut live[id as usize], true) {
+            stack.extend(reads(id));
+        }
+    }
+    let mut kept = FGraph::over(g.modulus);
+    kept.tables = g.tables.clone();
+    let mut moved = vec![u32::MAX; out.nodes.len()];
+    for (id, node) in out.nodes.iter().enumerate() {
+        if !live[id] {
+            continue;
+        }
+        let m = |x: u32| moved[x as usize];
+        moved[id] = match *node {
+            FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
+                let spec = &out.loops[l as usize];
+                let spec = LoopSpec { body: spec.body, count: spec.count.map(m), init: spec.init.iter().map(|&i| m(i)).collect(), ainit: spec.ainit.iter().map(|&a| m(a)).collect() };
+                match node {
+                    FNode::ALoop(..) => kept.loop_arr(spec, j),
+                    _ => kept.loop_out(spec, j, matches!(node, FNode::WLoop(..))),
+                }
+            }
+            other => kept.node(other.reading(m)),
+        };
+    }
+    let roots = roots.iter().map(|&r| moved[r as usize]).collect();
+    Some((kept, to.iter().map(|&t| moved[t as usize]).collect(), roots))
+}
+
 /// One unit as it is flattened.
 struct Unit<'a> {
     g: &'a FGraph,
@@ -203,13 +436,6 @@ impl Unit<'_> {
 
     /// A node that is 0 or 1 and not zero where `c` is not.
     fn bit(&mut self, c: u32) -> u32 {
-        fn is_bit(g: &FGraph, c: u32) -> bool {
-            match g.nodes[c as usize] {
-                FNode::Lt(..) | FNode::Eq(..) | FNode::IsZero(_) | FNode::SLt(..) => true,
-                FNode::And(a, b) | FNode::Or(a, b) => is_bit(g, a) && is_bit(g, b),
-                _ => false,
-            }
-        }
         let at = self.to[c as usize];
         if is_bit(self.g, c) {
             return at;
@@ -569,5 +795,64 @@ mod tests {
 
         // Assert
         assert!(refused.contains("below 2^32"), "{refused}");
+    }
+    #[test]
+    fn a_choice_of_arrays_over_a_choice_becomes_one_under_both_tests() {
+        // Arrange: a[0] set to 7 where the call's second word is below 5,
+        // and all of that left undone where its third word is not zero.
+        let text = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nU 5\nS 5 6\nU 7\naset 4 3 8\naite 7 9 4\nW 40\naite 11 4 10\naget 12 3\nO 13\nQ 2\n";
+        let parsed = parse(text);
+        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _)| *r).chain(parsed.outputs.iter().copied()).collect();
+
+        // Act
+        let (tidied, to, went) = tidy(&parsed.graph, &roots, &[]).expect("a graph that changes");
+
+        // Assert: one choice, the store under ISZERO of the outer test
+        // and the inner, the array as it was elsewhere; the choice inside
+        // is nowhere, and what remains is laid out.
+        let FNode::AGet(chosen, _) = tidied.nodes[went[1] as usize] else { panic!("no read") };
+        let FNode::AIte(test, set, kept) = tidied.nodes[chosen as usize] else { panic!("no choice") };
+        let FNode::And(not, inner) = tidied.nodes[test as usize] else { panic!("no joined test") };
+        assert!(matches!(tidied.nodes[not as usize], FNode::IsZero(outer) if tidied.nodes[outer as usize] == FNode::Word(40)));
+        assert!(matches!(tidied.nodes[inner as usize], FNode::Lt(..)));
+        assert!(matches!(tidied.nodes[set as usize], FNode::ASet(a, ..) if a == kept));
+        assert!(matches!(tidied.nodes[kept as usize], FNode::ANew(..)));
+        assert_eq!(to[10], u32::MAX);
+        assert_eq!(to[12], chosen);
+        assert!(flatten(&tidied, &[], &[(went[0], Vec::new())]).is_ok());
+    }
+
+    #[test]
+    fn an_array_a_loop_only_reads_is_read_after_it_as_what_the_loop_left() {
+        // Arrange: a loop that sums an array's entries and hands none
+        // back, and the array's entry 1 read after it by its old name.
+        let text = "B\nWV 0\nWV 1\nWV 2\nAV 0\nwsub 0 2\naget 3 4\nwadd 1 5\nAN 3\nN 0 6\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 1 0 3 | 4\nU 1\naget 4 6\nO 5 7\nQ 2\n";
+        let parsed = parse(text);
+        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _)| *r).chain(parsed.outputs.iter().copied()).collect();
+
+        // Act
+        let below = vec![carried(&parsed.bodies[0], &[])];
+        let (tidied, _, went) = tidy(&parsed.graph, &roots, &below).expect("a graph that changes");
+
+        // Assert: the body leaves its one array as it was, and the read
+        // names the loop's node for it.
+        assert_eq!(below, vec![vec![true]]);
+        let FNode::AGet(read, _) = tidied.nodes[went[2] as usize] else { panic!("no read") };
+        assert!(matches!(tidied.nodes[read as usize], FNode::ALoop(_, 0)));
+    }
+
+    #[test]
+    fn a_graph_that_names_each_array_as_its_loop_left_it_is_left_alone() {
+        // Arrange
+        let parsed = parse(FILL);
+        let roots: Vec<u32> = parsed.requires.iter().map(|(r, _)| *r).chain(parsed.outputs.iter().copied()).collect();
+
+        // Act
+        let below = vec![carried(&parsed.bodies[0], &[])];
+        let tidied = tidy(&parsed.graph, &roots, &below);
+
+        // Assert
+        assert_eq!(below, vec![vec![false]]);
+        assert!(tidied.is_none());
     }
 }

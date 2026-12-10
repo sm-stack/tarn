@@ -3748,7 +3748,7 @@ mod tests {
     fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
         use crate::words::{words, AtOnce, Shared};
         let source = crate::graph::parse(text);
-        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere);
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).expect("a copy that is laid out");
         let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
         let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
         let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
@@ -3803,7 +3803,7 @@ mod tests {
         // Arrange: the entry and the hash of the count, added.
         let text = format!("{FILL}keccak 0\nwadd 7 8\nO 9\nQ 2\n");
         let source = crate::graph::parse(&text);
-        let shared = crate::words::Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, crate::words::AtOnce::Nowhere);
+        let shared = crate::words::Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, crate::words::AtOnce::Nowhere).expect("a copy that is laid out");
         let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
         let words = crate::words::words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
 
@@ -3903,7 +3903,7 @@ mod tests {
         use crate::words::{words, AtOnce, Shared};
         let text = summing(true).replace("O 3\n", "O 0\n");
         let source = crate::graph::parse(&text);
-        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere);
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).expect("a copy that is laid out");
         let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
 
         // Act

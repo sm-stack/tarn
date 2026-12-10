@@ -57,72 +57,104 @@ pub struct Shared {
     /// Of a copy whose arrays became memory: what each node made for one
     /// is to the checker, for the kernel and then each body.
     pub why: Vec<HashMap<u32, arrays::Why>>,
+    /// And the copy with its arrays, which the lower check runs against.
+    pub low: Option<Low>,
+}
+
+/// A copy of a kernel that keeps arrays before they became memory: the
+/// kernel the lower check reads the code against, and the upper check
+/// holds to the source. `to` is where each source node went in it
+/// (`u32::MAX`: nowhere) and `flat` where each of its nodes went in the
+/// copy that was lowered, for the kernel and for each body.
+#[derive(Clone)]
+pub struct Low {
+    pub graph: FGraph,
+    pub outputs: Vec<u32>,
+    pub requires: Vec<(u32, Vec<u8>)>,
+    pub bodies: Vec<Body>,
+    pub to: Vec<u32>,
+    pub body_to: Vec<Vec<u32>>,
+    pub flat: Vec<u32>,
+    pub body_flat: Vec<Vec<u32>>,
 }
 
 impl Shared {
     /// With `share`, equal nodes become one and constants are folded; without,
     /// the copy is the source itself. Where `fold` says, numbers added to a
-    /// word one after another are added at once in either.
-    pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Shared {
-        // The shared copy is put in order from what the kernel needs of it.
-        let copy = |g: &FGraph, roots: &[u32], asked: &[u32], fold: bool| {
+    /// word one after another are added at once in either. A copy that
+    /// keeps arrays is made ready for them (`arrays::tidy`) and then has
+    /// them as memory; an error where that is not laid out.
+    pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Result<Shared, String> {
+        let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
+        // The shared copy is put in order from what the kernel needs of
+        // it: where each node went, and where `roots` went, the first
+        // `asked` of them a turn's requirements.
+        let copy = |g: &FGraph, roots: &[u32], asked: usize, fold: bool, below: &[Vec<bool>]| -> (FGraph, Vec<u32>, Vec<u32>) {
             if !share && !fold {
-                return (g.clone(), (0..g.nodes.len() as u32).collect::<Vec<u32>>());
+                return (g.clone(), (0..g.nodes.len() as u32).collect::<Vec<u32>>(), roots.to_vec());
             }
             if !share {
-                return g.at_once(false);
+                let (copy, to) = g.at_once(false);
+                let roots = roots.iter().map(|&r| to[r as usize]).collect();
+                return (copy, to, roots);
             }
-            let (shared, to) = if fold { g.at_once(true) } else { g.shared() };
-            let roots: Vec<u32> = roots.iter().map(|&r| to[r as usize]).collect();
-            let asked: Vec<u32> = asked.iter().map(|&r| to[r as usize]).collect();
-            let (ordered, moved) = shared.ordered(&roots, &asked);
-            (ordered, to.iter().map(|&t| moved[t as usize]).collect())
+            let (mut shared, mut to) = if fold { g.at_once(true) } else { g.shared() };
+            let mut roots: Vec<u32> = roots.iter().map(|&r| to[r as usize]).collect();
+            if arrays {
+                if let Some((tidied, moved, went)) = arrays::tidy(&shared, &roots, below) {
+                    (shared, roots) = (tidied, went);
+                    to = to.iter().map(|&t| moved[t as usize]).collect();
+                }
+            }
+            let (ordered, moved) = shared.ordered(&roots, &roots[..asked]);
+            let through = |t: u32| if t == u32::MAX { t } else { moved[t as usize] };
+            (ordered, to.iter().map(|&t| through(t)).collect(), roots.iter().map(|&r| through(r)).collect())
         };
+        // Each body after those it names: which arrays it leaves as they
+        // were is what the bodies and the kernel after it are tidied by.
+        let mut below: Vec<Vec<bool>> = Vec::new();
+        let (mut copies, mut body_to) = (Vec::new(), Vec::new());
+        for body in bodies {
+            // What a turn asks and its stop are kept as what it leaves is.
+            let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).collect();
+            let (graph, to, went) = copy(&body.graph, &roots, body.requires.len(), fold != AtOnce::Nowhere, &below);
+            let mut went = went.into_iter();
+            let requires = body.requires.iter().map(|(_, data)| (went.next().expect("a root"), data.clone())).collect();
+            let stop = body.stop.map(|_| went.next().expect("a root"));
+            let next = body.next.iter().map(|_| went.next().expect("a root")).collect();
+            let copied = Body { next, anext: went.collect(), requires, stop, graph };
+            below.push(if arrays { arrays::carried(&copied, &below) } else { Vec::new() });
+            copies.push(copied);
+            body_to.push(to);
+        }
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
-        let (graph, to) = copy(source, &roots, &[], fold == AtOnce::Everywhere);
-        let (bodies, body_to): (Vec<Body>, Vec<Vec<u32>>) = bodies
-            .iter()
-            .map(|body| {
-                // What a turn asks and its stop are kept as what it leaves is.
-                let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).collect();
-                let (graph, to) = copy(&body.graph, &roots, &roots[..body.requires.len()], fold != AtOnce::Nowhere);
-                let requires = body.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
-                (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), anext: body.anext.iter().map(|&n| to[n as usize]).collect(), requires, stop: body.stop.map(|s| to[s as usize]), graph }, to)
-            })
-            .unzip();
-        let requires: Vec<(u32, Vec<u8>)> = requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
-        let copy = Shared { outputs: outputs.iter().map(|&o| to[o as usize]).collect(), requires, graph, to, hinted: vec![false; bodies.len()], bodies, body_to, why: Vec::new() };
+        let (graph, to, went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
+        let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
+        let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), low: None };
         copy.flat()
     }
 
     /// The copy with its arrays as memory, where it has any: what is
     /// lowered then.
-    fn flat(self) -> Shared {
+    fn flat(self) -> Result<Shared, String> {
         if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
-            return self;
+            return Ok(self);
         }
-        let flat = arrays::flatten(&self.graph, &self.bodies, &self.requires).unwrap_or_else(|why| {
-            eprintln!("not laid out: {why}");
-            std::process::exit(1)
-        });
-        let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| flat[t as usize]).collect() };
-        // What each node of memory is for names nodes of this copy: the
-        // facts name the source's, the first that became each.
-        let named = |why: &HashMap<u32, arrays::Why>, to: &[u32]| -> HashMap<u32, arrays::Why> {
-            let source = |x: u32| to.iter().position(|&t| t == x).map_or(x, |s| s as u32);
-            why.iter().map(|(&at, why)| (at, why.over(&source))).collect()
-        };
-        let why = flat.why.iter().enumerate().map(|(unit, why)| named(why, if unit == 0 { &self.to } else { &self.body_to[unit - 1] })).collect();
-        Shared {
+        let flat = arrays::flatten(&self.graph, &self.bodies, &self.requires)?;
+        let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| if t == u32::MAX { t } else { flat[t as usize] }).collect() };
+        Ok(Shared {
             outputs: through(&self.outputs, &flat.to),
             requires: self.requires.iter().map(|(r, data)| (flat.to[*r as usize], data.clone())).collect(),
             to: through(&self.to, &flat.to),
             body_to: self.body_to.iter().zip(&flat.body_to).map(|(to, flat)| through(to, flat)).collect(),
             graph: flat.graph,
             bodies: flat.bodies,
-            hinted: self.hinted,
-            why,
-        }
+            hinted: self.hinted.clone(),
+            // What each node of memory is for names nodes of the copy
+            // with its arrays: the lower check runs against that.
+            why: flat.why,
+            low: Some(Low { graph: self.graph, outputs: self.outputs, requires: self.requires, bodies: self.bodies, to: self.to, body_to: self.body_to, flat: flat.to, body_flat: flat.body_to }),
+        })
     }
 
     /// This copy with body `number`, a function's, computed as `body` does.
@@ -157,6 +189,45 @@ pub struct Words {
     pub places: Places,
     /// What to tell of it: the certificate of a body lowered from a hint.
     pub notes: Vec<String>,
+    /// Of a kernel that keeps arrays: the copy with its arrays, as graph
+    /// text (`<name>.low`). Empty of any other.
+    pub low: String,
+}
+
+/// The copy with its arrays as the graph text `parse` reads, each body
+/// first.
+fn low_text(low: &Low) -> String {
+    let join = |nodes: &[u32]| nodes.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ");
+    // A graph's own lines: its nodes, without the modulus and the outputs.
+    let nodes = |g: &FGraph| g.to_text(&[]).lines().filter(|line| !line.starts_with("P ") && !line.starts_with('O')).map(|line| format!("{line}\n")).collect::<String>();
+    let mut text = if low.graph.modulus == crate::field::P { String::new() } else { format!("P {:x}\n", low.graph.modulus) };
+    for body in &low.bodies {
+        text += &format!("B\n{}", nodes(&body.graph));
+        if !body.requires.is_empty() {
+            text += &format!("Q {}\n", body.requires.iter().map(|(r, data)| asked(*r, data)).collect::<Vec<_>>().join(" "));
+        }
+        if let Some(stop) = body.stop {
+            text += &format!("stop {stop}\n");
+        }
+        if !body.anext.is_empty() {
+            text += &format!("AN {}\n", join(&body.anext));
+        }
+        text += &format!("N {}\n", join(&body.next));
+    }
+    text += &format!("{}O {}\n", nodes(&low.graph), join(&low.outputs));
+    if !low.requires.is_empty() {
+        text += &format!("Q {}\n", low.requires.iter().map(|(r, data)| asked(*r, data)).collect::<Vec<_>>().join(" "));
+    }
+    text
+}
+
+/// The upper check's certificate of a kernel that keeps arrays: for the
+/// kernel (unit 0) and each body `b` (unit `b + 1`) a line `M <unit>`
+/// and, for each source node in order, the node of the copy it is, or
+/// `-` for one the copy left out.
+fn map_lines(low: &Low) -> String {
+    let line = |unit: usize, to: &[u32]| format!("M {unit} {}\n", to.iter().map(|&t| if t == u32::MAX { "-".to_string() } else { t.to_string() }).collect::<Vec<_>>().join(" "));
+    std::iter::once(line(0, &low.to)).chain(low.body_to.iter().enumerate().map(|(b, to)| line(b + 1, to))).collect()
 }
 
 /// The instruction of an operation on exact words, by its name in the graph
@@ -313,9 +384,10 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
 }
 
 /// For a copy whose arrays became memory: what the witness of each
-/// operation's instruction is to a checker that reads the source, one line
-/// for each node of the kernel of words. `unit` is 0 for the kernel and
-/// `b + 1` for body `b`.
+/// operation's instruction is to a checker that reads the copy with its
+/// arrays, one line for each node of the kernel of words. `unit` is 0 for
+/// the kernel and `b + 1` for body `b`, and `to` where each node of that
+/// copy went.
 fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[u32]) -> String {
     let Some(why) = shared.why.get(unit) else { return String::new() };
     let mut lines = String::new();
@@ -334,7 +406,7 @@ fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[
             Some(arrays::Why::Store(r)) => format!("store {r}"),
             Some(arrays::Why::Hash(r)) => format!("hash {r}"),
             None => match to.iter().position(|&t| t == flat) {
-                Some(source) => format!("is {source}"),
+                Some(kept) => format!("is {kept}"),
                 None => "none".to_string(),
             },
         };
@@ -615,7 +687,9 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
     facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o))));
-    facts += &array_lines(shared, 0, &shared.to, low, &node);
+    if let Some(kept) = &shared.low {
+        facts += &array_lines(shared, 0, &kept.flat, low, &node);
+    }
     if !low.requires.is_empty() || !ran.is_empty() {
         let mut reqs: Vec<String> = low.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
         let mut known: Vec<String> = requires.iter().zip(&low.requires).map(|((s, _), (r, _))| cert.entry(*s, *r).to_string()).collect();
@@ -641,7 +715,11 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         graph += &format!("Q {}\n", reqs.join(" "));
         facts += &format!("Q {}\n", known.join(" "));
     }
-    Ok(Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside }, notes })
+    let kept = shared.low.as_ref().map_or(String::new(), low_text);
+    if let Some(kept) = &shared.low {
+        facts += &map_lines(kept);
+    }
+    Ok(Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -709,8 +787,8 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                 String::new()
             };
             *facts += &format!("B {number}\nI {}\n{results}{}\nN {next}\n", bounds.join(" "), lines.join("\n"));
-            if !shared.hinted[number] {
-                *facts += &array_lines(shared, number + 1, &shared.body_to[number], &lp.body, &node);
+            if let Some(kept) = shared.low.as_ref().filter(|_| !shared.hinted[number]) {
+                *facts += &array_lines(shared, number + 1, &kept.body_flat[number], &lp.body, &node);
             }
         }
         out.push(Places { node, number: numbers.inner[l].of.clone(), inner: deeper });
