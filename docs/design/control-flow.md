@@ -1306,3 +1306,177 @@ rerun` and `make check` wait for the end of b-2.
   Solady ("What is left without the flag").
 - The JUMP of a turn with the bit clear, and the 64 bytes over the
   hand code.
+
+## Step b-2: the reader writes a body that asks and stops, 2026-12-10
+
+Step b's second turn: the Lean side, and what of `src/` waited for
+it. A `for` with a `break` or a `throw` is read into a loop of the
+kernel whose body requires and stops, and the flag is gone from every
+layer. No line of `Lang.lean`, `Plain.lean`, `Evm.lean` or
+`Check.lean` changed (`git diff --stat` over the four: nothing), and
+no theorem's statement.
+
+### What changed, by file
+
+| File | What | Lines (`git diff --stat`) |
+|---|---|---|
+| `KernelProps.lean` | a body of words that asks and stops (`Body.ends`): `turn_ends`, `turns_go`, `turns_stop`, `turns_fail`, and what a kernel that asks a loop to have run does (`outcomeOf_ran`, `outcomeOf_ranIf`, `outcomeOf_nonzero`) | +142 |
+| `Loop.lean` | `loop_stops` and its section are gone, with `frozenOk`, `keptAt`, `slotStop`, `startsZero` and `stopOk`. `loop_leaves` is of `Body.stop`: a path of a turn knows how its tests came out (`knowsOk`), a way out is held to the exit where the stop is known not zero (`leaveOk`), the turn's end where it is known zero (`goesOk`) | 1,058 lines to 926 |
+| `Sound.lean` | `revert_in`: a REVERT inside a turn, with the bytes of the body's requirement that is known to fail there | +187 |
+| `Refine.lean` | `body_rel`, `loops_rel` and `refine_outcome` take bodies that ask and stop on both sides (`endsOk`, `turn_ends_rel`), and `.ran` and `.ranIf` among what a kernel asks (`refine_asked`) | +356 |
+| `Expr.lean` | `Prog.loopE`: a loop whose turn gives a word that says stop, a word for each requirement and the next state. Its meaning is `loopMay`, a result or the bytes raised; `Prog.comp` writes the body `.ends` and asks `.ran`, or `.ranIf` under the tests around the loop; `Prog.comp_ok` proves the two the same | +506 |
+| `Do.lean` | the flag is gone: `Dp.fore` has no word that says done and no table of codes. A turn's requirements are `Dp.asks`, each 1 on every way that does not reach its `throw`; `fore_turns` ties `loopExc` to `foreMay` | 2,743 lines to 2,479 |
+| `Read.lean`, `ReadTest.lean` | a `for`'s state starts at variable 0 | 41 and 4 |
+| `Export.lean`, `Gen.lean` | a body's `Q` and `stop` lines and a kernel's `ran:` and `ranif:` in the graph text; the plan's `LEAVES stop`, `LEAVE` and a `REVERT` in a turn; the facts' `Q` and `S` of a body; the mutants below. `STOP` is read nowhere | 55 and 1,003 |
+| `src/lower.rs` | `stops`, the flag found by its shape, and `Lowered::stop` are gone | -32 |
+| `src/codegen/structured.rs` | the head's test of a word that says done, its stub, the plan's `STOP` and `LEAVES <slot>` are gone; a turn is laid out once, not once for each way to stop | 160 |
+| `src/graph.rs`, `src/words.rs` | what a turn's requirements need comes first in the copy that is lowered (below) | 23 and 9 |
+
+### Found: two things the reader's text asked of the optimizer
+
+The reader's `rpow` was not the hand graph of b-1 (`rpow-new3`), and
+`adder lean` first refused it, then laid it out worse.
+
+- **The stop is a choice of numbers.** A `break` under a test is
+  read as `ite(test, 1, 0)`, where the hand graph named the test.
+  The layout never computes the stop (the branches that leave stand
+  for it, `leaving`), and `sign` already reads such a choice by its
+  test; but the choice, read by nothing, was met in the order with no
+  sides and the emitter panicked (`structured.rs`, `fork`). It is
+  skipped now. The kernel of words keeps the stop as the choice, so
+  `endsOk` compares the two stops as written.
+- **The requirements stand at the end of the text.** The reader
+  writes what a turn asks after what it leaves: the order b-1 found
+  to be laid out worse (`rpow-new.graph`), and the reader's first
+  `rpow` was that code to the byte count and the mean: 224 B, 3,742,
+  183 a turn with the bit clear, over the bar of 175. A requirement
+  is a root of the body and not a node among the others, so where
+  its nodes are written is not an order the source gave. The shared
+  copy (`FGraph::ordered`) now puts what each requirement of a turn
+  needs before what only the rest needs, the first asked first. Of a
+  kernel's own requirements it changes nothing: their nodes stay
+  where they are written (the defect is open there, `testing.md`).
+
+With both, the reader's `rpow` is `rpow-new3`'s code byte for byte
+(`cmp artifacts/rpow.hex /tmp/adder-dx/rpow/new3/rpow.hex`).
+
+### `rpow`, read from the function and proved
+
+`make regen` in `.context/heldout/rpow`: 61 s, the largest process
+1,552 MB, all together 1,553 MB. `rpow_bytecode` is stated of the
+function as before and depends on `propext` and `Quot.sound`. Every
+figure is `evmrun`, the inputs and calls of "The measure"; the turns
+are those measured in b-1 of the same bytes.
+
+| | Solady (solc) | `rpow` with the flag | by hand, no flag | `rpow` read and proved, b-2 |
+|---|---|---|---|---|
+| bytes | 208 | 377 | 156 | 224 (**loses** to Solady and the hand code) |
+| mean of all | 3,274 | 7,447 | 3,625 | 3,554 (1.086, **loses** to Solady) |
+| mean where it returns | 3,894 | 8,903 | 4,349 | 4,256 (**loses** to Solady) |
+| mean where it reverts | 986 | 2,070 | 952 | 963 (**loses** to the hand code) |
+| a turn, the bit of `y` clear | 131 | 417 | 159 | 163 (**loses** to both) |
+| a turn, the bit set | 228 | 428 | 261 | 244 (**loses** to Solady) |
+| `y` = 0 or 1, no turn | 286 | 581 | 125 | 189 (**loses** to the hand code) |
+
+The bar: 3,988 or less, 175 and 287 a turn. Met: 3,554, 163 and 244.
+`evmrun diff`: 5,000 inputs agree with Solady's code, 1,066 of them
+reverting, each call at its model's price; `evmrun cost … path:any`
+agrees (82,753 turns). Against the artifact with the flag, call by
+call (`evmrun diff <old> <new> … each`): dearer on none, cheaper on
+3,783, the same on 1,217 (`x` = 0: 75 gas in both).
+
+### `tests/do` and `draw`
+
+`make regen` in `tests/do`: 110 s, the largest process 1,681 MB, all
+together 5,285 MB. Of its graphs and artifacts only the four loops'
+changed (`git status`, and `cmp` of each `out/*.graph` with the text
+kept from before). Old against new on the 5,000 calls of
+`out/stop.txt`, `evmrun diff <old> <new> … each`:
+
+| | bytes | mean gas | calls dearer | calls cheaper, by at most |
+|---|---|---|---|---|
+| `sum-until` | 153 to 116 | 407 to 314 | 0 | 5,000, 290 |
+| `first-over` | 102 to 94 | 372 to 350 | 0 | 5,000, 56 |
+| `mix-until` | 130 to 122 | 738 to 707 | 0 | 5,000, 88 |
+| `sum-odd` | 172 to 131 | 528 to 411 | 0 | 5,000, 379 |
+| `draw` (held out) | 398 to 385 | 676 to 662 | 0 | 5,006, 30 |
+| `imt-do` (held out, 5,000 paths) | 13,652 to 13,583 | 96,226 to 93,113 | 0 | 3,079, 13,632 |
+
+Against the Solidity written here (`make diff`): `sumUntil` 314 for
+617, `firstOver` 350 for 696, `mixUntil` 707 for 1,310, `sumOdd` 411
+for 728, each at its model's price on each call. None loses.
+
+### Mutants
+
+`make tamper-run` in `tests/do` (29 s, 1,416 MB, 1,474 MB): every
+case is refused, and the Makefile now asks for these by name.
+
+| Mutant | Where | Refused by |
+|---|---|---|
+| a REVERT in a turn said to carry other bytes | `SumUntilFactsTamper.lean` | `revertOk` |
+| a REVERT in a turn on the path where its requirement holds | `SumUntilFactsTamper.lean` | `knowsOk` |
+| a way out of a turn with another state than the turn leaves | `FirstOverFactsTamper.lean`, and the other three | `leaveOk` |
+
+`FirstOverFactsTamper.lean` keeps the two of 2026-12-09 (a way out
+where the turn goes on; the turn's end read without how the test
+came out).
+
+### What was run
+
+Stopped or refused, first:
+
+- `make lean` in `tests/do`, started without `LEAN_NUM_THREADS`: the
+  watch killed it after 6 s, all together 13,258 MB (the largest
+  process 1,202 MB), over the 12 GB. With three threads: 42 s, 2,225
+  MB and 4,690 MB.
+- `imt-do`'s first `regen`: `adder lean` refused it after 116 s
+  (2,764 MB, 2,817 MB), "a turn does not leave on each way that sets
+  the word that says done" (the message then): its stop is the number 0. Laid out since
+  ("Not done", the first line), then 113 s, 1,345 MB and 1,402 MB.
+- The first script that exported every graph failed in 10 s on its
+  own `cd`; nothing was lost.
+
+The rest, each under the watch, seconds, the largest process and all
+together:
+
+| Run | Result | s | MB | MB |
+|---|---|---|---|---|
+| `lake build` in `formal/` | builds | 42 | 2,016 | 2,091 |
+| `make check`, two at a time | every test and example passes | 651 | 2,758 | 7,758 |
+| `make rerun`, four at a time | every artifact is rebuilt byte for byte but the four loops', which differ from the commit before this one: "an artifact differs" names those 16 files and no other | 422 | 2,175 | 3,179 |
+| every `Export` line of every `regen`, 120 graphs | each the text it was (`cmp`); the four loops' were compared with the text kept before the reader changed, and differ | 78 | 1,299 | 1,359 |
+| `make heldout` | `draw`, `imt-do`, `rpow` and the two plain `sphincs` pass | 61 | 2,331 | 2,382 |
+| `make test` | 45 and 13 tests pass | | | |
+
+`make check` and `make rerun` ran before the last change to `src/`,
+the stop that is 0. That change is one condition on a body with a
+stop; after it the five loops of `tests/do`, its three `for`s, `rpow`
+and `draw` were laid out again and every file is the same bytes, and
+`make test` and `make heldout` ran with it.
+
+
+### What the theorems do not say
+
+As before: each is of the Lean function as written, on every call,
+and says nothing of gas or of the Solidity it is measured against
+(runs compare those). New here: nothing. The order the optimizer
+gives a turn's requirements is untrusted like the rest of `src/`;
+`Gen` checks the code it wrote against the kernel as exported.
+
+### Not done
+
+- A `for` that raises and never breaks still has a stop in its body,
+  a node that is 0: `imt-do`'s levels. The optimizer lays out no
+  way out for it (`emit_laid`), the two kernels carry the node, and
+  the turn's end is checked where it is known zero. Its one user is
+  held out; no kernel under `tests/` raises in a `for` with no
+  `break` (`testing.md`, open).
+- A kernel's own requirements are tested where their nodes are
+  written (`testing.md`, open).
+- A turn with several `break`s has one stop, a choice among their
+  tests: `sumUntil` has two ways out, one a REVERT; two `break`s in
+  one turn are in no artifact.
+- The count stays: 34 a turn by the hand measure, what `rpow` loses
+  to Solady. And the 68 bytes over the hand code.
+- `FGraph::eval` and `to_text` know nothing of a body's requirements
+  or stop.

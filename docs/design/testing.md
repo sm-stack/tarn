@@ -23,21 +23,22 @@ each was measured.
   too. `mask` can be written only where a side has no code: with code
   on every side the table's byte 0 leads to a JUMPDEST, and the code
   with a wider mask is still right.
-  `loop_leaves`, with `leaveOk`, `goesOk`, `readOk`, `startsZero`,
-  `frozenOk` and `stopOk`, is taken by `sumUntil`, `firstOver`,
-  `mixUntil` and `sumOdd` of `tests/do`, whose tamper files hold four
-  to six cases of it (`control-flow.md`: built, 2026-12-09), and held
-  out by the draw of a field element. `mixUntil` alone has a call in
-  such a turn, `sumUntil` two ways out, `sumOdd` a branch that joins
-  between its two. The upper check's `maskOk` is `largest`'s.
-  **`loop_stops` is taken by no artifact since 2026-12-09**, with its
-  plan line `STOP` and its four tamper cases (`stopCases`): every loop
-  with a `break` or a `throw` that the reader takes and `tests/do`
-  holds is now laid out as a turn that leaves by itself. The optimizer
-  still falls back to it where that layout fails, which held out
-  `rpow` does (the word that says done is not settled by one test of
-  the turn's own path). Open: a kernel under `tests/` that falls back,
-  or the rule and its fallback removed.
+  `loop_leaves`, with `leaveOk`, `goesOk`, `readOk` and `knowsOk`, and
+  `revert_in` with `revertOk` for a REVERT inside a turn, are taken by
+  `sumUntil`, `firstOver`, `mixUntil` and `sumOdd` of `tests/do`,
+  whose tamper files hold four to seven cases of them
+  (`control-flow.md`: step b-2), and held out by `rpow`, `draw` and
+  `imt-do`. `mixUntil` alone has a call in such a turn, `sumUntil` two
+  ways out, one of them a REVERT, `sumOdd` a branch that joins between
+  its two. The upper check's `endsOk` (what a body asks and its stop,
+  of both kernels) is theirs, and `maskOk` is `largest`'s.
+  `loop_stops` is gone since 2026-12-10, with its plan line `STOP`,
+  its tamper cases and the optimizer's fallback to it: a `break` or a
+  `throw` in a `for` is read into a body that stops and requires, and
+  there is no word that says done to test. Open: a REVERT in a turn
+  has one kernel under `tests/` (`sumUntil`; `sumOdd` raises too, and
+  its file holds no such case), and a turn that requires and has no
+  way out none: held-out `imt-do` alone.
 
 ## The cost model beside the runs
 
@@ -1644,6 +1645,18 @@ defect. Open ones:
   one: the condition on which transformations a and b of `layout.md`
   ("Against code assembled by hand") go in. The plain source is held
   out and measured beside this one (`stark-verifier.md`).
+- **A kernel's requirement is tested where its nodes are written**
+  (2026-12-10, `control-flow.md`: step b-1, "Found", and b-2). The
+  requirements are tested in the order they are asked, each after
+  the node that makes it, and one whose nodes are written after a
+  choice is not moved into its side: `rpow`'s turn written with its
+  first requirement's nodes after the choice on the bit was 3,742
+  for 3,554, and 183 a turn for 163. Closed for a turn of a loop:
+  the copy that is lowered puts what each requirement of a body
+  needs first (`FGraph::ordered`), and the two texts are one code.
+  Open for a kernel's own requirements and a function's, where that
+  order would change artifacts: to be measured on them, and taken
+  where none is dearer.
 - **A test's polarity changes the code.** The first user's `pow` is
   6,493 B written around its branch and 6,505 B as first written: the
   same function with one test stated the other way. The optimizer
