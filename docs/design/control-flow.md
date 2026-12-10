@@ -1985,3 +1985,145 @@ written. Regression: `make test` (53 of `adder`'s pass); `make rerun
 DIRS="tests/hash tests/control examples/math examples/calldata"`,
 every artifact byte for byte (214 s, peak 1,185 MB, group 1,254 MB).
 The whole `make rerun` and `make check` wait for c-2's end.
+
+## Step c-2, first part: regions in the checker, proved, 2026-12-10
+
+What was asked of c-2 was the rules for tested accesses with their
+soundness, the generator, the upper check, the optimizer's formats and
+`tests/array` with three kernels. What is built is the first of
+these: the lower check for regions and its soundness, joined by hand
+into two theorems about bytecode. `Gen`, `Refine.lean`, `Export.lean`
+and `src/` read no array yet, and `tests/array` does not exist. The
+trusted files are unchanged, and no rule that was in `Check.lean` is.
+
+### What is built
+
+| file | what | lines |
+|---|---|---|
+| `Check.lean` | `Place.region j lo`; tags `addr`, `len`, `off`, `size`, `entry`, `inside`, `guarded`, `masked`, `arr`; `isBit` knows an AND of two tests; `carr`, `astep`, `arun` and the checks over them | +306 |
+| `Kernel.lean` | `Env.base`, `Env.cap`: where a region lies, read by no node | +10 |
+| `Sound.lean`, `Frame.lean`, `KernelProps.lean`, `Refine.lean`, `Call.lean`, `Bridge.lean`, `Gen.lean` | the cases of the new tags and the place, array lemmas, an `Env` written by field | +118, +94, +87, +9, 12, 2, 22 |
+| `Region.lean` (new) | `Fit`, `RegsOk`, `AState`; each rule of `carr` sound; `aseg_to`, `afork_to`, `aforkVal_to`, `alast_sound`, `alast_asked`, `arevert_sound`; `zero_ok`, `new_ok`; `view_ok` | 1,414 |
+| `ArrLoop.lean` (new) | `state_view`; a loop whose state has arrays (`astepOk`, `aleaveOk`, `aentryOk`, `aexitOk`, `aloop_leaves`); a function laid where it is called (`aenterOk`, `abackOk`); `laid` | 876 |
+| `RegionTest.lean` (new) | two codes written by hand with their theorems, five codes and seven states refused | 274 |
+
+### The design, as built
+
+- **Where a region lies is in `Env`, and no node reads it.** `base j`
+  and `cap j` are fields with defaults; `evalNode` ignores them
+  (`den_regs`), so a kernel means what it meant. The lower check says
+  of the code's memory what the upper check never sees.
+- **A second universe of steps.** `astep` is `cstep`, and `carr`
+  where `cstep` fails. A check without regions is `crun` as before:
+  no artifact's proof changes but for how `Gen` writes an `Env`.
+- **The invariant is `StateOk` and `RegsOk`.** `RegsOk` says: region
+  `j` holds its array's entries as words (`holds`), the regions lie
+  one after another from `lo ≥ 32` on and end below `2^64 (j + 1)`
+  (`fit`), and nothing is written past what the state remembers
+  (`fresh`). `regionAt` finds a region's latest write past writes at
+  literal offsets below `lo`, known or no longer.
+- **An access is tested, and the test is in the address.** LT of an
+  index and a length gives `inside x a`; SHL by 5 and ADD of the
+  start give `entry j x`; their product is `guarded`. A read at a
+  guarded address is the `aget`: past the end it reads word 0, which
+  the state must know to be the literal 0. A write stores a `masked`
+  word at a guarded address: past the end it stores 0 at 0.
+- **One lemma for every change of view.** `stateView rel arrs head
+  back` holds slot by slot and write by write; `state_view` carries
+  `AState` across any two kernels whose regions lie the same. A
+  loop's step, its leaving, its entry, its exit, a function's entry
+  and its return are six uses of it.
+- **A loop.** `aloop_leaves` is `loop_leaves` with `St` for the
+  list of words and `turns` of `Kernel.lean`. A length is a slot of
+  the stack tagged `len a`; the head carries it as it carries the
+  count.
+
+### Decided differently from what was asked: to be confirmed
+
+- **A function over arrays is laid where it is called.** The rules
+  are changes of view (`aenterOk`, `abackOk`), the function asks
+  nothing, and its regions are its one caller's. `Call.lean`'s rules
+  for a real CALL do not carry a region. c-1's code for the sort
+  makes a real call (`FN 2 462 4 2`), so one of the two moves: the
+  optimizer lays such a function in place, or `Call.lean` learns
+  regions (a frame for what the callee may write, about the size of
+  `Region.lean` again).
+- **`anew` only in the kernel a call runs**, its length a node below
+  `2^32` by a hypothesis of `new_ok` that a requirement must give.
+- **No choice of ways over a state with arrays** (`awaysOk` was
+  written and removed: it had no soundness).
+
+### `RegionTest.lean`: what is held, and what is refused
+
+`lake build Adder.RegionTest`, 1 s after the library, peak 555 MB;
+both theorems on `propext` and `Quot.sound`.
+
+| theorem | code | says |
+|---|---|---|
+| `run` | 44 bytes: a tested write and a tested read of four zeros | `Returns cd bytes [nth (setAt (replicate 4 0) (cd 0) (cd 32)) (cd 64)]` |
+| `fillRun` | 91 bytes: a loop of `cd 0` turns, each a tested write, then a tested read | `Returns cd fillBytes [den ... fillNodes 8]`, the loop being `turns` |
+
+| rule | taken by | refused |
+|---|---|---|
+| `zeroOk` | `run`, `fillRun` | memory written to |
+| `newOk` | `run`, `fillRun` | a region below offset 32; region 1 with no region 0 |
+| `carr` LT (`inside`) | `run` twice, `fillRun` twice | `long`: a test against 5 where the length is 4 |
+| `carr` SHL, ADD (`off`, `entry`) | `run`, `fillRun` | `astray`: an address from offset 160 |
+| `carr` MUL (`guarded`) | `run`, `fillRun` | `crossed`: the test of another index |
+| `carr` MUL (`masked`), MSTORE | `run`, `fillRun` | `loud`: a word no test multiplies |
+| `carr` MLOAD | `run`, `fillRun` | `bare`: an address no test multiplies |
+| `aentryOk` | `fillRun` | a length that is the count's word |
+| `aforkOk`, `astepOk` | `fillRun` | a region left as it was; a count not one less |
+| `aexitOk` | `fillRun` | a region said to hold the array before the loop |
+
+Each refused code is held at the instruction (`refusedAt`: every
+step before it passed). The two users of each rule are two codes
+written here, not two unrelated kernels: the rule of two users is
+not met until `tests/array` exists. Proved and taken by nothing:
+`ctest` (an AND of a test and a bit), the store under a choice
+(`setIs` with a test), the start of the next region (`size`), the
+hash of a region, `aforkValOk`, `arevertOk`, `alast_asked`,
+`aleaveOk`, `aenterOk`, `abackOk`.
+
+Found by the test: the hash of a region takes its size from a slot
+tagged `len`, which a loop's head or a function's entry gives; of an
+array just made, whose length is a literal, there is no rule.
+
+### What the theorems do not say
+
+`run` and `fillRun` are about two codes written by hand; no code of
+the optimizer has passed `carr`. `fillRun` states the kernel's
+`den`, which is not unfolded to a function. Nothing is said of gas.
+That revm's memory is the model's for these codes was not run.
+
+### Not done
+
+- `Gen`: no plan, witness or proof for a kernel with arrays.
+- The upper check: `Refine.lean`'s `StateRel`, `EnvRel` and
+  `LoopsRel` are over lists of words. Either they learn arrays, or a
+  kernel with arrays is checked against itself (the low kernel is
+  the source's, nothing shared), which leaves the optimizer no
+  rewriting across an array.
+- `src/`: `arrays.rs` flattens to MLOAD and MSTORE before the `.ir`
+  is written, so the `.ir`, the witness and the plan are at the
+  level of words in memory, not of arrays; a length is not always a
+  slot; a kernel that keeps an array and hashes words is refused
+  (the Merkle layer). `sign`'s ISZERO of a test is not fixed.
+- `tests/array`: none of `sortUnique`, `layer`, `batchInv`.
+
+### What was run
+
+All under the watch (8 GB a process, 12 GB together),
+`LEAN_NUM_THREADS=3`; none was killed.
+
+| command | result | time | process peak | group peak |
+|---|---|---|---|---|
+| `make lean` | built | 32 s | 1,871 MB | 1,930 MB |
+| `make -C tests/control proofs` | three generated files differ in how an `Env` is written | 19 s | 1,392 MB | 1,454 MB |
+| `make -C examples/sphincs proofs` | one generated file, the same | 8 s | 2,179 MB | 2,241 MB |
+| `make check` (2 at a time) | 17 directories pass, 53 tests of `adder` | 582 s | 2,891 MB | 8,763 MB |
+| `make rerun` (4 at a time) | every artifact byte for byte | 386 s | 2,098 MB | 2,933 MB |
+| `make heldout` | passes | 159 s | 2,809 MB | 2,861 MB |
+
+`src/` is as c-1 left it. `Lang.lean`, `Plain.lean` and `Evm.lean`
+are unchanged.
