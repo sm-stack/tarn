@@ -2365,3 +2365,43 @@ for Lean to infer in `aleave_transfer`, now named).
 
 `make -C tests/array regen` took longer than five minutes and was
 not asked about first: its time was not known before it ran.
+
+## Step c-3, first part: the checkpoint, 2026-12-10
+
+Stopped at its checkpoint: what the reader writes does not pass the
+check of a kernel against itself. Nothing was built: no line of
+`Plain.lean`, no reader of `Array Nat`, no held-out function.
+
+What was tried is a kernel of `runMax` written by hand in the shape
+`comp` gives a `for` over words today (a node for each occurrence of
+an expression, the stop `ite c 1 0`, each assignment `ite c old new`
+on the `break`'s test, what a turn takes from outside carried in its
+state). It agrees with the Lean function on the sample calls
+(`#guard agree`). The shape is measured, not assumed: a function of
+words alone that reads `cd at_` three times in a `for` is read as a
+body with `.read 2` three times.
+
+| cause | where it stops | seen by |
+|---|---|---|
+| A `break` after an entry is set: `aite brk a (aite low raised a)`, a choice of arrays over a choice | the optimizer: "a choice of arrays that is not an array with an entry set or as it was is not laid out" | `adder lean` on the kernel's graph |
+| `a[i]!` written three times: three `aget a i`, equal and apart | the lower check, at the LT that reads the second: the word on the stack is the first's (`.is 6`), the node names `10` | `GenArr structured`, the first cause taken out by hand |
+| An array a loop only reads is carried, and read after it by its old name | the gap of c-2, second part: an array a loop does not hand back is forgotten | not run: the two above come first |
+
+The second is the one that decides. The optimizer shares the three
+reads, as it must (one MLOAD), so the code computes a kernel that is
+not the source node for node. For words that is what `Refine.lean`
+proves: the low kernel computes the source. For arrays there is no
+such layer, and the check is of the source itself.
+
+Three ways on, none taken:
+
+- `Refine.lean` over arrays: the low kernel of arrays computes the
+  source. The one that removes the cause, and the constraints of
+  c-2, second part, with it (no two equal nodes, an array read as
+  its loop's output); the first and third causes become the
+  optimizer's to write as it likes. The largest.
+- The lower check knows equal nodes as one (`exactIs` up to
+  structure). A change to `Check.lean`'s side for one shape; the
+  first and third causes stay.
+- `comp` shares nodes as it writes. Every kernel read today changes,
+  and its generated file with it; the first and third stay.
