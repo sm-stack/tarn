@@ -56,7 +56,7 @@ impl Shared {
     /// word one after another are added at once in either.
     pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Shared {
         // The shared copy is put in order from what the kernel needs of it.
-        let copy = |g: &FGraph, roots: &[u32], fold: bool| {
+        let copy = |g: &FGraph, roots: &[u32], asked: &[u32], fold: bool| {
             if !share && !fold {
                 return (g.clone(), (0..g.nodes.len() as u32).collect::<Vec<u32>>());
             }
@@ -65,17 +65,18 @@ impl Shared {
             }
             let (shared, to) = if fold { g.at_once(true) } else { g.shared() };
             let roots: Vec<u32> = roots.iter().map(|&r| to[r as usize]).collect();
-            let (ordered, moved) = shared.ordered(&roots);
+            let asked: Vec<u32> = asked.iter().map(|&r| to[r as usize]).collect();
+            let (ordered, moved) = shared.ordered(&roots, &asked);
             (ordered, to.iter().map(|&t| moved[t as usize]).collect())
         };
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
-        let (graph, to) = copy(source, &roots, fold == AtOnce::Everywhere);
+        let (graph, to) = copy(source, &roots, &[], fold == AtOnce::Everywhere);
         let (bodies, body_to): (Vec<Body>, Vec<Vec<u32>>) = bodies
             .iter()
             .map(|body| {
                 // What a turn asks and its stop are kept as what it leaves is.
                 let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).collect();
-                let (graph, to) = copy(&body.graph, &roots, fold != AtOnce::Nowhere);
+                let (graph, to) = copy(&body.graph, &roots, &roots[..body.requires.len()], fold != AtOnce::Nowhere);
                 let requires = body.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
                 (Body { next: body.next.iter().map(|&n| to[n as usize]).collect(), requires, stop: body.stop.map(|s| to[s as usize]), graph }, to)
             })

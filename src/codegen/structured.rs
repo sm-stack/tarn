@@ -1401,8 +1401,11 @@ impl<'a> Emitter<'a> {
     fn steps_of(&mut self, region: usize, mut at: At, need: &mut Vec<u32>, last: Option<usize>, mut pending: Vec<Op>) -> Result<(At, Vec<Op>), String> {
         at = self.due(region, None, &mut pending, at, need)?;
         for (place, id) in self.order.clone().into_iter().enumerate() {
-            // A choice another leads is made where that one is.
-            if self.region[id] != region || self.led.contains(&id) {
+            // A choice another leads is made where that one is; and one
+            // nothing reads is the body's stop alone, a word the branches
+            // that leave stand for (`leaving`): it is never made.
+            let unread = matches!(self.low.ops[id], LOp::Ite(..)) && !self.arms.contains_key(&id);
+            if self.region[id] != region || self.led.contains(&id) || unread {
                 continue;
             }
             if last == Some(id) {
@@ -1591,9 +1594,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// The branches of a turn a side of which leaves the loop: those of
-    /// the turn's own region on whose one side `done`, what the turn makes
-    /// of the word that says done, is surely not zero. With them the word
-    /// is zero wherever the turn comes to its end, or this is no layout.
+    /// the turn's own region on whose one side `done`, the body's stop,
+    /// is surely not zero. With them the stop is zero wherever the turn
+    /// comes to its end, or this is no layout.
     fn leaving(&self, done: u32) -> Result<HashMap<usize, (bool, Vec<u32>)>, String> {
         let (mut known, mut made): (HashMap<u32, bool>, HashSet<usize>) = (HashMap::new(), HashSet::new());
         let mut leaves = HashMap::new();
@@ -1620,7 +1623,7 @@ impl<'a> Emitter<'a> {
             made.extend(self.members[&id].iter().copied());
         }
         if leaves.is_empty() || self.sign(&known, done) != Some(false) {
-            return Err("a turn does not leave on each way that sets the word that says done".into());
+            return Err("a turn does not leave on each way where its stop is not zero".into());
         }
         Ok(leaves)
     }
@@ -3247,7 +3250,9 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         }
         let lay = |state: &[u32], counter: u32| -> Vec<u32> { under.iter().copied().chain(turn.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect() };
         frame = Some((lay(&state, b.ptr), lay(&next, less)));
-        if turn.leave.is_some() || low.stop_at.is_some() {
+        // A stop that is the number 0 is no way out: the turn of a loop
+        // that only requires, as a reader of a function writes it.
+        if turn.leave.is_some() || low.stop_at.is_some_and(|stop| !matches!(low.ops[stop as usize], LOp::Num(zero) if zero.is_zero())) {
             // At the exit the counter's slot holds 0, as where no turn is left.
             let zero = fresh();
             let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
@@ -3778,6 +3783,47 @@ mod tests {
         assert!(has("stop ") && has("Q ran:"));
         assert!(words.graph.lines().any(|line| line.starts_with("Q ") && line.ends_with(":01")));
         assert!(words.facts.lines().any(|line| line.starts_with("S ")));
+    }
+
+    #[test]
+    fn where_a_turn_s_requirement_is_written_does_not_change_its_code() {
+        // Arrange: the same turn, what it requires written after what it
+        // leaves, as a reader of a function writes it.
+        let late = "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nU 1\nwsub 1 4\nT 2 0 3\nT 2 1 5\nS 3 0\nZ 8\nU 1\nT 2 10 9\nQ 11:01\nstop 2\nN 6 7\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+        // Act
+        let ((_, _, first), (_, _, second)) = (laid(summing(true)), laid(late));
+
+        // Assert
+        assert_eq!(first.linked(), second.linked());
+    }
+
+    #[test]
+    fn a_stop_that_is_a_choice_of_numbers_is_the_test_it_chooses_on() {
+        // Arrange: the same turn, its stop 1 where n is 0 and 0 elsewhere.
+        let chosen = "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nU 1\nU 0\nT 2 12 13\nQ 7:01\nstop 14\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+        // Act
+        let ((_, _, first), (_, _, second)) = (laid(summing(true)), laid(chosen));
+
+        // Assert: the choice is never made.
+        assert_eq!(first.linked(), second.linked());
+    }
+
+    #[test]
+    fn a_turn_whose_stop_is_zero_requires_and_has_no_way_out() {
+        // Arrange: the turn requires the sum not to wrap and never stops,
+        // its stop the number 0, as a `for` with a `throw` alone is read.
+        let text = "B\nWV 0\nWV 1\nwadd 0 1\nS 2 0\nZ 3\nU 1\nwsub 1 5\nU 0\nQ 4:01\nstop 7\nN 2 6\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n";
+
+        // Act
+        let (low, _, built) = laid(text);
+
+        // Assert: the requirement's JUMPI and the loop's, and no exit.
+        assert!(low.loops[0].body.stop_at.is_some());
+        let line = |head: &str| built.plan.iter().filter(|line| line.starts_with(head)).count();
+        assert_eq!((line("LEAVES"), line("REQUIRE"), line("REVERT")), (0, 1, 1));
+        assert_eq!(count_of(&built.linked(), 0x57), 2);
     }
 
     #[test]

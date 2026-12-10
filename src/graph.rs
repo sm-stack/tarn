@@ -512,7 +512,12 @@ impl FGraph {
     /// the schedule, and it is the source's to give. What no root needs
     /// comes last. A sum or a product then names first the operand that
     /// comes first.
-    pub fn ordered(&self, roots: &[u32]) -> (FGraph, Vec<u32>) {
+    ///
+    /// `asked` are the requirements of a turn. What each needs comes
+    /// before what only the rest of the turn needs, the first asked
+    /// first: a requirement is a root, with no place among the nodes, so
+    /// where its nodes are written is not the source's order of asking.
+    pub fn ordered(&self, roots: &[u32], asked: &[u32]) -> (FGraph, Vec<u32>) {
         let n = self.nodes.len();
         let leaf = |id: u32| matches!(self.nodes[id as usize], FNode::Var(_) | FNode::WVar(_) | FNode::Input(_) | FNode::Word(_) | FNode::Const(_) | FNode::Num(_));
         // The nodes of each loop: all are kept where one is needed.
@@ -563,7 +568,19 @@ impl FGraph {
         for &id in &sequence {
             placed[id as usize] = true;
         }
-        for id in 0..n as u32 {
+        let mut early = vec![usize::MAX; n];
+        for (k, &ask) in asked.iter().enumerate() {
+            let mut stack = vec![ask];
+            while let Some(id) = stack.pop() {
+                if early[id as usize] == usize::MAX {
+                    early[id as usize] = k;
+                    stack.extend(self.reads(id));
+                }
+            }
+        }
+        let mut computed: Vec<u32> = (0..n as u32).collect();
+        computed.sort_by_key(|&id| early[id as usize]);
+        for id in computed {
             if live[id as usize] && !leaf(id) {
                 for a in self.reads(id) {
                     if leaf(a) && !std::mem::replace(&mut placed[a as usize], true) {
@@ -1022,7 +1039,7 @@ mod tests {
         let parsed = parse(text);
         let (shared, to) = parsed.graph.shared();
         let roots: Vec<u32> = parsed.outputs.iter().map(|&o| to[o as usize]).collect();
-        let (ordered, moved) = shared.ordered(&roots);
+        let (ordered, moved) = shared.ordered(&roots, &[]);
         (ordered.nodes, roots.iter().map(|&r| moved[r as usize]).collect())
     }
 
