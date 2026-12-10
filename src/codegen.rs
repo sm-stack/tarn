@@ -945,15 +945,19 @@ impl<'a> Builder<'a> {
             // operation of its own, which takes nothing from the stack, so
             // that a loop may do between the two what it does best on a
             // stack without the words.
+            // In a kernel that keeps arrays, from offset 32: the word at 0
+            // is what a read past an array's end finds, and stays 0.
             LOp::Hash(count, words) => {
                 let first = ops.len();
+                let from = if self.array_base > 0 { 32 } else { 0 };
                 for i in 0..count as usize {
-                    self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(32 * i)));
+                    self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(from + 32 * i)));
                 }
                 self.stores.insert(id, (first, ops.len() - first));
                 let mut tail = push_bytes(U256::from(32 * count as usize));
-                tail.extend([0x5f, 0x20]);
-                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32, wit: None, places: vec![], more: vec![], call: None });
+                tail.extend(push_bytes(U256::from(from)));
+                tail.push(0x20);
+                ops.push(Op { req: vec![], imms: vec![], commutes: false, result: r, tail, gas: 35 + 6 * count as u32 + u32::from(from > 0), wit: None, places: vec![], more: vec![], call: None });
             }
             // No instruction: memory comes to hold it, where its hash stores.
             LOp::Sel(..) | LOp::Data(_) => {}

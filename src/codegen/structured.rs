@@ -1994,19 +1994,22 @@ fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (
 /// A kernel that keeps arrays is laid out twice: once to find where its
 /// own memory ends, and then with its first array there. The word at
 /// address 0 is left to the reads and stores whose index is past an
-/// array's end: nothing else is kept there, and such a kernel may not
-/// hash words, which would be stored there.
+/// array's end: nothing else is kept there. The words such a kernel
+/// hashes are stored from offset 32 on (`LOp::Hash`); it may not hash
+/// parts of words, which are stored from offset 0.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     if !any_op(low, &on_array) {
         return emit_whole(low, places, opt, base);
     }
-    if any_op(low, &|op| matches!(op, LOp::Hash(..) | LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..))) {
-        return Err("a kernel that keeps arrays and hashes words is not laid out: the words would be stored where a read past an array's end finds zero".into());
+    if any_op(low, &|op| matches!(op, LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..))) {
+        return Err("a kernel that keeps arrays and hashes parts of words is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
     let first = emit_whole(low, places, &Options { array_base: 1 << 15, ..*opt }, base)?;
     let from = first.top.max(first.memory_end).max(32).div_ceil(32) * 32;
     let mut built = emit_whole(low, places, &Options { array_base: from, ..*opt }, base)?;
     built.grows = true;
+    // Where the first array lies: the checker lays its regions from there.
+    built.plan.insert(0, format!("REGIONS {from}"));
     Ok(built)
 }
 
@@ -2051,7 +2054,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
     // what the function writes, and the checker holds it to that.
     let mut memory = 32 * low.outputs.len().max(low.scratch_without(&fed));
     if opt.array_base > 0 {
-        memory = memory.max(32);
+        memory = memory.max(32 * (low.scratch_without(&fed) + 1));
     }
     let mut notes: Vec<String> = Vec::new();
     for (&number, &(body, inside, args)) in &found {
@@ -2972,7 +2975,9 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
 fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>) -> Result<Laid, String> {
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
-    let opt = &Options { deep_entry: several, ..*opt };
+    // A loop of a kernel that keeps arrays starts from where each array
+    // lies and how long it is besides its words: as deep, in any unit.
+    let opt = &Options { deep_entry: several || opt.array_base > 0, ..*opt };
     let mut b = Builder::new(low, opt);
     if let Some(frame) = turn {
         // A turn pushes its own constants, and finds its tables in memory.
@@ -3019,7 +3024,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }
     // What is kept in memory starts after the words returned, and after
     // those a hash is taken from.
-    let kept_from = low.outputs.len().max(low.scratch_without(&fed));
+    let kept_from = low.outputs.len().max(low.scratch_without(&fed) + usize::from(opt.array_base > 0));
     // The hashes calls write into come first in this code's own memory.
     let fed_top = b.feed(feeds, memory.max(32 * kept_from));
     // A kernel with a table has no such value.
@@ -3794,7 +3799,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kernel_that_keeps_an_array_and_hashes_words_is_refused() {
+    fn a_kernel_that_keeps_an_array_hashes_words_past_word_0() {
         // Arrange: the entry and the hash of the count, added.
         let text = format!("{FILL}keccak 0\nwadd 7 8\nO 9\nQ 2\n");
         let source = crate::graph::parse(&text);
@@ -3805,8 +3810,10 @@ mod tests {
         // Act
         let built = emit_structured(&low, &words.places, &Options::default(), 0);
 
-        // Assert
-        assert!(built.is_err_and(|why| why.contains("hashes words")));
+        // Assert: the word hashed is stored at 32 and hashed from there,
+        // so that word 0 stays the 0 a read past an array's end finds.
+        let built = built.expect("a kernel that is laid out");
+        assert!(built.code.windows(5).any(|at| at == [0x60, 0x20, 0x60, 0x20, 0x20]));
     }
 
     #[test]

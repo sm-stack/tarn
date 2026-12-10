@@ -33,27 +33,54 @@ pub struct Flat {
     pub to: Vec<u32>,
     pub bodies: Vec<Body>,
     pub body_to: Vec<Vec<u32>>,
+    /// Of the kernel, then of each body: the nodes made here, by number.
+    pub why: Vec<HashMap<u32, Why>>,
 }
 
-/// Where a body finds the length of one of its arrays: a word of its own
-/// that no turn changes, or a word more after its arrays' bases.
-#[derive(Clone, Copy, PartialEq)]
-enum LenAt {
-    Word(u32),
-    Extra(u32),
+/// What a node made here is to the checker, which reads the kernel with
+/// its arrays: the witness of its instruction is of the source's nodes.
+/// `Inside(i, a)` tests index `i` against the length of array `a`,
+/// `Off(i)` is 32 times an index and `Size(a)` 32 times a length, `Mask(v)`
+/// a word times a test, `Read`, `Store` and `Hash` the source's node the
+/// instruction computes, and `Plain` an instruction that names none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    Inside(u32, u32),
+    Off(u32),
+    Size(u32),
+    Plain,
+    Mask(u32),
+    Read(u32),
+    Store(u32),
+    Hash(u32),
+}
+
+impl Why {
+    /// The same, its nodes under other names.
+    pub fn over(&self, name: &impl Fn(u32) -> u32) -> Why {
+        match *self {
+            Why::Inside(i, a) => Why::Inside(name(i), name(a)),
+            Why::Off(i) => Why::Off(name(i)),
+            Why::Size(a) => Why::Size(name(a)),
+            Why::Plain => Why::Plain,
+            Why::Mask(v) => Why::Mask(name(v)),
+            Why::Read(r) => Why::Read(name(r)),
+            Why::Store(r) => Why::Store(name(r)),
+            Why::Hash(r) => Why::Hash(name(r)),
+        }
+    }
 }
 
 /// A loop or a call as its unit was flattened: the unit (0 the kernel,
 /// `b + 1` body `b`), its place among that unit's loops, whether it is a
-/// call, how many words it starts from, the length of each array it starts from, and for each
-/// those of its words that are that length.
+/// call, how many words it starts from and the length of each array it
+/// starts from.
 struct Site {
     unit: usize,
     at: usize,
     call: bool,
     words: usize,
     lens: Vec<u32>,
-    same: Vec<Vec<u32>>,
 }
 
 /// What a body does with its arrays: which it may write, and for each
@@ -122,6 +149,7 @@ struct Unit<'a> {
     gone: Vec<bool>,
     /// The loops of the source, as they are in `flat`.
     loops: HashMap<u32, u32>,
+    why: HashMap<u32, Why>,
 }
 
 impl Unit<'_> {
@@ -129,10 +157,17 @@ impl Unit<'_> {
         self.flat.node(node)
     }
 
+    /// A node made here, with what it is to the checker.
+    fn made(&mut self, node: FNode, why: Why) -> u32 {
+        let id = self.word(node);
+        self.why.entry(id).or_insert(why);
+        id
+    }
+
     /// 32 times a node: an entry's offset, a stretch's bytes.
-    fn times32(&mut self, x: u32) -> u32 {
+    fn times32(&mut self, x: u32, why: Why) -> u32 {
         let five = self.word(FNode::Num(U256::from(5)));
-        self.word(FNode::ShlBy(five, x))
+        self.made(FNode::ShlBy(five, x), why)
     }
 
     /// An array the source may still read.
@@ -146,22 +181,24 @@ impl Unit<'_> {
     /// 1 where entry `i` of array `a` is one of its entries, and the
     /// address of that entry.
     fn entry(&mut self, a: u32, i: u32) -> (u32, u32) {
-        let (base, len, i) = (self.to[a as usize], self.len[a as usize], self.to[i as usize]);
-        let inside = self.word(FNode::Lt(i, len));
-        let offset = self.times32(i);
-        (inside, self.word(FNode::WAdd(base, offset)))
+        let (base, len, at) = (self.to[a as usize], self.len[a as usize], self.to[i as usize]);
+        let inside = self.made(FNode::Lt(at, len), Why::Inside(i, a));
+        let offset = self.times32(at, Why::Off(i));
+        (inside, self.made(FNode::WAdd(base, offset), Why::Plain))
     }
 
     /// `v` stored at entry `i` of array `a` where `test` is not zero and
-    /// the entry is one of the array's; else 0 stored at address 0.
-    fn store(&mut self, a: u32, i: u32, v: u32, test: Option<u32>) -> u32 {
+    /// the entry is one of the array's; else 0 stored at address 0. `is`
+    /// is the source's node the array then is.
+    fn store(&mut self, a: u32, i: u32, v: u32, test: Option<u32>, is: u32) -> u32 {
         let (inside, address) = self.entry(a, i);
         let guard = match test {
-            Some(test) => self.word(FNode::And(test, inside)),
+            Some(test) => self.made(FNode::And(test, inside), Why::Plain),
             None => inside,
         };
-        let (at, value) = (self.word(FNode::WMul(guard, address)), self.word(FNode::WMul(guard, self.to[v as usize])));
-        self.word(FNode::MStore(at, value, self.to[a as usize]))
+        let at = self.made(FNode::WMul(guard, address), Why::Plain);
+        let value = self.made(FNode::WMul(guard, self.to[v as usize]), Why::Mask(v));
+        self.made(FNode::MStore(at, value, self.to[a as usize]), Why::Store(is))
     }
 
     /// A node that is 0 or 1 and not zero where `c` is not.
@@ -191,44 +228,33 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
         uses.push(used(body, &uses));
     }
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
-    let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>)>> = (0..=bodies.len()).map(|_| None).collect();
+    let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
     // The kernel, then each body after every unit that may name it.
     for unit in std::iter::once(0).chain((1..=bodies.len()).rev()) {
         let body = unit.checked_sub(1).map(|b| &bodies[b]);
         let g = body.map_or(graph, |body| &body.graph);
-        // A body's words, its arrays, and where it finds their lengths.
-        let (mut words, mut plan, mut call) = (0usize, Vec::new(), false);
+        // A body's words and its arrays. The length of each array is a
+        // word more after the bases, also where a word of the body's own
+        // is that length: the checker knows a length by its place.
+        let (mut words, mut arrays, mut call) = (0usize, 0u32, false);
         if let Some(body) = body {
             let mine = &sites[unit - 1];
-            let arrays = taken(body);
+            arrays = taken(body) as u32;
             call = mine.iter().any(|site| site.call);
             words = mine.first().map_or(body.next.len(), |site| site.words);
-            if mine.iter().any(|site| site.words != words || site.lens.len() != arrays) {
+            if mine.iter().any(|site| site.words != words || site.lens.len() != arrays as usize) {
                 return Err(format!("body {} is given other numbers of words or of arrays in different places", unit - 1));
             }
-            let kept = |k: u32| call || body.next.get(k as usize).is_some_and(|&next| g.nodes[next as usize] == FNode::WVar(k));
-            let mut extra = 0;
-            for j in 0..arrays {
-                let shared = (0..words as u32).find(|&k| kept(k) && !mine.is_empty() && mine.iter().all(|site| site.same[j].contains(&k)));
-                plan.push(match shared {
-                    Some(k) => LenAt::Word(k),
-                    None => {
-                        extra += 1;
-                        LenAt::Extra(extra - 1)
-                    }
-                });
-            }
-            // Each place that names it gives the lengths it has no word for.
+            // Each place that names it gives the lengths.
             for site in mine {
-                let more: Vec<u32> = (0..arrays).filter(|&j| matches!(plan[j], LenAt::Extra(_))).map(|j| site.lens[j]).collect();
-                flats[site.unit].as_mut().expect("a unit that names it is flattened before it").0.loops[site.at].init.extend(more);
+                flats[site.unit].as_mut().expect("a unit that names it is flattened before it").0.loops[site.at].init.extend(&site.lens);
             }
         }
-        let (arrays, extras) = (plan.len() as u32, plan.iter().filter(|at| matches!(at, LenAt::Extra(_))).count() as u32);
+        let extras = arrays;
         let n = g.nodes.len();
         let mut flat = FGraph::over(g.modulus);
         flat.tables = g.tables.clone();
-        let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new() };
+        let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new() };
         // An entry set only for a choice of arrays to take or leave is
         // stored by the choice, under its test.
         let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -265,19 +291,18 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                         Some(before) => {
                             let held = now[&before];
                             u.live(held, "a new array, which lies after the one before it,")?;
-                            let size = u.times32(u.len[held as usize]);
-                            Some(u.word(FNode::WAdd(u.to[held as usize], size)))
+                            let size = u.times32(u.len[held as usize], Why::Size(held));
+                            Some(u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain))
                         }
                     };
                     (u.len[id], u.root[id], last) = (u.to[count as usize], Some(id as u32), Some(id as u32));
                     u.word(FNode::Base(end))
                 }
                 FNode::AVar(j) => {
-                    let Some(&at) = plan.get(j as usize) else { return Err("an array parameter outside a body".into()) };
-                    u.len[id] = u.word(FNode::WVar(match at {
-                        LenAt::Word(k) => k,
-                        LenAt::Extra(e) => words as u32 + arrays + e,
-                    }));
+                    if j >= arrays {
+                        return Err("an array parameter outside a body".into());
+                    }
+                    u.len[id] = u.word(FNode::WVar(words as u32 + arrays + j));
                     u.root[id] = Some(j);
                     u.word(FNode::WVar(words as u32 + j))
                 }
@@ -294,13 +319,13 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                                 let test = if x as usize == id { u.bit(c) } else { u.word(FNode::IsZero(u.to[c as usize])) };
                                 u.gone[a as usize] = true;
                                 stored[id] = true;
-                                u.store(a, i, v, Some(test))
+                                u.store(a, i, v, Some(test), choice as u32)
                             }
                             _ => u.to[a as usize],
                         }
                     } else {
                         u.gone[a as usize] = true;
-                        u.store(a, i, v, None)
+                        u.store(a, i, v, None, id as u32)
                     }
                 }
                 FNode::AIte(c, x, y) => {
@@ -317,12 +342,12 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                         u.live(a, "a store")?;
                         let test = u.bit(c);
                         u.gone[a as usize] = true;
-                        u.store(a, i, v, Some(test))
+                        u.store(a, i, v, Some(test), id as u32)
                     } else if let Some((a, i, v)) = set(y, x) {
                         u.live(a, "a store")?;
                         let test = u.word(FNode::IsZero(u.to[c as usize]));
                         u.gone[a as usize] = true;
-                        u.store(a, i, v, Some(test))
+                        u.store(a, i, v, Some(test), id as u32)
                     } else {
                         return Err("a choice of arrays that is not an array with an entry set or as it was is not laid out".into());
                     }
@@ -330,8 +355,8 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 FNode::AGet(a, i) => {
                     u.live(a, "a read")?;
                     let (inside, address) = u.entry(a, i);
-                    let at = u.word(FNode::WMul(inside, address));
-                    u.word(FNode::MLoad(at))
+                    let at = u.made(FNode::WMul(inside, address), Why::Plain);
+                    u.made(FNode::MLoad(at), Why::Read(id as u32))
                 }
                 FNode::ALen(a) => u.len[a as usize],
                 FNode::HashArr(a, start, count, width) => {
@@ -340,25 +365,24 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                     if !whole || width != 32 {
                         return Err("a hash of entries of an array that are not all of it, each a whole word, is not laid out".into());
                     }
-                    let bytes = u.times32(u.len[a as usize]);
-                    u.word(FNode::HashMem(u.to[a as usize], bytes))
+                    let bytes = u.times32(u.len[a as usize], Why::Size(a));
+                    u.made(FNode::HashMem(u.to[a as usize], bytes), Why::Hash(id as u32))
                 }
                 FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
                     let spec = &g.loops[l as usize];
                     let inner = &uses[spec.body as usize];
                     if !u.loops.contains_key(&l) {
                         let mut init: Vec<u32> = spec.init.iter().map(|&x| u.to[x as usize]).collect();
-                        let (mut lens, mut same) = (Vec::new(), Vec::new());
+                        let mut lens = Vec::new();
                         for (k, &a) in spec.ainit.iter().enumerate() {
                             u.live(a, "a loop or a call")?;
                             lens.push(u.len[a as usize]);
-                            same.push((0..spec.init.len() as u32).filter(|&w| init[w as usize] == u.len[a as usize]).collect());
                             u.gone[a as usize] = inner.writes.get(k) == Some(&true);
                         }
                         init.extend(spec.ainit.iter().map(|&a| u.to[a as usize]));
                         u.flat.loops.push(LoopSpec { body: spec.body, count: spec.count.map(|c| u.to[c as usize]), init, ainit: Vec::new() });
                         u.loops.insert(l, u.flat.loops.len() as u32 - 1);
-                        sites[spec.body as usize].push(Site { unit, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens, same });
+                        sites[spec.body as usize].push(Site { unit, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
                     }
                     let at = u.loops[&l];
                     match *node {
@@ -371,8 +395,13 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                             if spec.count.is_some() && inner.roots[j as usize] != Some(j) {
                                 return Err("a loop leaves an array in the place of another of its state".into());
                             }
-                            (u.len[id], u.root[id]) = (u.len[from as usize], u.root[from as usize]);
-                            u.word(FNode::WLoop(at, bodies[spec.body as usize].next.len() as u32 + j))
+                            // Its length is the word the loop or the
+                            // function leaves for it, after the bases.
+                            let inside = &bodies[spec.body as usize];
+                            let place = inner.roots[j as usize].expect("an array it was given");
+                            u.root[id] = u.root[from as usize];
+                            u.len[id] = u.word(FNode::WLoop(at, (inside.next.len() + inside.anext.len()) as u32 + place));
+                            u.word(FNode::WLoop(at, inside.next.len() as u32 + j))
                         }
                     }
                 }
@@ -404,22 +433,28 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 if body.anext.len() != arrays as usize || (0..arrays).any(|j| u.root[body.anext[j as usize] as usize] != Some(j)) {
                     return Err("a turn leaves an array in the place of another of its state".into());
                 }
-                next.extend(&given[arrays as usize..]);
             }
+            // A length it leaves is the length of the array it leaves in
+            // that place: the checker reads it of that array.
+            next.extend((0..arrays).map(|k| {
+                let left = body.anext.iter().find(|&&a| u.root[a as usize] == Some(k));
+                left.map_or(given[(arrays + k) as usize], |&a| u.len[a as usize])
+            }));
             asked = body.requires.iter().map(|(r, _)| u.to[*r as usize]).collect();
             stop = body.stop.map(|s| u.to[s as usize]);
         }
-        flats[unit] = Some((u.flat, u.to, next, asked, stop));
+        flats[unit] = Some((u.flat, u.to, next, asked, stop, u.why));
     }
     let mut flats = flats.into_iter().map(|flat| flat.expect("every unit is flattened"));
-    let (graph, to, ..) = flats.next().expect("the kernel");
-    let (mut out, mut body_to) = (Vec::new(), Vec::new());
-    for (body, (graph, to, next, asked, stop)) in bodies.iter().zip(flats) {
+    let (graph, to, _, _, _, first) = flats.next().expect("the kernel");
+    let (mut out, mut body_to, mut why) = (Vec::new(), Vec::new(), vec![first]);
+    for (body, (graph, to, next, asked, stop, made)) in bodies.iter().zip(flats) {
         let requires = asked.into_iter().zip(&body.requires).map(|(r, (_, data))| (r, data.clone())).collect();
         out.push(Body { graph, next, anext: Vec::new(), requires, stop });
         body_to.push(to);
+        why.push(made);
     }
-    Ok(Flat { graph, to, bodies: out, body_to })
+    Ok(Flat { graph, to, bodies: out, body_to, why })
 }
 
 #[cfg(test)]
@@ -447,30 +482,33 @@ mod tests {
         let FNode::WMul(inside, address) = g.nodes[at as usize] else { panic!("no test") };
         let (FNode::Lt(i, n), FNode::WAdd(base, offset)) = (g.nodes[inside as usize], g.nodes[address as usize]) else { panic!("no address") };
         assert_eq!(g.nodes[i as usize], FNode::Num(U256::from(1)));
-        assert_eq!(g.nodes[n as usize], FNode::Word(0));
+        // The length is the word the loop leaves for it, after the base.
+        assert!(matches!(g.nodes[n as usize], FNode::WLoop(0, 2)));
         assert!(matches!(g.nodes[offset as usize], FNode::ShlBy(five, of) if of == i && g.nodes[five as usize] == FNode::Num(U256::from(5))));
         assert!(matches!(g.nodes[base as usize], FNode::WLoop(0, 1)));
         assert!(!g.has_arrays());
     }
 
     #[test]
-    fn a_body_takes_an_array_s_base_after_its_words_and_its_length_where_it_keeps_it() {
+    fn a_body_takes_an_array_s_base_after_its_words_and_its_length_after_that() {
         // Arrange, Act
         let flat = flat(FILL).expect("a kernel that is laid out");
 
-        // Assert: the state is n and the base, the length is n, the turns
-        // left come after the base, and the store gives the next base.
+        // Assert: the state is n, the base and the length, a word of its
+        // own though n is that length; the turns left come after it, the
+        // store gives the next base and the length is left as it was.
         let body = &flat.bodies[0];
-        assert_eq!(flat.graph.loops[0].init.len(), 2);
-        assert_eq!(body.next.len(), 2);
+        assert_eq!(flat.graph.loops[0].init.len(), 3);
+        assert_eq!(body.next.len(), 3);
+        assert_eq!(body.graph.nodes[body.next[2] as usize], FNode::WVar(2));
         let FNode::MStore(at, value, base) = body.graph.nodes[body.next[1] as usize] else { panic!("no store") };
         assert_eq!(body.graph.nodes[base as usize], FNode::WVar(1));
         let (FNode::WMul(inside, _), FNode::WMul(same, _)) = (body.graph.nodes[at as usize], body.graph.nodes[value as usize]) else { panic!("no test") };
         assert_eq!(inside, same);
         let FNode::Lt(_, n) = body.graph.nodes[inside as usize] else { panic!("no test") };
-        assert_eq!(body.graph.nodes[n as usize], FNode::WVar(0));
-        assert!(body.graph.nodes.contains(&FNode::WVar(2)));
-        assert!(!body.graph.nodes.contains(&FNode::WVar(3)));
+        assert_eq!(body.graph.nodes[n as usize], FNode::WVar(2));
+        assert!(body.graph.nodes.contains(&FNode::WVar(3)));
+        assert!(!body.graph.nodes.contains(&FNode::WVar(4)));
     }
 
     #[test]
