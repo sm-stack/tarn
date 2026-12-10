@@ -1661,6 +1661,22 @@ defect. Open ones:
   rule is taken only where the other layout fails. The same shape
   with no loop, ends of branches, gets nothing (`layout.md`, row 1 by
   hand: the chains written out are not laid out).
+- **Forms are not priced at the same count** (2026-12-09). A form's
+  price is the model's gas on the costlier path with each loop at one
+  turn (`Structured::gas_at`). A function by cases of its count
+  (`upto`) has no loop, so it is priced at its dearest case; the same
+  function as a loop is priced at one turn; a loop in a function is
+  counted once however many calls reach it; and `--turns` changed
+  neither figure for the plain `sphincs` (102,968 called and 100,437
+  with `chain` written out, at one turn and at two). So the model has
+  `upto` at 111,416 and `chain` written out at 100,437 and keeps the
+  second, where a known answer runs 88,565 and 100,428. The held-out
+  Makefile therefore names the form; that is a choice a person makes,
+  which the forms were to take away. Closed when a loop whose count
+  has a bound is priced at the bound, as the cases are, and a loop in
+  a function at each call that reaches it. Not estimated in lines:
+  `gas_at` is read by nothing but the choice of a form, so no code
+  changes, only which is kept where forms are compared.
 
 Held-out functions that have a Makefile are checked by `make heldout`,
 which runs `check` in each `.context/heldout/*/` that has one and

@@ -283,7 +283,7 @@ the file before changing what it covers:
 - `memory.md`: the model's memory, the checker's, stores and hashes of bytes.
 - `calls.md`: functions, calls, regions, results written at an address.
 - `layers.md`: the kernel of words, the certificate, a hint, sums at once.
-- `reader.md`: `plain_kernel`, `iterate`, `unrolled`, `@[plain_fn]`, a choice of outcomes.
+- `reader.md`: `plain_kernel`, `iterate`, `unrolled`, `upto`, `@[plain_fn]`, a choice of outcomes.
 - `layout.md`: the optimizer's order, branches, jumps by a table (and the
   checker's rule for one), a loop's shape, depth of swap, memory.
 - `language.md`: a call's data, hashes, the modulus, residues and words.

@@ -14,7 +14,7 @@ table and today's value of each row.
 
 | | Today | The bar |
 |---|---|---|
-| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 100,428, with its theorem (102,959 and none until rows 0 and 2 of 2026-12-09) | 58,850 or less: the code assembled by hand, as published |
+| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
 | one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
@@ -2805,3 +2805,29 @@ general form, and 19,012 to 20,012 is counted or estimated. With all
 of it the call would be 57,000 to 58,000; with rows 1 and 4 to 7 and
 without 2' and 3', 68,550 to 69,550. **The bar is not reached by the
 transformations that have a design.**
+
+### Row 1 built, in the reader; the rows not built, 2026-12-09
+
+Row 1 is built, and not as a rule of a checker (`unrollOk`): the
+reader writes `chain` by cases of its count and proves once that it is
+`chain` while the count is within its bound, which each of the 64
+places it is called shows (`reader.md`, "A count with a bound"). The
+held-out source is as it was; its code is the code rewritten by hand,
+byte for byte (`cmp`), **88,565** on the first known answer with its
+theorem (`make -C .context/heldout/sphincs-plain regen gas`), and it
+agrees with the verifier on the 5,038 inputs (`make diff`).
+
+| | Before (loop written out) | Now | By hand | Shaped | Hand code |
+|---|---|---|---|---|---|
+| a step of a chain | 117 | **63** | 63 | 63 | 63 |
+| a chain's start | 127 | 130 | 130 | 94 | 42 |
+| a FORS tree | 1,873 | 1,806 | 1,806 | 1,630 | 1,352 |
+| the bottom layer | 17,802 | 14,357 | 14,357 | 11,870 | about 8,455 |
+| a call | 100,428 | **88,565** | 88,565 | 77,006 | 58,850 |
+| size | 10,801 B | 5,459 B | 5,459 B | 3,850 B | 22,502 B |
+
+Decided the same day: the plain `sphincs` is built to row 1 and no
+further. Rows 2', 3' and 4 to 7 stay in the table above as they are,
+measured, counted or estimated, and are not built; what the designed
+ones among them would reach is 68,550 to 69,550, an estimate, and the
+bar of 58,850 is not reached by them.

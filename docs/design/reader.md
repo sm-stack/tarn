@@ -135,6 +135,70 @@ each was measured.
   kept, and the loop of a fixed number of turns is `sixteen-loop` of
   `tests/straight`).
 
+## A count with a bound: a function by cases, 2026-12-09
+
+Asked: whether a loop of a small count can be entered in the middle
+of its copies without a rule of a checker. It can, where the loop is
+a function's and the bound is plain at each call.
+
+- **What is declared.** For a function `g` marked `plain_fn` whose
+  body loops a parameter's count of times and returns a number, where
+  every place it is called under `f` gives a count the reader bounds
+  (`bound`: a number written, a mask `wand x m`, a remainder
+  `wmod x m`, a number written less such a one, what a `let` names;
+  the greatest over the calls, from 1 to `uptoMost`, 8):
+  `g.upto<n>`, a `choose` on `weq count k` for `k` from 0 to `n - 1`
+  and the case `n` with no test, each case the body with the count
+  written, so that its loop is read written out as any loop of a
+  written count is; and `g.upto<n>.same`, that while the count is at
+  most `n` it is `g`, a term over `upto_eq` (`PlainProps.lean`, by
+  induction on the tests). Then each definition from `f` down that
+  reaches it once more with it in `g`'s place (`c.upto`,
+  `c.upto.same : @c.upto = @c` by `simp`, the condition discharged at
+  each call by the tactic `plain_bound`, which builds the proof from
+  `wand_le_right`, `wmod_le` and `wsub_le`). `plain_kernel f placing`
+  declares the kernel read from `f.upto` under that name, stating
+  `f`: the mechanism of `unrolled` and `counted`. No keyword is new.
+- **Nothing below the reader changed.** The kernel is one with no
+  loop in `g`: a chain of tests of one node, which the optimizer
+  already lays out as a jump by a table, and both checkers already
+  follow (`ways_to`). `Lang.lean`, `Plain.lean`, `Evm.lean` and
+  `Check.lean` are untouched; `PlainProps.lean` and `Read.lean` are
+  not read to trust a theorem.
+- **A bound too small is refused by the proof.** `uptoForm f (less :=
+  1)` takes each bound one smaller: `plain_bound` cannot show the
+  count within it, the rewriting makes no progress, `c.upto.same` has
+  no proof, and nothing is declared (`tests/hash`, `Pieces.lean`,
+  under `#guard_msgs`). The theorem of a function by cases is checked
+  by Lean's kernel as it is declared, not put off.
+- **Estimated and written.** 380 lines of `Read.lean` and 60 of
+  `PlainProps.lean` estimated; 220 and 43 written (`git diff --stat`).
+- **Measured.** Held-out plain `sphincs`, `chain` at most three steps
+  at its 64 calls: 100,428 to **88,565**, the code byte for byte the
+  one rewritten by hand (`layout.md`). `tests/hash`'s `hops`, two
+  walks of at most five steps, one bound a remainder's and one a
+  mask's under a `wsub`: 263 B, no loop, 594 gas a call in the mean
+  for the Solidity's 1,886 on 5,000 inputs (`evmrun diff`), each call
+  at the model's price (`evmrun cost`).
+- **The cases without the bound.** Cases 0 to 3 and past them the
+  loop itself holds with no condition; measured on the same source it
+  is 89,525, 960 over: one test more a chain and the loop kept. Not
+  declared.
+- **Which form is laid out is not the cost model's yet.** The model
+  prices a function by cases at its dearest case and a loop at one
+  turn, a loop in a function once however often it is called, and
+  `--turns` moves neither: 111,416 for `upto` and 100,437 for `chain`
+  written out, where the runs have 88,565 and 100,428. The held-out
+  Makefile names the form (`testing.md`, defects).
+- **Not done.** A loop in a function's own body, not a `plain_fn`'s
+  parameter: the cases would be a choice for each word of the loop's
+  state. A function that returns a tuple. A bound that is not plain
+  from the term at the call: one that needs a fact about an argument.
+  A `for` with a `break`, whose count is not known before it runs.
+  `leaf4` of `tests/hash` has such a bound (3) and gets `leaf4.upto`
+  declared; its artifacts are not built from it and are the bytes
+  they were.
+
 ## Functions
 
 - A function in an ordinary Lean function is one marked `@[plain_fn]`

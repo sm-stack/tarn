@@ -898,3 +898,69 @@ elsewhere), or when n passes what n + 2 builds can carry, about
 eight at these times. No held-out function asks for either yet: in
 `sphincs` all 64 sites of `chain` are alike, and what kept its form
 from the estimate was the layout, not the choice.
+
+### Decided, 2026-12-09
+
+- The change of the reader's target is not a stage of its own: it is
+  the first two steps of the stage that builds arrays, below.
+- Until then nothing more is built on the flag: no REVERT in place,
+  no way out inside a join, no other place for the done word.
+- The forms stay as they are. The cache of a function's layout and
+  the build of all that gained together are not added now.
+
+## The order toward the Tornado verifier, proposed 2026-12-09
+
+A proposal; nothing here is built. The lines are those of the tables
+above and of `stark-verifier.md`'s stages, estimates all; the second
+figure doubles the first, as the estimates so far have asked.
+
+**Before each step, one thing measured by hand**, in a scratch copy,
+with no rule and no proof, as row 1 of the plain `sphincs` was:
+
+| | Step | Measured by hand before it | Lines | Ends when |
+|---|---|---|---|---|
+| a | `Prog.comp` writes `Kernel.Node`s, words only | one proof file of `tests/do` (`pow`) written by hand over `Kernel.lean`, without `upBody` and `outcome_src`: its build time and peak beside today's. The step changes no code, so what can go wrong is the check | 1,100 to 1,400 touched in `Expr.lean` and `Do.lean`, 60 to 100 in `Gen.lean`; 2,300 to 3,000 doubled | every artifact of a kernel read from a function is the same bytes (`make rerun` names none), `make check` passes within a tenth of its time before, and no generated file of such a kernel names `Bridge` |
+| b | A stop and a failure: the flag and `loop_stops` go | held-out `rpow`'s code with the flag taken out by hand: no slot of the state, no mask on a turn's outputs, the REVERT where the test is. Run beside the 7,447 built and Solady's 3,274 (`evmrun call`, `evmrun split`) | 900 lines of `Do.lean` go, 250 to 400 new; `KernelProps` 150 to 250; `Refine` 300 to 500 and 100 to 200 of Rust; `loop_leaves` 320 to about 200; a rule for a REVERT in a turn 150 to 250 with its mutant; 1,900 to 3,200 doubled | `tests/do`'s four loops that stop and held-out `rpow` are rebuilt with their theorems, none dearer on any path; every other artifact the same bytes; the mutant is refused; `rpow`'s figure is within a tenth of the hand measure |
+| c | Arrays: an array in a loop's state, with a count | `sortUnique` of `tests/meaning` as code written by hand, the array in memory in place, beside the baseline's `_sampleQueryPositions` (24,320 to 51,209): what the bound on an index costs where it is tested and where a fact removes the test | 900 to 1,400, 1,800 to 2,800 doubled (`stark-verifier.md`, stage 4); what an ordinary function writes an array with is added to `Plain.lean`, a change to what is trusted, of about 8 lines | the queries (sampled, sorted, duplicates dropped) and `batchInv` are built and proved and compared with the baseline's functions, losing rows beside winning ones; a kernel under `tests/` has an array in a loop's state; the new place in the checker has a mutant and two users |
+
+What each hand measure decides. Before a: if the proof file over
+`Kernel.lean` is slower to check than today's, the shape of the
+generated file is settled first (`kernel-check.md`), in that file
+alone. Before b: if the flag is under a third of the 4,173 between
+`rpow` and Solady, step b is done for the arrays' sake and the gas
+is looked for elsewhere (a turn that computes every side). Before c:
+if code written by hand does not beat the baseline's function, the
+layout of an array is designed again before a rule is.
+
+**After the arrays**, by what the Tornado call spends (2,330,568:
+quotients 955,027, the evaluator's body 519,163, FRI 440,074, the
+trace's Merkle paths 278,780):
+
+1. An array through a call, and the Merkle paths: the smallest of
+   the four, and the first piece whose baseline is a function as it
+   is (`stark-verifier.md`, stage 5).
+2. The quotients: `computeMultiPointFriAnswers`, with a search that
+   appends, and `indexToPointFast`. Two fifths of the call.
+3. FRI: `friLayer` with `rebuild`, `fold`, `evalLine`.
+4. The evaluator a contract of its own, in loops over an array: its
+   body is 20,120 bindings written out, and what is measured before
+   it is the proof file's size at that count.
+5. `WideFibVerifier.verify` whole, then `Poseidon2TornadoVerifier`.
+
+**What a function by cases gives `indexToPointFast`** (`reader.md`,
+"A count with a bound"): as built, nothing. The function is a loop
+of at most eight turns that ends when what is left of the index is
+zero: a `for` with a `break`, whose count is not known before it
+runs, and it returns two numbers. What it asks for is the other
+half of the same idea: a `for` of a written bound with a `break`
+read as that many copies, each followed by its test, the ways out
+joined after the last. No flag, no count, no loop: the reader
+already writes out a loop of a written count, and a way out of a
+copy is a choice joined later, which it reads. Estimated from the
+chain, where a turn's bookkeeping was 54 of 117: 40 to 55 a turn,
+so 160 to 220 a call at the four turns the baseline's comment gives
+for sizes to 2^14, of a function called once a query and a layer.
+Not measured: the function is not built, and its baseline figure
+alone is not in these notes. If the count were computed first (the
+nibbles above the lowest that is not zero) the cases would apply as
+they do to a chain, but that is another function than the source's.
