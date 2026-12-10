@@ -2507,7 +2507,14 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
 fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops: &mut [Vec<Op>]) {
     for (at, &hash) in mine.iter().enumerate() {
         let Some(&(first, count)) = b.stores.get(&hash) else { continue };
-        let floor = (0..at).rev().find(|&k| stays(mine[k]) || b.writes(mine[k])).map_or(0, |k| k + 1);
+        // A hash with memory of its own: only what may write there holds
+        // a store back, and a loop laid out here does not.
+        let own = b.apart(hash);
+        let holds = |k: usize| match own {
+            Some(span) => b.writes_in(mine[k], span),
+            None => b.writes(mine[k]),
+        };
+        let floor = (0..at).rev().find(|&k| stays(mine[k]) || holds(k)).map_or(0, |k| k + 1);
         let made = |v: u32| mine[..at].iter().position(|&id| id == v as usize).map_or(0, |k| k + 1);
         let (mut place, mut go, mut stay) = (floor, Vec::new(), Vec::new());
         for op in ops[hash].drain(first..first + count).collect::<Vec<Op>>() {
@@ -2519,8 +2526,15 @@ fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops:
             }
         }
         ops[hash].splice(first..first, stay);
-        // At the head of the operation each goes before, in their order.
-        for (k, op) in go.into_iter().rev() {
+        // At the head of the operation each goes before, in their order;
+        // but the end of a loop laid out here is stored at the loop's
+        // end, and not after the loop that may follow.
+        let ended = |k: usize| own.is_some() && k > 0 && matches!(b.low.ops[mine[k - 1]], LOp::LoopOut(l, _) if b.low.loops[l as usize].count.is_some());
+        let (after, before): (Vec<(usize, Op)>, Vec<(usize, Op)>) = go.into_iter().partition(|&(k, _)| ended(k));
+        for (k, op) in after {
+            ops[mine[k - 1]].push(op);
+        }
+        for (k, op) in before.into_iter().rev() {
             ops[mine[k]].insert(0, op);
         }
     }
@@ -2943,6 +2957,13 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     };
     if any_lands && function.is_some_and(|(_, lens)| !lens.is_empty()) {
         return Err("a function that writes its results in memory calls another that does".into());
+    }
+    // And the hashes that take the ends of several loops laid out here.
+    let mut feeds = feeds;
+    if turn.is_none() {
+        let taken: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
+        feeds.extend(apart_hashes(low, &taken));
+        feeds.sort_by_key(|fed| fed.hash);
     }
     let fed: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
     if function.is_some() {

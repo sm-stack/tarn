@@ -416,6 +416,46 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
     Some(feds)
 }
 
+/// The hashes of parts that take the ends of two loops or more laid out
+/// in this code, but for `taken`: each is given memory of its own, as a
+/// hash calls write into is, and its parts are stored there as they are
+/// made (`stores_early`), so the end of one loop does not lie on the stack
+/// over the loops that follow. Each has no call, and stores its parts in
+/// their order; one whose bytes would not come to lie so is left as it
+/// is, and so is every one of a kernel that branches.
+pub(crate) fn apart_hashes(low: &Lowered, taken: &[usize]) -> Vec<Fed> {
+    if low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+        return Vec::new();
+    }
+    let ends = |w: u32| matches!(low.ops[w as usize], LOp::LoopOut(l, _) if low.loops[l as usize].count.is_some());
+    let mut feds = Vec::new();
+    for (hash, op) in low.ops.iter().enumerate() {
+        let LOp::HashOf(parts) = *op else { continue };
+        let (words, cuts) = (parts.words(), parts.cuts());
+        if taken.contains(&hash) || (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && ends(words[i])).count() < 2 {
+            continue;
+        }
+        let (start, at) = window(&cuts);
+        let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
+        let order: Vec<usize> = (0..cuts.len()).filter(|&i| cuts[i].1 > 0).collect();
+        let mut held: Vec<Option<(u32, u8)>> = vec![None; start + total + 64];
+        for &i in &order {
+            match cuts[i] {
+                (31, 1) => held[at[i]] = Some((words[i], 31)),
+                (from, _) => (0..32).for_each(|j| held[at[i] - from as usize + j] = Some((words[i], j as u8))),
+            }
+        }
+        if (0..cuts.len()).any(|i| (0..cuts[i].1 as usize).any(|j| held[at[i] + j] != Some((words[i], cuts[i].0 + j as u8)))) {
+            continue;
+        }
+        let reach = (0..held.len()).rev().find(|&k| held[k].is_some()).map_or(0, |k| k + 1);
+        let size = reach.max(start + total).div_ceil(32) * 32;
+        let stores = order.iter().map(|&i| (i, cuts[i] == (31, 1))).collect();
+        feds.push(Fed { hash, calls: vec![], first: hash, stores, late: vec![], start, at, size });
+    }
+    feds
+}
+
 fn push_bytes(value: U256) -> Vec<u8> {
     let len = value.byte_len();
     let mut out = vec![0x5f + len as u8];
@@ -712,7 +752,14 @@ impl<'a> Builder<'a> {
         // Calls wrote into it, and the rest was stored before them, or is
         // now where a result's store ran over it.
         if let Some(k) = self.feeds.iter().position(|(fed, _)| fed.hash == id) {
-            self.feed_stores(k, true, ops);
+            // One no call writes into stores every part itself (`apart_hashes`).
+            if self.feeds[k].0.calls.is_empty() {
+                let first = ops.len();
+                self.feed_stores(k, false, ops);
+                self.stores.insert(id, (first, ops.len() - first));
+            } else {
+                self.feed_stores(k, true, ops);
+            }
             let base = self.feeds[k].1;
             let mut tail = push_bytes(U256::from(total));
             tail.extend(push_bytes(U256::from(base + start)));
@@ -836,7 +883,7 @@ impl<'a> Builder<'a> {
             self.old_words(hash as usize, ops);
         }
         for k in 0..self.feeds.len() {
-            if self.feeds[k].0.first == id {
+            if self.feeds[k].0.first == id && !self.feeds[k].0.calls.is_empty() {
                 self.feed_stores(k, false, ops);
             }
         }
@@ -1008,6 +1055,23 @@ impl<'a> Builder<'a> {
         matches!(self.low.ops[id], LOp::LoopOut(..) | LOp::Hash(..) | LOp::HashAt(_) | LOp::HashOf(_) | LOp::HashPair(..))
             || self.ahead.contains_key(&(id as u32))
             || self.feeds.iter().any(|(fed, _)| fed.first == id)
+    }
+
+    /// Whether node `id` is a hash given memory of its own that no call
+    /// writes into (`apart_hashes`), and whether node `at` may write
+    /// there: a call of a function that may, or of one not known. A loop
+    /// laid out here and another hash write elsewhere.
+    pub(crate) fn apart(&self, id: usize) -> Option<(usize, usize)> {
+        self.feeds.iter().find(|(fed, _)| fed.hash == id && fed.calls.is_empty()).map(|(fed, base)| (*base, base + fed.size))
+    }
+
+    pub(crate) fn writes_in(&self, at: usize, (from, to): (usize, usize)) -> bool {
+        match self.low.ops[at] {
+            LOp::LoopOut(l, _) if self.low.loops[l as usize].count.is_none() => {
+                self.fn_writes.get(&l).is_none_or(|writes| writes.iter().any(|&(a, b)| a < to && from < b))
+            }
+            _ => false,
+        }
     }
 
     fn outputs(&mut self, ops: &mut Vec<Op>) {
