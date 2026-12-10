@@ -1480,3 +1480,340 @@ gives a turn's requirements is untrusted like the rest of `src/`;
   to Solady. And the 68 bytes over the hand code.
 - `FGraph::eval` and `to_text` know nothing of a body's requirements
   or stop.
+
+## Step c, before it: measured by hand and designed, 2026-12-10
+
+Nothing of the repository's code changed. The gate before step c
+("The order toward the Tornado verifier"): `sortUnique` of
+`tests/meaning` as code written by hand, its arrays in memory in
+place, beside the baseline's function.
+
+### The measure
+
+Scratch, `/tmp/adder-dx/sort`: `gen.pl` writes the hand code, `asm.pl`
+assembles it, `inputs.pl` and `draws.pl` the calls, `mid.pl` cuts a
+call. The baseline's pieces are under `.context/heldout/sort/`
+(`SortOnly.sol`, built as the verifier is: solc 0.8.36, via-IR, 500
+runs, cancun) and the harness of `.context/heldout/stwo/verify/unit`.
+
+**The hand code.** The function as written, called as
+`sortUnique(uint256[])` (the count at 36, word i at 68 + 32 i, where
+the function reads 0 and 32 + 32 i). `raw` lies at 0x80, `pos` after
+it, at 0x80 + 32 n kept on the stack. Each loop counts its turns down
+and has the optimizer's shape, 18 a turn; the sort's inner loop is the
+function's `for` of `i` turns with its `break`, three JUMPI a shift;
+each access computes its address from its index (SHL by 5, ADD of the
+base) and carries nothing to the next. Two codes:
+
+- `checked`: every read is `mload(lt(i, len) * addr)` and every write
+  `mstore(x * addr, x * v)` with `x = lt(i, len)`: past the end a
+  read finds word 0 of memory, kept zero, and a write puts 0 there.
+  14 gas a read and 28 a write, no jump. It is `Kernel.lean`'s
+  meaning on every index: `aget` is 0 past the end, `aset` nothing.
+- `unchecked`: no test, where a fact gives the bound: a turn's
+  counter under its count (`i < n`), `j ≤ i` in the sort, `u ≤ i`
+  where the positions are kept (below).
+
+**The baseline, in two cuts.**
+
+- *The sort and the duplicates alone* (`SortOnly.sol`): the
+  statements of `_sampleQueryPositions` from its insertion sort on,
+  copied as they are; written here, a loop that copies the call's
+  array where the source draws, and the count and the hash of the
+  positions returned. Same calls, same answers as the hand code.
+- *With the draws* (`Harness2.sampleQ`, the source's function behind
+  an external one): the positions drawn from a digest. The raw
+  positions it sorts were got from the harness's own draw
+  (`chDrawU32sWord`), masked as the source masks them, and given to
+  the codes above; `draws.pl` holds the count `sampleQ` returns to
+  the distinct raw positions on every digest.
+
+`evmrun diff`, the hand codes against `SortOnly`: all agree on 5,000
+calls of 19, 22 or 31 words of 13, 16, 19 or 21 bits (the fixtures'
+counts and sizes) and on 209 edge calls (no word, one, two, all equal,
+in order, in reverse, 200 of up to 40 words of three bits).
+
+| | `SortOnly` (solc) | by hand, `checked` | by hand, `unchecked` |
+|---|---|---|---|
+| bytes | 770 | 386 | 312 |
+| mean, the 5,000 calls | 89,531 | 42,182 (0.471) | 31,085 (0.347) |
+| mean, the 209 edge calls | 71,111 | 34,368 | 25,530 |
+| dearer than `SortOnly` on (`each`) | | 0 calls | 0 calls |
+| 19 words, a call (200 calls of 16 bits) | 59,771 | 28,393 | 20,921 |
+| 22 words | 75,439 | 35,690 | 26,297 |
+| 31 words | 132,578 | 62,102 | 45,769 |
+| **19 words, the sort and the positions alone** | 56,301 | 26,461 (0.470) | 19,587 (0.348) |
+| **22 words, the same** | 71,495 | 33,452 (0.468) | 24,754 (0.346) |
+| **31 words, the same** | 127,211 | 58,945 (0.463) | 43,605 (0.343) |
+| a shift of the sort (31 words in reverse less in order, over 465) | 380 | 166 | 122 |
+| no word; one word | 1,022; 1,580 | 235; 598 | 235; 515 |
+
+"Alone" is `evmrun stretches`, cut after the last CALLDATALOAD of
+the copy and after the KECCAK256: the sort, the count, the positions
+and the hash's 144 or more, without the copy in and the return. No
+row loses. Where the gas goes at 19 words (`evmrun split`):
+
+| | computing | copies needed | SWAP, POP, other copies | branches and loops | calls |
+|---|---|---|---|---|---|
+| `SortOnly` | 14,339 | 11,652 | 5,375 | 17,769 | 10,634 |
+| `checked` | 9,465 | 8,586 | 3,730 | 6,611 | 0 |
+| `unchecked` | 6,089 | 6,160 | 2,060 | 6,611 | 0 |
+
+**With the draws**, 100 digests each, `evmrun call`:
+
+| queries, bits | `sampleQ`, the whole call | `SortOnly`'s sort and positions on the same raw positions | the rest: draws, the harness's decoding and its array returned | `checked`, the same stretch | `unchecked` |
+|---|---|---|---|---|---|
+| 19, 16 | 64,474 | 56,685 | 7,789 | 26,635 | 19,717 |
+| 22, 21 | 81,228 | 72,473 | 8,755 | 33,885 | 25,074 |
+| 31, 13 | 142,163 | 130,244 | 11,919 | 60,278 | 44,588 |
+
+The third column is two measures of two contracts and the fourth
+their difference, not a cut of one run: the draws are interleaved
+with the writes of `raw`, and no opcode marks where they end. The
+hand code has no draw; a loop until enough are drawn is step c's
+other half and is not measured here.
+
+**The figures 24,320 and 51,209 are not the function's cost.** They
+are what `tools/prof` gives the function's own lines inside `verify`
+(13,982 instructions at 31 queries, `log/verify-wf-log8base.prof`).
+The function called by itself is 64,474 at 19 queries and 142,163 at
+31: solc's checks of an index and of a subtraction are code of no
+source line, counted in `verify` as code outside a function (135,882
+there). The comparison above is of the function, not of the lines.
+
+**The first loop as one copy.** `unchecked` with its first loop a
+`CALLDATACOPY` (288 B): 19,709, 24,896 and 43,801 a call at 19, 22
+and 31 words, 1,212 to 1,968 less; 29,558 over the 5,000. `checked`
+so: 39,863.
+
+### What the gate says
+
+- **Code by hand beats the baseline's function on the stretch it
+  shares**, at each size, on every call: 0.35 of it with no test of
+  an index and 0.47 with one at every access. The array's place, a
+  stretch of memory at a base with entries of a word, is kept.
+- **The tests of an index are 26% of the checked stretch**: 6,874 of
+  26,461 at 19 words, 8,698 of 33,452 at 22, 15,340 of 58,945 at 31;
+  35% over the code without them. 44 of a shift's 166. The checked
+  code is built first (it needs no fact and already beats the
+  baseline), the facts after it, for a quarter.
+- Where the baseline spends: 380 a shift for 122. Its jumps and
+  calls are 28,403 of 59,771 at 19 words (each index goes through a
+  check in a function of its own), where the hand code's jumps are
+  6,611.
+
+What the hand code leaves out, each an estimate and none measured:
+the tool makes the inner loop a function (a call there and back an
+outer turn, about 30 gas, 540 at 19 words); a region's size must be
+bounded for its addresses not to wrap (one test of `n`, about 22
+gas, once: "One machine", 3); `checked` rests on word 0 of memory
+being zero, which is free where the checker knows memory nothing
+wrote (5 gas where it must be stored).
+
+### One machine for regions
+
+Three things lie in memory as stretches and not as words written one
+at a time: an array of a length the call gives, the call's data
+copied once, and the bytes of a hash's input that no turn changes
+(`layout.md`, transformation c). Today the checker's memory is a list
+of writes at literal places, walked at each read, and a loop's head
+keeps of it only literals. One machine takes the three: **a region is
+one entry of that list**, known by what it holds, not by a write for
+each word.
+
+1. **A region.** A new `Place`, `region (base cap lo : Nat)`: `cap`
+   words from the address that node `base` is, which is at least the
+   literal `lo`. Its reach for an old read is `Reach.above lo`, as
+   `Place.past`'s: a read or a write at a literal place below `lo`
+   passes it by, and anything else is refused, so no rule there is
+   today learns of regions and none is weakened. Its `Seg`'s tag says
+   what it holds, three new `Tag`s:
+   - `arr (a n : Nat)`: word i is entry i of the array node `a` for
+     each i below the array's length, which is exactly node `n`;
+     from there to `cap`, anything.
+   - `data (off : Nat)`: byte k is byte `off + k` of the call's data,
+     `off` a node.
+   - `fresh`: nothing was written from `base` on. A run starts with
+     memory of zeros (`Runs`, `Evm.lean`), so the first state has
+     one `fresh` region from the layout's top, and a new array of
+     zeros costs no store.
+2. **An address.** Two new `Tag`s for a value on the stack:
+   `entry (b i : Nat)`, exactly node `b` plus 32 times node `i`, a
+   word; and `guarded (b i n : Nat)`, that where node `i` is below
+   node `n` and 0 elsewhere. `cslot`'s shape: SHL by 5 of an exact
+   node, ADD of the base; then MUL by the tag of `lt i n`.
+3. **A fact.** `le (x c y)`: node `x` plus the literal `c` is at
+   most node `y`, `x` or `y` possibly a literal. A segment is checked
+   *given* a list of them, as a read is given a bit's value today
+   (`Given`, `wordTag`'s `asm`): the state does not carry them, and
+   the rule that joins the segment owes each. Four places owe them:
+   a test passed (`lt a b` known not zero is `a + 1 ≤ b`: `knowsOk`'s
+   list); a turn's counter (`r ≥ 1` and `r ≤ count`, so the index
+   `count - r` is below the count); a loop's own, stated at its head
+   and owed at its entry and at each way round (`j ≤ i`; `u ≤ i`);
+   and a node's bound (`Tag.val`). They close under `x + c ≤ y ≤ z`
+   and under a node that is `add x (num c)` with no wrap. A region's
+   `cap` has a literal bound among them, so that `base + 32 * cap`
+   is a word: an array of a length the call gives asks the function
+   for a test of that length.
+4. **Past the length and under the capacity.** A write without a
+   test asks only `i < cap`: where `i` is past the array's length
+   the array does not change (`aset`) and the word written is one of
+   those the region promises nothing of. A read without a test asks
+   `i < n`. So the positions kept at `u ≤ i` need no fact about how
+   many are new: the region of `pos` is given `n` words, and `u ≤ i
+   < n` is two facts of the shape above. The capacity is the
+   optimizer's to choose, at or above the length.
+
+What each of the three is in it:
+
+| | The region | Made by | Read by | Kept round a loop, through a call |
+|---|---|---|---|---|
+| an array | `arr a n` at a base the code computes | `anew` out of `fresh`; a function's argument | `aget` at `entry` or `guarded`; a hash of `Part.arr` | at the head `arr (avar j)`, at the way round the body's next array, at the end the loop's `.arr j`; a body that does not name it keeps it as it is |
+| calldata copied once | `data off` at a literal base | one CALLDATACOPY of any length (32 bytes at most today) | MLOAD at a literal offset inside: the `word` tag that CALLDATALOAD gives; a hash of `Part.data` | says the same in every view: kept as literals are |
+| a hash's bytes that no turn changes | the writes there are today, at literal places below every region | as today | as today (`hashOk`'s cuts) | kept where each tag says the same a turn later (`memKept`, literals alone today): a node the body does not compute |
+
+The second and third need no fact and no address tag; the first
+needs all four pieces. That is the order of the split below, with
+the array first because the gate is its.
+
+### The rules, each with its mutant and two users
+
+Every rule is `Check.lean`'s and needs two unrelated users; none
+exists yet. Users: **S** `sortUnique` and **L** the Merkle `layer`,
+kernels of `tests/meaning` to be built under a new `tests/array`;
+**B** `batchInv` (two loops, read forward and written backward); **Q**
+the held-out queries; **X** `examples/sphincs`' siblings and **V**
+the held-out `verifyTraceFromCalldata` for calldata.
+
+| Rule | Says | Mutant refused | Users |
+|---|---|---|---|
+| `cnew` | a `fresh` region cut in two: `arr (anew n 0) n` of `cap` words at its base, `fresh` from its end; `cap` bounded, `n ≤ cap` | a second array whose base is a word short of the first's end | S, B, L |
+| `cidx`, `cguard` | SHL by 5 and ADD of a base is `entry b i`; MUL by `lt i n` is `guarded b i n` | a shift of 4; the guard on another array's length | S, B, L |
+| `cat` | MLOAD at `entry b i`, given `i + 1 ≤ n`, is `aget a i`; at `guarded b i n` with word 0 a literal 0, the same with no fact | the read with its fact taken away; a read of the array as it was before a write | S, B, L |
+| `cput` | MSTORE at `entry b i`, given `i + 1 ≤ cap`, makes the region `arr (aset a i v) n`; guarded, with the value guarded too | a write bounded by another region's capacity; a guarded write whose value is not guarded | S, B, L |
+| `arrStep`, `arrEnter`, `arrLeave` (`Loop.lean`) | a loop whose state has arrays: the head's regions are `arr (avar j)`, a way round leaves the body's next arrays, the exit the loop's results; with `loop_leaves` too | a way round with the array of the turn before; an exit that names the other array | S, B, L |
+| `factsOk` | the facts a segment is given are owed: by a test, the counter, the loop's own at entry and round, a bound | a loop's fact that a turn breaks (`u` raised by two under `u ≤ i`); a counter's fact outside its turn | S, Q, B |
+| `chash` | KECCAK256 from `entry b s` over `32 * c` bytes, given `s + c ≤ n`, is the hash of `Part.arr a s c 32` | a count one more than the fact gives | S, L |
+| `ccopy` | CALLDATACOPY of a length that is a node, to a `fresh` or a literal place, makes a `data` region; MLOAD inside is the calldata word | an MLOAD 32 off; a read after a write into the region | X, V |
+| kept at a head (`memKept` wider) | a write whose tag is a node no turn computes is kept round a loop that stops and through a call | a body that writes a byte of it | X, the draw |
+| a region through a call (`Call.lean`) | a function given an array reads and writes it at the base it is given (`Tag.base`'s way), and its caller finds the result there | a callee that writes past the capacity it was given | L, Q |
+
+The upper check gains what each asks of the two kernels:
+`Refine.lean`'s facts for array nodes (an `aget` of the kernel of
+words is the source's, a body's arrays as its words are today), and
+one rule of its own, **a copy read as a loop**: the source's loop
+that sets entry i to the calldata word at `off + 32 i` is the kernel
+of words' array of that data. It is what turns the first loop into
+one CALLDATACOPY (1,212 to 1,968 above) and it is transformation c
+said of an array; its node is new in `Kernel.lean`, which nobody
+reads.
+
+**Not in the machine:** an array that grows (`apush`) past its
+capacity, an array of arrays, an entry narrower than a word, and
+memory given back. Regions are cut from `fresh` and never joined.
+
+### The split
+
+Step b's way: the risk first, with no proof; then the proof; then
+what the proof does not need to be right.
+
+| | What | Closes | Ends when |
+|---|---|---|---|
+| c-1 | `src/` alone, and a probe. The graph text and the kernel of words take array nodes; the optimizer lays out `sortUniqueKernel` (exported from `tests/meaning`, with a test of `n`) with a region for each array and every access `guarded`; no fact, no proof, `formal/` untouched. In scratch, `Check.lean` copied with `Place.region` and `cat`, and one `decide +kernel` of the sort's inner turn timed | the gas (does the optimizer reach the hand code) and the check's time (assumption 1 of `stark-verifier.md`: a stretch at a loop's cost, not a write's) | the code agrees with `SortOnly` on the calls above, within a tenth of `checked` by hand: 31,232 or less at 19 words, 68,312 at 31, 183 a shift; every artifact the same bytes; the scratch turn checks in the time of a turn of `tests/do` or the list of writes is designed again before c-2 |
+| c-2 | The machine: `cnew`, `cidx`, `cguard`, `cat`, `cput`, `chash`, the three loop rules, `Refine`, `Gen`, the mutants. Guarded accesses only. `tests/array`: S, B and L, each a kernel of `Kernel.lean` written by hand, its theorem stated of that kernel (the test's `Statements.lean` says that `Kernel.lean` is read there) | the proof of an array round a loop, the hardest part and the one the rest stands on | the three are built and proved (`propext`, `Quot.sound`), their mutants refused, `make check` passes, every other artifact the same bytes; no line of a trusted file |
+| c-3 | Facts, and the accesses with no test; the reader takes Lean's `Array Nat` in a `for`'s state, so `Plain.lean`'s lines go in here, **if approved**; a loop until enough are drawn. Held out: the queries (drawn, sorted, duplicates dropped) and the two `batchInv`, with their theorems of the functions | the quarter the tests cost; the theorem's right-hand side a function | the queries within a tenth of `unchecked` by hand on the sort's stretch (21,546 at 19, 47,966 at 31) and compared with `sampleQ` whole, `batchInv` with the baseline's two, losing rows beside winning ones; `factsOk`'s mutants refused; `tests/array`'s three read from functions |
+| c-4 | Calldata copied once and a hash's fixed bytes: `ccopy`, the copy read as a loop, `memKept` wider | row 5 of `layout.md`, in the same machine | `examples/sphincs`' siblings and the held-out trace's paths use it, none dearer on any path; S's first loop is one CALLDATACOPY |
+
+An array through a call is not in c: it is the step after ("After
+the arrays", 1), and L in c-2 is the layer's turn alone, its arrays
+the loop's.
+
+Lines, estimated; the second figure doubles the first, and step b
+came to the doubled figure (2,608 added under `formal/` for 1,500
+to 2,500). The 900 to 1,400 of `stark-verifier.md`'s stage 4 was
+counted before the reader and the facts were in it and is too low.
+
+| File | What | Lines | Doubled | In |
+|---|---|---|---|---|
+| `src/graph.rs`, `words.rs`, `lower.rs` | array nodes read, shared, lowered, written back | 350 to 550 | 700 to 1,100 | c-1 |
+| `src/codegen/` | a region for each array, the accesses, their price in the model | 400 to 650 | 800 to 1,300 | c-1, c-3 |
+| `Check.lean` | the place, five tags, `cnew` to `chash`, `ccopy` | 150 to 220 | 300 to 440 | c-2, c-4 |
+| `Sound.lean`, `Frame.lean` | what tagged memory promises of a region; each rule sound | 500 to 800 | 1,000 to 1,600 | c-2 |
+| `Loop.lean` | arrays in a loop's state, with a turn that leaves | 300 to 500 | 600 to 1,000 | c-2 |
+| `KernelProps.lean` | lemmas of the array nodes; a body with arrays (today words alone) | 200 to 350 | 400 to 700 | c-2 |
+| `Refine.lean` | array nodes and bodies with arrays; the copy read as a loop | 250 to 400 | 500 to 800 | c-2, c-4 |
+| `Gen.lean`, `Export.lean` | the text, regions in a state, the facts given, the mutants | 400 to 600 | 800 to 1,200 | c-2, c-3 |
+| a new `Facts.lean` | `le`, its closure, the four that owe | 200 to 350 | 400 to 700 | c-3 |
+| `Expr.lean`, `Do.lean`, `Read.lean` | an array in a `Prog`'s and a `for`'s state | 500 to 900 | 1,000 to 1,800 | c-3 |
+| `tests/array`, held out | sources, statements, baselines | 300 to 500 | 600 to 1,000 | c-2, c-3 |
+| `Plain.lean`, **trusted** | below | 9 | | c-3 |
+
+In all 3,550 to 5,820, 7,100 to 11,640 doubled: c-1 about a fifth,
+c-2 half, c-3 a quarter, c-4 the rest.
+
+### What is asked of the trusted files
+
+**`Lang.lean`: no line.** The arrays' meaning is `Kernel.lean`'s
+(`anew`, `aset`, `aget`, `alen`, `Part.arr`), there since step 1a
+and read by nobody.
+
+**`Evm.lean`: no line.** MLOAD and MSTORE are modelled at any
+offset, KECCAK256 over any stretch, CALLDATACOPY (`cdcopy`,
+`copyData`) of any length, and a run starts with memory of zeros.
+MCOPY is not modelled and is not asked for: nothing above copies
+memory to memory.
+
+**`Check.lean`** is not trusted but is not to be weakened: every rule
+above is added, with its mutant, and `Place.region`'s reach for the
+rules there are is `above`, which they have.
+
+**`Plain.lean`: nothing is needed, and nine lines are proposed.** A
+function writes an array with Lean's own `Array Nat`:
+`Array.replicate n v`, `a[i]!`, `a.set! i v`, `a.size`. They are
+Lean's as `for` and `if` are, and they mean what `Kernel.lean` says
+(0 past the end, nothing past the end): scratch
+`/tmp/adder-dx/sort/Arr.lean` checks it. What is proposed is a name
+for the one thing a function would else spell out, the bytes a hash
+takes of an array, and the sentence that says which of Lean's
+operations a function may use. Not edited; to be approved or
+refused:
+
+```lean
+-- in the header, after "... and hash bytes (`keccakBytes`).":
+An array of words is Lean's own `Array Nat`: `Array.replicate n v`,
+`a[i]!` (0 past its end), `a.set! i v` (nothing past its end) and
+`a.size`; `arrBytes` is what a hash takes of one.
+
+-- after `keccakBytes`:
+/-- Entries `start` to `start + count` of an array as bytes, each its
+    last `width`, one entry's after another's: those there are, where
+    the array is shorter. What `keccakBytes` takes of an array. -/
+def arrBytes (a : Array Nat) (start count width : Nat) : List Nat :=
+  ((a.toList.drop start).take count).flatMap (lowBytes width)
+```
+
+Three lines of comment in the header, three of doc, two of
+definition and a blank. `Kernel.partBytes` of `Part.arr` is
+`arrBytes` of the array by `rfl` (the scratch file; no axiom). With
+it `sortUnique` ends `keccakBytes cd (arrBytes pos 0 nUnique 32)`.
+**Refused, the cost is the reader's alone**: it matches
+`(a.toList.drop s).take c |>.flatMap (lowBytes w)` as a shape, and a
+function may write that shape in several ways.
+
+### What was run, and what is not known
+
+No run was killed and none came near a limit. The two Lean runs
+under the watch: the scratch file, first with two errors of mine in
+it (3 s, the largest process 394 MB, all together 449 MB), then
+passing (under a second). `forge build` of `SortOnly.sol`, 0.1 s.
+Everything else is `evmrun`.
+
+- The hand code is no proof and no artifact: nothing checks that it
+  computes `sortUnique` but the calls compared.
+- The time of a check over a region is not measured: c-1's probe.
+- `j ≤ i` has to pass into the function the inner loop becomes: a
+  fact at a function's entry, owed at each call. In the table under
+  `factsOk`; not designed further.
+- The draw (a loop until enough are drawn, eight a hash) and
+  `batchInv` were not written by hand.

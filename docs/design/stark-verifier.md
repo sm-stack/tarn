@@ -100,6 +100,11 @@ The rows that carry it, second fixture (2^8, q=19): `_verifyInPlacePtr`
 `_sampleQueryPositions` 24,320. Two loops, the Merkle layer and the
 last layer's polynomial, are 52% of the call.
 
+These are a function's own lines; solc's checks of an index and of a
+subtraction have no line and are counted as code outside a function.
+`_sampleQueryPositions` called by itself is 64,474 at 19 queries and
+142,163 at 31 (`control-flow.md`, "Step c, before it").
+
 ## The design looked at again, 2026-12-08
 
 The first design, kept below as it was written, is the narrowest way
