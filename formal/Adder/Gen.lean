@@ -1541,7 +1541,10 @@ def keptBefore (μ : Nat) (c : Ctx) (body : Body) (init : List Nat) (size : Nat)
   mem.filterMap fun w =>
     match w.place, w.tag with
     | .lit _, .lit _ => none
-    | .lit _, t =>
+    | .lit off, t =>
+      -- Not one a later write has run over: its bytes are no longer
+      -- read as it wrote them.
+      if !(List.range w.len).all (fun i => byteTag none mem (off + i) == some (t, w.start + i)) then none else
       (List.range size).findSome? fun j =>
         match nodeAt body.nodes j, nth? init j with
         | some (Node.wvar j'), some x =>
@@ -2093,7 +2096,9 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       addCheck s!"step{i}" s!"stepOk inside{i} next{i} {size} {nameH} {nameB}"
       if !stepOk cb body.next size atHead back then
         throw s!"a turn of loop body {b} does not come back to the state at its test: a call in it forgets memory, so it may read no table"
-      addCheck s!"exit{i}" s!"exitOk {r.ctx} inside{i} {b} {count} {initText} {size} {nameE} {nameN}"
+      -- A function's number names what it leaves of memory (`exit{f}`).
+      let exitCheck := if r.fns.any (·.number == i) then s!"exitOf{i}" else s!"exit{i}"
+      addCheck exitCheck s!"exitOk {r.ctx} inside{i} {b} {count} {initText} {size} {nameE} {nameN}"
       -- A turn of one piece names neither the turns left nor the state.
       let turned := match turn with
         | .back .. => "_ _"
@@ -2109,7 +2114,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
       let looped (a : String) := s!"{rule}\n" ++
         s!"    (fun {turned} _{zero} t{i} k{i}{leaves} => {turnTerm}) step{i} (den μ cd {r.sem} {count}) _ _{starts}\n" ++
         s!"    ({entered} {r.ctx}_ok inside{i}_ok entry{i} {a}) fun _ d{i} =>"
-      let out := s!"(exit_transfer {r.ctx}_ok inside{i}_ok (loop{i} cd) exit{i} d{i})"
+      let out := s!"(exit_transfer {r.ctx}_ok inside{i}_ok (loop{i} cd) {exitCheck} d{i})"
       if hidden.isEmpty then
         let restTerm ← follow μ c r facts atJoin rest after nameU out
         return s!"({r.rule "seg_sound" "seg_to"} seg{i}{wr} {h} fun _ a{i} =>\n  {looped s!"a{i}"}\n  {restTerm})"
