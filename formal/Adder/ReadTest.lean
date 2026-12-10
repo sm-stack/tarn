@@ -71,11 +71,11 @@ example : oneSide.expr =
               (.ret [.op2 .sub (.arg 4) (.arg 36), .num 0]))))) := rfl
 
 /-- The theorem states the function as written, its `if` and all. -/
-example (cd : Call) : outcome oneSide.kernel cd = oneSide (cd 4) (cd 36) := oneSide.outcome cd
+example (cd : Call) : oneSide.kernel.outcome cd = oneSide (cd 4) (cd 36) := oneSide.outcome cd
 
 /-- As nodes a side's requirement is asked only where the test takes the
     side: three requirements, and each result a choice. -/
-example : (compile oneSide.kernel).requires.length = 3 ∧ (compile oneSide.kernel).outs.length = 2 := by decide
+example : oneSide.kernel.requires.length = 3 ∧ oneSide.kernel.outs.length = 2 := by decide
 
 /-- A choice in a side, and both ways of writing one: the side where the
     number is not zero is the first of a `choice` either way. -/
@@ -177,14 +177,14 @@ plain_kernel golden
 
 example : golden.read.1 = gold := rfl
 
-example : (compile golden.kernel).modulus = gold := rfl
+example : golden.kernel.modulus = gold := rfl
 
 /-- What is known as the function is read is computed with its modulus: -7. -/
 example : golden.expr =
     .let_ (.fadd true true (.arg 4) (.arg 36)) (.ret [.fmul false true (.var 0) (.num (gold - 7))]) := rfl
 
 /-- A function with no field arithmetic has the modulus a kernel has by default. -/
-example : (compile edge.kernel).modulus = P := rfl
+example : edge.kernel.modulus = P := rfl
 
 /-- p in one operation and another modulus in the next. -/
 def twoModuli (x y : Nat) : Nat := Mod.add gold (fadd x y) y
@@ -217,7 +217,7 @@ def goldenLoop (x n : Nat) : Nat :=
 
 plain_kernel goldenLoop
 
-example : (compile goldenLoop.kernel).modulus = gold := rfl
+example : goldenLoop.kernel.modulus = gold := rfl
 
 /-- With `Build`, `modulo` names the modulus, before any node. -/
 example : (compile (do modulo gold; let x ← arg 0; return [x])).modulus = gold := rfl
@@ -476,9 +476,9 @@ example : wordNext.expr =
 
 /-- The body of a word's loop has `wvar` for its parameter, and the kernel
     `wloop` for its result. -/
-example : (compile wordNext.kernel).bodies.map (·.nodes.take 1) = [[.wvar 0]] := rfl
+example : wordNext.kernel.bodies.map (·.nodes.take 1) = [[.wvar 0]] := rfl
 
-example : (compile wordNext.kernel).nodes = [.word 36, .input 4, .wloop 0 0 [1] 0] := rfl
+example : wordNext.kernel.nodes = [.word 36, .input 4, .loop 0 0 [1] [] (.word 0)] := rfl
 
 /-- Two components of two kinds: a word that counts and a residue. -/
 def mixed (x n : Nat) : Nat :=
@@ -574,7 +574,7 @@ example : sum.expr =
         (.ret [.op2 .add (.var 0) (.read (.var 1)), .op2 .add (.var 1) (.num 32)]) (.ret [.var 1])) := rfl
 
 /-- What `sum.denote` says: the call first, then the argument words. -/
-example (cd : Call) : denote sum.kernel cd = [sum cd (cd 4)] := sum.denote cd
+example (cd : Call) : sum.kernel.denote cd = [sum cd (cd 4)] := sum.denote cd
 
 /-- At an offset that is known the read is a calldata word like any argument. -/
 def sized (cd : Call) (x : Nat) : Nat := wadd (wadd (wadd x (cd 36)) (dataSize cd)) (callValue cd)
@@ -614,7 +614,7 @@ def nineParts (cd : Call) (x : Nat) : Nat := keccakOf cd ((List.range 9).map fun
 
 plain_kernel nineParts
 
-example : (match (compile nineParts.kernel).nodes.getLast? with
+example : (match nineParts.kernel.nodes.getLast? with
     | some (.hash args cuts) =>
       args.length == 9 && cuts == [(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1)]
     | _ => false) = true := by
@@ -750,8 +750,8 @@ example : sqTwice.placed.expr =
     .ret [.fmul false false (.fadd false true (.fmul true true (.arg 4) (.arg 4)) (.num 3))
       (.fadd false true (.fmul true true (.arg 36) (.arg 36)) (.num 5))] := rfl
 
-example (cd : Call) : denote sqTwice.kernel cd = [sqTwice (cd 4) (cd 36)] := sqTwice.denote cd
-example (cd : Call) : denote sqTwice.placed.kernel cd = [sqTwice (cd 4) (cd 36)] := sqTwice.placed.denote cd
+example (cd : Call) : sqTwice.kernel.denote cd = [sqTwice (cd 4) (cd 36)] := sqTwice.denote cd
+example (cd : Call) : sqTwice.placed.kernel.denote cd = [sqTwice (cd 4) (cd 36)] := sqTwice.placed.denote cd
 
 /-- The same function once more, read with `called`: the kernel that calls
     `sq`, and nothing under `placed`. -/
@@ -760,7 +760,7 @@ def sqTwiceCalled (a b : Nat) : Nat := fmul (sq a 3) (sq b 5)
 plain_kernel sqTwiceCalled called
 
 example : sqTwiceCalled.expr = sqTwice.expr := rfl
-example (cd : Call) : denote sqTwiceCalled.kernel cd = [sqTwiceCalled (cd 4) (cd 36)] := sqTwiceCalled.denote cd
+example (cd : Call) : sqTwiceCalled.kernel.denote cd = [sqTwiceCalled (cd 4) (cd 36)] := sqTwiceCalled.denote cd
 
 /-- error: Unknown constant `Adder.ReadTest.sqTwiceCalled.placed.kernel` -/
 #guard_msgs in
@@ -866,9 +866,9 @@ plain_kernel addUp unrolled 4
 example : @addUp.by4 = @addUp := addUp.by4.same
 
 /-- The kernel is another, of two loops, and its theorem states `addUp`. -/
-example (cd : Call) : denote addUp.by4.kernel cd = [addUp cd (cd 4) (cd 36)] := addUp.by4.denote cd
+example (cd : Call) : addUp.by4.kernel.denote cd = [addUp cd (cd 4) (cd 36)] := addUp.by4.denote cd
 
-example : (compile addUp.kernel).bodies.length = 1 ∧ (compile addUp.by4.kernel).bodies.length = 2 := by decide
+example : addUp.kernel.bodies.length = 1 ∧ addUp.by4.kernel.bodies.length = 2 := by decide
 
 /-- A step that reads the turns left, here for a table's entry, is not
     taken several at a time: each turn is told another number. -/
@@ -900,7 +900,7 @@ def guarded (cd : Call) (x y : Nat) : May (List Nat) := do
 
 plain_kernel guarded
 
-example (cd : Call) : outcome guarded.kernel cd = .of (guarded cd (cd 4) (cd 36)) := guarded.outcome cd
+example (cd : Call) : guarded.kernel.outcome cd = .of (guarded cd (cd 4) (cd 36)) := guarded.outcome cd
 
 /-- info: 'Adder.ReadTest.guarded.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -1032,7 +1032,7 @@ def squareSum (n : Nat) : May (List Nat) := do
 
 plain_kernel squareSum
 
-example (cd : Call) : outcome squareSum.kernel cd = .of (squareSum (cd 4)) := squareSum.outcome cd
+example (cd : Call) : squareSum.kernel.outcome cd = .of (squareSum (cd 4)) := squareSum.outcome cd
 
 /-- info: 'Adder.ReadTest.squareSum.outcome' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

@@ -57,7 +57,7 @@ namespace Control
 /-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
     the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
 
-example : (compile roundsPlain.kernel).modulus = P := rfl
+example : roundsPlain.kernel.modulus = P := rfl
 
 /-- The modulus of `goldRounds` is the Goldilocks prime, named with `modulo`. -/
 example : (compile goldRounds).modulus = goldilocks := rfl
@@ -87,7 +87,7 @@ def roundsPlainCode : List Nat := RoundsPlainArtifact.code
     words is: a revert from 17 turns on, and else the state after them. -/
 theorem roundsPlain_bytecode (cd : Call) :
     Runs cd roundsPlainCode (roundsPlain (cd 4) (cd 36)) := by
-  have h : Runs cd roundsPlainCode (outcome roundsPlain.kernel cd) := RoundsPlainArtifact.runs cd
+  have h : Runs cd roundsPlainCode (roundsPlain.kernel.outcome cd) := RoundsPlainArtifact.runs cd
   rwa [roundsPlain.outcome] at h
 
 /-- info: 'Control.roundsPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -171,7 +171,7 @@ def twoWaysPlainCode : List Nat := TwoWaysPlainArtifact.code
 /-- On every calldata the code returns `twoWaysPlain` of the three argument words. -/
 theorem twoWaysPlain_bytecode (cd : Call) :
     Returns cd twoWaysPlainCode [twoWaysPlain (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd twoWaysPlainCode (denote twoWaysPlain.kernel cd) := TwoWaysPlainArtifact.returns cd
+  have h : Returns cd twoWaysPlainCode (twoWaysPlain.kernel.denote cd) := TwoWaysPlainArtifact.returns cd
   rwa [twoWaysPlain.denote] at h
 
 /-- info: 'Control.twoWaysPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -189,7 +189,7 @@ def skipWayPlainCode : List Nat := SkipWayPlainArtifact.code
 /-- On every calldata the code returns `skipWayPlain` of the two argument words. -/
 theorem skipWayPlain_bytecode (cd : Call) :
     Returns cd skipWayPlainCode [skipWayPlain (cd 4) (cd 36)] := by
-  have h : Returns cd skipWayPlainCode (denote skipWayPlain.kernel cd) := SkipWayPlainArtifact.returns cd
+  have h : Returns cd skipWayPlainCode (skipWayPlain.kernel.denote cd) := SkipWayPlainArtifact.returns cd
   rwa [skipWayPlain.denote] at h
 
 /-- info: 'Control.skipWayPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -253,7 +253,7 @@ def landThenCode : List Nat := LandThenArtifact.code
     argument words. -/
 theorem landThen_bytecode (cd : Call) :
     Returns cd landThenCode [landThen cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd landThenCode (denote landThen.kernel cd) := LandThenArtifact.returns cd
+  have h : Returns cd landThenCode (landThen.kernel.denote cd) := LandThenArtifact.returns cd
   rwa [landThen.denote] at h
 
 /-- info: 'Control.landThen_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -267,7 +267,7 @@ def landInCode : List Nat := LandInArtifact.code
     argument words. -/
 theorem landIn_bytecode (cd : Call) :
     Returns cd landInCode [landIn cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd landInCode (denote landIn.kernel cd) := LandInArtifact.returns cd
+  have h : Returns cd landInCode (landIn.kernel.denote cd) := LandInArtifact.returns cd
   rwa [landIn.denote] at h
 
 /-- info: 'Control.landIn_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -297,7 +297,7 @@ def landWaysCode : List Nat := LandWaysArtifact.code
     argument words. -/
 theorem landWays_bytecode (cd : Call) :
     Returns cd landWaysCode [landWays cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd landWaysCode (denote landWays.kernel cd) := LandWaysArtifact.returns cd
+  have h : Returns cd landWaysCode (landWays.kernel.denote cd) := LandWaysArtifact.returns cd
   rwa [landWays.denote] at h
 
 /-- info: 'Control.landWays_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -318,7 +318,7 @@ def pickPairCode : List Nat := PickPairArtifact.code
     words says: it returns its word, or reverts with no data. -/
 theorem pickPair_bytecode (cd : Call) :
     Runs cd pickPairCode (pickPair (cd 4) (cd 36) (cd 68)) := by
-  have h : Runs cd pickPairCode (outcome pickPair.kernel cd) := PickPairArtifact.runs cd
+  have h : Runs cd pickPairCode (pickPair.kernel.outcome cd) := PickPairArtifact.runs cd
   rwa [pickPair.outcome] at h
 
 /-- info: 'Control.pickPair_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -338,7 +338,7 @@ def pickApartCode : List Nat := PickApartArtifact.code
     three argument words. -/
 theorem pickApart_bytecode (cd : Call) :
     Returns cd pickApartCode (pickApart (cd 4) (cd 36) (cd 68)) := by
-  have h : Returns cd pickApartCode (denote pickApart.kernel cd) := PickApartArtifact.returns cd
+  have h : Returns cd pickApartCode (pickApart.kernel.denote cd) := PickApartArtifact.returns cd
   rwa [pickApart.denote] at h
 
 /-- info: 'Control.pickApart_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -358,7 +358,7 @@ def blendTwiceCode : List Nat := BlendTwiceArtifact.code
     words. -/
 theorem blendTwice_bytecode (cd : Call) :
     Returns cd blendTwiceCode [blendTwice (cd 4) (cd 36)] := by
-  have h : Returns cd blendTwiceCode (denote blendTwice.kernel cd) := BlendTwiceArtifact.returns cd
+  have h : Returns cd blendTwiceCode (blendTwice.kernel.denote cd) := BlendTwiceArtifact.returns cd
   rwa [blendTwice.denote] at h
 
 /-- info: 'Control.blendTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -409,7 +409,7 @@ def askTwiceCode : List Nat := AskTwiceArtifact.code
     words says: it returns its word, or reverts with no data. -/
 theorem askTwice_bytecode (cd : Call) :
     Runs cd askTwiceCode (askTwice (cd 4) (cd 36)) := by
-  have h : Runs cd askTwiceCode (outcome askTwice.kernel cd) := AskTwiceArtifact.runs cd
+  have h : Runs cd askTwiceCode (askTwice.kernel.outcome cd) := AskTwiceArtifact.runs cd
   rwa [askTwice.outcome] at h
 
 /-- info: 'Control.askTwice_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -431,7 +431,7 @@ def sideAskCode : List Nat := SideAskArtifact.code
     says: it returns its word, or reverts with no data or with the error. -/
 theorem sideAsk_bytecode (cd : Call) :
     Runs cd sideAskCode (sideAsk (cd 4) (cd 36)) := by
-  have h : Runs cd sideAskCode (outcome sideAsk.kernel cd) := SideAskArtifact.runs cd
+  have h : Runs cd sideAskCode (sideAsk.kernel.outcome cd) := SideAskArtifact.runs cd
   rwa [sideAsk.outcome] at h
 
 /-- info: 'Control.sideAsk_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -450,7 +450,7 @@ def pickWordCode : List Nat := PickWordArtifact.code
     words. -/
 theorem pickWord_bytecode (cd : Call) :
     Returns cd pickWordCode [pickWord (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd pickWordCode (denote pickWord.kernel cd) := PickWordArtifact.returns cd
+  have h : Returns cd pickWordCode (pickWord.kernel.denote cd) := PickWordArtifact.returns cd
   rwa [pickWord.denote] at h
 
 /-- info: 'Control.pickWord_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -469,7 +469,7 @@ def bitPairsCode : List Nat := BitPairsArtifact.code
     argument word. -/
 theorem bitPairs_bytecode (cd : Call) :
     Returns cd bitPairsCode (bitPairs (cd 4)) := by
-  have h : Returns cd bitPairsCode (denote bitPairs.kernel cd) := BitPairsArtifact.returns cd
+  have h : Returns cd bitPairsCode (bitPairs.kernel.denote cd) := BitPairsArtifact.returns cd
   rwa [bitPairs.denote] at h
 
 /-- info: 'Control.bitPairs_bytecode' depends on axioms: [propext, Quot.sound] -/

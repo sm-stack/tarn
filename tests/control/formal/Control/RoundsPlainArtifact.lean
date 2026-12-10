@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.roundsPlain.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.roundsPlain.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 688
@@ -151,7 +151,7 @@ def srcBody0 : List Node := [.var 0, .pick [0x0, 0x10101010101010101010101010101
 
 def srcNext0 : List Nat := [5]
 
-theorem srcAt0 : bodyAt ((compile Control.roundsPlain.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
+theorem srcAt0 : bodyAt Control.roundsPlain.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.pick [0x0, 0x101010101010101010101010101010101010101010101010101010101010101, 0x202020202020202020202020202020202020202020202020202020202020202, 0x303030303030303030303030303030303030303030303030303030303030303, 0x404040404040404040404040404040404040404040404040404040404040404, 0x505050505050505050505050505050505050505050505050505050505050505, 0x606060606060606060606060606060606060606060606060606060606060606, 0x707070707070707070707070707070707070707070707070707070707070707, 0x808080808080808080808080808080808080808080808080808080808080808, 0x909090909090909090909090909090909090909090909090909090909090909, 0xa0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a, 0xb0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b, 0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c, 0xd0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d, 0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e, 0xf0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f, 0x1010101010101010101010101010101010101010101010101010101010101010] 31 1)) (.node (some (.mul 2 2)) .nil .nil) (.node (some (.mul 4 2)) .nil .nil)) (.node (some (.add 0 1)) (.node (some (.mul 3 3)) .nil .nil) .nil))
@@ -188,18 +188,18 @@ theorem bnext0 : bodyOk μ srcB0 bfactT0 7 inv0 srcNext0 lowNext0 [6] = true := 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], [(inv0, 0)], []⟩
 
-theorem rels0 (cd : Call) : Rels μ cd ((compile Control.roundsPlain.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd Control.roundsPlain.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
 theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
 /-- Body 0 of the kernel of words against the source's, for any number of turns. -/
-theorem rels1 (cd : Call) : Rels μ cd ((compile Control.roundsPlain.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd Control.roundsPlain.kernel.bodies lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.loop rfl rfl lowAt0 srcAt0
     (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Control.roundsPlain.kernel).bodies.map upBody)) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Control.roundsPlain.kernel.bodies) :=
   loops_rel (rels1 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
@@ -207,7 +207,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 6, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.roundsPlain.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.roundsPlain.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -219,21 +219,22 @@ theorem facts0 : Covered μ frame src ctx factT 0 7 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 7 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 7 (compile Control.roundsPlain.kernel).outs ctx.outs [6] = true := by
+theorem outs_ok : outsOk μ src factT 7 Control.roundsPlain.kernel.outs ctx.outs [6] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 7 (compile Control.roundsPlain.kernel).requires reqs [4] = true := by
+theorem reqs_ok : reqsOk μ src factT 7 (downReqs Control.roundsPlain.kernel.requires) reqs [4] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.roundsPlain.kernel).modulus cd (Adder.loopsOf (compile Control.roundsPlain.kernel).modulus cd (compile Control.roundsPlain.kernel).bodies) Adder.noEnv (compile Control.roundsPlain.kernel).nodes (compile Control.roundsPlain.kernel).outs (compile Control.roundsPlain.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.roundsPlain.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.roundsPlain.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.roundsPlain.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.roundsPlain.kernel)]
+  rw [show upReqs (downReqs Control.roundsPlain.kernel.requires) = Control.roundsPlain.kernel.requires from by decide +kernel] at h
   exact h
 
 end

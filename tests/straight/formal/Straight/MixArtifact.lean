@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Straight.mix.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Straight.mix.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 797
@@ -152,7 +152,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 104, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Straight.mix.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Straight.mix.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -164,18 +164,18 @@ theorem facts0 : Covered μ frame src ctx factT 0 77 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 77 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 77 (compile Straight.mix.kernel).outs ctx.outs [55, 62, 69, 76] = true := by
+theorem outs_ok : outsOk μ src factT 77 Straight.mix.kernel.outs ctx.outs [55, 62, 69, 76] = true := by
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Straight.mix.kernel).outs.map (Adder.den (compile Straight.mix.kernel).modulus cd (Adder.loopsOf (compile Straight.mix.kernel).modulus cd (compile Straight.mix.kernel).bodies) Adder.noEnv (compile Straight.mix.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Straight.mix.kernel cd) := by
+  unfold Adder.Kernel.Compiled.denote
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd ((compile Straight.mix.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outs (F := frame) (L := loopsOf μ cd Straight.mix.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
-  rw [← den_src μ cd (compile Straight.mix.kernel)]
   exact h
 
 end

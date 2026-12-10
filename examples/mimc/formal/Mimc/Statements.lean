@@ -32,7 +32,7 @@ namespace Mimc
 /-! The modulus of the kernel is `P`, the BN254 scalar field's order:
     the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
 
-example : (compile mimcSponge.kernel).modulus = P := rfl
+example : mimcSponge.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `mimcSponge`. -/
 def spongeCode : List Nat := SpongeArtifact.code
@@ -42,7 +42,7 @@ def spongeCode : List Nat := SpongeArtifact.code
     is read. -/
 theorem mimcSponge_bytecode (cd : Call) :
     Returns cd spongeCode (mimcSponge (cd 4) (cd 36) (cd 68)) := by
-  have h : Returns cd spongeCode (denote mimcSponge.kernel cd) := SpongeArtifact.returns cd
+  have h : Returns cd spongeCode (mimcSponge.kernel.denote cd) := SpongeArtifact.returns cd
   rwa [mimcSponge.denote] at h
 
 /-- info: 'Mimc.mimcSponge_bytecode' depends on axioms: [propext, Quot.sound] -/

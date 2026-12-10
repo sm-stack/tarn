@@ -15,7 +15,7 @@ abbrev μ : Nat := 2130706433
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Algebra.ext4Mul.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Algebra.ext4Mul.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 150
@@ -121,7 +121,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 66, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Algebra.ext4Mul.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Algebra.ext4Mul.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -133,18 +133,18 @@ theorem facts0 : Covered μ frame src ctx factT 0 73 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 73 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 73 (compile Algebra.ext4Mul.kernel).outs ctx.outs [69, 70, 71, 72] = true := by
+theorem outs_ok : outsOk μ src factT 73 Algebra.ext4Mul.kernel.outs ctx.outs [69, 70, 71, 72] = true := by
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Algebra.ext4Mul.kernel).outs.map (Adder.den (compile Algebra.ext4Mul.kernel).modulus cd (Adder.loopsOf (compile Algebra.ext4Mul.kernel).modulus cd (compile Algebra.ext4Mul.kernel).bodies) Adder.noEnv (compile Algebra.ext4Mul.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Algebra.ext4Mul.kernel cd) := by
+  unfold Adder.Kernel.Compiled.denote
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd ((compile Algebra.ext4Mul.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outs (F := frame) (L := loopsOf μ cd Algebra.ext4Mul.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
-  rw [← den_src μ cd (compile Algebra.ext4Mul.kernel)]
   exact h
 
 end

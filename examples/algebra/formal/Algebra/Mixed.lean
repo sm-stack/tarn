@@ -13,7 +13,7 @@ open Adder
 namespace Algebra
 
 /-- `both(uint256,uint256)` and `goldRound(uint256,uint256,uint256)`. -/
-def mixed : Contract :=
+def mixed : Kernel.Functions :=
   [(0x56d0b49d, both.kernel), (0x8f991d8f, goldRound.kernel)]
 
 end Algebra

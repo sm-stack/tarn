@@ -49,15 +49,15 @@ open Adder
 namespace Do
 
 /-! The modulus is the default `P`; the functions compute on words alone. -/
-example : (compile powChecked.kernel).modulus = P := rfl
-example : (compile sumChecked.kernel).modulus = P := rfl
-example : (compile verify.kernel).modulus = P := rfl
-example : (compile verifyAt.kernel).modulus = P := rfl
-example : (compile rounds.kernel).modulus = P := rfl
-example : (compile sumUntil.kernel).modulus = P := rfl
-example : (compile firstOver.kernel).modulus = P := rfl
-example : (compile largest.kernel).modulus = P := rfl
-example : (compile sumOdd.kernel).modulus = P := rfl
+example : powChecked.kernel.modulus = P := rfl
+example : sumChecked.kernel.modulus = P := rfl
+example : verify.kernel.modulus = P := rfl
+example : verifyAt.kernel.modulus = P := rfl
+example : rounds.kernel.modulus = P := rfl
+example : sumUntil.kernel.modulus = P := rfl
+example : firstOver.kernel.modulus = P := rfl
+example : largest.kernel.modulus = P := rfl
+example : sumOdd.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `powChecked`. -/
 def powCode : List Nat := PowArtifact.code

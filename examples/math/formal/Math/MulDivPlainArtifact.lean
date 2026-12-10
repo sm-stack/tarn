@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Math.mulDivPlain.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Math.mulDivPlain.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 152
@@ -177,7 +177,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 67, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Math.mulDivPlain.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Math.mulDivPlain.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -189,21 +189,22 @@ theorem facts0 : Covered μ frame src ctx factT 0 52 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 52 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 52 (compile Math.mulDivPlain.kernel).outs ctx.outs [51] = true := by
+theorem outs_ok : outsOk μ src factT 52 Math.mulDivPlain.kernel.outs ctx.outs [51] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 52 (compile Math.mulDivPlain.kernel).requires reqs [10] = true := by
+theorem reqs_ok : reqsOk μ src factT 52 (downReqs Math.mulDivPlain.kernel.requires) reqs [10] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Math.mulDivPlain.kernel).modulus cd (Adder.loopsOf (compile Math.mulDivPlain.kernel).modulus cd (compile Math.mulDivPlain.kernel).bodies) Adder.noEnv (compile Math.mulDivPlain.kernel).nodes (compile Math.mulDivPlain.kernel).outs (compile Math.mulDivPlain.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Math.mulDivPlain.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Math.mulDivPlain.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Math.mulDivPlain.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Math.mulDivPlain.kernel)]
+  rw [show upReqs (downReqs Math.mulDivPlain.kernel.requires) = Math.mulDivPlain.kernel.requires from by decide +kernel] at h
   exact h
 
 end

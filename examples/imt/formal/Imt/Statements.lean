@@ -55,7 +55,7 @@ namespace Imt
 /-! The modulus of the kernel is `P`, the BN254 scalar field's order:
     the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
 
-example : (compile verify.kernel).modulus = P := rfl
+example : verify.kernel.modulus = P := rfl
 
 /-- The bytes compiled from the function `verify`. -/
 def verifyCode : List Nat := VerifyArtifact.code

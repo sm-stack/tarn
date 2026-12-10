@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Straight.sixteen.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Straight.sixteen.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 773
@@ -178,7 +178,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 100, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Straight.sixteen.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Straight.sixteen.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -190,18 +190,18 @@ theorem facts0 : Covered μ frame src ctx factT 0 101 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 101 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 101 (compile Straight.sixteen.kernel).outs ctx.outs [100, 98] = true := by
+theorem outs_ok : outsOk μ src factT 101 Straight.sixteen.kernel.outs ctx.outs [100, 98] = true := by
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Straight.sixteen.kernel).outs.map (Adder.den (compile Straight.sixteen.kernel).modulus cd (Adder.loopsOf (compile Straight.sixteen.kernel).modulus cd (compile Straight.sixteen.kernel).bodies) Adder.noEnv (compile Straight.sixteen.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Straight.sixteen.kernel cd) := by
+  unfold Adder.Kernel.Compiled.denote
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd ((compile Straight.sixteen.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outs (F := frame) (L := loopsOf μ cd Straight.sixteen.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
-  rw [← den_src μ cd (compile Straight.sixteen.kernel)]
   exact h
 
 end

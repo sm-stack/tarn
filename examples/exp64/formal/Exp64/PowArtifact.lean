@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Exp64.powChecked.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Exp64.powChecked.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 6505
@@ -5971,7 +5971,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 1188, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Exp64.powChecked.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Exp64.powChecked.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -5989,21 +5989,22 @@ theorem facts2 : Covered μ frame src ctx factT 800 1186 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 1186 :=
   (facts0.append (facts1.append facts2))
 
-theorem outs_ok : outsOk μ src factT 1186 (compile Exp64.powChecked.kernel).outs ctx.outs [1185] = true := by
+theorem outs_ok : outsOk μ src factT 1186 Exp64.powChecked.kernel.outs ctx.outs [1185] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 1186 (compile Exp64.powChecked.kernel).requires reqs [2, 6, 9, 12, 15, 16, 1176] = true := by
+theorem reqs_ok : reqsOk μ src factT 1186 (downReqs Exp64.powChecked.kernel.requires) reqs [2, 6, 9, 12, 15, 16, 1176] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Exp64.powChecked.kernel).modulus cd (Adder.loopsOf (compile Exp64.powChecked.kernel).modulus cd (compile Exp64.powChecked.kernel).bodies) Adder.noEnv (compile Exp64.powChecked.kernel).nodes (compile Exp64.powChecked.kernel).outs (compile Exp64.powChecked.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Exp64.powChecked.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Exp64.powChecked.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Exp64.powChecked.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Exp64.powChecked.kernel)]
+  rw [show upReqs (downReqs Exp64.powChecked.kernel.requires) = Exp64.powChecked.kernel.requires from by decide +kernel] at h
   exact h
 
 end

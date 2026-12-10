@@ -25,7 +25,7 @@ namespace Poseidon
 /-! The modulus of the kernel is `P`, the BN254 scalar field's order:
     the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
 
-example : (compile poseidonT3.kernel).modulus = P := rfl
+example : poseidonT3.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `poseidonT3`. -/
 def t3Code : List Nat := T3Artifact.code
@@ -35,7 +35,7 @@ def t3Code : List Nat := T3Artifact.code
     read. -/
 theorem poseidonT3_bytecode (cd : Call) :
     Returns cd t3Code [poseidonT3 (cd 4) (cd 36)] := by
-  have h : Returns cd t3Code (denote poseidonT3.kernel cd) := T3Artifact.returns cd
+  have h : Returns cd t3Code (poseidonT3.kernel.denote cd) := T3Artifact.returns cd
   rwa [poseidonT3.denote] at h
 
 /-- info: 'Poseidon.poseidonT3_bytecode' depends on axioms: [propext, Quot.sound] -/

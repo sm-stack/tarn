@@ -27,7 +27,7 @@ namespace Poseidon2
 /-! The modulus of the kernel is `P`, the BN254 scalar field's order: the
     one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
 
-example : (compile hashUpTo5.kernel).modulus = P := rfl
+example : hashUpTo5.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `hashUpTo5`: the permutation is laid out once,
     and called once or twice. -/
@@ -39,7 +39,7 @@ def spongeCode : List Nat := SpongeArtifact.code
     after one permutation or two. -/
 theorem hashUpTo5_bytecode (cd : Call) :
     Runs cd spongeCode (hashUpTo5 (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164)) := by
-  have h : Runs cd spongeCode (outcome hashUpTo5.kernel cd) := SpongeArtifact.runs cd
+  have h : Runs cd spongeCode (hashUpTo5.kernel.outcome cd) := SpongeArtifact.runs cd
   rwa [hashUpTo5.outcome] at h
 
 /-- info: 'Poseidon2.hashUpTo5_bytecode' depends on axioms: [propext, Quot.sound] -/

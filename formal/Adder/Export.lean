@@ -7,6 +7,7 @@ is not the default's starts with a line that names it. A contract is its
 functions one after another, each under a line with its selector.
 -/
 import Adder.Build
+import Adder.Kernel
 
 namespace Adder
 
@@ -44,21 +45,55 @@ def exportNode : Node → String
   | .call f args j => s!"call {f} {j} {" ".intercalate (args.map toString)}"
   | .wcall f args j => s!"wcall {f} {j} {" ".intercalate (args.map toString)}"
 
-/-- Print a kernel for the optimizer. -/
-def exportGraph (k : K (List V)) : IO Unit := do
-  let c := compile k
+/-- A node of `Kernel.lean` in the same text, where it is one over words. -/
+def exportKernelNode : Kernel.Node → Except String String
+  | .input off => pure s!"I {off}"
+  | .const c => pure s!"C {hexDigits c}"
+  | .add x y => pure s!"A {x} {y}"
+  | .mul x y => pure s!"M {x} {y}"
+  | .var j => pure s!"V {j}"
+  | .ite c x y => pure s!"T {c} {x} {y}"
+  | .neg x => pure s!"G {x}"
+  | .word off => pure s!"W {off}"
+  | .read x => pure s!"read {x}"
+  | .size => pure "size"
+  | .value => pure "value"
+  | .keccak args => pure s!"keccak {" ".intercalate (args.map toString)}"
+  | .hash args cuts =>
+    pure s!"hash {" ".intercalate ((args.zip cuts).map fun (x, start, len) => s!"{x}:{start}:{len}")}"
+  | .num c => pure s!"U {hexDigits c}"
+  | .ofWord x => pure s!"F {x}"
+  | .op o args => pure s!"{opName o} {" ".intercalate (args.map toString)}"
+  | .pick table mask j => pure s!"K {mask} {j} {" ".intercalate (table.map hexDigits)}"
+  | .loop b count init [] (.res j) => pure s!"L {b} {count} {j} {" ".intercalate (init.map toString)}"
+  | .wvar j => pure s!"WV {j}"
+  | .loop b count init [] (.word j) => pure s!"WL {b} {count} {j} {" ".intercalate (init.map toString)}"
+  | .call f args [] (.res j) => pure s!"call {f} {j} {" ".intercalate (args.map toString)}"
+  | .call f args [] (.word j) => pure s!"wcall {f} {j} {" ".intercalate (args.map toString)}"
+  | _ => throw "the graph text has no line for a node over arrays"
+
+/-- A kernel as the text has it: each body's lines and next state, the
+    kernel's own lines, its outputs, what it requires. -/
+structure Graph where
+  modulus : Nat
+  bodies : List (List String × List Nat)
+  nodes : List String
+  outs : List Nat
+  requires : List (Nat × List Nat)
+
+def Graph.print (c : Graph) : IO Unit := do
   if c.modulus == 0 then
     throw (IO.userError "the kernel's modulus is 0: `modulo` comes before any node, and names a number above 0")
   if c.modulus != Compiled.empty.modulus then
     IO.println s!"P {hexDigits c.modulus}"
   -- Each loop body first: `B`, its nodes, then `N` and its next-state nodes.
-  for body in c.bodies do
+  for (lines, next) in c.bodies do
     IO.println "B"
-    for n in body.nodes do
-      IO.println (exportNode n)
-    IO.println ("N " ++ " ".intercalate (body.next.map toString))
-  for n in c.nodes do
-    IO.println (exportNode n)
+    for line in lines do
+      IO.println line
+    IO.println ("N " ++ " ".intercalate (next.map toString))
+  for line in c.nodes do
+    IO.println line
   IO.println ("O " ++ " ".intercalate (c.outs.map toString))
   if !c.requires.isEmpty then
     let byte (b : Nat) : String := String.ofList ((Nat.toDigits 16 (b / 16)) ++ (Nat.toDigits 16 (b % 16)))
@@ -67,9 +102,37 @@ def exportGraph (k : K (List V)) : IO Unit := do
       | (r, data) => s!"{r}:{"".intercalate (data.map byte)}"
     IO.println ("Q " ++ " ".intercalate (c.requires.map one))
 
+/-- What `exportGraph` prints: a kernel written with `Build`, or one of
+    `Kernel.lean` read from a function, which has the text only while it
+    is over words and asks only that nodes be nonzero, with fixed bytes. -/
+class Exports (α : Type) where
+  graph : α → Except String Graph
+
+instance : Exports (K (List V)) where
+  graph k :=
+    let c := compile k
+    pure ⟨c.modulus, c.bodies.map fun body => (body.nodes.map exportNode, body.next), c.nodes.map exportNode,
+      c.outs, c.requires⟩
+
+instance : Exports Kernel.Compiled where
+  graph c := do
+    let bodies ← c.bodies.mapM fun body => do
+      if !body.anext.isEmpty || !body.requires.isEmpty || body.stop.isSome then
+        throw "the graph text has no line for a body with arrays, requirements or a stop"
+      pure (← body.nodes.mapM exportKernelNode, body.next)
+    if Kernel.upReqs (Kernel.downReqs c.requires) != c.requires then
+      throw "the graph text has no line for what the kernel asks beyond nodes that are nonzero"
+    pure ⟨c.modulus, bodies, ← c.nodes.mapM exportKernelNode, c.outs, Kernel.downReqs c.requires⟩
+
+/-- Print a kernel for the optimizer. -/
+def exportGraph {α : Type} [Exports α] (k : α) : IO Unit :=
+  match Exports.graph k with
+  | .ok g => g.print
+  | .error why => throw (IO.userError why)
+
 /-- Print a contract for the optimizer: each function's selector on an `X`
     line, then the function as `exportGraph` prints it. -/
-def exportContract (fs : Contract) : IO Unit := do
+def exportContract {α : Type} [Exports α] (fs : List (Nat × α)) : IO Unit := do
   for (sel, k) in fs do
     IO.println s!"X {hexDigits sel}"
     exportGraph k

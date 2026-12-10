@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Math.gf128Mul.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Math.gf128Mul.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 608
@@ -267,7 +267,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 222, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Math.gf128Mul.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Math.gf128Mul.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -279,28 +279,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 183 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 183 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 183 (compile Math.gf128Mul.kernel).outs ctx.outs [182] = true := by
+theorem outs_ok : outsOk μ src factT 183 Math.gf128Mul.kernel.outs ctx.outs [182] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 183 (compile Math.gf128Mul.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 183 (downReqs Math.gf128Mul.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Math.gf128Mul.kernel).modulus cd (Adder.loopsOf (compile Math.gf128Mul.kernel).modulus cd (compile Math.gf128Mul.kernel).bodies) Adder.noEnv (compile Math.gf128Mul.kernel).nodes (compile Math.gf128Mul.kernel).outs (compile Math.gf128Mul.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Math.gf128Mul.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Math.gf128Mul.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Math.gf128Mul.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Math.gf128Mul.kernel)]
+  rw [show upReqs (downReqs Math.gf128Mul.kernel.requires) = Math.gf128Mul.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Math.gf128Mul.kernel).outs.map (Adder.den (compile Math.gf128Mul.kernel).modulus cd (Adder.loopsOf (compile Math.gf128Mul.kernel).modulus cd (compile Math.gf128Mul.kernel).bodies) Adder.noEnv (compile Math.gf128Mul.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Math.gf128Mul.kernel cd) := by
   have h := runs cd
-  rw [show (compile Math.gf128Mul.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Math.gf128Mul.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

@@ -17,7 +17,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Hashes.leaf4.placing.walk.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Hashes.leaf4.placing.walk.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 328
@@ -400,7 +400,7 @@ def srcBody0 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
 def srcNext0 : List Nat := [2, 1]
 
-theorem srcAt0 : bodyAt ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
+theorem srcAt0 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
@@ -440,7 +440,7 @@ def srcBody1 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
 def srcNext1 : List Nat := [2, 1]
 
-theorem srcAt1 : bodyAt ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
+theorem srcAt1 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
 
 def srcBodyT1 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
@@ -480,7 +480,7 @@ def srcBody2 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
 def srcNext2 : List Nat := [2, 1]
 
-theorem srcAt2 : bodyAt ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) 2 = some (.plain srcBody2 srcNext2) := by decide +kernel
+theorem srcAt2 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 2 = some (.plain srcBody2 srcNext2) := by decide +kernel
 
 def srcBodyT2 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
@@ -520,7 +520,7 @@ def srcBody3 : List Node := [.wvar 0, .wvar 1, .hash [1, 0] [(0, 32), (0, 32)]]
 
 def srcNext3 : List Nat := [2, 1]
 
-theorem srcAt3 : bodyAt ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) 3 = some (.plain srcBody3 srcNext3) := by decide +kernel
+theorem srcAt3 : bodyAt Hashes.leaf4.placing.walk.kernel.bodies 3 = some (.plain srcBody3 srcNext3) := by decide +kernel
 
 def srcBodyT3 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) .nil .nil) (.node (some (.hash [1, 0] [(0, 32), (0, 32)])) .nil .nil))
@@ -557,39 +557,39 @@ theorem bnext3 : bodyOk μ srcB3 bfactT3 4 inv3 srcNext3 lowNext3 [3, 2] = true 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], [(inv0, 0), (inv1, 1), (inv2, 2), (inv3, 3)], []⟩
 
-theorem rels0 (cd : Call) : Rels μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd Hashes.leaf4.placing.walk.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
 theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
 /-- Body 0 of the kernel of words against the source's, for any number of turns. -/
-theorem rels1 (cd : Call) : Rels μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd Hashes.leaf4.placing.walk.kernel.bodies lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.loop rfl rfl lowAt0 srcAt0
     (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0))
 
 theorem lowAt1 : bodyAt lowBodies 1 = some (.plain lowBody1 lowNext1) := rfl
 
 /-- Body 1 of the kernel of words against the source's, for any number of turns. -/
-theorem rels2 (cd : Call) : Rels μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 2 :=
+theorem rels2 (cd : Call) : Rels μ cd Hashes.leaf4.placing.walk.kernel.bodies lowBodies frame.invs frame.fns 2 :=
   Rels.succ (rels1 cd) (EntryRel.loop rfl rfl lowAt1 srcAt1
     (body_rel (F := frame1) srcB1_ok lowB1_ok (LoopsRel.nil _ _) bfacts1__ok bnext1))
 
 theorem lowAt2 : bodyAt lowBodies 2 = some (.plain lowBody2 lowNext2) := rfl
 
 /-- Body 2 of the kernel of words against the source's, for any number of turns. -/
-theorem rels3 (cd : Call) : Rels μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 3 :=
+theorem rels3 (cd : Call) : Rels μ cd Hashes.leaf4.placing.walk.kernel.bodies lowBodies frame.invs frame.fns 3 :=
   Rels.succ (rels2 cd) (EntryRel.loop rfl rfl lowAt2 srcAt2
     (body_rel (F := frame2) srcB2_ok lowB2_ok (LoopsRel.nil _ _) bfacts2__ok bnext2))
 
 theorem lowAt3 : bodyAt lowBodies 3 = some (.plain lowBody3 lowNext3) := rfl
 
 /-- Body 3 of the kernel of words against the source's, for any number of turns. -/
-theorem rels4 (cd : Call) : Rels μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 4 :=
+theorem rels4 (cd : Call) : Rels μ cd Hashes.leaf4.placing.walk.kernel.bodies lowBodies frame.invs frame.fns 4 :=
   Rels.succ (rels3 cd) (EntryRel.loop rfl rfl lowAt3 srcAt3
     (body_rel (F := frame3) srcB3_ok lowB3_ok (LoopsRel.nil _ _) bfacts3__ok bnext3))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody)) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Hashes.leaf4.placing.walk.kernel.bodies) :=
   loops_rel (rels4 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
@@ -597,7 +597,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 42, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Hashes.leaf4.placing.walk.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Hashes.leaf4.placing.walk.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -609,28 +609,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 27 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 27 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 27 (compile Hashes.leaf4.placing.walk.kernel).outs ctx.outs [26] = true := by
+theorem outs_ok : outsOk μ src factT 27 Hashes.leaf4.placing.walk.kernel.outs ctx.outs [26] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 27 (compile Hashes.leaf4.placing.walk.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 27 (downReqs Hashes.leaf4.placing.walk.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Hashes.leaf4.placing.walk.kernel).modulus cd (Adder.loopsOf (compile Hashes.leaf4.placing.walk.kernel).modulus cd (compile Hashes.leaf4.placing.walk.kernel).bodies) Adder.noEnv (compile Hashes.leaf4.placing.walk.kernel).nodes (compile Hashes.leaf4.placing.walk.kernel).outs (compile Hashes.leaf4.placing.walk.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Hashes.leaf4.placing.walk.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Hashes.leaf4.placing.walk.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Hashes.leaf4.placing.walk.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Hashes.leaf4.placing.walk.kernel)]
+  rw [show upReqs (downReqs Hashes.leaf4.placing.walk.kernel.requires) = Hashes.leaf4.placing.walk.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Hashes.leaf4.placing.walk.kernel).outs.map (Adder.den (compile Hashes.leaf4.placing.walk.kernel).modulus cd (Adder.loopsOf (compile Hashes.leaf4.placing.walk.kernel).modulus cd (compile Hashes.leaf4.placing.walk.kernel).bodies) Adder.noEnv (compile Hashes.leaf4.placing.walk.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Hashes.leaf4.placing.walk.kernel cd) := by
   have h := runs cd
-  rw [show (compile Hashes.leaf4.placing.walk.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Hashes.leaf4.placing.walk.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 set_option linter.defProp false in

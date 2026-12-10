@@ -28,7 +28,7 @@ arithmetic of `Plain.lean`. Neither says its function is the product of
 follow.
 
 `mixed_bytecode` is about one contract of `both` and `goldRound`: two
-functions with different moduli. Its meaning is `dispatch` (`Dispatch.lean`),
+functions with different moduli. Its meaning is `dispatchOf` (`Expr.lean`),
 which gives each call to the kernel its selector names.
 -/
 import Adder.Sound
@@ -56,19 +56,19 @@ example : (compile plain).modulus = P := rfl
 
 /-- The modulus of `both`'s kernel is `P`: the function is written with
     `fadd`, `fmul` and `fneg`. -/
-example : (compile both.kernel).modulus = P := rfl
+example : both.kernel.modulus = P := rfl
 
 /-- The modulus of `goldRound`'s kernel is the Goldilocks prime. -/
-example : (compile goldRound.kernel).modulus = gold := rfl
+example : goldRound.kernel.modulus = gold := rfl
 
 /-- The modulus of the two products' kernels is the KoalaBear field's order. -/
-example : (compile ext4Mul.kernel).modulus = koala := rfl
-example : (compile ext5Mul.kernel).modulus = koala := rfl
+example : ext4Mul.kernel.modulus = koala := rfl
+example : ext5Mul.kernel.modulus = koala := rfl
 
 /-- The products on packed words name no modulus and reduce by none: each
     `%` there is a MOD of words. -/
-example : (compile packed4Mul.kernel).modulus = P := rfl
-example : (compile packed5Mul.kernel).modulus = P := rfl
+example : packed4Mul.kernel.modulus = P := rfl
+example : packed5Mul.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `plain`. -/
 def plainCode : List Nat := PlainArtifact.code
@@ -89,7 +89,7 @@ def bothCode : List Nat := BothArtifact.code
     two argument words. -/
 theorem both_bytecode (cd : Call) :
     Returns cd bothCode (both (cd 4) (cd 36)) := by
-  have h : Returns cd bothCode (denote both.kernel cd) := BothArtifact.returns cd
+  have h : Returns cd bothCode (both.kernel.denote cd) := BothArtifact.returns cd
   rwa [both.denote] at h
 
 /-- info: 'Algebra.both_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -103,7 +103,7 @@ def goldCode : List Nat := GoldArtifact.code
     for the three argument words: arithmetic modulo the Goldilocks prime. -/
 theorem gold_bytecode (cd : Call) :
     Returns cd goldCode (goldRound (cd 4) (cd 36) (cd 68)) := by
-  have h : Returns cd goldCode (denote goldRound.kernel cd) := GoldArtifact.returns cd
+  have h : Returns cd goldCode (goldRound.kernel.denote cd) := GoldArtifact.returns cd
   rwa [goldRound.denote] at h
 
 /-- info: 'Algebra.gold_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -117,7 +117,7 @@ def ext4Code : List Nat := Ext4Artifact.code
     the eight argument words. -/
 theorem ext4_bytecode (cd : Call) :
     Returns cd ext4Code (ext4Mul (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164) (cd 196) (cd 228)) := by
-  have h : Returns cd ext4Code (denote ext4Mul.kernel cd) := Ext4Artifact.returns cd
+  have h : Returns cd ext4Code (ext4Mul.kernel.denote cd) := Ext4Artifact.returns cd
   rwa [ext4Mul.denote] at h
 
 /-- info: 'Algebra.ext4_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -132,7 +132,7 @@ def ext5Code : List Nat := Ext5Artifact.code
 theorem ext5_bytecode (cd : Call) :
     Returns cd ext5Code
       (ext5Mul (cd 4) (cd 36) (cd 68) (cd 100) (cd 132) (cd 164) (cd 196) (cd 228) (cd 260) (cd 292)) := by
-  have h : Returns cd ext5Code (denote ext5Mul.kernel cd) := Ext5Artifact.returns cd
+  have h : Returns cd ext5Code (ext5Mul.kernel.denote cd) := Ext5Artifact.returns cd
   rwa [ext5Mul.denote] at h
 
 /-- info: 'Algebra.ext5_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -146,7 +146,7 @@ def packed4Code : List Nat := Packed4Artifact.code
     argument words. -/
 theorem packed4_bytecode (cd : Call) :
     Returns cd packed4Code [packed4Mul (cd 4) (cd 36)] := by
-  have h : Returns cd packed4Code (denote packed4Mul.kernel cd) := Packed4Artifact.returns cd
+  have h : Returns cd packed4Code (packed4Mul.kernel.denote cd) := Packed4Artifact.returns cd
   rwa [packed4Mul.denote] at h
 
 /-- info: 'Algebra.packed4_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -160,7 +160,7 @@ def packed5Code : List Nat := Packed5Artifact.code
     argument words. -/
 theorem packed5_bytecode (cd : Call) :
     Returns cd packed5Code [packed5Mul (cd 4) (cd 36)] := by
-  have h : Returns cd packed5Code (denote packed5Mul.kernel cd) := Packed5Artifact.returns cd
+  have h : Returns cd packed5Code (packed5Mul.kernel.denote cd) := Packed5Artifact.returns cd
   rwa [packed5Mul.denote] at h
 
 /-- info: 'Algebra.packed5_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -175,7 +175,7 @@ def mixedCode : List Nat := MixedArtifact.code
     `P`; one with the selector of `goldRound(uint256,uint256,uint256)` what
     that kernel returns, modulo `gold`; any other call reverts. -/
 theorem mixed_bytecode (cd : Call) :
-    Runs cd mixedCode (dispatch mixed cd) :=
+    Runs cd mixedCode (Kernel.dispatchOf mixed cd) :=
   MixedArtifact.runs cd
 
 /-- info: 'Algebra.mixed_bytecode' depends on axioms: [propext, Quot.sound] -/

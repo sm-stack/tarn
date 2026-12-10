@@ -15,7 +15,7 @@ abbrev μ : Nat := 18446744069414584321
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Algebra.goldRound.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Algebra.goldRound.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 113
@@ -105,7 +105,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 27, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Algebra.goldRound.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Algebra.goldRound.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -117,28 +117,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 30 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 30 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 30 (compile Algebra.goldRound.kernel).outs ctx.outs [24, 25, 29] = true := by
+theorem outs_ok : outsOk μ src factT 30 Algebra.goldRound.kernel.outs ctx.outs [24, 25, 29] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 30 (compile Algebra.goldRound.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 30 (downReqs Algebra.goldRound.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Algebra.goldRound.kernel).modulus cd (Adder.loopsOf (compile Algebra.goldRound.kernel).modulus cd (compile Algebra.goldRound.kernel).bodies) Adder.noEnv (compile Algebra.goldRound.kernel).nodes (compile Algebra.goldRound.kernel).outs (compile Algebra.goldRound.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Algebra.goldRound.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Algebra.goldRound.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Algebra.goldRound.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Algebra.goldRound.kernel)]
+  rw [show upReqs (downReqs Algebra.goldRound.kernel.requires) = Algebra.goldRound.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Algebra.goldRound.kernel).outs.map (Adder.den (compile Algebra.goldRound.kernel).modulus cd (Adder.loopsOf (compile Algebra.goldRound.kernel).modulus cd (compile Algebra.goldRound.kernel).bodies) Adder.noEnv (compile Algebra.goldRound.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Algebra.goldRound.kernel cd) := by
   have h := runs cd
-  rw [show (compile Algebra.goldRound.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Algebra.goldRound.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

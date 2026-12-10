@@ -35,9 +35,9 @@ namespace Straight
 /-! The modulus of each kernel here is `P`, the BN254 scalar field's order:
     the one a kernel has when it names none (`Compiled` in `Lang.lean`). -/
 
-example : (compile mix.kernel).modulus = P := rfl
-example : (compile sixteen.kernel).modulus = P := rfl
-example : (compile wide.kernel).modulus = P := rfl
+example : mix.kernel.modulus = P := rfl
+example : sixteen.kernel.modulus = P := rfl
+example : wide.kernel.modulus = P := rfl
 
 /-! The one written with `Build` is too long for the elaborator to unfold:
     the same `rfl`, checked by Lean's kernel alone (`kernel_rfl`). -/
@@ -52,7 +52,7 @@ def mixCode : List Nat := MixArtifact.code
     the four argument words. -/
 theorem mix_bytecode (cd : Call) :
     Returns cd mixCode (mix (cd 4) (cd 36) (cd 68) (cd 100)) := by
-  have h : Returns cd mixCode (denote mix.kernel cd) := MixArtifact.returns cd
+  have h : Returns cd mixCode (mix.kernel.denote cd) := MixArtifact.returns cd
   rwa [mix.denote] at h
 
 /-- info: 'Straight.mix_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -70,13 +70,13 @@ def sixteenLoopCode : List Nat := SixteenLoopArtifact.code
     `sixteen` gives for the two argument words. -/
 theorem sixteen_bytecode (cd : Call) :
     Returns cd sixteenCode (sixteen (cd 4) (cd 36)) := by
-  have h : Returns cd sixteenCode (denote sixteen.kernel cd) := SixteenArtifact.returns cd
+  have h : Returns cd sixteenCode (sixteen.kernel.denote cd) := SixteenArtifact.returns cd
   rwa [sixteen.denote] at h
 
 /-- The same for the loop build. -/
 theorem sixteen_loop_bytecode (cd : Call) :
     Returns cd sixteenLoopCode (sixteen (cd 4) (cd 36)) := by
-  have h : Returns cd sixteenLoopCode (denote sixteen.kernel cd) := SixteenLoopArtifact.returns cd
+  have h : Returns cd sixteenLoopCode (sixteen.kernel.denote cd) := SixteenLoopArtifact.returns cd
   rwa [sixteen.denote] at h
 
 /-- info: 'Straight.sixteen_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -107,7 +107,7 @@ def wideCode : List Nat := WideArtifact.code
     two argument words. -/
 theorem wide_bytecode (cd : Call) :
     Returns cd wideCode (wide (cd 4) (cd 36)) := by
-  have h : Returns cd wideCode (denote wide.kernel cd) := WideArtifact.returns cd
+  have h : Returns cd wideCode (wide.kernel.denote cd) := WideArtifact.returns cd
   rwa [wide.denote] at h
 
 /-- info: 'Straight.wide_bytecode' depends on axioms: [propext, Quot.sound] -/

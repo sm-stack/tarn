@@ -8,7 +8,8 @@ meaning (`den`, `out`) keeps what the variables are in a trie, so that
 reading one costs the same however long ago it was bound, and is the
 function again by unfolding alone: a loop is `iterate` there as it is in the
 function, on a state that is the function's tuple (`Tup`). `comp` writes the
-body as nodes, and `denote_plain` and `outcome_plain` say the kernel of
+body as nodes of `Kernel.lean`, the language the checkers are stated in,
+over words alone (a loop and a call with no array), and `denote_plain` and `outcome_plain` say the kernel of
 those nodes computes the body. That is proved once, here, for every body
 that passes a check Lean's kernel computes for each function (`checked`).
 
@@ -30,8 +31,12 @@ parameters and results are words. `Prog.comp_ok` is stated of the bodies a
 kernel's loops and calls mean (`loopsBelow`), each body seeing those before
 it, so that it holds of a function's body with the functions it calls.
 
-Nothing here is read to understand a final theorem: it states the function,
-and `Plain.lean` is what the function is written with.
+A contract of functions read is `Kernel.Functions`, and what a call of it
+does `Kernel.dispatchOf`.
+
+Nothing here is read to understand a final theorem of one function: it
+states the function, and `Plain.lean` is what the function is written with.
+A contract's theorem adds `dispatchOf` and each function's `outcome`.
 -/
 import Adder.Build
 import Adder.Plain
@@ -133,20 +138,20 @@ theorem map_range' (g : Nat → Nat) : ∀ (l : List Nat) (lo : Nat),
         rwa [show lo + (j + 1) = lo + 1 + j by omega] at this
       rw [List.length_cons, List.range'_succ, List.map_cons, ih, h0]
 
-theorem nodeAt_append : ∀ (xs : List Node) (n : Node) (ys : List Node), nodeAt (xs ++ n :: ys) xs.length = some n
+theorem nodeAt_append : ∀ (xs : List Kernel.Node) (n : Kernel.Node) (ys : List Kernel.Node), Kernel.nodeAt (xs ++ n :: ys) xs.length = some n
   | [], _, _ => rfl
-  | _ :: xs, n, ys => by simpa [nodeAt] using nodeAt_append xs n ys
+  | _ :: xs, n, ys => by simpa [Kernel.nodeAt] using nodeAt_append xs n ys
 
-theorem nodeAt_within : ∀ (g : List Node) (i : Nat) (n : Node), nodeAt g i = some n → i < g.length
-  | [], _, _, h => by simp [nodeAt] at h
+theorem nodeAt_within : ∀ (g : List Kernel.Node) (i : Nat) (n : Kernel.Node), Kernel.nodeAt g i = some n → i < g.length
+  | [], _, _, h => by simp [Kernel.nodeAt] at h
   | _ :: _, 0, _, _ => by simp
   | _ :: g, i + 1, n, h => by
-      have := nodeAt_within g i n (by simpa [nodeAt] using h)
+      have := nodeAt_within g i n (by simpa [Kernel.nodeAt] using h)
       simpa using this
 
 /-- The nodes of a run written by position, after `A`. -/
-theorem block_at (f : Nat → Node) : ∀ (K lo : Nat) (A C : List Node) (j : Nat), j < K →
-    nodeAt (A ++ ((List.range' lo K).map f ++ C)) (A.length + j) = some (f (lo + j))
+theorem block_at (f : Nat → Kernel.Node) : ∀ (K lo : Nat) (A C : List Kernel.Node) (j : Nat), j < K →
+    Kernel.nodeAt (A ++ ((List.range' lo K).map f ++ C)) (A.length + j) = some (f (lo + j))
   | 0, _, _, _, _, h => absurd h (Nat.not_lt_zero _)
   | K + 1, lo, A, C, 0, _ => by
       rw [List.range'_succ, List.map_cons, List.cons_append]
@@ -157,9 +162,9 @@ theorem block_at (f : Nat → Node) : ∀ (K lo : Nat) (A C : List Node) (j : Na
       rw [List.append_assoc, List.length_append, List.length_singleton] at this
       rwa [show A.length + (j + 1) = A.length + 1 + j by omega, show lo + (j + 1) = lo + 1 + j by omega]
 
-theorem bodyAt_append : ∀ (xs : List Body) (b : Body) (ys : List Body), bodyAt (xs ++ b :: ys) xs.length = some b
+theorem bodyAt_append : ∀ (xs : List Kernel.Body) (b : Kernel.Body) (ys : List Kernel.Body), Kernel.bodyAt (xs ++ b :: ys) xs.length = some b
   | [], _, _ => rfl
-  | _ :: xs, b, ys => by simpa [bodyAt] using bodyAt_append xs b ys
+  | _ :: xs, b, ys => by simpa [Kernel.bodyAt] using bodyAt_append xs b ys
 
 /-! ### What the variables are
 
@@ -505,7 +510,7 @@ def Outcome.next : Outcome → Outcome → Outcome
     is the operand compiled as it is, from node `n` on: an argument or a
     number becomes the field's own node, and any other word is read
     through `ofWord`. -/
-def lift (w : Bool) (a : E) (n : Nat) (r : Nat × List Node) : Nat × List Node :=
+def lift (w : Bool) (a : E) (n : Nat) (r : Nat × List Kernel.Node) : Nat × List Kernel.Node :=
   match w, a with
   | true, .arg o => (n, [.input o])
   | true, .num c => (n, [.const c])
@@ -516,7 +521,7 @@ mutual
 /-- An expression as nodes, the first of them node `n`, where the
     variables' nodes are `ctx`: the node that is its value, and the nodes.
     `sz` is the parameter of a loop's body that holds the turns left. -/
-def comp (μ : Nat) : E → Trie Nat → Nat → Nat → Nat × List Node
+def comp (μ : Nat) : E → Trie Nat → Nat → Nat → Nat × List Kernel.Node
   | .var k, ctx, _, n =>
     match ctx.get k with
     | some i => (i, [])
@@ -575,7 +580,7 @@ termination_by structural e => e
 
 /-- The words of a `hashOf` as nodes, one after another from node `n` on:
     the node of each, and the nodes. -/
-def comps (μ : Nat) : E → Trie Nat → Nat → Nat → List Nat × List Node
+def comps (μ : Nat) : E → Trie Nat → Nat → Nat → List Nat × List Kernel.Node
   | .more a rest, ctx, sz, n =>
     let ra := comp μ a ctx sz n
     let rr := comps μ rest ctx sz (n + ra.2.length)
@@ -586,7 +591,7 @@ end
 
 /-- Expressions as nodes, one after another: each as it is, or with `w`
     each read as a field element. -/
-def compOuts (μ : Nat) (w : Bool) : List E → Trie Nat → Nat → Nat → List Nat × List Node
+def compOuts (μ : Nat) (w : Bool) : List E → Trie Nat → Nat → Nat → List Nat × List Kernel.Node
   | [], _, _, _ => ([], [])
   | e :: es, ctx, sz, n =>
     let r := lift w e n (comp μ e ctx sz n)
@@ -597,10 +602,13 @@ def compOuts (μ : Nat) (w : Bool) : List E → Trie Nat → Nat → Nat → Lis
     nonzero, each with the data to revert with, the first asked first, and
     the bodies of its loops. -/
 structure Flat where
-  nodes : List Node
+  nodes : List Kernel.Node
   outs : List Nat
   requires : List (Nat × List Nat)
-  bodies : List Body
+  bodies : List Kernel.Body
+
+/-- Result `j` of function `f` on these arguments, a word, as a node. -/
+abbrev wcallNode (f : Nat) (args : List Nat) (j : Nat) : Kernel.Node := .call f args [] (.word j)
 
 /-- Whether parameter `j` of a loop's body is kept as a word: one of the `k`
     components of the state that `ws` marks, or one of the `m` taken from
@@ -609,11 +617,11 @@ def isWord (ws : List Bool) (k m j : Nat) : Bool :=
   cond (decide (j < k)) (ws.getD j false) (decide (j < k + m))
 
 /-- Parameter `j` of a loop's body, as a node. -/
-def param (ws : List Bool) (k m j : Nat) : Node := cond (isWord ws k m j) (.wvar j) (.var j)
+def param (ws : List Bool) (k m j : Nat) : Kernel.Node := cond (isWord ws k m j) (.wvar j) (.var j)
 
 /-- Component `j` of the state a loop ends in, as a node of the kernel. -/
-def result (ws : List Bool) (k m nb c : Nat) (init : List Nat) (j : Nat) : Node :=
-  cond (isWord ws k m j) (.wloop nb c init j) (.loop nb c init j)
+def result (ws : List Bool) (k m nb c : Nat) (init : List Nat) (j : Nat) : Kernel.Node :=
+  cond (isWord ws k m j) (.loop nb c init [] (.word j)) (.loop nb c init [] (.res j))
 
 /-- Requirements, then what is returned, as nodes: what `Prog.comp` makes
     of `.req`s and a `.ret`, for a list. -/
@@ -657,19 +665,19 @@ def Prog.comp (μ : Nat) : Prog → Trie Nat → Nat → Nat → Nat → Nat →
         ((List.range' 0 size).map (result ws k m nb rn.1 (ri.1 ++ (rw.1 ++ rc.1))) ++ rb.nodes)))), rb.outs,
       rb.requires,
       -- The body's parameters are its first nodes; what it carries stays.
-      ⟨(List.range' 0 size).map (param ws k m) ++ fb.nodes, fb.outs ++ List.range' k (m + cr.length)⟩ :: rb.bodies⟩
+      .plain ((List.range' 0 size).map (param ws k m) ++ fb.nodes) (fb.outs ++ List.range' k (m + cr.length)) :: rb.bodies⟩
   -- A function is no node where it is defined: a body of the kernel, after
   -- the bodies of its own loops. Its parameters are words.
   | .fn _ k body rest, ctx, d, sz, n, nb =>
     let fb := body.comp μ (puts .nil 0 (List.range' 0 k)) k k k nb
     let rb := rest.comp μ ctx d sz n (nb + fb.bodies.length + 1)
-    ⟨rb.nodes, rb.outs, rb.requires, fb.bodies ++ (⟨(List.range' 0 k).map Node.wvar ++ fb.nodes, fb.outs⟩ :: rb.bodies)⟩
+    ⟨rb.nodes, rb.outs, rb.requires, fb.bodies ++ (.plain ((List.range' 0 k).map Kernel.Node.wvar ++ fb.nodes) fb.outs :: rb.bodies)⟩
   -- A call's nodes are its arguments, then a node for each result, a word.
   | .call idx args m rest, ctx, d, sz, n, nb =>
     let ra := compOuts μ false args ctx sz n
     let first := n + ra.2.length
     let rb := rest.comp μ (puts ctx d (List.range' first m)) (d + m) sz (first + m) nb
-    ⟨ra.2 ++ ((List.range' 0 m).map (Node.wcall idx ra.1) ++ rb.nodes), rb.outs, rb.requires, rb.bodies⟩
+    ⟨ra.2 ++ ((List.range' 0 m).map (wcallNode idx ra.1) ++ rb.nodes), rb.outs, rb.requires, rb.bodies⟩
   -- A choice is the requirements of its sides, each under its test, then
   -- the choice of what the sides return.
   | .choice ne t a b, ctx, _, sz, n, _ =>
@@ -688,26 +696,26 @@ theorem belowB_sound {k : Nat} : ∀ (l : List Nat), belowB k l = true → allBe
       exact ⟨h.1, belowB_sound l h.2⟩
 
 /-- A node whose value is a residue, whatever it reads. -/
-def residueNode : Node → Bool
-  | .input _ | .const _ | .add .. | .mul .. | .neg _ | .ofWord _ | .var _ | .pick .. | .loop .. => true
+def residueNode : Kernel.Node → Bool
+  | .input _ | .const _ | .add .. | .mul .. | .neg _ | .ofWord _ | .var _ | .pick .. | .loop _ _ _ _ (.res _) => true
   | _ => false
 
 /-- Node `i` of `g` is a residue. -/
-def resAt (g : List Node) (i : Nat) : Bool :=
-  match nodeAt g i with
+def resAt (g : List Kernel.Node) (i : Nat) : Bool :=
+  match Kernel.nodeAt g i with
   | some n => residueNode n
   | none => false
 
 /-- Each of these nodes of `g` is a residue, but for those `ws` marks as
     kept as words. -/
-def residues (g : List Node) : List Bool → List Nat → Bool
+def residues (g : List Kernel.Node) : List Bool → List Nat → Bool
   | _, [] => true
   | ws, i :: l => (ws.headD false || resAt g i) && residues g ws.tail l
 
 /-- Node `n` of `g`, at position `k`, reads only nodes before it, and a
     component a loop keeps as a residue starts from one. Only the nodes
     `comp` writes pass. -/
-def readsB (g : List Node) (k : Nat) : Node → Bool
+def readsB (g : List Kernel.Node) (k : Nat) : Kernel.Node → Bool
   | .input _ => true
   | .const _ => true
   | .word _ => true
@@ -726,20 +734,21 @@ def readsB (g : List Node) (k : Nat) : Node → Bool
   | .ofWord x => decide (x < k)
   | .ite c x y => decide (c < k) && decide (x < k) && decide (y < k)
   | .op _ args => belowB k args
-  | .loop _ count init j =>
+  | .loop _ count init [] (.res j) =>
     decide (count < k) && belowB k init &&
       (match nth? init j with
         | some i => resAt g i
         | none => false)
-  | .wloop _ count init _ => decide (count < k) && belowB k init
-  | .call _ args _ => belowB k args
-  | .wcall _ args _ => belowB k args
+  | .loop _ count init [] (.word _) => decide (count < k) && belowB k init
+  | .call _ args [] (.res _) => belowB k args
+  | .call _ args [] (.word _) => belowB k args
+  | _ => false
 
 /-- Every node of the list, the first being node `k` of `g`, passes. The
     count goes up by `Nat.add k 1`: the reader writes a binding's number so
     (`comp`), and with `k + 1` here Lean's kernel, which a function's
     check evaluates this in, worked each number out again from the first. -/
-def inOrder (g : List Node) : Nat → List Node → Bool
+def inOrder (g : List Kernel.Node) : Nat → List Kernel.Node → Bool
   | _, [] => true
   | k, n :: ns => readsB g k n && inOrder g (Nat.add k 1) ns
 
@@ -798,7 +807,7 @@ def Prog.ok (μ : Nat) (lo hi : Nat) : Prog → Nat → List (Nat × Nat × Nat)
   -- is the body of the number it is called by.
   | .fn idx k body rest, nb, fs =>
     let fb := body.comp μ (puts .nil 0 (List.range' 0 k)) k k k nb
-    let nodes := (List.range' 0 k).map Node.wvar ++ fb.nodes
+    let nodes := (List.range' 0 k).map Kernel.Node.wvar ++ fb.nodes
     decide (idx = nb + fb.bodies.length) && body.ok μ 0 0 nb fs && inOrder nodes 0 nodes
       && rest.ok μ lo hi (idx + 1) ((idx, k, fb.outs.length) :: fs)
   -- A call is of a function defined before it, with as many arguments
@@ -815,28 +824,28 @@ def Prog.checked (μ : Nat) (p : Prog) : Bool :=
   inOrder (p.comp μ .nil 0 0 0 0).nodes 0 (p.comp μ .nil 0 0 0 0).nodes && p.ok μ 0 0 0 []
     && decide (0 < μ) && decide (μ < W)
 
-theorem inOrder_at {g : List Node} : ∀ (ns : List Node) (k i : Nat) (n : Node),
-    inOrder g k ns = true → nodeAt ns i = some n → readsB g (k + i) n = true
-  | [], _, _, _, _, h => by simp [nodeAt] at h
+theorem inOrder_at {g : List Kernel.Node} : ∀ (ns : List Kernel.Node) (k i : Nat) (n : Kernel.Node),
+    inOrder g k ns = true → Kernel.nodeAt ns i = some n → readsB g (k + i) n = true
+  | [], _, _, _, _, h => by simp [Kernel.nodeAt] at h
   | m :: _, k, 0, n, hs, h => by
       simp only [inOrder, Bool.and_eq_true] at hs
-      have : m = n := by simpa [nodeAt] using h
+      have : m = n := by simpa [Kernel.nodeAt] using h
       rw [← this]
       exact hs.1
   | _ :: ns, k, i + 1, n, hs, h => by
       simp only [inOrder, Bool.and_eq_true] at hs
-      have h' : nodeAt ns i = some n := by simpa [nodeAt] using h
+      have h' : Kernel.nodeAt ns i = some n := by simpa [Kernel.nodeAt] using h
       have := inOrder_at ns (Nat.add k 1) i n hs.2 h'
       rw [show k + (i + 1) = Nat.add k 1 + i by show _ = k + 1 + i; omega]
       exact this
 
 /-- A node of `G` after `pre` and `mid`: it is there, it reads only earlier
     nodes, and it is a node of `G`. -/
-theorem node_at {G pre mid rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
+theorem node_at {G pre mid rest : List Kernel.Node} {n : Kernel.Node} (hs : inOrder G 0 G = true)
     (hG : G = pre ++ (mid ++ n :: rest)) :
-    nodeAt G (pre.length + mid.length) = some n ∧ readsB G (pre.length + mid.length) n = true ∧
+    Kernel.nodeAt G (pre.length + mid.length) = some n ∧ readsB G (pre.length + mid.length) n = true ∧
       pre.length + mid.length < G.length := by
-  have hat : nodeAt G (pre.length + mid.length) = some n := by
+  have hat : Kernel.nodeAt G (pre.length + mid.length) = some n := by
     rw [hG, ← List.append_assoc, ← List.length_append]
     exact nodeAt_append _ _ _
   refine ⟨hat, ?_, nodeAt_within _ _ _ hat⟩
@@ -844,17 +853,17 @@ theorem node_at {G pre mid rest : List Node} {n : Node} (hs : inOrder G 0 G = tr
   rwa [Nat.zero_add] at this
 
 /-- The same after two runs of nodes. -/
-theorem node_at2 {G pre m1 m2 rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
+theorem node_at2 {G pre m1 m2 rest : List Kernel.Node} {n : Kernel.Node} (hs : inOrder G 0 G = true)
     (hG : G = pre ++ (m1 ++ (m2 ++ n :: rest))) :
-    nodeAt G (pre.length + m1.length + m2.length) = some n ∧
+    Kernel.nodeAt G (pre.length + m1.length + m2.length) = some n ∧
       readsB G (pre.length + m1.length + m2.length) n = true ∧ pre.length + m1.length + m2.length < G.length := by
   have := node_at (pre := pre) (mid := m1 ++ m2) hs (by rw [List.append_assoc]; exact hG)
   rwa [List.length_append, ← Nat.add_assoc] at this
 
 /-- The same after three. -/
-theorem node_at3 {G pre m1 m2 m3 rest : List Node} {n : Node} (hs : inOrder G 0 G = true)
+theorem node_at3 {G pre m1 m2 m3 rest : List Kernel.Node} {n : Kernel.Node} (hs : inOrder G 0 G = true)
     (hG : G = pre ++ (m1 ++ (m2 ++ (m3 ++ n :: rest)))) :
-    nodeAt G (pre.length + m1.length + m2.length + m3.length) = some n ∧
+    Kernel.nodeAt G (pre.length + m1.length + m2.length + m3.length) = some n ∧
       readsB G (pre.length + m1.length + m2.length + m3.length) n = true ∧
       pre.length + m1.length + m2.length + m3.length < G.length := by
   have := node_at2 (pre := pre) (m1 := m1 ++ m2) (m2 := m3) hs (by rw [List.append_assoc]; exact hG)
@@ -864,12 +873,12 @@ theorem node_at3 {G pre m1 m2 m3 rest : List Node} {n : Node} (hs : inOrder G 0 
 
 
 section
-variable {μ : Nat} {cd : Call} {L : Loops} {env : Env} {G : List Node} {lo hi sz r : Nat}
+variable {μ : Nat} {cd : Call} {L : Kernel.Loops} {env : Kernel.Env} {G : List Kernel.Node} {lo hi sz r : Nat}
 
 /-- What a binding's node is to its value. A variable from `lo` up to `hi`
     is known by its residue alone; any other is the node's value. -/
-def Bound (μ : Nat) (cd : Call) (L : Loops) (env : Env) (G : List Node) (lo hi k v i : Nat) : Prop :=
-  i < G.length ∧ den μ cd L env G i % μ = v % μ ∧ (¬(lo ≤ k ∧ k < hi) → den μ cd L env G i = v)
+def Bound (μ : Nat) (cd : Call) (L : Kernel.Loops) (env : Kernel.Env) (G : List Kernel.Node) (lo hi k v i : Nat) : Prop :=
+  i < G.length ∧ Kernel.den μ cd L env G i % μ = v % μ ∧ (¬(lo ≤ k ∧ k < hi) → Kernel.den μ cd L env G i = v)
 
 def tied (R : Nat → Nat → Prop) : Option Nat → Option Nat → Prop
   | some v, some i => R v i
@@ -908,27 +917,27 @@ theorem Tied.puts {R : Nat → Nat → Nat → Prop} {cv ci : Trie Nat} (h : Tie
 /-- A variable's node: there, and its value's residue; its value where the
     variable is not one known by its residue alone. -/
 theorem var_ok (hs : inOrder G 0 G = true) {cv ci : Trie Nat} (ht : Tied (Bound μ cd L env G lo hi) cv ci) (k : Nat)
-    (pre rest : List Node) (hG : G = pre ++ ((comp μ (.var k) ci sz pre.length).2 ++ rest)) :
+    (pre rest : List Kernel.Node) (hG : G = pre ++ ((comp μ (.var k) ci sz pre.length).2 ++ rest)) :
     Bound μ cd L env G lo hi k ((E.var k).den μ cd cv r) (comp μ (.var k) ci sz pre.length).1 := by
   have hk := ht k
   simp only [comp, E.den] at hG ⊢
   cases hv : cv.get k <;> cases hi : ci.get k <;> simp only [hv, hi, tied] at hk hG ⊢
   · obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
     simp only [List.length_nil, Nat.add_zero] at hat hlt
-    exact ⟨hlt, by rw [den_num μ cd L env G hat], fun _ => den_num μ cd L env G hat⟩
+    exact ⟨hlt, by rw [Kernel.den_num μ cd L env G hat], fun _ => Kernel.den_num μ cd L env G hat⟩
   · exact hk
 
 /-- The operand of a field operation: its node, read as a field element, is
     the operand's residue, and with `w` it is a residue. `ih` is what is
     known of the operand as it is. -/
 theorem lift_ok [Modulus μ] (hs : inOrder G 0 G = true) (a : E) (cv ci : Trie Nat)
-    (ih : ∀ (pre rest : List Node), G = pre ++ ((comp μ a ci sz pre.length).2 ++ rest) →
-      (comp μ a ci sz pre.length).1 < G.length ∧ den μ cd L env G (comp μ a ci sz pre.length).1 % μ = a.den μ cd cv r % μ)
-    (w : Bool) (pre rest : List Node)
+    (ih : ∀ (pre rest : List Kernel.Node), G = pre ++ ((comp μ a ci sz pre.length).2 ++ rest) →
+      (comp μ a ci sz pre.length).1 < G.length ∧ Kernel.den μ cd L env G (comp μ a ci sz pre.length).1 % μ = a.den μ cd cv r % μ)
+    (w : Bool) (pre rest : List Kernel.Node)
     (hG : G = pre ++ ((lift w a pre.length (comp μ a ci sz pre.length)).2 ++ rest)) :
     (lift w a pre.length (comp μ a ci sz pre.length)).1 < G.length ∧
-      den μ cd L env G (lift w a pre.length (comp μ a ci sz pre.length)).1 % μ = a.den μ cd cv r % μ ∧
-      (w = true → den μ cd L env G (lift w a pre.length (comp μ a ci sz pre.length)).1 < μ) := by
+      Kernel.den μ cd L env G (lift w a pre.length (comp μ a ci sz pre.length)).1 % μ = a.den μ cd cv r % μ ∧
+      (w = true → Kernel.den μ cd L env G (lift w a pre.length (comp μ a ci sz pre.length)).1 < μ) := by
   have hP : 0 < μ := Modulus.pos
   cases w with
   | false =>
@@ -942,38 +951,38 @@ theorem lift_ok [Modulus μ] (hs : inOrder G 0 G = true) (a : E) (cv ci : Trie N
         (pre.length + (comp μ a ci sz pre.length).2.length,
           (comp μ a ci sz pre.length).2 ++ [.ofWord (comp μ a ci sz pre.length).1]) →
         (lift true a pre.length (comp μ a ci sz pre.length)).1 < G.length ∧
-          den μ cd L env G (lift true a pre.length (comp μ a ci sz pre.length)).1 % μ = a.den μ cd cv r % μ ∧
-          (true = true → den μ cd L env G (lift true a pre.length (comp μ a ci sz pre.length)).1 < μ) := by
+          Kernel.den μ cd L env G (lift true a pre.length (comp μ a ci sz pre.length)).1 % μ = a.den μ cd cv r % μ ∧
+          (true = true → Kernel.den μ cd L env G (lift true a pre.length (comp μ a ci sz pre.length)).1 < μ) := by
       intro e
       rw [e] at hG ⊢
       simp only [List.append_assoc, List.cons_append, List.nil_append] at hG
       obtain ⟨_, v⟩ := ih pre _ hG
       obtain ⟨hat, hr, hlt⟩ := node_at hs hG
       simp only [readsB, decide_eq_true_eq] at hr
-      rw [den_ofWord μ cd L env G hat hr, Nat.mod_mod, v]
+      rw [Kernel.den_ofWord μ cd L env G hat hr, Nat.mod_mod, v]
       exact ⟨hlt, rfl, fun _ => Nat.mod_lt _ hP⟩
     cases a <;> first | exact wrap rfl | skip
     · simp only [lift, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      rw [den_input μ cd L env G hat]
+      rw [Kernel.den_input μ cd L env G hat]
       exact ⟨hlt, by simp [E.den], fun _ => Nat.mod_lt _ hP⟩
     · simp only [lift, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      rw [den_const μ cd L env G hat]
+      rw [Kernel.den_const μ cd L env G hat]
       exact ⟨hlt, by simp [E.den], fun _ => Nat.mod_lt _ hP⟩
 
 /-- What is known of an operand of field arithmetic as it is: its residue.
     `exact` is what is known where it reads no variable by its residue. -/
 theorem operand_ok (hs : inOrder G 0 G = true) {cv ci : Trie Nat} (ht : Tied (Bound μ cd L env G lo hi) cv ci) (a : E)
     (hl : loose a (strict lo hi a) = true)
-    (exact : strict lo hi a = true → ∀ (pre rest : List Node), G = pre ++ ((comp μ a ci sz pre.length).2 ++ rest) →
-      (comp μ a ci sz pre.length).1 < G.length ∧ den μ cd L env G (comp μ a ci sz pre.length).1 = a.den μ cd cv r)
-    (pre rest : List Node) (hG : G = pre ++ ((comp μ a ci sz pre.length).2 ++ rest)) :
-    (comp μ a ci sz pre.length).1 < G.length ∧ den μ cd L env G (comp μ a ci sz pre.length).1 % μ = a.den μ cd cv r % μ := by
+    (exact : strict lo hi a = true → ∀ (pre rest : List Kernel.Node), G = pre ++ ((comp μ a ci sz pre.length).2 ++ rest) →
+      (comp μ a ci sz pre.length).1 < G.length ∧ Kernel.den μ cd L env G (comp μ a ci sz pre.length).1 = a.den μ cd cv r)
+    (pre rest : List Kernel.Node) (hG : G = pre ++ ((comp μ a ci sz pre.length).2 ++ rest)) :
+    (comp μ a ci sz pre.length).1 < G.length ∧ Kernel.den μ cd L env G (comp μ a ci sz pre.length).1 % μ = a.den μ cd cv r % μ := by
   have strictly : strict lo hi a = true → (comp μ a ci sz pre.length).1 < G.length ∧
-      den μ cd L env G (comp μ a ci sz pre.length).1 % μ = a.den μ cd cv r % μ := fun h => by
+      Kernel.den μ cd L env G (comp μ a ci sz pre.length).1 % μ = a.den μ cd cv r % μ := fun h => by
     obtain ⟨l, v⟩ := exact h pre rest hG
     exact ⟨l, by rw [v]⟩
   cases a <;> first | exact strictly hl | skip
@@ -986,8 +995,8 @@ mutual
     expression's. -/
 theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
     ∀ (e : E) (cv ci : Trie Nat), Tied (Bound μ cd L env G lo hi) cv ci → strict lo hi e = true →
-      ∀ (pre rest : List Node), G = pre ++ ((comp μ e ci sz pre.length).2 ++ rest) →
-        (comp μ e ci sz pre.length).1 < G.length ∧ den μ cd L env G (comp μ e ci sz pre.length).1 = e.den μ cd cv r
+      ∀ (pre rest : List Kernel.Node), G = pre ++ ((comp μ e ci sz pre.length).2 ++ rest) →
+        (comp μ e ci sz pre.length).1 < G.length ∧ Kernel.den μ cd L env G (comp μ e ci sz pre.length).1 = e.den μ cd cv r
   | .var k, cv, ci, ht, hst, pre, rest, hG => by
       obtain ⟨l, _, v⟩ := var_ok (r := r) hs ht k pre rest hG
       simp only [strict, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not] at hst
@@ -996,23 +1005,23 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, den_word μ cd L env G hat⟩
+      exact ⟨hlt, Kernel.den_word μ cd L env G hat⟩
   | .num c, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, den_num μ cd L env G hat⟩
+      exact ⟨hlt, Kernel.den_num μ cd L env G hat⟩
   | .pick table, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, by rw [den_pick μ cd L env G hat, hr, entry_eval]; rfl⟩
+      exact ⟨hlt, by rw [Kernel.den_pick μ cd L env G hat, hr, entry_eval]; rfl⟩
   | .op1 o a, cv, ci, ht, hst, pre, rest, hG => by
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨_, va⟩ := comp_ok hs hr a cv ci ht hst pre _ hG
       obtain ⟨hat, hr', hlt⟩ := node_at hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_op μ cd L env G hat (belowB_sound _ hr')]
+      rw [Kernel.den_op μ cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, un_eval]
   | .op2 o a b, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict, Bool.and_eq_true] at hst
@@ -1023,7 +1032,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       rw [List.length_append] at vb
       obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_op μ cd L env G hat (belowB_sound _ hr')]
+      rw [Kernel.den_op μ cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, vb, bin_eval]
   | .op3 o a b c, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict, Bool.and_eq_true] at hst
@@ -1038,7 +1047,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       rw [List.length_append, List.length_append, ← Nat.add_assoc] at vc
       obtain ⟨hat, hr', hlt⟩ := node_at3 hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_op μ cd L env G hat (belowB_sound _ hr')]
+      rw [Kernel.den_op μ cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, vb, vc, ter_eval]
   | .fadd wa wb a b, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict, Bool.and_eq_true] at hst
@@ -1051,7 +1060,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
       simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_add μ cd L env G hat hr'.1 hr'.2]
+      rw [Kernel.den_add μ cd L env G hat hr'.1 hr'.2]
       simp only [E.den, Mod.add]
       rw [Nat.add_mod, va, vb, ← Nat.add_mod]
   | .fmul wa wb a b, cv, ci, ht, hst, pre, rest, hG => by
@@ -1065,7 +1074,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
       simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_mul μ cd L env G hat hr'.1 hr'.2]
+      rw [Kernel.den_mul μ cd L env G hat hr'.1 hr'.2]
       simp only [E.den, Mod.mul]
       rw [Nat.mul_mod, va, vb, ← Nat.mul_mod]
   | .fneg wa a, cv, ci, ht, hst, pre, rest, hG => by
@@ -1075,7 +1084,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       obtain ⟨hat, hr', hlt⟩ := node_at hs hG
       simp only [readsB, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_neg μ cd L env G hat hr', va]
+      rw [Kernel.den_neg μ cd L env G hat hr', va]
       simp only [E.den, Mod.neg]
   | .felt a, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict] at hst
@@ -1096,7 +1105,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       obtain ⟨hat, hr', hlt⟩ := node_at3 hs hG
       refine ⟨hlt, ?_⟩
       simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hr'
-      rw [den_ite μ cd L env G hat hr'.1.1 hr'.1.2 hr'.2]
+      rw [Kernel.den_ite μ cd L env G hat hr'.1.1 hr'.1.2 hr'.2]
       simp only [E.den, va, vb, vc, choose]
   | .read a, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict] at hst
@@ -1105,30 +1114,30 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       obtain ⟨hat, hr', hlt⟩ := node_at hs hG
       simp only [readsB, decide_eq_true_eq] at hr'
       refine ⟨hlt, ?_⟩
-      rw [den_read μ cd L env G hat hr', va]
+      rw [Kernel.den_read μ cd L env G hat hr', va]
       rfl
   | .size, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, den_size μ cd L env G hat⟩
+      exact ⟨hlt, Kernel.den_size μ cd L env G hat⟩
   | .value, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, den_value μ cd L env G hat⟩
+      exact ⟨hlt, Kernel.den_value μ cd L env G hat⟩
   | .turns, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, by rw [den_wvar μ cd L env G hat, hr]; rfl⟩
+      exact ⟨hlt, by rw [Kernel.den_wvar μ cd L env G hat, hr]; rfl⟩
   | .hash1 a, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict] at hst
       simp only [comp, List.append_assoc, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨_, va⟩ := comp_ok hs hr a cv ci ht hst pre _ hG
       obtain ⟨hat, hr', hlt⟩ := node_at hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_keccak μ cd L env G hat (belowB_sound _ hr')]
+      rw [Kernel.den_keccak μ cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, keccak]
   | .hash2 a b, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict, Bool.and_eq_true] at hst
@@ -1139,7 +1148,7 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       rw [List.length_append] at vb
       obtain ⟨hat, hr', hlt⟩ := node_at2 hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_keccak μ cd L env G hat (belowB_sound _ hr')]
+      rw [Kernel.den_keccak μ cd L env G hat (belowB_sound _ hr')]
       simp only [List.map, E.den, va, vb, keccak]
   | .hashOf parts cuts, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict] at hst
@@ -1147,24 +1156,24 @@ theorem comp_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
       have vp := comps_ok hs hr parts cv ci ht hst pre _ hG
       obtain ⟨hat, hr', hlt⟩ := node_at hs hG
       refine ⟨hlt, ?_⟩
-      rw [den_hash μ cd L env G hat (belowB_sound _ hr'), vp]
+      rw [Kernel.den_hash μ cd L env G hat (belowB_sound _ hr'), vp]
       simp only [E.den]
   | .more _ _, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, den_num μ cd L env G hat⟩
+      exact ⟨hlt, Kernel.den_num μ cd L env G hat⟩
   | .last, cv, ci, _, _, pre, rest, hG => by
       simp only [comp, List.cons_append, List.nil_append] at hG ⊢
       obtain ⟨hat, _, hlt⟩ := node_at (pre := pre) (mid := []) hs (by simpa using hG)
       simp only [List.length_nil, Nat.add_zero] at hat hlt
-      exact ⟨hlt, den_num μ cd L env G hat⟩
+      exact ⟨hlt, Kernel.den_num μ cd L env G hat⟩
 
 /-- The same for the words of a `hashOf`: their nodes have their values. -/
 theorem comps_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) :
     ∀ (e : E) (cv ci : Trie Nat), Tied (Bound μ cd L env G lo hi) cv ci → strict lo hi e = true →
-      ∀ (pre rest : List Node), G = pre ++ ((comps μ e ci sz pre.length).2 ++ rest) →
-        (comps μ e ci sz pre.length).1.map (den μ cd L env G) = e.dens μ cd cv r
+      ∀ (pre rest : List Kernel.Node), G = pre ++ ((comps μ e ci sz pre.length).2 ++ rest) →
+        (comps μ e ci sz pre.length).1.map (Kernel.den μ cd L env G) = e.dens μ cd cv r
   | .more a more, cv, ci, ht, hst, pre, rest, hG => by
       simp only [strict, Bool.and_eq_true] at hst
       simp only [comps, List.append_assoc] at hG ⊢
@@ -1186,8 +1195,8 @@ end
 theorem compOuts_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}
     (ht : Tied (Bound μ cd L env G lo hi) cv ci) :
     ∀ (es : List E), es.all (strict lo hi) = true →
-      ∀ (pre rest : List Node), G = pre ++ ((compOuts μ false es ci sz pre.length).2 ++ rest) →
-        (compOuts μ false es ci sz pre.length).1.map (den μ cd L env G) = denOuts μ cd es cv r
+      ∀ (pre rest : List Kernel.Node), G = pre ++ ((compOuts μ false es ci sz pre.length).2 ++ rest) →
+        (compOuts μ false es ci sz pre.length).1.map (Kernel.den μ cd L env G) = denOuts μ cd es cv r
   | [], _, _, _, _ => rfl
   | e :: es, hst, pre, rest, hG => by
       simp only [List.all_cons, Bool.and_eq_true] at hst
@@ -1203,8 +1212,8 @@ theorem compOuts_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) {
 theorem liftOuts_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}
     (ht : Tied (Bound μ cd L env G lo hi) cv ci) :
     ∀ (es : List E), es.all (fun e => loose e (strict lo hi e)) = true →
-      ∀ (pre rest : List Node), G = pre ++ ((compOuts μ true es ci sz pre.length).2 ++ rest) →
-        (compOuts μ true es ci sz pre.length).1.map (den μ cd L env G) = (denOuts μ cd es cv r).map (· % μ)
+      ∀ (pre rest : List Kernel.Node), G = pre ++ ((compOuts μ true es ci sz pre.length).2 ++ rest) →
+        (compOuts μ true es ci sz pre.length).1.map (Kernel.den μ cd L env G) = (denOuts μ cd es cv r).map (· % μ)
   | [], _, _, _, _ => rfl
   | e :: es, hst, pre, rest, hG => by
       simp only [List.all_cons, Bool.and_eq_true] at hst
@@ -1235,51 +1244,58 @@ theorem untup_tup : ∀ (k : Nat) (l : List Nat), l.length = k → untup k (tup 
     it carries kept, every number of turns is that many steps. `D` is the
     step, and `Inv` what holds of the state before each and after: that the
     components the kernel keeps as residues are residues. -/
-theorem turns_ok {cd : Call} {Lb : Loops} {nodes : List Node} {next : List Nat} {k size : Nat} {κ : List Nat}
+theorem turns_ok {cd : Call} {Lb : Kernel.Loops} {nodes : List Kernel.Node} {next : List Nat} {k size : Nat} {κ : List Nat}
     (Inv : List Nat → Prop) (D : Nat → List Nat → List Nat)
     (hturn : ∀ (t : Nat) (σ : List Nat), σ.length = k → Inv σ →
-      turn μ cd Lb nodes next size t (σ ++ κ) = D t σ ++ κ ∧ (D t σ).length = k ∧ Inv (D t σ)) :
+      Kernel.wturn μ cd Lb nodes next size t (σ ++ κ) = D t σ ++ κ ∧ (D t σ).length = k ∧ Inv (D t σ)) :
     ∀ (n : Nat) (s : Tup k), Inv (untup k s) →
-      turns μ cd Lb nodes next size n (untup k s ++ κ) = untup k (iterate n s fun t s => tup k (D t (untup k s))) ++ κ ∧
+      Kernel.wturns μ cd Lb nodes next size n (untup k s ++ κ) = untup k (iterate n s fun t s => tup k (D t (untup k s))) ++ κ ∧
         Inv (untup k (iterate n s fun t s => tup k (D t (untup k s))))
   | 0, _, hf => ⟨rfl, hf⟩
   | n + 1, s, hf => by
       obtain ⟨ht, hl, hd⟩ := hturn (n + 1) (untup k s) (untup_length k s) hf
       have ih := turns_ok Inv D hturn n (tup k (D (n + 1) (untup k s))) (by rw [untup_tup k _ hl]; exact hd)
       rw [untup_tup k _ hl] at ih
-      rw [turns, ht]
+      rw [Kernel.wturns, ht]
       exact ih
 
 /-- A residue: a field node's value. -/
-theorem res_lt [Modulus μ] {cd : Call} {L : Loops} {env : Env} {G : List Node} (hs : inOrder G 0 G = true)
-    {x : Nat} (h : resAt G x = true) : den μ cd L env G x < μ := by
+theorem res_lt [Modulus μ] {cd : Call} {L : Kernel.Loops} {env : Kernel.Env} {G : List Kernel.Node} (hs : inOrder G 0 G = true)
+    {x : Nat} (h : resAt G x = true) : Kernel.den μ cd L env G x < μ := by
   have hP : 0 < μ := Modulus.pos
   unfold resAt at h
-  cases hn : nodeAt G x with
+  cases hn : Kernel.nodeAt G x with
   | none => simp [hn] at h
   | some n =>
     have hf : residueNode n = true := by simpa [hn] using h
     have hb := inOrder_at G 0 x n hs hn
     rw [Nat.zero_add] at hb
-    cases n <;> first | (simp [residueNode] at hf; done) | skip
-    all_goals try simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
-    all_goals first
-      | rw [den_input μ cd L env G hn]
-      | rw [den_const μ cd L env G hn]
-      | rw [den_add μ cd L env G hn hb.1 hb.2]
-      | rw [den_mul μ cd L env G hn hb.1 hb.2]
-      | rw [den_neg μ cd L env G hn hb]
-      | rw [den_ofWord μ cd L env G hn hb]
-      | rw [den_var μ cd L env G hn]
-      | rw [den_pick μ cd L env G hn]
-      | rw [den_loop μ cd L env G hn hb.1.1 (belowB_sound _ hb.1.2)]
-    all_goals exact Nat.mod_lt _ hP
+    cases n with
+    | loop b count init ainit out =>
+      cases out <;> first | (simp [residueNode] at hf; done) | skip
+      cases ainit <;> first | (simp [readsB] at hb; done) | skip
+      simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
+      rw [Kernel.den_loop μ cd L env G hn hb.1.1 (belowB_sound _ hb.1.2)]
+      exact Nat.mod_lt _ hP
+    | _ =>
+      first | (simp [residueNode] at hf; done) | skip
+      all_goals try simp only [readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
+      all_goals first
+        | rw [Kernel.den_input μ cd L env G hn]
+        | rw [Kernel.den_const μ cd L env G hn]
+        | rw [Kernel.den_add μ cd L env G hn hb.1 hb.2]
+        | rw [Kernel.den_mul μ cd L env G hn hb.1 hb.2]
+        | rw [Kernel.den_neg μ cd L env G hn hb]
+        | rw [Kernel.den_ofWord μ cd L env G hn hb]
+        | rw [Kernel.den_var μ cd L env G hn]
+        | rw [Kernel.den_pick μ cd L env G hn]
+      all_goals exact Nat.mod_lt _ hP
 
 /-- The nodes a body leaves for the components kept as residues have
     residues for values. -/
-theorem field_lt [Modulus μ] {cd : Call} {L : Loops} {env : Env} {G : List Node} (hs : inOrder G 0 G = true) :
+theorem field_lt [Modulus μ] {cd : Call} {L : Kernel.Loops} {env : Kernel.Env} {G : List Kernel.Node} (hs : inOrder G 0 G = true) :
     ∀ (ws : List Bool) (l : List Nat), residues G ws l = true →
-      ∀ i, ws.getD i false = false → nth (l.map (den μ cd L env G)) i < μ
+      ∀ i, ws.getD i false = false → nth (l.map (Kernel.den μ cd L env G)) i < μ
   | _, [], _, _, _ => (Modulus.pos (μ := μ))
   | ws, x :: l, h, i, hw => by
       simp only [residues, Bool.and_eq_true, Bool.or_eq_true] at h
@@ -1298,26 +1314,26 @@ theorem nth?_nth : ∀ (l r : List Nat) (i : Nat), i < l.length → nth? (l ++ r
 
 /-- A parameter of a loop's body is its component of the state: as it is
     where the kernel keeps a word, and as a residue where it keeps one. -/
-theorem param_den {cd : Call} {Lb : Loops} (ws : List Bool) (k m : Nat) (nodes : List Node) (τ : List Nat) (t : Nat) {j : Nat}
+theorem param_den {cd : Call} {Lb : Kernel.Loops} (ws : List Bool) (k m : Nat) (nodes : List Kernel.Node) (τ : List Nat) (t : Nat) {j : Nat}
     (hj : j < τ.length) :
-    den μ cd Lb (loopEnv τ.length τ t) ((List.range' 0 τ.length).map (param ws k m) ++ nodes) j =
+    Kernel.den μ cd Lb (Kernel.wloopEnv τ.length τ t) ((List.range' 0 τ.length).map (param ws k m) ++ nodes) j =
       cond (isWord ws k m j) (nth τ j) (nth τ j % μ) := by
   have hat := block_at (param ws k m) τ.length 0 [] nodes j hj
   simp only [List.nil_append, List.length_nil, Nat.zero_add] at hat
   cases hw : isWord ws k m j
-  · rw [show param ws k m j = Node.var j by simp [param, hw]] at hat
-    rw [den_var μ cd _ _ _ hat]
-    simp [loopEnv, Nat.ne_of_lt hj]
-  · rw [show param ws k m j = Node.wvar j by simp [param, hw]] at hat
-    rw [den_wvar μ cd _ _ _ hat]
-    simp [loopEnv, Nat.ne_of_lt hj]
+  · rw [show param ws k m j = Kernel.Node.var j by simp [param, hw]] at hat
+    rw [Kernel.den_var μ cd _ _ _ hat]
+    simp [Kernel.wloopEnv, Kernel.loopEnv, Nat.ne_of_lt hj]
+  · rw [show param ws k m j = Kernel.Node.wvar j by simp [param, hw]] at hat
+    rw [Kernel.den_wvar μ cd _ _ _ hat]
+    simp [Kernel.wloopEnv, Kernel.loopEnv, Nat.ne_of_lt hj]
 
 /-- The parameters of a body are tied to the state `σ` as it is, while its
     components kept as residues are residues, to what is carried as words,
     `ω`, as it is, and to what is carried as residues, `κ`, by its residue. -/
-theorem params_tied [Modulus μ] {cd : Call} {Lb : Loops} (ws : List Bool) (nodes : List Node) (σ ω κ : List Nat) (t : Nat)
+theorem params_tied [Modulus μ] {cd : Call} {Lb : Kernel.Loops} (ws : List Bool) (nodes : List Kernel.Node) (σ ω κ : List Nat) (t : Nat)
     (hσ : ∀ i, i < σ.length → ws.getD i false = false → nth σ i < μ) :
-    Tied (Bound μ cd Lb (loopEnv (σ ++ (ω ++ κ.map (· % μ))).length (σ ++ (ω ++ κ.map (· % μ))) t)
+    Tied (Bound μ cd Lb (Kernel.wloopEnv (σ ++ (ω ++ κ.map (· % μ))).length (σ ++ (ω ++ κ.map (· % μ))) t)
         ((List.range' 0 (σ ++ (ω ++ κ.map (· % μ))).length).map (param ws σ.length ω.length) ++ nodes)
         (σ.length + ω.length) (σ.length + ω.length + κ.length))
       (puts .nil 0 (σ ++ (ω ++ κ))) (puts .nil 0 (List.range' 0 (σ ++ (ω ++ κ.map (· % μ))).length)) := by
@@ -1419,26 +1435,26 @@ theorem loopTup_eq (μ : Nat) (cd : Call) (F : Fns) (k n : Nat) (init : List E) 
     number of its body, how many arguments it takes and how many results
     it gives: the body is one of the kernel's, before body `nb`, and on
     that many arguments it gives what `F` says, that many results. -/
-def Known (μ : Nat) (cd : Call) (Bs : List Body) (F : Fns) (fs : List (Nat × Nat × Nat)) (nb : Nat) : Prop :=
-  ∀ i k a, hasDef fs i k a = true → i < nb ∧ ∃ B, bodyAt Bs i = some B ∧
-    ∀ xs, xs.length = k → applied μ cd (loopsBelow μ cd Bs i) B.nodes B.next xs = F i xs ∧ (F i xs).length = a
+def Known (μ : Nat) (cd : Call) (Bs : List Kernel.Body) (F : Fns) (fs : List (Nat × Nat × Nat)) (nb : Nat) : Prop :=
+  ∀ i k a, hasDef fs i k a = true → i < nb ∧ ∃ nodes next, Kernel.bodyAt Bs i = some (.plain nodes next) ∧
+    ∀ xs, xs.length = k → Kernel.wapplied μ cd (Kernel.loopsBelow μ cd Bs i) nodes next xs = F i xs ∧ (F i xs).length = a
 
-theorem Known.nil (μ : Nat) (cd : Call) (Bs : List Body) (F : Fns) (nb : Nat) : Known μ cd Bs F [] nb :=
+theorem Known.nil (μ : Nat) (cd : Call) (Bs : List Kernel.Body) (F : Fns) (nb : Nat) : Known μ cd Bs F [] nb :=
   fun _ _ _ h => by simp [hasDef] at h
 
-theorem Known.mono {cd : Call} {Bs : List Body} {F : Fns} {fs : List (Nat × Nat × Nat)} {nb nb' : Nat}
+theorem Known.mono {cd : Call} {Bs : List Kernel.Body} {F : Fns} {fs : List (Nat × Nat × Nat)} {nb nb' : Nat}
     (h : Known μ cd Bs F fs nb) (hle : nb ≤ nb') : Known μ cd Bs F fs nb' :=
   fun i k a hd => ⟨Nat.lt_of_lt_of_le (h i k a hd).1 hle, (h i k a hd).2⟩
 
 /-- A function's parameters, words, are tied to its arguments. -/
-theorem args_tied [Modulus μ] {cd : Call} {L : Loops} (nodes : List Node) (xs : List Nat) :
-    Tied (Bound μ cd L (callEnv xs) ((List.range' 0 xs.length).map Node.wvar ++ nodes) 0 0)
+theorem args_tied [Modulus μ] {cd : Call} {L : Kernel.Loops} (nodes : List Kernel.Node) (xs : List Nat) :
+    Tied (Bound μ cd L (Kernel.wcallEnv xs) ((List.range' 0 xs.length).map Kernel.Node.wvar ++ nodes) 0 0)
       (puts .nil 0 xs) (puts .nil 0 (List.range' 0 xs.length)) := by
   refine (Tied.nil _).puts 0 (by simp) fun j hj => ?_
-  have hat := block_at Node.wvar xs.length 0 [] nodes j hj
+  have hat := block_at Kernel.Node.wvar xs.length 0 [] nodes j hj
   simp only [List.nil_append, List.length_nil, Nat.zero_add] at hat
-  have hd : den μ cd L (callEnv xs) ((List.range' 0 xs.length).map Node.wvar ++ nodes) j = nth xs j := by
-    rw [den_wvar μ cd _ _ _ hat]; rfl
+  have hd : Kernel.den μ cd L (Kernel.wcallEnv xs) ((List.range' 0 xs.length).map Kernel.Node.wvar ++ nodes) j = nth xs j := by
+    rw [Kernel.den_wvar μ cd _ _ _ hat]; rfl
   rw [Nat.zero_add, nth_range' _ _ _ hj, Nat.zero_add]
   exact ⟨by simp only [List.length_append, List.length_map, List.length_range']; omega, by rw [hd], fun _ => hd⟩
 
@@ -1449,15 +1465,15 @@ theorem args_tied [Modulus μ] {cd : Call} {L : Loops} (nodes : List Node) (xs :
 theorem compAsked_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) {cv ci : Trie Nat}
     (ht : Tied (Bound μ cd L env G lo hi) cv ci) (outs : List E) (ho : outs.all (strict lo hi) = true) :
     ∀ (l : List (E × List Nat)), l.all (fun q => strict lo hi q.1) = true →
-      ∀ (pre rest : List Node), G = pre ++ ((compAsked μ l outs ci sz pre.length).nodes ++ rest) →
-        (compAsked μ l outs ci sz pre.length).outs.map (den μ cd L env G) = denOuts μ cd outs cv r ∧
-          outcomeOf μ cd L env G (compAsked μ l outs ci sz pre.length).outs
-            (compAsked μ l outs ci sz pre.length).requires
+      ∀ (pre rest : List Kernel.Node), G = pre ++ ((compAsked μ l outs ci sz pre.length).nodes ++ rest) →
+        (compAsked μ l outs ci sz pre.length).outs.map (Kernel.den μ cd L env G) = denOuts μ cd outs cv r ∧
+          Kernel.outcomeOf μ cd L env G (compAsked μ l outs ci sz pre.length).outs
+            (Kernel.upReqs (compAsked μ l outs ci sz pre.length).requires)
             = asks (l.map fun q => (q.1.den μ cd cv r, q.2)) (.returns (denOuts μ cd outs cv r))
   | [], _, pre, rest, hG => by
       simp only [compAsked] at hG ⊢
       have h := compOuts_ok hs hr ht outs ho pre rest hG
-      exact ⟨h, by rw [outcomeOf, h]; rfl⟩
+      exact ⟨h, by rw [Kernel.outcomeOf_nil, h]; rfl⟩
   | (c, data) :: l, hl, pre, rest, hG => by
       simp only [List.all_cons, Bool.and_eq_true] at hl
       simp only [compAsked, List.append_assoc] at hG ⊢
@@ -1465,7 +1481,7 @@ theorem compAsked_ok [Modulus μ] (hs : inOrder G 0 G = true) (hr : env sz = r) 
       have hb := compAsked_ok hs hr ht outs ho l hl.2 (pre ++ (comp μ c ci sz pre.length).2) rest
         (by rw [List.length_append, List.append_assoc]; exact hG)
       rw [List.length_append] at hb
-      exact ⟨hb.1, by simp only [outcomeOf, vc, hb.2, List.map, asks, Outcome.require]⟩
+      exact ⟨hb.1, by simp only [Kernel.outcomeOf_cons, vc, hb.2, List.map, asks, Outcome.require]⟩
 
 theorem asks_append (l l' : List (Nat × List Nat)) (X : Outcome) : asks (l ++ l') X = asks l (asks l' X) := by
   induction l with
@@ -1554,22 +1570,22 @@ theorem side_next (μ : Nat) (cd : Call) (F : Fns) (ctx : Trie Nat) (d r : Nat) 
 /-- BODY. The nodes of a body that passes compute it, loops and all: what
     it returns where no requirement fails, and what a call of it does. -/
 theorem Prog.comp_ok [Modulus μ] (cd : Call) :
-    ∀ (p : Prog) (L : Loops) (N : Nat) (F : Fns) (fs : List (Nat × Nat × Nat)) (env : Env) (G : List Node)
-      (Bs : List Body) (sz r lo hi : Nat),
-      L = loopsBelow μ cd Bs N → inOrder G 0 G = true → env sz = r →
+    ∀ (p : Prog) (L : Kernel.Loops) (N : Nat) (F : Fns) (fs : List (Nat × Nat × Nat)) (env : Kernel.Env) (G : List Kernel.Node)
+      (Bs : List Kernel.Body) (sz r lo hi : Nat),
+      L = Kernel.loopsBelow μ cd Bs N → inOrder G 0 G = true → env sz = r →
       ∀ (cv ci : Trie Nat) (d : Nat), Tied (Bound μ cd L env G lo hi) cv ci →
-      ∀ (pre rest : List Node) (bpre brest : List Body),
+      ∀ (pre rest : List Kernel.Node) (bpre brest : List Kernel.Body),
         Known μ cd Bs F fs bpre.length → p.ok μ lo hi bpre.length fs = true →
         G = pre ++ ((p.comp μ ci d sz pre.length bpre.length).nodes ++ rest) →
         Bs = bpre ++ ((p.comp μ ci d sz pre.length bpre.length).bodies ++ brest) →
         bpre.length + (p.comp μ ci d sz pre.length bpre.length).bodies.length ≤ N →
-        (p.comp μ ci d sz pre.length bpre.length).outs.map (Adder.den μ cd L env G) = p.den μ cd F cv d r ∧
-          outcomeOf μ cd L env G (p.comp μ ci d sz pre.length bpre.length).outs
-            (p.comp μ ci d sz pre.length bpre.length).requires = p.out μ cd F cv d r
+        (p.comp μ ci d sz pre.length bpre.length).outs.map (Kernel.den μ cd L env G) = p.den μ cd F cv d r ∧
+          Kernel.outcomeOf μ cd L env G (p.comp μ ci d sz pre.length bpre.length).outs
+            (Kernel.upReqs (p.comp μ ci d sz pre.length bpre.length).requires) = p.out μ cd F cv d r
   | .ret outs, L, N, F, fs, env, G, Bs, sz, r, lo, hi, _, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, _, hok, hG, _, _ => by
       simp only [Prog.comp, Prog.den, Prog.out, Prog.ok] at hG hok ⊢
       have h := compOuts_ok hs hr ht outs hok pre rest hG
-      exact ⟨h, by rw [outcomeOf, h]⟩
+      exact ⟨h, by rw [Kernel.outcomeOf_nil, h]⟩
   | .let_ a b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, hLN, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, hK, hok, hG, hB, hN => by
       simp only [Prog.comp, Prog.den, Prog.out, Prog.ok, Bool.and_eq_true, List.append_assoc] at hG hB hN hok ⊢
       obtain ⟨la, va⟩ := Adder.comp_ok hs hr a cv ci ht hok.1 pre _ hG
@@ -1588,7 +1604,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         (by rw [List.length_append, List.append_assoc]; exact hG) (by rw [List.length_append]; exact hB)
         (by rw [List.length_append]; exact hN)
       rw [List.length_append] at hb
-      exact ⟨hb.1, by simp only [outcomeOf, vc, hb.2, Outcome.require]⟩
+      exact ⟨hb.1, by simp only [Kernel.outcomeOf_cons, vc, hb.2, Outcome.require]⟩
   -- A choice: its nodes are its sides' requirements under their tests,
   -- which ask what the side taken asks (`asks_side`).
   | .choice ne t a b, L, N, F, fs, env, G, Bs, sz, r, lo, hi, _, hs, hr, cv, ci, d, ht, pre, rest, bpre, brest, _, hok, hG,
@@ -1610,18 +1626,18 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         List.length_cons] at hG hB hN ⊢
       obtain ⟨fb, hfb⟩ : ∃ fb, fb = Prog.comp μ body (puts .nil 0 (List.range' 0 k)) k k k bpre.length := ⟨_, rfl⟩
       rw [← hfb] at hG hB hN hidx hbs hrest ⊢
-      have hat : bodyAt Bs idx = some ⟨(List.range' 0 k).map Node.wvar ++ fb.nodes, fb.outs⟩ := by
+      have hat : Kernel.bodyAt Bs idx = some (.plain ((List.range' 0 k).map Kernel.Node.wvar ++ fb.nodes) fb.outs) := by
         rw [hB, ← List.append_assoc, hidx, ← List.length_append]
         exact bodyAt_append _ _ _
       -- The body on arguments `xs`, with the bodies before it for its own loops and calls.
       have hfn : ∀ xs : List Nat, xs.length = k →
-          applied μ cd (loopsBelow μ cd Bs idx) ((List.range' 0 k).map Node.wvar ++ fb.nodes) fb.outs xs =
+          Kernel.wapplied μ cd (Kernel.loopsBelow μ cd Bs idx) ((List.range' 0 k).map Kernel.Node.wvar ++ fb.nodes) fb.outs xs =
             body.den μ cd F (puts .nil 0 xs) k 0 := by
         intro xs hx
         subst hx hfb
-        have ih := (Prog.comp_ok cd body (loopsBelow μ cd Bs idx) idx F fs (callEnv xs) _ Bs xs.length 0 0 0 rfl hbs
+        have ih := (Prog.comp_ok cd body (Kernel.loopsBelow μ cd Bs idx) idx F fs (Kernel.wcallEnv xs) _ Bs xs.length 0 0 0 rfl hbs
           (by show nth xs xs.length = 0; exact nth_ge xs _ (Nat.le_refl _)) _ _ xs.length (args_tied _ xs)
-          ((List.range' 0 xs.length).map Node.wvar) [] bpre _ hK hbody
+          ((List.range' 0 xs.length).map Kernel.Node.wvar) [] bpre _ hK hbody
           (by simp) (by rw [List.length_map, List.length_range']; exact hB)
           (by rw [List.length_map, List.length_range']; exact Nat.le_of_eq hidx.symm)).1
         rw [List.length_map, List.length_range'] at ih
@@ -1631,13 +1647,13 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         intro i k' a hd
         simp only [hasDef, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hd
         rcases hd with ⟨⟨rfl, rfl⟩, rfl⟩ | hd
-        · refine ⟨Nat.lt_succ_self _, _, hat, fun xs hx => ?_⟩
+        · refine ⟨Nat.lt_succ_self _, _, _, hat, fun xs hx => ?_⟩
           have hsame : (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) idx xs =
               body.den μ cd F (puts .nil 0 xs) k 0 := by simp [Fns.and]
           rw [hsame, ← hfn xs hx]
-          exact ⟨rfl, by simp [applied]⟩
-        · obtain ⟨hlt, B, hB', hxs⟩ := hK i k' a hd
-          refine ⟨by omega, B, hB', fun xs hx => ?_⟩
+          exact ⟨rfl, by simp [Kernel.wapplied]⟩
+        · obtain ⟨hlt, bn, bx, hB', hxs⟩ := hK i k' a hd
+          refine ⟨by omega, bn, bx, hB', fun xs hx => ?_⟩
           have hne : Nat.beq i idx = false := by
             rw [Bool.eq_false_iff]; intro h; exact absurd (Nat.eq_of_beq_eq_true h) (by omega)
           have hother : (F.and idx fun xs => body.den μ cd F (puts .nil 0 xs) k 0) i xs = F i xs := by
@@ -1645,7 +1661,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           rw [hother]
           exact hxs xs hx
       have hb := Prog.comp_ok cd rest' L N _ _ env G Bs sz r lo hi hLN hs hr cv ci d ht pre rest
-        (bpre ++ (fb.bodies ++ [⟨(List.range' 0 k).map Node.wvar ++ fb.nodes, fb.outs⟩])) brest
+        (bpre ++ (fb.bodies ++ [.plain ((List.range' 0 k).map Kernel.Node.wvar ++ fb.nodes) fb.outs])) brest
         (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc, ← hidx]; exact hK')
         (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc, ← hidx]; exact hrest)
         (by simp only [List.length_append, List.length_singleton, ← Nat.add_assoc]; exact hG)
@@ -1664,30 +1680,30 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       have hσl := denOuts_length μ cd args cv r
       generalize compOuts μ false args ci sz pre.length = ra at hG hB hN hσ ⊢
       generalize denOuts μ cd args cv r = xs at hσ hσl ⊢
-      obtain ⟨hlt, B, hBat, hxs⟩ := hK idx args.length m hdef
+      obtain ⟨hlt, bn, bx, hBat, hxs⟩ := hK idx args.length m hdef
       obtain ⟨hF, hFl⟩ := hxs xs hσl
-      have hnode : ∀ j, j < m → nodeAt G (pre.length + ra.2.length + j) = some (Node.wcall idx ra.1 j) := by
+      have hnode : ∀ j, j < m → Kernel.nodeAt G (pre.length + ra.2.length + j) = some (wcallNode idx ra.1 j) := by
         intro j hj
         rw [hG, ← List.append_assoc, show pre.length + ra.2.length = (pre ++ ra.2).length by simp,
-          show Node.wcall idx ra.1 j = Node.wcall idx ra.1 (0 + j) by rw [Nat.zero_add]]
+          show wcallNode idx ra.1 j = wcallNode idx ra.1 (0 + j) by rw [Nat.zero_add]]
         exact block_at _ _ 0 _ _ j hj
-      have hres : ∀ j, j < m → Adder.den μ cd L env G (pre.length + ra.2.length + j) = nth (F idx xs) j := by
+      have hres : ∀ j, j < m → Kernel.den μ cd L env G (pre.length + ra.2.length + j) = nth (F idx xs) j := by
         intro j hj
         have hat := hnode j hj
         have hb := inOrder_at G 0 _ _ hs hat
         simp only [Nat.zero_add, readsB] at hb
-        rw [den_wcall μ cd L env G hat (belowB_sound _ hb), hσ, hLN, calledBelow_at μ cd hBat N (by omega), hF]
+        rw [Kernel.den_wcall μ cd L env G hat (belowB_sound _ hb), hσ, hLN, Kernel.calledBelow_at μ cd hBat N (by omega), hF]
       have htied : Tied (Bound μ cd L env G lo hi) (puts cv d (F idx xs))
           (puts ci d (List.range' (pre.length + ra.2.length) m)) :=
         ht.puts d (by rw [List.length_range', hFl]) fun j hj => by
           have hj' : j < m := by rwa [hFl] at hj
           rw [nth_range' _ _ _ hj']
           exact ⟨nodeAt_within _ _ _ (hnode j hj'), by rw [hres j hj'], fun _ => hres j hj'⟩
-      have e : (pre ++ (ra.2 ++ (List.range' 0 m).map (Node.wcall idx ra.1))).length = pre.length + ra.2.length + m := by
+      have e : (pre ++ (ra.2 ++ (List.range' 0 m).map (wcallNode idx ra.1))).length = pre.length + ra.2.length + m := by
         simp only [List.length_append, List.length_map, List.length_range']
         omega
       have hb := Prog.comp_ok cd rest' L N F fs env G Bs sz r lo hi hLN hs hr _ _ (d + m) htied
-        (pre ++ (ra.2 ++ (List.range' 0 m).map (Node.wcall idx ra.1))) rest bpre brest hK hrest
+        (pre ++ (ra.2 ++ (List.range' 0 m).map (wcallNode idx ra.1))) rest bpre brest hK hrest
         (by rw [e]; simp only [List.append_assoc]; exact hG) (by rw [e]; exact hB) (by rw [e]; exact hN)
       rw [e] at hb
       exact hb
@@ -1729,7 +1745,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       have hri : ri.1.length = init.length := by rw [← hσl, ← hσ, List.length_map]
       -- The loop's nodes: one for each component of the state it ends in.
       have hnode : ∀ j, j < init.length + cw.length + cr.length →
-          nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + j) =
+          Kernel.nodeAt G (q.length + rv.2.length + rc.2.length + ri.2.length + j) =
             some (result ws init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1)) j) := by
         intro j hj
         rw [hG, ← List.append_assoc rc.2, ← List.append_assoc rv.2, ← List.append_assoc q,
@@ -1755,17 +1771,17 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           (init.length + cw.length + cr.length) (init.length + cw.length + cr.length)
           (init.length + cw.length + cr.length) bpre.length := ⟨_, rfl⟩
       rw [← hfb] at hB hbs hlen hfield
-      have hbody_at : bodyAt Bs bpre.length =
-          some ⟨(List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes,
-            fb.outs ++ List.range' init.length (cw.length + cr.length)⟩ := by rw [hB]; exact bodyAt_append _ _ _
+      have hbody_at : Kernel.bodyAt Bs bpre.length =
+          some (.plain ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
+            (fb.outs ++ List.range' init.length (cw.length + cr.length))) := by rw [hB]; exact bodyAt_append _ _ _
       -- The loops this body sees are those of the bodies before it; it holds no loop of its own.
-      have hLb : ∀ t τ, L bpre.length t τ = turns μ cd (loopsBelow μ cd Bs bpre.length) _ _ _ t τ := fun t τ => by
+      have hLb : ∀ t τ, L.wturned bpre.length t τ = Kernel.wturns μ cd (Kernel.loopsBelow μ cd Bs bpre.length) _ _ _ t τ := fun t τ => by
         rw [hLN]
-        exact loopsBelow_at μ cd hbody_at N (by omega) t τ
-      generalize hLbdef : loopsBelow μ cd Bs bpre.length = Lb at hLb
+        exact Kernel.loopsBelow_at μ cd hbody_at N (by omega) t τ
+      generalize hLbdef : Kernel.loopsBelow μ cd Bs bpre.length = Lb at hLb
       have hturn : ∀ (t : Nat) (σ : List Nat), σ.length = init.length →
           (∀ i, i < σ.length → ws.getD i false = false → nth σ i < μ) →
-          turn μ cd Lb ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
+          Kernel.wturn μ cd Lb ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
               (fb.outs ++ List.range' init.length (cw.length + cr.length)) (init.length + cw.length + cr.length) t
               (σ ++ (ω ++ κ.map (· % μ))) =
             body.den μ cd F (puts .nil 0 (σ ++ (ω ++ κ))) (init.length + cw.length + cr.length) t ++ (ω ++ κ.map (· % μ)) ∧
@@ -1782,7 +1798,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           (init.length + cw.length + cr.length) bpre.length).nodes σ ω κ t hf
         rw [hτ, hl, hωl, hκl] at htied
         have ih := (Prog.comp_ok cd body Lb bpre.length F fs _ _ Bs (init.length + cw.length + cr.length) t
-          (init.length + cw.length) (init.length + cw.length + cr.length) hLbdef.symm hbs (by simp [loopEnv]) _ _
+          (init.length + cw.length) (init.length + cw.length + cr.length) hLbdef.symm hbs (by simp [Kernel.wloopEnv, Kernel.loopEnv]) _ _
           (init.length + cw.length + cr.length) htied
           ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length)) []
           bpre _ hK hbody (by simp)
@@ -1790,9 +1806,9 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
           (by rw [simple_bodies body _ _ _ _ _ hsimple]; exact Nat.le_refl _)).1
         simp only [List.length_map, List.length_range'] at ih
         refine ⟨?_, by rw [← ih, List.length_map, hlen], fun i _ hw => by rw [← ih]; exact field_lt hbs ws _ hfield i hw⟩
-        rw [turn, List.map_append, ih]
+        rw [Kernel.wturn, List.map_append, ih]
         congr 1
-        have := map_range' (Adder.den μ cd Lb (loopEnv (init.length + cw.length + cr.length) (σ ++ (ω ++ κ.map (· % μ))) t) _)
+        have := map_range' (Kernel.den μ cd Lb (Kernel.wloopEnv (init.length + cw.length + cr.length) (σ ++ (ω ++ κ.map (· % μ))) t) _)
           (ω ++ κ.map (· % μ)) init.length fun j hj => by
             have hj' : init.length + j < (σ ++ (ω ++ κ.map (· % μ))).length := by
               simp only [List.length_append, List.length_map] at hj ⊢
@@ -1827,7 +1843,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
         hturn turnsN (tup init.length σ₀) (by rw [untup_tup _ _ hσl]; exact hσ₀)
       rw [untup_tup _ _ hσl] at hturns
       have hloop : ∀ j, j < init.length →
-          Adder.den μ cd L env G (q.length + rv.2.length + rc.2.length + ri.2.length + j) =
+          Kernel.den μ cd L env G (q.length + rv.2.length + rc.2.length + ri.2.length + j) =
             nth (loopEnd init.length turnsN σ₀ (ω ++ κ)
               fun c t => body.den μ cd F c (init.length + cw.length + cr.length) t) j := by
         intro j hj
@@ -1838,7 +1854,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
             unfold isWord; rw [decide_eq_true hj]; exact hw
           simp only [result, hiw, cond_false] at hat
           simp only [Nat.zero_add, result, hiw, cond_false, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
-          rw [den_loop μ cd L env G hat hb.1.1 (belowB_sound _ hb.1.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
+          rw [Kernel.den_loop μ cd L env G hat hb.1.1 (belowB_sound _ hb.1.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
             hLb]
           simp only [List.length_append, List.length_range', hlen, ← Nat.add_assoc]
           rw [hturns, nth_append_left _ _ _ (by rw [untup_length]; exact hj)]
@@ -1847,7 +1863,7 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
             unfold isWord; rw [decide_eq_true hj]; exact hw
           simp only [result, hiw, cond_true] at hat
           simp only [Nat.zero_add, result, hiw, cond_true, readsB, Bool.and_eq_true, decide_eq_true_eq] at hb
-          rw [den_wloop μ cd L env G hat hb.1 (belowB_sound _ hb.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
+          rw [Kernel.den_wloop μ cd L env G hat hb.1 (belowB_sound _ hb.2), vn, List.map_append, List.map_append, hσ, hω, hκ,
             hLb]
           simp only [List.length_append, List.length_range', hlen, ← Nat.add_assoc]
           rw [hturns, nth_append_left _ _ _ (by rw [untup_length]; exact hj)]
@@ -1869,8 +1885,8 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
       have hb := Prog.comp_ok cd rest' L N F fs env G Bs sz r lo hi hLN hs hr _ _ (d + init.length) htied
         (q ++ (rv.2 ++ (rc.2 ++ (ri.2 ++ (List.range' 0 (init.length + cw.length + cr.length)).map
           (result ws init.length cw.length bpre.length rn.1 (ri.1 ++ (rv.1 ++ rc.1))))))) rest
-        (bpre ++ [⟨(List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes,
-          fb.outs ++ List.range' init.length (cw.length + cr.length)⟩]) brest
+        (bpre ++ [.plain ((List.range' 0 (init.length + cw.length + cr.length)).map (param ws init.length cw.length) ++ fb.nodes)
+          (fb.outs ++ List.range' init.length (cw.length + cr.length))]) brest
         (by rw [List.length_append, List.length_singleton]; exact hK.mono (Nat.le_succ _))
         (by rw [List.length_append, List.length_singleton]; exact hrest)
         (by rw [e, List.length_append, List.length_singleton]; simp only [List.append_assoc]; exact hG)
@@ -1883,38 +1899,49 @@ theorem Prog.comp_ok [Modulus μ] (cd : Call) :
 /-! ### The kernel of a function -/
 
 /-- A kernel that is these nodes, with these outputs, requirements and loop
-    bodies, and this modulus. -/
-def kernelOf (μ : Nat) (f : Flat) : K (List V) := fun s =>
-  (f.outs.map V.mk,
-    { s with rev := f.nodes.reverse ++ s.rev, count := s.count + f.nodes.length,
-             bodies := s.bodies ++ f.bodies, requires := f.requires.reverse ++ s.requires, modulus := μ })
-
-theorem compile_kernelOf (μ : Nat) (f : Flat) :
-    compile (kernelOf μ f) = ⟨f.nodes, f.outs, f.bodies, f.requires, μ⟩ := by
-  simp [compile, kernelOf, List.map_map, Function.comp_def]
+    bodies, and this modulus: of `Kernel.lean`'s language, as it is written
+    here, with nothing of `Lang.lean` between. -/
+def kernelOf (μ : Nat) (f : Flat) : Kernel.Compiled := ⟨f.nodes, f.outs, f.bodies, Kernel.upReqs f.requires, μ⟩
 
 /-- The kernel a function's body compiles to. -/
-def Prog.kernel (μ : Nat) (p : Prog) : K (List V) := kernelOf μ (p.comp μ .nil 0 0 0 0)
+def Prog.kernel (μ : Nat) (p : Prog) : Kernel.Compiled := kernelOf μ (p.comp μ .nil 0 0 0 0)
+
+/-- A contract of functions read: each kernel under its selector. -/
+abbrev Kernel.Functions := List (Nat × Kernel.Compiled)
+
+/-- What a call of such a contract does: what the first function with the
+    call's selector does, and a revert with no data if no function has it. -/
+def Kernel.dispatchOf : Kernel.Functions → Call → Outcome
+  | [], _ => .reverts []
+  | (sel, k) :: rest, cd => if selector cd = sel then k.outcome cd else Kernel.dispatchOf rest cd
+
+theorem Kernel.dispatchOf_skip {sel : Nat} {k : Kernel.Compiled} {rest : Kernel.Functions} {cd : Call}
+    (h : selector cd ≠ sel) : Kernel.dispatchOf ((sel, k) :: rest) cd = Kernel.dispatchOf rest cd := by
+  simp [Kernel.dispatchOf, h]
+
+theorem Kernel.dispatchOf_hit {sel : Nat} {k : Kernel.Compiled} {rest : Kernel.Functions} {cd : Call}
+    (h : selector cd = sel) : Kernel.dispatchOf ((sel, k) :: rest) cd = k.outcome cd := by
+  simp [Kernel.dispatchOf, h]
+
+theorem Kernel.dispatchOf_none (cd : Call) : Kernel.dispatchOf [] cd = .reverts [] := rfl
 
 theorem plain_ok (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
-    denote (p.kernel μ) cd = p.den μ cd noFns .nil 0 0 ∧ outcome (p.kernel μ) cd = p.out μ cd noFns .nil 0 0 := by
+    (p.kernel μ).denote cd = p.den μ cd noFns .nil 0 0 ∧ (p.kernel μ).outcome cd = p.out μ cd noFns .nil 0 0 := by
   simp only [Prog.checked, Bool.and_eq_true, decide_eq_true_eq] at hs
   have : Modulus μ := ⟨hs.1.2, hs.2⟩
-  unfold denote outcome Prog.kernel
-  rw [compile_kernelOf]
-  exact Prog.comp_ok cd p _ (p.comp μ .nil 0 0 0 0).bodies.length noFns [] noEnv _ (p.comp μ .nil 0 0 0 0).bodies 0 0 0 0
+  exact Prog.comp_ok (μ := μ) cd p _ (p.comp μ .nil 0 0 0 0).bodies.length noFns [] Kernel.noEnv _ (p.comp μ .nil 0 0 0 0).bodies 0 0 0 0
     rfl hs.1.1.1 rfl .nil .nil 0 (Tied.nil _) [] [] [] [] (Known.nil μ cd _ _ _) hs.1.1.2 (by simp) (by simp) (by simp)
 
 /-- PLAIN. The kernel of a function's body computes the body: what its
     theorem about bytecode says of the kernel, it says of the function. -/
 theorem denote_plain (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
-    denote (p.kernel μ) cd = p.den μ cd noFns .nil 0 0 :=
+    (p.kernel μ).denote cd = p.den μ cd noFns .nil 0 0 :=
   (plain_ok μ cd p hs).1
 
 /-- The same for a body that may revert: a call of its kernel does what a
     call of the body does. -/
 theorem outcome_plain (μ : Nat) (cd : Call) (p : Prog) (hs : p.checked μ = true) :
-    outcome (p.kernel μ) cd = p.out μ cd noFns .nil 0 0 :=
+    (p.kernel μ).outcome cd = p.out μ cd noFns .nil 0 0 :=
   (plain_ok μ cd p hs).2
 
 end Adder

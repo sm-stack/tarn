@@ -16,7 +16,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.twoWaysPlain.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.twoWaysPlain.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 110
@@ -482,7 +482,7 @@ def srcBody0 : List Node := [.wvar 0, .wvar 1, .num 0x0, .op .eq [0, 2], .num 0x
 
 def srcNext0 : List Nat := [17]
 
-theorem srcAt0 : bodyAt ((compile Control.twoWaysPlain.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
+theorem srcAt0 : bodyAt Control.twoWaysPlain.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.op .eq [0, 2])) (.node (some (.op .eq [0, 6])) (.node (some (.ite 11 13 14)) .nil .nil) .nil) (.node (some (.op .eq [0, 10])) .nil .nil)) (.node (some (.op .add [1, 4])) (.node (some (.op .mul [1, 8])) (.node (some (.ite 3 5 16)) .nil .nil) .nil) (.node (some (.op .xor [1, 12])) .nil .nil))) (.node (some (.num 0x0)) (.node (some (.num 0x1)) (.node (some (.num 0x3)) (.node (some (.ite 7 9 15)) .nil .nil) .nil) (.node (some (.num 0x5)) .nil .nil)) (.node (some (.num 0x1)) (.node (some (.num 0x2)) .nil .nil) (.node (some (.op .not [1])) .nil .nil))))
@@ -522,7 +522,7 @@ theorem bnext0 : fnOk μ srcB0 bfactT0 19 out0 srcNext0 lowNext0 [18] = true := 
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], [([], 0)], [(0, inv0, out0, 0)]⟩
 
-theorem rels0 (cd : Call) : Rels μ cd ((compile Control.twoWaysPlain.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd Control.twoWaysPlain.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
 theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
@@ -530,16 +530,16 @@ theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
     arguments that are related within the bounds, as many as it takes,
     related results. -/
 theorem fnRel0 (cd : Call) :
-    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd ((compile Control.twoWaysPlain.kernel).bodies.map upBody) 0) inv0 out0
+    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd Control.twoWaysPlain.kernel.bodies 0) inv0 out0
       (.plain lowBody0 lowNext0) (.plain srcBody0 srcNext0) :=
   fn_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0
 
-theorem rels1 (cd : Call) : Rels μ cd ((compile Control.twoWaysPlain.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd Control.twoWaysPlain.kernel.bodies lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.fn rfl rfl lowAt0 srcAt0 (fnRel0 cd))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Control.twoWaysPlain.kernel).bodies.map upBody)) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Control.twoWaysPlain.kernel.bodies) :=
   loops_rel (rels1 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
@@ -547,7 +547,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 7, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.twoWaysPlain.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.twoWaysPlain.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -559,28 +559,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 8 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 8 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 8 (compile Control.twoWaysPlain.kernel).outs ctx.outs [7] = true := by
+theorem outs_ok : outsOk μ src factT 8 Control.twoWaysPlain.kernel.outs ctx.outs [7] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 8 (compile Control.twoWaysPlain.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 8 (downReqs Control.twoWaysPlain.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.twoWaysPlain.kernel).modulus cd (Adder.loopsOf (compile Control.twoWaysPlain.kernel).modulus cd (compile Control.twoWaysPlain.kernel).bodies) Adder.noEnv (compile Control.twoWaysPlain.kernel).nodes (compile Control.twoWaysPlain.kernel).outs (compile Control.twoWaysPlain.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.twoWaysPlain.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.twoWaysPlain.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.twoWaysPlain.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.twoWaysPlain.kernel)]
+  rw [show upReqs (downReqs Control.twoWaysPlain.kernel.requires) = Control.twoWaysPlain.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Control.twoWaysPlain.kernel).outs.map (Adder.den (compile Control.twoWaysPlain.kernel).modulus cd (Adder.loopsOf (compile Control.twoWaysPlain.kernel).modulus cd (compile Control.twoWaysPlain.kernel).bodies) Adder.noEnv (compile Control.twoWaysPlain.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Control.twoWaysPlain.kernel cd) := by
   have h := runs cd
-  rw [show (compile Control.twoWaysPlain.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Control.twoWaysPlain.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

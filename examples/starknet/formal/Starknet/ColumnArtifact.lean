@@ -141,7 +141,7 @@ abbrev μ : Nat := 3618502788666131213697322783095070105623107215331596699973092
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Starknet.pedersenPointsXChecked.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Starknet.pedersenPointsXChecked.kernel.modulus = μ := by decide +kernel
 
 /-- The kernel of words the code was laid out from. -/
 def lowNodes : List Node := [
@@ -1845,7 +1845,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 2051, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Starknet.pedersenPointsXChecked.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Starknet.pedersenPointsXChecked.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -1866,35 +1866,36 @@ theorem facts3 : Covered μ frame src ctx factT 1200 1542 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 1542 :=
   (facts0.append (facts1.append (facts2.append facts3)))
 
-theorem outs_ok : outsOk μ src factT 1542 (compile Starknet.pedersenPointsXChecked.kernel).outs ctx.outs [1541] = true := by
+theorem outs_ok : outsOk μ src factT 1542 Starknet.pedersenPointsXChecked.kernel.outs ctx.outs [1541] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 1542 (compile Starknet.pedersenPointsXChecked.kernel).requires reqs [2, 6] = true := by
+theorem reqs_ok : reqsOk μ src factT 1542 (downReqs Starknet.pedersenPointsXChecked.kernel.requires) reqs [2, 6] = true := by
   decide +kernel
 
 /-- The same, as what a call with this selector does to the contract: the
     kernel of words does what the source kernel does. -/
 theorem entry (cd : Call) (e : selector cd = 0x5ed86d5c)
     (m : Machine) (h : StateOk μ cd noLoops noEnv lowNodes s m) :
-    Reaches cd code m (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) := by
+    Reaches cd code m (dispatchOf [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) := by
   have h' := fn cd m h
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Starknet.pedersenPointsXChecked.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Starknet.pedersenPointsXChecked.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok] at h'
-  rw [dispatch_hit e]
-  unfold outcome
-  rw [modulus_ok, ← outcome_src μ cd (compile Starknet.pedersenPointsXChecked.kernel)]
+  rw [dispatchOf_hit e]
+  rw [show upReqs (downReqs Starknet.pedersenPointsXChecked.kernel.requires) = Starknet.pedersenPointsXChecked.kernel.requires from by decide +kernel] at h'
+  unfold Adder.Kernel.Compiled.outcome
+  rw [modulus_ok]
   exact h'
 
 end F0
 
 theorem none (cd : Call) (e0 : selector cd ≠ 0x5ed86d5c) (m : Machine)
-    (h : Reaches cd code m (.reverts [])) : Reaches cd code m (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) := by
-  rw [dispatch_skip e0, dispatch_none]
+    (h : Reaches cd code m (.reverts [])) : Reaches cd code m (dispatchOf [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) := by
+  rw [dispatchOf_skip e0, dispatchOf_none]
   exact h
 
 /-- The dispatcher and the functions, put together. -/
 theorem run (cd : Call) :
-    Runs cd ctxD.code (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) :=
+    Runs cd ctxD.code (dispatchOf [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) :=
   have h := start_ok μ cd noLoops noEnv dnodes
   (seg_sound ctxD_ok pro h fun _ g0 =>
   (forkVal_sound ctxD_ok test0 g0
@@ -1906,7 +1907,7 @@ theorem run (cd : Call) :
 /-- On every calldata the code does what the contract says: what the function
     with the call's selector does, and a revert if there is none. -/
 theorem runs (cd : Call) :
-    Runs cd code (dispatch [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) :=
+    Runs cd code (dispatchOf [(0x5ed86d5c, Starknet.pedersenPointsXChecked.kernel)] cd) :=
   run cd
 
 end

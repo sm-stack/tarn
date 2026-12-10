@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Hashes.climb8.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Hashes.climb8.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 530
@@ -276,7 +276,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 198, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Hashes.climb8.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Hashes.climb8.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -288,28 +288,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 145 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 145 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 145 (compile Hashes.climb8.kernel).outs ctx.outs [144] = true := by
+theorem outs_ok : outsOk μ src factT 145 Hashes.climb8.kernel.outs ctx.outs [144] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 145 (compile Hashes.climb8.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 145 (downReqs Hashes.climb8.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Hashes.climb8.kernel).modulus cd (Adder.loopsOf (compile Hashes.climb8.kernel).modulus cd (compile Hashes.climb8.kernel).bodies) Adder.noEnv (compile Hashes.climb8.kernel).nodes (compile Hashes.climb8.kernel).outs (compile Hashes.climb8.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Hashes.climb8.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Hashes.climb8.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Hashes.climb8.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Hashes.climb8.kernel)]
+  rw [show upReqs (downReqs Hashes.climb8.kernel.requires) = Hashes.climb8.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Hashes.climb8.kernel).outs.map (Adder.den (compile Hashes.climb8.kernel).modulus cd (Adder.loopsOf (compile Hashes.climb8.kernel).modulus cd (compile Hashes.climb8.kernel).bodies) Adder.noEnv (compile Hashes.climb8.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Hashes.climb8.kernel cd) := by
   have h := runs cd
-  rw [show (compile Hashes.climb8.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Hashes.climb8.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

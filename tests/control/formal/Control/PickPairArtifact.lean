@@ -16,7 +16,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.pickPair.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.pickPair.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 108
@@ -397,7 +397,7 @@ def srcBody0 : List Node := [.wvar 0, .wvar 1, .op .div [0, 1], .num 0x0, .op .l
 
 def srcNext0 : List Nat := [2, 4]
 
-theorem srcAt0 : bodyAt ((compile Control.pickPair.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
+theorem srcAt0 : bodyAt Control.pickPair.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.num 0x0)) .nil .nil) .nil) (.node (some (.op .div [0, 1])) (.node (some (.op .lt [3, 1])) .nil .nil) .nil))
@@ -434,7 +434,7 @@ def srcBody1 : List Node := [.wvar 0, .wvar 1, .wvar 2, .call 0 [1, 2] [] (.word
 
 def srcNext1 : List Nat := [6, 8]
 
-theorem srcAt1 : bodyAt ((compile Control.pickPair.kernel).bodies.map upBody) 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
+theorem srcAt1 : bodyAt Control.pickPair.kernel.bodies 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
 
 def srcBodyT1 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.call 0 [1, 2] [] (.word 0))) (.node (some (.num 0x1)) .nil .nil) .nil) (.node (some (.op .add [1, 2])) .nil .nil)) (.node (some (.wvar 2)) (.node (some (.call 0 [1, 2] [] (.word 1))) (.node (some (.ite 0 4 7)) .nil .nil) .nil) (.node (some (.ite 0 3 5)) .nil .nil)))
@@ -467,7 +467,7 @@ theorem bfacts1__ok : Covered μ frame1 srcB1 lowB1 bfactT1 0 10 :=
 theorem bnext1 : fnOk μ srcB1 bfactT1 10 out1 srcNext1 lowNext1 [7, 9] = true := by
   decide +kernel
 
-theorem rels0 (cd : Call) : Rels μ cd ((compile Control.pickPair.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd Control.pickPair.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
 theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
@@ -475,11 +475,11 @@ theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
     arguments that are related within the bounds, as many as it takes,
     related results. -/
 theorem fnRel0 (cd : Call) :
-    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd ((compile Control.pickPair.kernel).bodies.map upBody) 0) inv0 out0
+    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd Control.pickPair.kernel.bodies 0) inv0 out0
       (.plain lowBody0 lowNext0) (.plain srcBody0 srcNext0) :=
   fn_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0
 
-theorem rels1 (cd : Call) : Rels μ cd ((compile Control.pickPair.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd Control.pickPair.kernel.bodies lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.fn rfl rfl lowAt0 srcAt0 (fnRel0 cd))
 
 theorem lowAt1 : bodyAt lowBodies 1 = some (.plain lowBody1 lowNext1) := rfl
@@ -488,16 +488,16 @@ theorem lowAt1 : bodyAt lowBodies 1 = some (.plain lowBody1 lowNext1) := rfl
     arguments that are related within the bounds, as many as it takes,
     related results. -/
 theorem fnRel1 (cd : Call) :
-    FnRel μ cd (loopsBelow μ cd lowBodies 1) (loopsBelow μ cd ((compile Control.pickPair.kernel).bodies.map upBody) 1) inv1 out1
+    FnRel μ cd (loopsBelow μ cd lowBodies 1) (loopsBelow μ cd Control.pickPair.kernel.bodies 1) inv1 out1
       (.plain lowBody1 lowNext1) (.plain srcBody1 srcNext1) :=
   fn_rel (F := frame1) srcB1_ok lowB1_ok (seen_rel 1 (rels1 cd)) bfacts1__ok bnext1
 
-theorem rels2 (cd : Call) : Rels μ cd ((compile Control.pickPair.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 2 :=
+theorem rels2 (cd : Call) : Rels μ cd Control.pickPair.kernel.bodies lowBodies frame.invs frame.fns 2 :=
   Rels.succ (rels1 cd) (EntryRel.fn rfl rfl lowAt1 srcAt1 (fnRel1 cd))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Control.pickPair.kernel).bodies.map upBody)) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Control.pickPair.kernel.bodies) :=
   loops_rel (rels2 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
@@ -505,7 +505,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 16, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.pickPair.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.pickPair.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -517,21 +517,22 @@ theorem facts0 : Covered μ frame src ctx factT 0 13 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 13 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 13 (compile Control.pickPair.kernel).outs ctx.outs [12] = true := by
+theorem outs_ok : outsOk μ src factT 13 Control.pickPair.kernel.outs ctx.outs [12] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 13 (compile Control.pickPair.kernel).requires reqs [11] = true := by
+theorem reqs_ok : reqsOk μ src factT 13 (downReqs Control.pickPair.kernel.requires) reqs [11] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.pickPair.kernel).modulus cd (Adder.loopsOf (compile Control.pickPair.kernel).modulus cd (compile Control.pickPair.kernel).bodies) Adder.noEnv (compile Control.pickPair.kernel).nodes (compile Control.pickPair.kernel).outs (compile Control.pickPair.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.pickPair.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.pickPair.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.pickPair.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.pickPair.kernel)]
+  rw [show upReqs (downReqs Control.pickPair.kernel.requires) = Control.pickPair.kernel.requires from by decide +kernel] at h
   exact h
 
 end

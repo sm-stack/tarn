@@ -42,8 +42,6 @@ def upEnv (env : Adder.Env) : Env := ⟨env, fun _ => []⟩
 
 def upBody (B : Adder.Body) : Body := ⟨B.nodes.map upNode, B.next, [], [], none⟩
 
-def upReqs (reqs : List (Nat × List Nat)) : List Req := reqs.map fun p => .nonzero p.1 p.2 []
-
 /-- A kernel of `Lang.lean` as one of this language. -/
 def up (k : Adder.Compiled) : Compiled :=
   { nodes := k.nodes.map upNode, outs := k.outs, bodies := k.bodies.map upBody, requires := upReqs k.requires,

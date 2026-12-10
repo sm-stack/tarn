@@ -16,7 +16,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Calldata.hornerChecked.by4.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Calldata.hornerChecked.by4.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 321
@@ -307,7 +307,7 @@ def srcBody0 : List Node := [.var 0, .wvar 1, .var 2, .mul 0 2, .read 1, .ofWord
 
 def srcNext0 : List Nat := [24, 26, 2]
 
-theorem srcAt0 : bodyAt ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
+theorem srcAt0 : bodyAt Calldata.hornerChecked.by4.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.wvar 1)) (.node (some (.mul 0 2)) (.node (some (.num 0x20)) (.node (some (.mul 12 2)) .nil .nil) (.node (some (.ofWord 22)) .nil .nil)) (.node (some (.ofWord 10)) (.node (some (.num 0x20)) .nil .nil) .nil)) (.node (some (.ofWord 4)) (.node (some (.mul 6 2)) (.node (some (.ofWord 16)) .nil .nil) (.node (some (.num 0x20)) .nil .nil)) (.node (some (.num 0x20)) (.node (some (.mul 18 2)) .nil .nil) .nil))) (.node (some (.var 2)) (.node (some (.read 1)) (.node (some (.op .sub [1, 7])) (.node (some (.read 14)) .nil .nil) (.node (some (.add 21 23)) .nil .nil)) (.node (some (.add 9 11)) (.node (some (.op .sub [14, 19])) .nil .nil) .nil)) (.node (some (.add 3 5)) (.node (some (.read 8)) (.node (some (.add 15 17)) .nil .nil) (.node (some (.op .sub [20, 25])) .nil .nil)) (.node (some (.op .sub [8, 13])) (.node (some (.read 20)) .nil .nil) .nil))))
@@ -347,7 +347,7 @@ def srcBody1 : List Node := [.var 0, .wvar 1, .var 2, .mul 0 2, .read 1, .ofWord
 
 def srcNext1 : List Nat := [6, 8, 2]
 
-theorem srcAt1 : bodyAt ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody) 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
+theorem srcAt1 : bodyAt Calldata.hornerChecked.by4.kernel.bodies 1 = some (.plain srcBody1 srcNext1) := by decide +kernel
 
 def srcBodyT1 : Trie Node :=
   (.node (some (.var 0)) (.node (some (.wvar 1)) (.node (some (.mul 0 2)) (.node (some (.num 0x20)) .nil .nil) .nil) (.node (some (.ofWord 4)) .nil .nil)) (.node (some (.var 2)) (.node (some (.read 1)) (.node (some (.op .sub [1, 7])) .nil .nil) .nil) (.node (some (.add 3 5)) .nil .nil)))
@@ -384,25 +384,25 @@ theorem bnext1 : bodyOk μ srcB1 bfactT1 9 inv1 srcNext1 lowNext1 [6, 8, 3] = tr
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], [(inv0, 0), (inv1, 1)], []⟩
 
-theorem rels0 (cd : Call) : Rels μ cd ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd Calldata.hornerChecked.by4.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
 theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
 /-- Body 0 of the kernel of words against the source's, for any number of turns. -/
-theorem rels1 (cd : Call) : Rels μ cd ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd Calldata.hornerChecked.by4.kernel.bodies lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.loop rfl rfl lowAt0 srcAt0
     (body_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0))
 
 theorem lowAt1 : bodyAt lowBodies 1 = some (.plain lowBody1 lowNext1) := rfl
 
 /-- Body 1 of the kernel of words against the source's, for any number of turns. -/
-theorem rels2 (cd : Call) : Rels μ cd ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 2 :=
+theorem rels2 (cd : Call) : Rels μ cd Calldata.hornerChecked.by4.kernel.bodies lowBodies frame.invs frame.fns 2 :=
   Rels.succ (rels1 cd) (EntryRel.loop rfl rfl lowAt1 srcAt1
     (body_rel (F := frame1) srcB1_ok lowB1_ok (LoopsRel.nil _ _) bfacts1__ok bnext1))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody)) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Calldata.hornerChecked.by4.kernel.bodies) :=
   loops_rel (rels2 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
@@ -410,7 +410,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 38, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Calldata.hornerChecked.by4.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Calldata.hornerChecked.by4.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -422,21 +422,22 @@ theorem facts0 : Covered μ frame src ctx factT 0 32 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 32 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 32 (compile Calldata.hornerChecked.by4.kernel).outs ctx.outs [31] = true := by
+theorem outs_ok : outsOk μ src factT 32 Calldata.hornerChecked.by4.kernel.outs ctx.outs [31] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 32 (compile Calldata.hornerChecked.by4.kernel).requires reqs [3, 6, 9, 14, 16, 22] = true := by
+theorem reqs_ok : reqsOk μ src factT 32 (downReqs Calldata.hornerChecked.by4.kernel.requires) reqs [3, 6, 9, 14, 16, 22] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Calldata.hornerChecked.by4.kernel).modulus cd (Adder.loopsOf (compile Calldata.hornerChecked.by4.kernel).modulus cd (compile Calldata.hornerChecked.by4.kernel).bodies) Adder.noEnv (compile Calldata.hornerChecked.by4.kernel).nodes (compile Calldata.hornerChecked.by4.kernel).outs (compile Calldata.hornerChecked.by4.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Calldata.hornerChecked.by4.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Calldata.hornerChecked.by4.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Calldata.hornerChecked.by4.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Calldata.hornerChecked.by4.kernel)]
+  rw [show upReqs (downReqs Calldata.hornerChecked.by4.kernel.requires) = Calldata.hornerChecked.by4.kernel.requires from by decide +kernel] at h
   exact h
 
 set_option linter.defProp false in

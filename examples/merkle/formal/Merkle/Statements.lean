@@ -39,11 +39,11 @@ namespace Merkle
 /-! The modulus of each kernel here is `P`, the one a kernel has when it
     names none (`Compiled` in `Lang.lean`); none of them reduces by it. -/
 
-example : (compile verify.kernel).modulus = P := rfl
-example : (compile verifyChecked.kernel).modulus = P := rfl
-example : (compile pair.kernel).modulus = P := rfl
-example : (compile verifyAt.kernel).modulus = P := rfl
-example : (compile stepAt.kernel).modulus = P := rfl
+example : verify.kernel.modulus = P := rfl
+example : verifyChecked.kernel.modulus = P := rfl
+example : pair.kernel.modulus = P := rfl
+example : verifyAt.kernel.modulus = P := rfl
+example : stepAt.kernel.modulus = P := rfl
 
 /-- The bytes compiled from the function `verify`. -/
 def verifyCode : List Nat := VerifyArtifact.code
@@ -79,7 +79,7 @@ def pairCode : List Nat := PairArtifact.code
 /-- On every call the code returns the hash of the two argument words, the
     smaller first. -/
 theorem pair_bytecode (cd : Call) : Returns cd pairCode [pair cd (cd 4) (cd 36)] := by
-  have h : Returns cd pairCode (denote pair.kernel cd) := PairArtifact.returns cd
+  have h : Returns cd pairCode (pair.kernel.denote cd) := PairArtifact.returns cd
   rwa [pair.denote] at h
 
 /-- info: 'Merkle.pair_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -107,7 +107,7 @@ def stepAtCode : List Nat := StepAtArtifact.code
     order the lowest bit of the third gives. -/
 theorem stepAt_bytecode (cd : Call) :
     Returns cd stepAtCode [stepAt cd (cd 4) (cd 36) (cd 68)] := by
-  have h : Returns cd stepAtCode (denote stepAt.kernel cd) := StepAtArtifact.returns cd
+  have h : Returns cd stepAtCode (stepAt.kernel.denote cd) := StepAtArtifact.returns cd
   rwa [stepAt.denote] at h
 
 /-- info: 'Merkle.stepAt_bytecode' depends on axioms: [propext, Quot.sound] -/

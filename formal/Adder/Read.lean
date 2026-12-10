@@ -10,11 +10,11 @@ list of numbers or an `Outcome`, declares
                after the call itself if the function takes it first
     f.link     that body is the function, by unfolding alone, with the
                modulus the function's field arithmetic names
-    f.kernel   the kernel its nodes are
+    f.kernel   the kernel its nodes are, of `Kernel.lean`
     f.ordered  those nodes read only earlier nodes
-    f.denote   `denote f.kernel cd = f (cd 4) (cd 36) …`, or for a function
+    f.denote   `f.kernel.denote cd = f (cd 4) (cd 36) …`, or for a function
                that returns an `Outcome`,
-    f.outcome  `outcome f.kernel cd = f (cd 4) (cd 36) …`
+    f.outcome  `f.kernel.outcome cd = f (cd 4) (cd 36) …`
 
 so that a theorem about `f.kernel`'s bytecode becomes one about `f`.
 
@@ -1623,11 +1623,11 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
       kernel_rfl $link : ∀ $cd : Adder.Call, $meaning $m $cd $expr Adder.noFns Adder.Trie.nil 0 0 = $value))
   -- Where the kernel did not finish, that is said once.
   if (← get).messages.hasErrors then return false
-  elabCommand (← `(def $kernel : Adder.K (List Adder.V) := Adder.Prog.kernel $m $expr))
+  elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Prog.kernel $m $expr))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Prog.checked $m $expr = true := by decide +kernel))
-  let (meant, proved, what) ← if kind == .outcome || kind == .may then pure (← `(Adder.outcome), ← `(Adder.outcome_plain), part `outcome)
-    else pure (← `(Adder.denote), ← `(Adder.denote_plain), part `denote)
+  let (meant, proved, what) ← if kind == .outcome || kind == .may then pure (← `(Adder.Kernel.Compiled.outcome), ← `(Adder.outcome_plain), part `outcome)
+    else pure (← `(Adder.Kernel.Compiled.denote), ← `(Adder.denote_plain), part `denote)
   -- Of a `do` function the theorem says what a call of it does: `Outcome.of`.
   let tied ← if kind == .may then
       `(($proved $m $cd $expr $checked).trans

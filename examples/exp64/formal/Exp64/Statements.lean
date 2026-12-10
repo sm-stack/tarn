@@ -48,7 +48,7 @@ open Adder
 namespace Exp64
 
 /-! The modulus is the default `P`; the function computes on words alone. -/
-example : (compile powChecked.kernel).modulus = P := rfl
+example : powChecked.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `powChecked`. -/
 def powCode : List Nat := PowArtifact.code
@@ -58,7 +58,7 @@ def powCode : List Nat := PowArtifact.code
     `pow` does, after the requirements of solc's decoder. -/
 theorem pow_bytecode (cd : Call) :
     Runs cd powCode (powChecked cd) := by
-  have h : Runs cd powCode (outcome powChecked.kernel cd) := PowArtifact.runs cd
+  have h : Runs cd powCode (powChecked.kernel.outcome cd) := PowArtifact.runs cd
   rwa [powChecked.outcome] at h
 
 /-- info: 'Exp64.pow_bytecode' depends on axioms: [propext, Quot.sound] -/

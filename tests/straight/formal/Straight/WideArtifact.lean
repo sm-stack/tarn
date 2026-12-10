@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Straight.wide.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Straight.wide.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 778
@@ -294,7 +294,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 239, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Straight.wide.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Straight.wide.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -306,28 +306,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 202 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 202 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 202 (compile Straight.wide.kernel).outs ctx.outs [201] = true := by
+theorem outs_ok : outsOk μ src factT 202 Straight.wide.kernel.outs ctx.outs [201] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 202 (compile Straight.wide.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 202 (downReqs Straight.wide.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Straight.wide.kernel).modulus cd (Adder.loopsOf (compile Straight.wide.kernel).modulus cd (compile Straight.wide.kernel).bodies) Adder.noEnv (compile Straight.wide.kernel).nodes (compile Straight.wide.kernel).outs (compile Straight.wide.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Straight.wide.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Straight.wide.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Straight.wide.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Straight.wide.kernel)]
+  rw [show upReqs (downReqs Straight.wide.kernel.requires) = Straight.wide.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Straight.wide.kernel).outs.map (Adder.den (compile Straight.wide.kernel).modulus cd (Adder.loopsOf (compile Straight.wide.kernel).modulus cd (compile Straight.wide.kernel).bodies) Adder.noEnv (compile Straight.wide.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Straight.wide.kernel cd) := by
   have h := runs cd
-  rw [show (compile Straight.wide.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Straight.wide.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

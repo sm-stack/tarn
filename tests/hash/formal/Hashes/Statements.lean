@@ -43,11 +43,11 @@ namespace Hashes
 /-! The modulus of each kernel here is `P`, the one a kernel has when it
     names none (`Compiled` in `Lang.lean`); none of them reduces by it. -/
 
-example : (compile climb.kernel).modulus = P := rfl
-example : (compile climb8.kernel).modulus = P := rfl
-example : (compile chain3.kernel).modulus = P := rfl
-example : (compile leaf4.kernel).modulus = P := rfl
-example : (compile leaf4.placing.walk.kernel).modulus = P := rfl
+example : climb.kernel.modulus = P := rfl
+example : climb8.kernel.modulus = P := rfl
+example : chain3.kernel.modulus = P := rfl
+example : leaf4.kernel.modulus = P := rfl
+example : leaf4.placing.walk.kernel.modulus = P := rfl
 
 /-- The bytes compiled from the function `climb`. -/
 def climbCode : List Nat := ClimbArtifact.code
@@ -69,7 +69,7 @@ def climb8Code : List Nat := Climb8Artifact.code
     argument words. -/
 theorem climb8_bytecode (cd : Call) :
     Returns cd climb8Code [climb8 cd (cd 4) (cd 36) (cd 68) (cd 100) (cd 132)] := by
-  have h : Returns cd climb8Code (denote climb8.kernel cd) := Climb8Artifact.returns cd
+  have h : Returns cd climb8Code (climb8.kernel.denote cd) := Climb8Artifact.returns cd
   rwa [climb8.denote] at h
 
 /-- info: 'Hashes.climb8_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -83,7 +83,7 @@ def chain3Code : List Nat := Chain3Artifact.code
     argument words. -/
 theorem chain3_bytecode (cd : Call) :
     Returns cd chain3Code [chain3 cd (cd 4) (cd 36)] := by
-  have h : Returns cd chain3Code (denote chain3.kernel cd) := Chain3Artifact.returns cd
+  have h : Returns cd chain3Code (chain3.kernel.denote cd) := Chain3Artifact.returns cd
   rwa [chain3.denote] at h
 
 /-- info: 'Hashes.chain3_bytecode' depends on axioms: [propext, Quot.sound] -/

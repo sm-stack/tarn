@@ -57,9 +57,9 @@ example : (compile words).modulus = P := rfl
 example : (compile log2).modulus = P := rfl
 example : (compile ints).modulus = P := rfl
 example : (compile checked).modulus = P := rfl
-example : (compile mulDivPlain.kernel).modulus = P := rfl
-example : (compile gf128Mul.kernel).modulus = P := rfl
-example : (compile gf128MulBits.kernel).modulus = P := rfl
+example : mulDivPlain.kernel.modulus = P := rfl
+example : gf128Mul.kernel.modulus = P := rfl
+example : gf128MulBits.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `mulDiv`. -/
 def mulDivCode : List Nat := MulDivArtifact.code
@@ -136,7 +136,7 @@ def mulDivPlainCode : List Nat := MulDivPlainArtifact.code
     words is: the function as it is written, with no kernel between. -/
 theorem mulDivPlain_bytecode (cd : Call) :
     Runs cd mulDivPlainCode (mulDivPlain (cd 4) (cd 36) (cd 68)) := by
-  have h : Runs cd mulDivPlainCode (outcome mulDivPlain.kernel cd) := MulDivPlainArtifact.runs cd
+  have h : Runs cd mulDivPlainCode (mulDivPlain.kernel.outcome cd) := MulDivPlainArtifact.runs cd
   rwa [mulDivPlain.outcome] at h
 
 /-- info: 'Math.mulDivPlain_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -149,7 +149,7 @@ def gf128Code : List Nat := Gf128Artifact.code
 /-- On every call the code returns the word `gf128Mul` gives for the two
     argument words. -/
 theorem gf128_bytecode (cd : Call) : Returns cd gf128Code [gf128Mul (cd 4) (cd 36)] := by
-  have h : Returns cd gf128Code (denote gf128Mul.kernel cd) := Gf128Artifact.returns cd
+  have h : Returns cd gf128Code (gf128Mul.kernel.denote cd) := Gf128Artifact.returns cd
   rwa [gf128Mul.denote] at h
 
 /-- info: 'Math.gf128_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -163,7 +163,7 @@ def gf128BitsCode : List Nat := Gf128BitsArtifact.code
     argument words. -/
 theorem gf128Bits_bytecode (cd : Call) :
     Returns cd gf128BitsCode [gf128MulBits (cd 4) (cd 36)] := by
-  have h : Returns cd gf128BitsCode (denote gf128MulBits.kernel cd) := Gf128BitsArtifact.returns cd
+  have h : Returns cd gf128BitsCode (gf128MulBits.kernel.denote cd) := Gf128BitsArtifact.returns cd
   rwa [gf128MulBits.denote] at h
 
 /-- info: 'Math.gf128Bits_bytecode' depends on axioms: [propext, Quot.sound] -/

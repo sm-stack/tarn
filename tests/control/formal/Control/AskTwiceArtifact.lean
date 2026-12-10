@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.askTwice.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.askTwice.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 39
@@ -109,7 +109,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 13, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.askTwice.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.askTwice.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -121,21 +121,22 @@ theorem facts0 : Covered μ frame src ctx factT 0 10 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 10 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 10 (compile Control.askTwice.kernel).outs ctx.outs [9] = true := by
+theorem outs_ok : outsOk μ src factT 10 Control.askTwice.kernel.outs ctx.outs [9] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 10 (compile Control.askTwice.kernel).requires reqs [3, 8] = true := by
+theorem reqs_ok : reqsOk μ src factT 10 (downReqs Control.askTwice.kernel.requires) reqs [3, 8] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.askTwice.kernel).modulus cd (Adder.loopsOf (compile Control.askTwice.kernel).modulus cd (compile Control.askTwice.kernel).bodies) Adder.noEnv (compile Control.askTwice.kernel).nodes (compile Control.askTwice.kernel).outs (compile Control.askTwice.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.askTwice.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.askTwice.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.askTwice.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.askTwice.kernel)]
+  rw [show upReqs (downReqs Control.askTwice.kernel.requires) = Control.askTwice.kernel.requires from by decide +kernel] at h
   exact h
 
 end

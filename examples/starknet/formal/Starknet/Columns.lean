@@ -49,6 +49,6 @@ plain_kernel pedersenPointsXChecked
 
 /-- The contract: that function under the selector of `compute(uint256)`,
     and a revert under any other, as the contract deployed does. -/
-def column : Contract := [(0x5ed86d5c, pedersenPointsXChecked.kernel)]
+def column : Kernel.Functions := [(0x5ed86d5c, pedersenPointsXChecked.kernel)]
 
 end Starknet

@@ -57,7 +57,7 @@ namespace Sphincs
 /-! The kernel's modulus is `P`, the one a kernel has when it names none
     (`Compiled` in `Lang.lean`); it does not reduce by it. -/
 
-example : (compile verify.kernel).modulus = P := rfl
+example : verify.kernel.modulus = P := rfl
 
 /-- The bytes compiled from the function `verify`: its checks, and the
     code of `accepts`, `layer8`, `forsTree` and `chainBlock`, each once. -/
@@ -70,7 +70,7 @@ def verifyCode : List Nat := VerifyArtifact.code
     returns the word `accepts` gives, 1 or 0. -/
 theorem verify_bytecode (cd : Call) :
     Runs cd verifyCode (verify cd (cd 4) (cd 36) (cd 68) (cd 100)) := by
-  have h : Runs cd verifyCode (outcome verify.kernel cd) := VerifyArtifact.runs cd
+  have h : Runs cd verifyCode (verify.kernel.outcome cd) := VerifyArtifact.runs cd
   rwa [verify.outcome] at h
 
 /-- info: 'Sphincs.verify_bytecode' depends on axioms: [propext, Quot.sound] -/

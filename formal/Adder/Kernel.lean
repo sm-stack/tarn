@@ -243,6 +243,16 @@ def firstFailure (L : Loops) (g : List Node) (vals : List Nat) (avals : List (Li
     | some d => some d
     | none => firstFailure L g vals avals reqs
 
+/-- Requirements that ask only that a node is not zero, each with the
+    bytes to revert with: all a kernel of words asks. -/
+def upReqs (reqs : List (Nat × List Nat)) : List Req := reqs.map fun p => .nonzero p.1 p.2 []
+
+/-- Such requirements again as pairs; of any other, nothing. -/
+def downReqs : List Req → List (Nat × List Nat)
+  | [] => []
+  | .nonzero r data _ :: reqs => (r, data) :: downReqs reqs
+  | _ :: reqs => downReqs reqs
+
 /-- A body: its nodes; the nodes that are the next words and the next
     arrays of a loop's state, or a function's results; what it asks; and,
     for a loop, the node that says this turn is the last. -/
@@ -338,6 +348,10 @@ structure Compiled where
 
 def Compiled.outcome (k : Compiled) (cd : Call) : Outcome :=
   outcomeOf k.modulus cd (loopsOf k.modulus cd k.bodies) noEnv k.nodes k.outs k.requires
+
+/-- The words of a kernel's outputs, where it asks nothing. -/
+def Compiled.denote (k : Compiled) (cd : Call) : List Nat :=
+  k.outs.map (den k.modulus cd (loopsOf k.modulus cd k.bodies) noEnv k.nodes)
 
 /-! ### Every run that can fail is asked about
 

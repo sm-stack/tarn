@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.sideAsk.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.sideAsk.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 65
@@ -175,7 +175,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 22, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.sideAsk.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.sideAsk.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -187,21 +187,22 @@ theorem facts0 : Covered μ frame src ctx factT 0 15 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 15 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 15 (compile Control.sideAsk.kernel).outs ctx.outs [14] = true := by
+theorem outs_ok : outsOk μ src factT 15 Control.sideAsk.kernel.outs ctx.outs [14] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 15 (compile Control.sideAsk.kernel).requires reqs [11, 12] = true := by
+theorem reqs_ok : reqsOk μ src factT 15 (downReqs Control.sideAsk.kernel.requires) reqs [11, 12] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.sideAsk.kernel).modulus cd (Adder.loopsOf (compile Control.sideAsk.kernel).modulus cd (compile Control.sideAsk.kernel).bodies) Adder.noEnv (compile Control.sideAsk.kernel).nodes (compile Control.sideAsk.kernel).outs (compile Control.sideAsk.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.sideAsk.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.sideAsk.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.sideAsk.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.sideAsk.kernel)]
+  rw [show upReqs (downReqs Control.sideAsk.kernel.requires) = Control.sideAsk.kernel.requires from by decide +kernel] at h
   exact h
 
 end

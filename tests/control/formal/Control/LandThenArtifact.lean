@@ -16,7 +16,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.landThen.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.landThen.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 68
@@ -162,7 +162,7 @@ def srcBody0 : List Node := [.wvar 0, .wvar 1, .op .add [0, 1], .op .sub [0, 1]]
 
 def srcNext0 : List Nat := [2, 3]
 
-theorem srcAt0 : bodyAt ((compile Control.landThen.kernel).bodies.map upBody) 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
+theorem srcAt0 : bodyAt Control.landThen.kernel.bodies 0 = some (.plain srcBody0 srcNext0) := by decide +kernel
 
 def srcBodyT0 : Trie Node :=
   (.node (some (.wvar 0)) (.node (some (.wvar 1)) (.node (some (.op .sub [0, 1])) .nil .nil) .nil) (.node (some (.op .add [0, 1])) .nil .nil))
@@ -202,7 +202,7 @@ theorem bnext0 : fnOk μ srcB0 bfactT0 5 out0 srcNext0 lowNext0 [3, 4] = true :=
 /-- The bounds of each loop body's state, and the source's body it stands for. -/
 abbrev frame : Frame := ⟨[], [([], 0)], [(0, inv0, out0, 0)]⟩
 
-theorem rels0 (cd : Call) : Rels μ cd ((compile Control.landThen.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
+theorem rels0 (cd : Call) : Rels μ cd Control.landThen.kernel.bodies lowBodies frame.invs frame.fns 0 := Rels.zero _ _ _ _ _ _
 
 theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
 
@@ -210,16 +210,16 @@ theorem lowAt0 : bodyAt lowBodies 0 = some (.plain lowBody0 lowNext0) := rfl
     arguments that are related within the bounds, as many as it takes,
     related results. -/
 theorem fnRel0 (cd : Call) :
-    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd ((compile Control.landThen.kernel).bodies.map upBody) 0) inv0 out0
+    FnRel μ cd (loopsBelow μ cd lowBodies 0) (loopsBelow μ cd Control.landThen.kernel.bodies 0) inv0 out0
       (.plain lowBody0 lowNext0) (.plain srcBody0 srcNext0) :=
   fn_rel (F := frame0) srcB0_ok lowB0_ok (LoopsRel.nil _ _) bfacts0__ok bnext0
 
-theorem rels1 (cd : Call) : Rels μ cd ((compile Control.landThen.kernel).bodies.map upBody) lowBodies frame.invs frame.fns 1 :=
+theorem rels1 (cd : Call) : Rels μ cd Control.landThen.kernel.bodies lowBodies frame.invs frame.fns 1 :=
   Rels.succ (rels0 cd) (EntryRel.fn rfl rfl lowAt0 srcAt0 (fnRel0 cd))
 
 /-- Each loop of the kernel of words against the source's. -/
 theorem loops (cd : Call) :
-    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd ((compile Control.landThen.kernel).bodies.map upBody)) :=
+    LoopsRel μ frame.invs frame.fns (loopsOf μ cd lowBodies) (loopsOf μ cd Control.landThen.kernel.bodies) :=
   loops_rel (rels1 cd) rfl rfl (by decide +kernel)
 
 def srcT : Trie Node :=
@@ -227,7 +227,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 11, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.landThen.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.landThen.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -239,28 +239,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 9 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 9 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 9 (compile Control.landThen.kernel).outs ctx.outs [8] = true := by
+theorem outs_ok : outsOk μ src factT 9 Control.landThen.kernel.outs ctx.outs [8] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 9 (compile Control.landThen.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 9 (downReqs Control.landThen.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.landThen.kernel).modulus cd (Adder.loopsOf (compile Control.landThen.kernel).modulus cd (compile Control.landThen.kernel).bodies) Adder.noEnv (compile Control.landThen.kernel).nodes (compile Control.landThen.kernel).outs (compile Control.landThen.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.landThen.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.landThen.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.landThen.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (loops cd) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.landThen.kernel)]
+  rw [show upReqs (downReqs Control.landThen.kernel.requires) = Control.landThen.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Control.landThen.kernel).outs.map (Adder.den (compile Control.landThen.kernel).modulus cd (Adder.loopsOf (compile Control.landThen.kernel).modulus cd (compile Control.landThen.kernel).bodies) Adder.noEnv (compile Control.landThen.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Control.landThen.kernel cd) := by
   have h := runs cd
-  rw [show (compile Control.landThen.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Control.landThen.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

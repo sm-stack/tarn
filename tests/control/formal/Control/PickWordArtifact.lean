@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Control.pickWord.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Control.pickWord.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 28
@@ -116,7 +116,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 4, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Control.pickWord.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Control.pickWord.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -128,28 +128,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 5 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 5 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 5 (compile Control.pickWord.kernel).outs ctx.outs [4] = true := by
+theorem outs_ok : outsOk μ src factT 5 Control.pickWord.kernel.outs ctx.outs [4] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 5 (compile Control.pickWord.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 5 (downReqs Control.pickWord.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Control.pickWord.kernel).modulus cd (Adder.loopsOf (compile Control.pickWord.kernel).modulus cd (compile Control.pickWord.kernel).bodies) Adder.noEnv (compile Control.pickWord.kernel).nodes (compile Control.pickWord.kernel).outs (compile Control.pickWord.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Control.pickWord.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Control.pickWord.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Control.pickWord.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Control.pickWord.kernel)]
+  rw [show upReqs (downReqs Control.pickWord.kernel.requires) = Control.pickWord.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Control.pickWord.kernel).outs.map (Adder.den (compile Control.pickWord.kernel).modulus cd (Adder.loopsOf (compile Control.pickWord.kernel).modulus cd (compile Control.pickWord.kernel).bodies) Adder.noEnv (compile Control.pickWord.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Control.pickWord.kernel cd) := by
   have h := runs cd
-  rw [show (compile Control.pickWord.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Control.pickWord.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end

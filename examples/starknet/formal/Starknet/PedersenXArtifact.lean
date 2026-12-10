@@ -15,7 +15,7 @@ abbrev μ : Nat := 3618502788666131213697322783095070105623107215331596699973092
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Starknet.pedersenPointsX.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Starknet.pedersenPointsX.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 19077
@@ -1767,7 +1767,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 2045, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Starknet.pedersenPointsX.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Starknet.pedersenPointsX.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -1788,18 +1788,18 @@ theorem facts3 : Covered μ frame src ctx factT 1200 1536 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 1536 :=
   (facts0.append (facts1.append (facts2.append facts3)))
 
-theorem outs_ok : outsOk μ src factT 1536 (compile Starknet.pedersenPointsX.kernel).outs ctx.outs [1535] = true := by
+theorem outs_ok : outsOk μ src factT 1536 Starknet.pedersenPointsX.kernel.outs ctx.outs [1535] = true := by
   decide +kernel
 
 /-- On every calldata the code returns the source kernel's outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Starknet.pedersenPointsX.kernel).outs.map (Adder.den (compile Starknet.pedersenPointsX.kernel).modulus cd (Adder.loopsOf (compile Starknet.pedersenPointsX.kernel).modulus cd (compile Starknet.pedersenPointsX.kernel).bodies) Adder.noEnv (compile Starknet.pedersenPointsX.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Starknet.pedersenPointsX.kernel cd) := by
+  unfold Adder.Kernel.Compiled.denote
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outs (F := frame) (L := loopsOf μ cd ((compile Starknet.pedersenPointsX.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outs (F := frame) (L := loopsOf μ cd Starknet.pedersenPointsX.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok _ _ _ outs_ok,
     code_ok] at h
-  rw [← den_src μ cd (compile Starknet.pedersenPointsX.kernel)]
   exact h
 
 end

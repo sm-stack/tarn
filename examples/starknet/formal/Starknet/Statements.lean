@@ -37,8 +37,8 @@ namespace Starknet
     alone: the elaborator's check of the same `rfl` unfolds the kernel's
     two thousand nodes without sharing. -/
 
-kernel_rfl pedersenX_modulus : (compile pedersenPointsX.kernel).modulus = stark
-kernel_rfl pedersenXChecked_modulus : (compile pedersenPointsXChecked.kernel).modulus = stark
+kernel_rfl pedersenX_modulus : pedersenPointsX.kernel.modulus = stark
+kernel_rfl pedersenXChecked_modulus : pedersenPointsXChecked.kernel.modulus = stark
 
 /-- The bytes compiled from the function `pedersenPointsX`. -/
 def pedersenXCode : List Nat := PedersenXArtifact.code
@@ -46,7 +46,7 @@ def pedersenXCode : List Nat := PedersenXArtifact.code
 /-- On every call the code returns `pedersenPointsX` of the argument word. -/
 theorem pedersenX_bytecode (cd : Call) :
     Returns cd pedersenXCode [pedersenPointsX (cd 4)] := by
-  have h : Returns cd pedersenXCode (denote pedersenPointsX.kernel cd) := PedersenXArtifact.returns cd
+  have h : Returns cd pedersenXCode (pedersenPointsX.kernel.denote cd) := PedersenXArtifact.returns cd
   rwa [pedersenPointsX.denote] at h
 
 /-- info: 'Starknet.pedersenX_bytecode' depends on axioms: [propext, Quot.sound] -/
@@ -69,13 +69,13 @@ theorem pedersenX_polynomial (cd : Call) :
 /-- The bytes compiled from the contract `column`. -/
 def columnCode : List Nat := ColumnArtifact.code
 
-/-- On every call the code does what `column` says (`dispatch`, in
-    `Dispatch.lean`): under the selector of `compute(uint256)` it does what
+/-- On every call the code does what `column` says (`dispatchOf`, in
+    `Expr.lean`): under the selector of `compute(uint256)` it does what
     `pedersenPointsXChecked` does, which reverts with no data where a value
     is sent or the data is shorter than 36 bytes and else returns the
     polynomial's value (`pedersenPointsXChecked.outcome`); under any other
     selector it reverts with no data. -/
-theorem column_bytecode (cd : Call) : Runs cd columnCode (dispatch column cd) :=
+theorem column_bytecode (cd : Call) : Runs cd columnCode (Kernel.dispatchOf column cd) :=
   ColumnArtifact.runs cd
 
 /-- info: 'Starknet.column_bytecode' depends on axioms: [propext, Quot.sound] -/

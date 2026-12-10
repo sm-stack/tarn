@@ -45,11 +45,11 @@ namespace Calldata
     Only `horner` and `hornerChecked` reduce by it. -/
 
 example : (compile sumBuild).modulus = P := rfl
-example : (compile sum.kernel).modulus = P := rfl
-example : (compile sumChecked.kernel).modulus = P := rfl
-example : (compile horner.kernel).modulus = P := rfl
-example : (compile hornerChecked.kernel).modulus = P := rfl
-example : (compile peek.kernel).modulus = P := rfl
+example : sum.kernel.modulus = P := rfl
+example : sumChecked.kernel.modulus = P := rfl
+example : horner.kernel.modulus = P := rfl
+example : hornerChecked.kernel.modulus = P := rfl
+example : peek.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `sumBuild`. -/
 def sumBuildCode : List Nat := SumBuildArtifact.code
@@ -119,7 +119,7 @@ def peekCode : List Nat := PeekArtifact.code
     calldata word at an offset it computes, the length of the data, and the
     value sent. -/
 theorem peek_bytecode (cd : Call) : Returns cd peekCode (peek cd (cd 4)) := by
-  have h : Returns cd peekCode (denote peek.kernel cd) := PeekArtifact.returns cd
+  have h : Returns cd peekCode (peek.kernel.denote cd) := PeekArtifact.returns cd
   rwa [peek.denote] at h
 
 /-- info: 'Calldata.peek_bytecode' depends on axioms: [propext, Quot.sound] -/

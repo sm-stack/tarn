@@ -15,7 +15,7 @@ abbrev μ : Nat := 2188824287183927522224640574525727508854836440041603434369820
 
 instance : Modulus μ := ⟨by decide, by decide⟩
 
-theorem modulus_ok : (compile Algebra.both.kernel).modulus = μ := by decide +kernel
+theorem modulus_ok : Algebra.both.kernel.modulus = μ := by decide +kernel
 
 /-- Bytecode length in bytes. -/
 def codeLen : Nat := 69
@@ -86,7 +86,7 @@ def srcT : Trie Node :=
 
 abbrev src : Ctx := ⟨srcT, 10, .nil, 0, [], []⟩
 
-theorem src_ok : CtxOk ((compile Algebra.both.kernel).nodes.map upNode) src := ⟨by decide +kernel, by decide⟩
+theorem src_ok : CtxOk Algebra.both.kernel.nodes src := ⟨by decide +kernel, by decide⟩
 
 /-- What each node of the kernel of words stands for in the source. -/
 def factT : Trie Entry :=
@@ -98,28 +98,31 @@ theorem facts0 : Covered μ frame src ctx factT 0 12 :=
 theorem facts_ok : Covered μ frame src ctx factT 0 12 :=
   facts0
 
-theorem outs_ok : outsOk μ src factT 12 (compile Algebra.both.kernel).outs ctx.outs [9, 11] = true := by
+theorem outs_ok : outsOk μ src factT 12 Algebra.both.kernel.outs ctx.outs [9, 11] = true := by
   decide +kernel
 
-theorem reqs_ok : reqsOk μ src factT 12 (compile Algebra.both.kernel).requires reqs [] = true := by
+theorem reqs_ok : reqsOk μ src factT 12 (downReqs Algebra.both.kernel.requires) reqs [] = true := by
   decide +kernel
 
 /-- On every calldata the code does what the source kernel says: it reverts
     where a requirement fails, and returns the outputs where none does. -/
 theorem runs (cd : Call) :
-    Runs cd code (Adder.outcomeOf (compile Algebra.both.kernel).modulus cd (Adder.loopsOf (compile Algebra.both.kernel).modulus cd (compile Algebra.both.kernel).bodies) Adder.noEnv (compile Algebra.both.kernel).nodes (compile Algebra.both.kernel).outs (compile Algebra.both.kernel).requires) := by
+    Runs cd code (Adder.Kernel.Compiled.outcome Algebra.both.kernel cd) := by
+  unfold Adder.Kernel.Compiled.outcome
   rw [modulus_ok]
   have h := run cd
-  rw [refine_outcome (F := frame) (L := loopsOf μ cd ((compile Algebra.both.kernel).bodies.map upBody)) (env := noEnv) src_ok ctx_ok
+  rw [refine_outcome (F := frame) (L := loopsOf μ cd Algebra.both.kernel.bodies) (env := noEnv) src_ok ctx_ok
     EnvRel.none (LoopsRel.nil _ _) facts_ok outs_ok _ _ _ reqs_ok, code_ok] at h
-  rw [← outcome_src μ cd (compile Algebra.both.kernel)]
+  rw [show upReqs (downReqs Algebra.both.kernel.requires) = Algebra.both.kernel.requires from by decide +kernel] at h
   exact h
 
 /-- The kernel requires nothing: on every calldata the code returns its outputs. -/
 theorem returns (cd : Call) :
-    Returns cd code ((compile Algebra.both.kernel).outs.map (Adder.den (compile Algebra.both.kernel).modulus cd (Adder.loopsOf (compile Algebra.both.kernel).modulus cd (compile Algebra.both.kernel).bodies) Adder.noEnv (compile Algebra.both.kernel).nodes)) := by
+    Returns cd code (Adder.Kernel.Compiled.denote Algebra.both.kernel cd) := by
   have h := runs cd
-  rw [show (compile Algebra.both.kernel).requires = [] from by decide +kernel] at h
+  unfold Adder.Kernel.Compiled.outcome at h
+  unfold Adder.Kernel.Compiled.denote
+  rw [show Algebra.both.kernel.requires = [] from by decide +kernel] at h
   exact h
 
 end
