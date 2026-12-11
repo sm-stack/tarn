@@ -10,7 +10,7 @@ use crate::graph::Parts;
 use crate::lower::{LOp, Lowered, window};
 use crate::period::Period;
 use ruint::aliases::U256;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -1228,9 +1228,36 @@ fn path(nodes: &[Search<Vec<u8>>], mut at: usize) -> Vec<u8> {
 /// The layouts a search for a call's arguments looks at before it gives up.
 const CALL_LAYOUTS: usize = 300_000;
 
+/// What a deep search is asked: all of what it reads.
+type Asked = (Vec<u32>, Vec<u32>, Vec<U256>, Vec<Option<usize>>, Vec<u32>, Vec<bool>, Vec<(u32, u16)>, [u64; 7]);
+
+thread_local! {
+    /// The deep searches made, each with what it found. A kernel is built
+    /// again for each layout of a loop that is tried, and what leads to
+    /// the loops before it is then asked again, the same: the search for
+    /// the state a loop starts from is most of such a build. A deep
+    /// search is not counted as work, so an answer kept changes no build.
+    static DEEP: RefCell<HashMap<Asked, Vec<(Vec<u32>, u32, Vec<u8>)>>> = RefCell::new(HashMap::new());
+}
+
 /// Every way found to arrange the operands of `op` within the move budget:
 /// (stack before the operation executes, cost of the moves, their bytes).
 fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+    if !deep || op.call.is_some() {
+        return arrangements_new(start, op, need, dup_ok, opt, deep, mem);
+    }
+    let numbers = [opt.max_moves as u64, opt.slack as u64, opt.runs, opt.kept_from as u64, opt.places as u64, opt.reach as u64, opt.max_swap as u64];
+    let asked: Asked = (start.to_vec(), op.req.clone(), op.imms.clone(), op.places.clone(), need.to_vec(), dup_ok.to_vec(), mem.to_vec(), numbers);
+    if let Some(found) = DEEP.with(|deep| deep.borrow().get(&asked).cloned()) {
+        return found;
+    }
+    let found = arrangements_new(start, op, need, dup_ok, opt, deep, mem);
+    DEEP.with(|deep| deep.borrow_mut().insert(asked, found.clone()));
+    found
+}
+
+/// The search itself.
+fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
     // A call of many arguments: each in its turn, a number pushed and a
     // value copied. The search below would look at every layout six moves
     // and more away; what this leaves of a value read for the last time
@@ -1444,6 +1471,10 @@ fn settle(start: &[u32], need: &[u32], done: impl Fn(&[u32]) -> bool) -> Option<
         return Some(found);
     }
     let (stack, cost, mut bytes) = cleared(start, need);
+    // Nothing to drop: the same search again, which found nothing.
+    if cost == 0 {
+        return None;
+    }
     let (stack, more, rest) = settle_search(&stack, need, &done)?;
     bytes.extend(rest);
     Some((stack, cost + more, bytes))

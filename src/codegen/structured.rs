@@ -135,6 +135,10 @@ pub struct Structured {
     /// call says: memory then costs what the call makes it.
     pub top: usize,
     pub grows: bool,
+    /// Where a loop's layouts were asked about (`emit_laid`'s `scout`):
+    /// what a turn costs in each, its test included, or none where the
+    /// turn is not laid out so.
+    pub scores: Vec<Option<u32>>,
 }
 
 /// Whether some operation of `low`, of its bodies or of theirs, is one of
@@ -515,6 +519,24 @@ impl LoopIds {
         self.moved.iter().map(|&(_, after)| (before(after), last)).collect()
     }
 
+    /// The operations of a turn in `shape`, without those that only name
+    /// a next value, and those names. A next value that lies on the stack
+    /// takes its name where it lies: no instruction, and nothing brought
+    /// to the top for it. One that two components start from, or that is
+    /// a number, is copied or pushed.
+    fn turn_ops(&self, shape: &Shape) -> (Vec<Op>, HashMap<u32, u32>) {
+        let mut named: HashMap<u32, u32> = HashMap::new();
+        let mut ops = self.arranged(shape);
+        ops.retain(|op| match (op.result, &op.req[..]) {
+            (Some(to), &[from]) if op.tail.is_empty() && self.out.contains(&to) && from & IMM == 0 && !named.contains_key(&from) => {
+                named.insert(from, to);
+                false
+            }
+            _ => true,
+        });
+        (ops, named)
+    }
+
     /// The operations in the order `shape` runs them.
     fn arranged(&self, shape: &Shape) -> Vec<Op> {
         let fixed = self.fixed();
@@ -706,6 +728,10 @@ struct Emitter<'a> {
     left: Vec<(usize, bool, u32)>,
     /// How the test of each branch the code now stands inside came out.
     path: Vec<(u32, bool)>,
+    /// A loop and layouts of it to price a turn in, where it is laid out
+    /// (`turn_of`); and the prices.
+    scout: Option<(usize, Vec<Shape>)>,
+    scores: Vec<Option<u32>>,
     /// What the scheduler has sent to memory where the code now stands,
     /// each value with its place, and the most places in use at once
     /// (`Options::places`): of a kernel in a straight line alone.
@@ -1311,6 +1337,26 @@ impl<'a> Emitter<'a> {
         self.cut(&format!("LOOP {} {} {size}", self.numbers[l], self.position[count as usize]));
 
         let rest = at.stack.clone();
+        if let Some((_, tried)) = self.scout.clone().filter(|(which, _)| *which == l) {
+            // Asking changes nothing of the build: not its work either.
+            let (work, untried) = (super::WORK.with(|work| work.get()), super::UNTRIED.with(|untried| untried.get()));
+            // A turn that branches is the same wherever `at` puts what
+            // may be moved: priced once for each order.
+            let mut priced: HashMap<&[usize], Option<u32>> = HashMap::new();
+            let mut scores = Vec::new();
+            for shape in &tried {
+                // Each is priced with the work the build has done so
+                // far, as the build with it would lay the turn.
+                super::WORK.with(|counted| counted.set(work));
+                let known = priced.get(&shape.order[..]).copied().filter(|_| self.nested[l].is_some());
+                let turn = known.unwrap_or_else(|| self.turn_of(l, shape, &rest, need).ok());
+                priced.insert(&shape.order, turn);
+                scores.push(turn);
+            }
+            self.scores = scores;
+            super::WORK.with(|counted| counted.set(work));
+            super::UNTRIED.with(|flag| flag.set(untried));
+        }
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
             rest.iter().copied().chain(shape.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect()
         };
@@ -1324,45 +1370,10 @@ impl<'a> Emitter<'a> {
         // numbering, and taken in below. With the choices of one test as
         // one branch, where that is laid out and its costlier way is
         // cheaper.
-        let piece = match self.nested[l].clone() {
-            Some((body, table_base)) => {
-                let (inner, functions) = (self.inner, self.functions);
-                let p = rest.iter().position(|&v| v == self.p);
-                let mut best: Option<(u32, Piece)> = None;
-                let mut refused = None;
-                let frame = TurnFrame { rest: rest.len(), p, order: shape.order.clone(), steps: 1, table_base: table_base.clone() };
-                for together in [false, true] {
-                    match emit_laid(&body, &inner[l], &self.body_opt, 0, &[], &[], None, functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame)) {
-                        Ok(Laid::Turn(piece)) => {
-                            if best.as_ref().is_none_or(|(least, kept)| (piece.cost, piece.code.len()) < (*least, kept.code.len())) {
-                                best = Some((piece.cost, piece));
-                            }
-                        }
-                        Ok(Laid::Whole(_)) => unreachable!("a turn was asked for"),
-                        Err(why) => refused = refused.or(Some(why)),
-                    }
-                }
-                match best {
-                    Some((_, piece)) => Some(piece),
-                    None => return Err(refused.expect("no turn was laid out")),
-                }
-            }
-            None => None,
-        };
+        let piece = self.turn_piece(l, &shape.order, &rest)?;
         // A turn that leaves by itself, at the body's own stop.
         let leaves = piece.as_ref().is_some_and(|piece| piece.exit.is_some());
-        // A next value that lies on the stack takes its name where it lies: no
-        // instruction, and nothing brought to the top for it. One that two
-        // components start from, or that is a number, is copied or pushed.
-        let mut named: HashMap<u32, u32> = HashMap::new();
-        let mut ops = ids.arranged(&shape);
-        ops.retain(|op| match (op.result, &op.req[..]) {
-            (Some(to), &[from]) if op.tail.is_empty() && ids.out.contains(&to) && from & IMM == 0 && !named.contains_key(&from) => {
-                named.insert(from, to);
-                false
-            }
-            _ => true,
-        });
+        let (ops, named) = ids.turn_ops(&shape);
 
         self.place(body);
         let turned = if let Some(piece) = piece {
@@ -1426,6 +1437,62 @@ impl<'a> Emitter<'a> {
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
         let loaded = if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
         Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * 17 + 1 + turned.cost + landed })
+    }
+
+    /// A turn of loop `l` that branches, as a code of its own over `rest`
+    /// with its state in `order`; none for a turn in a straight line.
+    fn turn_piece(&self, l: usize, order: &[usize], rest: &[u32]) -> Result<Option<Piece>, String> {
+        let Some((body, table_base)) = &self.nested[l] else { return Ok(None) };
+        let p = rest.iter().position(|&v| v == self.p);
+        let mut best: Option<(u32, Piece)> = None;
+        let mut refused = None;
+        let frame = TurnFrame { rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        for together in [false, true] {
+            match emit_laid(body, &self.inner[l], &self.body_opt, 0, &[], &[], None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None) {
+                Ok(Laid::Turn(piece)) => {
+                    if best.as_ref().is_none_or(|(least, kept)| (piece.cost, piece.code.len()) < (*least, kept.code.len())) {
+                        best = Some((piece.cost, piece));
+                    }
+                }
+                Ok(Laid::Whole(_)) => unreachable!("a turn was asked for"),
+                Err(why) => refused = refused.or(Some(why)),
+            }
+        }
+        match best {
+            Some((_, piece)) => Ok(Some(piece)),
+            None => Err(refused.expect("no turn was laid out")),
+        }
+    }
+
+    /// What a turn of loop `l` costs in `shape` over `rest`, its test
+    /// included, as `lay_loop` would lay it there, with nothing laid out:
+    /// what a layout is worth is known before the kernel is built with
+    /// it. `need` is as it stands where the loop starts.
+    fn turn_of(&self, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, String> {
+        if let Some(piece) = self.turn_piece(l, &shape.order, rest)? {
+            return Ok(piece.cost + 18);
+        }
+        let (ids, size) = (&self.loops[l], self.low.loops[l].init.len());
+        let layout = |state: &[u32], counter: u32| -> Vec<u32> {
+            rest.iter().copied().chain(shape.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect()
+        };
+        let (ops, named) = ids.turn_ops(shape);
+        let mut reads = vec![0u32; need.len()];
+        for op in &ops {
+            op.values().for_each(|v| reads[v as usize] += 1);
+        }
+        for &v in rest.iter().chain(&ids.out).chain([&ids.ctr2]).chain(named.keys()) {
+            reads[v as usize] += 1;
+        }
+        let back = layout(&ids.out, ids.ctr2);
+        let done = |stack: &[u32]| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter());
+        let start = State { stack: layout(&ids.state, ids.ctr), cost: 0, code: None, mem: self.mem.clone(), top: self.mem_top };
+        let beam = match ops.is_empty() {
+            true => vec![start],
+            false => run_with(&ops, vec![start], &mut reads, self.p, &self.body_opt, false)?,
+        };
+        let least = beam.iter().filter_map(|state| self.dropping_first(&state.stack, &reads, &done).map(|(_, cost, _)| state.cost + cost)).min();
+        Ok(least.ok_or("no swaps and pops reach the stack layout a branch or loop needs")? + 18)
     }
 
     /// Lay out `region`, then `tail`.
@@ -2099,9 +2166,18 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
-    let first = emit_whole(low, places, &Options { array_base: 1 << 15, ..*opt }, base)?;
-    let from = first.top.max(first.memory_end).max(32).div_ceil(32) * 32;
-    let mut built = emit_whole(low, places, &Options { array_base: from, ..*opt }, base)?;
+    // Where its own memory ends is asked of a build with one layout of
+    // each loop: a layout moves the stack and no word of memory. Where
+    // the build with every layout does end elsewhere, it is asked again
+    // of that one.
+    let ends = |built: &Structured| built.top.max(built.memory_end).max(32).div_ceil(32) * 32;
+    let whole = |from: usize| emit_whole(low, places, &Options { array_base: from, ..*opt }, base);
+    let mut from = ends(&emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, ..*opt }, base)?);
+    let mut built = whole(from)?;
+    if opt.shapes && ends(&built) != from {
+        from = ends(&whole(1 << 15)?);
+        built = whole(from)?;
+    }
     built.grows = true;
     // Where the first array lies: the checker lays its regions from there.
     built.plan.insert(0, format!("REGIONS {from}"));
@@ -2969,7 +3045,11 @@ impl Asking<'_> {
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
 fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
-    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant);
+    let scouted = |shapes: &[Shape], l: usize, tried: &[Shape]| -> Option<Vec<Option<u32>>> {
+        let built = emit_with(low, places, opt, base, &[], shapes, function, functions, memory, variant, Some((l, tried))).ok()?;
+        (built.scores.len() == tried.len()).then_some(built.scores)
+    };
+    let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant, None);
     let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
     // What one build of the kernel takes: the layouts its searches look at.
     let before = work_done();
@@ -2979,7 +3059,15 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     // that make neither a turn nor the whole call with one turn dearer.
     for l in (0..low.loops.len()).filter(|&l| opt.shapes && low.loops[l].count.is_some()) {
         let Ok(mut best) = first else { break };
-        let consider = |shape: Shape, best: &mut Structured, shapes: &mut Vec<Shape>| {
+        // A layout is built only where a turn in it, priced where the
+        // loop lies in what is kept so far, is no dearer than the turn
+        // kept: one that is dearer would not be taken. The price is the
+        // built turn's where the layout leaves under the state what the
+        // kept one does.
+        let consider = |shape: Shape, turn: Option<Option<u32>>, best: &mut Structured, shapes: &mut Vec<Shape>| {
+            if turn.is_some_and(|turn| turn.is_none_or(|turn| turn > best.turns[l])) {
+                return;
+            }
             let mut tried = shapes.clone();
             tried[l] = shape;
             let Ok(built) = emit_with(&[], &tried) else { return };
@@ -3000,10 +3088,11 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         // loops. A turn that is several turns of the source's loop has a
         // long body, and the turns that remain are a loop more.
         if all.len() / 2 * together <= 2000 && (all.len() / 2 * together) as u64 * one_build <= ALL_LAYOUTS {
+            let mut every = Vec::new();
             for shape in all.iter().filter(|shape| shape.at.is_empty()) {
                 let mut at: Vec<usize> = places.iter().map(|&(from, _)| from).collect();
                 loop {
-                    consider(Shape { order: shape.order.clone(), at: at.clone() }, &mut best, &mut shapes);
+                    every.push(Shape { order: shape.order.clone(), at: at.clone() });
                     let Some(k) = (0..at.len()).find(|&k| at[k] < places[k].1) else { break };
                     at[k] += 1;
                     for j in 0..k {
@@ -3011,19 +3100,32 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
                     }
                 }
             }
+            let turns = scouted(&shapes, l, &every);
+            for (k, shape) in every.into_iter().enumerate() {
+                consider(shape, turns.as_ref().map(|turns| turns[k]), &mut best, &mut shapes);
+            }
         } else if (all.len() + places.iter().map(|&(from, to)| to + 1 - from).sum::<usize>()) as u64 * one_build > ONE_BY_ONE {
             // Too long a body to try even one at a time: the state stays in
             // its order under the counter, each operation where it is.
         } else {
-            for shape in all {
-                consider(shape, &mut best, &mut shapes);
+            let turns = scouted(&shapes, l, &all);
+            for (k, shape) in all.into_iter().enumerate() {
+                consider(shape, turns.as_ref().map(|turns| turns[k]), &mut best, &mut shapes);
             }
             for (k, (from, to)) in places.into_iter().enumerate() {
-                for place in from..=to {
-                    let mut at = shapes[l].at.clone();
-                    at.resize(at.len().max(k + 1), usize::MAX);
-                    at[k] = place;
-                    consider(Shape { order: shapes[l].order.clone(), at }, &mut best, &mut shapes);
+                // Whichever of these is taken, the others stay what they
+                // were: only this operation's place differs among them.
+                let moved: Vec<Shape> = (from..=to)
+                    .map(|place| {
+                        let mut at = shapes[l].at.clone();
+                        at.resize(at.len().max(k + 1), usize::MAX);
+                        at[k] = place;
+                        Shape { order: shapes[l].order.clone(), at }
+                    })
+                    .collect();
+                let turns = scouted(&shapes, l, &moved);
+                for (k, shape) in moved.into_iter().enumerate() {
+                    consider(shape, turns.as_ref().map(|turns| turns[k]), &mut best, &mut shapes);
                 }
             }
         }
@@ -3086,8 +3188,8 @@ const MOST_PLACES: usize = 17;
 
 /// The same, with the values `spill` kept in memory.
 #[allow(clippy::too_many_arguments)]
-fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant) -> Result<Structured, String> {
-    let lay = |variant: Variant| match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None) {
+fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, scout: Option<(usize, &[Shape])>) -> Result<Structured, String> {
+    let lay = |variant: Variant| match emit_laid(low, places, opt, base, spill, shapes, function, functions, memory, variant, None, scout) {
         Ok(Laid::Whole(built)) => Ok(built),
         Ok(Laid::Turn(_)) => unreachable!("no turn was asked for"),
         Err(why) => Err(why),
@@ -3102,9 +3204,10 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
 }
 
 /// The same; or, with `turn`, a turn of a loop from the layout its head has
-/// to the layout its test finds, the last piece left open.
+/// to the layout its test finds, the last piece left open. With `scout`,
+/// a turn of that loop is priced in each of the layouts given as well.
 #[allow(clippy::too_many_arguments)]
-fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>) -> Result<Laid, String> {
+fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
     // A loop of a kernel that keeps arrays starts from where each array
@@ -3703,6 +3806,8 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         known: HashMap::new(),
         left: Vec::new(),
         path: Vec::new(),
+        scout: scout.map(|(l, tried)| (l, tried.to_vec())),
+        scores: Vec::new(),
         mem: Vec::new(),
         mem_top: 0,
     };
@@ -3833,7 +3938,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
             mark => (at, mark),
         })
         .collect();
-    Ok(Laid::Whole(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false }))
+    Ok(Laid::Whole(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }
 
 #[cfg(test)]
@@ -3909,6 +4014,33 @@ mod tests {
             "B\nWV 0\nWV 1\nZ 1\nwadd 0 1\nS 3 0\nZ 4\nU 1\nT 2 6 5\nU 1\nwsub 1 8\nT 2 0 3\nT 2 1 9\nQ 7:01\nstop 2\nN 10 11\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\nQ ran:3\n"
         } else {
             "B\nWV 0\nWV 1\nwadd 0 1\nU 1\nwsub 1 3\nN 2 4\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\n"
+        }
+    }
+
+    #[test]
+    fn a_turn_is_priced_in_a_layout_at_what_the_kernel_built_in_it_gives() {
+        for ends in [false, true] {
+            // Arrange: a loop whose turn is a straight line, and one whose
+            // turn branches; every layout of its state.
+            let (low, words, _) = laid(summing(ends));
+            let (opt, none) = (Options::default(), BTreeMap::new());
+            let memory = 32 * low.outputs.len().max(low.scratch_without(&[]));
+            let all = Shape::all(low.loops[0].init.len());
+            let build = |shape: &Shape, scout| emit_with(&low, &words.places, &opt, 0, &[], std::slice::from_ref(shape), None, &none, memory, Variant::default(), scout);
+
+            // Act: a turn priced in each, where the loop lies in the
+            // plain build.
+            let priced = build(&Shape::plain(low.loops[0].init.len()), Some((0, &all[..]))).ok().expect("the plain build").scores;
+
+            // Assert: the price is the turn of the kernel built so, and
+            // some layout has one.
+            assert_eq!(priced.len(), all.len());
+            assert!(priced.iter().any(|turn| turn.is_some()));
+            for (shape, turn) in all.iter().zip(&priced) {
+                if let (Some(turn), Ok(built)) = (turn, build(shape, None)) {
+                    assert_eq!(built.turns[0], *turn);
+                }
+            }
         }
     }
 
