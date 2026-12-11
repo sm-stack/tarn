@@ -1322,7 +1322,8 @@ impl<'a> Emitter<'a> {
             // loop's JUMPI is taken, the one that enters this turn too, so
             // up to the requirement it has what led to the loop, the jump
             // to the test, and this turn so far less a whole turn.
-            let loaded = if matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
+            // A count loaded on top is not among what `at` has counted.
+            let loaded = if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
             let shift = at.cost as i64 + loaded + 11 - cost as i64;
             let moved = self.marks[marks..].iter_mut().chain(self.apart[apart..].iter_mut().flat_map(|apart| apart.marks.iter_mut()));
             for mark in moved {
@@ -1368,7 +1369,7 @@ impl<'a> Emitter<'a> {
             self.place(done);
         }
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
-        let loaded = if matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
+        let loaded = if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
         Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * 17 + 1 + turned.cost + landed })
     }
 
