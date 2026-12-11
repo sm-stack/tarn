@@ -122,7 +122,10 @@ impl Shared {
         for body in bodies {
             // What a turn asks and its stop are kept as what it leaves is.
             let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).collect();
-            let (graph, to, went) = copy(&body.graph, &roots, body.requires.len(), fold != AtOnce::Nowhere, &below);
+            // A turn that keeps arrays asks on a side of a test, where the
+            // source asks: its nodes stay in the source's order.
+            let asked = if body.anext.is_empty() { body.requires.len() } else { 0 };
+            let (graph, to, went) = copy(&body.graph, &roots, asked, fold != AtOnce::Nowhere, &below);
             let mut went = went.into_iter();
             let requires = body.requires.iter().map(|(_, data)| (went.next().expect("a root"), data.clone())).collect();
             let stop = body.stop.map(|_| went.next().expect("a root"));

@@ -3036,7 +3036,8 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
     // entry read or written with no test of its index is an entry only
     // where its side is taken, and stays on it, where that moves it past
     // nothing else on memory: all between it and the branch of each side
-    // it is in is on that side too.
+    // it is in is on that side too. A read held to tests passes other
+    // reads: the two leave memory as it was, in either order.
     let plain = |at: u32| !matches!(low.ops[at as usize], LOp::WMul(..));
     let free = |id: usize| matches!(low.ops[id], LOp::MLoad(at) | LOp::MStore(at, ..) if plain(at));
     let effect = |id: usize| all[id] && (on_array(&low.ops[id]) || matches!(low.ops[id], LOp::LoopOut(..)));
@@ -3046,7 +3047,8 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
         let passes = |id: usize| {
             up(now[id], &now).into_iter().filter(|&side| side != 0).any(|side| {
                 let branch = owner[&side];
-                (id + 1..branch).any(|y| effect(y) && !up(now[y], &now).contains(&side))
+                let reads = matches!(low.ops[id], LOp::MLoad(_)) && low.held.contains_key(&(id as u32));
+                (id + 1..branch).any(|y| effect(y) && !(reads && matches!(low.ops[y], LOp::MLoad(_))) && !up(now[y], &now).contains(&side))
             })
         };
         let Some(id) = (0..n).find(|&id| stays[id] && passes(id)) else { break };
@@ -3102,7 +3104,33 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
 /// made (`settled`: a side that is a call's result made outside reads it
 /// there), so this is done again till the groups stay; none where they do
 /// not, or do not end in one region each.
+///
+/// A group that only requirements read (`asked_only`) waits for a choice
+/// that cannot join it: the later one leads, and the branch is laid where
+/// it is. This is done only where an access is held to a side
+/// (`Lowered::held`): there a requirement's branch before the branch of
+/// the values would put the access before both, on no side.
 fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outside: bool) -> Option<Vec<Vec<usize>>> {
+    let n = low.ops.len();
+    // A choice nothing reads but requirements: itself required, or the
+    // side of such a choice.
+    let mut asked_only = vec![false; n];
+    if !low.held.is_empty() {
+        // From the requirements down: a side is read by the choice above.
+        let mut todo: Vec<usize> = low.requires.iter().map(|&(node, _)| node as usize).collect();
+        while let Some(id) = todo.pop() {
+            let LOp::Ite(_, x, y) = low.ops[id] else { continue };
+            let readers = (0..n).filter(|&by| all[by] && by != id).filter(|&by| match low.ops[by] {
+                LOp::Ite(c, x, y) => c as usize == id || (!asked_only[by] && (x as usize == id || y as usize == id)),
+                LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count).any(|&v| v as usize == id),
+                op => op.reads(low.word[by]).iter().any(|(v, _)| *v as usize == id),
+            }).count();
+            if readers == 0 && !asked_only[id] && !low.outputs.contains(&(id as u32)) && low.stop_at != Some(id as u32) {
+                asked_only[id] = true;
+                todo.extend([x as usize, y as usize]);
+            }
+        }
+    }
     let mut groups = alone;
     for _ in 0..8 {
         let (region, arms) = sides(low, all, &groups, &[]);
@@ -3135,8 +3163,11 @@ fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outside: bool) -
                 }
             }
             let found = open.entry((home, c)).or_default();
-            match found.iter().copied().find(|&g| latest.is_none_or(|latest| latest < next[g][0])) {
-                Some(g) => next[g].push(id),
+            // The first choice that gives a value leads those only asked.
+            let waits = found.iter().copied().find(|&g| asked_only[next[g][0]] && !asked_only[id]);
+            match waits.map(Err).or_else(|| found.iter().copied().find(|&g| latest.is_none_or(|latest| latest < next[g][0])).map(Ok)) {
+                Some(Err(g)) => next[g].insert(0, id),
+                Some(Ok(g)) => next[g].push(id),
                 None => {
                     found.push(next.len());
                     next.push(vec![id]);
