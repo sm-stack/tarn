@@ -16,11 +16,14 @@
 //! word at address 0 and a write puts 0 there, so that word stays 0, which
 //! the layout holds to (`codegen::structured`). One whose index is shown
 //! to be an entry's (`bounds::find`) has no test: the word at the entry's
-//! address is read or written as it is. Where a turn's stop is an OR the
-//! first side of which shows it, each choice on the stop is two, one a
-//! side, so that the layout tests the first side, leaves, and reads on
-//! the way that goes on; and the store of a turn that goes on is made
-//! past both.
+//! address is read or written as it is. One whose index only the tests
+//! on the way to it show is laid so too, and held to those tests
+//! (`FGraph::held`): the layout runs it only inside the branches that
+//! say so. Where such a test is an OR or an AND whose first side shows
+//! what the second reads, each choice on it is two, one a side
+//! (`choice`), so that the layout tests the first side and reads past
+//! it; and a store one side of a choice of arrays makes is a store
+//! under a choice between the array's base before and after.
 //!
 //! An array is written in place, so the source may not read one again
 //! once it has set an entry of it or given it to a loop or a function
@@ -37,6 +40,7 @@
 //! after another, is one node of that copy (`copies`, `FNode::ACopy`)
 //! and one CALLDATACOPY of the code (`FNode::CdCopy`).
 
+use crate::bounds::{Cut, Test};
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use ruint::aliases::U256;
 use std::collections::HashMap;
@@ -522,6 +526,8 @@ struct Unit<'a> {
     /// The loops of the source, as they are in `flat`.
     loops: HashMap<u32, u32>,
     why: HashMap<u32, Why>,
+    /// The reads and stores to hold to tests of the source (`hold`).
+    holds: Vec<(u32, bool, Vec<Test>)>,
 }
 
 impl Unit<'_> {
@@ -591,6 +597,61 @@ impl Unit<'_> {
         self.made(FNode::MStore(at, value, self.to[a as usize]), Why::Store(is))
     }
 
+    /// The word `set` where the test `c` is not zero and `clear` where
+    /// it is: one choice, or two where the test is taken a side at a
+    /// time (`bounds::Cut`), the second side tested only where the first
+    /// leaves the test open, so that the layout computes it there.
+    fn choice(&mut self, cuts: &HashMap<u32, Cut>, c: u32, set: u32, clear: u32) -> u32 {
+        let (o, flip) = crate::bounds::base(self.g, c);
+        let Some(cut) = cuts.get(&o) else {
+            // On the test a choice between words is on, where one is on
+            // the same node: the layout makes one branch of the two.
+            let other = self.g.nodes.iter().find_map(|node| match *node {
+                FNode::Ite(d, ..) if crate::bounds::base(self.g, d).0 == o => Some((d, crate::bounds::base(self.g, d).1)),
+                _ => None,
+            });
+            return match other {
+                Some((d, turned)) if turned != flip => self.word(FNode::Ite(self.to[d as usize], clear, set)),
+                Some((d, _)) => self.word(FNode::Ite(self.to[d as usize], set, clear)),
+                None => self.word(FNode::Ite(self.to[c as usize], set, clear)),
+            };
+        };
+        let (set, clear) = if flip { (clear, set) } else { (set, clear) };
+        let (first, second) = (self.to[cut.first as usize], self.to[cut.second as usize]);
+        let inner = self.word(FNode::Ite(second, set, clear));
+        match cut.and {
+            true => self.word(FNode::Ite(first, inner, clear)),
+            false => self.word(FNode::Ite(first, set, inner)),
+        }
+    }
+
+    /// The read or store `node`, of an entry with no test of its index,
+    /// may run only where `tests` came out so. One that is also made
+    /// where nothing is asked may run anywhere.
+    fn hold(&mut self, node: u32, fresh: bool, tests: &[Test]) {
+        self.holds.push((node, fresh, tests.to_vec()));
+    }
+
+    /// What `hold` was told, once every node has its place: a test may
+    /// be a node that comes after the read it is on the way to.
+    fn held(&mut self) {
+        let mut free: Vec<u32> = Vec::new();
+        for (node, fresh, tests) in std::mem::take(&mut self.holds) {
+            let tests: Vec<Test> = tests.iter().map(|&(t, nz)| (self.to[t as usize], nz)).collect();
+            match self.flat.held.get(&node) {
+                _ if tests.is_empty() || free.contains(&node) => {
+                    self.flat.held.remove(&node);
+                    free.push(node);
+                }
+                None if !fresh => {}
+                Some(known) if known.iter().all(|t| tests.contains(t)) => {}
+                _ => {
+                    self.flat.held.insert(node, tests);
+                }
+            }
+        }
+    }
+
     /// A node that is 0 or 1 and not zero where `c` is not.
     fn bit(&mut self, c: u32) -> u32 {
         let at = self.to[c as usize];
@@ -638,7 +699,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
         let n = g.nodes.len();
         let mut flat = FGraph::over(g.modulus);
         flat.tables = g.tables.clone();
-        let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new() };
+        let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
         // An entry set only for a choice of arrays to take or leave is
         // stored by the choice, under its test.
         let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -654,7 +715,8 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
             FNode::ASet(a, ..) => !left(id) && !readers[id].is_empty() && readers[id].iter().all(|&r| matches!(g.nodes[r], FNode::AIte(_, x, y) if (x, y) == (id as u32, a) || (x, y) == (a, id as u32))),
             _ => false,
         };
-        let split = found.split[unit].as_ref();
+        let cuts = &found.cuts[unit];
+        let by_choice: std::collections::HashSet<u32> = found.stores[unit].values().map(|(set, _)| *set).collect();
         let mut stored = vec![false; n];
         // The array made last, and the node each array of the kernel is now.
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
@@ -694,8 +756,8 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 FNode::ASet(a, i, v) => {
                     u.live(a, "a store")?;
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
-                    if split.is_some_and(|s| s.store.is_some_and(|(_, set)| set == id as u32)) {
-                        // Stored by its choice, on the way the turn goes on.
+                    if by_choice.contains(&(id as u32)) {
+                        // Stored by its choice, on the side that sets it.
                         u.to[a as usize]
                     } else if chosen(id) {
                         // Stored here under the choice's test, where that
@@ -728,17 +790,20 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                     };
                     if x == y {
                         u.to[x as usize]
-                    } else if let Some(s) = split.filter(|s| s.store.is_some_and(|(choice, _)| choice == id as u32)) {
-                        // The store of a turn that goes on, made past both
-                        // sides of its stop, with no test: the array is
-                        // as it was on a way that leaves.
-                        let FNode::ASet(a, i, v) = g.nodes[x as usize] else { unreachable!("a store") };
+                    } else if let Some((set, tests)) = found.stores[unit].get(&(id as u32)) {
+                        // The store its side alone makes, with no test:
+                        // of a turn that goes on, made past its stop, or
+                        // one the side's tests show the index of. The
+                        // array is as it was on the other side.
+                        let FNode::ASet(a, i, v) = g.nodes[*set as usize] else { unreachable!("a store") };
                         u.live(a, "a store")?;
                         u.gone[a as usize] = true;
                         let address = u.address(a, i);
-                        let put = u.made(FNode::MStore(address, u.to[v as usize], u.to[a as usize]), Why::Put(x, v));
-                        let inner = u.word(FNode::Ite(u.to[s.second as usize], u.to[a as usize], put));
-                        u.word(FNode::Ite(u.to[s.first as usize], u.to[a as usize], inner))
+                        let fresh = u.flat.nodes.len();
+                        let put = u.made(FNode::MStore(address, u.to[v as usize], u.to[a as usize]), Why::Put(*set, v));
+                        u.hold(put, put as usize >= fresh, tests);
+                        let (on, off) = if *set == x { (put, u.to[a as usize]) } else { (u.to[a as usize], put) };
+                        u.choice(cuts, c, on, off)
                     } else if let Some(&side) = [x, y].iter().find(|&&side| stored[side as usize]) {
                         u.to[side as usize]
                     } else if let Some((a, i, v)) = set(x, y) {
@@ -757,9 +822,13 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 }
                 FNode::AGet(a, i) => {
                     u.live(a, "a read")?;
-                    if found.free[unit].contains(&(id as u32)) || found.lazy[unit].contains(&(id as u32)) {
+                    let held = found.held[unit].get(&(id as u32));
+                    if found.free[unit].contains(&(id as u32)) || held.is_some() {
                         let address = u.address(a, i);
-                        u.made(FNode::MLoad(address), Why::Read(id as u32))
+                        let fresh = u.flat.nodes.len();
+                        let read = u.made(FNode::MLoad(address), Why::Read(id as u32));
+                        u.hold(read, read as usize >= fresh, held.map_or(&[], |tests| tests));
+                        read
                     } else {
                         let (inside, address) = u.entry(a, i);
                         let at = u.made(FNode::WMul(inside, address), Why::Plain);
@@ -825,14 +894,9 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                         }
                     }
                 }
-                // A choice on a stop that is tested a side at a time is
-                // two choices, the second where the first side is zero.
-                FNode::Ite(c, x, y) if split.is_some_and(|s| c == s.either || Some(c) == s.not) => {
-                    let s = split.expect("a stop tested a side at a time");
-                    let (stops, goes) = if c == s.either { (u.to[x as usize], u.to[y as usize]) } else { (u.to[y as usize], u.to[x as usize]) };
-                    let inner = u.word(FNode::Ite(u.to[s.second as usize], stops, goes));
-                    u.word(FNode::Ite(u.to[s.first as usize], stops, inner))
-                }
+                // A choice on a test taken a side at a time is two
+                // choices, the second where the first leaves it open.
+                FNode::Ite(c, x, y) if cuts.contains_key(&crate::bounds::base(g, c).0) => u.choice(cuts, c, u.to[x as usize], u.to[y as usize]),
                 // The turns left come after the state, which is now longer.
                 FNode::WVar(j) if body.is_some() && !call && j as usize >= words => u.word(FNode::WVar(j + arrays + extras)),
                 FNode::Pick(table, mask, j) if body.is_some() && j as usize >= words => u.word(FNode::Pick(table, mask, j + arrays + extras)),
@@ -847,6 +911,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 now.insert(root, id as u32);
             }
         }
+        u.held();
         // A body: its bases and the lengths it is given are words of its
         // state or arguments, whether or not it reads them.
         let (mut next, mut asked, mut stop) = (Vec::new(), Vec::new(), None);
@@ -902,6 +967,45 @@ mod tests {
     /// n words of the call from its byte 68 on into a new array, and its
     /// entry 1 returned: `$` is what follows the loop.
     const COPY: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nU 44\nwadd 6 5\nread 7\naset 2 3 8\nAN 9\nN 0\nW 36\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\n$Q 2\n";
+
+    /// An array of n entries, n below 2^32, and `$`: what is done with
+    /// word 0x20 of the call as an index, node 5, and the test that it
+    /// is below n, node 6.
+    const SIDE: &str = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\n$Q 2\n";
+
+    #[test]
+    fn a_read_past_the_first_side_of_an_and_is_held_to_it_and_the_choice_is_two() {
+        // Arrange, Act: a choice on the index being below n and the
+        // entry there being word 0x40 of the call.
+        let flat = flat(&SIDE.replace('$', "aget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\n")).expect("a kernel that is laid out");
+
+        // Assert: the entry's word read at its address as it is, held
+        // to the test of the index; the choice one on that test over
+        // one on the second side.
+        let g = &flat.graph;
+        let read = flat.to[7];
+        assert!(matches!(g.nodes[read as usize], FNode::MLoad(at) if matches!(g.nodes[at as usize], FNode::WAdd(..))));
+        assert_eq!(g.held.get(&read), Some(&vec![(flat.to[6], true)]));
+        let FNode::Ite(first, inner, _) = g.nodes[flat.to[11] as usize] else { panic!("no choice") };
+        assert_eq!(first, flat.to[6]);
+        assert!(matches!(g.nodes[inner as usize], FNode::Ite(second, ..) if second == flat.to[9]));
+    }
+
+    #[test]
+    fn a_store_the_test_of_its_side_shows_is_a_store_under_a_choice_of_bases() {
+        // Arrange, Act: word 0x40 stored at the index where it is below
+        // n, and entry 0 of what that leaves.
+        let flat = flat(&SIDE.replace('$', "W 40\naset 4 5 7\naite 6 8 4\naget 9 3\nO 10\n")).expect("a kernel that is laid out");
+
+        // Assert: the array after is the store on the side of the test
+        // and the base as it was on the other; the store has no mask
+        // and is held to the test.
+        let g = &flat.graph;
+        let FNode::Ite(test, put, base) = g.nodes[flat.to[9] as usize] else { panic!("no choice") };
+        assert_eq!((test, base), (flat.to[6], flat.to[4]));
+        assert!(matches!(g.nodes[put as usize], FNode::MStore(at, value, _) if value == flat.to[7] && matches!(g.nodes[at as usize], FNode::WAdd(..))));
+        assert_eq!(g.held.get(&put), Some(&vec![(flat.to[6], true)]));
+    }
 
     #[test]
     fn a_loop_that_fills_a_new_array_from_the_call_s_data_is_one_copy() {

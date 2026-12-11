@@ -324,6 +324,11 @@ pub struct FGraph {
     /// What `Add`, `Mul`, `Neg` and `OfWord` reduce by: one number for the
     /// kernel and its loop bodies. Nothing here needs it to be prime.
     pub modulus: U256,
+    /// The reads and stores of memory that may run only on a way where
+    /// tests came out so, each test a node with whether it is not zero
+    /// (`arrays::flatten`): an entry laid with no test of its index,
+    /// which those tests show to be one. The layout holds to it.
+    pub held: std::collections::BTreeMap<u32, Vec<(u32, bool)>>,
 }
 
 impl Default for FGraph {
@@ -350,7 +355,7 @@ fn magnitude(x: U256) -> U256 {
 impl FGraph {
     /// An empty graph of the modulus `modulus`.
     pub fn over(modulus: U256) -> Self {
-        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, loops: Vec::new(), tables: Vec::new(), modulus }
+        FGraph { nodes: Vec::new(), index: HashMap::new(), faithful: false, loops: Vec::new(), tables: Vec::new(), modulus, held: Default::default() }
     }
 
     fn intern(&mut self, node: FNode) -> u32 {

@@ -288,6 +288,9 @@ pub struct Lowered {
     /// Set by the layout of a turn that branches on the stop itself
     /// (`structured::stop_alone`): the stop is then among what is laid out.
     pub stop_branch: bool,
+    /// The operations that may run only on a way where tests came out
+    /// so (`FGraph::held`), each test an operation here.
+    pub held: HashMap<u32, Vec<(u32, bool)>>,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -893,6 +896,7 @@ fn lower_graph(
         ops: dense,
         outputs: outputs.iter().enumerate().map(|(i, &o)| output(i, o)).collect(),
         cost,
+        held: g.held.iter().filter(|(node, _)| renumber[**node as usize] != u32::MAX).map(|(&node, tests)| (renumber[node as usize], tests.iter().map(|&(t, nz)| (renumber[t as usize], nz)).collect())).collect(),
         index_of: renumber,
         bound: dense_bound,
         origin,

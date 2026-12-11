@@ -704,6 +704,8 @@ struct Emitter<'a> {
     leaves: HashMap<usize, (bool, Vec<u32>)>,
     known: HashMap<u32, bool>,
     left: Vec<(usize, bool, u32)>,
+    /// How the test of each branch the code now stands inside came out.
+    path: Vec<(u32, bool)>,
     /// What the scheduler has sent to memory where the code now stands,
     /// each value with its place, and the most places in use at once
     /// (`Options::places`): of a kernel in a straight line alone.
@@ -1463,6 +1465,7 @@ impl<'a> Emitter<'a> {
                 at = self.lay_loop(l, at, need)?;
             }
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
+                self.held_here(id)?;
                 pending.extend(self.ops[id].iter().cloned());
                 at = self.due(region, Some(place), &mut pending, at, need)?;
                 continue;
@@ -1562,7 +1565,9 @@ impl<'a> Emitter<'a> {
         let (marks_other, apart_other) = (self.marks.len(), self.apart.len());
         self.trace.push(Vec::new());
         let start = At { stack: at.stack.clone(), cost: at.cost + 13 };
+        self.path.push((c, false));
         self.side(other, start, &mut need_other, Vec::new(), ends(self, false), join, apart && falls)?;
+        self.path.pop();
         let mut steps_other = self.trace.pop().expect("the side's steps");
         let between = join.costs.len();
 
@@ -1574,7 +1579,9 @@ impl<'a> Emitter<'a> {
         self.place(to_taken);
         self.trace.push(Vec::new());
         let start = At { stack: at.stack, cost: at.cost + 14 };
+        self.path.push((c, true));
         self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+        self.path.pop();
         let mut steps_taken = self.trace.pop().expect("the side's steps");
         // What each side costs at most, to where the sides meet: a call
         // that goes the cheaper way costs that much less than the model's.
@@ -1613,6 +1620,33 @@ impl<'a> Emitter<'a> {
 
     fn number(&self, v: u32) -> bool {
         matches!(self.low.ops[v as usize], LOp::Const(_) | LOp::Num(_))
+    }
+
+    /// An operation that may run only where tests came out so
+    /// (`Lowered::held`) is laid out here only if the branches the code
+    /// stands inside, and the ways out it has passed, say they did: an
+    /// entry read or written with no test of its index is not reached
+    /// on a way where nothing shows the index to be an entry's.
+    fn held_here(&self, id: usize) -> Result<(), String> {
+        let Some(tests) = self.low.held.get(&(id as u32)) else { return Ok(()) };
+        let mut known: HashMap<u32, bool> = HashMap::new();
+        let mut todo: Vec<(u32, bool)> = self.known.iter().map(|(&c, &nz)| (c, nz)).chain(self.path.iter().copied()).collect();
+        // What a test says of its parts.
+        while let Some((c, nz)) = todo.pop() {
+            if known.insert(c, nz).is_some() {
+                continue;
+            }
+            match self.low.ops[c as usize] {
+                LOp::IsZero(x) => todo.push((x, !nz)),
+                LOp::Or(a, b) if !nz => todo.extend([(a, false), (b, false)]),
+                LOp::And(a, b) if nz => todo.extend([(a, true), (b, true)]),
+                _ => {}
+            }
+        }
+        match tests.iter().all(|&(t, nz)| t != u32::MAX && self.sign(&known, t) == Some(nz)) {
+            true => Ok(()),
+            false => Err(format!("operation {id} reads or writes an entry with no test of its index, where the way to it does not show the index to be an entry's")),
+        }
     }
 
     /// Whether `v` is surely not zero, or surely zero, where the tests
@@ -2943,7 +2977,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     let one_build = work_done() - before;
     // Each loop in turn takes the shape whose turn is cheapest, among those
     // that make neither a turn nor the whole call with one turn dearer.
-    for l in (0..low.loops.len()).filter(|&l| low.loops[l].count.is_some()) {
+    for l in (0..low.loops.len()).filter(|&l| opt.shapes && low.loops[l].count.is_some()) {
         let Ok(mut best) = first else { break };
         let consider = |shape: Shape, best: &mut Structured, shapes: &mut Vec<Shape>| {
             let mut tried = shapes.clone();
@@ -3668,6 +3702,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         leaves: HashMap::new(),
         known: HashMap::new(),
         left: Vec::new(),
+        path: Vec::new(),
         mem: Vec::new(),
         mem_top: 0,
     };
@@ -3970,6 +4005,55 @@ mod tests {
         assert_eq!(made(leaves[0]), 2);
         assert!(made(leaves[1]) > 2);
         assert_eq!(built.plan.iter().filter(|line| line.starts_with("OUT")).count(), 2);
+    }
+
+    /// The first place of an opcode in a code, past the data of pushes.
+    fn first_of(code: &[u8], opcode: u8) -> Option<usize> {
+        let mut at = 0;
+        while at < code.len() {
+            if code[at] == opcode {
+                return Some(at);
+            }
+            at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+        }
+        None
+    }
+
+    #[test]
+    fn a_read_only_its_side_s_test_shows_is_laid_inside_that_side_with_no_test() {
+        // Arrange: an array of n entries; a choice on word 0x20 of the
+        // call being below n and the entry there being word 0x40.
+        let text = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\naget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\nQ 2\n";
+
+        // Act
+        let (low, _, built) = laid(text);
+
+        // Assert: the read is held to the test of the index, no product
+        // masks its address, and its MLOAD comes after a JUMPI: the
+        // branch on the first side of the AND.
+        assert_eq!(low.held.len(), 1);
+        assert_eq!(count_of(&built.code, 0x02), 0);
+        assert_eq!(count_of(&built.code, 0x51), 1);
+        assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x51));
+    }
+
+    #[test]
+    fn a_held_read_is_not_laid_where_its_test_is_not_known() {
+        // Arrange: the same kernel, lowered, and its one held read said
+        // to wait on a test no branch of the code is on.
+        use crate::words::{words, AtOnce, Shared};
+        let source = crate::graph::parse("W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\naget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\nQ 2\n");
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).expect("a copy that is laid out");
+        let mut low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+        let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
+        let other = low.ops.iter().position(|op| matches!(op, LOp::Eq(..))).expect("the second side's test") as u32;
+        low.held.values_mut().for_each(|tests| *tests = vec![(other, true)]);
+
+        // Act
+        let built = emit_structured(&low, &words.places, &Options::default(), 0);
+
+        // Assert
+        assert!(built.is_err_and(|why| why.contains("no test of its index")));
     }
 
     #[test]

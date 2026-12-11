@@ -9,14 +9,27 @@
 //! reads (`Facts.lean`, `ArrLoop.lean`): this module only finds it, and
 //! writes it as lines of the facts for the generator to copy. A loop's
 //! bounds at its head are guessed from a few shapes, kept where the entry
-//! owes them and a turn keeps them.
+//! owes them and a turn keeps them: by a turn's end as it is, or on each
+//! side of one test of the turn.
 //!
-//! What it does not do: search beyond those shapes; a bound that needs a
-//! test of a path other than a requirement of the kernel, a turn's stop
-//! or the first side of a stop that is an OR; a body named in two places
-//! with bounds the second does not owe (nothing is then laid without its
-//! test). Nothing here is trusted: a bound that does not hold is refused
-//! by the checker, and the artifact with it.
+//! An access is also laid with no test where only the tests on the way
+//! to it show its index (`paths`): each node has the tests of every way
+//! that needs it (`needs`), a side of a choice its test, what a turn
+//! that goes on needs its stop's. A test that is an OR or an AND is
+//! taken a side at a time where the first side shows what the second
+//! reads (`Cut`). A store one side of a choice of arrays makes is made
+//! there (`Found::stores`). The layout holds each such access to its
+//! tests (`FGraph::held`).
+//!
+//! What it does not do: search beyond those shapes; a turn's bounds by
+//! more than one test at a time; a body named in two places with bounds
+//! the second does not owe (nothing is then laid without its test).
+//! Nothing here is trusted: a bound that does not hold is refused by the
+//! checker, and the artifact with it. Two of its lines the checker does
+//! not read yet: a turn's bounds a side at a time (`BR b way t:s`) and
+//! the lower bound of a sum (`addDown`). They are written, with the
+//! shape of a word and the turns left, only where they pay for an
+//! access that is tested without them (`find`).
 
 use crate::graph::{Body, FGraph, FNode};
 use ruint::aliases::U256;
@@ -69,6 +82,10 @@ pub enum Why {
     SubUp(u32, Uses),
     SubDown(u32, Uses, Uses),
     AddUp(u32),
+    /// `a + b` where the sum is a word: at least the two added. Not a
+    /// reason `Facts.lean` has yet: a bound that rests on it is tried
+    /// only where nothing else shows what is asked.
+    AddDown(u32, Uses),
     MulUp(u32),
     ShrUp(u32),
     Made(u32, bool),
@@ -86,28 +103,62 @@ pub struct Cert {
     pub uses: Vec<Uses>,
 }
 
-/// A stop that is an OR, tested a side at a time: the two sides, the OR,
-/// its ISZERO where the body has one, and the store a turn makes only
-/// where it goes on, as the choice of arrays and the store it chooses.
-#[derive(Clone, Debug, Default)]
-pub struct Split {
+/// A test that is an OR or an AND of two tests, taken a side at a time:
+/// the second side is computed only where the first leaves the test
+/// open, zero for an OR and not zero for an AND.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cut {
     pub first: u32,
     pub second: u32,
-    pub either: u32,
-    pub not: Option<u32>,
-    pub store: Option<(u32, u32)>,
+    pub and: bool,
 }
 
+/// A test on the way to a node: the node tested, and whether it is not
+/// zero there.
+pub type Test = (u32, bool);
+
 /// What was found: for the kernel and then each body, the reads and the
-/// stores whose index is below the length wherever they are made, and
-/// those where it is only past a side of the stop; the bodies whose stop
-/// is tested a side at a time; and the lines of the facts.
+/// stores whose index is below the length wherever they are made
+/// (`free`); the reads where it is so only on the ways that need them,
+/// each with the tests that show it (`held`); the stores a choice of
+/// arrays makes on its side alone, by the choice, with the store and the
+/// tests of that side (`stores`); the tests taken a side at a time
+/// (`cuts`); and the lines of the facts.
 #[derive(Clone, Debug, Default)]
 pub struct Found {
     pub free: Vec<HashSet<u32>>,
-    pub lazy: Vec<HashSet<u32>>,
-    pub split: Vec<Option<Split>>,
+    pub held: Vec<HashMap<u32, Vec<Test>>>,
+    pub stores: Vec<HashMap<u32, (u32, Vec<Test>)>>,
+    pub cuts: Vec<HashMap<u32, Cut>>,
     pub lines: Vec<String>,
+}
+
+/// The node a test is of through its ISZEROs, and whether the test is
+/// zero where that node is not.
+pub fn base(g: &FGraph, mut c: u32) -> (u32, bool) {
+    let mut flip = false;
+    while let FNode::IsZero(x) = g.nodes[c as usize] {
+        (c, flip) = (x, !flip);
+    }
+    (c, flip)
+}
+
+/// A node that is 0 or 1.
+fn bit(g: &FGraph, c: u32) -> bool {
+    match g.nodes[c as usize] {
+        FNode::Lt(..) | FNode::Eq(..) | FNode::IsZero(_) | FNode::SLt(..) => true,
+        FNode::And(a, b) | FNode::Or(a, b) => bit(g, a) && bit(g, b),
+        _ => false,
+    }
+}
+
+/// The test `o` as one that may be taken a side at a time.
+fn cut_of(g: &FGraph, o: u32) -> Option<Cut> {
+    match g.nodes[o as usize] {
+        FNode::Or(first, second) => Some(Cut { first, second, and: false }),
+        FNode::And(first, second) if bit(g, first) && bit(g, second) => Some(Cut { first, second, and: true }),
+        _ => None,
+    }
 }
 
 const WORD: i128 = 1 << 100;
@@ -153,11 +204,13 @@ struct Ctx<'a> {
     from: Vec<Option<(Why, Vec<usize>)>>,
     index: HashMap<Bound, usize>,
     tried: HashSet<(u8, u32)>,
+    /// Whether the lower bound of a sum is among the reasons (`Finder::more`).
+    more: bool,
 }
 
 impl<'a> Ctx<'a> {
     fn new(g: &'a FGraph, ctr: Option<u32>, hyps: &[Bound]) -> Ctx<'a> {
-        let mut ctx = Ctx { g, ctr, known: Vec::new(), from: Vec::new(), index: HashMap::new(), tried: HashSet::new() };
+        let mut ctx = Ctx { g, ctr, known: Vec::new(), from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
         hyps.iter().for_each(|b| ctx.hyp(b.clone()));
         ctx
     }
@@ -208,6 +261,20 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// A test the path passed, by the node it is of: that node, and
+    /// each test of it a choice of the unit is on, so that the choice is
+    /// known to be its side.
+    fn assume_all(&mut self, o: u32, nz: bool) {
+        self.assume(o, nz);
+        for id in 0..self.g.nodes.len() {
+            let (FNode::Ite(c, ..) | FNode::AIte(c, ..)) = self.g.nodes[id] else { continue };
+            let (of, flip) = base(self.g, c);
+            if of == base(self.g, o).0 && c != o {
+                self.assume(c, (nz != base(self.g, o).1) != flip);
+            }
+        }
+    }
+
     /// The bounds each node gives, where what one needs is known by now.
     fn refresh(&mut self) {
         for x in 0..self.g.nodes.len() as u32 {
@@ -244,8 +311,16 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 FNode::WAdd(a, b) => {
+                    let sum = Side::of(&[(Qty::Node(a), 1), (Qty::Node(b), 1)], 0);
                     if once(&mut self.tried, 4) {
-                        self.add(Bound::Le(Side::one(q), Side::of(&[(Qty::Node(a), 1), (Qty::Node(b), 1)], 0)), Why::AddUp(x), vec![]);
+                        self.add(Bound::Le(Side::one(q), sum.clone()), Why::AddUp(x), vec![]);
+                    }
+                    if self.more && !self.tried.contains(&(9, x)) {
+                        if let Some(word) = self.prove_within(&Side { k: 1, ..sum.clone() }) {
+                            self.tried.insert((9, x));
+                            let needs = word.iter().map(|u| u.0).collect();
+                            self.add(Bound::Le(sum, Side::one(q)), Why::AddDown(x, word), needs);
+                        }
                     }
                 }
                 FNode::WMul(a, b) => {
@@ -318,9 +393,16 @@ impl<'a> Ctx<'a> {
                 _ => None,
             })
             .collect();
+        // First with the reasons the checker has, then with all.
+        let late = |at: &usize| matches!(self.from[*at], Some((Why::AddDown(..), _)));
+        let early: Vec<(usize, Lin)> = les.iter().filter(|(at, _)| !late(at)).cloned().collect();
         let (mut seen, mut left) = (HashSet::new(), 20_000u32);
         let mut used = Vec::new();
-        search(&les, net, 9, &mut seen, &mut left, &mut used).then(|| {
+        let found = search(&early, net.clone(), 9, &mut seen, &mut left, &mut used) || {
+            (seen, left, used) = (HashSet::new(), 20_000u32, Vec::new());
+            early.len() < les.len() && search(&les, net, 9, &mut seen, &mut left, &mut used)
+        };
+        found.then(|| {
             let mut uses: Uses = Vec::new();
             for at in used {
                 match uses.iter_mut().find(|u| u.0 == at) {
@@ -359,6 +441,7 @@ impl<'a> Ctx<'a> {
                 Why::Below(i) => Why::Below(name(*i)),
                 Why::SubUp(x, uses) => Why::SubUp(*x, renamed(uses)),
                 Why::SubDown(x, uses, word) => Why::SubDown(*x, renamed(uses), renamed(word)),
+                Why::AddDown(x, word) => Why::AddDown(*x, renamed(word)),
                 Why::Pick(i, x, up) => Why::Pick(name(*i), *x, *up),
                 other => other.clone(),
             })
@@ -437,6 +520,7 @@ fn why_text(why: &Why) -> String {
         Why::SubUp(x, uses) => format!("subUp:{x}:{}", uses_text(uses)),
         Why::SubDown(x, uses, word) => format!("subDown:{x}:{}:{}", uses_text(uses), uses_text(word)),
         Why::AddUp(x) => format!("addUp:{x}"),
+        Why::AddDown(x, word) => format!("addDown:{x}:{}", uses_text(word)),
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::ShrUp(x) => format!("shrUp:{x}"),
         Why::Made(a, up) => format!("made:{a}:{}", *up as u8),
@@ -492,7 +576,7 @@ fn through(b: &Bound, to: &impl Fn(Qty) -> Option<Qty>) -> Option<(Side, Side)> 
 }
 
 /// The shapes a body's bounds are guessed from.
-fn shapes(p: &Params) -> Vec<Bound> {
+fn shapes(p: &Params, more: bool) -> Vec<Bound> {
     let mut out = Vec::new();
     let words: Vec<Qty> = p.words.iter().flatten().chain(&p.ctr).map(|&x| Qty::Node(x)).collect();
     for (k, a) in p.arrays.iter().enumerate() {
@@ -510,6 +594,14 @@ fn shapes(p: &Params) -> Vec<Bound> {
             if v != w {
                 out.push(Bound::Le(Side::one(v), Side::one(w)));
                 out.push(Bound::Le(Side::of(&[(v, 1)], 1), Side::one(w)));
+            }
+        }
+    }
+    // A word that goes up by at most one a turn, with the turns left.
+    if let Some(turns) = p.ctr.filter(|_| more) {
+        for a in p.arrays.iter().flatten() {
+            for v in p.words.iter().flatten() {
+                out.push(Bound::Le(Side::of(&[(Qty::Node(*v), 1), (Qty::Node(turns), 1)], 0), Side::one(Qty::Len(*a))));
             }
         }
     }
@@ -534,9 +626,14 @@ struct Finder<'a> {
     requires: Vec<u32>,
     /// Of each body: its bounds at the head and the place that named it.
     inv: Vec<Option<(Vec<Bound>, (usize, u32))>>,
+    /// Whether the reasons the checker does not read yet are tried: a
+    /// word with the turns left at most a length, a turn's bounds a side
+    /// at a time, the lower bound of a sum.
+    more: bool,
     free: Vec<HashSet<u32>>,
-    lazy: Vec<HashSet<u32>>,
-    split: Vec<Option<Split>>,
+    held: Vec<HashMap<u32, Vec<Test>>>,
+    stores: Vec<HashMap<u32, (u32, Vec<Test>)>>,
+    cuts: Vec<HashMap<u32, Cut>>,
     /// The lines of each unit, written again where it is gone through again.
     lines: Vec<Vec<String>>,
 }
@@ -554,11 +651,16 @@ impl<'a> Finder<'a> {
     fn unit(&mut self, unit: usize, hyps: &[Bound], ctr: Option<u32>) -> Result<Ctx<'a>, String> {
         let g = self.unit_graph(unit);
         let mut ctx = Ctx::new(g, ctr, hyps);
+        ctx.more = self.more;
         self.free[unit].clear();
-        self.lazy[unit].clear();
-        self.split[unit] = None;
+        self.held[unit].clear();
+        self.stores[unit].clear();
+        self.cuts[unit].clear();
         self.lines[unit].clear();
         let mut seen: HashSet<u32> = HashSet::new();
+        // What is known at each access of the kernel that is not free:
+        // a requirement holds only past its test.
+        let mut at: HashMap<u32, Ctx<'a>> = HashMap::new();
         for (id, node) in g.nodes.iter().enumerate() {
             let id = id as u32;
             if unit == 0 {
@@ -573,6 +675,8 @@ impl<'a> Finder<'a> {
                         let cert = ctx.cert(&[uses]);
                         self.free[unit].insert(id);
                         self.lines[unit].push(format!("BG {unit} {x} {a} ; {}", cert_text(&cert)));
+                    } else if unit == 0 {
+                        at.insert(id, ctx.clone());
                     }
                 }
                 FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) if seen.insert(l) => {
@@ -583,6 +687,9 @@ impl<'a> Finder<'a> {
             }
         }
         ctx.refresh();
+        if unit == 0 {
+            self.paths(0, &ctx, &at, &self.requires.clone(), &[], None);
+        }
         Ok(ctx)
     }
 
@@ -609,7 +716,7 @@ impl<'a> Finder<'a> {
         let fixed = matches!(&self.inv[b], Some((_, place)) if *place != (unit, l));
         let mut inv: Vec<Bound> = match &self.inv[b] {
             Some((inv, _)) if fixed => inv.clone(),
-            _ => shapes(&p).into_iter().filter(|c| owed(ctx, c).is_some()).collect(),
+            _ => shapes(&p, self.more).into_iter().filter(|c| owed(ctx, c).is_some()).collect(),
         };
         if fixed && inv.iter().any(|c| owed(ctx, c).is_none()) {
             return Err(format!("body {b} is named in two places, and the second does not owe the bounds of the first"));
@@ -647,12 +754,54 @@ impl<'a> Finder<'a> {
                     at.assume(test, nz == stops);
                 }
                 at.refresh();
-                let uses: Vec<Option<Uses>> = inv.iter().map(|c| after(c).and_then(|(l, r)| at.prove(&l, &r))).collect();
-                uses.iter().enumerate().for_each(|(i, u)| kept[i] &= u.is_some());
+                let shown = |at: &Ctx| -> Vec<Option<Uses>> { inv.iter().map(|c| after(c).and_then(|(l, r)| at.prove(&l, &r))).collect() };
+                let uses = shown(&at);
                 if uses.iter().all(|u| u.is_some()) {
                     let uses: Vec<Uses> = uses.into_iter().flatten().collect();
                     rounds.push(format!("BR {b} {way} ; {}", cert_text(&at.cert(&uses))));
+                    continue;
                 }
+                if !self.more {
+                    uses.iter().enumerate().for_each(|(i, u)| kept[i] &= u.is_some());
+                    continue;
+                }
+                // What a turn leaves is a choice: a bound it keeps on
+                // each side of one test of the turn is kept, shown a
+                // side at a time. The test that keeps the most.
+                let mut tests: Vec<u32> = Vec::new();
+                for node in &body.graph.nodes {
+                    let FNode::Ite(c, ..) = *node else { continue };
+                    let o = base(&body.graph, c).0;
+                    let settled = at.known.iter().any(|k| matches!(k, Bound::Sign(n, _) if *n == o || *n == c));
+                    if !settled && !tests.contains(&o) && tests.len() < 6 {
+                        tests.push(o);
+                    }
+                }
+                let count = |uses: &[Option<Uses>]| uses.iter().filter(|u| u.is_some()).count();
+                let mut best: (usize, Vec<bool>, Vec<String>) = (count(&uses), uses.iter().map(|u| u.is_some()).collect(), Vec::new());
+                for t in tests {
+                    let sides: Vec<(bool, Ctx, Vec<Option<Uses>>)> = [true, false]
+                        .into_iter()
+                        .map(|nz| {
+                            let mut side = at.clone();
+                            side.assume_all(t, nz);
+                            side.refresh();
+                            let uses = shown(&side);
+                            (nz, side, uses)
+                        })
+                        .collect();
+                    let both: Vec<bool> = (0..inv.len()).map(|i| sides.iter().all(|side| side.2[i].is_some())).collect();
+                    let kept_here = both.iter().filter(|k| **k).count();
+                    if kept_here > best.0 {
+                        let lines = match kept_here == inv.len() {
+                            true => sides.iter().map(|(nz, side, uses)| format!("BR {b} {way} {t}:{} ; {}", *nz as u8, cert_text(&side.cert(&uses.iter().flatten().cloned().collect::<Vec<Uses>>())))).collect(),
+                            false => Vec::new(),
+                        };
+                        best = (kept_here, both, lines);
+                    }
+                }
+                best.1.iter().enumerate().for_each(|(i, k)| kept[i] &= *k);
+                rounds.extend(best.2);
             }
             if kept.iter().all(|&k| k) {
                 break (end, rounds);
@@ -663,9 +812,8 @@ impl<'a> Finder<'a> {
             inv = inv.into_iter().zip(kept).filter(|(_, k)| *k).map(|(c, _)| c).collect();
         };
         self.inv[b] = Some((inv.clone(), self.inv[b].as_ref().map_or((unit, l), |(_, place)| *place)));
-        if spec.count.is_some() {
-            self.split_of(b, &end);
-        }
+        let roots: Vec<u32> = body.next.iter().chain(&body.anext).chain(&body.stop).chain(body.requires.iter().map(|(r, _)| r)).copied().collect();
+        self.paths(b + 1, &end, &HashMap::new(), &roots, &body.anext, body.stop);
         let entry: Vec<Uses> = inv.iter().map(|c| owed(ctx, c).expect("a bound owed")).collect();
         let mut lines = vec![
             format!("BI {b} ; {}", join(&inv, bound_text)),
@@ -735,108 +883,205 @@ impl<'a> Finder<'a> {
     }
 }
 
-impl<'a> Finder<'a> {
-    /// A body whose stop is an OR, where testing its first side alone
-    /// first lets a read past it, or the store of a turn that goes on,
-    /// be laid with no test: the second side is then computed only where
-    /// the first is zero, and the store made only where both are.
-    fn split_of(&mut self, b: usize, end: &Ctx<'a>) {
-        let (body, unit) = (&self.bodies[b], b + 1);
-        let g = &body.graph;
-        let Some(stop) = body.stop else { return };
-        let (either, true) = stop_test(g, stop) else { return };
-        let FNode::Or(first, second) = g.nodes[either as usize] else { return };
-        let not = g.nodes.iter().position(|n| *n == FNode::IsZero(either)).map(|p| p as u32);
-        let mut past = end.clone();
-        past.assume(first, false);
-        past.refresh();
-        let mut on = past.clone();
-        on.assume(second, false);
-        on.refresh();
-        let inside = |ctx: &Ctx, x: u32, a: u32| ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a))).map(|uses| ctx.cert(&[uses]));
-        let readers = |x: u32| g.nodes.iter().filter(|n| !matches!(n, FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)) && n.reads().contains(&x)).count();
-        // The store of a turn that goes on: an entry set in the array
-        // the turn leaves where its stop is zero, and nowhere else.
-        let store = g.nodes.iter().enumerate().find_map(|(id, n)| match *n {
-            FNode::AIte(c, x, y) if Some(c) == not && !body.anext.contains(&x) && readers(x) == 1 => match g.nodes[x as usize] {
-                FNode::ASet(a, i, _) if a == y => inside(&on, i, a).map(|cert| (id as u32, x, i, a, cert)),
-                _ => None,
-            },
-            _ => None,
+/// The tests on every way that needs each node of `g`, and nothing for
+/// a node nothing needs: a side of a choice is needed where the
+/// choice is and its test came out for that side. Of a test in `cuts`
+/// the second side is needed only where the first leaves it open, and
+/// the test itself is not computed. A choice of arrays in `plain` is
+/// no branch: both its sides are needed where it is.
+fn needs(g: &FGraph, roots: &[u32], cuts: &HashMap<u32, Cut>, plain: &HashSet<u32>) -> Vec<Option<Vec<Test>>> {
+    let n = g.nodes.len();
+    let reads = |node: &FNode| match *node {
+        FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
+            let spec = &g.loops[l as usize];
+            spec.init.iter().chain(&spec.ainit).chain(&spec.count).copied().collect()
+        }
+        node => node.reads(),
+    };
+    let mut need: Vec<Option<Vec<Test>>> = vec![None; n];
+    let mut read = vec![false; n];
+    g.nodes.iter().flat_map(reads).for_each(|x| read[x as usize] = true);
+    for x in roots.iter().map(|&r| r as usize).chain((0..n).filter(|&x| !read[x])) {
+        need[x] = Some(Vec::new());
+    }
+    fn meet(need: &mut [Option<Vec<Test>>], x: u32, tests: &[Test]) {
+        need[x as usize] = Some(match need[x as usize].take() {
+            None => tests.to_vec(),
+            Some(known) => known.into_iter().filter(|t| tests.contains(t)).collect(),
         });
-        // What each node is needed for: 3 whatever the stop is, 2 only
-        // past its first side, 1 only where the turn goes on.
-        let mut need = vec![0u8; g.nodes.len()];
-        let mut stack: Vec<(u32, u8)> = body.next.iter().chain(&body.anext).chain(&body.stop).chain(body.requires.iter().map(|(r, _)| r)).map(|&r| (r, 3)).collect();
-        while let Some((n, by)) = stack.pop() {
-            if need[n as usize] >= by {
-                continue;
-            }
-            need[n as usize] = by;
-            let (sides, kept, gone) = match g.nodes[n as usize] {
-                FNode::Ite(c, x, y) if c == either => (true, x, y),
-                FNode::Ite(c, x, y) if Some(c) == not => (true, y, x),
-                FNode::AIte(_, x, y) if store.as_ref().is_some_and(|s| s.0 == n) => (true, y, x),
-                _ => (false, 0, 0),
-            };
-            if sides {
-                stack.extend([(first, by), (second, by.min(2)), (kept, by), (gone, by.min(1))]);
-                continue;
-            }
-            match g.nodes[n as usize] {
-                FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
-                    let spec = &g.loops[l as usize];
-                    stack.extend(spec.init.iter().chain(&spec.ainit).chain(&spec.count).map(|&x| (x, by)));
+    }
+    for id in (0..n).rev() {
+        let Some(here) = need[id].clone() else { continue };
+        let with = |more: &[Test]| {
+            let mut tests = here.clone();
+            more.iter().filter(|t| !here.contains(t)).for_each(|&t| tests.push(t));
+            tests
+        };
+        match g.nodes[id] {
+            FNode::Ite(c, x, y) | FNode::AIte(c, x, y) if !plain.contains(&(id as u32)) => {
+                // The side where the node tested is not zero, and the other.
+                let (o, flip) = base(g, c);
+                let (set, clear) = if flip { (y, x) } else { (x, y) };
+                match cuts.get(&o) {
+                    Some(cut) => {
+                        let (both, open) = if cut.and { (set, clear) } else { (clear, set) };
+                        meet(&mut need, cut.first, &here);
+                        meet(&mut need, cut.second, &with(&[(cut.first, cut.and)]));
+                        meet(&mut need, both, &with(&[(cut.first, cut.and), (cut.second, cut.and)]));
+                        meet(&mut need, open, &here);
+                    }
+                    None => {
+                        meet(&mut need, c, &here);
+                        meet(&mut need, set, &with(&[(o, true)]));
+                        meet(&mut need, clear, &with(&[(o, false)]));
+                    }
                 }
-                node => stack.extend(node.reads().into_iter().map(|x| (x, by))),
+            }
+            ref node => reads(node).into_iter().for_each(|x| meet(&mut need, x, &here)),
+        }
+    }
+    need
+}
+
+impl<'a> Finder<'a> {
+    /// The accesses of a unit that only the tests on the way to them
+    /// show to be inside: a read needed on one side of a choice, past a
+    /// turn's stop, or past the first side of a test that is an OR or an
+    /// AND, which is then taken a side at a time; and the store a choice
+    /// of arrays makes on its side, where the tests of that side show
+    /// its index, or where the choice is on the turn's stop and the store
+    /// is made only by a turn that goes on. `at` is what is known where
+    /// each access not free stands, or `end` for all.
+    fn paths(&mut self, unit: usize, end: &Ctx<'a>, at: &HashMap<u32, Ctx<'a>>, roots: &[u32], left: &[u32], stop: Option<u32>) {
+        let g = self.unit_graph(unit);
+        let readers = |x: u32| g.nodes.iter().filter(|n| !matches!(n, FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)) && n.reads().contains(&x)).count();
+        // Each choice of arrays that is an array with an entry set or
+        // as it was, the store read by nothing else: the store, and
+        // whether it is the side of a test that is not zero.
+        let mut stores: HashMap<u32, (u32, bool)> = HashMap::new();
+        let (mut plain, mut cuts): (HashSet<u32>, HashMap<u32, Cut>) = (HashSet::new(), HashMap::new());
+        for (id, node) in g.nodes.iter().enumerate() {
+            let (FNode::Ite(c, x, y) | FNode::AIte(c, x, y)) = *node else { continue };
+            let o = base(g, c).0;
+            if let Some(cut) = cut_of(g, o) {
+                cuts.insert(o, cut);
+            }
+            if matches!(node, FNode::AIte(..)) {
+                let set = [(x, y, true), (y, x, false)].into_iter().find(|&(set, other, _)| x != y && matches!(g.nodes[set as usize], FNode::ASet(a, ..) if a == other) && !left.contains(&set) && readers(set) == 1);
+                match set {
+                    Some((set, _, on)) => stores.insert(id as u32, (set, on)),
+                    None => plain.insert(id as u32).then_some((0, false)),
+                };
             }
         }
-        let mut lines = Vec::new();
-        let mut lazy = HashSet::new();
-        for (id, node) in g.nodes.iter().enumerate() {
-            let FNode::AGet(a, x) = *node else { continue };
-            if self.free[unit].contains(&(id as u32)) {
+        // The node the stop tests: a store on it is a turn's that goes on.
+        let stops = stop.map(|stop| base(g, stop_test(g, stop).0).0);
+        let shown = loop {
+            let need = needs(g, roots, &cuts, &plain);
+            // Each access shown by the tests on its ways: those it takes.
+            let mut shown: HashMap<u32, (Vec<Test>, Cert)> = HashMap::new();
+            for (id, node) in g.nodes.iter().enumerate() {
+                let (FNode::AGet(a, x) | FNode::ASet(a, x, _)) = *node else { continue };
+                let Some(tests) = need[id].as_ref().filter(|tests| !tests.is_empty() && !self.free[unit].contains(&(id as u32))) else { continue };
+                let mut ctx = at.get(&(id as u32)).unwrap_or(end).clone();
+                tests.iter().for_each(|&(t, nz)| ctx.assume_all(t, nz));
+                ctx.refresh();
+                if let Some(uses) = ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a))) {
+                    let cert = ctx.cert(&[uses]);
+                    let taken = tests.iter().copied().filter(|t| cert.whys.iter().any(|why| matches!(why, Why::Known(c) if base(g, *c).0 == base(g, t.0).0))).collect();
+                    shown.insert(id as u32, (taken, cert));
+                }
+            }
+            // A choice is no branch where its store is on the side a cut
+            // leaves open, where nothing shows the store's index, and
+            // where the index is free and the choice is not on the stop.
+            let mut more = plain.clone();
+            for (&choice, &(set, on)) in stores.iter().filter(|(choice, _)| !plain.contains(choice)) {
+                let FNode::AIte(c, ..) = g.nodes[choice as usize] else { unreachable!("a choice of arrays") };
+                let (o, flip) = base(g, c);
+                let open = cuts.get(&o).is_some_and(|cut| (on != flip) != cut.and);
+                let by_way = shown.get(&set).is_some_and(|(taken, _)| !taken.is_empty());
+                let inside = by_way || ((self.free[unit].contains(&set) || shown.contains_key(&set)) && stops == Some(o));
+                if open || !inside {
+                    more.insert(choice);
+                }
+            }
+            if more != plain {
+                plain = more;
                 continue;
             }
-            let cert = match need[id] {
-                2 => inside(&past, x, a),
-                1 => inside(&on, x, a),
-                _ => None,
-            };
-            if let Some(cert) = cert {
-                lazy.insert(id as u32);
-                lines.push(format!("BG {unit} {x} {a} ; {}", cert_text(&cert)));
+            // A cut none of whose sides shows anything is not made.
+            let takes = |cut: &Cut| shown.values().any(|(taken, _)| taken.iter().any(|t| t.0 == cut.first || t.0 == cut.second));
+            let before = cuts.len();
+            cuts.retain(|_, cut| takes(cut));
+            if cuts.len() == before {
+                break shown;
+            }
+        };
+        let mut lines = Vec::new();
+        let line = |x: u32, a: u32, cert: &Cert| format!("BG {unit} {x} {a} ; {}", cert_text(cert));
+        for (id, node) in g.nodes.iter().enumerate() {
+            if let (FNode::AGet(a, x), Some((taken, cert))) = (*node, shown.get(&(id as u32))) {
+                self.held[unit].insert(id as u32, taken.clone());
+                lines.push(line(x, a, cert));
             }
         }
-        if let Some((_, _, i, a, cert)) = &store {
-            lines.push(format!("BG {unit} {i} {a} ; {}", cert_text(cert)));
-        }
-        if lazy.is_empty() && store.is_none() {
-            return;
+        for (id, node) in g.nodes.iter().enumerate() {
+            let (FNode::AIte(c, ..), Some(&(set, on)), false) = (*node, stores.get(&(id as u32)), plain.contains(&(id as u32))) else { continue };
+            let FNode::ASet(a, x, _) = g.nodes[set as usize] else { unreachable!("a store") };
+            // The tests of the choice's side, and those the index takes.
+            let (o, flip) = base(g, c);
+            let mut tests: Vec<Test> = match cuts.get(&o) {
+                Some(cut) => vec![(cut.first, cut.and), (cut.second, cut.and)],
+                None => vec![(o, on != flip)],
+            };
+            if let Some((taken, cert)) = shown.get(&set) {
+                taken.iter().filter(|t| !tests.contains(t)).copied().collect::<Vec<_>>().into_iter().for_each(|t| tests.push(t));
+                lines.push(line(x, a, cert));
+            } else {
+                // Free: its line again, as owed on the side that stores.
+                let mut ctx = end.clone();
+                tests.iter().for_each(|&(t, nz)| ctx.assume_all(t, nz));
+                ctx.refresh();
+                if let Some(uses) = ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a))) {
+                    lines.push(line(x, a, &ctx.cert(&[uses])));
+                }
+            }
+            self.stores[unit].insert(id as u32, (set, tests));
         }
         self.lines[unit].extend(lines);
-        self.lazy[unit] = lazy;
-        self.split[unit] = Some(Split { first, second, either, not, store: store.map(|s| (s.0, s.1)) });
+        self.cuts[unit] = cuts;
     }
 }
 
 /// The bounds of a kernel and its bodies; nothing where a body is named
 /// in two places that do not owe the same.
 pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Found {
+    // With the reasons the checker reads; and with the others too, kept
+    // only where they pay for an access more.
+    let plain = find_with(graph, bodies, requires, false);
+    let more = find_with(graph, bodies, requires, true);
+    let paid = |found: &Found| -> usize { (0..found.free.len()).map(|unit| found.free[unit].len() + found.held[unit].len() + found.stores[unit].len()).sum() };
+    if paid(&more) > paid(&plain) { more } else { plain }
+}
+
+fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool) -> Found {
     let units = bodies.len() + 1;
     let mut finder = Finder {
         graph,
         bodies,
         requires: requires.iter().map(|(r, _)| *r).collect(),
         inv: vec![None; bodies.len()],
+        more,
         free: vec![HashSet::new(); units],
-        lazy: vec![HashSet::new(); units],
-        split: vec![None; units],
+        held: vec![HashMap::new(); units],
+        stores: vec![HashMap::new(); units],
+        cuts: vec![HashMap::new(); units],
         lines: vec![Vec::new(); units],
     };
     match finder.unit(0, &[], None) {
-        Ok(_) => Found { free: finder.free, lazy: finder.lazy, split: finder.split, lines: finder.lines.into_iter().flatten().collect() },
-        Err(_) => Found { free: vec![HashSet::new(); units], lazy: vec![HashSet::new(); units], split: vec![None; units], lines: Vec::new() },
+        Ok(_) => Found { free: finder.free, held: finder.held, stores: finder.stores, cuts: finder.cuts, lines: finder.lines.into_iter().flatten().collect() },
+        Err(_) => Found { free: vec![HashSet::new(); units], held: vec![HashMap::new(); units], stores: vec![HashMap::new(); units], cuts: vec![HashMap::new(); units], lines: Vec::new() },
     }
 }
 
@@ -892,11 +1137,105 @@ mod tests {
 
         // Assert: the stop's sides, the read only past the first, and
         // the store of the turn that goes on.
-        let split = found.split[1].as_ref().expect("a stop tested a side at a time");
-        assert_eq!((split.first, split.second, split.either), (8, 10, 11));
-        assert_eq!(split.store, Some((14, 12)));
-        assert!(found.lazy[1].contains(&6));
+        assert_eq!(found.cuts[1].get(&11), Some(&Cut { first: 8, second: 10, and: false }));
+        assert_eq!(found.stores[1].get(&14), Some(&(12, vec![(8, false), (10, false)])));
+        assert_eq!(found.held[1].get(&6), Some(&vec![(8, false)]));
         assert!(!found.free[1].contains(&6));
+    }
+
+    /// An array of n entries, n below 2^32, and `$`: what is done with
+    /// word 0x20 of the call as an index, node 5, and the test that it
+    /// is below n, node 6.
+    const SIDE: &str = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\nS 5 0\n$Q 2\n";
+
+    /// A turn over an array that reads entry i, stops where i is not
+    /// below the length, writes what it read at `out` and moves i by one
+    /// or by two as the entry's low bit says: `out` is at most i only
+    /// because either step is at least one.
+    const PACK: &str = "B\nWV 0\nWV 1\nWV 2\nAV 0\nU 1\nS 1 2\nZ 5\naget 3 1\nwadd 1 4\nU 2\nwadd 1 9\nD 7 4\nT 11 10 8\naset 3 0 7\nZ 6\naite 14 13 3\nwadd 0 4\nU 0\nT 6 4 17\nT 6 0 16\nT 6 1 12\nstop 18\nAN 15\nN 19 20 2\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 0 3 3 0 | 4\nO 5\nQ 2\n";
+
+    #[test]
+    fn a_read_on_one_side_of_a_choice_is_held_to_the_test_of_that_side() {
+        // Arrange, Act: the entry where the index is below n, else 0.
+        let found = found(&SIDE.replace('$', "aget 4 5\nT 6 7 3\nO 8\n"));
+
+        // Assert: no test of the index, on the side where node 6 is not
+        // zero and nowhere else.
+        assert_eq!(found.held[0].get(&7), Some(&vec![(6, true)]));
+        assert!(!found.free[0].contains(&7));
+        assert!(found.cuts[0].is_empty());
+        assert!(found.lines.iter().any(|line| line.starts_with("BG 0 5 4 ") && line.contains("known:6")));
+    }
+
+    #[test]
+    fn a_read_both_sides_of_a_choice_need_is_not_held() {
+        // Arrange, Act: the entry on one side, the entry and one on the other.
+        let found = found(&SIDE.replace('$', "aget 4 5\nU 1\nwadd 7 8\nT 6 7 9\nO 10\n"));
+
+        // Assert
+        assert!(found.held[0].is_empty() && found.free[0].is_empty());
+    }
+
+    #[test]
+    fn an_and_whose_first_side_shows_the_index_its_second_reads_is_taken_a_side_at_a_time() {
+        // Arrange, Act: a choice on the index being below n and the
+        // entry being word 0x40 of the call.
+        let found = found(&SIDE.replace('$', "aget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\n"));
+
+        // Assert: the AND is cut, and the read lies past its first side.
+        assert_eq!(found.cuts[0].get(&10), Some(&Cut { first: 6, second: 9, and: true }));
+        assert_eq!(found.held[0].get(&7), Some(&vec![(6, true)]));
+    }
+
+    #[test]
+    fn an_or_none_of_whose_sides_shows_anything_is_not_cut() {
+        // Arrange, Act: a choice on the index being below n or word
+        // 0x40 being zero, between two words of the call.
+        let found = found(&SIDE.replace('$', "W 40\nZ 7\nor 6 8\nT 9 7 5\nO 10\n"));
+
+        // Assert
+        assert!(found.cuts[0].is_empty() && found.held[0].is_empty());
+    }
+
+    #[test]
+    fn a_store_on_the_side_whose_test_shows_its_index_is_made_by_the_choice() {
+        // Arrange, Act: word 0x40 stored at the index where it is below
+        // n, and entry 0 of what that leaves.
+        let found = found(&SIDE.replace('$', "W 40\naset 4 5 7\naite 6 8 4\naget 9 3\nO 10\n"));
+
+        // Assert: the choice, node 9, makes the store, node 8, on the
+        // side where node 6 is not zero.
+        assert_eq!(found.stores[0].get(&9), Some(&(8, vec![(6, true)])));
+    }
+
+    #[test]
+    fn a_turn_s_stop_that_is_one_test_holds_what_only_a_turn_that_goes_on_needs() {
+        // Arrange, Act
+        let found = found(PACK);
+
+        // Assert: the read of entry i, node 7, past the stop's test,
+        // node 5; and the store at `out`, node 13, made by its choice,
+        // node 15, there too.
+        assert_eq!(found.held[1].get(&7), Some(&vec![(5, true)]));
+        assert_eq!(found.stores[1].get(&15), Some(&(13, vec![(5, true)])));
+        assert!(found.free[1].is_empty());
+    }
+
+    #[test]
+    fn a_bound_a_turn_keeps_on_each_side_of_one_of_its_tests_is_kept() {
+        // Arrange, Act
+        let found = found(PACK);
+
+        // Assert: `out` at most i, node 0 at most node 1, at the head;
+        // shown for a turn that goes on a side at a time of the test of
+        // the low bit, node 11, with the sum's lower bound each time.
+        let head = found.lines.iter().find(|line| line.starts_with("BI 0 ")).expect("the body's bounds");
+        assert!(head.split(' ').any(|bound| bound == "0,1:n0/0,1:n1"));
+        for side in ["BR 0 go 11:1 ; ", "BR 0 go 11:0 ; "] {
+            let line = found.lines.iter().find(|line| line.starts_with(side)).expect("a side of the turn");
+            assert!(line.contains("addDown:"));
+        }
+        assert!(found.lines.iter().any(|line| line.starts_with("BR 0 stop ; ")));
     }
 
     #[test]
@@ -905,6 +1244,6 @@ mod tests {
         let found = found("W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\naget 4 5\nO 6\nQ 2\n");
 
         // Assert
-        assert!(found.free[0].is_empty() && found.lazy[0].is_empty());
+        assert!(found.free[0].is_empty() && found.held[0].is_empty());
     }
 }
