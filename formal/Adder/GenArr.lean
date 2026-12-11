@@ -9,9 +9,19 @@ and `ArrLoop.lean`, of the code against the copy, and those of
 `RefineArr.lean`, of the copy against the kernel. There is no kernel of
 words between.
 
+An entry read or written with no test of its index is checked with the
+bounds the optimizer found (`Facts.lean`), which the facts carry as
+lines: this file finds none. It copies each certificate, naming what the
+certificate takes as known by its place among the bounds of the path
+(`Cert.over`), and states what the rules ask: a stretch of code under
+bounds (`fsegOk`, `withinOk`), a loop's bounds where it is entered, kept
+by a turn and after it (`entryOwes`, `roundOwes`, `exitOwes`), a
+function's (`entryOwes`, `backOwes`).
+
 What it does not do: a requirement inside a body, a jump by a table, a
-function that writes at an address it is given. Nothing here is trusted:
-whatever it writes, the kernel checks.
+function that writes at an address it is given, an access with no test
+in the last stretch of a kernel. Nothing here is trusted: whatever it
+writes, the kernel checks.
 -/
 import Adder.Gen
 import Adder.ArrLoop
@@ -36,6 +46,7 @@ inductive Wit where
   | read (r : Nat)
   | store (r : Nat)
   | hash (r : Nat)
+  | put (r y : Nat)
   | skip
 
 def Wit.words : Wit → List Nat
@@ -48,6 +59,7 @@ def Wit.words : Wit → List Nat
   | .read r => [r]
   | .store r => [r]
   | .hash r => [r]
+  | .put r y => [r, y]
   | .skip => []
 
 /-- The kernel's word node the position is, if it is one. -/
@@ -74,6 +86,7 @@ def parseWits (text : String) : List (Nat × Nat × Wit) :=
         | "read", [r] => some (.read r)
         | "store", [r] => some (.store r)
         | "hash", [r] => some (.hash r)
+        | "put", [r, y] => some (.put r y)
         | "none", [] => some .skip
         | _, _ => none
       match u.toNat?, p.toNat?, w with
@@ -196,10 +209,195 @@ def mapTrie (m : List (Option Nat)) : Trie Nat :=
     | some w => set 64 t s w
     | none => t) .nil
 
+/-! ### Bounds
+
+The lines of the facts that start `BI`, `BG`, `BE`, `BR`, `BX` and `BK`
+(`bounds.rs`): the bounds a body starts with, and what each access with
+no test, each entry, turn, exit and return is owed from. A certificate
+names the bounds it starts from by what they say; here they become
+places among the bounds the path has. -/
+
+deriving instance BEq for Qty
+deriving instance BEq for Side
+deriving instance BEq for Bound
+
+structure Cert where
+  hyps : List Bound
+  whys : List Why
+  uses : List (List (Nat × Nat))
+
+def parseQty (t : String) : Option Qty :=
+  match t.toList with
+  | 'n' :: r => (String.ofList r).toNat?.map .node
+  | 'l' :: r => (String.ofList r).toNat?.map .len
+  | 'g' :: r => (String.ofList r).toNat?.map .ghost
+  | _ => none
+
+def parseSide (t : String) : Option Side :=
+  match t.splitOn "," with
+  | k :: ts => do
+    let ts ← ts.mapM fun term =>
+      match term.splitOn ":" with
+      | [a, q] => do return (← parseQty q, ← a.toNat?)
+      | _ => none
+    return ⟨ts, ← k.toNat?⟩
+  | [] => none
+
+def parseBound (t : String) : Option Bound :=
+  match t.splitOn "/" with
+  | [l, r] => do return .le (← parseSide l) (← parseSide r)
+  | _ =>
+    match t.toList, t.splitOn ":" with
+    | 's' :: _, [x, nz] => do return .sign (← (String.ofList (x.toList.drop 1)).toNat?) (nz == "1")
+    | _, _ => none
+
+def parseUses (t : String) : Option (List (Nat × Nat)) :=
+  if t == "-" then some []
+  else (t.splitOn ".").mapM fun u =>
+    match u.splitOn "*" with
+    | [i, n] => do return (← i.toNat?, ← n.toNat?)
+    | _ => none
+
+/-- A reason; the fuel of `known` is set where it is used. -/
+def parseWhy (t : String) : Option Why :=
+  match t.splitOn ":" with
+  | ["known", x] => do return .known (← x.toNat?) 0
+  | ["flip", i] => i.toNat?.map .flip
+  | ["neither", i, f] => do return .neither (← i.toNat?) (f == "1")
+  | ["below", i] => i.toNat?.map .below
+  | ["num", x, up] => do return .num (← x.toNat?) (up == "1")
+  | ["turns", x] => x.toNat?.map .turns
+  | ["subUp", x, u] => do return .subUp (← x.toNat?) (← parseUses u)
+  | ["subDown", x, u, w] => do return .subDown (← x.toNat?) (← parseUses u) (← parseUses w)
+  | ["addUp", x] => x.toNat?.map .addUp
+  | ["mulUp", x] => x.toNat?.map .mulUp
+  | ["shrUp", x] => x.toNat?.map .shrUp
+  | ["made", a, up] => do return .made (← a.toNat?) (up == "1")
+  | ["long", a, b] => do return .long (← a.toNat?) (← b.toNat?)
+  | ["pick", i, x, up] => do return .pick (← i.toNat?) (← x.toNat?) (up == "1")
+  | _ => none
+
+def qtyText : Qty → String
+  | .node x => s!".node {x}"
+  | .lit k => s!".lit {k}"
+  | .len a => s!".len {a}"
+  | .ghost i => s!".ghost {i}"
+
+def sideText (s : Side) : String := s!"⟨{list (s.ts.map fun (q, a) => s!"({qtyText q}, {a})")}, {s.k}⟩"
+
+def boundText : Bound → String
+  | .le l r => s!".le {sideText l} {sideText r}"
+  | .sign x nz => s!".sign {x} {boolText nz}"
+
+def boundsText (bs : List Bound) : String := s!"({list (bs.map boundText)} : List Bound)"
+
+def usesText (u : List (Nat × Nat)) : String := list (u.map fun (i, n) => s!"({i}, {n})")
+
+def usesList (us : List (List (Nat × Nat))) : String := s!"({list (us.map usesText)} : List (List (Nat × Nat)))"
+
+def whyText : Why → String
+  | .known x fuel => s!".known {x} {fuel}"
+  | .flip i => s!".flip {i}"
+  | .neither i f => s!".neither {i} {boolText f}"
+  | .below i => s!".below {i}"
+  | .num x up => s!".num {x} {boolText up}"
+  | .turns x => s!".turns {x}"
+  | .subUp x u => s!".subUp {x} {usesText u}"
+  | .subDown x u w => s!".subDown {x} {usesText u} {usesText w}"
+  | .addUp x => s!".addUp {x}"
+  | .mulUp x => s!".mulUp {x}"
+  | .shrUp x => s!".shrUp {x}"
+  | .made a up => s!".made {a} {boolText up}"
+  | .long a b => s!".long {a} {b}"
+  | .pick i x up => s!".pick {i} {x} {boolText up}"
+
+def whysText (ws : List Why) : String := s!"({list (ws.map whyText)} : List Why)"
+
+def qtysText (qs : List Qty) : String := s!"({list (qs.map qtyText)} : List Qty)"
+
+def pairsText (F : List (Nat × Nat)) : String := s!"({list (F.map fun (x, a) => s!"({x}, {a})")} : List (Nat × Nat))"
+
+def optText : Option Nat → String
+  | some n => s!"(some {n})"
+  | none => "none"
+
+/-- Nodes as a key of the facts writes them. -/
+def keyNums (ns : List Nat) : String := if ns.isEmpty then "-" else ",".intercalate (ns.map toString)
+
+/-- The places of a certificate among the bounds `P` of a path: a bound
+    it starts from is where `P` has it, and one it gives comes after
+    `P` and the `shift` given before it. -/
+def Cert.over (c : Cert) (fuel : Nat) (P : List Bound) (shift : Nat) :
+    Except String (List Why × List (List (Nat × Nat))) := do
+  let hs ← c.hyps.mapM fun b =>
+    match P.findIdx? (· == b) with
+    | some i => pure i
+    | none => throw s!"a bound is owed from one the path does not have there: {boundText b}"
+  let n := c.hyps.length
+  let at_ (i : Nat) : Nat := if i < n then hs.getD i 0 else i - n + P.length + shift
+  let us (u : List (Nat × Nat)) : List (Nat × Nat) := u.map fun (i, k) => (at_ i, k)
+  let whys := c.whys.map fun
+    | .known x _ => .known x fuel
+    | .flip i => .flip (at_ i)
+    | .neither i f => .neither (at_ i) f
+    | .below i => .below (at_ i)
+    | .subUp x u => .subUp x (us u)
+    | .subDown x u w => .subDown x (us u) (us w)
+    | .pick i x up => .pick (at_ i) x up
+    | y => y
+  return (whys, c.uses.map us)
+
+/-- Several certificates as one: the reasons one after another. -/
+def mergeCerts (fuel : Nat) (P : List Bound) (cs : List Cert) : Except String (List Why × List (List (Nat × Nat))) :=
+  cs.foldlM (fun (acc : List Why × List (List (Nat × Nat))) c => do
+    let (w, u) ← c.over fuel P acc.1.length
+    pure (acc.1 ++ w, acc.2 ++ u)) ([], [])
+
+/-- The bounds the facts write. A loop or a call is named by its unit,
+    its body and the nodes it starts from. -/
+structure BoundLines where
+  inv : List (Nat × List Bound) := []
+  given : List (Nat × Nat × Nat × Cert) := []
+  entry : List (String × List Qty × Cert) := []
+  round : List (Nat × String × Cert) := []
+  out : List (String × List Bound × List Bound × Cert) := []
+
+def parseBounds (text : String) : Except String BoundLines := do
+  let mut out : BoundLines := {}
+  for line in text.splitOn "\n" do
+    let parts := (line.splitOn " ; ").map words
+    let cert (h w u : List String) : Except String Cert :=
+      match h.mapM parseBound, w.mapM parseWhy, u.mapM parseUses with
+      | some h, some w, some u => .ok ⟨h, w, u⟩
+      | _, _, _ => .error s!"the facts have bounds that are not read: {line}"
+    let bounds (l : List String) : Except String (List Bound) :=
+      match l.mapM parseBound with
+      | some bs => .ok bs
+      | none => .error s!"the facts have bounds that are not read: {line}"
+    match parts with
+    | [["BI", b], inv] =>
+      let some b := b.toNat? | throw s!"no body: {line}"
+      out := { out with inv := out.inv ++ [(b, ← bounds inv)] }
+    | [["BG", u, x, a], h, w, us] =>
+      let (some u, some x, some a) := (u.toNat?, x.toNat?, a.toNat?) | throw s!"no access: {line}"
+      out := { out with given := out.given ++ [(u, x, a, ← cert h w us)] }
+    | [["BE", u, b, init, ainit], ghosts, h, w, us] =>
+      let some ghosts := ghosts.mapM parseQty | throw s!"no quantities: {line}"
+      out := { out with entry := out.entry ++ [(s!"{u} {b} {init} {ainit}", ghosts, ← cert h w us)] }
+    | [["BR", b, way], h, w, us] =>
+      let some b := b.toNat? | throw s!"no body: {line}"
+      out := { out with round := out.round ++ [(b, way, ← cert h w us)] }
+    | [["BX", u, b, init, ainit], outs, vias, h, w, us] | [["BK", u, b, init, ainit], outs, vias, h, w, us] =>
+      out := { out with out := out.out ++ [(s!"{u} {b} {init} {ainit}", ← bounds outs, ← bounds vias, ← cert h w us)] }
+    | _ => pure ()
+  return out
+
 /-! ### Following the plan -/
 
 /-- What a check is run against and how the file names it: the kernel,
-    or a body. -/
+    or a body; and the bounds the path has there, the name of their
+    list, the term that they hold, and of a turn the place of the turns
+    left with the term that they are not 0. -/
 structure View where
   c : Ctx
   name : String
@@ -207,6 +405,11 @@ structure View where
   id : Nat
   nodes : List Node
   body : Option Nat
+  bounds : List Bound := []
+  bname : String := "([] : List Bound)"
+  hb : String := "(bounds_nil (ρ := fun _ => 0))"
+  ctr : Option Nat := none
+  ctrH : String := "(fun _ h => by cases h)"
 
 def View.ok (v : View) : String := s!"{v.name}_ok"
 
@@ -229,13 +432,18 @@ structure Job where
   fns : List FnPlan
   /-- Where region 0 starts. -/
   lo : Nat
+  /-- The bounds the optimizer found. -/
+  bnd : BoundLines
 
 def Job.top (j : Job) : View :=
-  ⟨⟨ofList j.k.nodes, j.k.nodes.length, j.table, j.stop, j.code, j.k.outs⟩, "ctx", 0, j.k.nodes, none⟩
+  { c := ⟨ofList j.k.nodes, j.k.nodes.length, j.table, j.stop, j.code, j.k.outs⟩, name := "ctx", id := 0,
+    nodes := j.k.nodes, body := none }
 
 def Job.inside (j : Job) (b : Nat) : Except String (View × Body) :=
   match bodyAt j.k.bodies b with
-  | some B => .ok (⟨⟨ofList B.nodes, B.nodes.length, j.table, j.stop, j.code, []⟩, s!"inside{b}", b + 1, B.nodes, some b⟩, B)
+  | some B =>
+    .ok ({ c := ⟨ofList B.nodes, B.nodes.length, j.table, j.stop, j.code, []⟩, name := s!"inside{b}", id := b + 1,
+           nodes := B.nodes, body := some b }, B)
   | none => .error s!"the kernel has no body {b}"
 
 def Job.wit (j : Job) (v : View) (p : Nat) : Except String Wit :=
@@ -257,6 +465,7 @@ def Wit.labels : Wit → List String
   | .read _ => ["the node a read of an entry is"]
   | .store _ => ["the array a store leaves"]
   | .hash _ => ["the node a hash of a region is"]
+  | .put _ _ => ["the array a store with no test leaves", "the word a store with no test writes"]
   | _ => []
 
 /-- The same for a piece's witness, word for word. -/
@@ -392,31 +601,143 @@ def rulesIn (μ : Nat) (c : Ctx) : Nat → CState → List Nat → List String
 def addTook (rules : List String) : GenM Unit :=
   modify fun w => { w with took := (w.took ++ rules).eraseDups }
 
+/-- What a path knows: a node, how it came out, and the name it holds by. -/
+abbrev Facts := List (Nat × Bool × String)
+
+def Facts.pairs (fs : Facts) : List (Nat × Bool) := fs.map fun (x, b, _) => (x, b)
+
+def Facts.text (fs : Facts) : String := list (fs.map fun (x, b, _) => s!"({x}, {boolText b})")
+
+/-- The facts with the last turned round, for a mutant. -/
+def turned (fs : Facts) : List (Nat × Bool) :=
+  match fs.pairs.reverse with
+  | (x, b) :: rest => rest.reverse ++ [(x, !b)]
+  | [] => []
+
+def turnedText (fs : Facts) : String := list ((turned fs).map fun (x, b) => s!"({x}, {boolText b})")
+
+def Facts.proof (fs : Facts) : String := fs.foldr (fun (_, _, n) acc => s!"(known_cons {n} {acc})") "known_nil"
+
 def qT : String := "(back_reaches cd ctx.code (goal cd))"
+
+/-- `n` steps of the checker given the pairs `F`. -/
+def runF (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) : Nat → CState → List Nat → Except String (CState × List Nat)
+  | 0, s, w => .ok (s, w)
+  | n + 1, s, w =>
+    match fstep μ c F s w with
+    | .next s' w' => runF μ c F n s' w'
+    | .done => .error s!"the code returns at offset {s.pc}, {n + 1} steps before the end of a piece"
+    | .fail =>
+      .error s!"the checker refuses the instruction at code offset {s.pc}: the stack is {list (s.tags.map tag)}, the witness left {nums (w.take 4)}, memory {(state s)}"
+
+/-- The rules for regions `n` steps take, given `F`. -/
+def rulesInF (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) : Nat → CState → List Nat → List String
+  | 0, _, _ => []
+  | n + 1, s, w =>
+    match fstep μ c F s w with
+    | .next s' w' =>
+      (match astep μ c s w, c.instr s.pc with
+        | .fail, some (.mload, _) => ["fsegOk: a read of an entry with no test"]
+        | .fail, some (.mstore, _) => ["fsegOk: a store of an entry with no test"]
+        | _, _ => (ruleAt μ c s w).toList) ++ rulesInF μ c F n s' w'
+    | _ => []
+
+/-- The first list of `uses` that names a bound, emptied: for a mutant. -/
+def noUses (uses : List (List (Nat × Nat))) : Option (List (List (Nat × Nat))) :=
+  (uses.findIdx? (!·.isEmpty)).map fun q => uses.set q []
+
+/-- The first bound said of another array or another node. -/
+def wrongBound : List Bound → Option (List Bound)
+  | .le l ⟨(.len a, k) :: ts, n⟩ :: rest => some (.le l ⟨(.len (a + 1), k) :: ts, n⟩ :: rest)
+  | .le l ⟨(.node a, k) :: ts, n⟩ :: rest => some (.le l ⟨(.node (a + 1), k) :: ts, n⟩ :: rest)
+  | _ => none
+
+/-- The pairs the facts give of a view that are owed where the path is,
+    each once, with what it is owed from. -/
+def Job.givens (j : Job) (v : View) (facts : List (Nat × Bool)) : List ((Nat × Nat) × Cert) :=
+  let mine := j.bnd.given.filterMap fun (u, x, a, c) => if u == v.id then some ((x, a), c) else none
+  let owed := mine.filter fun (p, c) =>
+    match c.over (v.nodes.length + 1) v.bounds 0 with
+    | .ok (whys, uses) => withinOk v.c facts v.ctr v.bounds whys [p] uses
+    | .error _ => false
+  owed.foldl (fun acc pc => if acc.any (·.1 == pc.1) then acc else acc ++ [pc]) []
 
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
     far. -/
-def walk (j : Job) (v : View) : Nat → Nat → List Nat → List String → CState → String → String → String →
+def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → List String → CState → String → String → String →
     GenM (CState × String × String × List Nat × String)
   | 0, _, w, _, s, name, h, pre => pure (s, name, h, w, pre)
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
       let m := min n 400
-      let (s', w') ← lift (run j.μ v.c m s w)
+      -- A piece the rules before refuse is run given what the facts
+      -- say is inside, and then given only what it needs of that.
+      let (given, (s', w')) ← match run j.μ v.c m s w with
+        | .ok r => pure (([] : List ((Nat × Nat) × Cert)), r)
+        | .error why => do
+          let cands := j.givens v facts.pairs
+          if cands.isEmpty then throw why
+          let r ← lift (runF j.μ v.c (cands.map (·.1)) m s w)
+          let needed := cands.foldl (fun (F : List ((Nat × Nat) × Cert)) p =>
+            let F' := F.filter (·.1 != p.1)
+            match runF j.μ v.c (F'.map (·.1)) m s w with
+            | .ok r' => if r'.1 == r.1 then F' else F
+            | .error _ => F) cands
+          pure (needed, r)
       let i ← fresh
       let name' ← addState s'
       let used := w.take (w.length - w'.length)
-      addTook (rulesIn j.μ v.c m s w)
-      addCheck s!"seg{i}" s!"asegOk μ {v.name} {m} {name} {name'} {← addWitness used}"
-      mutateWitness "asegOk" used l (fun u => asegOk j.μ v.c m s s' u) fun u => s!"asegOk μ {v.name} {m} {name} {name'} {u}"
-      mutate "asegOk" s' (fun t => asegOk j.μ v.c m s t used) fun t => s!"asegOk μ {v.name} {m} {name} {t} {numbers used}"
-      walk j v fuel (n - m) w' (l.drop used.length) s' name' s!"h{i}" (pre ++ s!"aseg_to {v.ok} {qT} seg{i} {h} fun _ h{i} =>\n  ")
+      if given.isEmpty then
+        addTook (rulesIn j.μ v.c m s w)
+        addCheck s!"seg{i}" s!"asegOk μ {v.name} {m} {name} {name'} {← addWitness used}"
+        mutateWitness "asegOk" used l (fun u => asegOk j.μ v.c m s s' u) fun u => s!"asegOk μ {v.name} {m} {name} {name'} {u}"
+        mutate "asegOk" s' (fun t => asegOk j.μ v.c m s t used) fun t => s!"asegOk μ {v.name} {m} {name} {t} {numbers used}"
+        walk j v facts fuel (n - m) w' (l.drop used.length) s' name' s!"h{i}" (pre ++ s!"aseg_to {v.ok} {qT} seg{i} {h} fun _ h{i} =>\n  ")
+      else
+        let F := given.map (·.1)
+        let (whys, uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds (given.map (·.2)))
+        let K := facts.pairs
+        unless withinOk v.c K v.ctr v.bounds whys F uses do
+          throw s!"the accesses with no test of the piece at code offset {s.pc} are not owed together: {pairsText F}"
+        addTook (rulesInF j.μ v.c F m s w)
+        addCheck s!"seg{i}" s!"fsegOk μ {v.name} {pairsText F} {m} {name} {name'} {← addWitness used}"
+        addCheck s!"given{i}"
+          s!"withinOk {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {pairsText F} {usesList uses}"
+        mutateWitness "fsegOk" used l (fun u => fsegOk j.μ v.c F m s s' u) fun u =>
+          s!"fsegOk μ {v.name} {pairsText F} {m} {name} {name'} {u}"
+        mutate "fsegOk" s' (fun t => fsegOk j.μ v.c F m s t used) fun t =>
+          s!"fsegOk μ {v.name} {pairsText F} {m} {name} {t} {numbers used}"
+        addMutant "fsegOk" "an entry read or written with no test and nothing given of its index"
+          (fun _ => s!"fsegOk μ {v.name} {pairsText (F.drop 1)} {m} {name} {name'} {numbers used}")
+          (fun _ => fsegOk j.μ v.c (F.drop 1) m s s' used)
+        let F' := match F with
+          | (x, a) :: rest => (x + 1, a) :: rest
+          | [] => []
+        addMutant "fsegOk" "an entry read or written with no test, another index given as inside"
+          (fun _ => s!"fsegOk μ {v.name} {pairsText F'} {m} {name} {name'} {numbers used}")
+          (fun _ => fsegOk j.μ v.c F' m s s' used)
+        let within (K : List (Nat × Bool)) (ctr : Option Nat) (whys : List Why) (F : List (Nat × Nat))
+            (uses : List (List (Nat × Nat))) : String :=
+          s!"withinOk {v.name} {list (K.map fun (x, b) => s!"({x}, {boolText b})")} {optText ctr} {v.bname} {whysText whys} {pairsText F} {usesList uses}"
+        if let some u := noUses uses then
+          addMutant "withinOk" "an index below a length, owed from nothing"
+            (fun _ => within K v.ctr whys F u) (fun _ => withinOk v.c K v.ctr v.bounds whys F u)
+        addMutant "withinOk" "an index below a length, a bound it is owed from left out"
+          (fun _ => within K v.ctr whys.dropLast F uses) (fun _ => withinOk v.c K v.ctr v.bounds whys.dropLast F uses)
+        addMutant "withinOk" "the index after one that is below a length"
+          (fun _ => within K v.ctr whys F' uses) (fun _ => withinOk v.c K v.ctr v.bounds whys F' uses)
+        addMutant "withinOk" "an index below a length by the turns left, outside a turn"
+          (fun _ => within K none whys F uses) (fun _ => withinOk v.c K none v.bounds whys F uses)
+        addMutant "withinOk" "an index below a length by a test the path did not pass"
+          (fun _ => within [] v.ctr whys F uses) (fun _ => withinOk v.c [] v.ctr v.bounds whys F uses)
+        walk j v facts fuel (n - m) w' (l.drop used.length) s' name' s!"h{i}"
+          (pre ++ s!"fseg_to {v.ok} {qT} seg{i} (within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb}) {h} fun _ h{i} =>\n  ")
 
-def Job.walk (j : Job) (v : View) (n : Nat) (wit : List Nat) (s : CState) (name h : String) :
+def Job.walk (j : Job) (v : View) (facts : Facts) (n : Nat) (wit : List Nat) (s : CState) (name h : String) :
     GenM (CState × String × String × List Nat × String) := do
-  GenArr.walk j v (n + 1) n (← lift (j.witness v wit)) (← lift (j.labels v wit)) s name h ""
+  GenArr.walk j v facts (n + 1) n (← lift (j.witness v wit)) (← lift (j.labels v wit)) s name h ""
 
 /-- The mutants of a branch on a node. -/
 def forkMutants (j : Job) (v : View) (atJ : CState) (nameJ : String) (cond : Nat) (sT sE : CState)
@@ -442,16 +763,42 @@ def regions (mem : List Seg) : List (Nat × Nat × Tag) :=
 /-- Memory in another view: each region, holding the array `arr` names
     for the one it held, or nothing that is said; the bytes below the
     regions, of which nothing is said; and word 0, the literal 0. -/
-def viewMem (lo : Nat) (mem : List Seg) (arr : Nat → Option Nat) : List Seg :=
+def viewMemAt (lo : Nat) (mem : List Seg) (arr : Nat → Nat → Option Nat) : List Seg :=
   (regions mem).map (fun (r, l, t) =>
     let held : Tag := match t with
-      | .arr b => (match arr b with
+      | .arr b => (match arr r b with
         | some a => .arr a
         | none => .lit 0)
       | _ => .lit 0
     (⟨.region r l, 0, held, 0⟩ : Seg)) ++
   (if lo > 32 then [(⟨.gone 32, lo - 32, .lit 0, 0⟩ : Seg)] else []) ++
   [if lookupWord mem 0 == some (.lit 0) then Seg.word 0 (.lit 0) else ⟨.gone 0, 32, .lit 0, 0⟩]
+
+def viewMem (lo : Nat) (mem : List Seg) (arr : Nat → Option Nat) : List Seg :=
+  viewMemAt lo mem fun _ => arr
+
+/-- Memory where a path of a turn ends, read as what the turn leaves: a
+    region that holds an array the path's facts make the one the turn
+    leaves of the component `head` holds there is said to hold that
+    (`areadOk`). Nothing where no region is read anew. -/
+def turnMem (lo : Nat) (c : Ctx) (anext : List Nat) (K : List (Nat × Bool)) (fuel : Nat)
+    (head mem : List Seg) : Option (List Seg) :=
+  let heads := regions head
+  let want (r b : Nat) : Nat :=
+    match heads.find? (·.1 == r) with
+    | some (_, _, .arr a) =>
+      (match c.node a with
+        | some (.avar i) =>
+          (match nth? anext i with
+            | some o => if aunder c K fuel b == aunder c K fuel o then o else b
+            | none => b)
+        | _ => b)
+    | _ => b
+  let anew := (regions mem).any fun (r, _, t) =>
+    match t with
+    | .arr b => want r b != b
+    | _ => false
+  if anew then some (viewMemAt lo mem fun r b => some (want r b)) else none
 
 /-- A slot under a loop's or a function's own, at place `q`. -/
 def underTag (q : Nat) : Tag → Tag
@@ -480,31 +827,14 @@ def paramTag (B : Body) (words arrays : Nat) (mem : List Seg) (q f : Nat) (t : T
 def arrIn (B : Body) (ainit : List Nat) (b : Nat) : Option Nat :=
   (ainit.findIdx? (· == b)).bind fun i => B.nodes.findIdx? (· == .avar i)
 
-/-- What a path knows: a node, how it came out, and the name it holds by. -/
-abbrev Facts := List (Nat × Bool × String)
-
-def Facts.pairs (fs : Facts) : List (Nat × Bool) := fs.map fun (x, b, _) => (x, b)
-
-def Facts.text (fs : Facts) : String := list (fs.map fun (x, b, _) => s!"({x}, {boolText b})")
-
-/-- The facts with the last turned round, for a mutant. -/
-def turned (fs : Facts) : List (Nat × Bool) :=
-  match fs.pairs.reverse with
-  | (x, b) :: rest => rest.reverse ++ [(x, !b)]
-  | [] => []
-
-def turnedText (fs : Facts) : String := list ((turned fs).map fun (x, b) => s!"({x}, {boolText b})")
-
-def Facts.proof (fs : Facts) : String := fs.foldr (fun (_, _, n) acc => s!"(known_cons {n} {acc})") "known_nil"
-
 /-- Where the pieces of a plan that end a turn, a function or a side of
     a branch go on: each from the facts, the state, its name and the term
     that it holds. -/
 structure Ends where
-  back : Option (Facts → CState → String → String → GenM String) := none
-  out : Option (Facts → CState → String → String → GenM String) := none
-  ret : Option (Facts → CState → String → String → GenM String) := none
-  join : Option (Facts → CState → String → String → GenM String) := none
+  back : Option (View → Facts → CState → String → String → GenM String) := none
+  out : Option (View → Facts → CState → String → String → GenM String) := none
+  ret : Option (View → Facts → CState → String → String → GenM String) := none
+  join : Option (View → Facts → CState → String → String → GenM String) := none
 
 /-- Whether a node before `r` makes an array of array `t`: a store, a
     choice, or a loop or a call that takes it. -/
@@ -599,34 +929,34 @@ def refused (j : Job) (facts : Facts) (cond : Nat) (data : List Nat) (fails : St
     the term `h`, does what the kernel says, written a rule at a time. -/
 partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CState → String → String → GenM String
   | .seg steps wit rest, s, name, h => do
-    let (s', name', h', _, pre) ← j.walk v steps wit s name h
+    let (s', name', h', _, pre) ← j.walk v facts steps wit s name h
     return pre ++ (← follow j v facts e rest s' name' h')
   | .loop b count size steps wit head order turn turnWit rest, s, name, h =>
     follow j v facts e (.turns b count size steps wit head order (.back turn turnWit) rest) s name h
   | .leaves turn, s, name, h => follow j v facts e turn s name h
   | .back steps wit, s, name, h => do
     let some back := e.back | throw "BODY outside a turn of a loop"
-    let (s', name', h', _, pre) ← j.walk v steps wit s name h
-    return pre ++ (← back facts s' name' h')
+    let (s', name', h', _, pre) ← j.walk v facts steps wit s name h
+    return pre ++ (← back v facts s' name' h')
   | .out steps wit, s, name, h => do
     let some out := e.out | throw "OUT outside a turn of a loop"
-    let (s', name', h', _, pre) ← j.walk v steps wit s name h
-    return pre ++ (← out facts s' name' h')
+    let (s', name', h', _, pre) ← j.walk v facts steps wit s name h
+    return pre ++ (← out v facts s' name' h')
   | .ret steps wit, s, name, h => do
     let some ret := e.ret | throw "RET outside a function"
     -- The JUMP to the return address is a step like any other: the
     -- address is a literal.
-    let (s', name', h', _, pre) ← j.walk v (steps + 1) wit s name h
-    return pre ++ (← ret facts s' name' h')
+    let (s', name', h', _, pre) ← j.walk v facts (steps + 1) wit s name h
+    return pre ++ (← ret v facts s' name' h')
   | .join, s, name, h => do
     let some join := e.join | throw "the end of a side outside a branch"
-    join facts s name h
+    join v facts s name h
   | .last steps wit, s, name, h => do
     if v.body.isSome then throw "END inside a body"
     let w ← lift (j.witness v wit)
     let labels ← lift (j.labels v wit)
     let ahead := if steps > 400 then steps - 200 else 0
-    let (s', name', h', w', pre) ← walk j v (ahead + 1) ahead w labels s name h ""
+    let (s', name', h', w', pre) ← walk j v facts (ahead + 1) ahead w labels s name h ""
     let left := steps - ahead
     let some n := [left, left + 1, left - 1].find? fun n => alastOk j.μ v.c n s' w'
       | throw s!"the checker does not reach the RETURN in {left} steps from code offset {s'.pc}: {
@@ -644,7 +974,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     return pre ++ s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j facts)}"
   | .require condP steps wit revert rest, s, name, h => do
     if v.body.isSome then throw "a requirement inside a body"
-    let (atJ, nameJ, hJ, _, pre) ← j.walk v steps wit s name h
+    let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond ← lift (j.node v condP)
     let some (sT, sE) := cforkVal j.μ v.c cond atJ
       | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
@@ -668,7 +998,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
       s!"  (fun f{i} _ h{i} => revert_in (outcomeOf_refused {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
   | .fork condP steps wit other taken ites _ rest _, s, name, h => do
-    let (atJ, nameJ, hJ, _, pre) ← j.walk v steps wit s name h
+    let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond ← lift (j.node v condP)
     let some (sT, sE) := cforkVal j.μ v.c cond atJ
       | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
@@ -678,7 +1008,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
     forkMutants j v atJ nameJ cond sT sE nameT nameE
     -- Each side to its end; the rest is written once and put after both.
-    let mark (side : String) : Facts → CState → String → String → GenM String := fun _ s n h => do
+    let mark (side : String) : View → Facts → CState → String → String → GenM String := fun _ _ s n h => do
       modify fun w => { w with ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}", s)] }
       pure s!"@@{side}{i}@@"
     let termT ← follow j v (facts ++ [(cond, true, s!"c{i}")]) { e with join := some (mark "T") } taken sT nameT s!"h{i}"
@@ -716,7 +1046,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let termE := termE.replace s!"@@E{i}@@" (after hE "chE")
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .leave condP steps wit taken out rest, s, name, h => do
-    let (atJ, nameJ, hJ, _, pre) ← j.walk v steps wit s name h
+    let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond0 ← lift (j.node v condP)
     let fuel := v.nodes.length + 1
     let cond := if (cforkVal j.μ v.c cond0 atJ).isSome then cond0 else under v.c facts.pairs fuel cond0
@@ -739,9 +1069,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let (s', name', h', made) ← news j facts 64 s name h ""
       if made != "" then
         return made ++ (← follow j v facts e (.turns b countP size steps wit head order turn rest) s' name' h')
-    let (arrive, nameA, hA, _, pre) ← j.walk v steps wit s name h
+    let (arrive, nameA, hA, _, pre) ← j.walk v facts steps wit s name h
     let count ← lift (j.node v countP)
     let (inner, B) ← lift (j.inside b)
+    let invOf := (j.bnd.inv.find? (·.1 == b)).map (·.2)
     let words := B.next.length
     let arrays := B.anext.length
     let fsize := words + 2 * arrays
@@ -780,6 +1111,66 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     addMutant "aentryOk" "a loop said to count another node"
       (fun _ => s!"aentryOk μ {v.name} {inner.name} {nums init} {nums ainit} {words} {count + 1} {nameA} {nameH}")
       (fun _ => aentryOk j.μ v.c inner.c init ainit words (count + 1) arrive hd)
+    -- The bounds the body starts with, owed where the loop is entered.
+    let key := s!"{v.id} {b} {keyNums init} {keyNums ainit}"
+    let bnds : Option (List Bound × List Qty) ← match invOf with
+      | none => pure none
+      | some inv => do
+        let some (_, ghosts, cert) := j.bnd.entry.find? (·.1 == key)
+          | throw s!"the facts do not say what the bounds of body {b} are owed from where it is entered: {key}"
+        let (whys, uses) ← lift (cert.over (v.nodes.length + 1) v.bounds 0)
+        let K := facts.pairs
+        unless entryOwes v.c K v.ctr v.bounds whys inner.c init ainit words (some count) ghosts inv uses do
+          throw s!"the bounds of body {b} are not owed where its loop is entered: {key}"
+        unless ((← get).defs.splitOn s!"abbrev inv{b} :").length > 1 do
+          modify fun w => { w with defs := w.defs ++ s!"abbrev inv{b} : List Bound := {boundsText inv}\n\n" }
+        let text (K : String) (init : List Nat) (ghosts : List Qty) (uses : List (List (Nat × Nat))) : String :=
+          s!"entryOwes {v.name} {K} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {nums init} {nums ainit} {words} (some {count}) {qtysText ghosts} inv{b} {usesList uses}"
+        addCheck s!"entryB{i}" (text facts.text init ghosts uses)
+        if let some u := noUses uses then
+          addMutant "entryOwes" "a bound a body starts with, owed from nothing"
+            (fun _ => text facts.text init ghosts u)
+            (fun _ => entryOwes v.c K v.ctr v.bounds whys inner.c init ainit words (some count) ghosts inv u)
+        mutateNats "entryOwes" "the bounds of a loop said to start from another word" init
+          (fun l => entryOwes v.c K v.ctr v.bounds whys inner.c l ainit words (some count) ghosts inv uses) fun l =>
+          s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {l} {nums ainit} {words} (some {count}) {qtysText ghosts} inv{b} {usesList uses}"
+        addMutant "entryOwes" "a bound a body starts with by a test the path did not pass"
+          (fun _ => text "[]" init ghosts uses)
+          (fun _ => entryOwes v.c [] v.ctr v.bounds whys inner.c init ainit words (some count) ghosts inv uses)
+        addMutant "entryOwes" "a length fixed around a body said to be none"
+          (fun _ => text facts.text init [] uses)
+          (fun _ => entryOwes v.c K v.ctr v.bounds whys inner.c init ainit words (some count) [] inv uses)
+        pure (some (inv, ghosts))
+    let innerT : View := match bnds with
+      | some (inv, _) =>
+        { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
+                     ctrH := s!"(aenv_turns _ _ σ{i} r{i})" }
+      | none => inner
+    -- What a turn keeps of them, on the way it goes on or the way it stops.
+    let roundOf (vB : View) (fs : Facts) (way : String) (n : Nat) : GenM String := do
+      let some (inv, _) := bnds | pure ""
+      let some (_, _, cert) := j.bnd.round.find? fun (b', w, _) => b' == b && w == way
+        | throw s!"the facts do not say what a turn of body {b} keeps its bounds by where it {way}s"
+      let (whys, uses) ← lift (cert.over (B.nodes.length + 1) vB.bounds 0)
+      let K := fs.pairs
+      unless roundOwes inner.c K B.next B.anext words vB.bounds whys inv uses do
+        throw s!"a turn of body {b} does not keep its bounds where it {way}s"
+      let text (K : String) (next : String) (uses : List (List (Nat × Nat))) : String :=
+        s!"roundOwes {inner.name} {K} {next} {nums B.anext} {words} {vB.bname} {whysText whys} inv{b} {usesList uses}"
+      addCheck s!"round{n}" (text fs.text (nums B.next) uses)
+      if let some u := noUses uses then
+        addMutant "roundOwes" "a bound said kept by a turn, owed from nothing"
+          (fun _ => text fs.text (nums B.next) u)
+          (fun _ => roundOwes inner.c K B.next B.anext words vB.bounds whys inv u)
+      addMutant "roundOwes" "a bound kept by a turn on the path its tests came out the other way"
+        (fun _ => text (turnedText fs) (nums B.next) uses)
+        (fun _ => roundOwes inner.c (turned fs) B.next B.anext words vB.bounds whys inv uses)
+      mutateNats "roundOwes" "a bound kept by a turn said to leave another word" B.next
+        (fun l => roundOwes inner.c K l B.anext words vB.bounds whys inv uses) fun l => text fs.text l uses
+      mutateNats "roundOwes" "a bound kept by a turn said to leave another array" B.anext
+        (fun l => roundOwes inner.c K B.next l words vB.bounds whys inv uses) fun l =>
+        s!"roundOwes {inner.name} {fs.text} {nums B.next} {l} {words} {vB.bname} {whysText whys} inv{b} {usesList uses}"
+      pure s!" (round_sound {inner.ok} round{n} {fs.proof} {vB.hb})"
     let (atJ, _) ← lift (run j.μ inner.c head hd [])
     let some (taken, exit) := cfork inner.c words atJ
       | throw s!"no branch on the turns left at code offset {atJ.pc}: {state atJ}"
@@ -795,7 +1186,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let stopText := match B.stop with
       | some st => s!"(some {st})"
       | none => "none"
-    let back : Facts → CState → String → String → GenM String := fun fs sB nameB hB => do
+    let back : View → Facts → CState → String → String → GenM String := fun vB fs sB nameB hB => do
       let n ← fresh
       -- The end of the turn read as what the body's `next` names, on the
       -- path that came here.
@@ -809,8 +1200,17 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
                 | none => t)
             | _ => t)
         | _ => t
-      let sR : CState := { sB with tags := tags }
-      let (nameR, hR) ← if sR == sB then pure (nameB, hB) else do
+      let memR := turnMem j.lo inner.c B.anext fs.pairs fuel hd.mem sB.mem
+      let sR : CState := { sB with tags := tags, mem := memR.getD sB.mem }
+      let (nameR, hR) ← if sR == sB then pure (nameB, hB) else if memR.isSome then do
+        let nameR ← addState sR
+        unless areadOk j.μ inner.c fs.pairs fuel sB sR do
+          throw s!"the end of a turn of body {b} is not read as what the turn leaves: {state sB} as {state sR}"
+        addCheck s!"read{n}" s!"areadOk μ {inner.name} {fs.text} {fuel} {nameB} {nameR}"
+        addMutant "areadOk" "a region at the end of a turn read as what the turn leaves without how the test came out"
+          (fun _ => s!"areadOk μ {inner.name} [] {fuel} {nameB} {nameR}") (fun _ => areadOk j.μ inner.c [] fuel sB sR)
+        pure (nameR, s!"(aread_regions {inner.ok} read{n} {fs.proof} {hB})")
+      else do
         let nameR ← addState sR
         addCheck s!"read{n}" s!"readOk μ {inner.name} {fs.text} {fuel} {nameB} {nameR}"
         addMutant "readOk" "the end of a turn read as what the turn leaves without how the test came out"
@@ -837,9 +1237,22 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => s!"(signOf {inner.name} {turnedText fs} {fuel} {st} == some false)")
             (fun _ => signOf inner.c (turned fs) fuel st == some false)
           pure s!"(signOf_sound {inner.ok} {fs.proof} {fuel} {st} goes{n})"
-      pure s!"go{i} _ Held.nil {goes} {hR}"
-    let out : Facts → CState → String → String → GenM String := fun fs sL nameL hL => do
+      pure s!"go{i} _ Held.nil {goes} {hR}{← roundOf vB fs "go" n}"
+    let out : View → Facts → CState → String → String → GenM String := fun vL fs sL nameL hL => do
       let n ← fresh
+      -- A region the way out left as it was, read as what the turn
+      -- leaves of it on this path.
+      let (sL, nameL, hL) ← match turnMem j.lo inner.c B.anext fs.pairs fuel exit.mem sL.mem with
+        | none => pure (sL, nameL, hL)
+        | some mem => do
+          let sR : CState := { sL with mem := mem }
+          let nameR ← addState sR
+          unless areadOk j.μ inner.c fs.pairs fuel sL sR do
+            throw s!"a way out of a turn of body {b} is not read as what the turn leaves: {state sL} as {state sR}"
+          addCheck s!"lread{n}" s!"areadOk μ {inner.name} {fs.text} {fuel} {nameL} {nameR}"
+          addMutant "areadOk" "a region on a way out read as what the turn leaves without how the test came out"
+            (fun _ => s!"areadOk μ {inner.name} [] {fuel} {nameL} {nameR}") (fun _ => areadOk j.μ inner.c [] fuel sL sR)
+          pure (sR, nameR, s!"(aread_regions {inner.ok} lread{n} {fs.proof} {hL})")
       unless aleaveOk j.μ inner.c B.next B.anext words B.stop fs.pairs fuel exit sL do
         throw s!"a way out of a turn of body {b} does not reach the loop's exit as the turn leaves it: {state sL} against {state exit}"
       addCheck s!"leave{n}"
@@ -852,9 +1265,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       mutateNats "aleaveOk" "a way out said to leave another word" B.next
         (fun l => aleaveOk j.μ inner.c l B.anext words B.stop fs.pairs fuel exit sL) fun l =>
         s!"aleaveOk μ {inner.name} {l} {nums B.anext} {words} {stopText} {fs.text} {fuel} {nameX} {nameL}"
-      pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ Held.nil l{n}.1 l{n}.2)"
+      pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ Held.nil l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
     unless B.requires.isEmpty do throw s!"body {b} asks: a requirement inside a body"
-    let turnTerm ← follow j inner [] { back := some back, out := some out } turn taken nameT s!"t{i}"
+    let turnTerm ← follow j innerT [] { back := some back, out := some out } turn taken nameT s!"t{i}"
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -896,22 +1309,58 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let turned := match v.body with
       | none => s!"(turnedOf_at μ cd bodyAt{b} _ _)"
       | some n => s!"(turnedBelow_at μ cd bodyAt{b} {n} (by decide) _ _)"
-    let restTerm ← follow j v facts e rest after nameF s!"a{i}"
+    -- What is known after the loop: its bounds, read where it ends.
+    let (v', exitT) ← match bnds with
+      | none => pure (v, "")
+      | some (inv, ghosts) => do
+        let some (_, outs, vias, cert) := j.bnd.out.find? (·.1 == key)
+          | throw s!"the facts do not say what is known after the loop on body {b}: {key}"
+        unless exitOwes v.c inner.c b count init ainit words ghosts inv cert.whys outs vias cert.uses do
+          throw s!"what is said after the loop on body {b} is not owed where it ends: {key}"
+        let text (ghosts : List Qty) (outs : List Bound) (uses : List (List (Nat × Nat))) : String :=
+          s!"exitOwes {v.name} {inner.name} {b} {count} {nums init} {nums ainit} {words} {qtysText ghosts} inv{b} {whysText cert.whys} {boundsText outs} {boundsText vias} {usesList uses}"
+        addCheck s!"exitB{i}" (text ghosts outs cert.uses)
+        if let some u := noUses cert.uses then
+          addMutant "exitOwes" "a bound said after a loop, owed from nothing where the loop ends"
+            (fun _ => text ghosts outs u)
+            (fun _ => exitOwes v.c inner.c b count init ainit words ghosts inv cert.whys outs vias u)
+        if let some o := wrongBound outs then
+          addMutant "exitOwes" "a bound of a loop's end said after it of another array or node"
+            (fun _ => text ghosts o cert.uses)
+            (fun _ => exitOwes v.c inner.c b count init ainit words ghosts inv cert.whys o vias cert.uses)
+        addMutant "exitOwes" "a bound said after a loop of a length that was not fixed around it"
+          (fun _ => text [] outs cert.uses)
+          (fun _ => exitOwes v.c inner.c b count init ainit words [] inv cert.whys outs vias cert.uses)
+        if outs.isEmpty then pure (v, "")
+        else do
+          modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
+          pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
+            s!"have b{i} := bounds_append {v.hb} (exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i});\n  ")
+    let restTerm ← follow j v' facts e rest after nameF s!"a{i}"
+    if bnds.isNone then
+      return pre ++
+        s!"aloop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := fun _ => True) {inner.ok} {qT}\n" ++
+        s!"  (reqs := []) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} go{i} stop{i} _ =>\n  {turnTerm})\n" ++
+        s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n  (fun _ _ _ d{i} x{i} =>\n" ++
+        s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {restTerm})\n" ++
+        "  (fun _ _ => trivial)"
     return pre ++
-      s!"aloop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := fun _ => True) {inner.ok} {qT}\n" ++
-      s!"  (reqs := []) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} go{i} stop{i} _ =>\n  {turnTerm})\n" ++
-      s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n  (fun _ _ _ d{i} x{i} =>\n" ++
-      s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {restTerm})\n" ++
+      s!"floop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := fun _ => True) {inner.ok} {qT}\n" ++
+      s!"  (reqs := []) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} i{i} go{i} stop{i} _ =>\n  {turnTerm})\n" ++
+      s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n" ++
+      s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
+      s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {exitT}{restTerm})\n" ++
       "  (fun _ _ => trivial)"
   | .call f steps wit lands rest, s, name, h => do
     if v.body.isNone then
       let (s', name', h', made) ← news j facts 64 s name h ""
       if made != "" then return made ++ (← follow j v facts e (.call f steps wit lands rest) s' name' h')
     -- The JUMP to the function is a step like any other.
-    let (before, nameB, hB, _, pre) ← j.walk v (steps + 1) wit s name h
+    let (before, nameB, hB, _, pre) ← j.walk v facts (steps + 1) wit s name h
     let some fn := j.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
     if before.pc != fn.entry then throw s!"the call of function {f} is at code offset {before.pc}, not at its entry"
     let (inner, B) ← lift (j.inside f)
+    let invOf := (j.bnd.inv.find? (·.1 == f)).map (·.2)
     unless B.requires.isEmpty do throw s!"body {f} asks: a requirement inside a body"
     let cands := (v.nodes.filterMap fun
       | .call f' args aargs _ => if f' == f then some (args, aargs) else none
@@ -945,8 +1394,39 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     mutateNats "aenterOk" "a function said to be given another array" aargs
       (fun l => aenterOk j.μ v.c inner.c args l before first) fun l =>
       s!"aenterOk μ {v.name} {inner.name} {nums args} {l} {nameB} {nameF}"
+    -- The bounds the function starts with, owed where it is called.
+    let key := s!"{v.id} {f} {keyNums args} {keyNums aargs}"
+    let bnds : Option (List Bound × List Qty) ← match invOf with
+      | none => pure none
+      | some inv => do
+        let some (_, ghosts, cert) := j.bnd.entry.find? (·.1 == key)
+          | throw s!"the facts do not say what the bounds of function {f} are owed from where it is called: {key}"
+        let (whys, uses) ← lift (cert.over (v.nodes.length + 1) v.bounds 0)
+        let K := facts.pairs
+        unless entryOwes v.c K v.ctr v.bounds whys inner.c args aargs args.length none ghosts inv uses do
+          throw s!"the bounds of function {f} are not owed where it is called: {key}"
+        unless ((← get).defs.splitOn s!"abbrev inv{f} :").length > 1 do
+          modify fun w => { w with defs := w.defs ++ s!"abbrev inv{f} : List Bound := {boundsText inv}\n\n" }
+        let size := args.length
+        let text (given : String) (ghosts : List Qty) (uses : List (List (Nat × Nat))) : String :=
+          s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {given} {nums aargs} {size} none {qtysText ghosts} inv{f} {usesList uses}"
+        addCheck s!"enterB{i}" (text (nums args) ghosts uses)
+        if let some u := noUses uses then
+          addMutant "entryOwes" "a bound a function starts with, owed from nothing"
+            (fun _ => text (nums args) ghosts u)
+            (fun _ => entryOwes v.c K v.ctr v.bounds whys inner.c args aargs args.length none ghosts inv u)
+        mutateNats "entryOwes" "the bounds of a function said to be given another word" args
+          (fun l => entryOwes v.c K v.ctr v.bounds whys inner.c l aargs l.length none ghosts inv uses) fun l =>
+          s!"entryOwes {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {l} {nums aargs} {args.length} none {qtysText ghosts} inv{f} {usesList uses}"
+        pure (some (inv, ghosts))
+    let innerF : View := match bnds with
+      | some (inv, _) => { inner with bounds := inv, bname := s!"inv{f}", hb := s!"eI{i}" }
+      | none => inner
+    let enterT := if bnds.isSome then
+        s!"have eI{i} := enter_bounds_at {v.ok} {inner.ok} enterB{i} {facts.proof} {v.ctrH} {v.hb} e{i};\n  "
+      else ""
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .call f args aargs o)
-    let ret : Facts → CState → String → String → GenM String := fun _ sL nameL hL => do
+    let ret : View → Facts → CState → String → String → GenM String := fun vR fs sL nameL hL => do
       let afterTags := sL.tags.map fun
         | .kept q => before.tags.getD q .any
         | .lit c => .lit c
@@ -978,11 +1458,43 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let called := match v.body with
         | none => s!"(fun st => (acalledOf_at μ cd bodyAt{f} st).trans (applied_free μ cd _ _ rfl st))"
         | some n => s!"(fun st => (acalledBelow_at μ cd bodyAt{f} {n} (by decide) st).trans (applied_free μ cd _ _ rfl st))"
-      let restTerm ← follow j v facts e rest after nameR s!"a{i}"
-      pure s!"have a{i} := aback_transfer (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL};\n  {restTerm}"
-    let fnTerm ← follow j inner [] { ret := some ret } fn.plan first nameF s!"e{i}"
+      -- What is known after the call: what the function's end owes.
+      let (v', backT) ← match bnds with
+        | none => pure (v, "")
+        | some (_, ghosts) => do
+          let some (_, outs, vias, cert) := j.bnd.out.find? (·.1 == key)
+            | throw s!"the facts do not say what is known after the call of function {f}: {key}"
+          let (whys, uses) ← lift (cert.over (B.nodes.length + 1) vR.bounds 0)
+          let K := fs.pairs
+          unless backOwes v.c inner.c K f args aargs B.next B.anext ghosts vR.bounds whys outs vias uses do
+            throw s!"what is said after the call of function {f} is not owed where it returns: {key}"
+          let text (next : String) (ghosts : List Qty) (outs : List Bound) (uses : List (List (Nat × Nat))) : String :=
+            s!"backOwes {v.name} {inner.name} {fs.text} {f} {nums args} {nums aargs} {next} {nums B.anext} {qtysText ghosts} {vR.bname} {whysText whys} {boundsText outs} {boundsText vias} {usesList uses}"
+          addCheck s!"backB{i}" (text (nums B.next) ghosts outs uses)
+          if let some u := noUses uses then
+            addMutant "backOwes" "a bound said after a call, owed from nothing where the function returns"
+              (fun _ => text (nums B.next) ghosts outs u)
+              (fun _ => backOwes v.c inner.c K f args aargs B.next B.anext ghosts vR.bounds whys outs vias u)
+          if let some o := wrongBound outs then
+            addMutant "backOwes" "a bound of a function's end said after the call of another array or node"
+              (fun _ => text (nums B.next) ghosts o uses)
+              (fun _ => backOwes v.c inner.c K f args aargs B.next B.anext ghosts vR.bounds whys o vias uses)
+          mutateNats "backOwes" "a bound after a call of a function said to return another word" B.next
+            (fun l => backOwes v.c inner.c K f args aargs l B.anext ghosts vR.bounds whys outs vias uses) fun l =>
+            text l ghosts outs uses
+          addMutant "backOwes" "a bound said after a call of a length that was not fixed around it"
+            (fun _ => text (nums B.next) [] outs uses)
+            (fun _ => backOwes v.c inner.c K f args aargs B.next B.anext [] vR.bounds whys outs vias uses)
+          if outs.isEmpty then pure (v, "")
+          else do
+            modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
+            pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
+              s!"have b{i} := bounds_append {v.hb} (back_bounds (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb});\n  ")
+      let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
+      pure s!"have a{i} := aback_transfer (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL};\n  {backT}{restTerm}"
+    let fnTerm ← follow j innerF [] { ret := some ret } fn.plan first nameF s!"e{i}"
     return pre ++
-      s!"have e{i} := aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB};\n  {fnTerm}"
+      s!"have e{i} := aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB};\n  {enterT}{fnTerm}"
   | .ways .., _, _, _ => throw "a jump by a table in a kernel that keeps arrays"
 
 /-! ### The file -/
@@ -1062,7 +1574,8 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   let keeps := k.bodies.foldl (fun (K : List (List Nat)) B =>
     let c : Ctx := ⟨ofList B.nodes, B.nodes.length, table, stop, code, []⟩
     K ++ [(List.range B.anext.length).filter fun a => keepOkA K c fuel B.anext [a]]) []
-  return (⟨k.modulus, k, src, parseMaps factsText, keeps, fuel, code, table, stop, parseWits factsText, fns, lo⟩, plan)
+  return (⟨k.modulus, k, src, parseMaps factsText, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
+    ← parseBounds factsText⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/

@@ -14,14 +14,17 @@ literal, an array's length or a value the view around a body fixes
 what holds where the segment starts (`hyps`), from the tests the path
 passed (`K`), from the counter of the turn (`ctr`) and from what a node
 is (`Why`): a number, a difference or a sum that does not wrap, a
-product by a number, a shift right, the length of an array made with a
-node or as long as another. The optimizer names them one by one, and a
+product by a number, a shift right, a choice whose test a bound settles,
+the length of an array made with a node or as long as another. The
+optimizer (`src/bounds.rs`) names them one by one, and a
 bound owed is then shown as a sum of bounds known, each times a number
 (`follows`): nothing is searched for.
 
 Not here: bounds through a loop or a function (`ArrLoop.lean`); a
 capacity above an array's length, so a write is owed the same bound as
-a read; a bound of a node that is a choice whose test is not known.
+a read; a bound of a node that is a choice whose test is not known; a
+bound from below of a sum, a product or a shift, one from an EQ, and
+the sides of an AND: reasons no function at hand took, taken out.
 -/
 import Adder.Region
 import Adder.Loop
@@ -449,20 +452,14 @@ theorem BoundsHold.le {cd : Call} {L : Loops} {env : Env} {g : List Node} {ρ : 
     bound already there; `uses` are places of bounds with the number
     each is taken times (`follows`). -/
 inductive Why where
-  /-- A test the path passed, as it went. -/
-  | known (x : Nat)
+  /-- A node the path's tests settle (`signOf`, with its fuel). -/
+  | known (x fuel : Nat)
   /-- The node an ISZERO is of, the other way. -/
   | flip (i : Nat)
-  /-- A side of an AND that is not zero: not zero. -/
-  | both (i : Nat) (first : Bool)
   /-- A side of an OR that is zero: zero. -/
   | neither (i : Nat) (first : Bool)
   /-- An LT: `a + 1 ≤ b` where it is not zero, `b ≤ a` where it is. -/
   | below (i : Nat)
-  /-- An EQ that is not zero: one side at most the other. -/
-  | equal (i : Nat) (up : Bool)
-  /-- A node not zero is at least 1; a node zero is at most 0. -/
-  | some (i : Nat)
   /-- A number: at most it, or at least. -/
   | num (x : Nat) (up : Bool)
   /-- The turns left, in a turn: at least 1. -/
@@ -473,26 +470,23 @@ inductive Why where
   | subDown (x : Nat) (uses word : List (Nat × Nat))
   /-- `a + b`, at most the two added. -/
   | addUp (x : Nat)
-  /-- The same where the two added are a word: at least them. -/
-  | addDown (x : Nat) (word : List (Nat × Nat))
   /-- A number times `b`, at most that. -/
   | mulUp (x : Nat)
-  /-- The same where that is a word: at least it. -/
-  | mulDown (x : Nat) (word : List (Nat × Nat))
   /-- `a` shifted right by a number `k`: times `2^k`, at most `a`. -/
   | shrUp (x : Nat)
-  /-- The same: `a + 1` is at most it times `2^k`, and `2^k`. -/
-  | shrDown (x : Nat)
   /-- An array made with node `n` entries: its length at most `n`, or at
       least. -/
   | made (a : Nat) (up : Bool)
   /-- An array as long as another. -/
   | long (a b : Nat)
+  /-- A choice whose test is settled, bound `i`: at most the side it
+      is, or at least. -/
+  | pick (i x : Nat) (up : Bool)
 
 /-- The bound `y` gives, from the bounds `known`. -/
 def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List Bound) : Why → Option Bound
-  | .known x =>
-    (match knownOf K x with
+  | .known x fuel =>
+    (match signOf c K fuel x with
       | some b => some (.sign x b)
       | none => none)
   | .flip i =>
@@ -500,13 +494,6 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
       | some (.sign n b) =>
         (match c.node n with
           | some (.op .iszero [m]) => if m < n then some (.sign m (!b)) else none
-          | _ => none)
-      | _ => none)
-  | .both i first =>
-    (match nth? known i with
-      | some (.sign n true) =>
-        (match c.node n with
-          | some (.op .and [a, b]) => if a < n ∧ b < n then some (.sign (cond first a b) true) else none
           | _ => none)
       | _ => none)
   | .neither i first =>
@@ -525,20 +512,6 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
               some (cond nz (.le ⟨[(.node a, 1)], 1⟩ (.one (.node b))) (.le (.one (.node b)) (.one (.node a))))
             else none
           | _ => none)
-      | _ => none)
-  | .equal i up =>
-    (match nth? known i with
-      | some (.sign n true) =>
-        (match c.node n with
-          | some (.op .eq [a, b]) =>
-            if a < n ∧ b < n then
-              some (cond up (.le (.one (.node a)) (.one (.node b))) (.le (.one (.node b)) (.one (.node a))))
-            else none
-          | _ => none)
-      | _ => none)
-  | .some i =>
-    (match nth? known i with
-      | some (.sign n nz) => some (cond nz (.le (.num 1) (.one (.node n))) (.le (.one (.node n)) (.num 0)))
       | _ => none)
   | .num x up =>
     (match c.node x with
@@ -568,28 +541,11 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
       | some (.op .add [a, b]) =>
         if a < x ∧ b < x then some (.le (.one (.node x)) ⟨[(.node a, 1), (.node b, 1)], 0⟩) else none
       | _ => none)
-  | .addDown x word =>
-    (match c.node x with
-      | some (.op .add [a, b]) =>
-        if a < x ∧ b < x ∧ follows known word ⟨[(.node a, 1), (.node b, 1)], 1⟩ (.num W) = true then
-          some (.le ⟨[(.node a, 1), (.node b, 1)], 0⟩ (.one (.node x)))
-        else none
-      | _ => none)
   | .mulUp x =>
     (match c.node x with
       | some (.op .mul [a, b]) =>
         (match c.node a with
           | some (.num k) => if a < x ∧ b < x then some (.le (.one (.node x)) ⟨[(.node b, k)], 0⟩) else none
-          | _ => none)
-      | _ => none)
-  | .mulDown x word =>
-    (match c.node x with
-      | some (.op .mul [a, b]) =>
-        (match c.node a with
-          | some (.num k) =>
-            if a < x ∧ b < x ∧ follows known word ⟨[(.node b, k)], 1⟩ (.num W) = true then
-              some (.le ⟨[(.node b, k)], 0⟩ (.one (.node x)))
-            else none
           | _ => none)
       | _ => none)
   | .shrUp x =>
@@ -600,14 +556,6 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
             if s < x ∧ a < x ∧ k < 256 then some (.le ⟨[(.node x, 2 ^ k)], 0⟩ (.one (.node a))) else none
           | _ => none)
       | _ => none)
-  | .shrDown x =>
-    (match c.node x with
-      | some (.op .shr [s, a]) =>
-        (match c.node s with
-          | some (.num k) =>
-            if s < x ∧ a < x ∧ k < 256 then some (.le ⟨[(.node a, 1)], 1⟩ ⟨[(.node x, 2 ^ k)], 2 ^ k⟩) else none
-          | _ => none)
-      | _ => none)
   | .made a up =>
     (match c.node (aroot c (a + 1) a) with
       | some (.anew n v) =>
@@ -616,6 +564,14 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
         else none
       | _ => none)
   | .long a b => if sameLen c a b = true then some (.le (.one (.len a)) (.one (.len b))) else none
+  | .pick i x up =>
+    (match nth? known i, c.node x with
+      | some (.sign t nz), some (.ite t' a b) =>
+        if t' = t ∧ t < x ∧ a < x ∧ b < x then
+          some (cond up (.le (.one (.node x)) (.one (.node (cond nz a b))))
+            (.le (.one (.node (cond nz a b))) (.one (.node x))))
+        else none
+      | _, _ => none)
 
 /-- The bounds `hyps` and those `whys` give, one after another. -/
 def owes (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) : List Bound → List Why → Option (List Bound)
@@ -639,12 +595,12 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
     {y : Why} {b : Bound} (h : derive c K ctr known y = some b) : b.Holds μ cd L env g ρ := by
   have hle := BoundsHold.le hH
   cases y with
-  | known x =>
+  | known x fuel =>
     simp only [derive] at h
     split at h
     · rename_i b' hk
       cases h
-      exact knownOf_sound K hK hk
+      exact signOf_sound hc hK fuel x hk
     · cases h
   | flip i =>
     simp only [derive] at h
@@ -672,33 +628,6 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
             intro hz
             rw [e, if_pos hz] at h1
             cases h1
-        · cases h
-      · cases h
-    · cases h
-  | both i first =>
-    simp only [derive] at h
-    split at h
-    · rename_i n hn
-      have hs : den μ cd L env g n ≠ 0 := hH _ (nth?_in known i _ hn)
-      split at h
-      · rename_i a b' hnode
-        split at h
-        · rename_i hlt
-          cases h
-          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hlt.1, hlt.2, trivial⟩ : allBelow n [a, b'])
-          simp only [List.map, Op.eval] at e
-          rw [e] at hs
-          cases first with
-          | true =>
-            show den μ cd L env g a ≠ 0
-            intro hz
-            rw [hz] at hs
-            exact hs (Nat.zero_and _)
-          | false =>
-            show den μ cd L env g b' ≠ 0
-            intro hz
-            rw [hz] at hs
-            exact hs (Nat.and_zero _)
         · cases h
       · cases h
     · cases h
@@ -753,45 +682,6 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
             · omega
         · cases h
       · cases h
-    · cases h
-  | equal i up =>
-    simp only [derive] at h
-    split at h
-    · rename_i n hn
-      have hs : den μ cd L env g n ≠ 0 := hH _ (nth?_in known i _ hn)
-      split at h
-      · rename_i a b' hnode
-        split at h
-        · rename_i hlt
-          cases h
-          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hlt.1, hlt.2, trivial⟩ : allBelow n [a, b'])
-          simp only [List.map, Op.eval] at e
-          have hab : den μ cd L env g a = den μ cd L env g b' := by
-            by_cases hab : den μ cd L env g a = den μ cd L env g b'
-            · exact hab
-            · rw [e, if_neg hab] at hs
-              exact absurd rfl hs
-          cases up <;> simp only [cond] <;> bsimp <;> omega
-        · cases h
-      · cases h
-    · cases h
-  | some i =>
-    simp only [derive] at h
-    split at h
-    · rename_i n nz hn
-      have hs : Chosen (den μ cd L env g n) nz := hH _ (nth?_in known i _ hn)
-      cases h
-      cases nz with
-      | true =>
-        have h1 : den μ cd L env g n ≠ 0 := hs
-        simp only [cond]
-        bsimp
-        omega
-      | false =>
-        have h1 : den μ cd L env g n = 0 := hs
-        simp only [cond]
-        bsimp
-        omega
     · cases h
   | num x up =>
     simp only [derive] at h
@@ -870,23 +760,6 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         omega
       · cases h
     · cases h
-  | addDown x word =>
-    simp only [derive] at h
-    split at h
-    · rename_i a b' hnode
-      split at h
-      · rename_i hh
-        cases h
-        obtain ⟨ha, hb, hw⟩ := hh
-        have e := den_op μ cd L env g (ctx_node hc hnode) (⟨ha, hb, trivial⟩ : allBelow x [a, b'])
-        simp only [List.map, Op.eval] at e
-        have hW := follows_le _ known hle hw
-        bsimp_at hW
-        rw [Nat.mod_eq_of_lt (by omega)] at e
-        bsimp
-        omega
-      · cases h
-    · cases h
   | mulUp x =>
     simp only [derive] at h
     split at h
@@ -900,27 +773,6 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           simp only [List.map, Op.eval] at e
           rw [den_num μ cd L env g (ctx_node hc hk)] at e
           have := Nat.mod_le (k * den μ cd L env g b') W
-          bsimp
-          omega
-        · cases h
-      · cases h
-    · cases h
-  | mulDown x word =>
-    simp only [derive] at h
-    split at h
-    · rename_i a b' hnode
-      split at h
-      · rename_i k hk
-        split at h
-        · rename_i hh
-          cases h
-          obtain ⟨ha, hb, hw⟩ := hh
-          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨ha, hb, trivial⟩ : allBelow x [a, b'])
-          simp only [List.map, Op.eval] at e
-          rw [den_num μ cd L env g (ctx_node hc hk)] at e
-          have hW := follows_le _ known hle hw
-          bsimp_at hW
-          rw [Nat.mod_eq_of_lt (by omega)] at e
           bsimp
           omega
         · cases h
@@ -946,27 +798,6 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         · cases h
       · cases h
     · cases h
-  | shrDown x =>
-    simp only [derive] at h
-    split at h
-    · rename_i s a hnode
-      split at h
-      · rename_i k hk
-        split at h
-        · rename_i hh
-          cases h
-          obtain ⟨hs, ha, hk256⟩ := hh
-          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hs, ha, trivial⟩ : allBelow x [s, a])
-          simp only [List.map, Op.eval] at e
-          rw [den_num μ cd L env g (ctx_node hc hk), if_pos hk256] at e
-          have h1 := Nat.lt_mul_div_succ (den μ cd L env g a) (Nat.pow_pos (n := k) (by decide : 0 < 2))
-          rw [Nat.mul_add, Nat.mul_one] at h1
-          bsimp
-          rw [e]
-          omega
-        · cases h
-      · cases h
-    · cases h
   | made a up =>
     simp only [derive] at h
     split at h
@@ -987,6 +818,28 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
       have := sameLen_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hsl
       bsimp
       omega
+    · cases h
+  | pick i x up =>
+    simp only [derive] at h
+    split at h
+    · rename_i t nz t' a b' hn hnode
+      split at h
+      · rename_i hlt
+        cases h
+        obtain ⟨e1, h1, h2, h3⟩ := hlt
+        subst e1
+        have hs : Chosen (den μ cd L env g t') nz := hH _ (nth?_in known i _ hn)
+        have e := den_ite μ cd L env g (ctx_node hc hnode) h1 h2 h3
+        cases nz with
+        | true =>
+          have hnz : den μ cd L env g t' ≠ 0 := hs
+          rw [if_neg hnz] at e
+          cases up <;> simp only [cond] <;> bsimp <;> omega
+        | false =>
+          have hz : den μ cd L env g t' = 0 := hs
+          rw [if_pos hz] at e
+          cases up <;> simp only [cond] <;> bsimp <;> omega
+      · cases h
     · cases h
 
 theorem owes_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)

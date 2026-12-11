@@ -1670,6 +1670,19 @@ theorem enter_bounds {cd : Call} {L : Loops} {env : Env} {g body : List Node} {c
       (ghostVals μ cd L env g ρ ghosts) inv :=
   entry_sound hg hc h hK hctr hH (fun _ _ => rfl) rfl (fun cn hcn => by cases hcn)
 
+/-- `enter_bounds` with the stack the function was entered with, which
+    is all `he` is read for. -/
+theorem enter_bounds_at {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    (hc : CtxOk body c) {K : List (Nat × Bool)} {ctr : Option Nat} {hyps inv : List Bound} {whys : List Why}
+    {args aargs : List Nat} {ghosts : List Qty} {uses : List (List (Nat × Nat))}
+    {ρ : Nat → Nat} (h : entryOwes cg K ctr hyps whys c args aargs args.length none ghosts inv uses = true)
+    (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
+    (hH : BoundsHold μ cd L env g ρ hyps) {stack : List Nat} {first : CState} {m : Machine}
+    (_ : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) body first m) :
+    BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) body
+      (ghostVals μ cd L env g ρ ghosts) inv :=
+  enter_bounds hg hc h hK hctr hH stack
+
 /-- A quantity after a loop or a function, `qa`, against one of its body
     where it ends, `qe`. -/
 def qtyOut (wrel arel : Nat → Nat → Bool) (ghosts : List Qty) (qa qe : Qty) : Bool :=
