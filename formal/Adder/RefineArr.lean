@@ -17,7 +17,12 @@ node of the copy. Beyond that:
   `aite (and (iszero c) d) b a`;
 - a choice with its sides exchanged under the test that is zero where the
   source's is not is the source's (`swapOk`): the copy stores on the side
-  its test holds, which is where the checker of the code follows a store.
+  its test holds, which is where the checker of the code follows a store;
+- a loop that fills an array just made with words of the call's data,
+  one after another from an offset, is the copy's `acopy` of that array
+  (`copyOk`), where its body is one that copies (`copyOkB`): the
+  certificate names each such body with its offset, and a loop is read
+  so only by a body checked before it (`Keeps.level`).
 
 A body is checked like the kernel, and a turn or a call of the copy's is
 then the source's on every state (`EntryA`), so the two kernels have the
@@ -71,6 +76,7 @@ def Node.sent (fw fa : Nat → Nat) : Node → Node
   | .apush a v => .apush (fa a) (fw v)
   | .aite c x y => .aite (fw c) (fa x) (fa y)
   | .avar j => .avar j
+  | .acopy a off => .acopy (fa a) (fw off)
   | .aget a i => .aget (fa a) (fw i)
   | .alen a => .alen (fa a)
   | .hashOf parts => .hashOf (parts.map (Part.sent fw fa))
@@ -114,6 +120,7 @@ def Node.wrefs : Node → List Nat
   | .apush _ v => [v]
   | .aite c _ _ => [c]
   | .avar _ => []
+  | .acopy _ off => [off]
   | .aget _ i => [i]
   | .alen _ => []
   | .hashOf parts => parts.flatMap Part.wrefs
@@ -147,6 +154,7 @@ def Node.arefs : Node → List Nat
   | .apush a _ => [a]
   | .aite _ x y => [x, y]
   | .avar _ => []
+  | .acopy a _ => [a]
   | .aget a _ => [a]
   | .alen a => [a]
   | .hashOf parts => parts.flatMap Part.arefs
@@ -257,6 +265,9 @@ theorem evalNode_sent (μ : Nat) (cd : Call) (L : Loops) (env : Env) {v v' : Lis
     simp only [Node.sent, evalNode]
     rw [ha x (by simp [Node.arefs]), ha y (by simp [Node.arefs]), hw c (by simp [Node.wrefs])]
   | avar j => rfl
+  | acopy a0 off =>
+    simp only [Node.sent, evalNode]
+    rw [ha a0 (by simp [Node.arefs]), hw off (by simp [Node.wrefs])]
   | aget a0 i =>
     simp only [Node.sent, evalNode]
     rw [ha a0 (by simp [Node.arefs]), hw i (by simp [Node.wrefs])]
@@ -341,6 +352,10 @@ theorem readsB_sound {k : Nat} (n : Node) (h : n.readsB k = true) : ReadsBelow k
     have h2 : c < k := by simpa [Node.wrefs, allBelowB] using hw
     exact ⟨h2, h1.1, h1.2⟩
   | avar j => trivial
+  | acopy a off =>
+    have h1 : a < k := by simpa [Node.arefs, allBelowB] using ha
+    have h2 : off < k := by simpa [Node.wrefs, allBelowB] using hw
+    exact ⟨h1, h2⟩
   | aget a i =>
     have h1 : a < k := by simpa [Node.arefs, allBelowB] using ha
     have h2 : i < k := by simpa [Node.wrefs, allBelowB] using hw
@@ -354,18 +369,30 @@ def hasN : List Nat → Nat → Bool
   | [], _ => false
   | a :: l, j => Nat.beq a j || hasN l j
 
+/-- The certificate of the loops: for each body the arrays of its state
+    it leaves as they were; and each body that copies the call's data,
+    with the offset it copies from. A copy is said only of the bodies
+    below `level`: a body is checked against the ones before it. -/
+structure Keeps where
+  kept : List (List Nat)
+  copies : List (Nat × Nat) := []
+  level : Nat := 0
+
+/-- The certificate, for what sees the first `n` bodies alone. -/
+def Keeps.upTo (K : Keeps) (n : Nat) : Keeps := ⟨K.kept, K.copies, n⟩
+
 /-- The arrays of its state that body `b` leaves as they were, by the
     certificate. -/
-def keptOf (K : List (List Nat)) (b : Nat) : List Nat :=
-  match nth? K b with
+def keptOf (K : Keeps) (b : Nat) : List Nat :=
+  match nth? K.kept b with
   | some ks => ks
   | none => []
 
-def keepsAt (K : List (List Nat)) (b j : Nat) : Bool := hasN (keptOf K b) j
+def keepsAt (K : Keeps) (b j : Nat) : Bool := hasN (keptOf K b) j
 
 /-- The array a node of the copy is, read back through the loops that
     took it and left it as it was. `fuel` bounds the loops followed. -/
-def rootOf (K : List (List Nat)) (ic : Ctx) : Nat → Nat → Nat
+def rootOf (K : Keeps) (ic : Ctx) : Nat → Nat → Nat
   | 0, x => x
   | fuel + 1, x =>
     match ic.node x with
@@ -377,10 +404,33 @@ def rootOf (K : List (List Nat)) (ic : Ctx) : Nat → Nat → Nat
       else x
     | _ => x
 
+def copyOf : List (Nat × Nat) → Nat → Option Nat
+  | [], _ => none
+  | (b', o) :: l, b => cond (Nat.beq b' b) (some o) (copyOf l b)
+
+/-- The offset body `b` copies the call's data from, by the certificate. -/
+def copyAt (K : Keeps) (b : Nat) : Option Nat := cond (Nat.blt b K.level) (copyOf K.copies b) none
+
+theorem copyAt_upTo {K : Keeps} {n b o : Nat} :
+    copyAt (K.upTo n) b = some o ↔ b < n ∧ copyOf K.copies b = some o := by
+  unfold copyAt Keeps.upTo
+  cases h : Nat.blt b n
+  · have : ¬ b < n := fun hlt => by rw [Nat.blt_eq.mpr hlt] at h; cases h
+    simp [this]
+  · have : b < n := Nat.blt_eq.mp h
+    simp [this]
+
+/-- The `n` words of the call's data from offset `o` on, each offset
+    taken as the code takes it. -/
+def copied (cd : Call) (o n : Nat) : List Nat := (List.range n).map fun i => cd ((o + 32 * i % W) % W)
+
 /-- The loops leave the arrays the certificate says as they were, and do
-    not fail. -/
-def LoopsKeep (K : List (List Nat)) (L : Loops) : Prop :=
-  ∀ b j, keepsAt K b j = true → ∀ r σ, anth (L.turned b r σ).arrs j = anth σ.arrs j
+    not fail; and a loop the certificate says copies, run once for each
+    entry of its array, leaves the words of the call's data. -/
+def LoopsKeep (cd : Call) (K : Keeps) (L : Loops) : Prop :=
+  (∀ b j, keepsAt K b j = true → ∀ r σ, anth (L.turned b r σ).arrs j = anth σ.arrs j) ∧
+  ∀ b o, copyAt K b = some o → ∀ m A, m < W → A.length = m →
+    L.turned b m ⟨[m], [A]⟩ = .done ⟨[m], [copied cd o m]⟩
 
 theorem anth_map_at {f : Nat → List Nat} : ∀ (l : List Nat) (j a : Nat), nth? l j = some a → anth (l.map f) j = f a
   | [], _, _, h => by simp [nth?] at h
@@ -393,7 +443,7 @@ theorem anth_map_at {f : Nat → List Nat} : ∀ (l : List Nat) (j a : Nat), nth
       simpa [anth] using anth_map_at l j a h'
 
 theorem rootOf_sound {cd : Call} {L : Loops} {env : Env} {ir : List Node} {ic : Ctx} (hi : CtxOk ir ic)
-    {K : List (List Nat)} (hK : LoopsKeep K L) :
+    {K : Keeps} (hK : LoopsKeep cd K L) :
     ∀ (fuel x : Nat), aden μ cd L env ir (rootOf K ic fuel x) = aden μ cd L env ir x
   | 0, _ => rfl
   | fuel + 1, x => by
@@ -406,7 +456,7 @@ theorem rootOf_sound {cd : Call} {L : Loops} {env : Env} {ir : List Node} {ic : 
           · rename_i a ha
             rw [rootOf_sound hi hK fuel a, aden_eq μ cd L env ir x _ (ctx_node hi hn) (readsB_sound _ hk.2)]
             show _ = anth (L.turned b _ (stOf _ _ init ainit)).arrs j
-            rw [hK b j hk.1]
+            rw [hK.1 b j hk.1]
             exact (anth_map_at ainit j a ha).symm
           · rfl
         · rfl
@@ -438,7 +488,7 @@ theorem mappedAll_mem {M : Trie Nat} : ∀ (l : List Nat), mappedAll M l = true 
 
 /-- SAME. The copy's node `w` is the source's node `n` under the map,
     an array read through the loops that left it as it was. -/
-def sentOk (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Node) (w : Nat) : Bool :=
+def sentOk (K : Keeps) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Node) (w : Nat) : Bool :=
   mappedAll M n.wrefs && mappedAll M n.arefs &&
     match ic.node w with
     | some n' =>
@@ -470,7 +520,7 @@ def bitFor (ic : Ctx) (M : Trie Nat) (q c : Nat) : Bool :=
 /-- MERGE. `aite c x (aite c2 x2 y2)`, where `y2` is the array `x` is, is
     one choice in the copy: `x2` where `c` is zero and `c2` is not, under
     the AND of the two tests, and `x` elsewhere. -/
-def mergeOk (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) (n : Node) (w : Nat) : Bool :=
+def mergeOk (K : Keeps) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) (n : Node) (w : Nat) : Bool :=
   match n, ic.node w with
   | .aite c x y, some (.aite t x' y') =>
     (match src.node y, ic.node t with
@@ -488,7 +538,7 @@ def mergeOk (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s 
 /-- SWAP. `aite c x y` is the choice of the copy with its sides
     exchanged, under the ISZERO of the test: what a store on the side
     where the test is zero is. -/
-def swapOk (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Node) (w : Nat) : Bool :=
+def swapOk (K : Keeps) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Node) (w : Nat) : Bool :=
   match n, ic.node w with
   | .aite c x y, some (.aite t x' y') =>
     decide (t < w ∧ x' < w ∧ y' < w) && notOf ic M t c &&
@@ -498,28 +548,50 @@ def swapOk (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nod
         | _, _ => false)
   | _, _ => false
 
+/-- Node `x` is a word below 2^256 on every call. -/
+def isWordNode (ic : Ctx) (x : Nat) : Bool :=
+  match ic.node x with
+  | some (.word _) => true
+  | some (.read y) => decide (y < x)
+  | some (.num c) => decide (c < W)
+  | _ => false
+
+/-- COPY. A loop over a body that copies the call's data, run once for
+    each entry of an array just made, is the copy's `acopy` of that
+    array: the count, the word of the state and the array's length are
+    one node of the copy, a word. -/
+def copyOk (K : Keeps) (ic : Ctx) (M : Trie Nat) (n : Node) (w : Nat) : Bool :=
+  match n, ic.node w with
+  | .loop b cnt [x] [a] (.arr 0), some (.acopy a' on) =>
+    (match copyAt K b, M.get cnt, M.get x, M.get a, ic.node a' with
+      | some o, some cnt', some x', some ma, some (.anew n' z) =>
+        decide (a' < w ∧ on < w ∧ n' < a' ∧ z < a') && Nat.beq ma a' && Nat.beq cnt' n' && Nat.beq x' n' &&
+          isNum ic on o && isWordNode ic n'
+      | _, _, _, _, _ => false)
+  | _, _ => false
+
 /-- Source node `s` passes: the certificate says nothing of it, or the
     node of the copy it names is it by one of the rules. -/
-def nodeOkA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) : Bool :=
+def nodeOkA (K : Keeps) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) : Bool :=
   match M.get s with
   | none => true
   | some w =>
     match src.node s with
     | some n =>
       n.readsB s &&
-        (sentOk K ic M fuel n w || mergeOk K src ic M fuel s n w || swapOk K ic M fuel n w)
+        (sentOk K ic M fuel n w || mergeOk K src ic M fuel s n w || swapOk K ic M fuel n w || copyOk K ic M n w)
     | none => false
 
 /-- The same for the `n` source nodes from `lo`. -/
-def nodesOkA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (lo : Nat) : Nat → Bool
+def nodesOkA (K : Keeps) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (lo : Nat) : Nat → Bool
   | 0 => true
   | n + 1 => nodeOkA K src ic M fuel (lo + n) && nodesOkA K src ic M fuel lo n
 
 /-- Every source node from `lo` up to `hi` is checked. -/
-def CovA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (lo hi : Nat) : Prop :=
+def CovA (K : Keeps) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (lo hi : Nat) : Prop :=
   ∀ s, lo ≤ s → s < hi → nodeOkA K src ic M fuel s = true
 
-theorem covA_of {K : List (List Nat)} {src ic : Ctx} {M : Trie Nat} {fuel lo : Nat} :
+theorem covA_of {K : Keeps} {src ic : Ctx} {M : Trie Nat} {fuel lo : Nat} :
     ∀ {n : Nat}, nodesOkA K src ic M fuel lo n = true → CovA K src ic M fuel lo (lo + n)
   | 0, _ => fun s h1 h2 => absurd h2 (by omega)
   | n + 1, h => by
@@ -529,7 +601,7 @@ theorem covA_of {K : List (List Nat)} {src ic : Ctx} {M : Trie Nat} {fuel lo : N
       · rw [hs]; exact h.1
       · exact covA_of h.2 s h1 (by omega)
 
-theorem CovA.append {K : List (List Nat)} {src ic : Ctx} {M : Trie Nat} {fuel a b c : Nat}
+theorem CovA.append {K : Keeps} {src ic : Ctx} {M : Trie Nat} {fuel a b c : Nat}
     (h1 : CovA K src ic M fuel a b) (h2 : CovA K src ic M fuel b c) : CovA K src ic M fuel a c := by
   intro s hs1 hs2
   by_cases hb : s < b
@@ -593,18 +665,18 @@ theorem land_bits {a b : Nat} (ha : a = 0 ∨ a = 1) (hb : b = 0 ∨ b = 1) :
   rcases ha with rfl | rfl <;> rcases hb with rfl | rfl <;> decide
 
 section
-variable {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : List (List Nat)}
+variable {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : Keeps}
   {M : Trie Nat} {fuel : Nat}
 
 /-- An array of the copy that the map gives for a source array, read
     through its root. -/
-theorem root_same (hi : CtxOk ir ic) (hK : LoopsKeep K L) {x x' : Nat} (hx : M.get x = some x')
+theorem root_same (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) {x x' : Nat} (hx : M.get x = some x')
     (h : Same μ cd L env g ir M x) :
     aden μ cd L env ir (rootOf K ic fuel x') = aden μ cd L env g x := by
   rw [rootOf_sound hi hK]
   exact (h x' hx).2
 
-theorem sent_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s w : Nat} {n : Node}
+theorem sent_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) {s w : Nat} {n : Node}
     (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
     (h : sentOk K ic M fuel n w = true) :
     den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
@@ -655,7 +727,7 @@ theorem aite_low (hi : CtxOk ir ic) {w t x' y' : Nat} (hn : ic.node w = some (.a
   rw [den_eq μ cd L env ir w _ (ctx_node hi hn) hlt]
   rfl
 
-theorem merge_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s w : Nat} {n : Node}
+theorem merge_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) {s w : Nat} {n : Node}
     (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
     (h : mergeOk K src ic M fuel s n w = true) :
     den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
@@ -720,7 +792,7 @@ theorem merge_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {
     · cases h
   · cases h
 
-theorem swap_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s w : Nat} {n : Node}
+theorem swap_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) {s w : Nat} {n : Node}
     (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
     (h : swapOk K ic M fuel n w = true) :
     den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
@@ -748,7 +820,64 @@ theorem swap_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s
 
 /-- Checked nodes are the source's: each node of the copy that the map
     gives for a source node is the same word and the same array. -/
-theorem nodes_same (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {n : Nat}
+theorem isWordNode_sound (hi : CtxOk ir ic) {x : Nat} (h : isWordNode ic x = true) : den μ cd L env ir x < W := by
+  unfold isWordNode at h
+  split at h
+  · rename_i off hn
+    rw [den_word μ cd L env ir (ctx_node hi hn)]
+    exact cd.word_lt _
+  · rename_i y hn
+    rw [den_read μ cd L env ir (ctx_node hi hn) (of_decide_eq_true h)]
+    exact cd.word_lt _
+  · rename_i c hn
+    rw [den_num μ cd L env ir (ctx_node hi hn)]
+    exact of_decide_eq_true h
+  · cases h
+
+theorem copy_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) {s w : Nat} {n : Node}
+    (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
+    (h : copyOk K ic M n w = true) :
+    den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
+  unfold copyOk at h
+  split at h
+  · rename_i b cnt x a a' on hw
+    split at h
+    · rename_i o cnt' x' ma n' z hcp hmc hmx hma hna
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨⟨⟨hlt, e1⟩, e2⟩, e3⟩, hnum⟩, hword⟩ := h
+      have e1 := Nat.eq_of_beq_eq_true e1
+      have e2 := Nat.eq_of_beq_eq_true e2
+      have e3 := Nat.eq_of_beq_eq_true e3
+      subst e1 e2 e3
+      have hrb := readsB_sound _ hr
+      obtain ⟨hc, hinit, hainit⟩ := hrb
+      have hx : x < s := hinit.1
+      have ha : a < s := hainit.1
+      have dcnt := (hih cnt hc _ hmc).1
+      have dx := (hih x hx _ hmx).1
+      have da := (hih a ha _ hma).2
+      have hm := isWordNode_sound (μ := μ) (cd := cd) (L := L) (env := env) hi hword
+      have hA : aden μ cd L env ir ma = List.replicate (den μ cd L env ir x') (den μ cd L env ir z) :=
+        aden_anew μ cd L env ir (ctx_node hi hna) hlt.2.2.1 hlt.2.2.2
+      have hlen : (aden μ cd L env ir ma).length = den μ cd L env ir x' := by
+        rw [hA, List.length_replicate]
+      have hrun := hK.2 b o hcp _ _ hm hlen
+      rw [den_eq μ cd L env ir w _ (ctx_node hi hw) ⟨hlt.1, hlt.2.1⟩,
+        aden_acopy μ cd L env ir (ctx_node hi hw) hlt.1 hlt.2.1,
+        den_eq μ cd L env g s _ (ctx_node hg hn) ⟨hc, hinit, hainit⟩,
+        aden_eq μ cd L env g s _ (ctx_node hg hn) ⟨hc, hinit, hainit⟩]
+      have hst : stOf (eval μ cd L env g).1 (eval μ cd L env g).2 [x] [a] =
+          ⟨[den μ cd L env ir x'], [aden μ cd L env ir ma]⟩ := by
+        show St.mk [den μ cd L env g x] [aden μ cd L env g a] = _
+        rw [dx, da]
+      have hcn : nth (eval μ cd L env g).1 cnt = den μ cd L env ir x' := dcnt.symm
+      simp only [evalNode, hst, hcn, hrun, outOf, Ended.arrs, anth]
+      rw [hlen, isNum_sound hi hnum]
+      exact ⟨trivial, rfl⟩
+    · cases h
+  · cases h
+
+theorem nodes_same (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) {n : Nat}
     (h : CovA K src ic M fuel 0 n) : ∀ s, s < n → Same μ cd L env g ir M s := by
   intro s
   induction s using Nat.strongRecOn with
@@ -763,10 +892,11 @@ theorem nodes_same (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {n
     · rename_i nd hnd
       simp only [Bool.and_eq_true, Bool.or_eq_true] at hok
       obtain ⟨hr, hrule⟩ := hok
-      rcases hrule with (h1 | h4) | h5
+      rcases hrule with ((h1 | h4) | h5) | h6
       · exact sent_sound hg hi hK hnd hr hih h1
       · exact merge_sound hg hi hK hnd hr hih h4
       · exact swap_sound hg hi hK hnd hr hih h5
+      · exact copy_sound hg hi hK hnd hr hih h6
     · cases hok
 
 end
@@ -780,7 +910,7 @@ def wordsOkA (M : Trie Nat) (n : Nat) : List Nat → List Nat → Bool
   | _, _ => false
 
 /-- The copy's nodes `ws` are the arrays the source's `os` are. -/
-def arrsOkA (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) : List Nat → List Nat → Bool
+def arrsOkA (K : Keeps) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) : List Nat → List Nat → Bool
   | [], [] => true
   | o :: os, w :: ws =>
     decide (o < n) &&
@@ -790,7 +920,7 @@ def arrsOkA (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Na
   | _, _ => false
 
 section
-variable {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : List (List Nat)}
+variable {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : Keeps}
   {M : Trie Nat} {fuel n : Nat}
 
 theorem words_same (hs : ∀ s, s < n → Same μ cd L env g ir M s) :
@@ -806,7 +936,7 @@ theorem words_same (hs : ∀ s, s < n → Same μ cd L env g ir M s) :
   | [], _ :: _, h => by simp [wordsOkA] at h
   | _ :: _, [], h => by simp [wordsOkA] at h
 
-theorem arrs_same (hi : CtxOk ir ic) (hK : LoopsKeep K L) (hs : ∀ s, s < n → Same μ cd L env g ir M s) :
+theorem arrs_same (hi : CtxOk ir ic) (hK : LoopsKeep cd K L) (hs : ∀ s, s < n → Same μ cd L env g ir M s) :
     ∀ (os ws : List Nat), arrsOkA K ic M fuel n os ws = true →
       ws.map (anth (eval μ cd L env ir).2) = os.map (anth (eval μ cd L env g).2)
   | [], [], _ => rfl
@@ -831,7 +961,7 @@ end
 
 /-- What the copy's body leaves and where it stops are the source's, and
     neither asks. -/
-def endsOkA (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) (B B' : Body) : Bool :=
+def endsOkA (K : Keeps) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) (B B' : Body) : Bool :=
   B.requires.isEmpty && B'.requires.isEmpty && wordsOkA M n B.next B'.next &&
     arrsOkA K ic M fuel n B.anext B'.anext &&
     (match B.stop, B'.stop with
@@ -844,11 +974,11 @@ theorem isEmpty_nil {α : Type} : ∀ {l : List α}, l.isEmpty = true → l = []
   | _ :: _, h => by simp at h
 
 section
-variable {cd : Call} {L : Loops} {sb ib : List Node} {src ic : Ctx} {K : List (List Nat)}
+variable {cd : Call} {L : Loops} {sb ib : List Node} {src ic : Ctx} {K : Keeps}
   {M : Trie Nat} {fuel n : Nat}
 
 /-- A turn of the copy's body is the source's, on every state. -/
-theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep K L)
+theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K L)
     (h : CovA K src ic M fuel 0 n) {B B' : Body} (hB : B.nodes = sb) (hB' : B'.nodes = ib)
     (he : endsOkA K ic M fuel n B B' = true) (r : Nat) (σ : St) :
     turn μ cd L B' r σ = turn μ cd L B r σ := by
@@ -878,7 +1008,7 @@ theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep K L)
   · cases hstop
 
 /-- A call of the copy's body is the source's, on every arguments. -/
-theorem applied_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep K L)
+theorem applied_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K L)
     (h : CovA K src ic M fuel 0 n) {B B' : Body} (hB : B.nodes = sb) (hB' : B'.nodes = ib)
     (he : endsOkA K ic M fuel n B B' = true) (args : St) :
     applied μ cd L B' args = applied μ cd L B args := by
@@ -902,7 +1032,7 @@ end
 
 /-- The copy's body asks nothing, and each array `ks` names is, at the end
     of a turn, the parameter it was. -/
-def keepOkA (K : List (List Nat)) (ic : Ctx) (fuel : Nat) (anext : List Nat) : List Nat → Bool
+def keepOkA (K : Keeps) (ic : Ctx) (fuel : Nat) (anext : List Nat) : List Nat → Bool
   | [] => true
   | j :: ks =>
     (match nth? anext j with
@@ -918,7 +1048,7 @@ def Step.keeps (j : Nat) (σ : St) : Step → Prop
   | .stop σ' => anth σ'.arrs j = anth σ.arrs j
   | .fail _ => False
 
-theorem keepOkA_at {K : List (List Nat)} {ic : Ctx} {fuel : Nat} {anext : List Nat} :
+theorem keepOkA_at {K : Keeps} {ic : Ctx} {fuel : Nat} {anext : List Nat} :
     ∀ (ks : List Nat), keepOkA K ic fuel anext ks = true → ∀ j, hasN ks j = true →
       ∃ o, nth? anext j = some o ∧ ic.node (rootOf K ic fuel o) = some (.avar j)
   | [], _, _, hj => by simp [hasN] at hj
@@ -940,8 +1070,8 @@ theorem keepOkA_at {K : List (List Nat)} {ic : Ctx} {fuel : Nat} {anext : List N
         · cases h1
       · exact keepOkA_at ks h.2 j hj
 
-theorem turn_keeps {cd : Call} {L : Loops} {ib : List Node} {ic : Ctx} (hi : CtxOk ib ic) {K : List (List Nat)}
-    (hK : LoopsKeep K L) {fuel : Nat} {B' : Body} (hB' : B'.nodes = ib) (hq : B'.requires.isEmpty = true)
+theorem turn_keeps {cd : Call} {L : Loops} {ib : List Node} {ic : Ctx} (hi : CtxOk ib ic) {K : Keeps}
+    (hK : LoopsKeep cd K L) {fuel : Nat} {B' : Body} (hB' : B'.nodes = ib) (hq : B'.requires.isEmpty = true)
     {ks : List Nat} (hk : keepOkA K ic fuel B'.anext ks = true) {j : Nat} (hj : hasN ks j = true) (r : Nat) (σ : St) :
     (turn μ cd L B' r σ).keeps j σ := by
   obtain ⟨nodes', next', anext', reqs', stop'⟩ := B'
@@ -987,38 +1117,215 @@ theorem turns_same {cd : Call} {L : Loops} {B B' : Body} (h : ∀ r σ, turn μ 
       | stop σ' => rfl
       | fail d => rfl
 
+/-! ### A body that copies the call's data -/
+
+/-- Node `i` of a body is the place a turn of it is at: the first word
+    of its state less the turns left, the state being one word. -/
+def isPlace (ic : Ctx) (i : Nat) : Bool :=
+  match ic.node i with
+  | some (.op .sub [p, q]) =>
+    decide (p < i ∧ q < i) &&
+      (match ic.node p, ic.node q with
+        | some (.wvar 0), some (.wvar 1) => true
+        | _, _ => false)
+  | _ => false
+
+/-- Body `B` copies from offset `o`: its state is one word and one
+    array, it asks nothing and does not stop, and a turn keeps the word
+    and sets the entry at its place to the word of the call's data at
+    `o` plus 32 times the place. -/
+def copyBodyOk (ic : Ctx) (B : Body) (o : Nat) : Bool :=
+  B.requires.isEmpty && B.stop.isNone &&
+  match B.next, B.anext with
+  | [x0], [s] =>
+    (match ic.node x0, ic.node s with
+      | some (.wvar 0), some (.aset av i v) =>
+        decide (av < s ∧ i < s ∧ v < s) && isPlace ic i &&
+        (match ic.node av, ic.node v with
+          | some (.avar 0), some (.read t) =>
+            decide (t < v) &&
+            (match ic.node t with
+              | some (.op .add [k, u]) =>
+                decide (k < t ∧ u < t) && isNum ic k o &&
+                (match ic.node u with
+                  | some (.op .mul [k2, i2]) => decide (k2 < u ∧ i2 < u) && isNum ic k2 32 && Nat.beq i2 i
+                  | _ => false)
+              | _ => false)
+          | _, _ => false)
+      | _, _ => false)
+  | _, _ => false
+
+/-- What the certificate says of body `b` as a copy holds of it. -/
+def copyOkB (K : Keeps) (ic : Ctx) (b : Nat) (B : Body) : Bool :=
+  match copyOf K.copies b with
+  | some o => copyBodyOk ic B o
+  | none => true
+
+theorem isPlace_sound {cd : Call} {L : Loops} {env : Env} {ib : List Node} {ic : Ctx} (hi : CtxOk ib ic) {i : Nat}
+    (h : isPlace ic i = true) : den μ cd L env ib i = (env.word 0 + W - env.word 1) % W := by
+  unfold isPlace at h
+  split at h
+  · rename_i p q hn
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hlt, h⟩ := h
+    split at h
+    · rename_i hp hq
+      rw [den_op μ cd L env ib (ctx_node hi hn) ⟨hlt.1, hlt.2, trivial⟩]
+      show Op.sub.eval [den μ cd L env ib p, den μ cd L env ib q] = _
+      rw [den_wvar μ cd L env ib (ctx_node hi hp), den_wvar μ cd L env ib (ctx_node hi hq)]
+      rfl
+    · cases h
+  · cases h
+
+/-- A turn of a body that copies, with `r` turns left of a state of one
+    word `m`: it goes on, the entry at `m - r` set. -/
+theorem copy_turn {cd : Call} {L : Loops} {ic : Ctx} {B : Body} (hi : CtxOk B.nodes ic) {o : Nat}
+    (h : copyBodyOk ic B o = true) (r m : Nat) (A : List Nat) :
+    turn μ cd L B r ⟨[m], [A]⟩ =
+      .go ⟨[m], [setAt A ((m + W - r) % W) (cd ((o + 32 * ((m + W - r) % W) % W) % W))]⟩ := by
+  obtain ⟨nodes, next, anext, reqs, stop⟩ := B
+  simp only at hi
+  simp only [copyBodyOk, Bool.and_eq_true] at h
+  obtain ⟨⟨hq, hs⟩, h⟩ := h
+  have hq := isEmpty_nil hq
+  subst hq
+  cases stop with
+  | some _ => simp at hs
+  | none =>
+    split at h
+    · rename_i x0 s
+      split at h
+      · rename_i av i v hx0 hs'
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨⟨hlt, hpl⟩, h⟩ := h
+        split at h
+        · rename_i t hav hv
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+          obtain ⟨hlt2, h⟩ := h
+          split at h
+          · rename_i k u ht
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+            obtain ⟨⟨hlt3, hk⟩, h⟩ := h
+            split at h
+            · rename_i k2 i2 hu
+              simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+              obtain ⟨⟨hlt4, hk2⟩, hi2⟩ := h
+              have hi2 := Nat.eq_of_beq_eq_true hi2
+              subst hi2
+              let env := loopEnv 1 ⟨[m], [A]⟩ r
+              have e0 : den μ cd L env nodes x0 = m := by
+                rw [den_wvar μ cd L env nodes (ctx_node hi hx0)]
+                rfl
+              have ei : den μ cd L env nodes i2 = (m + W - r) % W := by
+                rw [isPlace_sound hi hpl]
+                rfl
+              have eu : den μ cd L env nodes u = 32 * ((m + W - r) % W) % W := by
+                rw [den_op μ cd L env nodes (ctx_node hi hu) ⟨hlt4.1, hlt4.2, trivial⟩]
+                show Op.mul.eval [den μ cd L env nodes k2, den μ cd L env nodes i2] = _
+                rw [isNum_sound hi hk2, ei]
+                rfl
+              have et : den μ cd L env nodes t = (o + 32 * ((m + W - r) % W) % W) % W := by
+                rw [den_op μ cd L env nodes (ctx_node hi ht) ⟨hlt3.1, hlt3.2, trivial⟩]
+                show Op.add.eval [den μ cd L env nodes k, den μ cd L env nodes u] = _
+                rw [isNum_sound hi hk, eu]
+                rfl
+              have ev : den μ cd L env nodes v = cd ((o + 32 * ((m + W - r) % W) % W) % W) := by
+                rw [den_read μ cd L env nodes (ctx_node hi hv) hlt2, et]
+              have es : aden μ cd L env nodes s =
+                  setAt A ((m + W - r) % W) (cd ((o + 32 * ((m + W - r) % W) % W) % W)) := by
+                rw [aden_aset μ cd L env nodes (ctx_node hi hs') hlt.1 hlt.2.1 hlt.2.2,
+                  aden_avar μ cd L env nodes (ctx_node hi hav), ei, ev]
+                rfl
+              show Step.go ⟨[den μ cd L env nodes x0], [aden μ cd L env nodes s]⟩ = _
+              rw [e0, es]
+            · cases h
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+
+/-- The turns of a body that copies: with `r` left of `m`, the entries
+    from `m - r` on are the call's. -/
+theorem copy_turns {cd : Call} {L : Loops} {ic : Ctx} {B : Body} (hi : CtxOk B.nodes ic) {o : Nat}
+    (h : copyBodyOk ic B o = true) {m : Nat} (hm : m < W) :
+    ∀ (r : Nat) (A : List Nat), r ≤ m → A.length = m →
+      ∃ R, turns μ cd L B r ⟨[m], [A]⟩ = .done ⟨[m], [R]⟩ ∧ R.length = m ∧
+        ∀ i, i < m → nth R i = if i + r < m then nth A i else cd ((o + 32 * i % W) % W)
+  | 0, A, _, hA => ⟨A, rfl, hA, fun i hi => by rw [if_pos (by omega)]⟩
+  | r + 1, A, hr, hA => by
+      have e : (m + W - (r + 1)) % W = m - (r + 1) := by
+        have : m + W - (r + 1) = W + (m - (r + 1)) := by omega
+        rw [this, Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+      obtain ⟨R, hR, hlen, hent⟩ := copy_turns hi h hm r
+        (setAt A (m - (r + 1)) (cd ((o + 32 * (m - (r + 1)) % W) % W))) (by omega) (by rw [setAt_length, hA])
+      refine ⟨R, ?_, hlen, fun i hi' => ?_⟩
+      · simp only [turns, copy_turn hi h, e]
+        exact hR
+      · rw [hent i hi']
+        by_cases h1 : i + (r + 1) < m
+        · rw [if_pos (by omega), if_pos h1, nth_setAt_other _ _ _ _ (by omega)]
+        · rw [if_neg h1]
+          by_cases h2 : i + r < m
+          · have e2 : i = m - (r + 1) := by omega
+            rw [if_pos h2, e2, nth_setAt_same _ _ _ (by omega)]
+          · rw [if_neg h2]
+
+/-- Run once for each entry of its array, a body that copies leaves the
+    words of the call's data. -/
+theorem copy_all {cd : Call} {L : Loops} {ic : Ctx} {B : Body} (hi : CtxOk B.nodes ic) {o : Nat}
+    (h : copyBodyOk ic B o = true) {m : Nat} (hm : m < W) (A : List Nat) (hA : A.length = m) :
+    turns μ cd L B m ⟨[m], [A]⟩ = .done ⟨[m], [copied cd o m]⟩ := by
+  obtain ⟨R, hR, hlen, hent⟩ := copy_turns (μ := μ) (cd := cd) (L := L) hi h hm m A (Nat.le_refl m) hA
+  rw [hR]
+  have e : R = copied cd o m := by
+    apply list_eq_of_nth
+    · rw [hlen, copied, List.length_map, List.length_range]
+    · intro i hi'
+      rw [hlen] at hi'
+      rw [hent i hi', if_neg (by omega), copied, nth_map_range _ _ _ hi']
+  rw [e]
+
 /-! ### The bodies, one after another -/
 
 /-- Body `b` of the copy is the source's body `b`: under loops that keep
     what the certificate says, a turn and a call of one are the other's,
     and its own turns keep what the certificate says of it. -/
-def EntryA (μ : Nat) (cd : Call) (K : List (List Nat)) (Bs Ba : List Body) (b : Nat) : Prop :=
-  ∃ B B', bodyAt Bs b = some B ∧ bodyAt Ba b = some B' ∧ ∀ L, LoopsKeep K L →
+def EntryA (μ : Nat) (cd : Call) (K : Keeps) (Bs Ba : List Body) (b : Nat) : Prop :=
+  ∃ B B', bodyAt Bs b = some B ∧ bodyAt Ba b = some B' ∧ ∀ L, LoopsKeep cd (K.upTo b) L →
     (∀ r σ, turn μ cd L B' r σ = turn μ cd L B r σ) ∧ (∀ σ, applied μ cd L B' σ = applied μ cd L B σ) ∧
-    (∀ j, keepsAt K b j = true → ∀ r σ, (turn μ cd L B' r σ).keeps j σ)
+    (∀ j, keepsAt K b j = true → ∀ r σ, (turn μ cd L B' r σ).keeps j σ) ∧
+    (∀ o, copyOf K.copies b = some o → ∀ m A, m < W → A.length = m →
+      turns μ cd L B' m ⟨[m], [A]⟩ = .done ⟨[m], [copied cd o m]⟩)
 
 /-- A body, checked. -/
-theorem EntryA.of {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} {b : Nat} {B B' : Body}
+theorem EntryA.of {cd : Call} {K : Keeps} {Bs Ba : List Body} {b : Nat} {B B' : Body}
     {sb ib : List Node} {src ic : Ctx} {M : Trie Nat} {fuel n : Nat}
     (hBs : bodyAt Bs b = some B) (hBa : bodyAt Ba b = some B') (hg : CtxOk sb src) (hi : CtxOk ib ic)
-    (hB : B.nodes = sb) (hB' : B'.nodes = ib) (h : CovA K src ic M fuel 0 n)
-    (he : endsOkA K ic M fuel n B B' = true) (hk : keepOkA K ic fuel B'.anext (keptOf K b) = true) :
+    (hB : B.nodes = sb) (hB' : B'.nodes = ib) (h : CovA (K.upTo b) src ic M fuel 0 n)
+    (he : endsOkA (K.upTo b) ic M fuel n B B' = true)
+    (hk : keepOkA (K.upTo b) ic fuel B'.anext (keptOf K b) = true) (hcp : copyOkB K ic b B' = true) :
     EntryA μ cd K Bs Ba b := by
-  refine ⟨B, B', hBs, hBa, fun L hK => ⟨turn_same hg hi hK h hB hB' he, applied_same hg hi hK h hB hB' he, ?_⟩⟩
-  intro j hj r σ
-  have hq : B'.requires.isEmpty = true := by
-    simp only [endsOkA, Bool.and_eq_true] at he
-    exact he.1.1.1.2
-  exact turn_keeps hi hK hB' hq hk hj r σ
+  refine ⟨B, B', hBs, hBa, fun L hK =>
+    ⟨turn_same hg hi hK h hB hB' he, applied_same hg hi hK h hB hB' he, ?_, ?_⟩⟩
+  · intro j hj r σ
+    have hq : B'.requires.isEmpty = true := by
+      simp only [endsOkA, Bool.and_eq_true] at he
+      exact he.1.1.1.2
+    exact turn_keeps hi hK hB' hq hk (K := K.upTo b) hj r σ
+  · intro o ho m A hm hA
+    unfold copyOkB at hcp
+    rw [ho] at hcp
+    subst hB'
+    exact copy_all hi hcp hm A hA
 
 /-- The first `n` bodies are checked. -/
-def EntriesA (μ : Nat) (cd : Call) (K : List (List Nat)) (Bs Ba : List Body) (n : Nat) : Prop :=
+def EntriesA (μ : Nat) (cd : Call) (K : Keeps) (Bs Ba : List Body) (n : Nat) : Prop :=
   ∀ b, b < n → EntryA μ cd K Bs Ba b
 
-theorem EntriesA.zero (μ : Nat) (cd : Call) (K : List (List Nat)) (Bs Ba : List Body) : EntriesA μ cd K Bs Ba 0 :=
+theorem EntriesA.zero (μ : Nat) (cd : Call) (K : Keeps) (Bs Ba : List Body) : EntriesA μ cd K Bs Ba 0 :=
   fun b hb => absurd hb (Nat.not_lt_zero b)
 
-theorem EntriesA.succ {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} {n : Nat}
+theorem EntriesA.succ {cd : Call} {K : Keeps} {Bs Ba : List Body} {n : Nat}
     (h : EntriesA μ cd K Bs Ba n) (he : EntryA μ cd K Bs Ba n) : EntriesA μ cd K Bs Ba (n + 1) := by
   intro b hb
   rcases Nat.lt_or_ge b n with h' | h'
@@ -1027,19 +1334,20 @@ theorem EntriesA.succ {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} {n :
     subst this
     exact he
 
-theorem loopsKeep_none (K : List (List Nat)) : LoopsKeep K noLoops := fun _ _ _ _ _ => rfl
+theorem loopsKeep_none (cd : Call) (K : Keeps) : LoopsKeep cd (K.upTo 0) noLoops :=
+  ⟨fun _ _ _ _ _ => rfl, fun b _ ho => absurd (copyAt_upTo.mp ho).1 (Nat.not_lt_zero b)⟩
 
 /-- With the first `n` bodies checked, the first `n` bodies of the two
     kernels compute the same, and the copy's keep what the certificate
     says. -/
-theorem loopsBelow_same {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} :
+theorem loopsBelow_same {cd : Call} {K : Keeps} {Bs Ba : List Body} :
     ∀ (n : Nat), EntriesA μ cd K Bs Ba n →
-      loopsBelow μ cd Ba n = loopsBelow μ cd Bs n ∧ LoopsKeep K (loopsBelow μ cd Ba n)
-  | 0, _ => ⟨rfl, loopsKeep_none K⟩
+      loopsBelow μ cd Ba n = loopsBelow μ cd Bs n ∧ LoopsKeep cd (K.upTo n) (loopsBelow μ cd Ba n)
+  | 0, _ => ⟨rfl, loopsKeep_none cd K⟩
   | n + 1, h => by
       obtain ⟨ih, ihK⟩ := loopsBelow_same n (fun b hb => h b (by omega))
       obtain ⟨B, B', hBs, hBa, hrel⟩ := h n (by omega)
-      obtain ⟨hturn, happ, hkeep⟩ := hrel _ ihK
+      obtain ⟨hturn, happ, hkeep, hcopy⟩ := hrel _ ihK
       have hturns : ∀ r σ, turns μ cd (loopsBelow μ cd Ba n) B' r σ = turns μ cd (loopsBelow μ cd Bs n) B r σ := by
         intro r σ
         rw [turns_same hturn r σ, ih]
@@ -1059,19 +1367,27 @@ theorem loopsBelow_same {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} :
           · simp only [hf, if_true, hBa, hBs]
             exact happ' σ
           · simp only [hf, if_false, ih]
-      · intro b j hj r σ
-        show anth ((if b = n then _ else _ : Ended)).arrs j = _
+      refine ⟨fun b j hj r σ => ?_, fun b o ho m A hm hA => ?_⟩
+      · show anth ((if b = n then _ else _ : Ended)).arrs j = _
         by_cases hb : b = n
         · subst hb
           rw [if_pos rfl, hBa]
           exact turns_keep (hkeep j hj) r σ
         · rw [if_neg hb]
-          exact ihK b j hj r σ
+          exact ihK.1 b j hj r σ
+      · obtain ⟨hlt, hof⟩ := copyAt_upTo.mp ho
+        show (if b = n then _ else _ : Ended) = _
+        by_cases hb : b = n
+        · subst hb
+          rw [if_pos rfl, hBa]
+          exact hcopy o hof m A hm hA
+        · rw [if_neg hb]
+          exact ihK.2 b o (copyAt_upTo.mpr ⟨by omega, hof⟩) m A hm hA
 
 /-- With every body checked, the two kernels have the same loops. -/
-theorem loopsOf_same {cd : Call} {K : List (List Nat)} {Bs Ba : List Body} (hlen : Ba.length = Bs.length)
+theorem loopsOf_same {cd : Call} {K : Keeps} {Bs Ba : List Body} (hlen : Ba.length = Bs.length)
     (h : EntriesA μ cd K Bs Ba Ba.length) :
-    loopsOf μ cd Ba = loopsOf μ cd Bs ∧ LoopsKeep K (loopsOf μ cd Ba) := by
+    loopsOf μ cd Ba = loopsOf μ cd Bs ∧ LoopsKeep cd (K.upTo Ba.length) (loopsOf μ cd Ba) := by
   have := loopsBelow_same Ba.length h
   unfold loopsOf
   rw [← hlen]
@@ -1090,8 +1406,8 @@ def reqsOkA (M : Trie Nat) (n : Nat) : List Req → List Req → Bool
 /-- REFINEMENT, of a kernel that keeps arrays: with every node checked
     and the outputs and the requirements paired, the copy reverts where
     the source does, with the same bytes, and returns what it returns. -/
-theorem arr_refine {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : List (List Nat)}
-    {M : Trie Nat} {fuel n : Nat} (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L)
+theorem arr_refine {cd : Call} {L : Loops} {env : Env} {g ir : List Node} {src ic : Ctx} {K : Keeps}
+    {M : Trie Nat} {fuel n : Nat} (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep cd K L)
     (h : CovA K src ic M fuel 0 n) {outs irOuts : List Nat} (ho : wordsOkA M n outs irOuts = true) :
     ∀ (reqs irReqs : List Req), reqsOkA M n reqs irReqs = true →
       outcomeOf μ cd L env ir irOuts irReqs = outcomeOf μ cd L env g outs reqs
@@ -1126,3 +1442,6 @@ end Adder.Kernel
 /-- info: 'Adder.Kernel.EntryA.of' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms Adder.Kernel.EntryA.of
+/-- info: 'Adder.Kernel.copy_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.copy_sound

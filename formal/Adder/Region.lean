@@ -258,6 +258,12 @@ theorem aroot_len {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} 
           · rw [hlt.2.2.2, aroot_len hc fuel y]
           · rw [aroot_len hc fuel x]
         · rfl
+      · rename_i b off hn
+        split
+        · rename_i hlt
+          rw [aroot_len hc fuel b, aden_acopy μ cd L env g (ctx_node hc hn) hlt.1 hlt.2, List.length_map,
+            List.length_range]
+        · rfl
       · rfl
 
 theorem sameLen_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {a b : Nat}
@@ -677,6 +683,46 @@ theorem store_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
   obtain ⟨hA, hB, hC1, hC2⟩ := hABC
   exact region_stored hm hr hfit hA hB hC1 hC2
 
+/-- A copy of the call's data over all of a region: the region holds the
+    array the witness names, and what the other writes remembered say
+    still holds. -/
+theorem ccopy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {ws : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g ws mem) (hr : RegsOk μ cd L env g ws mem)
+    {j lo a on o x r : Nat} (hra : regionAt j ws 0 = some (lo, .arr a)) (hn : c.node r = some (.acopy a on))
+    (ha : a < r) (hon : on < r) (ho : o < 2 ^ 32) (hnum : isNum c on o = true) (hlen : lenNode c x a = true) :
+    MemOk μ cd L env g (⟨.region j lo, 0, .arr r, 0⟩ :: ws)
+        (copyData cd.data o (env.base j) (32 * den μ cd L env g x % W) mem) ∧
+      RegsOk μ cd L env g (⟨.region j lo, 0, .arr r, 0⟩ :: ws)
+        (copyData cd.data o (env.base j) (32 * den μ cd L env g x % W) mem) := by
+  obtain ⟨w0, hw0, hw0p, _⟩ := regionAt_mem j ws 0 lo _ hra
+  have hfit := hr.fit w0 j lo hw0 hw0p
+  have hlo := hfit.lo_le
+  have hfits := hfit.fits
+  have hfew := hfit.few
+  have h3 : 2 ^ 64 * (j + 1) ≤ 2 ^ 64 * 2 ^ 64 := Nat.mul_le_mul_left _ (by omega)
+  have hW : (2 : Nat) ^ 64 * 2 ^ 64 + 2 ^ 32 < W := by decide
+  obtain ⟨hcap, _⟩ := hr.holds j lo _ hra a rfl
+  have hx : den μ cd L env g x = env.cap j := by
+    rw [lenNode_sound hc (by omega) hlen, hcap]
+  have h32 : 32 * env.cap j % W = 32 * env.cap j := Nat.mod_eq_of_lt (by omega)
+  rw [hx, h32]
+  have hC1 : (aden μ cd L env g r).length = env.cap j := by
+    rw [aden_acopy μ cd L env g (ctx_node hc hn) ha hon, List.length_map, List.length_range, hcap]
+  refine region_stored hm hr hfit (fun k hk => ?_) (fun k _ hk => ?_) hC1 (fun i hi => ?_)
+  · show (if _ ∧ _ then _ else mem k) % 256 = mem k % 256
+    rw [if_neg (fun h => by omega)]
+  · show (if _ ∧ _ then _ else mem k) = mem k
+    rw [if_neg (fun h => by omega)]
+  · rw [aden_acopy μ cd L env g (ctx_node hc hn) ha hon, hcap, nth_map_range _ _ _ hi, isNum_sound hc hnum,
+      Nat.mod_eq_of_lt (a := 32 * i) (by omega), Nat.mod_eq_of_lt (by omega)]
+    show loadWord _ _ = loadWord cd.data (o + 32 * i)
+    unfold loadWord
+    rw [bytesAt_congr 32 (env.base j + 32 * i) (o + 32 * i) (fun q hq => by
+      show (if env.base j ≤ env.base j + 32 * i + q ∧ env.base j + 32 * i + q < env.base j + 32 * env.cap j then
+        cd.data (o + (env.base j + 32 * i + q - env.base j)) % 256 else mem (env.base j + 32 * i + q)) % 256 = _
+      have e : o + (env.base j + 32 * i + q - env.base j) = o + 32 * i + q := by omega
+      rw [if_pos ⟨by omega, by omega⟩, Nat.mod_mod, e])]
+
 /-- One instruction on a region: the machine takes the same step, and the
     state with regions still describes it. -/
 theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -841,6 +887,30 @@ theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
             rw [den_hashArr μ cd L env g (ctx_node hc hn) hlt1 hlt2 hlt3, isNum_sound hc hst,
               lenNode_sound hc (by omega) hcnt, List.drop_zero, List.take_length, flatMap_wordBytes, hbv, hl',
               hlen, Nat.mod_eq_of_lt hW32, bytesAt_words, hrw]
+          · cases h
+        · cases h
+      · cases h
+    · cases h
+  | cdcopy =>
+    simp only [carr] at h
+    split at h
+    · split at h
+      · rename_i hbase hn
+        split at h
+        · rename_i hra
+          split at h
+          · rename_i hh
+            cases h
+            obtain ⟨vd, vo, sl', rfl, hd, ho, ht'⟩ := rel_cons2 hs
+            obtain ⟨vl, sl, rfl, hl, ht⟩ := rel_cons ht'
+            obtain ⟨e1, hlt1, hlt2, ho32, hnum, hlen⟩ := hh
+            subst e1
+            have hbv := baseOf_sound hr hd hbase
+            have ho' : vo = _ := ho
+            have hl' : vl = _ := hl
+            subst hbv ho' hl'
+            obtain ⟨hm', hr'⟩ := ccopy_ok hc hm hr hra hn hlt1 hlt2 ho32 hnum hlen
+            exact ⟨_, rfl, ⟨rfl, ht, hm'⟩, hr'⟩
           · cases h
         · cases h
       · cases h
@@ -1445,3 +1515,7 @@ theorem astart_ok (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node)
     ⟨fun j lo t h => (by simp [regionAt] at h), fun w j lo hw => (by cases hw), fun _ _ _ _ => rfl⟩⟩
 
 end Adder.Kernel
+
+/-- info: 'Adder.Kernel.ccopy_ok' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.ccopy_ok

@@ -1,7 +1,8 @@
 /-
 Tests of `Region.lean`: a code written by hand that keeps an array in a
 region of memory, held to the kernel it computes by the rules for
-regions, and four codes those rules refuse. No optimizer wrote them and
+regions, and the codes those rules refuse; one copies the call's data
+into its region at once. No optimizer wrote them and
 no upper check follows: what is tested is that the rules join into a
 theorem about a call, not that any code the optimizer writes passes.
 -/
@@ -260,6 +261,98 @@ example : aentryOk μ fill fillIn [4] [2] 1 3 ⟨63, [.word 32, .word 0, .word 0
     started from. -/
 example : aexitOk fill fillIn 0 3 [4] [2] 1 before exit ⟨68, [.is 6, .lit 0, .len 5], [holds 2, zeroAt]⟩ = false := by
   decide +kernel
+
+/-! ### An array copied from the call's data at once
+
+As many entries as `cd 4` is zero or not, one or none: the words of the
+call's data from 68 on; entry `cd 0` read. -/
+
+def copyNodes : List Node := [
+  Node.word 4,
+  Node.op .iszero [0],
+  Node.num 0,
+  Node.anew 1 2,
+  Node.num 68,
+  Node.acopy 3 4,
+  Node.word 0,
+  Node.aget 5 6,
+  Node.aget 3 6]
+
+/-- The length, 32 times it, the offset 68, the region's start, one
+    CALLDATACOPY; then the read as above, tested against the length. -/
+def copyBytes : List Nat := [
+  0x60, 0x04, 0x35, 0x15, 0x80, 0x60, 0x05, 0x1b, 0x60, 0x44, 0x60, 0x80, 0x37,
+  0x5f, 0x35, 0x10,
+  0x5f, 0x35, 0x60, 0x05, 0x1b, 0x60, 0x80, 0x01, 0x02, 0x51,
+  0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3]
+
+def copyOf (code : List Nat) : Ctx :=
+  ⟨Gen.ofList copyNodes, 9, (Gen.tableOf code).1, code.length, code, [7]⟩
+
+abbrev cctx : Ctx := copyOf copyBytes
+
+theorem cctx_ok : CtxOk copyNodes cctx := ⟨by decide +kernel, by decide +kernel⟩
+
+def c2 : CState := ⟨0, [], [⟨.region 0 128, 0, .arr 3, 0⟩, Seg.word 0 (.lit 0)]⟩
+
+theorem cnew : newOk cctx 0 128 3 1 s1 c2 = true := by decide +kernel
+theorem clast : alastOk μ cctx 40 c2 [1, 1, 5, 6, 5, 6, 7] = true := by decide +kernel
+
+/-- The regions: one, of as many words as the array has entries. -/
+abbrev cenv (cd : Call) : Env := laid 128 fun _ => if cd 4 = 0 then 1 else 0
+
+theorem ccap (cd : Call) : (cenv cd).cap 0 = den μ cd noLoops (cenv cd) copyNodes 1 := by
+  rw [den_op μ cd noLoops (cenv cd) copyNodes (r := 1) rfl ⟨by decide, trivial⟩]
+  show _ = Op.iszero.eval [den μ cd noLoops (cenv cd) copyNodes 0]
+  rw [den_word μ cd noLoops (cenv cd) copyNodes (r := 0) rfl]
+  rfl
+
+/-- On every call the code returns what the kernel says: the entry of
+    the words copied. -/
+theorem copyRun (cd : Call) : Returns cd copyBytes [den μ cd noLoops noEnv copyNodes 7] := by
+  have h1 := zero_ok zero (astart_ok μ cd noLoops (cenv cd) copyNodes)
+  have hlt : den μ cd noLoops (cenv cd) copyNodes 1 < 2 ^ 32 := by
+    rw [← ccap cd]
+    show (if cd 4 = 0 then 1 else 0) < 2 ^ 32
+    split <;> decide
+  have h2 := new_ok cctx_ok cnew rfl (fun _ => rfl) (ccap cd) hlt h1
+  have h := alast_sound cctx_ok clast h2
+  have e : cctx.outs.map (den μ cd noLoops (cenv cd) copyNodes) = [den μ cd noLoops noEnv copyNodes 7] :=
+    outs_laid μ cd noLoops 128 (fun _ => if cd 4 = 0 then 1 else 0) copyNodes [7]
+  rw [e] at h
+  exact h
+
+/-- The check refuses the instruction at `pc`, and none before it. -/
+def crefusedAt (c : Ctx) (pc : Nat) (w : List Nat) : Bool := refusedAt c pc 40 c2 w
+
+/-- A copy from offset 100, 32 past where the node says: the CALLDATACOPY. -/
+def late : List Nat := (copyBytes.set 9 0x64)
+
+theorem late_ok : CtxOk copyNodes (copyOf late) := ⟨by decide +kernel, by decide +kernel⟩
+theorem late_refused : crefusedAt (copyOf late) 12 [1, 1, 5] = true := by decide +kernel
+
+/-- A copy of 32 times `cd 4` bytes, which is not the array's length:
+    the CALLDATACOPY. -/
+def wide : List Nat := [
+  0x60, 0x04, 0x35, 0x15, 0x60, 0x04, 0x35, 0x60, 0x05, 0x1b, 0x60, 0x44, 0x60, 0x80, 0x37,
+  0x5f, 0x5f, 0xf3]
+
+theorem wide_ok : CtxOk copyNodes (copyOf wide) := ⟨by decide +kernel, by decide +kernel⟩
+theorem wide_refused : crefusedAt (copyOf wide) 14 [1, 0, 5] = true := by decide +kernel
+
+/-- A copy to offset 160, where no region starts: the CALLDATACOPY. -/
+def aside : List Nat := (copyBytes.set 11 0xa0)
+
+theorem aside_ok : CtxOk copyNodes (copyOf aside) := ⟨by decide +kernel, by decide +kernel⟩
+theorem aside_refused : crefusedAt (copyOf aside) 12 [1, 1, 5] = true := by decide +kernel
+
+/-- After the copy, a read said to be of the array of zeros the region
+    held before it: the MLOAD. -/
+theorem stale_refused : crefusedAt cctx 25 [1, 1, 5, 6, 5, 6, 8] = true := by decide +kernel
+
+/-- info: 'Adder.Kernel.RegionTest.copyRun' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms copyRun
 
 /-- info: 'Adder.Kernel.RegionTest.run' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

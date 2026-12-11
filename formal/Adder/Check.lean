@@ -983,6 +983,7 @@ that the index is below the array's length. Where the test fails the
 address is 0: a read finds word 0 of memory, which must be the literal
 0, and a write stores 0 there. What a region holds is a write
 remembered like any other, the latest first; a store adds one.
+One CALLDATACOPY over all of a region adds one too (`acopy`).
 
 These rules are tried where the others refuse (`astep`), so nothing a
 check without regions accepts is changed. -/
@@ -1008,6 +1009,7 @@ def aroot (c : Ctx) : Nat → Nat → Nat
     | some (.aset b i v) => if b < a ∧ i < a ∧ v < a then aroot c fuel b else a
     | some (.aite t x y) =>
       if t < a ∧ x < a ∧ y < a ∧ aroot c fuel x = aroot c fuel y then aroot c fuel x else a
+    | some (.acopy b off) => if b < a ∧ off < a then aroot c fuel b else a
     | _ => a
 
 /-- Array nodes `a` and `b` have the same number of entries. -/
@@ -1175,6 +1177,22 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
                 if a'' = a' ∧ wd = 32 ∧ a' < r ∧ st < r ∧ cnt < r ∧ sameLen c a a' = true ∧ isNum c st 0 = true ∧
                     lenNode c cnt a' = true then
                   some (⟨next, .is r :: t, s.mem⟩, w')
+                else none
+              | _ => none)
+          | _, _ => none)
+      | _, _ => none)
+  -- Of every word of a region, from the call's data at a literal
+  -- offset: the witness names the `acopy`. The length is 32 times a
+  -- node that is how many entries the region's array has.
+  | .cdcopy =>
+    (match s.tags, w with
+      | td :: .lit o :: .off x :: t, r :: w' =>
+        (match baseOf s.mem td, c.node r with
+          | some j, some (.acopy a' on) =>
+            (match regionAt j s.mem 0 with
+              | some (lo, .arr a'') =>
+                if a'' = a' ∧ a' < r ∧ on < r ∧ o < 2 ^ 32 ∧ isNum c on o = true ∧ lenNode c x a' = true then
+                  some (⟨next, t, ⟨.region j lo, 0, .arr r, 0⟩ :: s.mem⟩, w')
                 else none
               | _ => none)
           | _, _ => none)

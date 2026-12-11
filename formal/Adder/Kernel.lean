@@ -14,7 +14,8 @@ there it is read, as that test's `Statements.lean` says.
 
 What it does not do: the checker for its arrays is `Region.lean` and
 `ArrLoop.lean`, with `carr` in `Check.lean`; `alit`, `amk` and `apush`
-have none, and no code is compiled from them.
+have none, and no code is compiled from them. No reader makes an `acopy`:
+it is the optimizer's, in the copy it lowers (`RefineArr.lean`).
 -/
 import Adder.Lang
 
@@ -86,6 +87,10 @@ inductive Node where
   | aite (c x y : Nat)
   /-- Array parameter `j` of the body this list is. -/
   | avar (j : Nat)
+  /-- An array as long as array `a`, entry `i` the word of the call's data
+      at the offset node `off` is plus `32 * i`, the sum taken as the code
+      takes it: what a loop that sets each entry of `a` so leaves. -/
+  | acopy (a off : Nat)
   /-- Entry `i` of array `a`; 0 past its end. -/
   | aget (a i : Nat)
   /-- The number of entries of array `a`. -/
@@ -202,6 +207,7 @@ def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) (a
   | .apush a v => (0, anth avals a ++ [nth vals v])
   | .aite c x y => (0, if nth vals c = 0 then anth avals y else anth avals x)
   | .avar j => (0, env.arr j)
+  | .acopy a off => (0, (List.range (anth avals a).length).map fun i => cd ((nth vals off + 32 * i % W) % W))
   | .aget a i => (nth (anth avals a) (nth vals i), [])
   | .alen a => ((anth avals a).length % W, [])
   | .hashOf parts => (cd.chain.hash (parts.flatMap (partBytes cd vals avals)) % W, [])

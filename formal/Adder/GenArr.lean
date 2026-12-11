@@ -18,6 +18,11 @@ bounds (`fsegOk`, `withinOk`), a loop's bounds where it is entered, kept
 by a turn and after it (`entryOwes`, `roundOwes`, `exitOwes`), a
 function's (`entryOwes`, `backOwes`).
 
+A loop of the kernel that the copy has as one `acopy` has no code of its
+own: its body is checked as one that copies the call's data, with the
+offset this file reads in it (`copyOkB`), and the CALLDATACOPY is a step
+of the stretch it lies in, its witness the `acopy` (`copy` in the facts).
+
 What it does not do: a requirement inside a body, a jump by a table, a
 function that writes at an address it is given, an access with no test
 in the last stretch of a kernel. Nothing here is trusted: whatever it
@@ -47,6 +52,7 @@ inductive Wit where
   | store (r : Nat)
   | hash (r : Nat)
   | put (r y : Nat)
+  | copy (r : Nat)
   | skip
 
 def Wit.words : Wit → List Nat
@@ -60,6 +66,7 @@ def Wit.words : Wit → List Nat
   | .store r => [r]
   | .hash r => [r]
   | .put r y => [r, y]
+  | .copy r => [r]
   | .skip => []
 
 /-- The kernel's word node the position is, if it is one. -/
@@ -87,6 +94,7 @@ def parseWits (text : String) : List (Nat × Nat × Wit) :=
         | "store", [r] => some (.store r)
         | "hash", [r] => some (.hash r)
         | "put", [r, y] => some (.put r y)
+        | "copy", [r] => some (.copy r)
         | "none", [] => some .skip
         | _, _ => none
       match u.toNat?, p.toNat?, w with
@@ -119,6 +127,7 @@ def anode : Node → String
   | .apush a v => s!".apush {a} {v}"
   | .aite c x y => s!".aite {c} {x} {y}"
   | .avar j => s!".avar {j}"
+  | .acopy a off => s!".acopy {a} {off}"
   | .aget a i => s!".aget {a} {i}"
   | .alen a => s!".alen {a}"
   | .hashOf parts => s!".hashOf {list (parts.map partText)}"
@@ -154,6 +163,7 @@ def parseArrNode (line : String) : Option Node :=
   | ["aset", a, i, v] => do return .aset (← a.toNat?) (← i.toNat?) (← v.toNat?)
   | ["aite", c, x, y] => do return .aite (← c.toNat?) (← x.toNat?) (← y.toNat?)
   | ["AV", j] => j.toNat?.map .avar
+  | ["acopy", a, off] => do return .acopy (← a.toNat?) (← off.toNat?)
   | ["aget", a, i] => do return .aget (← a.toNat?) (← i.toNat?)
   | ["alen", a] => a.toNat?.map .alen
   | ["harr", a, start, count, width] => do
@@ -421,8 +431,9 @@ structure Job where
   src : Kernel.Compiled
   /-- For each unit, the node of the copy each source node is. -/
   maps : List (Nat × List (Option Nat))
-  /-- For each body, the arrays every turn of it leaves as they were. -/
-  keeps : List (List Nat)
+  /-- For each body, the arrays every turn of it leaves as they were;
+      and the bodies that copy the call's data, each with its offset. -/
+  keeps : Keeps
   /-- How many loops an array is read back through, at most. -/
   fuel : Nat
   code : List Nat
@@ -466,6 +477,7 @@ def Wit.labels : Wit → List String
   | .store _ => ["the array a store leaves"]
   | .hash _ => ["the node a hash of a region is"]
   | .put _ _ => ["the array a store with no test leaves", "the word a store with no test writes"]
+  | .copy _ => ["the array a copy of the call's data is"]
   | _ => []
 
 /-- The same for a piece's witness, word for word. -/
@@ -587,6 +599,7 @@ def ruleAt (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : Option String :=
       | .mstore, .guarded _ _ _ (some _) :: _ => some "a store under a choice"
       | .mstore, _ => some "a store of an entry"
       | .keccak, _ => some "the hash of a region"
+      | .cdcopy, _ => some "ccopy: a copy of the call's data over a region"
       | _, _ => none)
   | _, _ => none
 
@@ -600,6 +613,32 @@ def rulesIn (μ : Nat) (c : Ctx) : Nat → CState → List Nat → List String
 
 def addTook (rules : List String) : GenM Unit :=
   modify fun w => { w with took := (w.took ++ rules).eraseDups }
+
+/-- The mutants of each copy of the call's data over a region that `n`
+    steps make, at the state it is made in: the node, the offset, the
+    length, the place or what the region holds said to be another. -/
+def copyMutants (μ : Nat) (v : View) : Nat → CState → List Nat → GenM Unit
+  | 0, _, _ => pure ()
+  | n + 1, s, w =>
+    match astep μ v.c s w with
+    | .next s' w' => do
+      match cstep μ v.c s w, v.c.instr s.pc, s.tags, w with
+      | .fail, some (.cdcopy, len), td :: .lit o :: .off x :: rest, r :: _ =>
+        let next := s.pc + len
+        let wrong (what : String) (t : CState) (u : List Nat) : GenM Unit :=
+          addMutant "ccopy" what (fun _ => s!"(carr μ {v.name} .cdcopy {next} {stateText t} {nums u}).isSome")
+            (fun _ => (carr μ v.c .cdcopy next t u).isSome)
+        wrong "a copy said to be the node after the one it is" s [r + 1]
+        wrong "a copy from an offset 32 past the one its node names" { s with tags := td :: .lit (o + 32) :: .off x :: rest } [r]
+        wrong "a copy of 32 times another node's bytes" { s with tags := td :: .lit o :: .off (x + 1) :: rest } [r]
+        wrong "a copy to an entry of the region, not its start" { s with tags := .entry 0 x :: .lit o :: .off x :: rest } [r]
+        if let some j := baseOf s.mem td then
+          if let some (lo, .arr a) := regionAt j s.mem 0 then
+            wrong "a copy over a region written since its array was made"
+              { s with mem := ⟨.region j lo, 0, .arr (a + 1), 0⟩ :: s.mem } [r]
+      | _, _, _, _ => pure ()
+      copyMutants μ v n s' w'
+    | _ => pure ()
 
 /-- What a path knows: a node, how it came out, and the name it holds by. -/
 abbrev Facts := List (Nat × Bool × String)
@@ -691,6 +730,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let used := w.take (w.length - w'.length)
       if given.isEmpty then
         addTook (rulesIn j.μ v.c m s w)
+        copyMutants j.μ v m s w
         addCheck s!"seg{i}" s!"asegOk μ {v.name} {m} {name} {name'} {← addWitness used}"
         mutateWitness "asegOk" used l (fun u => asegOk j.μ v.c m s s' u) fun u => s!"asegOk μ {v.name} {m} {name} {name'} {u}"
         mutate "asegOk" s' (fun t => asegOk j.μ v.c m s t used) fun t => s!"asegOk μ {v.name} {m} {name} {t} {numbers used}"
@@ -1571,9 +1611,15 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   let fns ← parseFns k.modulus after
   let loops (ns : List Node) : Nat := (ns.filter fun | .loop _ _ _ _ (.arr _) => true | _ => false).length
   let fuel := (k.nodes :: k.bodies.map (·.nodes)).foldl (fun m ns => max m (loops ns)) 0 + 1
-  let keeps := k.bodies.foldl (fun (K : List (List Nat)) B =>
-    let c : Ctx := ⟨ofList B.nodes, B.nodes.length, table, stop, code, []⟩
-    K ++ [(List.range B.anext.length).filter fun a => keepOkA K c fuel B.anext [a]]) []
+  let inside (B : Body) : Ctx := ⟨ofList B.nodes, B.nodes.length, table, stop, code, []⟩
+  let kept := k.bodies.foldl (fun (K : List (List Nat)) B =>
+    K ++ [(List.range B.anext.length).filter fun a => keepOkA ⟨K, [], 0⟩ (inside B) fuel B.anext [a]]) []
+  -- A body that copies does from an offset that is a number of its own.
+  let copies := (indexed k.bodies).filterMap fun (B, b) =>
+    (B.nodes.findSome? fun
+      | .num o => if copyBodyOk (inside B) B o then some o else none
+      | _ => none).map fun o => (b, o)
+  let keeps : Keeps := ⟨kept, copies, k.bodies.length⟩
   return (⟨k.modulus, k, src, parseMaps factsText, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText⟩, plan)
 
@@ -1625,7 +1671,22 @@ def Job.sides (j : Job) : Except String (List Side) := do
 
 def mapText (m : Trie Nat) : String := s!"(({trie toString m}) : Trie Nat)"
 
-def keepsText (K : List (List Nat)) : String := s!"({list (K.map nums)} : List (List Nat))"
+def pairText (p : Nat × Nat) : String := s!"({p.1}, {p.2})"
+
+def keepsText (K : Keeps) : String :=
+  s!"(⟨{list (K.kept.map nums)}, {list (K.copies.map pairText)}, {K.level}⟩ : Keeps)"
+
+/-- The certificate of the loops as a unit is checked against it: a body
+    against the bodies before it. -/
+def Side.keeps (sd : Side) (K : Keeps) : Keeps :=
+  match sd.body with
+  | some b => K.upTo b
+  | none => K
+
+def Side.keepsName (sd : Side) : String :=
+  match sd.body with
+  | some b => s!"(keeps.upTo {b})"
+  | none => "keeps"
 
 def stopText : Option Nat → String
   | some st => s!"(some {st})"
@@ -1658,8 +1719,9 @@ def upperDefs (j : Job) : Except String String := do
   out := out ++ s!"def mapT : Trie Nat :=\n  {trie toString (← j.mapOf 0)}\n\n"
   for (_, b) in indexed k.bodies do
     out := out ++ s!"def mapT{b} : Trie Nat :=\n  {trie toString (← j.mapOf (b + 1))}\n\n"
-  out := out ++ "/-- The arrays every turn of each body leaves as they were. -/\n" ++
-    s!"def keeps : List (List Nat) := {list (j.keeps.map nums)}\n\n"
+  out := out ++ "/-- The arrays every turn of each body leaves as they were, and the bodies\n" ++
+    "    that copy the call's data, each with the offset it copies from. -/\n" ++
+    s!"def keeps : Keeps := ⟨{list (j.keeps.kept.map nums)}, {list (j.keeps.copies.map pairText)}, {j.keeps.level}⟩\n\n"
   return out
 
 /-- The checks of the copy against the kernel, and what follows of them:
@@ -1668,8 +1730,8 @@ def upper (j : Job) (sides : List Side) : Except String String := do
   let mut out := "/-! The upper check: the copy computes the kernel. -/\n\n"
   for sd in sides do
     let n := sd.nodes.length
-    let at_ := s!"keeps {sd.srcName} {sd.lowName} {sd.mapName} {j.fuel}"
-    if let some s := (List.range n).find? fun s => !nodeOkA j.keeps sd.src sd.low sd.map j.fuel s then
+    let at_ := s!"{sd.keepsName} {sd.srcName} {sd.lowName} {sd.mapName} {j.fuel}"
+    if let some s := (List.range n).find? fun s => !nodeOkA (sd.keeps j.keeps) sd.src sd.low sd.map j.fuel s then
       let said : String := match sd.map.get s with
         | some w => s!"node {w} of the copy, {(sd.low.node w).map anode}"
         | none => "nothing"
@@ -1686,23 +1748,26 @@ def upper (j : Job) (sides : List Side) : Except String String := do
   for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
     let some b := sd.body | throw "a body without its number"
     let n := sd.nodes.length
-    unless endsOkA j.keeps sd.low sd.map j.fuel n B B' do
+    unless endsOkA (sd.keeps j.keeps) sd.low sd.map j.fuel n B B' do
       throw s!"the upper check refuses what body {b} of the copy leaves: {nums B'.next}, arrays {nums B'.anext}"
-    unless keepOkA j.keeps sd.low j.fuel B'.anext (keptOf j.keeps b) do
+    unless keepOkA (sd.keeps j.keeps) sd.low j.fuel B'.anext (keptOf j.keeps b) do
       throw s!"body {b} of the copy does not leave the arrays {nums (keptOf j.keeps b)} as they were"
+    unless copyOkB j.keeps sd.low b B' do
+      throw s!"body {b} of the copy does not copy the call's data as the certificate says"
     out := out ++
-      s!"theorem upEnds{b} : endsOkA keeps {sd.lowName} {sd.mapName} {j.fuel} {n} srcB{b} lowB{b} = true := by decide +kernel\n\n" ++
-      s!"theorem upKeep{b} : keepOkA keeps {sd.lowName} {j.fuel} lowB{b}.anext (keptOf keeps {b}) = true := by decide +kernel\n\n" ++
+      s!"theorem upEnds{b} : endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {j.fuel} {n} srcB{b} lowB{b} = true := by decide +kernel\n\n" ++
+      s!"theorem upKeep{b} : keepOkA {sd.keepsName} {sd.lowName} {j.fuel} lowB{b}.anext (keptOf keeps {b}) = true := by decide +kernel\n\n" ++
+      s!"theorem upCopy{b} : copyOkB keeps {sd.lowName} {b} lowB{b} = true := by decide +kernel\n\n" ++
       s!"theorem upEntry{b} (cd : Call) : EntryA μ cd keeps srcBodies lowBodies {b} :=\n" ++
-      s!"  EntryA.of srcAt{b} bodyAt{b} {sd.srcName}_ok {sd.lowName}_ok rfl rfl cov{sd.tag} upEnds{b} upKeep{b}\n\n"
+      s!"  EntryA.of srcAt{b} bodyAt{b} {sd.srcName}_ok {sd.lowName}_ok rfl rfl cov{sd.tag} upEnds{b} upKeep{b} upCopy{b}\n\n"
   let count := j.k.bodies.length
   let entries := (List.range count).foldl (fun acc b => s!"({acc}).succ (upEntry{b} cd)")
     "EntriesA.zero μ cd keeps srcBodies lowBodies"
   out := out ++ s!"theorem entries (cd : Call) : EntriesA μ cd keeps srcBodies lowBodies {count} :=\n  {entries}\n\n" ++
     "/-- The copy's bodies compute what the kernel's do. -/\n" ++
     "theorem loops_same (cd : Call) :\n" ++
-    "    loopsOf μ cd lowBodies = loopsOf μ cd srcBodies ∧ LoopsKeep keeps (loopsOf μ cd lowBodies) :=\n" ++
-    "  loopsOf_same rfl (entries cd)\n\n"
+    "    loopsOf μ cd lowBodies = loopsOf μ cd srcBodies ∧ LoopsKeep cd keeps (loopsOf μ cd lowBodies) :=\n" ++
+    "  loopsOf_same (K := keeps) rfl (entries cd)\n\n"
   let n := j.src.nodes.length
   let some top := sides.head? | throw "no unit"
   unless wordsOkA top.map n j.src.outs j.k.outs do
@@ -1717,17 +1782,17 @@ def upper (j : Job) (sides : List Side) : Except String String := do
     what is asked or what a body leaves with one thing wrong. -/
 def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
   let F := j.fuel
-  let none_ : List (List Nat) := j.keeps.map fun _ => []
   for sd in sides do
-    let nodeText (K : String) (m : Trie Nat) (s : Nat) : String :=
-      s!"nodeOkA {K} {sd.srcName} {sd.lowName} {mapText m} {F} {s}"
-    let ok (m : Trie Nat) (s : Nat) : Bool := nodeOkA j.keeps sd.src sd.low m F s
+    let none_ : Keeps := sd.keeps ⟨j.keeps.kept.map fun _ => [], j.keeps.copies, j.keeps.level⟩
+    let nodeText (_ : String) (m : Trie Nat) (s : Nat) : String :=
+      s!"nodeOkA {sd.keepsName} {sd.srcName} {sd.lowName} {mapText m} {F} {s}"
+    let ok (m : Trie Nat) (s : Nat) : Bool := nodeOkA (sd.keeps j.keeps) sd.src sd.low m F s
     let other (w : Nat) : Option Nat := (List.range sd.nodes.length).findSome? fun t =>
       (sd.map.get t).bind fun w' => if w' == w then none else some w'
     for (n, s) in indexed sd.nodes do
       let some w := sd.map.get s | continue
       let wrong (x : Nat) (to : Nat) : Trie Nat := set 64 sd.map x to
-      if sentOk j.keeps sd.low sd.map F n w then
+      if sentOk (sd.keeps j.keeps) sd.low sd.map F n w then
         addMutant "sentOk" "a node of the kernel said to be the copy's next node"
           (fun _ => nodeText "keeps" (wrong s (w + 1)) s) (fun _ => ok (wrong s (w + 1)) s)
         if let some w' := other w then
@@ -1736,7 +1801,7 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
         addMutant "rootOf" "a loop that leaves an array as it was said to leave none so"
           (fun _ => s!"nodeOkA {keepsText none_} {sd.srcName} {sd.lowName} {sd.mapName} {F} {s}")
           (fun _ => nodeOkA none_ sd.src sd.low sd.map F s)
-      else if mergeOk j.keeps sd.src sd.low sd.map F s n w then
+      else if mergeOk (sd.keeps j.keeps) sd.src sd.low sd.map F s n w then
         if let .aite c x y := n then
           if let some c' := sd.map.get c then
             addMutant "mergeOk" "the test of a choice over a choice said to be another node"
@@ -1749,7 +1814,7 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
               addMutant "mergeOk" "the test of the choice inside said to be another node"
                 (fun _ => nodeText "keeps" (wrong c2 (c2' + 1)) s) (fun _ => ok (wrong c2 (c2' + 1)) s)
           let _ := x
-      else if swapOk j.keeps sd.low sd.map F n w then
+      else if swapOk (sd.keeps j.keeps) sd.low sd.map F n w then
         if let .aite c x y := n then
           if let some c' := sd.map.get c then
             addMutant "swapOk" "the test of a choice with its sides exchanged said to be another node"
@@ -1757,19 +1822,44 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
           if let some x' := sd.map.get x then
             addMutant "swapOk" "the array a choice stores to where its test is zero said to be the one it leaves"
               (fun _ => nodeText "keeps" (wrong y x') s) (fun _ => ok (wrong y x') s)
+      else if copyOk (sd.keeps j.keeps) sd.low sd.map n w then
+        if let .loop b cnt _ [a] _ := n then
+          if let some a' := sd.map.get a then
+            addMutant "copyOk" "the array a loop that copies starts from said to be another node"
+              (fun _ => nodeText "keeps" (wrong a (a' + 1)) s) (fun _ => ok (wrong a (a' + 1)) s)
+          if let some cnt' := sd.map.get cnt then
+            addMutant "copyOk" "the count of a loop that copies said to be another node"
+              (fun _ => nodeText "keeps" (wrong cnt (cnt' + 1)) s) (fun _ => ok (wrong cnt (cnt' + 1)) s)
+          let with_ (what : String) (K : Keeps) : GenM Unit :=
+            addMutant "copyOk" what
+              (fun _ => s!"nodeOkA {keepsText K} {sd.srcName} {sd.lowName} {sd.mapName} {F} {s}")
+              (fun _ => nodeOkA K sd.src sd.low sd.map F s)
+          let K := sd.keeps j.keeps
+          with_ "a loop said to copy from an offset 32 past the one the copy's node names"
+            ⟨K.kept, K.copies.map fun (b', o) => if b' == b then (b', o + 32) else (b', o), K.level⟩
+          with_ "a loop said to copy by a body that no check of it comes before" ⟨K.kept, K.copies, b⟩
+          with_ "a loop said to copy by a body the certificate does not say copies"
+            ⟨K.kept, K.copies.filter (·.1 != b), K.level⟩
   for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
     let some b := sd.body | continue
     let n := sd.nodes.length
     for a in List.range B'.anext.length do
       unless (keptOf j.keeps b).contains a do
-        let K := j.keeps.set b (a :: keptOf j.keeps b)
+        let K : Keeps := ⟨j.keeps.kept.set b (a :: keptOf j.keeps b), j.keeps.copies, b⟩
         addMutant "keepOkA" "a body said to leave as it was an array a turn of it writes"
           (fun _ => s!"keepOkA {keepsText K} {sd.lowName} {F} lowB{b}.anext (keptOf {keepsText K} {b})")
           (fun _ => keepOkA K sd.low F B'.anext (keptOf K b))
+    let said (what : String) (o : Nat) : GenM Unit :=
+      let K : Keeps := ⟨j.keeps.kept, [(b, o)], j.keeps.level⟩
+      addMutant "copyOkB" what (fun _ => s!"copyOkB {keepsText K} {sd.lowName} {b} lowB{b}")
+        (fun _ => copyOkB K sd.low b B')
+    match copyOf j.keeps.copies b with
+    | some o => said "a body that copies said to copy from an offset 32 past the one it reads at" (o + 32)
+    | none => said "a body that does not copy the call's data said to" 68
     let left (what : String) (next anext : List Nat) (stop : Option Nat) : GenM Unit :=
       addMutant "endsOkA" what
-        (fun _ => s!"endsOkA keeps {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, [], {stopText stop}⟩")
-        (fun _ => endsOkA j.keeps sd.low sd.map F n B ⟨B'.nodes, next, anext, [], stop⟩)
+        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, [], {stopText stop}⟩")
+        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B ⟨B'.nodes, next, anext, [], stop⟩)
     for next in wrongNats B'.next do
       left "a word a turn leaves said to be another node" next B'.anext B'.stop
     for anext in wrongNats B'.anext do

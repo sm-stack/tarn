@@ -641,8 +641,9 @@ def mapT2 : Trie Nat :=
 def mapT3 : Trie Nat :=
   (.node (some (0)) (.node (some (1)) (.node (some (2)) (.node (some (8)) (.node (some (15)) .nil .nil) .nil) (.node (some (11)) (.node (some (18)) .nil .nil) .nil)) (.node (some (6)) (.node (some (3)) (.node (some (3)) .nil .nil) .nil) (.node (some (12)) .nil .nil))) (.node (some (4)) (.node (some (5)) (.node (some (9)) (.node (some (16)) .nil .nil) .nil) (.node (some (14)) .nil .nil)) (.node (some (7)) (.node (some (10)) (.node (some (17)) .nil .nil) .nil) (.node (some (13)) .nil .nil))))
 
-/-- The arrays every turn of each body leaves as they were. -/
-def keeps : List (List Nat) := [[0], [0], [], []]
+/-- The arrays every turn of each body leaves as they were, and the bodies
+    that copy the call's data, each with the offset it copies from. -/
+def keeps : Keeps := ⟨[[0], [0], [], []], [], 4⟩
 
 /-! The upper check: the copy computes the kernel. -/
 
@@ -651,61 +652,69 @@ theorem upK_0 : nodesOkA keeps src ctx mapT 3 0 17 = true := by decide +kernel
 theorem covK : CovA keeps src ctx mapT 3 0 17 :=
   covA_of upK_0
 
-theorem upB0_0 : nodesOkA keeps src0 inside0 mapT0 3 0 16 = true := by decide +kernel
+theorem upB0_0 : nodesOkA (keeps.upTo 0) src0 inside0 mapT0 3 0 16 = true := by decide +kernel
 
-theorem covB0 : CovA keeps src0 inside0 mapT0 3 0 16 :=
+theorem covB0 : CovA (keeps.upTo 0) src0 inside0 mapT0 3 0 16 :=
   covA_of upB0_0
 
-theorem upB1_0 : nodesOkA keeps src1 inside1 mapT1 3 0 8 = true := by decide +kernel
+theorem upB1_0 : nodesOkA (keeps.upTo 1) src1 inside1 mapT1 3 0 8 = true := by decide +kernel
 
-theorem covB1 : CovA keeps src1 inside1 mapT1 3 0 8 :=
+theorem covB1 : CovA (keeps.upTo 1) src1 inside1 mapT1 3 0 8 :=
   covA_of upB1_0
 
-theorem upB2_0 : nodesOkA keeps src2 inside2 mapT2 3 0 16 = true := by decide +kernel
+theorem upB2_0 : nodesOkA (keeps.upTo 2) src2 inside2 mapT2 3 0 16 = true := by decide +kernel
 
-theorem covB2 : CovA keeps src2 inside2 mapT2 3 0 16 :=
+theorem covB2 : CovA (keeps.upTo 2) src2 inside2 mapT2 3 0 16 :=
   covA_of upB2_0
 
-theorem upB3_0 : nodesOkA keeps src3 inside3 mapT3 3 0 20 = true := by decide +kernel
+theorem upB3_0 : nodesOkA (keeps.upTo 3) src3 inside3 mapT3 3 0 20 = true := by decide +kernel
 
-theorem covB3 : CovA keeps src3 inside3 mapT3 3 0 20 :=
+theorem covB3 : CovA (keeps.upTo 3) src3 inside3 mapT3 3 0 20 :=
   covA_of upB3_0
 
-theorem upEnds0 : endsOkA keeps inside0 mapT0 3 16 srcB0 lowB0 = true := by decide +kernel
+theorem upEnds0 : endsOkA (keeps.upTo 0) inside0 mapT0 3 16 srcB0 lowB0 = true := by decide +kernel
 
-theorem upKeep0 : keepOkA keeps inside0 3 lowB0.anext (keptOf keeps 0) = true := by decide +kernel
+theorem upKeep0 : keepOkA (keeps.upTo 0) inside0 3 lowB0.anext (keptOf keeps 0) = true := by decide +kernel
+
+theorem upCopy0 : copyOkB keeps inside0 0 lowB0 = true := by decide +kernel
 
 theorem upEntry0 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 0 :=
-  EntryA.of srcAt0 bodyAt0 src0_ok inside0_ok rfl rfl covB0 upEnds0 upKeep0
+  EntryA.of srcAt0 bodyAt0 src0_ok inside0_ok rfl rfl covB0 upEnds0 upKeep0 upCopy0
 
-theorem upEnds1 : endsOkA keeps inside1 mapT1 3 8 srcB1 lowB1 = true := by decide +kernel
+theorem upEnds1 : endsOkA (keeps.upTo 1) inside1 mapT1 3 8 srcB1 lowB1 = true := by decide +kernel
 
-theorem upKeep1 : keepOkA keeps inside1 3 lowB1.anext (keptOf keeps 1) = true := by decide +kernel
+theorem upKeep1 : keepOkA (keeps.upTo 1) inside1 3 lowB1.anext (keptOf keeps 1) = true := by decide +kernel
+
+theorem upCopy1 : copyOkB keeps inside1 1 lowB1 = true := by decide +kernel
 
 theorem upEntry1 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 1 :=
-  EntryA.of srcAt1 bodyAt1 src1_ok inside1_ok rfl rfl covB1 upEnds1 upKeep1
+  EntryA.of srcAt1 bodyAt1 src1_ok inside1_ok rfl rfl covB1 upEnds1 upKeep1 upCopy1
 
-theorem upEnds2 : endsOkA keeps inside2 mapT2 3 16 srcB2 lowB2 = true := by decide +kernel
+theorem upEnds2 : endsOkA (keeps.upTo 2) inside2 mapT2 3 16 srcB2 lowB2 = true := by decide +kernel
 
-theorem upKeep2 : keepOkA keeps inside2 3 lowB2.anext (keptOf keeps 2) = true := by decide +kernel
+theorem upKeep2 : keepOkA (keeps.upTo 2) inside2 3 lowB2.anext (keptOf keeps 2) = true := by decide +kernel
+
+theorem upCopy2 : copyOkB keeps inside2 2 lowB2 = true := by decide +kernel
 
 theorem upEntry2 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 2 :=
-  EntryA.of srcAt2 bodyAt2 src2_ok inside2_ok rfl rfl covB2 upEnds2 upKeep2
+  EntryA.of srcAt2 bodyAt2 src2_ok inside2_ok rfl rfl covB2 upEnds2 upKeep2 upCopy2
 
-theorem upEnds3 : endsOkA keeps inside3 mapT3 3 20 srcB3 lowB3 = true := by decide +kernel
+theorem upEnds3 : endsOkA (keeps.upTo 3) inside3 mapT3 3 20 srcB3 lowB3 = true := by decide +kernel
 
-theorem upKeep3 : keepOkA keeps inside3 3 lowB3.anext (keptOf keeps 3) = true := by decide +kernel
+theorem upKeep3 : keepOkA (keeps.upTo 3) inside3 3 lowB3.anext (keptOf keeps 3) = true := by decide +kernel
+
+theorem upCopy3 : copyOkB keeps inside3 3 lowB3 = true := by decide +kernel
 
 theorem upEntry3 (cd : Call) : EntryA μ cd keeps srcBodies lowBodies 3 :=
-  EntryA.of srcAt3 bodyAt3 src3_ok inside3_ok rfl rfl covB3 upEnds3 upKeep3
+  EntryA.of srcAt3 bodyAt3 src3_ok inside3_ok rfl rfl covB3 upEnds3 upKeep3 upCopy3
 
 theorem entries (cd : Call) : EntriesA μ cd keeps srcBodies lowBodies 4 :=
   ((((EntriesA.zero μ cd keeps srcBodies lowBodies).succ (upEntry0 cd)).succ (upEntry1 cd)).succ (upEntry2 cd)).succ (upEntry3 cd)
 
 /-- The copy's bodies compute what the kernel's do. -/
 theorem loops_same (cd : Call) :
-    loopsOf μ cd lowBodies = loopsOf μ cd srcBodies ∧ LoopsKeep keeps (loopsOf μ cd lowBodies) :=
-  loopsOf_same rfl (entries cd)
+    loopsOf μ cd lowBodies = loopsOf μ cd srcBodies ∧ LoopsKeep cd keeps (loopsOf μ cd lowBodies) :=
+  loopsOf_same (K := keeps) rfl (entries cd)
 
 theorem outs_up : wordsOkA mapT 17 src.outs ctx.outs = true := by decide +kernel
 

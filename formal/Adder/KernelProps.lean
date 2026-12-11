@@ -82,6 +82,7 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .apush a v => a < k ∧ v < k
   | .aite c x y => c < k ∧ x < k ∧ y < k
   | .avar _ => True
+  | .acopy a off => a < k ∧ off < k
   | .aget a i => a < k ∧ i < k
   | .alen a => a < k
   | .hashOf parts => partsBelow k parts
@@ -171,6 +172,7 @@ theorem evalNode_congr (μ : Nat) (cd : Call) (L : Loops) (env : Env) {l l' : Li
   | .aset x i v, ⟨hx, hi, hv⟩ => by simp [evalNode, ha x hx, h i hi, h v hv]
   | .apush x v, ⟨hx, hv⟩ => by simp [evalNode, ha x hx, h v hv]
   | .aite c x y, ⟨hc, hx, hy⟩ => by simp [evalNode, h c hc, ha x hx, ha y hy]
+  | .acopy x off, ⟨hx, ho⟩ => by simp [evalNode, ha x hx, h off ho]
   | .aget x i, ⟨hx, hi⟩ => by simp [evalNode, ha x hx, h i hi]
   | .alen x, hx => by simp [evalNode, ha x hx]
   | .hashOf parts, hr => by simp [evalNode, parts_congr cd h ha parts hr]
@@ -343,6 +345,12 @@ theorem aden_aite (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node)
     aden μ cd L env g r = if den μ cd L env g c = 0 then aden μ cd L env g y else aden μ cd L env g x := by
   rw [aden_eq μ cd L env g r _ h ⟨hc, hx, hy⟩]; rfl
 
+theorem aden_acopy (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r a off : Nat}
+    (h : nodeAt g r = some (.acopy a off)) (ha : a < r) (ho : off < r) :
+    aden μ cd L env g r =
+      (List.range (aden μ cd L env g a).length).map fun i => cd ((den μ cd L env g off + 32 * i % W) % W) := by
+  rw [aden_eq μ cd L env g r _ h ⟨ha, ho⟩]; rfl
+
 theorem aden_avar (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r j : Nat}
     (h : nodeAt g r = some (.avar j)) : aden μ cd L env g r = env.arr j := by
   rw [aden_eq μ cd L env g r _ h trivial]; rfl
@@ -398,6 +406,27 @@ theorem nth_past : ∀ (l : List Nat) (i : Nat), l.length ≤ i → nth l i = 0
   | _ :: l, i + 1, h => by
       have h' : l.length ≤ i := by simpa using h
       simpa [nth] using nth_past l i h'
+
+theorem nth_map_range' (f : Nat → Nat) : ∀ (n lo i : Nat), i < n → nth ((List.range' lo n).map f) i = f (lo + i)
+  | 0, _, _, h => absurd h (Nat.not_lt_zero _)
+  | _ + 1, _, 0, _ => rfl
+  | n + 1, lo, i + 1, h => by
+      rw [List.range'_succ, List.map_cons, nth, nth_map_range' f n (lo + 1) i (by omega)]
+      congr 1
+      omega
+
+theorem nth_map_range (f : Nat → Nat) (n i : Nat) (h : i < n) : nth ((List.range n).map f) i = f i := by
+  rw [List.range_eq_range', nth_map_range' f n 0 i h, Nat.zero_add]
+
+/-- Two lists as long as each other with the same entries are one. -/
+theorem list_eq_of_nth : ∀ (l l' : List Nat), l.length = l'.length → (∀ i, i < l.length → nth l i = nth l' i) → l = l'
+  | [], [], _, _ => rfl
+  | [], _ :: _, h, _ => absurd h (Nat.succ_ne_zero _).symm
+  | _ :: _, [], h, _ => absurd h (Nat.succ_ne_zero _)
+  | a :: l, b :: l', h, he => by
+      have h0 : a = b := he 0 (Nat.succ_pos _)
+      subst h0
+      rw [list_eq_of_nth l l' (Nat.succ.inj h) (fun i hi => he (i + 1) (Nat.succ_lt_succ hi))]
 
 theorem nth_replicate : ∀ (n v i : Nat), i < n → nth (List.replicate n v) i = v
   | 0, _, _, h => by omega
