@@ -13,13 +13,20 @@ against an array.
 may require and may leave, and what the kernel's `turns` end in is what
 the exit's state is read with.
 
+Bounds of `Facts.lean` go the same ways. `floop_leaves` is `aloop_leaves`
+with bounds that hold at the head of each turn: they are owed where the
+loop is entered (`entryOwes`, `entry_bounds`) and by a turn for the next
+(`roundOwes`, `round_sound`), and a bound known after the loop is one
+the body's bounds give where it ends (`exitOwes`, `exit_bounds`). Into
+a function and back: `enter_bounds`, `backOwes`, `back_bounds`. A value
+of the view around a body is a `ghost` inside it.
+
 Not here: a function reached by a JUMP and left by its return address
 (`Call.lean`) does not carry regions, so a function over arrays is laid
 where it is called, asks nothing, and its regions are those of its one
 caller. An array made inside a body. A loop's count kept in memory.
 -/
-import Adder.Region
-import Adder.Loop
+import Adder.Facts
 
 namespace Adder.Kernel
 
@@ -1144,5 +1151,775 @@ theorem achoose_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   refine ⟨choose_sound hc hfact h.1 hm.1, ?_⟩
   rw [h.2]
   exact hm.2
+
+/-- Array node `o` on a path that knows `K`: an `aite` whose test is
+    settled is its side. -/
+def aunder (c : Ctx) (K : List (Nat × Bool)) : Nat → Nat → Nat
+  | 0, o => o
+  | fuel + 1, o =>
+    match c.node o with
+    | some (.aite t a b) =>
+      if t < o ∧ a < o ∧ b < o then
+        match signOf c K fuel t with
+        | some true => aunder c K fuel a
+        | some false => aunder c K fuel b
+        | none => o
+      else o
+    | _ => o
+
+theorem aunder_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {env : Env}
+    {K : List (Nat × Bool)} (hK : Known μ cd Lb env body K) :
+    ∀ (fuel o : Nat), aden μ cd Lb env body (aunder c K fuel o) = aden μ cd Lb env body o
+  | 0, _ => rfl
+  | fuel + 1, o => by
+      simp only [aunder]
+      split
+      · rename_i t a b hn
+        split
+        · rename_i hlt
+          have e := aden_aite μ cd Lb env body (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2
+          split
+          · rename_i ht
+            have h1 : den μ cd Lb env body t ≠ 0 := signOf_sound hc hK fuel t ht
+            rw [e, if_neg h1]
+            exact aunder_sound hc hK fuel a
+          · rename_i ht
+            have h0 : den μ cd Lb env body t = 0 := signOf_sound hc hK fuel t ht
+            rw [e, if_pos h0]
+            exact aunder_sound hc hK fuel b
+          · rfl
+        · rfl
+      · rfl
+
+/-- State `s` read as `t` on a path that knows `K`, its regions too: a
+    region holds an array that is the same there, so a store a branch
+    made is the kernel's store under that branch's test. -/
+def areadOk (μ : Nat) (c : Ctx) (K : List (Nat × Bool)) (fuel : Nat) (s t : CState) : Bool :=
+  stateView (slotUnder μ c K fuel) (fun a b => Nat.beq (aunder c K fuel a) (aunder c K fuel b)) t s
+
+theorem aread_regions [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {env : Env}
+    {K : List (Nat × Bool)} {fuel : Nat} {s t : CState} {m : Machine}
+    (h : areadOk μ c K fuel s t = true) (hK : Known μ cd Lb env body K)
+    (hm : AState μ cd Lb env body s m) : AState μ cd Lb env body t m :=
+  state_view (env := env) (env' := env) rfl rfl (fun f a v hr ha => slotUnder_sound hc hK f a v hr ha)
+    (fun a b hab => by
+      have e := Nat.eq_of_beq_eq_true hab
+      rw [← aunder_sound hc hK fuel a, e, aunder_sound hc hK fuel b]) h hm
+
+/-! ### Bounds through a loop
+
+A loop has bounds of its own (`inv`), about its parameters, the turns
+left, the lengths of its arrays, numbers, and values the view around it
+fixes (`ghost i`, quantity `i` of `ghosts`, read there). They are owed
+where the loop is entered (`entryOk`) and where a turn ends, of the next
+turn's parameters (`roundOwes`); a turn's segments are owed from them, and
+what they say of the state the loop ends in is known after it
+(`exitOk`). `floop_leaves` is `aloop_leaves` with them. -/
+
+/-- A quantity of a body one turn later, as a quantity of this turn: a
+    parameter is what the turn makes of it, an array's length that of
+    what the turn makes of the array. Not the turns left. -/
+def qtyTurn (c : Ctx) (next anext : List Nat) (size : Nat) : Qty → Option Qty
+  | .lit k => some (.lit k)
+  | .ghost i => some (.ghost i)
+  | .node v =>
+    (match c.node v with
+      | some (.wvar j) =>
+        if j < size then
+          match nth? next j with
+          | some o => some (.node o)
+          | none => none
+        else none
+      | _ => none)
+  | .len a =>
+    (match c.node a with
+      | some (.avar i) =>
+        (match nth? anext i with
+          | some o => some (.len o)
+          | none => none)
+      | _ => none)
+
+/-- The quantity is the turns left. -/
+def isCtr (c : Ctx) (size : Nat) : Qty → Bool
+  | .node v =>
+    (match c.node v with
+      | some (.wvar j) => Nat.beq j size
+      | _ => false)
+  | _ => false
+
+/-- A sum one turn later, as a sum of this turn and a number over: the
+    turns left are one less, so each time they are counted is one over. -/
+def tsTurn (c : Ctx) (next anext : List Nat) (size : Nat) : List (Qty × Nat) → Option (List (Qty × Nat) × Nat)
+  | [] => some ([], 0)
+  | (q, a) :: ts =>
+    match tsTurn c next anext size ts with
+    | none => none
+    | some (ts', d) =>
+      cond (isCtr c size q) (some ((q, a) :: ts', d + a))
+        (match qtyTurn c next anext size q with
+          | some q' => some ((q', a) :: ts', d)
+          | none => none)
+
+/-- A bound one turn later, as a bound of this turn. -/
+def boundTurn (c : Ctx) (next anext : List Nat) (size : Nat) : Bound → Option Bound
+  | .le l r =>
+    (match tsTurn c next anext size l.ts, tsTurn c next anext size r.ts with
+      | some (lt, ld), some (rt, rd) => some (.le ⟨lt, l.k + rd⟩ ⟨rt, r.k + ld⟩)
+      | _, _ => none)
+  | .sign _ _ => none
+
+theorem qtyTurn_val {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E : Env} {size r : Nat} {σ : St}
+    {ρ : Nat → Nat} {q q' : Qty} (h : qtyTurn c B.next B.anext size q = some q') :
+    Qty.val μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ q =
+      Qty.val μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ q' := by
+  cases q with
+  | lit k =>
+    simp only [qtyTurn] at h
+    cases h
+    rfl
+  | ghost i =>
+    simp only [qtyTurn] at h
+    cases h
+    rfl
+  | node v =>
+    simp only [qtyTurn] at h
+    split at h
+    · rename_i j hn
+      split at h
+      · rename_i hj
+        split at h
+        · rename_i o hnext
+          cases h
+          show den μ cd Lb _ B.nodes v = den μ cd Lb _ B.nodes o
+          rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hn), aenv_apply, if_neg (by omega)]
+          show nth (B.next.map (den μ cd Lb (loopEnv size σ (r + 1)) B.nodes)) j = _
+          rw [nth_map _ B.next j o hnext]
+          exact (den_regs μ cd Lb E _ B.nodes o).symm
+        · cases h
+      · cases h
+    · cases h
+  | len a =>
+    simp only [qtyTurn] at h
+    split at h
+    · rename_i i hn
+      split at h
+      · rename_i o hnext
+        cases h
+        have e : arrTurn c B.anext a o = true := by simp [arrTurn, hn, hnext]
+        show (aden μ cd Lb _ B.nodes a).length = (aden μ cd Lb _ B.nodes o).length
+        rw [arrTurn_sound hc a o e]
+      · cases h
+    · cases h
+
+theorem isCtr_val {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {E : Env} {size r : Nat} {σ : St}
+    {ρ : Nat → Nat} {q : Qty} (h : isCtr c size q = true) :
+    Qty.val μ cd Lb (aenv E size σ r) body ρ q = r := by
+  cases q with
+  | node v =>
+    simp only [isCtr] at h
+    split at h
+    · rename_i j hn
+      have e : j = size := Nat.eq_of_beq_eq_true h
+      show den μ cd Lb _ body v = r
+      rw [den_wvar μ cd Lb _ body (ctx_node hc hn), aenv_apply, if_pos e]
+    · cases h
+  | lit k => cases h
+  | ghost i => cases h
+  | len a => cases h
+
+theorem tsTurn_val {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E : Env} {size r : Nat} {σ : St}
+    {ρ : Nat → Nat} : ∀ (ts ts' : List (Qty × Nat)) (d : Nat), tsTurn c B.next B.anext size ts = some (ts', d) →
+      sumVal (Qty.val μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ) ts' =
+        sumVal (Qty.val μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ) ts + d
+  | [], ts', d, h => by
+      simp only [tsTurn] at h
+      cases h
+      rfl
+  | (q, a) :: ts, ts', d, h => by
+      simp only [tsTurn] at h
+      split at h
+      · cases h
+      · rename_i t1 d1 ht
+        have ih := tsTurn_val (cd := cd) hc (E := E) (r := r) (σ := σ) (ρ := ρ) ts t1 d1 ht
+        cases hctr : isCtr c size q with
+        | true =>
+          rw [hctr] at h
+          cases h
+          have e1 := isCtr_val (μ := μ) (Lb := Lb) (cd := cd) hc (E := E) (r := r + 1) (σ := σ) (ρ := ρ) hctr
+          have e2 := isCtr_val (μ := μ) (Lb := Lb) (cd := cd) hc (E := E) (r := r)
+            (σ := aturn μ cd Lb B size (r + 1) σ) (ρ := ρ) hctr
+          simp only [sumVal, ih, e1, e2, Nat.mul_succ]
+          omega
+        | false =>
+          rw [hctr] at h
+          split at h
+          · rename_i q' hq
+            cases h
+            have e := qtyTurn_val (μ := μ) (Lb := Lb) (cd := cd) hc (E := E) (r := r) (σ := σ) (ρ := ρ) hq
+            simp only [sumVal, ih, e]
+            omega
+          · cases h
+
+/-- A bound of this turn that is one of the next turn's: where the first
+    holds now, the second holds a turn later. -/
+theorem boundTurn_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E : Env} {size r : Nat}
+    {σ : St} {ρ : Nat → Nat} {b b' : Bound} (h : boundTurn c B.next B.anext size b = some b')
+    (hb : b'.Holds μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ) :
+    b.Holds μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ := by
+  cases b with
+  | sign x nz => cases h
+  | le l r' =>
+    simp only [boundTurn] at h
+    split at h
+    · rename_i lt ld rt rd hl hr
+      cases h
+      have e1 := tsTurn_val (μ := μ) (Lb := Lb) (cd := cd) hc (E := E) (r := r) (σ := σ) (ρ := ρ) _ _ _ hl
+      have e2 := tsTurn_val (μ := μ) (Lb := Lb) (cd := cd) hc (E := E) (r := r) (σ := σ) (ρ := ρ) _ _ _ hr
+      simp only [Bound.Holds, Side.val] at hb ⊢
+      omega
+    · cases h
+
+/-- Each bound of `inv`, of the next turn, is owed by this turn's. -/
+def owedAll (known : List Bound) (tr : Bound → Option Bound) : List Bound → List (List (Nat × Nat)) → Bool
+  | [], [] => true
+  | b :: bs, u :: us =>
+    (match tr b with
+      | some (.le l r) => follows known u l r
+      | _ => false) && owedAll known tr bs us
+  | _, _ => false
+
+/-- ROUND. Where a turn ends, the loop's bounds hold of the next turn:
+    owed from the bounds `hyps` of this one and its path. -/
+def roundOwes (c : Ctx) (K : List (Nat × Bool)) (next anext : List Nat) (size : Nat) (hyps : List Bound)
+    (whys : List Why) (inv : List Bound) (uses : List (List (Nat × Nat))) : Bool :=
+  match owes c K (some size) hyps whys with
+  | some known => owedAll known (boundTurn c next anext size) inv uses
+  | none => false
+
+theorem owedAll_sound {v : Qty → Nat} {known : List Bound} (hk : ∀ l r, Bound.le l r ∈ known → l.val v ≤ r.val v)
+    {tr : Bound → Option Bound} {P : Bound → Prop}
+    (htr : ∀ b l r, tr b = some (.le l r) → l.val v ≤ r.val v → P b) :
+    ∀ (bs : List Bound) (us : List (List (Nat × Nat))), owedAll known tr bs us = true → ∀ b, b ∈ bs → P b
+  | [], _, _, _, hm => by cases hm
+  | _ :: _, [], h, _, _ => by simp [owedAll] at h
+  | b :: bs, u :: us, h, b', hm => by
+      simp only [owedAll, Bool.and_eq_true] at h
+      rcases List.mem_cons.mp hm with e | hm'
+      · subst e
+        have h1 := h.1
+        split at h1
+        · rename_i l r ht
+          exact htr _ l r ht (follows_le v known hk h1)
+        · cases h1
+      · exact owedAll_sound hk htr bs us h.2 b' hm'
+
+theorem aenv_turns (E : Env) (size : Nat) (σ : St) (r : Nat) :
+    ∀ sz, some size = some sz → 1 ≤ aenv E size σ (r + 1) sz := by
+  intro sz h
+  cases h
+  rw [aenv_apply, if_pos rfl]
+  omega
+
+theorem round_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E : Env} {size r : Nat} {σ : St}
+    {ρ : Nat → Nat} {K : List (Nat × Bool)} {hyps inv : List Bound} {whys : List Why}
+    {uses : List (List (Nat × Nat))} (h : roundOwes c K B.next B.anext size hyps whys inv uses = true)
+    (hK : Known μ cd Lb (aenv E size σ (r + 1)) B.nodes K)
+    (hH : BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ hyps) :
+    BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv := by
+  unfold roundOwes at h
+  split at h
+  · rename_i known ho
+    have hkn := owes_sound hc hK (aenv_turns E size σ r) whys hyps known hH ho
+    exact owedAll_sound (BoundsHold.le hkn)
+      (fun b l r' ht hle => boundTurn_sound hc ht hle) inv uses h
+  · cases h
+
+/-- LEAVES, with regions and bounds: `aloop_leaves`, where the loop's
+    bounds `inv` hold at its head, a turn is run with them and owes them
+    of the next, and the state the loop ends in has them. -/
+theorem floop_leaves [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs) {size nF : Nat}
+    {head taken exit back : CState} {wF : List Nat} {inv : List Bound} {ρ : Nat → Nat}
+    (hsize : B.next.length = size)
+    (hfork : aforkOk μ c nF head size taken exit wF = true)
+    (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
+      AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
+      BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ inv →
+      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
+        AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
+      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop true →
+        AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
+      (∀ data, FailsAt μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs data → X data) → Q m)
+    (hstep : astepOk μ c B.next B.anext size head back = true) :
+    ∀ (r : Nat) (σ : St) (m : Machine),
+      AState μ cd Lb (aenv E size σ r) B.nodes head m →
+      BoundsHold μ cd Lb (aenv E size σ r) B.nodes ρ inv →
+      (∀ σ' r' m', turns μ cd Lb B r σ = .done σ' → AState μ cd Lb (aenv E size σ' r') B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv E size σ' r') B.nodes ρ inv → Q m') →
+      (∀ data, turns μ cd Lb B r σ = .failed data → X data) →
+      Q m
+  | 0, σ, m, hm, hI, k, _ => by
+      refine afork_to hc hQ hfork hm (fun hne => ?_) (fun _ m' hm' => k σ 0 m' rfl hm' hI)
+      simp [aenv_apply] at hne
+  | r + 1, σ, m, hm, hI, k, kf => by
+      subst hsize
+      refine afork_to hc hQ hfork hm (fun _ m' hm' => ?_) (fun hz' => ?_)
+      · refine hbody r σ m' hm' hI (fun m'' hh hs hm'' hI' => ?_) (fun m'' hh hs hm'' hI' => ?_) (fun data hf => ?_)
+        · have ht := turns_go μ cd Lb _ r _ _ (aturn_goes hreq hh hs)
+          exact floop_leaves hc hQ hreq rfl hfork hbody hstep r _ m'' (astep_transfer hc hstep hm'') hI'
+            (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
+        · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (aturn_stops hreq hh hs)) hm'' hI'
+        · exact kf data (turns_fail μ cd Lb _ r _ data (aturn_fails hreq hf))
+      · simp [aenv_apply] at hz'
+
+/-! ### Bounds into a loop or a function, and out of one -/
+
+/-- The values a body's bounds take from the view around it: quantity
+    `i` of `ghosts`, read there. -/
+def ghostVals (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (ρ : Nat → Nat) (ghosts : List Qty) :
+    Nat → Nat :=
+  fun i =>
+    match nth? ghosts i with
+    | some q => q.val μ cd L env g ρ
+    | none => 0
+
+/-- A quantity of a body where it starts, as a quantity of the view
+    around it: a parameter is the node it starts as, the turns left the
+    count, an array's length that of the array it starts as. -/
+def qtyEntry (c : Ctx) (init ainit : List Nat) (size : Nat) (count : Option Nat) (ghosts : List Qty) :
+    Qty → Option Qty
+  | .lit k => some (.lit k)
+  | .ghost i => nth? ghosts i
+  | .node v =>
+    (match c.node v with
+      | some (.wvar j) =>
+        if j < size then
+          match nth? init j with
+          | some o => some (.node o)
+          | none => none
+        else if j = size then
+          match count with
+          | some cn => some (.node cn)
+          | none => none
+        else none
+      | _ => none)
+  | .len a =>
+    (match c.node a with
+      | some (.avar i) =>
+        (match nth? ainit i with
+          | some o => some (.len o)
+          | none => none)
+      | _ => none)
+
+def tsEntry (tr : Qty → Option Qty) : List (Qty × Nat) → Option (List (Qty × Nat))
+  | [] => some []
+  | (q, a) :: ts =>
+    match tr q, tsEntry tr ts with
+    | some q', some ts' => some ((q', a) :: ts')
+    | _, _ => none
+
+def boundEntry (tr : Qty → Option Qty) : Bound → Option Bound
+  | .le l r =>
+    (match tsEntry tr l.ts, tsEntry tr r.ts with
+      | some lt, some rt => some (.le ⟨lt, l.k⟩ ⟨rt, r.k⟩)
+      | _, _ => none)
+  | .sign _ _ => none
+
+theorem tsEntry_val {tr : Qty → Option Qty} {v v' : Qty → Nat} (htr : ∀ q q', tr q = some q' → v' q = v q') :
+    ∀ (ts ts' : List (Qty × Nat)), tsEntry tr ts = some ts' → sumVal v ts' = sumVal v' ts
+  | [], ts', h => by
+      simp only [tsEntry] at h
+      cases h
+      rfl
+  | (q, a) :: ts, ts', h => by
+      simp only [tsEntry] at h
+      split at h
+      · rename_i q' t1 hq ht
+        cases h
+        simp only [sumVal, tsEntry_val htr ts t1 ht, htr q q' hq]
+      · cases h
+
+theorem qtyEntry_val {cd : Call} {L : Loops} {env : Env} {g body : List Node} {c : Ctx} (hc : CtxOk body c)
+    {init ainit : List Nat} {size : Nat} {count : Option Nat} {ghosts : List Qty} {ρ : Nat → Nat} {e : Env}
+    (hw : ∀ j, j < size → e j = nth (init.map (den μ cd L env g)) j)
+    (ha : e.arr = fun i => anth (ainit.map (aden μ cd L env g)) i)
+    (hcount : ∀ cn, count = some cn → e size = den μ cd L env g cn)
+    (q q' : Qty) (h : qtyEntry c init ainit size count ghosts q = some q') :
+    Qty.val μ cd Lb e body (ghostVals μ cd L env g ρ ghosts) q = Qty.val μ cd L env g ρ q' := by
+  cases q with
+  | lit k =>
+    simp only [qtyEntry] at h
+    cases h
+    rfl
+  | ghost i =>
+    simp only [qtyEntry] at h
+    show (match nth? ghosts i with
+      | some q => q.val μ cd L env g ρ
+      | none => 0) = _
+    rw [h]
+  | node v =>
+    simp only [qtyEntry] at h
+    split at h
+    · rename_i j hn
+      have e1 := den_wvar μ cd Lb e body (ctx_node hc hn)
+      split at h
+      · rename_i hj
+        split at h
+        · rename_i o hx
+          cases h
+          show den μ cd Lb e body v = den μ cd L env g o
+          rw [e1, hw j hj, nth_map _ init j o hx]
+        · cases h
+      · split at h
+        · rename_i hj
+          split at h
+          · rename_i cn
+            cases h
+            show den μ cd Lb e body v = den μ cd L env g cn
+            rw [e1, hj, hcount cn rfl]
+          · cases h
+        · cases h
+    · cases h
+  | len a =>
+    simp only [qtyEntry] at h
+    split at h
+    · rename_i i hn
+      split at h
+      · rename_i o hx
+        cases h
+        show (aden μ cd Lb e body a).length = (aden μ cd L env g o).length
+        rw [aden_avar μ cd Lb e body (ctx_node hc hn), ha]
+        show (anth (ainit.map (aden μ cd L env g)) i).length = _
+        rw [anth_map _ ainit i o hx]
+      · cases h
+    · cases h
+
+/-- ENTRY of bounds. Each bound of a body, read where the body starts,
+    is owed by the bounds of the view around it. -/
+def entryOwes (cg : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (hyps : List Bound) (whys : List Why)
+    (c : Ctx) (init ainit : List Nat) (size : Nat) (count : Option Nat) (ghosts : List Qty) (inv : List Bound)
+    (uses : List (List (Nat × Nat))) : Bool :=
+  match owes cg K ctr hyps whys with
+  | some known => owedAll known (boundEntry (qtyEntry c init ainit size count ghosts)) inv uses
+  | none => false
+
+theorem entry_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    (hc : CtxOk body c) {K : List (Nat × Bool)} {ctr : Option Nat} {hyps inv : List Bound} {whys : List Why}
+    {init ainit : List Nat} {size : Nat} {count : Option Nat} {ghosts : List Qty} {uses : List (List (Nat × Nat))}
+    {ρ : Nat → Nat} (h : entryOwes cg K ctr hyps whys c init ainit size count ghosts inv uses = true)
+    (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
+    (hH : BoundsHold μ cd L env g ρ hyps) {e : Env}
+    (hw : ∀ j, j < size → e j = nth (init.map (den μ cd L env g)) j)
+    (ha : e.arr = fun i => anth (ainit.map (aden μ cd L env g)) i)
+    (hcount : ∀ cn, count = some cn → e size = den μ cd L env g cn) :
+    BoundsHold μ cd Lb e body (ghostVals μ cd L env g ρ ghosts) inv := by
+  unfold entryOwes at h
+  split at h
+  · rename_i known ho
+    have hkn := owes_sound hg hK hctr whys hyps known hH ho
+    refine owedAll_sound (BoundsHold.le hkn) (fun b l r ht hle => ?_) inv uses h
+    cases b with
+    | sign x nz => cases ht
+    | le bl br =>
+      simp only [boundEntry] at ht
+      split at ht
+      · rename_i lt rt hl hr
+        cases ht
+        have e1 := tsEntry_val (qtyEntry_val (μ := μ) (Lb := Lb) (ρ := ρ) hc hw ha hcount) _ _ hl
+        have e2 := tsEntry_val (qtyEntry_val (μ := μ) (Lb := Lb) (ρ := ρ) hc hw ha hcount) _ _ hr
+        simp only [Bound.Holds, Side.val] at hle ⊢
+        omega
+      · cases ht
+  · cases h
+
+/-- The loop's bounds where it is entered, in the view `aentry_transfer`
+    gives its head. -/
+theorem entry_bounds {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    (hc : CtxOk body c) {K : List (Nat × Bool)} {ctr : Option Nat} {hyps inv : List Bound} {whys : List Why}
+    {init ainit : List Nat} {size count : Nat} {ghosts : List Qty} {uses : List (List (Nat × Nat))}
+    {ρ : Nat → Nat} (h : entryOwes cg K ctr hyps whys c init ainit size (some count) ghosts inv uses = true)
+    (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
+    (hH : BoundsHold μ cd L env g ρ hyps) (E : Env) :
+    BoundsHold μ cd Lb
+      (aenv E size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) body
+      (ghostVals μ cd L env g ρ ghosts) inv :=
+  entry_sound hg hc h hK hctr hH
+    (fun j hj => by
+      show (if j = size then _ else _) = _
+      rw [if_neg (by omega)])
+    rfl
+    (fun cn hcn => by
+      cases hcn
+      show (if size = size then _ else _) = _
+      rw [if_pos rfl])
+
+/-- A function's bounds where it is entered, in the view
+    `aenter_transfer` gives its first state. -/
+theorem enter_bounds {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    (hc : CtxOk body c) {K : List (Nat × Bool)} {ctr : Option Nat} {hyps inv : List Bound} {whys : List Why}
+    {args aargs : List Nat} {ghosts : List Qty} {uses : List (List (Nat × Nat))}
+    {ρ : Nat → Nat} (h : entryOwes cg K ctr hyps whys c args aargs args.length none ghosts inv uses = true)
+    (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
+    (hH : BoundsHold μ cd L env g ρ hyps) (stack : List Nat) :
+    BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) body
+      (ghostVals μ cd L env g ρ ghosts) inv :=
+  entry_sound hg hc h hK hctr hH (fun _ _ => rfl) rfl (fun cn hcn => by cases hcn)
+
+/-- A quantity after a loop or a function, `qa`, against one of its body
+    where it ends, `qe`. -/
+def qtyOut (wrel arel : Nat → Nat → Bool) (ghosts : List Qty) (qa qe : Qty) : Bool :=
+  match qe with
+  | .lit k =>
+    (match qa with
+      | .lit k' => Nat.beq k' k
+      | _ => false)
+  | .node vj =>
+    (match qa with
+      | .node o => wrel o vj
+      | _ => false)
+  | .len y =>
+    (match qa with
+      | .len x => arel x y
+      | _ => false)
+  | .ghost i =>
+    (match nth? ghosts i with
+      | some q => q.same qa
+      | none => false)
+
+def tsOut (rel : Qty → Qty → Bool) : List (Qty × Nat) → List (Qty × Nat) → Bool
+  | [], [] => true
+  | (qa, a) :: as, (qe, e) :: es => Nat.beq a e && rel qa qe && tsOut rel as es
+  | _, _ => false
+
+def boundOut (rel : Qty → Qty → Bool) : Bound → Bound → Bool
+  | .le la ra, .le le re =>
+    tsOut rel la.ts le.ts && Nat.beq la.k le.k && tsOut rel ra.ts re.ts && Nat.beq ra.k re.k
+  | _, _ => false
+
+/-- Each bound of `outs` is a bound of the body where it ends, of
+    `vias`, and that one owed there. -/
+def outOk (rel : Qty → Qty → Bool) (known : List Bound) :
+    List Bound → List Bound → List (List (Nat × Nat)) → Bool
+  | [], [], [] => true
+  | o :: os, b :: bs, u :: us =>
+    boundOut rel o b &&
+      (match b with
+        | .le l r => follows known u l r
+        | .sign _ _ => false) && outOk rel known os bs us
+  | _, _, _ => false
+
+theorem tsOut_val {rel : Qty → Qty → Bool} {va ve : Qty → Nat} (hrel : ∀ qa qe, rel qa qe = true → va qa = ve qe) :
+    ∀ (as es : List (Qty × Nat)), tsOut rel as es = true → sumVal va as = sumVal ve es
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp [tsOut] at h
+  | _ :: _, [], h => by simp [tsOut] at h
+  | (qa, a) :: as, (qe, e) :: es, h => by
+      simp only [tsOut, Bool.and_eq_true] at h
+      have e1 : a = e := Nat.eq_of_beq_eq_true h.1.1
+      subst e1
+      simp only [sumVal, tsOut_val hrel as es h.2, hrel qa qe h.1.2]
+
+theorem outOk_sound {rel : Qty → Qty → Bool} {va ve : Qty → Nat} (hrel : ∀ qa qe, rel qa qe = true → va qa = ve qe)
+    {known : List Bound} (hk : ∀ l r, Bound.le l r ∈ known → l.val ve ≤ r.val ve) :
+    ∀ (outs vias : List Bound) (uses : List (List (Nat × Nat))), outOk rel known outs vias uses = true →
+      ∀ l r, Bound.le l r ∈ outs → l.val va ≤ r.val va
+  | [], _, _, _, _, _, hm => by cases hm
+  | _ :: _, [], _, h, _, _, _ => by simp [outOk] at h
+  | _ :: _, _ :: _, [], h, _, _, _ => by simp [outOk] at h
+  | o :: os, b :: bs, u :: us, h, l, r, hm => by
+      simp only [outOk, Bool.and_eq_true] at h
+      obtain ⟨⟨hbo, hf⟩, hrest⟩ := h
+      rcases List.mem_cons.mp hm with e | hm'
+      · subst e
+        cases b with
+        | sign x nz => simp [boundOut] at hbo
+        | le bl br =>
+          simp only [boundOut, Bool.and_eq_true] at hbo
+          obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := hbo
+          have e1 := tsOut_val hrel _ _ h1
+          have e2 := tsOut_val hrel _ _ h3
+          have e3 : l.k = bl.k := Nat.eq_of_beq_eq_true h2
+          have e4 : r.k = br.k := Nat.eq_of_beq_eq_true h4
+          have := follows_le ve known hk hf
+          simp only [Side.val] at this ⊢
+          omega
+      · exact outOk_sound hrel hk os bs us hrest l r hm'
+
+/-- No bound of `outs` says of a node that it is zero or not. -/
+def allLe : List Bound → Bool
+  | [] => true
+  | .le _ _ :: bs => allLe bs
+  | .sign _ _ :: _ => false
+
+theorem allLe_holds {cd : Call} {L : Loops} {env : Env} {g : List Node} {ρ : Nat → Nat} :
+    ∀ (bs : List Bound), allLe bs = true →
+      (∀ l r, Bound.le l r ∈ bs → l.val (Qty.val μ cd L env g ρ) ≤ r.val (Qty.val μ cd L env g ρ)) →
+      BoundsHold μ cd L env g ρ bs
+  | [], _, _ => bounds_nil
+  | .sign _ _ :: _, h, _ => by simp [allLe] at h
+  | .le l r :: bs, h, hk => by
+      intro b hm
+      rcases List.mem_cons.mp hm with e | hm'
+      · subst e
+        exact hk l r List.mem_cons_self
+      · exact allLe_holds bs (by simpa [allLe] using h) (fun l' r' hm'' => hk l' r' (List.mem_cons_of_mem _ hm'')) b hm'
+
+/-- Node `o` after a loop against node `vj` of its body: the kernel's
+    `loop` node for the parameter `vj` is. -/
+def wordExit (cg c : Ctx) (b count : Nat) (init ainit : List Nat) (size : Nat) (o vj : Nat) : Bool :=
+  match cg.node o, c.node vj with
+  | some (.loop b' count' init' ainit' (.word j')), some (.wvar j) =>
+    decide (b' = b ∧ count' = count ∧ init' = init ∧ ainit' = ainit ∧ j' = j ∧ j < size ∧ count < o) &&
+      allBelowB o init && allBelowB o ainit
+  | _, _ => false
+
+theorem wordExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) (hc : CtxOk body c) {init ainit : List Nat} {b count size r' : Nat} {σ' : St}
+    (hL : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
+    {E' : Env} (o vj : Nat) (h : wordExit cg c b count init ainit size o vj = true) :
+    den μ cd L env g o = den μ cd Lb (aenv E' size σ' r') body vj := by
+  unfold wordExit at h
+  split at h
+  · rename_i b' count' init' ainit' j' j ho hvj
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl, rfl, rfl, rfl, rfl, hlt, hco⟩, hbi⟩, hba⟩ := h
+    rw [den_wvar μ cd Lb _ body (ctx_node hc hvj), aenv_apply, if_neg (by omega),
+      den_aloop μ cd L env g (ctx_node hg ho) hco (allBelowB_sound _ hbi) (allBelowB_sound _ hba), hL]
+    rfl
+  · cases h
+
+theorem qtyOut_sound {wrel arel : Nat → Nat → Bool} {ghosts : List Qty} {cd : Call} {L L' : Loops}
+    {env env' : Env} {g g' : List Node} {ρ : Nat → Nat} {μ' : Nat}
+    (hw : ∀ o vj, wrel o vj = true → den μ cd L env g o = den μ' cd L' env' g' vj)
+    (ha : ∀ x y, arel x y = true → aden μ cd L env g x = aden μ' cd L' env' g' y)
+    (qa qe : Qty) (h : qtyOut wrel arel ghosts qa qe = true) :
+    Qty.val μ cd L env g ρ qa = Qty.val μ' cd L' env' g' (ghostVals μ cd L env g ρ ghosts) qe := by
+  cases qe with
+  | lit k =>
+    cases qa with
+    | lit k' =>
+      have : k' = k := Nat.eq_of_beq_eq_true h
+      subst this
+      rfl
+    | node _ => cases h
+    | len _ => cases h
+    | ghost _ => cases h
+  | node vj =>
+    cases qa with
+    | node o => exact hw o vj h
+    | lit _ => cases h
+    | len _ => cases h
+    | ghost _ => cases h
+  | len y =>
+    cases qa with
+    | len x =>
+      show (aden μ cd L env g x).length = (aden μ' cd L' env' g' y).length
+      rw [ha x y h]
+    | lit _ => cases h
+    | node _ => cases h
+    | ghost _ => cases h
+  | ghost i =>
+    simp only [qtyOut] at h
+    show _ = (match nth? ghosts i with
+      | some q => q.val μ cd L env g ρ
+      | none => 0)
+    split at h
+    · rename_i q hq
+      rw [Qty.same_eq h]
+    · cases h
+
+/-- EXIT of bounds. Each bound of `outs`, about the loop's `loop` nodes,
+    is one its body has where the loop ends: owed there from the loop's
+    own. -/
+def exitOwes (cg c : Ctx) (b count : Nat) (init ainit : List Nat) (size : Nat) (ghosts : List Qty)
+    (inv : List Bound) (whys : List Why) (outs vias : List Bound) (uses : List (List (Nat × Nat))) : Bool :=
+  allLe outs &&
+    (match owes c [] none inv whys with
+      | some known =>
+        outOk (qtyOut (wordExit cg c b count init ainit size) (arrExit cg c b count init ainit) ghosts) known outs
+          vias uses
+      | none => false)
+
+theorem exit_bounds {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
+    (hg : CtxOk g cg) (hc : CtxOk body c) {init ainit : List Nat} {b count size r' : Nat} {σ' : St}
+    (hL : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
+    {ghosts : List Qty} {inv outs vias : List Bound} {whys : List Why} {uses : List (List (Nat × Nat))}
+    {ρ : Nat → Nat} {E' : Env}
+    (h : exitOwes cg c b count init ainit size ghosts inv whys outs vias uses = true)
+    (hI : BoundsHold μ cd Lb (aenv E' size σ' r') body (ghostVals μ cd L env g ρ ghosts) inv) :
+    BoundsHold μ cd L env g ρ outs := by
+  simp only [exitOwes, Bool.and_eq_true] at h
+  obtain ⟨hall, h⟩ := h
+  split at h
+  · rename_i known ho
+    have hkn := owes_sound hc (K := []) (ctr := none) trivial (fun sz hsz => by cases hsz) whys inv known hI ho
+    exact allLe_holds outs hall (outOk_sound
+      (qtyOut_sound (ρ := ρ) (wordExit_sound hg hc hL (E' := E')) (arrExit_sound hg hc hL (E' := E')))
+      (BoundsHold.le hkn) outs vias uses h)
+  · cases h
+
+/-- Node `o` after a call against node `x` of the function: the caller's
+    `call` node for the result `x` is. -/
+def wordBack (cg : Ctx) (f : Nat) (args aargs next : List Nat) (o x : Nat) : Bool :=
+  match cg.node o with
+  | some (.call f' args' aargs' (.word j)) =>
+    decide (f' = f ∧ args' = args ∧ aargs' = aargs ∧ nth? next j = some x) && allBelowB o args && allBelowB o aargs
+  | _ => false
+
+theorem wordBack_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg : Ctx} (hg : CtxOk g cg)
+    {B : Body} {f : Nat} {args aargs : List Nat} {E : Env} {st : St}
+    (hst : st = ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
+    (hL : L.called f st =
+      .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    (o x : Nat) (h : wordBack cg f args aargs B.next o x = true) :
+    den μ cd L env g o = den μ cd Lb (withRegs E (callEnv st)) B.nodes x := by
+  unfold wordBack at h
+  split at h
+  · rename_i f' args' aargs' j ho
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨rfl, rfl, rfl, hnx⟩, hbi⟩, hba⟩ := h
+    rw [den_acall μ cd L env g (ctx_node hg ho) (allBelowB_sound _ hbi) (allBelowB_sound _ hba), ← hst, hL,
+      den_regs]
+    exact nth_map _ B.next j x hnx
+  · cases h
+
+/-- BACK of bounds. Each bound of `outs`, about the caller's `call`
+    nodes, is one the function has where it ends: owed there from the
+    function's own on the path `K` it ends by. -/
+def backOwes (cg c : Ctx) (K : List (Nat × Bool)) (f : Nat) (args aargs next anext : List Nat) (ghosts : List Qty)
+    (inv : List Bound) (whys : List Why) (outs vias : List Bound) (uses : List (List (Nat × Nat))) : Bool :=
+  allLe outs &&
+    (match owes c K none inv whys with
+      | some known =>
+        outOk (qtyOut (wordBack cg f args aargs next) (arrBack cg f args aargs anext) ghosts) known outs vias
+          uses
+      | none => false)
+
+theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    {B : Body} (hc : CtxOk B.nodes c) {f : Nat} {args aargs : List Nat}
+    (hL : ∀ st, L.called f st =
+      .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
+    {K : List (Nat × Bool)} {ghosts : List Qty} {inv outs vias : List Bound} {whys : List Why}
+    {uses : List (List (Nat × Nat))} {ρ : Nat → Nat} {stack : List Nat}
+    (h : backOwes cg c K f args aargs B.next B.anext ghosts inv whys outs vias uses = true)
+    (hK : Known μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) B.nodes K)
+    (hI : BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack)
+      B.nodes (ghostVals μ cd L env g ρ ghosts) inv) :
+    BoundsHold μ cd L env g ρ outs := by
+  simp only [backOwes, Bool.and_eq_true] at h
+  obtain ⟨hall, h⟩ := h
+  split at h
+  · rename_i known ho
+    have hkn := owes_sound hc (ctr := none) hK (fun sz hsz => by cases hsz) whys inv known hI ho
+    exact allLe_holds outs hall (outOk_sound
+      (qtyOut_sound (ρ := ρ) (wordBack_sound hg rfl (hL _) (E := { env with kept := fun i => nth stack i }))
+        (arrBack_sound hg rfl (hL _) (E := { env with kept := fun i => nth stack i })))
+      (BoundsHold.le hkn) outs vias uses h)
+  · cases h
 
 end Adder.Kernel

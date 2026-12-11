@@ -340,7 +340,8 @@ def knownOf : List (Nat × Bool) → Nat → Option Bool
 
 /-- Whether node `x` is not zero on a path that knows `K`: as `K` says, or
     the node a number, or an `ite` whose test is settled the same way, or
-    the ISZERO of a node that is. -/
+    the ISZERO of a node that is, or an OR one of whose sides is not zero
+    or both are zero. -/
 def signOf (c : Ctx) (K : List (Nat × Bool)) : Nat → Nat → Option Bool
   | 0, _ => none
   | fuel + 1, x =>
@@ -361,6 +362,19 @@ def signOf (c : Ctx) (K : List (Nat × Bool)) : Nat → Nat → Option Bool
           match signOf c K fuel t with
           | some b => some (!b)
           | none => none
+        else none
+      | some (.op .or [a, b]) =>
+        if a < x ∧ b < x then
+          match signOf c K fuel a with
+          | some true => some true
+          | some false =>
+            (match signOf c K fuel b with
+              | some nz => some nz
+              | none => none)
+          | none =>
+            (match signOf c K fuel b with
+              | some true => some true
+              | _ => none)
         else none
       | _ => none
 
@@ -447,6 +461,35 @@ theorem signOf_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c
                 rw [if_neg h1]
                 rfl
             · cases h
+          · cases h
+        · rename_i a e hn
+          split at h
+          · rename_i hlt
+            rw [den_op μ cd Lb env body (ctx_node hc hn) ⟨hlt.1, hlt.2, trivial⟩]
+            show Chosen (Nat.lor (den μ cd Lb env body a) (den μ cd Lb env body e)) b
+            split at h
+            · rename_i ha
+              cases h
+              have h1 : den μ cd Lb env body a ≠ 0 := signOf_sound hc hK fuel a ha
+              exact fun hz => h1 (Nat.or_eq_zero_iff.mp hz).1
+            · rename_i ha
+              have h0 : den μ cd Lb env body a = 0 := signOf_sound hc hK fuel a ha
+              split at h
+              · rename_i nz he
+                have enz : nz = b := Option.some.inj h
+                subst enz
+                cases nz
+                · have h0e : den μ cd Lb env body e = 0 := signOf_sound hc hK fuel e he
+                  exact Nat.or_eq_zero_iff.mpr ⟨h0, h0e⟩
+                · have h1 : den μ cd Lb env body e ≠ 0 := signOf_sound hc hK fuel e he
+                  exact fun hz => h1 (Nat.or_eq_zero_iff.mp hz).2
+              · cases h
+            · split at h
+              · rename_i he
+                cases h
+                have h1 : den μ cd Lb env body e ≠ 0 := signOf_sound hc hK fuel e he
+                exact fun hz => h1 (Nat.or_eq_zero_iff.mp hz).2
+              · cases h
           · cases h
         · cases h
 
