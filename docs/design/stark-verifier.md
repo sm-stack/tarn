@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 348.2, built by the default search (d-2 to d-2d, 2026-12-11; 536.3 in d-1) and proved (d-3); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written 364.2, built and agreeing with the baseline in revm, **not proved** (d-4, 2026-12-11; the reader refused it until then): loses; without its `throw` 348.2, built by the default search (d-2 to d-2d; 536.3 in d-1) and proved (d-3); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -2747,6 +2747,198 @@ with nothing measured of it.
 | `make check`, two at a time | 0 | 272 | 2,523 | 4,823 |
 | `make rerun`, four at a time, after the artifacts' commit | 0 | 512 | 1,345 | 1,971 |
 | `make heldout` | 0 | 54 | 1,954 | 4,965 |
+
+## The layer as written, built (d-4), 2026-12-11
+
+`Merkle.layer` of `Layer.lean`, not a line of it changed, goes through
+the reader, `exportArrays` and `adder` to 410 bytes that agree with
+`LayerOnly` on 3,000 random calls and on 300 whose witness is short,
+296 of those reverting with `d8686529`. Its `REVERT` is in place, in
+the block the two tests share, and the path of a pair costs what the
+probe's does. **It is not proved**: `GenArr` still refuses a body that
+asks, and that is d-4b. `Lang.lean`, `Plain.lean`, `Evm.lean` and
+`Check.lean` are as they were, to the line.
+
+What is proved here is in the library alone: that the kernel the
+reader makes is the function (`arr_plain`, restated and proved again
+with requirements in a turn and on a side), and that a copy whose
+bodies ask what the source's ask computes the same (`RefineArr.lean`).
+Neither says anything of the 410 bytes: that they do what the function
+does is so far 3,300 calls in revm.
+
+### What is read
+
+A `throw` in a function that keeps arrays was a requirement of the
+kernel only at the function's top. Now:
+
+| Where the `throw` stands | What the reader makes of it |
+|---|---|
+| on a side of an `if` | a requirement on a chain of choices (`gcomp`, `gchain` of `DoArr.lean`): the node asked where every test around it came out its side's way, the number 1 elsewhere; `Expr.guard` of `Do.lean` is the same shape |
+| in a turn of a `for` | a requirement of the loop's body (`Kernel.Body.requires`), on such a chain where it is under the turn's `if`s; and the kernel asks that the loop ran (`Req.ran` on the loop's first node) |
+
+What is still refused, each by `Ap.checked` and with a test of the
+refusal in `ReadTest.lean` where one was written (`filledIf`):
+
+- a `for` whose turn raises, itself on a side of an `if`, or inside
+  another turn's function. It would be `Req.ranIf`; none is made, and
+  `reqsRanOkA` reads none.
+- a `for` whose turn raises and that has no state.
+- a `throw` in a function called (`@[plain_fn]`) that keeps arrays.
+- a bound learned from a requirement on a side: only one at the top
+  gives a bound (`learnB`), so an array made after a `throw` under an
+  `if` has no length the reader knows.
+
+`Ap.run` did not change: it already raised wherever a `.req` stood.
+`Ap.comp` takes the tests it is under (`gd`), and `ArrPlain.lean`'s
+`Sound` says of each constructor two things where it said one: under
+its tests the run is the first failure of what it asks or else what
+follows, and where nothing fails the nodes are the values. `arr_plain`
+is stated as it was, 1,684 lines to 2,311.
+
+`exportArrays` prints a body's `Q` line and the kernel's `ran:`; it
+refused both.
+
+### The upper check
+
+`endsOkA` asked that neither body asks. It asks now that the copy's
+requirements are the source's, one for one under the map and with the
+same bytes (`reqsOkA`, which the kernel's requirements already went
+by), and `turn_same` and `applied_same` take the first failure from
+`fails_same`. For a kernel that asks that a loop ran there is
+`reqsRanOkA` with `arr_refine_ran`: the copy's node is the source's
+loop under the map by `sentOk`, the rule every plain node goes by, so
+it fails where the source's does (`failureAt_sent`).
+
+One thing is narrower than it could be. `LoopsKeep` says an array a
+loop keeps is, after the loop, the array before it, and of a loop that
+failed that is false (`Ended.arrs` of a failure is empty). So a body
+that asks is said to keep nothing: `endsOkA` holds the certificate to
+that (`keptOf K K.level` empty). The layer loses nothing by it. A
+kernel that reads, after a loop that may fail, an array the loop only
+read would: its copy could not name the array before the loop.
+
+The text `GenArr` writes did not change, so no artifact of `tests/` or
+`examples/` was written again. `arr_refine_ran` has no user until d-4b.
+
+### The optimizer: three things, none of them the layer's
+
+The layer was refused at first ("an entry with no test of its
+index"), then built 12 gas dearer on every path than it had to be.
+
+1. **A choice only a requirement reads does not lead its tests.**
+   `grouped` gives the choices on one test one branch, led by the
+   first. The requirement's chain came first, alone, and the state's
+   choices on the same test became a second group, so the read of
+   `pos[i+1]` was under neither. A choice read only by requirements
+   now waits for the first that gives a value.
+2. **A read kept on its side passes other reads.** `passes` held a
+   read of an array to its side only if nothing on memory lay between
+   it and its branch. Another `MLOAD` is nothing a read has to stay
+   behind.
+3. **A turn that keeps arrays is laid out in the source's order.**
+   `ordered` puts what a turn asks before the rest, the first asked
+   first. In such a turn the reader writes a requirement's nodes where
+   the source asks, under its tests, and moving them first took the
+   test of `pos[i+1]` before the read of `hash[i]`: four `SWAP`s a
+   turn, the pair's included (329.0 for 317.0). `Shared::of` gives
+   `ordered` no requirement for a body that keeps arrays.
+
+The question d-2d left ("with a requirement in the shared block the
+search took 170, the requirement after the join, for 167") has this
+answer for the layer: the plan has `BLOCK`, then `REQUIRE 36 5 : 33`
+and `REVERT 7` in it, once, and a pair's turn runs no `LT` and no
+`JUMPI` it did not run in the probe.
+
+### Measured
+
+A turn, `tools/turn.pl` on the calls of `make inputs` (`make turn`);
+the mix is the bar's.
+
+| | even | odd | pairs | mix | bytes |
+|---|---|---|---|---|---|
+| solc, the loop alone | | | | 434.1 | 434 |
+| the hand code (the bar) | | | | 337.4 | |
+| the probe, no `throw` (d-3, proved) | 351.9 | 347.9 | 317.0 | 348.2 | 384 |
+| the layer as written, first build | 375.9 | 376.9 | 329.0 | 373.5 | 416 |
+| **the layer as written, now** | 363.9 | 370.9 | 317.0 | **364.2** | 410 |
+
+The layer loses to the bar by 26.8 a turn on the mix, the probe by
+10.8: the requirement is 16.0 of it. One turn by opcode
+(`tools/one-turn.pl`, `make one`):
+
+| | gas | DUP | PUSH | JUMPI | SWAP | LT | JUMP | JUMPDEST |
+|---|---|---|---|---|---|---|---|---|
+| the probe, even | 353 | 20 | 20 | 5 | 11 | 2 | 1 | 6 |
+| the layer, even | 365 | 22 | 20 | 6 | 11 | 3 | 0 | 7 |
+| the probe, pairs | 317 | 19 | 18 | 4 | 8 | 2 | 1 | 3 |
+| the layer, pairs | 317 | 19 | 18 | 4 | 8 | 2 | 1 | 3 |
+
+The requirement is `JUMPDEST DUP9 DUP6 LT PUSH2 JUMPI`, 23 gas, where
+the witness is read; the even turn gives 11 of it back by a `JUMP`
+the new order does without, the odd turn none (370.9 for 347.9).
+
+The whole call, `evmrun diff` against `LayerOnly`:
+
+| | calls | reverting | solc | the layer | |
+|---|---|---|---|---|---|
+| `rand.txt` | 3,000 | 0 | 10,418 | 10,483 | 1.006, **loses** (the probe: 10,114) |
+| `short.txt` | 300 | 296 | 10,096 | 9,838 | 0.974 |
+
+`evmrun cost` on both files: the model agrees, 844 on the costlier
+path, a turn of the two loops 71 and 372; on `mix.txt` and the three
+files of one kind it fails, no call there taking the costlier path.
+
+All of it is measured; nothing here is an estimate.
+
+### What d-4b has to bring
+
+`GenArr.lean` refuses a body that asks in four places. The rules are
+there (`turn_asks`, `aturn_fails`, `arevert_sound`, `alast_asked` of
+`ArrLoop.lean`); what is not is the proof written for a turn that may
+fail, the mutants of that path, `reqsRanOkA` in the upper check's
+text, and then `layer_bytecode` with its `make tamper`.
+
+### Nothing else moved
+
+`make rerun` after the commits: every artifact of `tests/` and
+`examples/` is rebuilt byte for byte. `make heldout` passes on the artifacts
+there were, none rebuilt: `queries` 771 B and 0.387 to 0.417, `sort`
+932; losing, `cm31` 1.022, one of 224 B at 1.086 and the plain
+`sphincs` 1.18 to 1.74. The probe,
+rebuilt by this optimizer beside its artifact: the same five files.
+
+### The runs
+
+None was killed or stopped, and none passed a limit. Those that ended
+with an error, first: `adder lean` on the layer before the first
+layout rule (exit 1, a second: the refusal above); a script of two
+variants with a typing error in it (exit 1, nothing run); the first
+`make layer`, at `evmrun cost` on `mix.txt` (exit 2 after 89 seconds,
+the builds and both `diff`s done: the inputs were changed and `cost`
+run again by hand on five files); `RefineArr` once and `ReadTest` once
+before a correction each; six builds of `ArrPlain.lean` part of the
+way through its proof. Not under the watch: a handful of `adder lean
+--shapes 0` on the layer's graph with a print added to find the two
+layout rules, seconds each, nothing measured of them; the print is
+gone.
+
+| Run | Exit | Seconds | Peak, MB | Group, MB |
+|---|---|---|---|---|
+| `lake build Adder.DoArr` | 0 | 4 | 439 | 487 |
+| the layer's kernel read, its graph exported | 0 | 35, 7 | 1,235 | 1,262 |
+| `adder lean` on the layer with one shape, four times | 0 | 2 to 5 | 288 | 292 |
+| `adder lean` on the layer and two `diff`s, first build | 0 | 101 | 1,173 | 1,176 |
+| the same in the source's order | 0 | 75 | 1,052 | 1,053 |
+| `ArrPlain.lean`, eight builds, the last two whole | 1, then 0 | 4 to 6 | 920 | 974 |
+| `RefineArr`, then it with the reader and `Export` | 1, then 0 | 3, 18 | 1,582 | 1,639 |
+| `ReadTest`, twice | 1, then 0 | 24, 19 | 2,077 | 2,127 |
+| `make test` | 0 | 14 | 685 | 1,209 |
+| `make layer`, held out | 2 | 89 | 1,342 | 1,397 |
+| the probe rebuilt | 0 | 66 | 1,542 | 1,542 |
+| `make check`, two at a time | 0 | 612 | 2,872 | 7,652 |
+| `make rerun`, four at a time, after the commits | 0 | 482 | 2,109 | 2,628 |
+| `make heldout` | 0 | 194 | 2,685 | 4,911 |
+
 
 ## The first design, as it was written
 

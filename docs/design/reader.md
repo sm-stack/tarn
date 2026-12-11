@@ -687,4 +687,7 @@ do with it is in `control-flow.md` (a loop the code leaves).
 `arr_plain` (`ArrPlain.lean`). What is read, what is not, the figures
 and the gaps: `control-flow.md`, step c-3a, and "c-3a, completed" for
 what `f.link` must not make the kernel unfold. `Read.lean`'s header has
-the forms.
+the forms. A `throw` on a side of an `if` and in a turn of a `for`
+of such a function (d-4, 2026-12-11): `stark-verifier.md`, "The layer
+as written, built".
+
