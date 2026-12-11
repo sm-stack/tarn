@@ -147,8 +147,18 @@ def ahd : List (Array Nat) → Array Nat
 /-- Words and arrays bound from variable `d` on, in the order of their kinds. -/
 def bindL : List Bool → Nat → List Nat → List (Array Nat) → Trie Nat × Trie (Array Nat) → Trie Nat × Trie (Array Nat)
   | [], _, _, _, p => p
-  | false :: ks, d, ws, as, p => bindL ks (d + 1) ws.tail as (p.1.put (d + 1) d (nth ws 0), p.2)
+  | false :: ks, d, [], as, p => bindL ks (d + 1) [] as (p.1.put (d + 1) d 0, p.2)
+  | false :: ks, d, w :: ws, as, p => bindL ks (d + 1) ws as (p.1.put (d + 1) d w, p.2)
   | true :: ks, d, ws, as, p => bindL ks (d + 1) ws as.tail (p.1, p.2.put (d + 1) d (ahd as))
+
+/-- A word's variable is bound to the word itself, not to a place in the
+    list: Lean's kernel, holding the function to its body, unfolds the
+    taller of two terms first, and a lookup left standing is shorter than
+    any arithmetic of the function's. -/
+theorem bindL_word (ks : List Bool) (d : Nat) (ws : List Nat) (as : List (Array Nat))
+    (p : Trie Nat × Trie (Array Nat)) :
+    bindL (false :: ks) d ws as p = bindL ks (d + 1) ws.tail as (p.1.put (d + 1) d (nth ws 0), p.2) := by
+  cases ws <;> rfl
 
 /-- A tuple bound from variable `d` on. -/
 def bindS (ks : List Bool) (d : Nat) (s : StK ks) (p : Trie Nat × Trie (Array Nat)) : Trie Nat × Trie (Array Nat) :=
@@ -195,10 +205,10 @@ def Ap.run (μ : Nat) (cd : Call) (F : AFns) :
   | .ret vals, c, ac, _, _, K => K vals c ac
   | .word d o rest, c, ac, r, α, K => rest.run μ cd F (c.put (d + 1) d (o.den μ cd c ac r)) ac r α K
   | .arr d o rest, c, ac, r, α, K => rest.run μ cd F c (ac.put (d + 1) d (o.den μ cd c ac r)) r α K
-  | .req orElse t data rest, c, ac, r, α, K =>
-    cond orElse
-      (@_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (rest.run μ cd F c ac r α K) (.error data))
-      (@_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (.error data) (rest.run μ cd F c ac r α K))
+  | .req true t data rest, c, ac, r, α, K =>
+    @_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (rest.run μ cd F c ac r α K) (.error data)
+  | .req false t data rest, c, ac, r, α, K =>
+    @_root_.ite _ (t.holds μ cd c r) (t.dec μ cd c r) (.error data) (rest.run μ cd F c ac r α K)
   | .join t a b ks at_ rest, c, ac, r, α, K =>
     let K' := fun (vals : List Val) (c1 : Trie Nat) (a1 : Trie (Array Nat)) =>
       rest.run μ cd F (bindS ks at_ (packV μ cd ks vals c1 a1 r) (c, ac)).1

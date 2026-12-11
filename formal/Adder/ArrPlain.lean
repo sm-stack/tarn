@@ -499,8 +499,10 @@ theorem packV_parts (c : Trie Nat) (ac : Trie (Array Nat)) (r : Nat) : ∀ (vs :
 theorem bindL_ext : ∀ (ks : List Bool) (d : Nat) (ws : List Nat) (as : List (Array Nat))
     (p : Trie Nat × Trie (Array Nat)) (lim : Nat), lim ≤ d → Ext lim p.1 (bindL ks d ws as p).1
   | [], _, _, _, _, _, _ => Ext.refl _ _
-  | false :: ks, d, ws, as, p, lim, h =>
-    (Ext.put lim p.1 (nth ws 0) h).trans (bindL_ext ks (d + 1) ws.tail as _ lim (Nat.le_succ_of_le h)) (Nat.le_refl _)
+  | false :: ks, d, ws, as, p, lim, h => by
+    rw [bindL_word]
+    exact (Ext.put lim p.1 (nth ws 0) h).trans (bindL_ext ks (d + 1) ws.tail as _ lim (Nat.le_succ_of_le h))
+      (Nat.le_refl _)
   | true :: ks, d, ws, as, _, lim, h => bindL_ext ks (d + 1) ws as.tail _ lim (Nat.le_succ_of_le h)
 
 theorem bind_tied {V : List Nat} {A : List (List Nat)} : ∀ (ks : List Bool) (d : Nat) (iw ia wv : List Nat)
@@ -852,10 +854,10 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : 
     cases orElse with
     | false =>
       have hh : t.holds μ cd ctx r := hwd.2.1 hp
-      simp only [Ap.run, cond_false, if_pos hh]
+      simp only [Ap.run, if_pos hh]
     | true =>
       have hh : ¬ t.holds μ cd ctx r := hwd.1.1 hp
-      simp only [Ap.run, cond_true, if_neg hh]
+      simp only [Ap.run, if_neg hh]
   · rw [fails_pos data _ (fun h => hp (hat_.symm.trans h))]
     have hn : ¬ (cond orElse (Cnd.not t) t).holds μ cd ctx r := by
       cases orElse with
@@ -874,12 +876,12 @@ theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : 
     cases orElse with
     | false =>
       have hh : ¬ t.holds μ cd ctx r := fun hh => hp (hwd.2.2 hh)
-      simp only [Ap.run, cond_false, if_neg hh]
+      simp only [Ap.run, if_neg hh]
       exact h1
     | true =>
       have hh : t.holds μ cd ctx r :=
         @Decidable.byContradiction _ (t.dec μ cd ctx r) fun hnn => hp (hwd.1.2 hnn)
-      simp only [Ap.run, cond_true, if_pos hh]
+      simp only [Ap.run, if_pos hh]
       exact h1
 
 theorem packV_parts' {ks : List Bool} {vs : List Val} (h : kinds vs = ks) (c : Trie Nat) (ac : Trie (Array Nat)) (r : Nat) :
@@ -1221,7 +1223,7 @@ theorem bindL_above : ∀ (ks : List Bool) (d : Nat) (ws : List Nat) (as : List 
     (p : Trie Nat × Trie (Array Nat)) (x : Nat), d + ks.length ≤ x → (bindL ks d ws as p).1.get x = p.1.get x
   | [], _, _, _, _, _, _ => rfl
   | false :: ks, d, ws, as, p, x, h => by
-      rw [bindL, bindL_above ks (d + 1) ws.tail as _ x (by simp only [List.length_cons] at h; omega)]
+      rw [bindL_word, bindL_above ks (d + 1) ws.tail as _ x (by simp only [List.length_cons] at h; omega)]
       exact Trie.get_put_other _ _ _ _ _ (by simp only [List.length_cons] at h; omega)
   | true :: ks, d, ws, as, p, x, h => by
       rw [bindL, bindL_above ks (d + 1) ws as.tail _ x (by simp only [List.length_cons] at h; omega)]

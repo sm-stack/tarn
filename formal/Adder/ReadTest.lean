@@ -1157,6 +1157,28 @@ example (cd : Call) : sums.kernel.outcome cd = Outcome.of (sums cd (cd 4) (cd 36
 #guard_msgs in
 #print axioms sums.outcome
 
+/-- A shift in a requirement and in what a function is called on: Lean's
+    kernel holds the function to its body without unfolding either (it
+    did, counting 2^32 down, while the requirement stood under a `cond`
+    and a parameter was bound to a place in a list). -/
+@[plain_fn] def next (a : Nat) : May Nat := do
+  return wadd a 1
+
+def shifted (cd : Call) (_ n : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  let mut a := Array.replicate n 0
+  a := a.set! 0 n
+  if wshl 32 (cd 68) = 0 then throw [7]
+  let x ← next (wshl 32 (cd 100))
+  return [x, a.size]
+
+set_option adder.kernelSeconds 20 in
+plain_kernel shifted
+
+/-- info: 'Adder.ReadTest.shifted.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms shifted.outcome
+
 /-- An array made in a loop. -/
 def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
   let mut a := Array.replicate n 0
