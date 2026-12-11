@@ -11,10 +11,12 @@ its `i` is the count less the turns left; a function takes and gives
 both. Each variable is named by the number the reader gave it.
 
 What it does not do: field arithmetic and a hash of bytes of words are
-not read here (`ecomp` refuses them); a requirement stands outside every
-`if`, `for` and function, and so does a new array, whose length must
-have a bound below 2^256 by a requirement before it; a `for` that reads
-its `i` has a count with such a bound.
+not read here (`ecomp` refuses them); a function a body calls asks
+nothing; a `for` whose turn asks stands outside every `if`, `for` and
+function, has a state, and its turn asks only of nodes; a new array
+stands outside every `if`, `for` and function, and its length must have
+a bound below 2^256 by a requirement before it; a `for` that reads its
+`i` has a count with such a bound.
 -/
 import Adder.Do
 import Adder.KernelProps
@@ -429,52 +431,108 @@ def fnAt : FnTable → Nat → Option (Nat × List Bool × List Bool)
   | a :: _, 0 => some a
   | _ :: l, i + 1 => fnAt l i
 
+/-- What a body asks. Where `run` is none, that node `k` is not zero, and
+    `data` where it is. Else that a loop did not fail: `k` is a node of
+    it, and `run` its body, its count and what it starts from. -/
+structure AReq where
+  k : Nat
+  data : List Nat
+  run : Option (Nat × Nat × List Nat × List Nat)
+
+def AReq.req (q : AReq) : Kernel.Req :=
+  match q.run with
+  | none => .nonzero q.k q.data []
+  | some _ => .ran q.k
+
+/-- No requirement is of a loop. -/
+def allNz : List AReq → Bool
+  | [] => true
+  | q :: l => q.run.isNone && allNz l
+
+/-- Each requirement of a loop names a node of that loop. -/
+def ransOk (g : List Kernel.Node) : List AReq → Bool
+  | [] => true
+  | q :: l =>
+    (match q.run with
+      | none => true
+      | some (b, c, i, a) =>
+        match Kernel.nodeAt g q.k with
+        | some (.loop b' c' i' a' _) => decide (b' = b) && decide (c' = c) && decide (i' = i) && decide (a' = a)
+        | _ => false) && ransOk g l
+
+/-- A requirement under the tests of the `if`s around it, the innermost
+    first, each with the side taken: node `cur` where each test is as its
+    side says, and else node `one`, which is 1. The nodes, the first of
+    them node `pos`, and the node that is asked. -/
+def gchain (one : Nat) : List (Nat × Bool) → Nat → Nat → List Kernel.Node × Nat
+  | [], cur, _ => ([], cur)
+  | (c, y) :: g, cur, pos =>
+    ((cond y (Kernel.Node.ite c cur one) (Kernel.Node.ite c one cur)) :: (gchain one g pos (pos + 1)).1,
+      (gchain one g pos (pos + 1)).2)
+
+/-- The same from node `n` on, the 1 first; nothing where no test is around. -/
+def gcomp (gd : List (Nat × Bool)) (q n : Nat) : List Kernel.Node × Nat :=
+  match gd with
+  | [] => ([], q)
+  | _ :: _ => (.num 1 :: (gchain n gd q (n + 1)).1, (gchain n gd q (n + 1)).2)
+
 /-- A body as nodes: whether it is compiled, the nodes, the bodies of its
     loops, what it asks, and the nodes of what it gives. -/
 structure AFlat where
   ok : Bool
   nodes : List Kernel.Node
   bodies : List Kernel.Body
-  reqs : List (Nat × List Nat)
+  reqs : List AReq
   ws : List Nat
   as : List Nat
 
-/-- `top`: outside every `if`, `for` and function. `cnt`: the variable
-    that holds the count of the `for` this is a turn of, where it reads
-    its `i`. `B`: what bounds the variables. `tp`: every variable bound
-    so far is below it. `nb`: the number of the next body. `ci`, `ai`:
-    the nodes of the words and of the arrays. `sz`: the parameter that
-    is the turns left. `n`: the number of the next node. -/
+/-- `gd`: the tests of the `if`s around, the innermost first, each with
+    the side this is on. `top`: outside every `if`, `for` and function.
+    `cnt`: the variable that holds the count of the `for` this is a turn
+    of, where it reads its `i`. `B`: what bounds the variables. `tp`:
+    every variable bound so far is below it. `nb`: the number of the next
+    body. `ci`, `ai`: the nodes of the words and of the arrays. `sz`: the
+    parameter that is the turns left. `n`: the number of the next node.
+
+    A requirement on a side of an `if` is asked under the tests around it
+    (`gcomp`), and a bound is learned only from one outside every `if`. A
+    `for` whose turn asks is a loop that may fail: its body has the
+    turn's requirements, and the kernel asks that it ran, outside every
+    `if`, `for` and function. -/
 def Ap.comp (fm : FnTable) :
-    Ap → Bool → Option Nat → Trie Nat → Nat → Nat → Trie Nat → Trie Nat → Nat → Nat → AFlat
-  | .ret vals, _, _, _, _, _, ci, ai, sz, n =>
+    Ap → List (Nat × Bool) → Bool → Option Nat → Trie Nat → Nat → Nat → Trie Nat → Trie Nat → Nat → Nat → AFlat
+  | .ret vals, _, _, _, _, _, _, ci, ai, sz, n =>
     let rv := vcomp vals ci ai sz n
     ⟨rv.ok, rv.nodes, [], [], rv.ws, rv.as⟩
-  | .word d o rest, top, cnt, B, tp, nb, ci, ai, sz, n =>
+  | .word d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ro := wcomp cnt ci ai sz n o
-    let f := rest.comp fm top cnt (bput B d (o.hi B)) (d + 1) nb (ci.put (d + 1) d ro.at_) ai sz (n + ro.nodes.length)
+    let f := rest.comp fm gd top cnt (bput B d (o.hi B)) (d + 1) nb (ci.put (d + 1) d ro.at_) ai sz (n + ro.nodes.length)
     ⟨decide (tp ≤ d) && ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as⟩
-  | .arr d o rest, top, cnt, B, tp, nb, ci, ai, sz, n =>
+  | .arr d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ro := acomp top B ci ai sz n o
-    let f := rest.comp fm top cnt B tp nb ci (ai.put (d + 1) d ro.at_) sz (n + ro.nodes.length)
+    let f := rest.comp fm gd top cnt B tp nb ci (ai.put (d + 1) d ro.at_) sz (n + ro.nodes.length)
     ⟨ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as⟩
-  | .req orElse t data rest, top, cnt, B, tp, nb, ci, ai, sz, n =>
+  | .req orElse t data rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp (cond orElse t.word t.nword) ci sz n
-    let f := rest.comp fm top cnt (learnB (cond orElse (.not t) t) B tp) tp nb ci ai sz (n + rc.nodes.length)
-    ⟨top && rc.ok && f.ok, rc.nodes ++ f.nodes, f.bodies, (rc.at_, data) :: f.reqs, f.ws, f.as⟩
-  | .join t a b ks at_ rest, top, cnt, B, tp, nb, ci, ai, sz, n =>
+    let gc := gcomp gd rc.at_ (n + rc.nodes.length)
+    let f := rest.comp fm gd top cnt (cond top (learnB (cond orElse (.not t) t) B tp) B) tp nb ci ai sz
+      (n + rc.nodes.length + gc.1.length)
+    ⟨(!top || gd.isEmpty) && rc.ok && f.ok && decide (rc.at_ < n + rc.nodes.length),
+      rc.nodes ++ (gc.1 ++ f.nodes), f.bodies, ⟨gc.2, data, none⟩ :: f.reqs, f.ws, f.as⟩
+  | .join t a b ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp t.word ci sz n
-    let fa := a.comp fm false cnt .nil tp nb ci ai sz (n + rc.nodes.length)
-    let fb := b.comp fm false cnt .nil tp (nb + fa.bodies.length) ci ai sz (n + rc.nodes.length + fa.nodes.length)
+    let fa := a.comp fm ((rc.at_, true) :: gd) false cnt .nil tp nb ci ai sz (n + rc.nodes.length)
+    let fb := b.comp fm ((rc.at_, false) :: gd) false cnt .nil tp (nb + fa.bodies.length) ci ai sz
+      (n + rc.nodes.length + fa.nodes.length)
     let n3 := n + rc.nodes.length + fa.nodes.length + fb.nodes.length
     let p := bindI ks at_ (List.range' n3 (nF ks)) (List.range' (n3 + nF ks) (nT ks)) (ci, ai)
-    let f := rest.comp fm top cnt B (at_ + ks.length) (nb + fa.bodies.length + fb.bodies.length) p.1 p.2 sz
+    let f := rest.comp fm gd top cnt B (at_ + ks.length) (nb + fa.bodies.length + fb.bodies.length) p.1 p.2 sz
       (n3 + nF ks + nT ks)
-    ⟨decide (tp ≤ at_) && rc.ok && fa.ok && fb.ok && fa.reqs.isEmpty && fb.reqs.isEmpty &&
+    ⟨decide (tp ≤ at_) && rc.ok && fa.ok && fb.ok && decide (rc.at_ < n + rc.nodes.length) &&
         decide (kinds a.rets = ks) && decide (kinds b.rets = ks) && f.ok,
       rc.nodes ++ (fa.nodes ++ (fb.nodes ++ ((ites rc.at_ fa.ws fb.ws ++ aites rc.at_ fa.as fb.as) ++ f.nodes))),
-      fa.bodies ++ (fb.bodies ++ f.bodies), f.reqs, f.ws, f.as⟩
-  | .loop count ks init cw wc ca body at_ rest, top, cnt, B, tp, nb, ci, ai, sz, n =>
+      fa.bodies ++ (fb.bodies ++ f.bodies), fa.reqs ++ (fb.reqs ++ f.reqs), f.ws, f.as⟩
+  | .loop count ks init cw wc ca body at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let cws := cwAll count cw wc
     let rc := ecomp count ci sz n
     let ri := vcomp init ci ai sz (n + rc.nodes.length)
@@ -485,27 +543,31 @@ def Ap.comp (fm : FnTable) :
     let pb := bindI ks 0 (List.range' 0 (nF ks)) (List.range' nW (nT ks))
       (puts .nil ks.length (List.range' (nF ks) cws.length),
         puts .nil (ks.length + cws.length) (List.range' (nW + nT ks) ca.length))
-    let fb := body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil
+    let fb := body.comp fm [] false (cond wc (some (ks.length + cw.length)) none) .nil
       (ks.length + cws.length + ca.length) nb pb.1 pb.2 nW (nW + nA)
     let bd : Kernel.Body :=
       ⟨prelude nW nA ++ fb.nodes, fb.ws.tail ++ List.range' (nF ks) cws.length,
-        fb.as ++ List.range' (nW + nT ks) ca.length, [], cond (zeroFlag body.rets) none (some (nth fb.ws 0))⟩
+        fb.as ++ List.range' (nW + nT ks) ca.length, fb.reqs.map AReq.req,
+        cond (zeroFlag body.rets) none (some (nth fb.ws 0))⟩
     let b := nb + fb.bodies.length
     let n4 := n + rc.nodes.length + ri.nodes.length + rw.nodes.length
     let p := bindI ks at_ (List.range' n4 (nF ks)) (List.range' (n4 + nF ks) (nT ks)) (ci, ai)
-    let f := rest.comp fm top cnt B (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks)
-    ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok && fb.reqs.isEmpty &&
+    let f := rest.comp fm gd top cnt B (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks)
+    let ask : List AReq :=
+      cond fb.reqs.isEmpty [] [⟨n4, [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
+    ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&
+        (allNz fb.reqs && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,
       rc.nodes ++ (ri.nodes ++ (rw.nodes ++
         (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.word j)) ++
           (List.range' 0 (nT ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.arr j))) ++
             f.nodes))),
-      fb.bodies ++ (bd :: f.bodies), f.reqs, f.ws, f.as⟩
-  | .call g args ks at_ rest, top, cnt, B, tp, nb, ci, ai, sz, n =>
+      fb.bodies ++ (bd :: f.bodies), ask ++ f.reqs, f.ws, f.as⟩
+  | .call g args ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ra := vcomp args ci ai sz n
     let n1 := n + ra.nodes.length
     let p := bindI ks at_ (List.range' n1 (nF ks)) (List.range' (n1 + nF ks) (nT ks)) (ci, ai)
-    let f := rest.comp fm top cnt B (at_ + ks.length) nb p.1 p.2 sz (n1 + nF ks + nT ks)
+    let f := rest.comp fm gd top cnt B (at_ + ks.length) nb p.1 p.2 sz (n1 + nF ks + nT ks)
     match fnAt fm g with
     | some (b, pk, rk) =>
       ⟨decide (tp ≤ at_) && ra.ok && decide (kinds args = pk) && decide (ks = rk) && f.ok,
@@ -520,22 +582,24 @@ def fnsComp : List (List Bool × Ap) → FnTable → List Kernel.Body → Bool �
   | [], fm, Bs, ok => (fm, Bs, ok)
   | (pk, body) :: l, fm, Bs, ok =>
     let p := bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) (.nil, .nil)
-    let fb := body.comp fm false none .nil pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
+    let fb := body.comp fm [] false none .nil pk.length Bs.length p.1 p.2 (nF pk) (nF pk + nT pk)
     fnsComp l (fm ++ [(Bs.length + fb.bodies.length, pk, kinds body.rets)])
       (Bs ++ (fb.bodies ++ [⟨prelude (nF pk) (nT pk) ++ fb.nodes, fb.ws, fb.as, [], none⟩]))
       (ok && fb.ok && fb.reqs.isEmpty)
 
 /-- The body after its functions, compiled. -/
 def Ap.flat (fns : List (List Bool × Ap)) (p : Ap) : AFlat :=
-  p.comp (fnsComp fns [] [] true).1 true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 0
+  p.comp (fnsComp fns [] [] true).1 [] true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 0
 
 /-- The kernel of a `do` function that keeps arrays. -/
 def Ap.kernel (μ : Nat) (fns : List (List Bool × Ap)) (p : Ap) : Kernel.Compiled :=
   ⟨(p.flat fns).nodes, (p.flat fns).ws, (fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies,
-    (p.flat fns).reqs.map fun q => .nonzero q.1 q.2 [], μ⟩
+    (p.flat fns).reqs.map AReq.req, μ⟩
 
-/-- The compiler refused nothing, and the body gives words. -/
+/-- The compiler refused nothing, the body gives words, and what it asks
+    of a loop names the loop. -/
 def Ap.checked (fns : List (List Bool × Ap)) (p : Ap) : Bool :=
-  (fnsComp fns [] [] true).2.2 && (p.flat fns).ok && (p.flat fns).as.isEmpty
+  (fnsComp fns [] [] true).2.2 && (p.flat fns).ok && (p.flat fns).as.isEmpty &&
+    ransOk (p.flat fns).nodes (p.flat fns).reqs
 
 end Adder

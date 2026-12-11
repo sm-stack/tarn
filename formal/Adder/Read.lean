@@ -86,9 +86,13 @@ the checker of the code forgets one that a loop or a call does not take.
 A `for` over `[0:8]`, its count written out, is read like one over
 `[0:n]`, and `keccakOf` like anywhere.
 Not read of such a function: field arithmetic,
-Nat's arithmetic but the `i` of a `for`, a `throw` or a new
-array in a loop or a function, a call in a side of an `if`, an array a
-function takes and does not return, and `plain_kernel f called`.
+Nat's arithmetic but the `i` of a `for`, a new array in a loop or a
+function, a `throw` in a function another calls, in a `for` on a side
+of an `if`, or as all a side of an `if` does after it binds, a call in
+a side of an `if`, an array a function takes and does not return, and
+`plain_kernel f called`. A `throw` in a turn of a `for`, under its
+`if`s or not, is a requirement of the turn's body, asked under the
+tests around it, and the kernel asks that the loop ran (`DoArr.lean`).
 
 `for i in [0:n]` in such a function is a loop of the kernel: `counted`
 writes the function once more with each `for` as `loopExc` of its body
@@ -1356,9 +1360,9 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
       vals ks.toList #[] next.appArg!
   let inner ← get
   for item in inner.items do
-    if item matches .throwIf .. | .afor .. then
-      fail <| "a turn of a `for` of a function that keeps arrays binds, calls and joins the sides of an `if`: " ++
-        "it does not raise, and a loop inside it is one in a function it calls"
+    if item matches .afor .. then
+      fail <| "a turn of a `for` of a function that keeps arrays binds, calls, raises and joins the sides of " ++
+        "an `if`: a loop inside it is one in a function it calls"
   -- The words taken from outside, the count last where the turn reads its `i`.
   let wc := inner.indexed
   let all := (List.range inner.carried.size).toArray
@@ -2201,7 +2205,8 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     throwError "the reader read {shown} as a body that does not pass `Ap.checked` (DoArr.lean). {""
       }A function that keeps arrays has no field arithmetic; makes an array {""
       }(`Array.replicate`) outside every `if`, `for` and function, its length below 2^256 by a requirement {""
-      }before it (`if n ≥ 2 ^ 32 then throw ...`); raises outside them too; and a `for` that reads its `i` {""
+      }before it (`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for` {""
+      }only where the `for` is outside every `if` and has a state; and a `for` that reads its `i` {""
       }has a count so bounded"
   elabCommand (← `(set_option maxRecDepth 1000000 in
     kernel_rfl $link : ∀ $cd : Adder.Call,

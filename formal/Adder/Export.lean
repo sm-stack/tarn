@@ -173,8 +173,9 @@ def exportArrayNode : Kernel.Node → Except String String
   | n => exportKernelNode n
 
 /-- Print a kernel that keeps arrays for the optimizer: a body's arrays
-    after a turn on an `AN` line before its `N`. Its bodies ask nothing,
-    and it asks only that nodes be nonzero. -/
+    after a turn on an `AN` line before its `N`. A body asks only that
+    nodes be nonzero, with fixed bytes; the kernel may also ask that a
+    loop did not fail (`ran:`), or that under a node (`ranif:`). -/
 def exportArrays (k : Kernel.Compiled) : IO Unit := do
   let put (n : Kernel.Node) : IO Unit :=
     match exportArrayNode n with
@@ -183,18 +184,24 @@ def exportArrays (k : Kernel.Compiled) : IO Unit := do
   if k.modulus != Compiled.empty.modulus then
     IO.println s!"P {hexDigits k.modulus}"
   for b in k.bodies do
-    unless b.requires.isEmpty do throw (IO.userError "a body that keeps arrays and asks is not laid out")
+    if Kernel.upReqs (Kernel.downReqs b.requires) != b.requires then
+      throw (IO.userError "the graph text has no line for a body that asks beyond nodes that are nonzero")
     IO.println "B"
     for n in b.nodes do put n
+    unless b.requires.isEmpty do IO.println ("Q " ++ " ".intercalate ((Kernel.downReqs b.requires).map askText))
     if let some s := b.stop then IO.println s!"stop {s}"
     if !b.anext.isEmpty then IO.println ("AN " ++ " ".intercalate (b.anext.map toString))
     IO.println ("N " ++ " ".intercalate (b.next.map toString))
   for n in k.nodes do put n
   IO.println ("O " ++ " ".intercalate (k.outs.map toString))
-  if Kernel.upReqs (Kernel.downReqs k.requires) != k.requires then
-    throw (IO.userError "the graph text has no line for what a kernel that keeps arrays asks beyond nodes that are nonzero")
-  let asks := (Kernel.downReqs k.requires).map askText
-  if !asks.isEmpty then IO.println ("Q " ++ " ".intercalate asks)
+  let mut asks := #[]
+  for q in k.requires do
+    match q with
+    | .nonzero r data [] => asks := asks.push (askText (r, data))
+    | .ran r => asks := asks.push s!"ran:{r}"
+    | .ranIf g r => asks := asks.push s!"ranif:{g}:{r}"
+    | _ => throw (IO.userError "the graph text has no line for a requirement that reverts with the words of nodes")
+  if !asks.isEmpty then IO.println ("Q " ++ " ".intercalate asks.toList)
 
 /-- Print a contract for the optimizer: each function's selector on an `X`
     line, then the function as `exportGraph` prints it. -/

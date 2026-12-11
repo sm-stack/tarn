@@ -1200,6 +1200,56 @@ plain_kernel drawn
 #guard_msgs in
 #print axioms drawn.outcome
 
+/-- A `throw` in a turn of a `for` of a function that keeps an array, at
+    the turn's top and on a side of an `if`: each is a requirement of the
+    loop's body, the one on a side asked only where the tests around it
+    come out its way (`gcomp`), and the kernel asks that the loop ran. -/
+def filled (cd : Call) (_ n lim : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  let mut a := Array.replicate n 0
+  let mut acc := 0
+  for i in [0:n] do
+    let w := cd (wadd 100 (wmul 32 i))
+    if w = 0 then throw [1]
+    if w < lim then
+      acc := wadd acc w
+    else
+      if wand w 1 = 0 then throw [2, 3]
+      acc := wadd acc 1
+    a := a.set! i acc
+  return [acc, a.size]
+
+plain_kernel filled
+
+example (cd : Call) : filled.kernel.outcome cd = Outcome.of (filled cd (cd 4) (cd 36) (cd 68)) :=
+  filled.outcome cd
+
+/-- info: 'Adder.ReadTest.filled.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms filled.outcome
+
+example : filled.kernel.bodies.map (·.requires) = [[.nonzero 10 [1] [], .nonzero 16 [2, 3] []]] ∧
+    filled.kernel.requires = [.nonzero 4 [] [], .ran 8] := by decide
+
+/-- A `for` whose turn raises, on a side of an `if`: not read. -/
+def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  let mut a := Array.replicate n 0
+  if lim < 5 then
+    for i in [0:n] do
+      if cd (wadd 100 (wmul 32 i)) = 0 then throw [1]
+      a := a.set! i lim
+  return [a.size]
+
+/-- error: the reader read Adder.ReadTest.filledIf as a body that does not pass `Ap.checked` (DoArr.lean). A function
+that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
+outside every `if`, `for` and function, its length below 2^256 by a requirement before it
+(`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for`
+only where the `for` is outside every `if` and has a state; and a `for` that reads its `i`
+has a count so bounded -/
+#guard_msgs (whitespace := lax) in
+plain_kernel filledIf
+
 /-- An array made in a loop. -/
 def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
   let mut a := Array.replicate n 0
@@ -1210,8 +1260,9 @@ def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
 /-- error: the reader read Adder.ReadTest.madeIn as a body that does not pass `Ap.checked` (DoArr.lean). A function
 that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
 outside every `if`, `for` and function, its length below 2^256 by a requirement before it
-(`if n ≥ 2 ^ 32 then throw ...`); raises outside them too; and a `for` that reads its `i` has a
-count so bounded -/
+(`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for`
+only where the `for` is outside every `if` and has a state; and a `for` that reads its `i`
+has a count so bounded -/
 #guard_msgs (whitespace := lax) in
 plain_kernel madeIn
 
