@@ -81,6 +81,10 @@ pub struct Options {
     /// How deep a swap goes where values are sent to memory: 16, the
     /// deepest there is, unless a measurement asks for less.
     pub reach: usize,
+    /// Whether each loop's state is tried in other orders than the
+    /// source's, and its operations at other places (`Shape`): off, one
+    /// layout of each loop is made, which bounds the time of a build.
+    pub shapes: bool,
     /// Where in memory the first array of a kernel that keeps arrays
     /// lies: past the code's own memory, which `emit_structured` finds by
     /// laying the kernel out once before. 0 where it keeps none.
@@ -89,7 +93,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, array_base: 0 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0 }
     }
 }
 

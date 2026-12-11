@@ -56,6 +56,8 @@
 //! and --again N: a build is made once more with no copy of a value read
 //! for the last time where its search looked at no more than N million
 //! layouts (20 unless given, 0 for never).
+//! and --shapes 0: one layout of each loop, its state in the source's
+//! order, and no other tried: a build of bounded time.
 //! and --runs N, the calls the contract is expected to get (500 unless
 //! given): the more, the less a byte of code counts against a unit of gas.
 
@@ -963,6 +965,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--spill" => opt.spill = value,
             "--places" => opt.places = value,
             "--reach" => opt.reach = value,
+            "--shapes" => opt.shapes = value != 0,
             "--land" => opt.land = value != 0,
             "--fall-cheap" => opt.fall_cheap = value != 0,
             "--turns" => opt.turns = value as u64,
