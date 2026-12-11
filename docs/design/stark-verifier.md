@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 372.8, built by the default search and not proved (d-2 to d-2c, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 348.2, built by the default search and not proved (d-2 to d-2d, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -2421,6 +2421,198 @@ None was killed or stopped; all under the watch.
 The array tests and the held-out two were built by the binary
 before the unit tests were added, which changed no line outside
 them; the probe and the rerun are of the last.
+
+## One block for two tests (d-2d), 2026-12-11
+
+`src/codegen/structured.rs` and one function of `src/arrays.rs`;
+nothing of `formal/`, no committed artifact written, `evmrun` as
+it was. Nothing is proved
+here, and what is built has two lines of a plan no checker reads
+yet. This is the last stage that changes `src/` alone: d-3 and d-4
+take the source as written.
+
+### What is laid out
+
+A test cut in two (d-2) has one value on two of its three ways.
+Where either test is enough that is `Ite(a, s, Ite(b, s, r))`, the
+value `s` on the taken side of both; where both must hold it was
+`Ite(a, Ite(b, r, s), s)`, and `choice` (`arrays.rs`) now writes
+that the same way round, each test for not holding: `Ite(not a, s,
+Ite(not b, s, r))`, where `not` of an ISZERO is what it is the
+ISZERO of, and else an ISZERO, 3 gas. `sides` gave what computes
+`s` to no arm, so it was computed before the first test, on every
+way, or twice. Now:
+
+- `shared_pairs` finds the branches two and two: each choice of the
+  first has on its other side a choice of the second that nothing
+  else reads, with the same value on the side taken. No branch is
+  in two pairs.
+- `sides` gives what only those taken sides reach to the first's
+  taken region: the block.
+- `fork`, at the first test, keeps what the block reads alive
+  through the second test, lays the second test and its other side,
+  then the second's taken side just before the block, so that it
+  falls into it, and the block at one JUMPDEST. The first test's
+  JUMPI goes to that JUMPDEST.
+- The two come to the block with one stack, name for name: the
+  second test's way is settled to the layout of the first's. Where
+  the first's stack holds a value the block does not read and the
+  second's way has used, the layout is the stack without it: the
+  first's way drops it and jumps over the second's start.
+- The block is laid out with neither test known: a read held to a
+  bound that needs either is refused there, and the kernel is laid
+  out as before.
+
+`emit_laid` builds each layout both ways and keeps the plain one
+only where its costlier path is cheaper. The block is not tried
+with `late`, `needed` or a jump by a table.
+
+Not shared: two tests that are no cut of `bounds` with the value on
+the other side of both, or on the taken side of one and the other
+side of the other (a choice in a choice written so in the source,
+with no array behind it: nothing turns it); and a third test that
+leads to the same value. They are laid out as before.
+
+A cut where both must hold, by a run: an array of n entries, and
+where word 0x20 is below n and the entry there is word 0x40 that
+word, else the square of word 0x60 more than it. 82 bytes, one MUL
+in the code, `INTO` and `BLOCK` in its plan; `evmrun cost` on 4,000
+calls agrees, all 4 ways taken, 154 on the costlier. No kernel of
+`tests/` or held out has such a cut: this and the unit tests are
+its only users.
+
+### A requirement in the block
+
+A requirement under both tests is a required `Ite` on each, and is
+a pair like any other: it is tested once, inside the block, and its
+REVERT lies once in the code. The price is right by one mark. The
+second test's mark says how much less its taken side costs than the
+other up to the block's end, and the first's the same of its own;
+a call that fails in the block has paid, up to the REVERT, what the
+way it came by costs to the block and what the block costs to the
+test, and the first is what the marks of the sides already say. So
+`revert <at> <upto> <tail>` is one line, `upto` by the first
+test's way, and `evmrun cost` reads it as it reads any other.
+Nothing of `evmrun` changed.
+
+Checked by a run, not only by the model: the kernel of the unit
+test (two words tested, a third squared or one more, a fourth it
+must be below), its layout with the requirement inside the block
+written out from the test and held to its file by `evmrun cost` on
+4,000 calls with the tested words 0 or 1: 2,381 return, 1,619
+revert, each at the price of the way it took, all 8 ways taken,
+167 on the costlier path. The same kernel through `adder lean`
+keeps another layout, 170, where the block computes what is
+required and the test lies after the sides meet; its file agrees
+too. Why the search keeps the dearer was not looked into: the
+layout with the choices of one test as one branch goes in only
+where no way is dearer, a failing one included.
+
+### The plan's two lines
+
+For d-3, and no more than it needs:
+
+```
+FORK a ...          the first test
+ELSE
+FORK b ...          the second
+ELSE
+SEG ...             neither holds
+THEN
+SEG n :             b holds: to the block's stack
+INTO                and on into the block of the FORK around
+JOIN ...
+THEN
+[SEG n : ]          a holds, where its stack has more: dropped
+BLOCK               the JUMPDEST both come to, with one stack
+...                 the block
+JOIN ...
+```
+
+`INTO` ends the taken side of the inner `FORK` in place of that
+side's own code; the inner `JOIN` then names what the other side
+and the block leave. `BLOCK` is the place the checker has two
+states for and must find equal: the rule to prove is that of
+sides meeting, said of a place inside a side. It needs a second
+user under `tests/` beside the layer.
+
+### Measured
+
+`make -C .context/heldout/stwo/merkle turn`; the probe by the
+default search, 384 bytes (397).
+
+| A turn | even | odd | pairs | the mix |
+|---|---|---|---|---|
+| `LayerOnly` (solc) | 446.9 | 431.9 | 363.0 | 434.1 |
+| `hot/merkle-jump.hex`, the bar | 348.1 | 335.1 | 291.0 | 337.4 |
+| `hot/merkle-select.hex` | 399.0 | 399.0 | 399.0 | 399.0 |
+| the probe in d-2c | 361.9 | 371.9 | 427.0 | 372.8 |
+| the probe now (not the source, not proved) | 351.9: loses to the bar by 3.8 | 347.9: by 12.8 | 317.0: under solc by 46, loses to the bar by 26 | 348.2: loses to the bar by 10.8 |
+
+`evmrun diff` against `LayerOnly`, `in:out/rand.txt`: 3,000 calls
+agree, mean gas A (solc) 10,418, B (ours) 10,114, 0.971; it was
+10,655, 1.023. `evmrun cost`: the model agrees, 805 (889), every
+call at the price of its way.
+
+A turn's instructions (`tools/one-turn.pl`, `even-48.txt` and
+`pairs-48.txt`):
+
+| | LT | SHL | MLOAD | MSTORE | KECCAK256 | JUMPI | JUMP | DUP | SWAP | POP | gas |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| even, d-2c | 2 | 3 | 3 | 4 | 1 | 5 | 1 | 22 | 11 | 4 | 363 |
+| even, now | 2 | 3 | 3 | 4 | 1 | 5 | 1 | 20 | 11 | 2 | 353 |
+| `merkle-jump`, even | 3 | 2 | 3 | 4 | 1 | 5 | 2 | 15 | 9 | 1 | 349 |
+| pairs, d-2c | 2 | 3 | 4 | 6 | 2 | 5 | 0 | 23 | 12 | 3 | 427 |
+| pairs, now | 2 | 3 | 4 | 4 | 1 | 4 | 1 | 19 | 8 | 1 | 317 |
+
+A pair's turn hashes once: the second hash was the block computed
+ahead on that way too. What is left to the bar is copies: 20 DUP
+and 20 PUSH on the even turn against the hand code's 15 DUP.
+
+| Build (`adder lean`, to `/tmp/adder-dx/d2d`) | d-2c | Now | Process peak | Group peak | Output |
+|---|---|---|---|---|---|
+| the Merkle probe, default search | 52 s | 66 s | 1,551 MB | 1,552 MB | 384 bytes (397) |
+| `tests/array`'s four, side by side | 56 s | 55 s | 1,068 MB | 1,842 MB | the bytes of d-2c, all four |
+| held-out `queries` and `cm31`, side by side | 63 s | 63 s (`queries` 63, `cm31` 15) | 1,346 MB | 1,865 MB | the bytes of d-2c, both |
+| `make rerun DIRS="tests/control tests/do"` | 72 s | 70 s | 628 MB | 654 MB | every artifact byte for byte |
+
+The probe is 14 s slower: a kernel with such a pair is laid out
+both ways for each layout tried (an estimate of where the time
+goes; the two were not timed apart). No kernel of `tests/array`,
+`tests/control`, `tests/do` or the held-out two has such a pair
+kept, so their gas is as it was and was not run again;
+`sort-unique` is still 1 gas under its committed artifact (d-2b).
+
+### The runs
+
+None was killed or stopped; all under the watch. The three by hand
+ended inside the watch's first second, so it read no peak. The
+first four of the eight long ones are of the binary before the cut
+where both must hold was turned; the last four of the last source
+outside the tests, and the probe's bytes, `.gas` and plan are the
+same in both, so the turn was measured once.
+
+| Run | Exit | Seconds | Process peak | Group peak |
+|---|---|---|---|---|
+| the probe, `--shapes 0`, the second's side jumping to the block | 0 | 2 | 146 MB | 149 MB |
+| the probe, `--shapes 0`, the second's side before the block | 0 | 3 | 145 MB | 148 MB |
+| the kernel by hand, words at wrong offsets | 0 | 1 | not read | not read |
+| the kernel by hand | 0 | 0 | not read | not read |
+| the probe, default search | 0 | 65 | 1,535 MB | 1,537 MB |
+| `tests/array`'s four | 0 | 52 | 1,203 MB | 1,882 MB |
+| `queries` and `cm31` | 0 | 65 | 1,507 MB | 2,183 MB |
+| `make rerun`, control and do | 0 | 81 | 704 MB | 928 MB |
+| the kernel by hand where both must hold | 0 | 0 | not read | not read |
+| the last binary: `tests/array`'s four | 0 | 55 | 1,068 MB | 1,842 MB |
+| the last binary: `queries` and `cm31` | 0 | 63 | 1,346 MB | 1,865 MB |
+| the last binary: the probe, default search | 0 | 66 | 1,551 MB | 1,552 MB |
+| the last binary: `make rerun`, control and do | 0 | 70 | 628 MB | 654 MB |
+
+`make test`: 87 of the library pass, three new: two tests lead to
+one block; a requirement in it is tested once, with one mark and
+the same gas up to it by either test; a cut where both must hold
+leads to one block. The test of how such a cut is written
+(`arrays.rs`) was brought to the new shape.
 
 ## The first design, as it was written
 
