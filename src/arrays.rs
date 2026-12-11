@@ -462,16 +462,12 @@ fn copier(body: &Body) -> Option<U256> {
 /// (`copier`) once for each entry of an array just made, as long as a
 /// word of the call says, and leaves nothing else that is read.
 ///
-/// One is left a loop where the bytes its array takes are asked for
-/// before a loop has taken the array, by the array made next or by a
-/// hash: the checker knows that size only of a length a loop leaves.
+/// Where the bytes its array takes are asked for again, by the array
+/// made next or by a hash, the one shift is the size of the array
+/// (`flatten`: `sized`).
 /// That the result computes the graph is the upper check's to say
 /// (`copyOk` in `RefineArr.lean`).
 pub fn copies(g: &FGraph, bodies: &[Body]) -> Option<(FGraph, Vec<u32>)> {
-    let mut uses: Vec<Use> = Vec::new();
-    for body in bodies {
-        uses.push(used(body, &uses));
-    }
     let named = |l: u32| g.nodes.iter().filter(|node| matches!(**node, FNode::Loop(k, _) | FNode::WLoop(k, _) | FNode::ALoop(k, _) if k == l)).count();
     let mut found: HashMap<usize, U256> = HashMap::new();
     for (id, node) in g.nodes.iter().enumerate() {
@@ -484,43 +480,12 @@ pub fn copies(g: &FGraph, bodies: &[Body]) -> Option<(FGraph, Vec<u32>)> {
             found.insert(id, from);
         }
     }
-    // Of each array node: the array of the kernel it has the place of,
-    // and the copy whose length it still has as the word of the call.
-    let n = g.nodes.len();
-    let (mut root, mut plain): (Vec<Option<u32>>, Vec<Option<usize>>) = (vec![None; n], vec![None; n]);
-    let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
-    for (id, node) in g.nodes.iter().enumerate() {
-        match *node {
-            FNode::ANew(..) => {
-                if let Some(copy) = last.and_then(|before| plain[now[&before] as usize]) {
-                    found.remove(&copy);
-                }
-                (root[id], last) = (Some(id as u32), Some(id as u32));
-            }
-            FNode::ASet(a, ..) | FNode::AIte(_, a, _) | FNode::ACopy(a, _) => (root[id], plain[id]) = (root[a as usize], plain[a as usize]),
-            FNode::HashArr(a, ..) => {
-                if let Some(copy) = plain[a as usize] {
-                    found.remove(&copy);
-                }
-            }
-            FNode::ALoop(l, j) => {
-                let spec = &g.loops[l as usize];
-                let from = uses[spec.body as usize].roots.get(j as usize).copied().flatten();
-                root[id] = from.and_then(|k| spec.ainit.get(k as usize)).and_then(|&a| root[a as usize]);
-                plain[id] = found.contains_key(&id).then_some(id);
-            }
-            _ => {}
-        }
-        if let Some(root) = root[id] {
-            now.insert(root, id as u32);
-        }
-    }
     if found.is_empty() {
         return None;
     }
     let mut out = FGraph::over(g.modulus);
     out.tables = g.tables.clone();
-    let mut to: Vec<u32> = Vec::with_capacity(n);
+    let mut to: Vec<u32> = Vec::with_capacity(g.nodes.len());
     for (id, node) in g.nodes.iter().enumerate() {
         let t = |x: u32| to[x as usize];
         let at = match *node {
@@ -575,6 +540,16 @@ impl Unit<'_> {
     fn times32(&mut self, x: u32, why: Why) -> u32 {
         let five = self.word(FNode::Num(U256::from(5)));
         self.made(FNode::ShlBy(five, x), why)
+    }
+
+    /// The bytes array `a` takes, 32 times its length. Where the same
+    /// shift was made as an offset, for a copy over the array, it is
+    /// the size from here on: the checker adds a size to a start as
+    /// where the next array starts, and takes one as a copy's length.
+    fn sized(&mut self, a: u32) -> u32 {
+        let size = self.times32(self.len[a as usize], Why::Size(a));
+        self.why.insert(size, Why::Size(a));
+        size
     }
 
     /// An array the source may still read.
@@ -701,7 +676,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                         Some(before) => {
                             let held = now[&before];
                             u.live(held, "a new array, which lies after the one before it,")?;
-                            let size = u.times32(u.len[held as usize], Why::Size(held));
+                            let size = u.sized(held);
                             Some(u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain))
                         }
                     };
@@ -810,7 +785,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                     if !whole || width != 32 {
                         return Err("a hash of entries of an array that are not all of it, each a whole word, is not laid out".into());
                     }
-                    let bytes = u.times32(u.len[a as usize], Why::Size(a));
+                    let bytes = u.sized(a);
                     u.made(FNode::HashMem(u.to[a as usize], bytes), Why::Hash(id as u32))
                 }
                 FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
@@ -956,15 +931,23 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_whose_array_the_next_is_laid_after_stays_a_loop() {
+    fn a_copy_s_length_is_the_size_the_next_array_is_laid_after() {
         // Arrange: a second array made before a loop has taken the first.
         let parsed = parse(&COPY.replace('$', "anew 0 3\nU 1\naget 5 7\naget 6 7\nwadd 8 9\nO 10\n"));
 
         // Act
-        let copied = copies(&parsed.graph, &parsed.bodies);
+        let (copied, to) = copies(&parsed.graph, &parsed.bodies).expect("a loop that copies");
+        let requires: Vec<(u32, Vec<u8>)> = parsed.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
+        let flat = flatten(&copied, &parsed.bodies, &requires).expect("a kernel that is laid out");
 
-        // Assert
-        assert!(copied.is_none());
+        // Assert: one shift, the copy's length and what the second base
+        // adds to the first, told to the checker as the copy's size.
+        let g = &flat.graph;
+        let at = g.nodes.iter().position(|node| matches!(node, FNode::CdCopy(..))).expect("a copy");
+        let FNode::CdCopy(_, bytes, _) = g.nodes[at] else { unreachable!("a copy") };
+        let end = g.nodes.iter().find_map(|node| if let FNode::Base(Some(end)) = *node { Some(end) } else { None }).expect("a second base");
+        assert_eq!(g.nodes[end as usize], FNode::WAdd(at as u32, bytes));
+        assert_eq!(flat.why[0][&bytes], Why::Size(to[5]));
     }
 
     #[test]
