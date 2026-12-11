@@ -19,8 +19,11 @@
 //!
 //! A kernel that keeps arrays is lowered with them as memory
 //! (`arrays::flatten`), and its text here is of that: `mload`, `mstore`,
-//! `base` and `hashmem` lines, and an `arr` entry for each node of the
-//! source that is an array or reads one. No checker reads those yet.
+//! `base` and `hashmem` lines. It has no certificate: its checks are of
+//! the code against the copy that keeps the arrays and of that copy
+//! against the kernel (`GenArr.lean`), from the lines that say what each
+//! position is in the copy (`array_lines`), where each node went
+//! (`map_lines`) and the bounds of what is laid with no test.
 //!
 //! Nothing here is checked: the Lean checker reads what this writes.
 
@@ -57,6 +60,8 @@ pub struct Shared {
     /// Of a copy whose arrays became memory: what each node made for one
     /// is to the checker, for the kernel and then each body.
     pub why: Vec<HashMap<u32, arrays::Why>>,
+    /// The bounds of the accesses laid with no test, as lines of the facts.
+    pub bounds: Vec<String>,
     /// And the copy with its arrays, which the lower check runs against.
     pub low: Option<Low>,
 }
@@ -130,7 +135,7 @@ impl Shared {
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
         let (graph, to, went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
         let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
-        let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), low: None };
+        let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), low: None };
         copy.flat()
     }
 
@@ -153,6 +158,7 @@ impl Shared {
             // What each node of memory is for names nodes of the copy
             // with its arrays: the lower check runs against that.
             why: flat.why,
+            bounds: flat.bounds,
             low: Some(Low { graph: self.graph, outputs: self.outputs, requires: self.requires, bodies: self.bodies, to: self.to, body_to: self.body_to, flat: flat.to, body_flat: flat.body_to }),
         })
     }
@@ -405,6 +411,7 @@ fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[
             Some(arrays::Why::Read(r)) => format!("read {r}"),
             Some(arrays::Why::Store(r)) => format!("store {r}"),
             Some(arrays::Why::Hash(r)) => format!("hash {r}"),
+            Some(arrays::Why::Put(r, v)) => format!("put {r} {v}"),
             None => match to.iter().position(|&t| t == flat) {
                 Some(kept) => format!("is {kept}"),
                 None => "none".to_string(),
@@ -434,6 +441,8 @@ struct Side<'a> {
 struct Certificate {
     lines: Vec<String>,
     of: HashMap<(u32, u32), u32>,
+    /// Of a copy that keeps arrays: there is none, and no entry is asked.
+    absent: bool,
 }
 
 impl Certificate {
@@ -443,6 +452,9 @@ impl Certificate {
     }
 
     fn entry(&self, source: u32, op: u32) -> u32 {
+        if self.absent {
+            return 0;
+        }
         *self.of.get(&(source, op)).unwrap_or_else(|| panic!("no entry says operation {op} stands for source node {source}"))
     }
 }
@@ -523,9 +535,15 @@ impl Side<'_> {
 
     /// The certificate: for each source node, in order, an entry about each
     /// lowered operation of the node it became.
-    fn certify(&self) -> Certificate {
+    /// The certificate; `arrays` where the copy keeps arrays, which is
+    /// held to the kernel by the lines of its own (`map_lines`) with no
+    /// kernel of words between, and has none.
+    fn certify(&self, arrays: bool) -> Certificate {
         let (low, size) = (self.low, self.head.len() as u32);
-        let mut cert = Certificate { lines: Vec::new(), of: HashMap::new() };
+        let mut cert = Certificate { lines: Vec::new(), of: HashMap::new(), absent: arrays };
+        if arrays {
+            return cert;
+        }
         // p is the node after the state.
         let p = cert.emit(format!("{size} lit {:x} |", low.modulus));
         let mut ops_of: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -683,10 +701,12 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
     let mut written = 0;
     let inside = inner(low, &numbers, bodies, shared, &mut written, &mut graph, &mut facts, &mut notes)?;
     let (text, node) = nodes(low, 0, &numbers);
-    let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify();
+    let cert = Side { source, to: &shared.to, shared: &shared.graph, low, node: &node, head: &[], words: &[] }.certify(shared.low.is_some());
     graph += &text;
     graph += &format!("O {}\n", join(&mut low.outputs.iter().map(|&o| node[o as usize])));
-    facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o))));
+    if !cert.absent {
+        facts += &format!("{}\nO {}\n", cert.lines.join("\n"), join(&mut outputs.iter().zip(&low.outputs).map(|(&s, &o)| cert.entry(s, o))));
+    }
     if let Some(kept) = &shared.low {
         facts += &array_lines(shared, 0, &kept.flat, low, &node);
     }
@@ -713,12 +733,15 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
             known.insert(place, fact);
         }
         graph += &format!("Q {}\n", reqs.join(" "));
-        facts += &format!("Q {}\n", known.join(" "));
+        if !cert.absent {
+            facts += &format!("Q {}\n", known.join(" "));
+        }
     }
     let kept = shared.low.as_ref().map_or(String::new(), low_text);
     if let Some(kept) = &shared.low {
         facts += &map_lines(kept);
     }
+    shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
     Ok(Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
@@ -762,7 +785,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                 (lines, join(&mut next.into_iter()))
             } else {
                 let side = Side { source: &bodies[number].graph, to: &shared.body_to[number], shared: &shared.bodies[number].graph, low: &lp.body, node: &node, head: &lp.head, words: &lp.words };
-                let cert = side.certify();
+                let cert = side.certify(shared.low.is_some());
                 let mut next = join(&mut bodies[number].next.iter().zip(&lp.body.outputs).map(|(&s, &o)| cert.entry(s, o)));
                 // After what a turn leaves: what each requirement of the
                 // turn stands for, and its stop.
@@ -786,7 +809,9 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             } else {
                 String::new()
             };
-            *facts += &format!("B {number}\nI {}\n{results}{}\nN {next}\n", bounds.join(" "), lines.join("\n"));
+            if shared.low.is_none() {
+                *facts += &format!("B {number}\nI {}\n{results}{}\nN {next}\n", bounds.join(" "), lines.join("\n"));
+            }
             if let Some(kept) = shared.low.as_ref().filter(|_| !shared.hinted[number]) {
                 *facts += &array_lines(shared, number + 1, &kept.body_flat[number], &lp.body, &node);
             }

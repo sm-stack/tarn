@@ -12,10 +12,15 @@
 //! those; where the source already keeps that length as a word no turn
 //! changes, that word is the length.
 //!
-//! Every access tests its index (`guard`): past the end a read is of the
+//! An access tests its index (`guard`): past the end a read is of the
 //! word at address 0 and a write puts 0 there, so that word stays 0, which
-//! the layout holds to (`codegen::structured`). No access is made without
-//! its test yet.
+//! the layout holds to (`codegen::structured`). One whose index is shown
+//! to be an entry's (`bounds::find`) has no test: the word at the entry's
+//! address is read or written as it is. Where a turn's stop is an OR the
+//! first side of which shows it, each choice on the stop is two, one a
+//! side, so that the layout tests the first side, leaves, and reads on
+//! the way that goes on; and the store of a turn that goes on is made
+//! past both.
 //!
 //! An array is written in place, so the source may not read one again
 //! once it has set an entry of it or given it to a loop or a function
@@ -41,6 +46,9 @@ pub struct Flat {
     pub body_to: Vec<Vec<u32>>,
     /// Of the kernel, then of each body: the nodes made here, by number.
     pub why: Vec<HashMap<u32, Why>>,
+    /// The bounds that pay for the accesses laid with no test, as lines
+    /// of the facts (`bounds`).
+    pub bounds: Vec<String>,
 }
 
 /// What a node made here is to the checker, which reads the kernel with
@@ -48,7 +56,8 @@ pub struct Flat {
 /// `Inside(i, a)` tests index `i` against the length of array `a`,
 /// `Off(i)` is 32 times an index and `Size(a)` 32 times a length, `Mask(v)`
 /// a word times a test, `Read`, `Store` and `Hash` the source's node the
-/// instruction computes, and `Plain` an instruction that names none.
+/// instruction computes, `Put(r, v)` a store with no test of array `r`'s
+/// entry to word `v`, and `Plain` an instruction that names none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
     Inside(u32, u32),
@@ -59,6 +68,7 @@ pub enum Why {
     Read(u32),
     Store(u32),
     Hash(u32),
+    Put(u32, u32),
 }
 
 impl Why {
@@ -73,6 +83,7 @@ impl Why {
             Why::Read(r) => Why::Read(name(r)),
             Why::Store(r) => Why::Store(name(r)),
             Why::Hash(r) => Why::Hash(name(r)),
+            Why::Put(r, v) => Why::Put(name(r), name(v)),
         }
     }
 }
@@ -461,6 +472,14 @@ impl Unit<'_> {
         (inside, self.made(FNode::WAdd(base, offset), Why::Plain))
     }
 
+    /// The address of entry `i` of array `a`, for an index that is shown
+    /// to be one of its entries.
+    fn address(&mut self, a: u32, i: u32) -> u32 {
+        let (base, at) = (self.to[a as usize], self.to[i as usize]);
+        let offset = self.times32(at, Why::Off(i));
+        self.made(FNode::WAdd(base, offset), Why::Plain)
+    }
+
     /// `v` stored at entry `i` of array `a` where `test` is not zero and
     /// the entry is one of the array's; else 0 stored at address 0. `is`
     /// is the source's node the array then is.
@@ -494,6 +513,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
     for body in bodies {
         uses.push(used(body, &uses));
     }
+    let found = crate::bounds::find(graph, bodies, requires);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
     let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
     // The kernel, then each body after every unit that may name it.
@@ -537,6 +557,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
             FNode::ASet(a, ..) => !left(id) && !readers[id].is_empty() && readers[id].iter().all(|&r| matches!(g.nodes[r], FNode::AIte(_, x, y) if (x, y) == (id as u32, a) || (x, y) == (a, id as u32))),
             _ => false,
         };
+        let split = found.split[unit].as_ref();
         let mut stored = vec![false; n];
         // The array made last, and the node each array of the kernel is now.
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
@@ -576,7 +597,10 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 FNode::ASet(a, i, v) => {
                     u.live(a, "a store")?;
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
-                    if chosen(id) {
+                    if split.is_some_and(|s| s.store.is_some_and(|(_, set)| set == id as u32)) {
+                        // Stored by its choice, on the way the turn goes on.
+                        u.to[a as usize]
+                    } else if chosen(id) {
                         // Stored here under the choice's test, where that
                         // is computed by now: what a turn leaves is then
                         // there before its first branch. Else by the choice.
@@ -590,6 +614,10 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                             }
                             _ => u.to[a as usize],
                         }
+                    } else if found.free[unit].contains(&(id as u32)) {
+                        u.gone[a as usize] = true;
+                        let address = u.address(a, i);
+                        u.made(FNode::MStore(address, u.to[v as usize], u.to[a as usize]), Why::Put(id as u32, v))
                     } else {
                         u.gone[a as usize] = true;
                         u.store(a, i, v, None, id as u32)
@@ -603,6 +631,17 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                     };
                     if x == y {
                         u.to[x as usize]
+                    } else if let Some(s) = split.filter(|s| s.store.is_some_and(|(choice, _)| choice == id as u32)) {
+                        // The store of a turn that goes on, made past both
+                        // sides of its stop, with no test: the array is
+                        // as it was on a way that leaves.
+                        let FNode::ASet(a, i, v) = g.nodes[x as usize] else { unreachable!("a store") };
+                        u.live(a, "a store")?;
+                        u.gone[a as usize] = true;
+                        let address = u.address(a, i);
+                        let put = u.made(FNode::MStore(address, u.to[v as usize], u.to[a as usize]), Why::Put(x, v));
+                        let inner = u.word(FNode::Ite(u.to[s.second as usize], u.to[a as usize], put));
+                        u.word(FNode::Ite(u.to[s.first as usize], u.to[a as usize], inner))
                     } else if let Some(&side) = [x, y].iter().find(|&&side| stored[side as usize]) {
                         u.to[side as usize]
                     } else if let Some((a, i, v)) = set(x, y) {
@@ -621,9 +660,14 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                 }
                 FNode::AGet(a, i) => {
                     u.live(a, "a read")?;
-                    let (inside, address) = u.entry(a, i);
-                    let at = u.made(FNode::WMul(inside, address), Why::Plain);
-                    u.made(FNode::MLoad(at), Why::Read(id as u32))
+                    if found.free[unit].contains(&(id as u32)) || found.lazy[unit].contains(&(id as u32)) {
+                        let address = u.address(a, i);
+                        u.made(FNode::MLoad(address), Why::Read(id as u32))
+                    } else {
+                        let (inside, address) = u.entry(a, i);
+                        let at = u.made(FNode::WMul(inside, address), Why::Plain);
+                        u.made(FNode::MLoad(at), Why::Read(id as u32))
+                    }
                 }
                 FNode::ALen(a) => u.len[a as usize],
                 FNode::HashArr(a, start, count, width) => {
@@ -671,6 +715,14 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                             u.word(FNode::WLoop(at, inside.next.len() as u32 + j))
                         }
                     }
+                }
+                // A choice on a stop that is tested a side at a time is
+                // two choices, the second where the first side is zero.
+                FNode::Ite(c, x, y) if split.is_some_and(|s| c == s.either || Some(c) == s.not) => {
+                    let s = split.expect("a stop tested a side at a time");
+                    let (stops, goes) = if c == s.either { (u.to[x as usize], u.to[y as usize]) } else { (u.to[y as usize], u.to[x as usize]) };
+                    let inner = u.word(FNode::Ite(u.to[s.second as usize], stops, goes));
+                    u.word(FNode::Ite(u.to[s.first as usize], stops, inner))
                 }
                 // The turns left come after the state, which is now longer.
                 FNode::WVar(j) if body.is_some() && !call && j as usize >= words => u.word(FNode::WVar(j + arrays + extras)),
@@ -721,7 +773,7 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
         body_to.push(to);
         why.push(made);
     }
-    Ok(Flat { graph, to, bodies: out, body_to, why })
+    Ok(Flat { graph, to, bodies: out, body_to, why, bounds: found.lines })
 }
 
 #[cfg(test)]
@@ -768,14 +820,42 @@ mod tests {
         assert_eq!(flat.graph.loops[0].init.len(), 3);
         assert_eq!(body.next.len(), 3);
         assert_eq!(body.graph.nodes[body.next[2] as usize], FNode::WVar(2));
-        let FNode::MStore(at, value, base) = body.graph.nodes[body.next[1] as usize] else { panic!("no store") };
+        let FNode::MStore(_, _, base) = body.graph.nodes[body.next[1] as usize] else { panic!("no store") };
         assert_eq!(body.graph.nodes[base as usize], FNode::WVar(1));
-        let (FNode::WMul(inside, _), FNode::WMul(same, _)) = (body.graph.nodes[at as usize], body.graph.nodes[value as usize]) else { panic!("no test") };
-        assert_eq!(inside, same);
-        let FNode::Lt(_, n) = body.graph.nodes[inside as usize] else { panic!("no test") };
-        assert_eq!(body.graph.nodes[n as usize], FNode::WVar(2));
         assert!(body.graph.nodes.contains(&FNode::WVar(3)));
         assert!(!body.graph.nodes.contains(&FNode::WVar(4)));
+    }
+
+    #[test]
+    fn a_store_at_an_index_the_turns_left_bound_has_no_test() {
+        // Arrange, Act: entry n - t of an array of n entries, t the turns
+        // left of n.
+        let flat = flat(FILL).expect("a kernel that is laid out");
+
+        // Assert: the word itself at base + 32 i, and a line of the facts
+        // that pays for it.
+        let body = &flat.bodies[0];
+        let FNode::MStore(at, value, _) = body.graph.nodes[body.next[1] as usize] else { panic!("no store") };
+        assert!(matches!(body.graph.nodes[value as usize], FNode::Read(_)));
+        let FNode::WAdd(base, offset) = body.graph.nodes[at as usize] else { panic!("an address under a test") };
+        assert_eq!(body.graph.nodes[base as usize], FNode::WVar(1));
+        assert!(matches!(body.graph.nodes[offset as usize], FNode::ShlBy(..)));
+        assert_eq!(flat.why[1][&body.next[1]], Why::Put(7, 6));
+        assert!(flat.bounds.iter().any(|line| line.starts_with("BG 1 ")));
+    }
+
+    #[test]
+    fn a_store_at_an_index_nothing_bounds_keeps_its_test() {
+        // Arrange, Act: a word of the call for the index.
+        let flat = flat("W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 20\naset 4 5 5\nU 0\naget 6 7\nO 8\nQ 2\n").expect("a kernel that is laid out");
+
+        // Assert: the address and the word, each times the same test of
+        // the index against the length.
+        let g = &flat.graph;
+        let store = g.nodes.iter().find_map(|node| if let FNode::MStore(at, value, _) = *node { Some((at, value)) } else { None }).expect("a store");
+        let (FNode::WMul(inside, _), FNode::WMul(same, _)) = (g.nodes[store.0 as usize], g.nodes[store.1 as usize]) else { panic!("no test") };
+        assert_eq!(inside, same);
+        assert!(matches!(g.nodes[inside as usize], FNode::Lt(..)));
     }
 
     #[test]

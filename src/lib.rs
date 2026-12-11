@@ -2,6 +2,7 @@
 //! bytes against the graph. None of it is trusted; see `formal/` for what is.
 
 pub mod arrays;
+pub mod bounds;
 pub mod codegen;
 pub mod field;
 pub mod graph;

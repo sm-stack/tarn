@@ -595,6 +595,8 @@ struct Emitter<'a> {
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
     in_body: bool,
+    /// Whether the kernel keeps arrays (`dropping_first`).
+    arrays: bool,
     /// Position, in the kernel's node list or its body's, of the node each value is.
     position: Vec<u32>,
     p: u32,
@@ -1006,7 +1008,7 @@ impl<'a> Emitter<'a> {
         let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
         for state in std::iter::once(first).chain(&beam) {
-            let Some((stack, cost, bytes)) = settle(&state.stack, need, &done) else { continue };
+            let Some((stack, cost, bytes)) = self.dropping_first(&state.stack, need, &done) else { continue };
             if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
                 best = Some((state.cost + cost, state, stack, bytes));
             }
@@ -1021,10 +1023,29 @@ impl<'a> Emitter<'a> {
 
     /// Swaps and pops from `at` to a layout `done` accepts.
     fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
-        let (stack, cost, bytes) = settle(&at.stack, need, done).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
+        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
         Ok(At { stack, cost: at.cost + cost })
+    }
+
+    /// `settle`; but where arrays are kept, the length of one no test
+    /// reads lies dead under a state, in what a loop left and in what a
+    /// function was given, so several copies at once are dead and too
+    /// far apart for the search, which then fails after all its work:
+    /// five or more, or three in a stack of twelve, are dropped first,
+    /// one at a time, and the search starts from what is left. Fewer are
+    /// left to the search, which drops them for less where it ends.
+    fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+        let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
+        if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
+            let (stack, cost, mut bytes) = cleared(start, need);
+            if let Some((stack, more, rest)) = settle_search(&stack, need, done) {
+                bytes.extend(rest);
+                return Some((stack, cost + more, bytes));
+            }
+        }
+        settle(start, need, done)
     }
 
     /// Reads of each value by `region` and the arms inside it.
@@ -1604,36 +1625,43 @@ impl<'a> Emitter<'a> {
     /// The branches of a turn a side of which leaves the loop: those of
     /// the turn's own region on whose one side `done`, the body's stop,
     /// is surely not zero. With them the stop is zero wherever the turn
-    /// comes to its end, or this is no layout.
+    /// comes to its end, or this is no layout. A side that goes on may
+    /// leave in its turn: a stop tested a part at a time.
     fn leaving(&self, done: u32) -> Result<HashMap<usize, (bool, Vec<u32>)>, String> {
         let (mut known, mut made): (HashMap<u32, bool>, HashSet<usize>) = (HashMap::new(), HashSet::new());
         let mut leaves = HashMap::new();
-        for &id in &self.order {
-            let (LOp::Ite(c, ..), true) = (self.low.ops[id], self.region[id] == 0 && !self.led.contains(&id) && self.arms.contains_key(&id)) else { continue };
-            if !self.switches.contains_key(&id) && !known.contains_key(&c) {
-                let on = |nonzero: bool| {
-                    let mut there = known.clone();
-                    there.insert(c, nonzero);
-                    (self.sign(&there, done) == Some(true)).then(|| self.low.outputs.iter().map(|&o| self.settled(&there, &made, o)).collect::<Vec<u32>>())
-                };
-                match (on(true), on(false)) {
-                    (Some(values), None) => {
-                        leaves.insert(id, (true, values));
-                        known.insert(c, false);
-                    }
-                    (None, Some(values)) => {
-                        leaves.insert(id, (false, values));
-                        known.insert(c, true);
-                    }
-                    _ => {}
-                }
-            }
-            made.extend(self.members[&id].iter().copied());
-        }
+        self.leaving_in(0, done, &mut known, &mut made, &mut leaves);
         if leaves.is_empty() || self.sign(&known, done) != Some(false) {
             return Err("a turn does not leave on each way where its stop is not zero".into());
         }
         Ok(leaves)
+    }
+
+    /// The branches of `region` that leave, and of the side of each that
+    /// goes on.
+    fn leaving_in(&self, region: usize, done: u32, known: &mut HashMap<u32, bool>, made: &mut HashSet<usize>, leaves: &mut HashMap<usize, (bool, Vec<u32>)>) {
+        for &id in &self.order {
+            let (LOp::Ite(c, ..), true) = (self.low.ops[id], self.region[id] == region && !self.led.contains(&id) && self.arms.contains_key(&id)) else { continue };
+            if !self.switches.contains_key(&id) && !known.contains_key(&c) {
+                let on = |nonzero: bool| {
+                    let mut there = known.clone();
+                    there.insert(c, nonzero);
+                    (self.sign(&there, done) == Some(true)).then(|| self.low.outputs.iter().map(|&o| self.settled(&there, made, o)).collect::<Vec<u32>>())
+                };
+                let out = match (on(true), on(false)) {
+                    (Some(values), None) => Some((true, values)),
+                    (None, Some(values)) => Some((false, values)),
+                    _ => None,
+                };
+                if let Some((out, values)) = out {
+                    leaves.insert(id, (out, values));
+                    known.insert(c, !out);
+                    let (taken, other) = self.arms[&id];
+                    self.leaving_in(if out { other } else { taken }, done, known, made, leaves);
+                }
+            }
+            made.extend(self.members[&id].iter().copied());
+        }
     }
 
     /// The branch `id`, one side of which leaves the loop: that side ends
@@ -2666,8 +2694,27 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
     };
     let mut moved = false;
     // What reads or writes an array's memory runs where the source has
-    // it, on every way: a side would run it later, past a store.
-    for id in (0..n).filter(|&id| all[id] && on_array(&low.ops[id])) {
+    // it, on every way: a side would run it later, past a store. But an
+    // entry read or written with no test of its index is an entry only
+    // where its side is taken, and stays on it, where that moves it past
+    // nothing else on memory: all between it and the branch of each side
+    // it is in is on that side too.
+    let plain = |at: u32| !matches!(low.ops[at as usize], LOp::WMul(..));
+    let free = |id: usize| matches!(low.ops[id], LOp::MLoad(at) | LOp::MStore(at, ..) if plain(at));
+    let effect = |id: usize| all[id] && (on_array(&low.ops[id]) || matches!(low.ops[id], LOp::LoopOut(..)));
+    let mut stays: Vec<bool> = (0..n).map(|id| all[id] && free(id) && region[id] != 0).collect();
+    loop {
+        let now: Vec<usize> = (0..n).map(|id| if on_array(&low.ops[id]) && !stays[id] { 0 } else { region[id] }).collect();
+        let passes = |id: usize| {
+            up(now[id], &now).into_iter().filter(|&side| side != 0).any(|side| {
+                let branch = owner[&side];
+                (id + 1..branch).any(|y| effect(y) && !up(now[y], &now).contains(&side))
+            })
+        };
+        let Some(id) = (0..n).find(|&id| stays[id] && passes(id)) else { break };
+        stays[id] = false;
+    }
+    for id in (0..n).filter(|&id| all[id] && on_array(&low.ops[id]) && !stays[id]) {
         moved |= std::mem::replace(&mut region[id], 0) != 0;
     }
     for l in (0..low.loops.len() as u32).filter(|&l| !outside || low.loops[l as usize].count.is_none()) {
@@ -3557,6 +3604,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         calls: Vec::new(),
         body_opt,
         in_body: false,
+        arrays: opt.array_base > 0,
         position,
         p: b.p,
         ops,
@@ -3883,6 +3931,26 @@ mod tests {
         assert!(has("stop ") && has("Q ran:"));
         assert!(words.graph.lines().any(|line| line.starts_with("Q ") && line.ends_with(":01")));
         assert!(words.facts.lines().any(|line| line.starts_with("S ")));
+    }
+
+    #[test]
+    fn a_stop_that_is_an_or_leaves_at_each_side_and_reads_past_the_first() {
+        // Arrange: a turn that moves entry j - 1 to entry j and stops
+        // where j is 0 or the entry is not above a key; n entries, n
+        // above 0, from j = n - 1.
+        let text = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
+
+        // Act
+        let (_, _, built) = laid(text);
+
+        // Assert: two ways out; before the first only the test of j is
+        // made, its LT and ISZERO, and the read comes after it.
+        let leaves: Vec<&String> = built.plan.iter().filter(|line| line.starts_with("LEAVE ")).collect();
+        assert_eq!(leaves.len(), 2);
+        let made = |line: &str| line.split(" : ").nth(1).map_or(0, |nodes| nodes.split_whitespace().count());
+        assert_eq!(made(leaves[0]), 2);
+        assert!(made(leaves[1]) > 2);
+        assert_eq!(built.plan.iter().filter(|line| line.starts_with("OUT")).count(), 2);
     }
 
     #[test]
