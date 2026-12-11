@@ -728,6 +728,9 @@ struct Emitter<'a> {
     left: Vec<(usize, bool, u32)>,
     /// How the test of each branch the code now stands inside came out.
     path: Vec<(u32, bool)>,
+    /// Each branch whose taken side is a block a second test leads to
+    /// as well, with that test's branch (`shared_pairs`).
+    shared: HashMap<usize, usize>,
     /// A loop and layouts of it to price a turn in, where it is laid out
     /// (`turn_of`); and the prices.
     scout: Option<(usize, Vec<Shape>)>,
@@ -808,6 +811,39 @@ struct Join {
     meet: Option<Vec<u32>>,
     after: Vec<u32>,
     costs: Vec<u32>,
+    /// What the first of two tests whose taken sides are one block says
+    /// to the second, which is the last of its other side.
+    into: Option<Into>,
+}
+
+/// The block two tests lead to (`shared_pairs`), as the first test
+/// leaves it for the second: which branch the second is, and what the
+/// block and its end read.
+#[derive(Clone)]
+struct Into {
+    inner: usize,
+    reads: Vec<u32>,
+    came: Option<Came>,
+}
+
+/// What the second test leaves for the first, which lays out its taken
+/// side just before the block and prices it once the block is laid
+/// out: its mark and test, the label it jumps to with the stack and
+/// the gas there, the line of the plan for the segment, and of its
+/// other side the costs among the join's, the steps, and the marks in
+/// the code and in what was laid apart.
+#[derive(Clone)]
+struct Came {
+    mark: usize,
+    test: u32,
+    label: usize,
+    stack: Vec<u32>,
+    cost: u32,
+    line: usize,
+    costs: (usize, usize),
+    steps: Vec<Step>,
+    marks: (usize, usize),
+    apart: (usize, usize),
 }
 
 fn instructions(bytes: &[u8]) -> usize {
@@ -1580,7 +1616,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             // A branch whose sides meet here.
-            let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new() };
+            let mut join = Join { label: self.label(), meet: None, after: Vec::new(), costs: Vec::new(), into: None };
             self.fork(id, std::mem::take(&mut pending), at, need, &[], &mut join, true)?;
             self.place(join.label);
             // Each way through, with the JUMPDEST they meet at.
@@ -1618,6 +1654,11 @@ impl<'a> Emitter<'a> {
         if !inside.is_empty() {
             self.asked.insert(home, done + inside.len());
         }
+        // The first of two tests whose taken sides are one block
+        // (`shared_pairs`), or the second: its taken side goes on into
+        // the block the first test jumps to.
+        let second = self.shared.get(&id).copied();
+        let entered = join.into.clone().filter(|into| into.inner == id && into.came.is_none());
         let to_taken = self.label();
         self.push_label(to_taken);
         self.cut(&format!("FORK {}", self.position[c as usize]));
@@ -1639,10 +1680,23 @@ impl<'a> Emitter<'a> {
         }
         let mut need_other: Vec<u32> = need.iter().zip(&in_taken).map(|(n, t)| n - t).collect();
         let mut need_taken: Vec<u32> = need.iter().zip(&in_other).map(|(n, o)| n - o).collect();
+        // The side not taken of the first test leads to the block too,
+        // through the second: what the block reads is read ahead of it,
+        // until the second test, whose other side reads none of it.
+        if second.is_some() {
+            need_other = need.clone();
+        }
+        if let Some(into) = &entered {
+            for (left, read) in need_other.iter_mut().zip(&into.reads) {
+                *left = left.checked_sub(*read).ok_or("a block two tests lead to reads what the second test's side has read")?;
+            }
+        }
         // Each choice's value on a side takes the choice's name.
         let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
         let (heavy, light) = (self.weight(other), self.weight(taken));
-        let apart = if self.opt.fall_cheap { heavy < light } else { heavy > light };
+        let apart = entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
+        let entry = at.cost + 14;
+        let waits = second.map(|inner| join.into.replace(Into { inner, reads: in_taken.clone(), came: None }));
 
         // PUSH2 and JUMPI; on the side taken, the JUMPDEST it starts at.
         self.plan.push("ELSE".into());
@@ -1654,35 +1708,111 @@ impl<'a> Emitter<'a> {
         self.path.pop();
         let mut steps_other = self.trace.pop().expect("the side's steps");
         let between = join.costs.len();
+        // What the second test left for this one, where it came.
+        let came = match waits {
+            Some(before) => {
+                let mine = std::mem::replace(&mut join.into, before).expect("what the first test said");
+                Some(mine.came.ok_or("the second of two tests that lead to one block is not the last of the first's side")?)
+            }
+            None => None,
+        };
 
         self.plan.push("THEN".into());
         let (marks_taken, apart_taken) = (self.marks.len(), self.apart.len());
-        if apart {
-            self.set_apart();
+        if entered.is_some() {
+            // The side taken of the second test goes on into the first
+            // test's block: the first lays it out, just before the
+            // block, and its segment's line is written then.
+            self.plan.extend(["SEG".to_string(), "INTO".to_string()]);
+            let came = Came { mark, test: c, label: to_taken, stack: at.stack, cost: at.cost + 14, line: self.plan.len() - 2, costs: (from, between), steps: steps_other, marks: (marks_other, marks_taken), apart: (apart_other, apart_taken) };
+            join.into.as_mut().expect("what the first test said").came = Some(came);
+        } else {
+            if apart {
+                self.set_apart();
+            }
+            // Where the second test's taken side starts: what its own
+            // side left on the stack is dropped, to the stack this test
+            // left and what is read ahead of its block, and the code
+            // falls into the block, whose start the plan marks. Both
+            // tests come to the block with the same stack, value for
+            // value.
+            // Where this test left a value the block does not read and
+            // the second test's side has read for the last time, the
+            // block starts without it: this test's way drops it first
+            // and jumps over the second's start.
+            let (mut enters, mut entry, mut layout) = (0, entry, at.stack.clone());
+            if let Some(came) = &came {
+                let whole = self.dropping_first(&came.stack, &need_taken, &|stack: &[u32]| stack == &at.stack[..], Some(&at.stack)).is_some();
+                let mut block = None;
+                if !whole {
+                    layout.retain(|&v| need_taken[v as usize] > 0);
+                    self.place(to_taken);
+                    let there = self.settle(At { stack: at.stack.clone(), cost: entry }, &need_taken, |stack| stack == &layout[..], Some(&layout))?;
+                    let label = self.label();
+                    self.push_label(label);
+                    self.code.push(0x56);
+                    self.steps += 1;
+                    self.cut("SEG");
+                    (entry, block) = (there.cost + 12, Some(label));
+                }
+                self.place(came.label);
+                let there = self.settle(At { stack: came.stack.clone(), cost: came.cost }, &need_taken, |stack| stack == &layout[..], Some(&layout))?;
+                self.plan[came.line] = format!("SEG {} : ", self.steps);
+                self.steps = 0;
+                enters = there.cost + 1;
+                self.place(block.unwrap_or(to_taken));
+                self.plan.push("BLOCK".into());
+            } else {
+                self.place(to_taken);
+            }
+            self.trace.push(Vec::new());
+            let start = At { stack: layout, cost: entry };
+            // A block two tests lead to is laid out with neither known.
+            if second.is_none() {
+                self.path.push((c, true));
+            }
+            self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
+            if second.is_none() {
+                self.path.pop();
+            }
+            let mut steps_taken = self.trace.pop().expect("the side's steps");
+            // What each side costs at most, to where the sides meet: a call
+            // that goes the cheaper way costs that much less than the model's.
+            let most = |costs: &[u32]| costs.iter().copied().max().expect("a side has a way through");
+            let through: Vec<u32> = join.costs[between..].to_vec();
+            let (mut not_taken, is_taken) = (most(&join.costs[from..between]), most(&through));
+            if let Some(mut came) = came {
+                // The ways through the block from the second test: each
+                // dearer than from the first by what lies between the
+                // two. The second test is a branch whose taken side is
+                // the block, with the block's steps as they are met on
+                // that way.
+                let more = enters.checked_sub(entry).ok_or("the second of two tests that lead to one block comes before the first")?;
+                let through: Vec<u32> = through.iter().map(|cost| cost + more).collect();
+                let (not_second, is_second) = (most(&join.costs[came.costs.0..came.costs.1]), most(&through));
+                let top = not_second.max(is_second);
+                let less = (top - is_second, top - not_second);
+                self.marks[came.mark].1 = Mark::Side(less.0, less.1);
+                self.dearer(came.marks.0..came.marks.1, came.apart.0..came.apart.1, less.1, &mut came.steps);
+                let mut block = steps_taken.clone();
+                raise(&mut block, more + less.0);
+                steps_other.push(Step::Fork { test: came.test, less, taken: block, other: came.steps });
+                not_taken = not_taken.max(is_second);
+                join.costs.extend(through);
+            }
+            let top = not_taken.max(is_taken);
+            let less = (top - is_taken, top - not_taken);
+            self.marks[mark].1 = Mark::Side(less.0, less.1);
+            // A requirement tested inside a side: the gas up to it is the
+            // side's own, and a run is held to the costlier way's price,
+            // which is that and what a call saves by taking the side.
+            self.dearer(marks_other..marks_taken, apart_other..apart_taken, less.1, &mut steps_other);
+            self.dearer(marks_taken..self.marks.len(), apart_taken..self.apart.len(), less.0, &mut steps_taken);
+            if apart {
+                self.rejoin();
+            }
+            self.trace.last_mut().expect("a list of steps").push(Step::Fork { test: c, less, taken: steps_taken, other: steps_other });
         }
-        self.place(to_taken);
-        self.trace.push(Vec::new());
-        let start = At { stack: at.stack, cost: at.cost + 14 };
-        self.path.push((c, true));
-        self.side(taken, start, &mut need_taken, Vec::new(), ends(self, true), join, !apart && falls)?;
-        self.path.pop();
-        let mut steps_taken = self.trace.pop().expect("the side's steps");
-        // What each side costs at most, to where the sides meet: a call
-        // that goes the cheaper way costs that much less than the model's.
-        let most = |costs: &[u32]| costs.iter().copied().max().expect("a side has a way through");
-        let (not_taken, is_taken) = (most(&join.costs[from..between]), most(&join.costs[between..]));
-        let top = not_taken.max(is_taken);
-        let less = (top - is_taken, top - not_taken);
-        self.marks[mark].1 = Mark::Side(less.0, less.1);
-        // A requirement tested inside a side: the gas up to it is the
-        // side's own, and a run is held to the costlier way's price,
-        // which is that and what a call saves by taking the side.
-        self.dearer(marks_other..marks_taken, apart_other..apart_taken, less.1, &mut steps_other);
-        self.dearer(marks_taken..self.marks.len(), apart_taken..self.apart.len(), less.0, &mut steps_taken);
-        if apart {
-            self.rejoin();
-        }
-        self.trace.last_mut().expect("a list of steps").push(Step::Fork { test: c, less, taken: steps_taken, other: steps_other });
 
         // The choices the join gives a value, and after them the
         // requirements the sides tested.
@@ -2452,6 +2582,11 @@ struct Variant {
     /// A loop that only one side of a branch reads is laid out before the
     /// branch and not on that side: tried where the side would not take it.
     outside: bool,
+    /// Two tests whose taken sides are one value each lead to one block
+    /// that computes it (`shared_pairs`); and whether that is settled,
+    /// or `emit_laid` is still to try both.
+    shared: bool,
+    settled: bool,
 }
 
 /// A chain of tests of one node against numbers below 32, `ite (eq n c0)
@@ -2793,7 +2928,7 @@ fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops:
 /// first choice: (taken where nonzero, the other). A side is what the
 /// outputs reach only through that edge of the branch's choices, and an
 /// operation in several sides belongs to the smallest, the innermost.
-fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> (Vec<usize>, HashMap<usize, (usize, usize)>) {
+fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>], pairs: &[(usize, usize)]) -> (Vec<usize>, HashMap<usize, (usize, usize)>) {
     let n = low.ops.len();
     let mut region = vec![0usize; n];
     let mut size = vec![usize::MAX; n];
@@ -2814,7 +2949,64 @@ fn sides(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> (Vec<usize>, Has
         }
         arms.insert(group[0], (regions - 2, regions - 1));
     }
+    // What only the taken sides of two tests reach, through either, is
+    // the taken side of the first: the block both lead to.
+    for &(first, second) in pairs {
+        let skip: Vec<(usize, bool)> = groups[first].iter().chain(&groups[second]).map(|&id| (id, true)).collect();
+        let without = reach(low, &skip);
+        let block: Vec<usize> = (0..n).filter(|&i| all[i] && !without[i]).collect();
+        for &i in &block {
+            if block.len() < size[i] {
+                size[i] = block.len();
+                region[i] = arms[&groups[first][0]].0;
+            }
+        }
+    }
     (region, arms)
+}
+
+/// The branches, two and two by their places in `groups`, whose taken
+/// sides are one block: each choice of the first has on its other side
+/// a choice of the second, read by nothing else, and the two have the
+/// same value on the side taken. A test taken a side at a time comes
+/// so: `Ite(a, s, Ite(b, s, r))`. The block that computes `s` is then
+/// laid out once, in the first's taken side, and the second's taken
+/// side goes on into it (`Emitter::fork`). No branch is in two pairs.
+fn shared_pairs(low: &Lowered, all: &[bool], groups: &[Vec<usize>]) -> Vec<(usize, usize)> {
+    let n = low.ops.len();
+    let mut uses = vec![0usize; n];
+    for id in (0..n).filter(|&id| all[id]) {
+        match low.ops[id] {
+            LOp::Ite(c, x, y) => [c, x, y].iter().for_each(|&v| uses[v as usize] += 1),
+            LOp::LoopOut(l, _) => low.loops[l as usize].init.iter().chain(&low.loops[l as usize].count).for_each(|&v| uses[v as usize] += 1),
+            op => op.reads(false).iter().for_each(|&(v, _)| uses[v as usize] += 1),
+        }
+    }
+    for &v in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)).chain(&low.stop_at) {
+        uses[v as usize] += 1;
+    }
+    let sides = |id: usize| match low.ops[id] {
+        LOp::Ite(_, x, y) => (x, y as usize),
+        _ => unreachable!("a choice"),
+    };
+    let (mut pairs, mut paired) = (Vec::new(), HashSet::new());
+    for first in 0..groups.len() {
+        for second in 0..groups.len() {
+            if first == second || paired.contains(&first) || paired.contains(&second) || groups[first].len() != groups[second].len() {
+                continue;
+            }
+            let mut met = HashSet::new();
+            let fits = groups[first].iter().all(|&id| {
+                let (value, rest) = sides(id);
+                groups[second].contains(&rest) && sides(rest).0 == value && uses[rest] == 1 && met.insert(rest)
+            });
+            if fits {
+                pairs.push((first, second));
+                paired.extend([first, second]);
+            }
+        }
+    }
+    pairs
 }
 
 /// The regions once each call is where it can be made. A call is one
@@ -2913,7 +3105,7 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
 fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outside: bool) -> Option<Vec<Vec<usize>>> {
     let mut groups = alone;
     for _ in 0..8 {
-        let (region, arms) = sides(low, all, &groups);
+        let (region, arms) = sides(low, all, &groups, &[]);
         let region = settled(low, all, region, &arms, outside);
         let owner: HashMap<usize, usize> = arms.iter().flat_map(|(&ite, &(taken, other))| [(taken, ite), (other, ite)]).collect();
         let mut next: Vec<Vec<usize>> = Vec::new();
@@ -3223,8 +3415,29 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
 /// The same; or, with `turn`, a turn of a loop from the layout its head has
 /// to the layout its test finds, the last piece left open. With `scout`,
 /// a turn of that loop is priced in each of the layouts given as well.
+/// Where two tests lead to one block it is laid out so and as before,
+/// and the dearer on its costlier path is left.
 #[allow(clippy::too_many_arguments)]
 fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
+    let lay = |shared: bool| emit_laid_as(low, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout);
+    if variant.settled {
+        return lay(variant.shared);
+    }
+    let Ok(shared) = lay(true) else { return lay(false) };
+    let price = |laid: &Laid| match laid {
+        Laid::Whole(built) => (built.gas, built.code.len()),
+        Laid::Turn(piece) => (piece.cost as u64, piece.code.len()),
+    };
+    match lay(false) {
+        Ok(plain) if price(&plain).0 < price(&shared).0 => Ok(plain),
+        _ => Ok(shared),
+    }
+}
+
+/// `emit_laid`, with or without a block two tests lead to, as `variant`
+/// says.
+#[allow(clippy::too_many_arguments)]
+fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
     // A loop of a kernel that keeps arrays starts from where each array
@@ -3314,7 +3527,14 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         true => grouped(low, &all, alone, variant.outside).ok_or("the choices of one test do not settle into branches")?,
         false => alone,
     };
-    let (region, arms) = sides(low, &all, &groups);
+    let blocks = if variant.shared { shared_pairs(low, &all, &groups) } else { Vec::new() };
+    if variant.shared && blocks.is_empty() {
+        return Err("no two tests lead to one block".into());
+    }
+    if variant.shared && (variant.late || variant.needed || variant.ways) {
+        return Err("a block two tests lead to is laid out in the order as written, with no jump by a table".into());
+    }
+    let (region, arms) = sides(low, &all, &groups, &blocks);
     let region = settled(low, &all, region, &arms, variant.outside);
 
     if groups.iter().any(|group| group.iter().any(|&id| region[id] != region[group[0]])) {
@@ -3823,6 +4043,7 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
         known: HashMap::new(),
         left: Vec::new(),
         path: Vec::new(),
+        shared: blocks.iter().map(|&(first, second)| (groups[first][0], groups[second][0])).collect(),
         scout: scout.map(|(l, tried)| (l, tried.to_vec())),
         scores: Vec::new(),
         mem: Vec::new(),
@@ -4059,6 +4280,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A word that is `v * v` where word 0 of the call is not zero, and
+    /// else where word 0x20 is not; `v + 1` where both are zero: two
+    /// tests whose taken sides are one value. With `asks`, the kernel
+    /// requires `v` to be below word 0x60 where either test is taken.
+    fn two_tests(asks: bool) -> String {
+        let value = "W 0\nW 32\nW 64\nU 1\nwmul 2 2\nwadd 2 3\nT 1 4 5\nT 0 4 6\n";
+        if asks { format!("{value}W 96\nS 2 8\nT 1 9 3\nT 0 9 10\nO 7\nQ 11\n") } else { format!("{value}O 7\n") }
+    }
+
+    #[test]
+    fn two_tests_with_one_value_on_their_taken_sides_lead_to_one_block() {
+        // Arrange, Act
+        let (_, _, built) = laid(&two_tests(false));
+
+        // Assert: the product is computed once, past the first test and
+        // not before it, and the second test's taken side goes on into
+        // the first's.
+        assert_eq!(count_of(&built.code, 0x02), 1);
+        assert_eq!(count_of(&built.code, 0x57), 2);
+        assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x02));
+        assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), 1);
+    }
+
+    #[test]
+    fn a_requirement_in_a_block_two_tests_lead_to_is_tested_once_at_one_price() {
+        // Arrange: the choices of one test laid out as one branch, so
+        // that the sides test the requirement.
+        let (low, words, _) = laid(&two_tests(true));
+        let memory = 32 * low.outputs.len().max(low.scratch_without(&[]));
+
+        // Act
+        let built = emit_with(&low, &words.places, &Options::default(), 0, &[], &[], None, &BTreeMap::new(), memory, Variant { together: true, shared: true, settled: true, ..Variant::default() }, None);
+        let built = built.map_err(|why| panic!("{why}")).ok().expect("a build");
+
+        // Assert: the comparison and its REVERT lie once in the code,
+        // past the first test; the call that fails it has one mark, and
+        // the steps say the same gas up to it by either test.
+        assert!(built.plan.iter().any(|line| line == "INTO"));
+        assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), built.plan.iter().filter(|line| *line == "BLOCK").count());
+        assert_eq!(count_of(&built.code, 0x10), 1);
+        assert_eq!(count_of(&built.code, 0xfd), 1);
+        assert!(first_of(&built.code, 0x57) < first_of(&built.code, 0x10));
+        assert_eq!(built.marks.iter().filter(|(_, mark)| matches!(mark, Mark::Revert(..))).count(), 1);
+        let upto = |steps: &[Step]| steps.iter().find_map(|step| if let Step::Revert { upto, .. } = step { Some(*upto) } else { None });
+        let first = built.trace.iter().find_map(|step| match step {
+            Step::Fork { taken, other, .. } if upto(taken).is_some() => Some((taken, other)),
+            _ => None,
+        });
+        let Some((taken, other)) = first else { panic!("no branch whose taken side requires") };
+        let Some(Step::Fork { taken: block, .. }) = other.last() else { panic!("no second test") };
+        assert_eq!(upto(taken), upto(block));
+    }
+
+    #[test]
+    fn a_test_of_two_that_must_both_hold_leads_to_one_block_where_either_fails() {
+        // Arrange: an array of n entries; where word 0x20 is below n
+        // and the entry there is word 0x40, that word, and else the
+        // square of word 0x60 more than it.
+        let text = "W 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nW 32\nS 5 0\naget 4 5\nW 64\nE 7 8\nD 6 9\nW 96\nwmul 11 11\nwadd 12 8\nT 10 8 13\nO 14\nQ 2\n";
+
+        // Act
+        let (_, _, built) = laid(text);
+
+        // Assert: the square is computed at one place, which the first
+        // test jumps to and the second's taken side goes on into.
+        assert_eq!(count_of(&built.code, 0x02), 1);
+        assert_eq!(built.plan.iter().filter(|line| *line == "INTO").count(), 1);
+        assert_eq!(built.plan.iter().filter(|line| *line == "BLOCK").count(), 1);
     }
 
     /// How many of the code's bytes are the opcode, outside what a PUSH

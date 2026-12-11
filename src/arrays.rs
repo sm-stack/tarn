@@ -618,10 +618,24 @@ impl Unit<'_> {
         };
         let (set, clear) = if flip { (clear, set) } else { (set, clear) };
         let (first, second) = (self.to[cut.first as usize], self.to[cut.second as usize]);
-        let inner = self.word(FNode::Ite(second, set, clear));
-        match cut.and {
-            true => self.word(FNode::Ite(first, inner, clear)),
-            false => self.word(FNode::Ite(first, set, inner)),
+        // Either way the word the two tests share is on the side taken
+        // of both, where the layout makes one block of it
+        // (`structured::shared_pairs`): where both must hold, each is
+        // tested for not holding.
+        let (first, second, shared, rest) = match cut.and {
+            true => (self.not(first), self.not(second), clear, set),
+            false => (first, second, set, clear),
+        };
+        let inner = self.word(FNode::Ite(second, shared, rest));
+        self.word(FNode::Ite(first, shared, inner))
+    }
+
+    /// A test that holds where `test` does not: what it is the ISZERO
+    /// of, or its ISZERO.
+    fn not(&mut self, test: u32) -> u32 {
+        match self.flat.nodes[test as usize] {
+            FNode::IsZero(of) => of,
+            _ => self.word(FNode::IsZero(test)),
         }
     }
 
@@ -980,15 +994,18 @@ mod tests {
         let flat = flat(&SIDE.replace('$', "aget 4 5\nW 40\nE 7 8\nD 6 9\nT 10 8 3\nO 11\n")).expect("a kernel that is laid out");
 
         // Assert: the entry's word read at its address as it is, held
-        // to the test of the index; the choice one on that test over
-        // one on the second side.
+        // to the test of the index; the choice one on that test not
+        // holding over one on the second side not holding, the word
+        // for neither on the side taken of both.
         let g = &flat.graph;
         let read = flat.to[7];
         assert!(matches!(g.nodes[read as usize], FNode::MLoad(at) if matches!(g.nodes[at as usize], FNode::WAdd(..))));
         assert_eq!(g.held.get(&read), Some(&vec![(flat.to[6], true)]));
-        let FNode::Ite(first, inner, _) = g.nodes[flat.to[11] as usize] else { panic!("no choice") };
-        assert_eq!(first, flat.to[6]);
-        assert!(matches!(g.nodes[inner as usize], FNode::Ite(second, ..) if second == flat.to[9]));
+        let FNode::Ite(first, clear, inner) = g.nodes[flat.to[11] as usize] else { panic!("no choice") };
+        assert_eq!(g.nodes[first as usize], FNode::IsZero(flat.to[6]));
+        let FNode::Ite(second, again, set) = g.nodes[inner as usize] else { panic!("no second choice") };
+        assert_eq!(g.nodes[second as usize], FNode::IsZero(flat.to[9]));
+        assert_eq!((clear, again, set), (flat.to[3], flat.to[3], flat.to[8]));
     }
 
     #[test]
