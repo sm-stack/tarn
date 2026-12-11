@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 536.3, built and not proved (d-1, 2026-12-11); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 378.3 with one layout of each loop (`--shapes 0`), built and not proved (d-2, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -1959,6 +1959,176 @@ across turns (c-4b, on hold).
 
 None was killed by the watch. The first export failed (exit 1) on an
 import of the source, which does not build; the lines were removed.
+
+## Bounds by the path, and reads where they are needed (d-2), 2026-12-11
+
+`src/` alone: 685 lines added and 142 removed in seven files, nothing
+of `formal/`, no artifact of `tests/` or `examples/` written. Nothing
+is proved here, and today's Lean does not read what the probe's facts
+now say: that is d-3.
+
+### One mechanism
+
+`split_of`, which knew a stop that is an OR of two tests, is gone.
+In its place `bounds::needs` gives each node of a body the tests that
+hold on every way that needs it: a side of a choice brings the
+choice's test, a node two readers need keeps what their ways have in
+common, and a stop's test holds false for what only the turn that
+goes on needs. `Finder::paths` then proves each access under those
+tests, to a fixed point, and four things come of it:
+
+1. A stop of one test or of an OR: an access only the turn that goes
+   on needs is proved with the stop's test false, and is laid past
+   the stop with no test of its own.
+2. A choice: a read one side alone needs is held (`Found::held`) and
+   laid inside that side; a store is made by its choice
+   (`Found::stores`) where a test of its way shows the index.
+3. An AND or an OR whose first side pays for a read of the second:
+   the test is cut (`Found::cuts`) and taken a side at a time, the
+   read under the first. Where neither side pays for the other the
+   test stays whole.
+4. A turn's bounds: shown for each side of a test and joined (`BR b
+   way t:s` in the facts), with the lower bound of a sum
+   (`Why::AddDown`) and the shape `v + turns <= len` beside those
+   `shapes()` had. `find` tries the plain reasons first and takes
+   these only where they pay for more accesses, so a kernel that
+   gains nothing keeps its facts to the byte.
+
+`flatten` writes the accesses without their tests and records under
+which tests each is good (`FGraph::held`, through `Lowered::held`).
+The emitter keeps the tests of the way it is on and refuses a layout
+that puts such an access where they are not shown: the optimizer's
+own guard, with no counterpart in the checker yet. `shapes()` still
+has its constants `(1,0)`, `(1,1)`, `(2,0)`: multiples read from the
+body were not needed by anything here and were not tried.
+
+Tests (`make test`: 81 of the library pass, 11 of them new): a read
+held by a side, one both sides need not held, the AND cut, the OR not
+cut, the store by its choice, the stop of one test, a bound kept side
+by side with `addDown`, the two layouts of `arrays.rs`, and the
+emitter laying a held read inside its side and refusing it outside.
+
+### A turn, measured
+
+`make -C .context/heldout/stwo/merkle turn` (`tools/turn.pl` over
+`evmrun trace`); the probe is `adder lean out/no-throw.graph
+artifacts no-throw --shapes 0`, 401 bytes.
+
+| A turn | even | odd | pairs | the mix |
+|---|---|---|---|---|
+| `LayerOnly` (solc) | 446.9 | 431.9 | 363.0 | 434.1 |
+| `hot/merkle-jump.hex`, the bar | 348.1 | 335.1 | 291.0 | 337.4 |
+| `hot/merkle-select.hex` | 399.0 | 399.0 | 399.0 | 399.0 |
+| the probe in d-1 | 535.0 | 543.0 | 506.0 | 536.3 |
+| the probe now (not the source, not proved, one layout of a loop) | 367.9 | 377.9 | 427.0: loses to solc and to both hand codes | 378.3: under solc and the select, loses to the bar by 41 |
+
+`evmrun diff baseline/out/LayerOnly.sol/LayerOnly.json
+artifacts/no-throw.hex 2 0 baabd1ec in:out/rand.txt`: 3,000 calls
+agree, mean gas 10,418 against solc's 10,775 (1.034; 14,532 in d-1).
+`evmrun cost`: the model agrees on each call, 889 on the costlier
+path.
+
+The source will pay for what the probe leaves out, the test of the
+witness's length: about 25 gas, so about 403 on the mix. An estimate.
+
+The instructions of one turn (`tools/one-turn.pl`), a witness at an
+even position, and a pair:
+
+| | LT | MUL | SHL | MLOAD | MSTORE | KECCAK256 | JUMPI | JUMP | DUP | SWAP | PUSH | POP | ADD | gas |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| d-1 probe, even | 8 | 8 | 0 | 4 | 4 | 1 | 5 | 1 | 39 | 26 | 20 | 3 | 10 | 535 |
+| the probe now, even | 2 | 0 | 3 | 3 | 4 | 1 | 5 | 1 | 22 | 13 | 20 | 4 | 9 | 369 |
+| `LayerOnly`, even | 3 | 0 | 2 | 3 | 4 | 1 | 6 | 4 | 23 | 25 | 24 | 3 | 9 | 448 |
+| `merkle-jump`, even | 3 | 0 | 2 | 3 | 4 | 1 | 5 | 2 | 15 | 9 | 25 | 1 | 9 | 349 |
+| the probe now, a pair | 2 | 0 | 3 | 4 | 6 | 2 | 5 | 0 | 23 | 12 | 24 | 3 | 11 | 427 |
+
+The six tests of d-1 are gone: two LT are left, the stop's and the
+pair's, and the read not needed is not made.
+
+### What is left to the bar
+
+The gas of each is counted from the instructions and is an estimate:
+
+- **A pair hashes twice** (427 against 291). The side taken when the
+  test is not a pair's, the hash with a witness, is needed in two
+  arms of the cut test, so it is computed before both and thrown
+  away on a pair: a second KECCAK256 and two more MSTORE, about 60
+  gas. What it needs is two failing tests that jump to one block. A
+  pair is 72 turns of the mix's 874, so this is about 5 of the 41.
+- **The join of the way that is no pair**: `POP SWAP3 POP SWAP5 POP
+  SWAP6 POP SWAP3 SWAP5 PUSH2 JUMP`, about 34 gas of settling values
+  that are dead or out of place for the loop's head.
+- **The counter beside the stop**: the source is a bounded `for` with
+  a `break`, and both are tested each turn: about 26 gas for the
+  counter (`PUSH32 ADD`, `JUMPDEST DUP1 PUSH2 JUMPI`). The hand code
+  has one test. That the counter cannot run out before the stop is a
+  fact about the lengths, not shown today.
+- **Three SHL where the hand code has two**: `i`, `i + 1` and `out`
+  each shifted; `(i + 1) << 5` is `(i << 5) + 32`.
+- DUP and SWAP apart from the join: 22 and 13 against 15 and 9. No
+  SWAP in the turn is deeper than 6; the deepest DUP is 13.
+
+Against these the probe saves one LT and its JUMPI that the source
+will have. On the mix the join and the counter are most of the gap;
+the pair is the row that loses to solc.
+
+### The search
+
+The first run with every shape was stopped at 728 s by the limit
+given for it (12 minutes). `sample` of the process: 5,447 of 5,657
+samples in `Emitter::lay_loop -> run_with -> arrangements`. A loop
+with a state of nine is laid in 36 shapes, each the whole kernel
+built again, 2.9 s against 145 ms for the plain shape, for each loop
+and each form of the copies. `--reach` does not change it, and the
+turn's branches are not where the time goes. `--shapes 0` (new: one
+layout of each loop, the state in the source's order) builds the
+probe in 2 s. What all 36 would give is not known.
+
+### Nothing else moved
+
+- `tests/array`'s four graphs, built into `/tmp/adder-dx/d2/after`:
+  hex, facts, plan, low and gas equal to the committed artifacts, so
+  no path is dearer and none cheaper; `sort-unique`'s stop was
+  already taken a side at a time.
+- `make rerun DIRS=tests/control` and `DIRS=tests/do`: every artifact
+  rebuilt byte for byte (run before the new reasons were put behind
+  `find`'s second try; neither directory has an array).
+
+### What d-3 has to bring, and d-2b
+
+The probe's facts hold lines today's Lean does not read: `addDown`
+(two), a turn's bound by side (two), and accesses with no test under
+a choice's test (six `BG` lines). `Facts.lean` and `ArrLoop.lean`
+need a reason for the lower bound of a sum, `roundOwes` by side, and
+a rule that a held access is reached only under its tests; beside
+the join of sides with different scratch words that d-1 found.
+
+d-2b is needed before the bar can be met: the join and the counter
+are about 60 gas of each turn that is no pair, more than the 41 of
+the gap, and the source adds about 25. Whether closing them reaches
+338 is not known until it is measured. In order: the settling at a
+join; the counter where the stop bounds it; one block for the two
+failing tests of a cut; the arrangement
+search (keep what a shape shares, or bound it) so that the default
+needs no `--shapes 0`.
+
+### The runs
+
+| Run | Exit | Seconds | Process peak | Group peak |
+|---|---|---|---|---|
+| `adder lean` on the probe, every shape | killed at the limit of 12 minutes | 728 | 2,485 MB | 2,488 MB |
+| the same, started by a command meant to fail fast, outside the watch | killed by hand | about 270 | not measured | not measured |
+| `tests/array`'s four, first, with a stale binary | 0 from the script; `sort-unique` 101 (a panic in `lower.rs`, fixed) | 111 | 979 MB | 1,339 MB |
+| the probe, first | 1: a bound not shown, fixed by `addDown` | 1 | not read | not read |
+| `tests/array`'s four, second | 0 | 120 | 2,177 MB | 2,727 MB |
+| the probe, `--shapes 0` | 0 | 2 | 149 MB | 152 MB |
+| `make rerun DIRS=tests/control` | 0 | 19 | 25 MB | 35 MB |
+| `make rerun DIRS=tests/do` | 0 | 50 | 686 MB | 696 MB |
+| `tests/array`'s four, the last binary (twice) | 0 | 111, 108 | 2,352 MB, 2,318 MB | 3,501 MB, 3,093 MB |
+| the probe, the last binary | 0, the same bytes | 2 | 152 MB | 154 MB |
+
+Five short runs for the timing and the sample (100 s, 45 s twice,
+25 s twice) were outside the watch and stopped by `timeout`.
 
 ## The first design, as it was written
 
