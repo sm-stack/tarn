@@ -343,7 +343,9 @@ impl FGraph {
     }
 
     fn intern(&mut self, node: FNode) -> u32 {
-        if self.faithful {
+        // A new array is a place of its own, though another of its
+        // length is the same array: the two are written apart.
+        if self.faithful || matches!(node, FNode::ANew(..)) {
             self.nodes.push(node);
             return self.nodes.len() as u32 - 1;
         }
@@ -1210,6 +1212,19 @@ mod tests {
         let word = |c: u64| FNode::Num(U256::from(c));
         assert_eq!(copy.nodes, vec![FNode::Word(4), word(32), FNode::WAdd(0, 1), word(32), word(64), FNode::WAdd(0, 4)]);
         assert_eq!(to, vec![0, 1, 2, 3, 5]);
+    }
+
+    #[test]
+    fn two_new_arrays_of_one_length_are_two() {
+        // Arrange: two arrays of the call's length, and the length of each.
+        let text = "W 36\nU 0\nanew 0 1\nanew 0 1\nalen 2\nalen 3\nO 4 5\n";
+
+        // Act
+        let (nodes, _) = copy(text);
+
+        // Assert
+        let news = nodes.iter().filter(|node| matches!(node, FNode::ANew(..))).count();
+        assert_eq!(news, 2);
     }
 
     #[test]

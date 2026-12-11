@@ -2011,6 +2011,24 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     built.grows = true;
     // Where the first array lies: the checker lays its regions from there.
     built.plan.insert(0, format!("REGIONS {from}"));
+    // Its plan is followed against the copy with its arrays, whose bodies
+    // keep the numbers the source gave them: the plan names them so.
+    fn walk(low: &Lowered, places: &Places, source: &mut HashMap<usize, usize>) {
+        for (l, lp) in low.loops.iter().enumerate() {
+            source.insert(places.number[l], lp.number as usize);
+            walk(&lp.body, &places.inner[l], source);
+        }
+    }
+    let mut source = HashMap::new();
+    walk(low, places, &mut source);
+    for line in built.plan.iter_mut() {
+        let mut parts = line.splitn(3, ' ');
+        if let (Some(head @ ("LOOP" | "CALL" | "FN")), Some(number), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
+            if let Some(to) = number.parse::<usize>().ok().and_then(|number| source.get(&number)) {
+                *line = format!("{head} {to} {rest}");
+            }
+        }
+    }
     Ok(built)
 }
 

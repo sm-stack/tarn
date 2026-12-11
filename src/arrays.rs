@@ -247,6 +247,17 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
             }
         }
     }
+    // A store where the test is zero: the choice with its sides
+    // exchanged, made where the store is for the same reason.
+    let stored = |a: u32, b: u32| matches!(g.nodes[b as usize], FNode::ASet(of, ..) if of == a);
+    let mut swapped: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (s, node) in g.nodes.iter().enumerate() {
+        if let FNode::AIte(c, x, y) = *node {
+            if stored(x, y) && !stored(y, x) && c < y {
+                swapped.entry(y).or_default().push(s as u32);
+            }
+        }
+    }
     let mut early: HashMap<u32, u32> = HashMap::new();
     for (at, node) in g.nodes.iter().enumerate() {
         let t = |x: u32| to[x as usize];
@@ -286,7 +297,15 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
                 Some(one) => one,
                 None => {
                     let (tx, ty) = (now(&mut out, &mut later, &passed, &mut changed, t(x)), now(&mut out, &mut later, &passed, &mut changed, t(y)));
-                    out.node(FNode::AIte(t(c), tx, ty))
+                    // A store where the test is zero is one where its
+                    // ISZERO is not: the sides exchanged.
+                    if stored(x, y) && !stored(y, x) {
+                        let not = out.node(FNode::IsZero(t(c)));
+                        changed = true;
+                        out.node(FNode::AIte(not, ty, tx))
+                    } else {
+                        out.node(FNode::AIte(t(c), tx, ty))
+                    }
                 }
             },
             FNode::ASet(a, i, v) => {
@@ -318,6 +337,13 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
                     later.insert(a, left);
                 }
             }
+        }
+        for &outer in swapped.get(&(at as u32)).into_iter().flatten() {
+            let FNode::AIte(c, x, y) = g.nodes[outer as usize] else { unreachable!("a choice of arrays") };
+            let (tx, ty) = (now(&mut out, &mut later, &passed, &mut changed, to[x as usize]), now(&mut out, &mut later, &passed, &mut changed, to[y as usize]));
+            let not = out.node(FNode::IsZero(to[c as usize]));
+            changed = true;
+            early.insert(outer, out.node(FNode::AIte(not, ty, tx)));
         }
         for &outer in over.get(&(at as u32)).into_iter().flatten() {
             let FNode::AIte(c, x, y) = g.nodes[outer as usize] else { unreachable!("a choice of arrays") };
