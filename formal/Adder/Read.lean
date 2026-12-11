@@ -83,8 +83,10 @@ written by `a := a.set! i v`, and hashed by
 and an argument and a result of a `@[plain_fn]` function. Every
 array that stands is carried by each loop and through each call, since
 the checker of the code forgets one that a loop or a call does not take.
-Not read of such a function: field arithmetic, a hash of bytes of words
-(`keccakOf`), Nat's arithmetic but the `i` of a `for`, a `throw` or a new
+A `for` over `[0:8]`, its count written out, is read like one over
+`[0:n]`, and `keccakOf` like anywhere.
+Not read of such a function: field arithmetic,
+Nat's arithmetic but the `i` of a `for`, a `throw` or a new
 array in a loop or a function, a call in a side of an `if`, an array a
 function takes and does not return, and `plain_kernel f called`.
 
@@ -1131,6 +1133,12 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
         (var? a).any fun n => n ≥ carriedFrom && st.carried[n - carriedFrom]? == st.counts
       -- Of a function that keeps arrays, that `i` alone: a `WOp`.
       if st.arr then
+        -- A count that is written out is taken along as the count is.
+        if op == ``NOp.sub && b == turnsLeft && st.counts == some a && (num? a).isSome then
+          let slot := (st.carried.idxOf? a).getD st.carried.size
+          if slot == st.carried.size then modify fun s => { s with carried := s.carried.push a }
+          modify fun s => { s with indexed := true }
+          return (← wbind (mkApp (mkConst ``WOp.idx) (varNo (carriedFrom + slot))), false)
         unless index do
           throwError "the reader cannot read {shown} in a function that keeps arrays: Nat's own arithmetic is read {""
             }there only as the `i` of a `for i in [0:n]`. Write `wadd`, `wmul` or `wsub`"
@@ -1168,9 +1176,11 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     -- Neither is read as a number here: the body does not take the count
     -- along for this.
     let st ← get
+    -- A count that is written out is that number.
     let standsFor (e : Expr) : ReadM (Option Expr) := do
-      let .mvar m ← head #[] e | return none
-      return st.atoms[m]?.map (·.1)
+      match ← head #[] e with
+      | .mvar m => return st.atoms[m]?.map (·.1)
+      | h => return (h.rawNatLit?.orElse fun _ => h.nat?).map fun c => mkApp (mkConst ``E.num) (mkRawNatLit c)
     unless (← standsFor (v.getArg! 2)) == some turnsLeft && st.counts.isSome && (← standsFor (v.getArg! 3)) == st.counts do
       refuse v "`min` is read of the turns a `for` has left and its count"
     return (turnsLeft, false)
@@ -2189,7 +2199,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
   unless passes do
     throwError "the reader read {shown} as a body that does not pass `Ap.checked` (DoArr.lean). {""
-      }A function that keeps arrays has no field arithmetic and no `keccakOf`; makes an array {""
+      }A function that keeps arrays has no field arithmetic; makes an array {""
       }(`Array.replicate`) outside every `if`, `for` and function, its length below 2^256 by a requirement {""
       }before it (`if n ≥ 2 ^ 32 then throw ...`); raises outside them too; and a `for` that reads its `i` {""
       }has a count so bounded"

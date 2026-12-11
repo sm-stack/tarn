@@ -1179,6 +1179,27 @@ plain_kernel shifted
 #guard_msgs in
 #print axioms shifted.outcome
 
+/-- A hash of bytes of words in a turn, a count that a shift makes, and
+    a `for` whose count is written out, in a function. -/
+@[plain_fn] def spread (a : Array Nat) (word base : Nat) : May (Array Nat) := do
+  let mut a := a
+  for k in [0:8] do
+    a := a.set! (wadd base k) (wand (wshr (wmul 32 k) word) 0xffffffff)
+  return a
+
+def drawn (cd : Call) (d n len : Nat) : May (List Nat) := do
+  if len ≥ 2 ^ 32 then throw []
+  let mut a := Array.replicate len 0
+  for w in [0:wshr 3 (wadd len 7)] do
+    a ← spread a (keccakOf cd [(d, 0, 32), (wadd n w, 28, 4), (0, 31, 1)]) (wmul 8 w)
+  return [keccakBytes cd (arrBytes a 0 a.size 32)]
+
+plain_kernel drawn
+
+/-- info: 'Adder.ReadTest.drawn.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms drawn.outcome
+
 /-- An array made in a loop. -/
 def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
   let mut a := Array.replicate n 0
@@ -1187,7 +1208,7 @@ def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
   return [a.size]
 
 /-- error: the reader read Adder.ReadTest.madeIn as a body that does not pass `Ap.checked` (DoArr.lean). A function
-that keeps arrays has no field arithmetic and no `keccakOf`; makes an array (`Array.replicate`)
+that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
 outside every `if`, `for` and function, its length below 2^256 by a requirement before it
 (`if n ≥ 2 ^ 32 then throw ...`); raises outside them too; and a `for` that reads its `i` has a
 count so bounded -/

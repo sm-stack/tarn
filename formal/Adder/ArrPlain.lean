@@ -90,6 +90,7 @@ theorem Tied.ev {V : List Nat} {A : List (List Nat)} {cv ci : Trie Nat} (h : Tie
 
 /-! ### An expression -/
 
+mutual
 theorem ecomp_ok {sz r : Nat} (hsz : env.word sz = r) :
     ∀ (e : E) (V : List Nat) (A : List (List Nat)) (ctx ci : Trie Nat),
       V.length = A.length → Tied (WR V) ctx ci → (ecomp e ci sz V.length).ok = true →
@@ -169,8 +170,37 @@ theorem ecomp_ok {sz r : Nat} (hsz : env.word sz = r) :
       rw [evalFrom_append, evalFrom_append]
       simp only [Kernel.evalNode, E.den, choose, hc.2, (hb.ev _).2, ((ha.ev _).ev _).2]
   | .fadd _ _ _ _, _, _, _, _, _, _, hok | .fmul _ _ _ _, _, _, _, _, _, _, hok | .fneg _ _, _, _, _, _, _, _, hok
-  | .felt _, _, _, _, _, _, _, hok | .pick _, _, _, _, _, _, _, hok | .hashOf _ _, _, _, _, _, _, _, hok
+  | .felt _, _, _, _, _, _, _, hok | .pick _, _, _, _, _, _, _, hok
   | .more _ _, _, _, _, _, _, _, hok | .last, _, _, _, _, _, _, hok => by simp [ecomp] at hok
+  | .hashOf parts cuts, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp] at hok ⊢
+      have hp := ecomps_ok hsz parts V A ctx ci hl ht hok
+      refine last_ok _ _ V A rfl ?_
+      simp only [Kernel.evalNode, E.den, hp]
+termination_by structural e => e
+
+/-- The same for the words of a `hashOf`: their nodes have their values. -/
+theorem ecomps_ok {sz r : Nat} (hsz : env.word sz = r) :
+    ∀ (e : E) (V : List Nat) (A : List (List Nat)) (ctx ci : Trie Nat),
+      V.length = A.length → Tied (WR V) ctx ci → (ecomps e ci sz V.length).1 = true →
+      (ecomps e ci sz V.length).2.1.map (nth (ev (ecomps e ci sz V.length).2.2 V A).1) = e.dens μ cd ctx r
+  | .more a rest, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomps, Bool.and_eq_true] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp a ci sz V.length).nodes V A hl
+      have hr := ecomps_ok hsz rest _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hr
+      rw [evalFrom_append]
+      simp only [List.map, E.dens, hr, (ha.ev _).2]
+  | .var _, _, _, _, _, _, _, _ | .arg _, _, _, _, _, _, _, _ | .num _, _, _, _, _, _, _, _
+  | .op1 _ _, _, _, _, _, _, _, _ | .op2 _ _ _, _, _, _, _, _, _, _ | .op3 _ _ _ _, _, _, _, _, _, _, _
+  | .fadd _ _ _ _, _, _, _, _, _, _, _ | .fmul _ _ _ _, _, _, _, _, _, _, _ | .fneg _ _, _, _, _, _, _, _, _
+  | .felt _, _, _, _, _, _, _, _ | .pick _, _, _, _, _, _, _, _ | .ite _ _ _, _, _, _, _, _, _, _
+  | .read _, _, _, _, _, _, _, _ | .size, _, _, _, _, _, _, _ | .value, _, _, _, _, _, _, _
+  | .turns, _, _, _, _, _, _, _ | .hash1 _, _, _, _, _, _, _, _ | .hash2 _ _, _, _, _, _, _, _, _
+  | .hashOf _ _, _, _, _, _, _, _, _ | .last, _, _, _, _, _, _, _ => rfl
+termination_by structural e => e
+end
 
 /-! ### Arrays: Lean's own are the kernel's lists -/
 

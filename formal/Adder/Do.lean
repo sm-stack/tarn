@@ -404,6 +404,7 @@ def hi2 (o : Op) (hx hy : Option Nat) : Option Nat :=
   | .sub => some (W - 1)
   | .and => (match hx, hy with | some x, some y => some (min x y) | some x, none => some x | none, y => y)
   | .div => hx
+  | .shr => hy
   | _ => none
 
 /-- A number the expression does not pass, where the bounds `B` of the
@@ -714,6 +715,13 @@ theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
       | some q =>
         have := Option.some.inj hh; subst this
         exact Nat.le_min.mpr ⟨Nat.le_trans Nat.and_le_left (sx p rfl), Nat.le_trans Nat.and_le_right (sy q rfl)⟩
+  · -- shr
+    show wshr x y ≤ h
+    have hyq : y ≤ h := sy h hh
+    unfold wshr
+    split
+    · exact Nat.le_trans (Nat.div_le_self _ _) hyq
+    · exact Nat.zero_le _
 
 theorem hi_sound (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {d : Nat} {ctx : Trie Nat} (hi : Inv B d ctx) :
     ∀ (e : E) (h : Nat), e.hi B = some h → e.den μ cd ctx r ≤ h := by

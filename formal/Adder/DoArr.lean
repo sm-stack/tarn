@@ -257,6 +257,7 @@ structure EC where
   at_ : Nat
   nodes : List Kernel.Node
 
+mutual
 def ecomp : E → Trie Nat → Nat → Nat → EC
   | .var k, ci, _, n =>
     match ci.get k with
@@ -296,7 +297,22 @@ def ecomp : E → Trie Nat → Nat → Nat → EC
     let ra := ecomp a ci sz n
     let rb := ecomp b ci sz (n + ra.nodes.length)
     ⟨ra.ok && rb.ok, n + ra.nodes.length + rb.nodes.length, ra.nodes ++ (rb.nodes ++ [.keccak [ra.at_, rb.at_]])⟩
+  | .hashOf parts cuts, ci, sz, n =>
+    let rp := ecomps parts ci sz n
+    ⟨rp.1, n + rp.2.2.length, rp.2.2 ++ [.hash rp.2.1 cuts]⟩
   | _, _, _, n => ⟨false, n, []⟩
+termination_by structural e => e
+
+/-- The words of a `hashOf` as nodes, one after another from node `n` on:
+    whether each is compiled, the node of each, and the nodes. -/
+def ecomps : E → Trie Nat → Nat → Nat → Bool × List Nat × List Kernel.Node
+  | .more a rest, ci, sz, n =>
+    let ra := ecomp a ci sz n
+    let rr := ecomps rest ci sz (n + ra.nodes.length)
+    (ra.ok && rr.1, ra.at_ :: rr.2.1, ra.nodes ++ rr.2.2)
+  | _, _, _, _ => (true, [], [])
+termination_by structural e => e
+end
 
 /-- What a body gives as nodes: those of its words, in order, and those of
     its arrays. -/
