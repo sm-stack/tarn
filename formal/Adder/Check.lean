@@ -1234,4 +1234,77 @@ def aforkValOk (μ : Nat) (c : Ctx) (n : Nat) (a : CState) (x : Nat) (taken fall
     | none => false
   | _ => false
 
+/-! ### An entry read or written with no test
+
+Where an index is known to be below its array's length, the code reads
+or writes at the entry's address as it is (`entry`): no test, no word 0.
+What is known is given to the check, as a bit's value is to a read
+(`Given`): pairs of an index node and an array node. The state does not
+carry them; the rule that joins the segment owes each (`Facts.lean`).
+
+These rules are tried where those above refuse (`fstep`), and an access
+whose index is not given stays the tested one. -/
+
+/-- Node `x` is given as below the length of an array as long as array
+    node `a`. -/
+def givenIn (c : Ctx) : List (Nat × Nat) → Nat → Nat → Bool
+  | [], _, _ => false
+  | (x', a') :: F, x, a => (Nat.beq x' x && sameLen c a' a) || givenIn c F x a
+
+/-- A read and a write at an entry's address, the index given as inside. -/
+def farr (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (i : Instr) (next : Nat) (s : CState) (w : List Nat) :
+    Option (CState × List Nat) :=
+  match i with
+  -- The witness names the `aget`.
+  | .mload =>
+    (match s.tags, w with
+      | .entry j x :: t, r :: w' =>
+        (match regionAt j s.mem 0, c.node r with
+          | some (_, .arr a'), some (.aget a'' x') =>
+            if a'' = a' ∧ x' = x ∧ a' < r ∧ x < r ∧ givenIn c F x a' = true then
+              some (⟨next, .is r :: t, s.mem⟩, w')
+            else none
+          | _, _ => none)
+      | _, _ => none)
+  -- The witness names the array the region then holds, and the node
+  -- the word stored is.
+  | .mstore =>
+    (match s.tags, w with
+      | .entry j x :: ty :: t, r :: y :: w' =>
+        (match regionAt j s.mem 0 with
+          | some (lo, .arr a') =>
+            if exactIs μ c ty y = true ∧ setIs c r none a' x y = true ∧ givenIn c F x a' = true then
+              some (⟨next, t, ⟨.region j lo, 0, .arr r, 0⟩ :: s.mem⟩, w')
+            else none
+          | _ => none)
+      | _, _ => none)
+  | _ => none
+
+/-- A step: as `astep`, and where that refuses, by the two rules above. -/
+def fstep (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (s : CState) (w : List Nat) : CStep :=
+  match astep μ c s w with
+  | .fail =>
+    (match c.instr s.pc with
+      | some (i, len) =>
+        (match farr μ c F i (s.pc + len) s w with
+          | some (s', w') => .next s' w'
+          | none => .fail)
+      | none => .fail)
+  | r => r
+
+def frun (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) : Nat → CState → List Nat → CRun
+  | 0, s, _ => .at s
+  | n + 1, s, w =>
+    match fstep μ c F s w with
+    | .next s' w' => frun μ c F n s' w'
+    | .done => .done
+    | .fail => .fail
+
+/-- `asegOk`, given `F`. A segment that ends in a fork, a return or a
+    revert is cut before it, and that end checked as it was. -/
+def fsegOk (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (n : Nat) (a b : CState) (w : List Nat) : Bool :=
+  match frun μ c F n a w with
+  | .at s => decide (s = b)
+  | _ => false
+
 end Adder.Kernel

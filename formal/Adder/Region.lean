@@ -565,6 +565,64 @@ theorem cmask_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node
     · cases h
   · cases h
 
+/-- A region written: where the write leaves what lies below the regions
+    and the other regions as they were, and the region the words of array
+    `r`, the state that remembers it describes memory. -/
+theorem region_stored {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : List Seg} {mem mem' : Nat → Nat}
+    (hm : MemOk μ cd L env g ws mem) (hr : RegsOk μ cd L env g ws mem) {j lo r : Nat} (hfit : Fit env j lo)
+    (hA : ∀ k, k < lo → mem' k % 256 = mem k % 256)
+    (hB : ∀ k, 32 ≤ k → (k < env.base j ∨ env.base j + 32 * env.cap j ≤ k) → mem' k = mem k)
+    (hC1 : (aden μ cd L env g r).length = env.cap j)
+    (hC2 : ∀ i, i < env.cap j → loadWord mem' (env.base j + 32 * i) = nth (aden μ cd L env g r) i) :
+    MemOk μ cd L env g (⟨.region j lo, 0, .arr r, 0⟩ :: ws) mem' ∧
+      RegsOk μ cd L env g (⟨.region j lo, 0, .arr r, 0⟩ :: ws) mem' := by
+  have hlo := hfit.lo_le
+  have hlo32 := hfit.lo32
+  refine ⟨memOk_region hm hA, ⟨fun k lo' t hrk => ?_, fun w k lo' hw hp => ?_, fun F hF k hle => ?_⟩⟩
+  · simp only [regionAt] at hrk
+    by_cases hjk : j = k
+    · subst hjk
+      simp only [Nat.beq_refl, cond, Nat.zero_le, if_true] at hrk
+      cases hrk
+      intro b hb
+      cases hb
+      exact ⟨hC1, hC2⟩
+    · have hb : Nat.beq j k = false := by
+        cases hbb : Nat.beq j k
+        · rfl
+        · exact absurd (Nat.eq_of_beq_eq_true hbb) hjk
+      simp only [hb, cond] at hrk
+      obtain ⟨wk, hwk, hwkp, _⟩ := regionAt_mem k ws 0 lo' t hrk
+      have hfk := hr.fit wk k lo' hwk hwkp
+      have hlok := hfk.lo_le
+      have hk32 := hfk.lo32
+      intro b hb
+      obtain ⟨hl, he⟩ := hr.holds k lo' t hrk b hb
+      refine ⟨hl, fun i hi => ?_⟩
+      rw [← he i hi]
+      apply loadWord_congr
+      intro q hq
+      apply hB
+      · omega
+      · rcases Nat.lt_or_gt_of_ne hjk with hlt | hgt
+        · have := base_apart hfit.adj hlt
+          omega
+        · have := base_apart hfit.adj hgt
+          omega
+  · rcases List.mem_cons.mp hw with rfl | hw'
+    · cases hp
+      exact hfit
+    · exact hr.fit w k lo' hw' hp
+  · have hcov : ∀ q, (q < 32 ∨ (env.base j ≤ q ∧ q < env.base j + 32 * env.cap j)) → q < F :=
+      fun q hq => hF _ List.mem_cons_self q hq
+    have h31 := hcov 31 (Or.inl (by omega))
+    rw [hB k (by omega) (by
+      rcases Nat.eq_zero_or_pos (env.cap j) with hz0 | hpos
+      · omega
+      · have := hcov (env.base j + 32 * env.cap j - 1) (Or.inr ⟨by omega, by omega⟩)
+        omega)]
+    exact hr.fresh F (fun w hw => hF w (List.mem_cons_of_mem _ hw)) k hle
+
 /-- A store with its test: the region holds the array the witness names,
     and what the other writes remembered say still holds. -/
 theorem store_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -617,50 +675,7 @@ theorem store_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
       · rw [hset', ← hent i hi]
         exact loadWord_congr (fun b hb => storeWord_out _ _ _ (Or.inr (by omega)))
   obtain ⟨hA, hB, hC1, hC2⟩ := hABC
-  refine ⟨memOk_region hm hA, ⟨fun k lo' t hrk => ?_, fun w k lo' hw hp => ?_, fun F hF k hle => ?_⟩⟩
-  · simp only [regionAt] at hrk
-    by_cases hjk : j = k
-    · subst hjk
-      simp only [Nat.beq_refl, cond, Nat.zero_le, if_true] at hrk
-      cases hrk
-      intro b hb
-      cases hb
-      exact ⟨hC1, hC2⟩
-    · have hb : Nat.beq j k = false := by
-        cases hbb : Nat.beq j k
-        · rfl
-        · exact absurd (Nat.eq_of_beq_eq_true hbb) hjk
-      simp only [hb, cond] at hrk
-      obtain ⟨wk, hwk, hwkp, _⟩ := regionAt_mem k ws 0 lo' t hrk
-      have hfk := hr.fit wk k lo' hwk hwkp
-      have hlok := hfk.lo_le
-      have hk32 := hfk.lo32
-      intro b hb
-      obtain ⟨hl, he⟩ := hr.holds k lo' t hrk b hb
-      refine ⟨hl, fun i hi => ?_⟩
-      rw [← he i hi]
-      apply loadWord_congr
-      intro q hq
-      apply hB
-      · omega
-      · rcases Nat.lt_or_gt_of_ne hjk with hlt | hgt
-        · have := base_apart hfit.adj hlt
-          omega
-        · have := base_apart hfit.adj hgt
-          omega
-  · rcases List.mem_cons.mp hw with rfl | hw'
-    · cases hp
-      exact hfit
-    · exact hr.fit w k lo' hw' hp
-  · have hcov : ∀ q, (q < 32 ∨ (env.base j ≤ q ∧ q < env.base j + 32 * env.cap j)) → q < F :=
-      fun q hq => hF _ List.mem_cons_self q hq
-    have h31 := hcov 31 (Or.inl (by omega))
-    rw [hB k (by omega) (by
-      rcases Nat.eq_zero_or_pos (env.cap j) with hz0 | hpos
-      · omega
-      · have := hcov (env.base j + 32 * env.cap j - 1) (Or.inr ⟨by omega, by omega⟩)
-        omega)]
-    exact hr.fresh F (fun w hw => hF w (List.mem_cons_of_mem _ hw)) k hle
+  exact region_stored hm hr hfit hA hB hC1 hC2
 
 /-- One instruction on a region: the machine takes the same step, and the
     state with regions still describes it. -/
