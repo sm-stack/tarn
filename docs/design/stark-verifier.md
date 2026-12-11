@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 348.2, built by the default search and not proved (d-2 to d-2d, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 348.2, built by the default search (d-2 to d-2d, 2026-12-11; 536.3 in d-1) and proved (d-3); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -2613,6 +2613,140 @@ one block; a requirement in it is tested once, with one mark and
 the same gas up to it by either test; a cut where both must hold
 leads to one block. The test of how such a cut is written
 (`arrays.rs`) was brought to the new shape.
+
+## The probe proved (d-3), 2026-12-11
+
+`formal/Adder/` and the generators; `Lang.lean`, `Plain.lean`,
+`Evm.lean` and `Check.lean` are as they were, to the line. Of `src/`
+two comments of `bounds.rs` that said the checker did not read what
+it now reads. `Merkle.probeNoThrow_bytecode` (held out) states of
+every call that the 384 bytes of d-2d do what `ProbeNoThrow.layer`
+says, on `propext` and `Quot.sound`.
+
+What that does not cover: the probe is not the source (no `throw`
+where the witness is short: d-4); the hash is a parameter; no gas;
+that the function is the library's layer is a run in revm against
+`LayerOnly`, 3,000 calls.
+
+### What was asked for and what it took
+
+Four things d-2 to d-2d wrote that no Lean read. Two needed a rule,
+both small and neither in `Check.lean`; two needed none.
+
+| What the facts or the plan say | What reads it | New in the library |
+|---|---|---|
+| `addDown`: a sum at least the two added | `Why.addDown` of `Facts.lean`: where `a + b + 1 <= W` follows from the bounds named | the reason and its case of `derive_sound`, 30 lines |
+| an access under a test that is an ISZERO (`known:7` where the path tested node 8, the ISZERO of 7) | `flip_known` of `ArrLoop.lean`: a way that tested an ISZERO knows of the node under it; `GenArr` gives each path the fact (`learn`) | `flipOk` and `flip_known`, 35 lines |
+| a turn's bounds a side of a test at a time (`BR b way t:s`) | `round_sound` as it is, stated where the path first settles the side, as a `have` the rest of the turn is under | nothing |
+| sides that wrote different scratch words, and sides whose values are a choice on another node than the one tested | `aread_regions` as it is: each side read as the state both are, on what its way knows | nothing |
+| `INTO`, `BLOCK` | the plan's reader: the block is written out in each way that comes to it | nothing |
+
+**The join.** `achooseOk` asks the same memory of both sides and a
+choice on the node the branch tested. The block's two sides hash
+the same two words in opposite places, and the turn's choices are
+on `ISZERO (OR a b)` where the code tests `a` and then `b`. Neither
+needs a rule: `areadOk` (c-3) already reads a state again under
+what a path knows, a slot as a choice its tests settle (`signOf`
+goes up through an ISZERO and an OR) and memory through `viewOk`,
+which lets the bytes below the regions go where they are covered
+by what is forgotten there. So a join is `achooseOk` where that
+holds, as before and to the byte for the artifacts there are, and
+else two `areadOk`, one a side, each with the facts of its way. The
+generalised `achooseOk` that was planned was not written.
+
+**The block.** Whether one continuation can be proved once from a
+state both ways come to was the first thing looked at. It cannot be
+quite that: where the block ends, what its values are depends on
+the way that came (by the first test they are the outer choice's
+taken side; by the second, the inner choice's, and that the outer's
+other). So the plan's reader (`parsePlan`) writes the block into
+both ways, and the plan is a tree again: `FORK a [ELSE FORK b [ELSE
+x] [THEN pad; block]] [THEN block]`. Nothing after the reader knows
+of `INTO` or `BLOCK`, the block's pieces are checked once for each
+way, and no rule is of a place two
+ways come to. `Gen.lean` reads plans by the same function, so a
+kernel with no array would be read the same way; none of `tests/`
+or `examples/` has such a plan.
+
+**A turn's bounds by side.** `round_sound` concludes that the next
+turn's bounds hold, which says nothing of the machine or of the
+way. `GenArr` states it at the start of the first side whose facts
+settle the test the bounds are shown on (`Ends.round`), names it
+(`rd`), and carries the name past each join where both sides have
+it; the end of the turn takes the name where it would have proved
+the round. Stated alone it has nothing to take its body and its
+turn from, and the elaborator then unfolds the body to look for
+them: they are given (`B :=`, `r :=`, `σ :=`). `flip_known` takes
+the way as a Boolean of its own for the same reason.
+
+### What refuses
+
+`FactsTest.lean`: `addDown` with the bound that the two are a word
+gives the bound and what follows from it; without it, with `<= W`
+where `< W` is needed, and of a node that is no sum, nothing.
+`flipOk` of another node, of a node that is no ISZERO and of the
+ISZERO of the ISZERO: false; `flip_known` used once.
+
+Mutants, each refused by the generator and then by Lean's kernel:
+
+| Rule | Mutant | In |
+|---|---|---|
+| `flipOk` | a test said to be the ISZERO of another node | `sortUnique`, `runMax`, the probe, the four held-out arrays |
+| `areadOk` where sides meet | a side met as what it is where its tests came out the other way; met without how they came out | the probe |
+| `roundOwes` | kept on the path its tests came out the other way (a side's bounds on the other side) | all, and by side in the probe |
+| `withinOk` | a bound it is owed from left out | all; with `addDown` among them in the probe |
+
+`turned`, which turns a path's last test round for a mutant, turns
+with it what the test told of the nodes under it: without that the
+mutant of `signOf` was accepted, and `make tamper` said so.
+
+Users, counted honestly. `flipOk`: two of `tests/array`, and the four arrays
+and the probe held out. The join by `areadOk`, a turn's bounds by side, `addDown`
+and a plan with `INTO`: the probe alone, which is held out, so
+under `tests/` and `examples/` none. d-5's kernel is to take all
+four.
+
+
+### Measured
+
+No code of the probe changed: the 384 bytes are d-2d's, and so are
+its turns (351.9, 347.9, 317.0, 348.2 on the mix; the table of
+d-2d). What d-3 adds to that row is the theorem.
+
+| | Before | Now | By |
+|---|---|---|---|
+| the probe | built, not proved | `probeNoThrow_bytecode`, 105 `decide +kernel`, 128 mutants refused | `lake build Merkle.Statements`, the probe's `make tamper` |
+| `sortUnique` of `tests/array`, the costlier path | 932 | 931 | `sort-unique.gas`, held to each call by `make check` |
+| `layer`, `runMax`, `batchInverse` of `tests/array` | | the same bytes | `make rerun` |
+| held-out `queries`, bytes | 784 | 771 | `make heldout` |
+| its costlier path by the model | 1,556 | 1,509 | `evmrun cost` in `make heldout` |
+| its mean call, the four files of inputs | 25,786 on the first (c-3's record); the others were not kept | 24,798, 30,548, 50,763, 30,375 (solc 59,436, 75,142, 131,166, 76,662) | `evmrun diff` in `make heldout` |
+| held-out `sort` | 487 B, 932 | the same: its artifact was not rebuilt, so it is one gas dearer than `tests/array`'s | `make heldout` |
+| held-out `cm31` | 6,082 against solc's 5,952 | the same, 1.022: loses | `make heldout` |
+
+All of it is measured; nothing here is an estimate.
+
+### The runs
+
+None was killed or stopped, and none passed a limit. Where a line of
+`runs.txt` is numbered, the runs before it ended with an error of
+Lean in the log (the watch keeps the script's exit, which was 0):
+each is one of the corrections above. Printing the parsed plan to
+find how `fill` was called was a Lean script of a second, run twice
+with nothing measured of it.
+
+| Run | Exit | Seconds | Peak, MB | Group, MB |
+|---|---|---|---|---|
+| `GenArr` on the probe, seven times | 0 | 6 to 17 | 1,296 | 1,352 |
+| the probe's artifact and statement built, three times | 0 | 9 to 21 | 1,969 | 2,033 |
+| the probe's proofs and tamper | 0 | 7 | 1,346 | 1,410 |
+| `lake build Adder.FactsTest`, three times | 0 | 1 to 2 | 767 | 828 |
+| `tests/array`: proofs written and built | 0 | 12 | 2,048 | 4,611 |
+| `tests/array`: proofs and tamper | 0 | 17 | 1,358 | 1,423 |
+| held-out arrays: proofs written and built | 0 | 12 | 2,051 | 4,996 |
+| `make check`, two at a time | 0 | 272 | 2,523 | 4,823 |
+| `make rerun`, four at a time, after the artifacts' commit | 0 | 512 | 1,345 | 1,971 |
+| `make heldout` | 0 | 54 | 1,954 | 4,965 |
 
 ## The first design, as it was written
 
