@@ -32,6 +32,10 @@
 //! read it is read as what the loop left, and a choice of arrays over a
 //! choice is one choice. That the copy computes the source is checked in
 //! Lean (`RefineArr.lean`), from where each node went.
+//!
+//! A loop that fills a new array with words of the call's data, one
+//! after another, is one node of that copy (`copies`, `FNode::ACopy`)
+//! and one CALLDATACOPY of the code (`FNode::CdCopy`).
 
 use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use ruint::aliases::U256;
@@ -57,7 +61,8 @@ pub struct Flat {
 /// `Off(i)` is 32 times an index and `Size(a)` 32 times a length, `Mask(v)`
 /// a word times a test, `Read`, `Store` and `Hash` the source's node the
 /// instruction computes, `Put(r, v)` a store with no test of array `r`'s
-/// entry to word `v`, and `Plain` an instruction that names none.
+/// entry to word `v`, `Copy(r)` the copy of the call's data that array
+/// `r` is, and `Plain` an instruction that names none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
     Inside(u32, u32),
@@ -69,6 +74,7 @@ pub enum Why {
     Store(u32),
     Hash(u32),
     Put(u32, u32),
+    Copy(u32),
 }
 
 impl Why {
@@ -84,6 +90,7 @@ impl Why {
             Why::Store(r) => Why::Store(name(r)),
             Why::Hash(r) => Why::Hash(name(r)),
             Why::Put(r, v) => Why::Put(name(r), name(v)),
+            Why::Copy(r) => Why::Copy(name(r)),
         }
     }
 }
@@ -134,6 +141,12 @@ fn used(body: &Body, below: &[Use]) -> Use {
                 }
             }
             FNode::AIte(_, x, _) => root[id] = root[x as usize],
+            FNode::ACopy(a, _) => {
+                root[id] = root[a as usize];
+                if let Some(j) = root[id] {
+                    writes[j as usize] = true;
+                }
+            }
             FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
                 let spec = &g.loops[l as usize];
                 let inner = &below[spec.body as usize];
@@ -331,6 +344,10 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
                 out.node(FNode::ALen(a))
             }
+            FNode::ACopy(a, off) => {
+                let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
+                out.node(FNode::ACopy(a, t(off)))
+            }
             FNode::HashArr(a, start, count, width) => {
                 let a = now(&mut out, &mut later, &passed, &mut changed, t(a));
                 out.node(FNode::HashArr(a, t(start), t(count), width))
@@ -419,6 +436,111 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
     }
     let roots = roots.iter().map(|&r| moved[r as usize]).collect();
     Some((kept, to.iter().map(|&t| moved[t as usize]).collect(), roots))
+}
+
+/// The offset a body copies the call's data from: its state is one word
+/// and one array, it asks nothing and does not stop, and a turn keeps
+/// the word and sets the entry at its place, the word less the turns
+/// left, to the word of the data at the offset plus 32 times the place.
+/// What the upper check asks of such a body (`copyBodyOk`).
+fn copier(body: &Body) -> Option<U256> {
+    let node = |x: u32| body.graph.nodes[x as usize];
+    if !body.requires.is_empty() || body.stop.is_some() {
+        return None;
+    }
+    let (&[kept], &[set]) = (&body.next[..], &body.anext[..]) else { return None };
+    let (FNode::WVar(0), FNode::ASet(a, i, v)) = (node(kept), node(set)) else { return None };
+    let (FNode::AVar(0), FNode::WSub(p, q), FNode::Read(t)) = (node(a), node(i), node(v)) else { return None };
+    let (FNode::WVar(0), FNode::WVar(1), FNode::WAdd(k, u)) = (node(p), node(q), node(t)) else { return None };
+    let (FNode::Num(from), FNode::WMul(by, of)) = (node(k), node(u)) else { return None };
+    (node(by) == FNode::Num(U256::from(32)) && of == i && from < U256::from(1u64 << 32)).then_some(from)
+}
+
+/// A kernel's graph with each loop that fills a new array from the
+/// call's data as one node, `ACopy`, and where each node went; none
+/// where it has no such loop. The loop runs a body that copies
+/// (`copier`) once for each entry of an array just made, as long as a
+/// word of the call says, and leaves nothing else that is read.
+///
+/// One is left a loop where the bytes its array takes are asked for
+/// before a loop has taken the array, by the array made next or by a
+/// hash: the checker knows that size only of a length a loop leaves.
+/// That the result computes the graph is the upper check's to say
+/// (`copyOk` in `RefineArr.lean`).
+pub fn copies(g: &FGraph, bodies: &[Body]) -> Option<(FGraph, Vec<u32>)> {
+    let mut uses: Vec<Use> = Vec::new();
+    for body in bodies {
+        uses.push(used(body, &uses));
+    }
+    let named = |l: u32| g.nodes.iter().filter(|node| matches!(**node, FNode::Loop(k, _) | FNode::WLoop(k, _) | FNode::ALoop(k, _) if k == l)).count();
+    let mut found: HashMap<usize, U256> = HashMap::new();
+    for (id, node) in g.nodes.iter().enumerate() {
+        let FNode::ALoop(l, 0) = *node else { continue };
+        let spec = &g.loops[l as usize];
+        let (Some(count), &[word], &[a]) = (spec.count, &spec.init[..], &spec.ainit[..]) else { continue };
+        let made = matches!(g.nodes[a as usize], FNode::ANew(n, _) if n == count);
+        let said = matches!(g.nodes[count as usize], FNode::Word(_) | FNode::Read(_));
+        if let (true, Some(from)) = (word == count && made && said && named(l) == 1, copier(&bodies[spec.body as usize])) {
+            found.insert(id, from);
+        }
+    }
+    // Of each array node: the array of the kernel it has the place of,
+    // and the copy whose length it still has as the word of the call.
+    let n = g.nodes.len();
+    let (mut root, mut plain): (Vec<Option<u32>>, Vec<Option<usize>>) = (vec![None; n], vec![None; n]);
+    let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
+    for (id, node) in g.nodes.iter().enumerate() {
+        match *node {
+            FNode::ANew(..) => {
+                if let Some(copy) = last.and_then(|before| plain[now[&before] as usize]) {
+                    found.remove(&copy);
+                }
+                (root[id], last) = (Some(id as u32), Some(id as u32));
+            }
+            FNode::ASet(a, ..) | FNode::AIte(_, a, _) | FNode::ACopy(a, _) => (root[id], plain[id]) = (root[a as usize], plain[a as usize]),
+            FNode::HashArr(a, ..) => {
+                if let Some(copy) = plain[a as usize] {
+                    found.remove(&copy);
+                }
+            }
+            FNode::ALoop(l, j) => {
+                let spec = &g.loops[l as usize];
+                let from = uses[spec.body as usize].roots.get(j as usize).copied().flatten();
+                root[id] = from.and_then(|k| spec.ainit.get(k as usize)).and_then(|&a| root[a as usize]);
+                plain[id] = found.contains_key(&id).then_some(id);
+            }
+            _ => {}
+        }
+        if let Some(root) = root[id] {
+            now.insert(root, id as u32);
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let mut out = FGraph::over(g.modulus);
+    out.tables = g.tables.clone();
+    let mut to: Vec<u32> = Vec::with_capacity(n);
+    for (id, node) in g.nodes.iter().enumerate() {
+        let t = |x: u32| to[x as usize];
+        let at = match *node {
+            FNode::ALoop(l, _) if found.contains_key(&id) => {
+                let from = out.node(FNode::Num(found[&id]));
+                out.node(FNode::ACopy(t(g.loops[l as usize].ainit[0]), from))
+            }
+            FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
+                let spec = &g.loops[l as usize];
+                let spec = LoopSpec { body: spec.body, count: spec.count.map(t), init: spec.init.iter().map(|&i| t(i)).collect(), ainit: spec.ainit.iter().map(|&a| t(a)).collect() };
+                match node {
+                    FNode::ALoop(..) => out.loop_arr(spec, j),
+                    _ => out.loop_out(spec, j, matches!(node, FNode::WLoop(..))),
+                }
+            }
+            other => out.node(other.reading(t)),
+        };
+        to.push(at);
+    }
+    Some((out, to))
 }
 
 /// One unit as it is flattened.
@@ -670,6 +792,18 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
                     }
                 }
                 FNode::ALen(a) => u.len[a as usize],
+                // Every entry at once: as many bytes as 32 times the
+                // word the array was made as long as.
+                FNode::ACopy(a, off) => {
+                    let FNode::ANew(count, _) = g.nodes[a as usize] else {
+                        return Err("a copy of the call's data into an array that is not one just made is not laid out".into());
+                    };
+                    u.live(a, "a copy of the call's data")?;
+                    u.gone[a as usize] = true;
+                    (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
+                    let bytes = u.times32(u.to[count as usize], Why::Off(count));
+                    u.made(FNode::CdCopy(u.to[off as usize], bytes, u.to[a as usize]), Why::Copy(id as u32))
+                }
                 FNode::HashArr(a, start, count, width) => {
                     u.live(a, "a hash")?;
                     let whole = g.nodes[start as usize] == FNode::Num(U256::ZERO) && u.to[count as usize] == u.len[a as usize];
@@ -789,6 +923,61 @@ mod tests {
 
     /// n words of the call into an array, and its entry 1 returned.
     const FILL: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nread 5\naset 2 3 6\nAN 7\nN 0\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\nU 1\naget 5 6\nO 7\nQ 2\n";
+
+    /// n words of the call from its byte 68 on into a new array, and its
+    /// entry 1 returned: `$` is what follows the loop.
+    const COPY: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nU 44\nwadd 6 5\nread 7\naset 2 3 8\nAN 9\nN 0\nW 36\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\n$Q 2\n";
+
+    #[test]
+    fn a_loop_that_fills_a_new_array_from_the_call_s_data_is_one_copy() {
+        // Arrange
+        let parsed = parse(&COPY.replace('$', "U 1\naget 5 6\nO 7\n"));
+
+        // Act
+        let (copied, to) = copies(&parsed.graph, &parsed.bodies).expect("a loop that copies");
+        let requires: Vec<(u32, Vec<u8>)> = parsed.requires.iter().map(|(r, data)| (to[*r as usize], data.clone())).collect();
+        let flat = flatten(&copied, &parsed.bodies, &requires).expect("a kernel that is laid out");
+
+        // Assert: no loop, the array a copy from byte 68; in memory one
+        // CALLDATACOPY of 32 n bytes to the array's base, which the
+        // checker is told is that array.
+        let FNode::ACopy(a, from) = copied.nodes[to[5] as usize] else { panic!("no copy") };
+        assert!(matches!(copied.nodes[a as usize], FNode::ANew(..)));
+        assert_eq!(copied.nodes[from as usize], FNode::Num(U256::from(0x44)));
+        assert!(!copied.nodes.iter().any(|node| matches!(node, FNode::ALoop(..))));
+        let g = &flat.graph;
+        let at = g.nodes.iter().position(|node| matches!(node, FNode::CdCopy(..))).expect("a copy");
+        let FNode::CdCopy(off, bytes, base) = g.nodes[at] else { unreachable!("a copy") };
+        assert_eq!(g.nodes[off as usize], FNode::Num(U256::from(0x44)));
+        assert!(matches!(g.nodes[bytes as usize], FNode::ShlBy(_, n) if g.nodes[n as usize] == FNode::Word(36)));
+        assert_eq!(g.nodes[base as usize], FNode::Base(None));
+        assert_eq!(flat.why[0][&(at as u32)], Why::Copy(to[5]));
+        assert!(matches!(g.nodes[*flat.to.last().expect("a node") as usize], FNode::MLoad(_)));
+    }
+
+    #[test]
+    fn a_copy_whose_array_the_next_is_laid_after_stays_a_loop() {
+        // Arrange: a second array made before a loop has taken the first.
+        let parsed = parse(&COPY.replace('$', "anew 0 3\nU 1\naget 5 7\naget 6 7\nwadd 8 9\nO 10\n"));
+
+        // Act
+        let copied = copies(&parsed.graph, &parsed.bodies);
+
+        // Assert
+        assert!(copied.is_none());
+    }
+
+    #[test]
+    fn a_loop_that_reads_the_call_s_data_at_another_stride_stays_a_loop() {
+        // Arrange: every other word of the data.
+        let parsed = parse(&COPY.replace("U 20\n", "U 40\n").replace('$', "U 1\naget 5 6\nO 7\n"));
+
+        // Act
+        let copied = copies(&parsed.graph, &parsed.bodies);
+
+        // Assert
+        assert!(copied.is_none());
+    }
 
     #[test]
     fn a_read_tests_its_index_and_loads_the_word_at_the_address_times_the_test() {

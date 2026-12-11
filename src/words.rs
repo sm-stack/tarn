@@ -133,7 +133,13 @@ impl Shared {
             body_to.push(to);
         }
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
-        let (graph, to, went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
+        let (mut graph, mut to, mut went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
+        // A loop that fills a new array from the call's data is one node.
+        if let Some((copied, moved)) = (arrays && share).then(|| arrays::copies(&graph, &copies)).flatten() {
+            let through = |t: u32| if t == u32::MAX { t } else { moved[t as usize] };
+            (to, went) = (to.iter().map(|&t| through(t)).collect(), went.iter().map(|&r| through(r)).collect());
+            graph = copied;
+        }
         let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
         let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), low: None };
         copy.flat()
@@ -272,6 +278,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::MStore(a, v, base) => ("mstore", vec![a, v, base]),
         LOp::Base(end) => ("base", end.into_iter().collect()),
         LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
+        LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
         _ => return None,
     })
 }
@@ -412,6 +419,7 @@ fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[
             Some(arrays::Why::Store(r)) => format!("store {r}"),
             Some(arrays::Why::Hash(r)) => format!("hash {r}"),
             Some(arrays::Why::Put(r, v)) => format!("put {r} {v}"),
+            Some(arrays::Why::Copy(r)) => format!("copy {r}"),
             None => match to.iter().position(|&t| t == flat) {
                 Some(kept) => format!("is {kept}"),
                 None => "none".to_string(),
@@ -564,7 +572,7 @@ impl Side<'_> {
             let Some(ops) = ops_of.get(&self.to[s as usize]) else { continue };
             for &i in ops {
                 let (w, bound) = (self.node[i as usize], low.bound[i as usize]);
-                let array = matches!(source, FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..));
+                let array = matches!(source, FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
                 let entry = if array {
                     cert.emit(format!("{w} arr {s} |"))
                 } else if let Some((kept, gone)) = self.folded_into(s) {

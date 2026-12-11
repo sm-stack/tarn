@@ -1061,6 +1061,16 @@ impl<'a> Builder<'a> {
             // The offset on top of the length. Its gas grows with the
             // length, 6 a word, which the model leaves to the run.
             LOp::HashMem(a, len) => self.emit(ops, &[len, a], false, false, r, 0x20, 30, None),
+            // The place on top of the offset on top of the length; then
+            // the base under its new name, as after a store. Its gas
+            // grows with the length, 3 a word, which the model leaves
+            // to the run.
+            LOp::CdCopy(off, len, base) => {
+                self.emit(ops, &[len, off, base], false, false, None, 0x37, 3, None);
+                ops.last_mut().expect("just pushed").wit = r;
+                self.emit(ops, &[base], false, false, r, 0, 0, None);
+                ops.last_mut().expect("just pushed").tail.clear();
+            }
         }
         // The checker takes a node for each of these: an addition or a product,
         // and the reduction of a raw calldata word.

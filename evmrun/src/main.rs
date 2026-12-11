@@ -441,6 +441,9 @@ struct Model {
     /// The place of each KECCAK256 over an array's entries (`hash`): it
     /// is counted at 30, the words it takes being the call's.
     hashes: HashSet<usize>,
+    /// The place of each CALLDATACOPY into an array (`copy`): it is
+    /// counted at 3, the words it copies being the call's.
+    copies: HashSet<usize>,
 }
 
 /// What the calls run so far came to beside a model.
@@ -464,7 +467,7 @@ impl Model {
         let number = |word: &str| -> i64 { word.parse().unwrap_or_else(|_| panic!("{figures}: {word}")) };
         let (mut gas, mut memory, mut loops) = (None, None, Vec::new());
         let (mut sides, mut ways, mut reverts) = (HashMap::new(), HashMap::new(), HashMap::new());
-        let (mut grows, mut hashes) = (false, HashSet::new());
+        let (mut grows, mut hashes, mut copies) = (false, HashSet::new(), HashSet::new());
         for line in text.lines() {
             let parts: Vec<&str> = line.split_whitespace().collect();
             match parts[..] {
@@ -473,6 +476,7 @@ impl Model {
                 ["turn", at, said] => loops.push((number(at) as usize, number(said))),
                 ["grows"] => grows = true,
                 ["hash", at] => drop(hashes.insert(number(at) as usize)),
+                ["copy", at] => drop(copies.insert(number(at) as usize)),
                 ["side", at, taken, other] => drop(sides.insert(number(at) as usize, (number(taken), number(other)))),
                 ["revert", at, upto, tail] => drop(reverts.insert(number(at) as usize, (number(upto), number(tail)))),
                 ["ways", at, ref places @ ..] => {
@@ -482,7 +486,7 @@ impl Model {
                 _ => panic!("{figures}: {line}"),
             }
         }
-        Model { figures: figures.to_string(), gas: gas.expect("a gas line"), memory, loops, sides, ways, reverts, grows, hashes }
+        Model { figures: figures.to_string(), gas: gas.expect("a gas line"), memory, loops, sides, ways, reverts, grows, hashes, copies }
     }
 
     fn tally(&self) -> Tally {
@@ -513,6 +517,7 @@ impl Model {
             spent += match op {
                 0x0a => 60,
                 0x20 if self.hashes.contains(&pc) => 30,
+                0x37 if self.copies.contains(&pc) => 3,
                 _ => gas as i64 - (memory - paid),
             };
             paid = memory;

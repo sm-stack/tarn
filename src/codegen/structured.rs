@@ -145,7 +145,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::HashMem(..))
+    matches!(op, LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::HashMem(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -159,6 +159,21 @@ fn array_hashes(code: &[u8]) -> Vec<usize> {
             found.push(at);
         }
         pushed = [pushed[1], push];
+        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    found
+}
+
+/// The places in `code` of each CALLDATACOPY: in a code that keeps
+/// arrays, the copy of an array's entries from the call's data, whose
+/// gas grows with the array. (No other copy is laid out beside arrays:
+/// `emit_structured`.)
+fn array_copies(code: &[u8]) -> Vec<usize> {
+    let (mut at, mut found) = (0, Vec::new());
+    while at < code.len() {
+        if code[at] == 0x37 {
+            found.push(at);
+        }
         at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
     }
     found
@@ -388,9 +403,13 @@ impl Structured {
             })
             .collect();
         // Arrays: memory is the call's to pay for, and so are the words
-        // of a hash of an array, at the places named.
+        // of a hash of an array and of a copy into one, at the places
+        // named.
         let arrays: String = match self.grows {
-            true => std::iter::once("grows\n".to_string()).chain(array_hashes(&self.code).into_iter().map(|at| format!("hash {at}\n"))).collect(),
+            true => std::iter::once("grows\n".to_string())
+                .chain(array_hashes(&self.code).into_iter().map(|at| format!("hash {at}\n")))
+                .chain(array_copies(&self.code).into_iter().map(|at| format!("copy {at}\n")))
+                .collect(),
             false => String::new(),
         };
         format!("gas {}\nmemory {}\n{arrays}{turns}{marks}", self.gas, self.memory)

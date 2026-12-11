@@ -105,6 +105,11 @@ pub enum FNode {
     /// Array (second) of the state the graph's loop (first) ends in, or
     /// of what its function returns.
     ALoop(u32, u32),
+    /// An array as long as the first, an array: entry `i` is the word of
+    /// the call's data at the second, a word, plus 32 times `i`. What a
+    /// loop that fills a new array from the call's data becomes
+    /// (`arrays::copies`).
+    ACopy(u32, u32),
     /// What `arrays::flatten` leaves of those. The word of memory at an
     /// address.
     MLoad(u32),
@@ -117,6 +122,10 @@ pub enum FNode {
     /// The hash of as many bytes of memory as (second) says from an
     /// address (first).
     HashMem(u32, u32),
+    /// As many bytes (second) of the call's data from an offset (first)
+    /// copied to an address (third), an array's base: the node is that
+    /// base, as it is after the copy.
+    CdCopy(u32, u32, u32),
 }
 
 /// The words a hash takes.
@@ -190,6 +199,8 @@ impl FNode {
             AIte(c, x, y) => AIte(to(c), to(x), to(y)),
             AGet(a, i) => AGet(to(a), to(i)),
             ALen(a) => ALen(to(a)),
+            ACopy(a, off) => ACopy(to(a), to(off)),
+            CdCopy(off, len, base) => CdCopy(to(off), to(len), to(base)),
             HashArr(a, start, count, width) => HashArr(to(a), to(start), to(count), width),
             MLoad(a) => MLoad(to(a)),
             MStore(a, v, base) => MStore(to(a), to(v), to(base)),
@@ -446,7 +457,7 @@ impl FGraph {
     /// Whether some node is an array, or reads one.
     pub fn has_arrays(&self) -> bool {
         use FNode::*;
-        self.nodes.iter().any(|node| matches!(node, ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | HashArr(..) | ALoop(..)))
+        self.nodes.iter().any(|node| matches!(node, ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | HashArr(..) | ALoop(..) | ACopy(..)))
     }
 
     /// The same graph with equal nodes shared and constants folded, and
@@ -522,8 +533,8 @@ impl FGraph {
                     }
                 }
                 FNode::AVar(_) | FNode::Base(None) => out.node(*node),
-                array @ (FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..)) => out.node(array.reading(t)),
-                memory @ (FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..)) => out.node(memory.reading(t)),
+                array @ (FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
+                memory @ (FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
@@ -729,8 +740,8 @@ impl FGraph {
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
                 FNode::Hash(..) | FNode::HashOf(..) | FNode::HashArr(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
-                FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) => panic!("arrays are not evaluated here"),
-                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) => panic!("memory is not evaluated here"),
+                FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
+                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
                     Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
                     _ => U256::ZERO,
@@ -959,6 +970,7 @@ pub fn parse(text: &str) -> Parsed {
             "aite" => graph.node(FNode::AIte(at(0), at(1), at(2))),
             "aget" => graph.node(FNode::AGet(at(0), at(1))),
             "alen" => graph.node(FNode::ALen(at(0))),
+            "acopy" => graph.node(FNode::ACopy(at(0), at(1))),
             "harr" => graph.node(FNode::HashArr(at(0), at(1), at(2), number(3))),
             "AN" => {
                 assert!(outer.is_some(), "next arrays outside a body");
@@ -1093,6 +1105,8 @@ impl FGraph {
                 FNode::AIte(c, x, y) => format!("aite {c} {x} {y}\n"),
                 FNode::AGet(a, i) => format!("aget {a} {i}\n"),
                 FNode::ALen(a) => format!("alen {a}\n"),
+                FNode::ACopy(a, off) => format!("acopy {a} {off}\n"),
+                FNode::CdCopy(off, len, base) => format!("cdcopy {off} {len} {base}\n"),
                 FNode::HashArr(a, start, count, width) => format!("harr {a} {start} {count} {width}\n"),
                 FNode::MLoad(a) => format!("mload {a}\n"),
                 FNode::MStore(a, v, base) => format!("mstore {a} {v} {base}\n"),

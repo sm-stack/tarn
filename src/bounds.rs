@@ -133,7 +133,7 @@ fn lin_add(lin: &mut Lin, side: &Side, by: i128) -> Option<()> {
 /// The array a node has the length of, as `aroot` of `Check.lean`.
 fn root(g: &FGraph, a: u32) -> u32 {
     match g.nodes[a as usize] {
-        FNode::ASet(b, ..) => root(g, b),
+        FNode::ASet(b, ..) | FNode::ACopy(b, _) => root(g, b),
         FNode::AIte(_, x, y) if root(g, x) == root(g, y) => root(g, x),
         _ => a,
     }
@@ -262,7 +262,7 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) => {
+                FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::ACopy(..) => {
                     if once(&mut self.tried, 7) {
                         let r = root(self.g, x);
                         if r != x {
