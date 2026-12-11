@@ -1,8 +1,8 @@
-gas 472
+gas 369
 memory 6
 grows
-hash 216
-turn 88 71
-turn 209 161
+hash 151
+copy 29
+turn 144 161
 revert 14 28 4
-revert 104 174 4
+revert 45 84 4

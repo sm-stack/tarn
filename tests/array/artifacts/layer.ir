@@ -2,23 +2,6 @@ B
 WV 0
 WV 1
 WV 2
-U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-WV 3
-wsub 0 4
-U 20
-wmul 6 5
-U 44
-wadd 8 7
-read 9
-U 5
-shlby 11 5
-wadd 1 12
-mstore 13 10 1
-N 0 14 2
-B
-WV 0
-WV 1
-WV 2
 WV 3
 WV 4
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
@@ -45,22 +28,21 @@ W 36
 U 100000000
 S 1 2
 base 
-WL 0 1 0 1 4 1
-WL 0 1 1 1 4 1
-WL 0 1 2 1 4 1
-U 1
-shrby 8 1
-S 9 2
+U 44
 U 5
-shlby 11 7
-wadd 6 12
-base 13
-WL 1 9 0 9 14 6 9 7
-WL 1 9 1 9 14 6 9 7
-WL 1 9 2 9 14 6 9 7
-WL 1 9 3 9 14 6 9 7
-WL 1 9 4 9 14 6 9 7
-shlby 11 18
-hashmem 16 20
-O 9 21
-Q 3 10
+shlby 6 1
+cdcopy 5 7 4
+U 1
+shrby 9 1
+S 10 2
+wadd 8 7
+base 12
+WL 0 10 0 10 13 8 10 1
+WL 0 10 1 10 13 8 10 1
+WL 0 10 2 10 13 8 10 1
+WL 0 10 3 10 13 8 10 1
+WL 0 10 4 10 13 8 10 1
+shlby 6 17
+hashmem 15 19
+O 10 20
+Q 3 11

@@ -52,9 +52,11 @@ SECOND  := "the end of a region, where the next starts"
 # and leaves, whether it copies the call's data, the outputs, what is asked.
 UPPER   := sentOk keepOkA endsOkA copyOkB wordsOkA reqsOkA
 # A loop that fills a new array from the call's data, as one node and one
-# CALLDATACOPY: `sortUnique`, `runMax`. (`layer` makes its second array
-# before a loop has taken the first, and keeps the loop.)
+# CALLDATACOPY: `sortUnique`, `layer`, `runMax`.
 COPY    := ccopy copyOk
+# A second array laid after one no loop has taken, whose size is 32 times
+# the node it was made as long as: `layer`.
+SIZED   := csize
 # The module, the Lean file and the tamper file of each kernel.
 sort-unique  := Sort
 layer        := Layer
@@ -85,7 +87,7 @@ lean:
 tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
 	$(call TAMPERED,sort-unique) $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) $(COPY) rootOf swapOk areadOk
-	$(call TAMPERED,layer) $(BOUNDS) $(SECOND)
+	$(call TAMPERED,layer) $(BOUNDS) $(SECOND) $(COPY) $(SIZED)
 	$(call TAMPERED,batch-inv) $(BOUNDS) $(CALL) achooseOk
 	$(call TAMPERED,run-max) $(BOUNDS) $(CHOICE) $(COPY) mergeOk readOk
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
