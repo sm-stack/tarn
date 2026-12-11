@@ -688,12 +688,13 @@ theorem store_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
     still holds. -/
 theorem ccopy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {ws : List Seg} {mem : Nat → Nat} (hm : MemOk μ cd L env g ws mem) (hr : RegsOk μ cd L env g ws mem)
-    {j lo a on o x r : Nat} (hra : regionAt j ws 0 = some (lo, .arr a)) (hn : c.node r = some (.acopy a on))
-    (ha : a < r) (hon : on < r) (ho : o < 2 ^ 32) (hnum : isNum c on o = true) (hlen : lenNode c x a = true) :
+    {j lo a on o n r : Nat} (hra : regionAt j ws 0 = some (lo, .arr a)) (hn : c.node r = some (.acopy a on))
+    (ha : a < r) (hon : on < r) (ho : o < 2 ^ 32) (hnum : isNum c on o = true)
+    (hlen : (aden μ cd L env g a).length < W → n = (aden μ cd L env g a).length) :
     MemOk μ cd L env g (⟨.region j lo, 0, .arr r, 0⟩ :: ws)
-        (copyData cd.data o (env.base j) (32 * den μ cd L env g x % W) mem) ∧
+        (copyData cd.data o (env.base j) (32 * n % W) mem) ∧
       RegsOk μ cd L env g (⟨.region j lo, 0, .arr r, 0⟩ :: ws)
-        (copyData cd.data o (env.base j) (32 * den μ cd L env g x % W) mem) := by
+        (copyData cd.data o (env.base j) (32 * n % W) mem) := by
   obtain ⟨w0, hw0, hw0p, _⟩ := regionAt_mem j ws 0 lo _ hra
   have hfit := hr.fit w0 j lo hw0 hw0p
   have hlo := hfit.lo_le
@@ -702,8 +703,8 @@ theorem ccopy_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (
   have h3 : 2 ^ 64 * (j + 1) ≤ 2 ^ 64 * 2 ^ 64 := Nat.mul_le_mul_left _ (by omega)
   have hW : (2 : Nat) ^ 64 * 2 ^ 64 + 2 ^ 32 < W := by decide
   obtain ⟨hcap, _⟩ := hr.holds j lo _ hra a rfl
-  have hx : den μ cd L env g x = env.cap j := by
-    rw [lenNode_sound hc (by omega) hlen, hcap]
+  have hx : n = env.cap j := by
+    rw [hlen (by omega), hcap]
   have h32 : 32 * env.cap j % W = 32 * env.cap j := Nat.mod_eq_of_lt (by omega)
   rw [hx, h32]
   have hC1 : (aden μ cd L env g r).length = env.cap j := by
@@ -778,12 +779,18 @@ theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
             rw [shl5, ha.1, sameLen_sound hc hsl]
           · cases h
         · split at h
-          · rename_i hex
+          · rename_i hl
             cases h
             refine ⟨_, rfl, ⟨rfl, ⟨?_, ht⟩, hm⟩, hr⟩
             simp only [TagOk]
-            rw [shl5, (exactIs_sound hc ha hex).1]
-          · cases h
+            rw [shl5, (lenIs_sound hc ha hl).1]
+          · split at h
+            · rename_i hex
+              cases h
+              refine ⟨_, rfl, ⟨rfl, ⟨?_, ht⟩, hm⟩, hr⟩
+              simp only [TagOk]
+              rw [shl5, (exactIs_sound hc ha hex).1]
+            · cases h
       · cases h
     · cases h
   | add =>
@@ -909,7 +916,27 @@ theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
             have ho' : vo = _ := ho
             have hl' : vl = _ := hl
             subst hbv ho' hl'
-            obtain ⟨hm', hr'⟩ := ccopy_ok hc hm hr hra hn hlt1 hlt2 ho32 hnum hlen
+            obtain ⟨hm', hr'⟩ := ccopy_ok hc hm hr hra hn hlt1 hlt2 ho32 hnum (fun hW => lenNode_sound hc hW hlen)
+            exact ⟨_, rfl, ⟨rfl, ht, hm'⟩, hr'⟩
+          · cases h
+        · cases h
+      · cases h
+    · split at h
+      · rename_i hbase hn
+        split at h
+        · rename_i hra
+          split at h
+          · rename_i hh
+            cases h
+            obtain ⟨vd, vo, sl', rfl, hd, ho, ht'⟩ := rel_cons2 hs
+            obtain ⟨vl, sl, rfl, hl, ht⟩ := rel_cons ht'
+            obtain ⟨e1, hlt1, hlt2, ho32, hnum, hlen⟩ := hh
+            subst e1
+            have hbv := baseOf_sound hr hd hbase
+            have ho' : vo = _ := ho
+            have hl' : vl = _ := hl
+            subst hbv ho' hl'
+            obtain ⟨hm', hr'⟩ := ccopy_ok hc hm hr hra hn hlt1 hlt2 ho32 hnum (fun _ => sameLen_sound hc hlen)
             exact ⟨_, rfl, ⟨rfl, ht, hm'⟩, hr'⟩
           · cases h
         · cases h

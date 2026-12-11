@@ -1118,7 +1118,9 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
       | .inside x a none :: .is tt :: t => ctest c next s w x a tt t
       | _ => none)
   -- By 5: of a length where the witness names an array, of an index
-  -- where it names the node the word is. A literal is `cexec`'s.
+  -- where it names the node the word is. A literal is `cexec`'s. A
+  -- word that is the node an array was made as long as is a length
+  -- too, where the witness names that array (`lenIs`).
   | .shl =>
     (match s.tags, w with
       | .lit sh :: tn :: t, a :: w' =>
@@ -1126,7 +1128,9 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
           match tn with
           | .lit _ => none
           | .len b => if sameLen c a b = true then some (⟨next, .size a :: t, s.mem⟩, w') else none
-          | _ => if exactIs μ c tn a = true then some (⟨next, .off a :: t, s.mem⟩, w') else none
+          | _ =>
+            if lenIs μ c tn a = true then some (⟨next, .size a :: t, s.mem⟩, w')
+            else if exactIs μ c tn a = true then some (⟨next, .off a :: t, s.mem⟩, w') else none
         else none
       | _, _ => none)
   | .add =>
@@ -1183,7 +1187,8 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
       | _, _ => none)
   -- Of every word of a region, from the call's data at a literal
   -- offset: the witness names the `acopy`. The length is 32 times a
-  -- node that is how many entries the region's array has.
+  -- node that is how many entries the region's array has, or the size
+  -- of an array as long as it.
   | .cdcopy =>
     (match s.tags, w with
       | td :: .lit o :: .off x :: t, r :: w' =>
@@ -1192,6 +1197,16 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
             (match regionAt j s.mem 0 with
               | some (lo, .arr a'') =>
                 if a'' = a' ∧ a' < r ∧ on < r ∧ o < 2 ^ 32 ∧ isNum c on o = true ∧ lenNode c x a' = true then
+                  some (⟨next, t, ⟨.region j lo, 0, .arr r, 0⟩ :: s.mem⟩, w')
+                else none
+              | _ => none)
+          | _, _ => none)
+      | td :: .lit o :: .size a :: t, r :: w' =>
+        (match baseOf s.mem td, c.node r with
+          | some j, some (.acopy a' on) =>
+            (match regionAt j s.mem 0 with
+              | some (lo, .arr a'') =>
+                if a'' = a' ∧ a' < r ∧ on < r ∧ o < 2 ^ 32 ∧ isNum c on o = true ∧ sameLen c a a' = true then
                   some (⟨next, t, ⟨.region j lo, 0, .arr r, 0⟩ :: s.mem⟩, w')
                 else none
               | _ => none)

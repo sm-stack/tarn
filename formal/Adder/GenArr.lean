@@ -584,6 +584,9 @@ def ruleAt (μ : Nat) (c : Ctx) (s : CState) (w : List Nat) : Option String :=
       | .lt, _ => some "an index tested against a length"
       | .and, _ => some "ctest: a test of an index and a choice's test, joined"
       | .shl, _ :: .len _ :: _ => some "size: 32 times a length"
+      | .shl, _ :: tn :: _ =>
+        if lenIs μ c tn (w.headD 0) then some "csize: 32 times a node an array was made as long as"
+        else some "32 times an index"
       | .shl, _ => some "32 times an index"
       | .add, .size _ :: _ => some "the end of a region, where the next starts"
       | .add, _ :: .size _ :: _ => some "the end of a region, where the next starts"
@@ -616,7 +619,9 @@ def addTook (rules : List String) : GenM Unit :=
 
 /-- The mutants of each copy of the call's data over a region that `n`
     steps make, at the state it is made in: the node, the offset, the
-    length, the place or what the region holds said to be another. -/
+    length, the place or what the region holds said to be another. And
+    of each size that is 32 times a node an array was made as long as:
+    another array, another node, another shift. -/
 def copyMutants (μ : Nat) (v : View) : Nat → CState → List Nat → GenM Unit
   | 0, _, _ => pure ()
   | n + 1, s, w =>
@@ -636,6 +641,42 @@ def copyMutants (μ : Nat) (v : View) : Nat → CState → List Nat → GenM Uni
           if let some (lo, .arr a) := regionAt j s.mem 0 then
             wrong "a copy over a region written since its array was made"
               { s with mem := ⟨.region j lo, 0, .arr (a + 1), 0⟩ :: s.mem } [r]
+      | .fail, some (.cdcopy, len), td :: .lit o :: .size a :: rest, r :: _ =>
+        let next := s.pc + len
+        let wrong (what : String) (t : CState) (u : List Nat) : GenM Unit :=
+          addMutant "ccopy" what (fun _ => s!"(carr μ {v.name} .cdcopy {next} {stateText t} {nums u}).isSome")
+            (fun _ => (carr μ v.c .cdcopy next t u).isSome)
+        wrong "a copy of a size said to be the node after the one it is" s [r + 1]
+        wrong "a copy of a size from an offset 32 past the one its node names"
+          { s with tags := td :: .lit (o + 32) :: .size a :: rest } [r]
+        let made (b : Nat) : Bool := match v.c.node b with
+          | some (.anew _ _) => true
+          | some (.aset _ _ _) => true
+          | _ => false
+        if let some b := (List.range v.nodes.length).find? fun b => made b && !sameLen v.c b a then
+          wrong "a copy of the size of an array of another length" { s with tags := td :: .lit o :: .size b :: rest } [r]
+      -- And of each size taken of a node an array was made as long as.
+      | .fail, some (.shl, len), .lit 5 :: tn :: rest, a :: _ =>
+        let isLen := match tn with
+          | .len _ => true
+          | _ => false
+        if !isLen && lenIs μ v.c tn a then
+          let next := s.pc + len
+          let wrong (what : String) (t : CState) (u : List Nat) : GenM Unit :=
+            addMutant "csize" what (fun _ => s!"(carr μ {v.name} .shl {next} {stateText t} {nums u}).isSome")
+              (fun _ => (carr μ v.c .shl next t u).isSome)
+          let made (b : Nat) : Bool := match v.c.node b with
+            | some (.anew _ _) => true
+            | some (.aset _ _ _) => true
+            | some (.acopy _ _) => true
+            | _ => false
+          if let some b := (List.range v.nodes.length).find? fun b => made b && !lenIs μ v.c tn b then
+            wrong "32 times a node said to be the size of an array made as long as another" s [b]
+          match tn with
+          | .is x =>
+            wrong "32 times another node said to be an array's size" { s with tags := .lit 5 :: .is (x + 1) :: rest } [a]
+          | _ => pure ()
+          wrong "a shift by 4 said to be an array's size" { s with tags := .lit 4 :: tn :: rest } [a]
       | _, _, _, _ => pure ()
       copyMutants μ v n s' w'
     | _ => pure ()

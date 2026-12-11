@@ -350,6 +350,36 @@ theorem aside_refused : crefusedAt (copyOf aside) 12 [1, 1, 5] = true := by deci
     held before it: the MLOAD. -/
 theorem stale_refused : crefusedAt cctx 25 [1, 1, 5, 6, 5, 6, 8] = true := by decide +kernel
 
+/-! The same code with its shift told as a size: 32 times the node array
+3 was made as long as is the size of array 3, with no loop between, and
+the copy takes a size of an array as long as the region's. -/
+
+theorem clastSized : alastOk μ cctx 40 c2 [1, 3, 5, 6, 5, 6, 7] = true := by decide +kernel
+
+theorem copyRunSized (cd : Call) : Returns cd copyBytes [den μ cd noLoops noEnv copyNodes 7] := by
+  have h1 := zero_ok zero (astart_ok μ cd noLoops (cenv cd) copyNodes)
+  have hlt : den μ cd noLoops (cenv cd) copyNodes 1 < 2 ^ 32 := by
+    rw [← ccap cd]
+    show (if cd 4 = 0 then 1 else 0) < 2 ^ 32
+    split <;> decide
+  have h2 := new_ok cctx_ok cnew rfl (fun _ => rfl) (ccap cd) hlt h1
+  have h := alast_sound cctx_ok clastSized h2
+  have e : cctx.outs.map (den μ cd noLoops (cenv cd) copyNodes) = [den μ cd noLoops noEnv copyNodes 7] :=
+    outs_laid μ cd noLoops 128 (fun _ => if cd 4 = 0 then 1 else 0) copyNodes [7]
+  rw [e] at h
+  exact h
+
+/-- The shift said to be the size of a node that is no array: the SHL. -/
+theorem unsized_refused : crefusedAt cctx 7 [1, 6] = true := by decide +kernel
+
+/-- 32 times `cd 4`, which array 3 was not made as long as, said to be
+    its size: the SHL. -/
+theorem missized_refused : crefusedAt (copyOf wide) 9 [1, 3] = true := by decide +kernel
+
+/-- info: 'Adder.Kernel.RegionTest.copyRunSized' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms copyRunSized
+
 /-- info: 'Adder.Kernel.RegionTest.copyRun' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms copyRun
