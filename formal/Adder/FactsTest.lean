@@ -1,0 +1,313 @@
+/-
+Tests of `Facts.lean` and of the bounds of `ArrLoop.lean`: a code written
+by hand whose loop writes and reads an entry of its array with no test of
+the index, held to the kernel it computes, and what the rules refuse of
+it. No optimizer wrote the code and no upper check follows.
+
+The kernel: `n` zeros, `n` the call's first word, asked below 2^32; `n`
+turns, turn `i` setting entry `i` to `i` and adding the entry to a sum;
+`n` turns more that add entry `i` to a second sum, which is returned.
+A loop's bounds are that the turns left are at most `n` and that `n` is
+at most the array's length; the index is `n` less the turns left. That
+`n` is at most the length of the array the first loop leaves is known
+after it by a bound of the first loop about a value fixed around it.
+
+Not tested here: bounds into a function and back (`enter_bounds`,
+`back_bounds`) and a region read again on a path (`aread_regions`).
+-/
+import Adder.Gen
+import Adder.ArrLoop
+
+namespace Adder.Kernel.FactsTest
+
+noncomputable section
+
+abbrev μ : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617
+
+instance : Modulus μ := ⟨by decide, by decide⟩
+
+def nodes : List Node := [
+  Node.word 0,
+  Node.num 0x100000000,
+  Node.op .lt [0, 1],
+  Node.num 0,
+  Node.anew 0 3,
+  Node.loop 0 0 [0, 3] [4] (.word 1),
+  Node.loop 0 0 [0, 3] [4] (.arr 0),
+  Node.loop 1 0 [0, 3] [6] (.word 1),
+  Node.loop 1 0 [0, 3] [6] (.arr 0)]
+
+/-- `n`, the sum, the turns left, the array; the index, the store, the
+    read and the sum. -/
+def body : List Node := [
+  Node.wvar 0,
+  Node.wvar 1,
+  Node.wvar 2,
+  Node.avar 0,
+  Node.op .sub [0, 2],
+  Node.aset 3 4 4,
+  Node.aget 5 4,
+  Node.op .add [1, 6]]
+
+def theBody : Body := ⟨body, [0, 7], [5], [], none⟩
+
+/-- `n`, the sum, the turns left, the array; the index, the read and the
+    sum. -/
+def body2 : List Node := [
+  Node.wvar 0,
+  Node.wvar 1,
+  Node.wvar 2,
+  Node.avar 0,
+  Node.op .sub [0, 2],
+  Node.aget 3 4,
+  Node.op .add [1, 5]]
+
+def theBody2 : Body := ⟨body2, [0, 6], [3], [], none⟩
+
+def bodies : List Body := [theBody, theBody2]
+
+/-- The requirement; the loop's state laid on the stack (turns left, `n`,
+    the sum, the length, the region's start); from 27 the turn, which
+    stores and loads at the start plus 32 times the index; at 80 the
+    loop's test; from 85 the second loop's state, its turn from 95, which
+    loads, its test at 143; from 148 the return. -/
+def bytes : List Nat := [
+  0x5f, 0x35, 0x64, 0x01, 0x00, 0x00, 0x00, 0x00, 0x81, 0x10, 0x61, 0x00, 0x11, 0x57, 0x5f, 0x5f, 0xfd,
+  0x5b, 0x60, 0x80, 0x90, 0x5f, 0x81, 0x80, 0x60, 0x50, 0x56,
+  0x5b, 0x80, 0x82, 0x03, 0x80, 0x60, 0x05, 0x1b, 0x86, 0x01, 0x81, 0x81, 0x52, 0x51, 0x84, 0x01,
+  0x93, 0x50, 0x50, 0x7f,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0x01,
+  0x5b, 0x80, 0x60, 0x1b, 0x57,
+  0x50, 0x50, 0x50, 0x5f, 0x5f, 0x35, 0x80, 0x60, 0x8f, 0x56,
+  0x5b, 0x80, 0x82, 0x03, 0x60, 0x05, 0x1b, 0x85, 0x01, 0x51, 0x83, 0x01, 0x92, 0x50, 0x7f,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+  0x01,
+  0x5b, 0x80, 0x60, 0x5f, 0x57,
+  0x91, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3]
+
+abbrev ctx : Ctx := ⟨Gen.ofList nodes, 9, (Gen.tableOf bytes).1, bytes.length, bytes, [7]⟩
+
+abbrev inside : Ctx := ⟨Gen.ofList body, 8, (Gen.tableOf bytes).1, bytes.length, bytes, []⟩
+
+abbrev inside2 : Ctx := ⟨Gen.ofList body2, 7, (Gen.tableOf bytes).1, bytes.length, bytes, []⟩
+
+theorem ctx_ok : CtxOk nodes ctx := ⟨by decide +kernel, by decide +kernel⟩
+theorem inside_ok : CtxOk body inside := ⟨by decide +kernel, ctx_ok.table⟩
+theorem inside2_ok : CtxOk body2 inside2 := ⟨by decide +kernel, ctx_ok.table⟩
+
+theorem bodyAt0 : bodyAt bodies 0 = some theBody := rfl
+theorem bodyAt1 : bodyAt bodies 1 = some theBody2 := rfl
+
+abbrev sem (cd : Call) : Loops := loopsOf μ cd bodies
+
+@[irreducible] def capOf0 (cd : Call) : Nat := den μ cd (sem cd) noEnv nodes 0
+
+/-- The one region: as many words as the array is made with, from 128. -/
+abbrev env (cd : Call) : Env := laid 128 fun r => nth [capOf0 cd] r
+
+theorem cap0 (cd : Call) : (env cd).cap 0 = den μ cd (sem cd) (env cd) nodes 0 := by
+  rw [den_laid]
+  show capOf0 cd = _
+  unfold capOf0
+  rfl
+
+abbrev reqs : List Req := [.nonzero 2 [] []]
+
+abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) nodes ctx.outs reqs
+
+def zeroAt : Seg := Seg.word 0 (.lit 0)
+def holds (a : Nat) : Seg := ⟨.region 0 128, 0, .arr a, 0⟩
+
+def s0 : CState := ⟨0, [], []⟩
+def s1 : CState := ⟨0, [], [zeroAt]⟩
+def asked : CState := ⟨13, [.lit 0x11, .is 2, .word 0], [zeroAt]⟩
+def passed : CState := ⟨17, [.word 0], [zeroAt]⟩
+def failed : CState := ⟨14, [.word 0], [zeroAt]⟩
+def made : CState := ⟨17, [.word 0], [holds 4, zeroAt]⟩
+def before : CState := ⟨80, [.word 0, .word 0, .lit 0, .word 0, .lit 0x80], [holds 4, zeroAt]⟩
+def head : CState := ⟨80, [.exact 2, .is 0, .is 1, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def taken : CState := ⟨27, [.pos 2, .is 0, .is 1, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def exit : CState := ⟨85, [.lit 0, .is 0, .is 1, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def back : CState := ⟨80, [.pred 2, .is 0, .is 7, .len 3, .addr 0], [holds 5, holds 3, zeroAt]⟩
+def after : CState := ⟨85, [.lit 0, .any, .is 5, .len 6, .addr 0], [holds 6, zeroAt]⟩
+def before2 : CState := ⟨143, [.word 0, .word 0, .lit 0, .len 6, .addr 0], [holds 6, zeroAt]⟩
+def head2 : CState := ⟨143, [.exact 2, .is 0, .is 1, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def taken2 : CState := ⟨95, [.pos 2, .is 0, .is 1, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def exit2 : CState := ⟨148, [.lit 0, .is 0, .is 1, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def back2 : CState := ⟨143, [.pred 2, .is 0, .is 6, .len 3, .addr 0], [holds 3, zeroAt]⟩
+def after2 : CState := ⟨148, [.lit 0, .any, .is 7, .len 8, .addr 0], [holds 8, zeroAt]⟩
+
+/-- The turn's witness: the index, the index shifted, the array stored
+    and the word stored, the read, the sum. -/
+def wit : List Nat := [4, 4, 5, 4, 6, 7]
+
+/-- The second turn's: the index, the index shifted, the read, the sum. -/
+def wit2 : List Nat := [4, 4, 5, 6]
+
+/-- A loop's bounds: the turns left at most `n`, `n` at most the array's
+    length. -/
+def inv2 : List Bound := [.le (.one (.node 2)) (.one (.node 0)), .le (.one (.node 0)) (.one (.len 3))]
+
+/-- The first loop's: those, and the `n` of the view around it at most
+    the array's length. -/
+def inv : List Bound := inv2 ++ [.le (.one (.ghost 0)) (.one (.len 3))]
+
+/-- What is known after the first loop: `n` at most the length of the
+    array it leaves. -/
+def outs : List Bound := [.le (.one (.node 0)) (.one (.len 6))]
+
+/-- In a turn: the turns left are at least 1, and the index with them
+    is at most `n`. -/
+def whys : List Why := [.turns 2, .subUp 4 [(0, 1)]]
+
+theorem zero : zeroOk s0 s1 = true := by decide +kernel
+theorem segA : asegOk μ ctx 6 s1 asked [2] = true := by decide +kernel
+theorem forkA : aforkValOk μ ctx 0 asked 2 passed failed [] = true := by decide +kernel
+theorem revert : arevertOk μ ctx 2 failed [] [] = true := by decide +kernel
+theorem newx : nodeAt nodes 2 = some (.op .lt [0, 1]) := by decide +kernel
+theorem newc : nodeAt nodes 1 = some (.num 0x100000000) := by decide +kernel
+theorem new : newOk ctx 0 128 4 0 passed made = true := by decide +kernel
+theorem segB : asegOk μ ctx 8 made before [] = true := by decide +kernel
+theorem entry : aentryOk μ ctx inside [0, 3] [4] 2 0 before head = true := by decide +kernel
+theorem entryB : entryOwes ctx [] none [] [.made 4 false] inside [0, 3] [4] 2 (some 0) [.node 0] inv
+    [[], [(0, 1)], [(0, 1)]] = true := by decide +kernel
+theorem fork : aforkOk μ inside 3 head 2 taken exit [] = true := by decide +kernel
+theorem turn : fsegOk μ inside [(4, 3)] 20 taken back wit = true := by decide +kernel
+theorem given : withinOk inside [] (some 2) inv whys [(4, 3)] [[(4, 1), (3, 1), (1, 1)]] = true := by
+  decide +kernel
+theorem round : roundOwes inside [] [0, 7] [5] 2 inv [.long 3 5] inv
+    [[(0, 1)], [(1, 1), (3, 1)], [(2, 1), (3, 1)]] = true := by decide +kernel
+theorem step : astepOk μ inside [0, 7] [5] 2 head back = true := by decide +kernel
+theorem exitk : aexitOk ctx inside 0 0 [0, 3] [4] 2 before exit after = true := by decide +kernel
+theorem exitB : exitOwes ctx inside 0 0 [0, 3] [4] 2 [.node 0] inv [] outs
+    [.le (.one (.ghost 0)) (.one (.len 3))] [[(2, 1)]] = true := by decide +kernel
+theorem segC : asegOk μ ctx 9 after before2 [] = true := by decide +kernel
+theorem entry2 : aentryOk μ ctx inside2 [0, 3] [6] 2 0 before2 head2 = true := by decide +kernel
+theorem entryB2 : entryOwes ctx [] none outs [] inside2 [0, 3] [6] 2 (some 0) [] inv2 [[], [(0, 1)]] = true := by
+  decide +kernel
+theorem fork2 : aforkOk μ inside2 3 head2 2 taken2 exit2 [] = true := by decide +kernel
+theorem turn2 : fsegOk μ inside2 [(4, 3)] 15 taken2 back2 wit2 = true := by decide +kernel
+theorem given2 : withinOk inside2 [] (some 2) inv2 whys [(4, 3)] [[(3, 1), (2, 1), (1, 1)]] = true := by
+  decide +kernel
+theorem round2 : roundOwes inside2 [] [0, 6] [3] 2 inv2 [] inv2 [[(0, 1)], [(1, 1)]] = true := by decide +kernel
+theorem step2 : astepOk μ inside2 [0, 6] [3] 2 head2 back2 = true := by decide +kernel
+theorem exitk2 : aexitOk ctx inside2 1 0 [0, 3] [6] 2 before2 exit2 after2 = true := by decide +kernel
+theorem last : alastOk μ ctx 6 after2 [] = true := by decide +kernel
+
+/-- On every call the code does what the kernel says: no index is tested
+    in a turn, and the turns are the kernel's, whatever number the call's
+    first word is. -/
+theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
+  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)
+  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) nodes)
+  exact (
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) segA h0 fun _ hA =>
+  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) forkA hA
+  (fun cA _ hT =>
+    have hN := new_ok ctx_ok new rfl (fun _ => rfl) (cap0 cd) (lt_bound newx (by decide) newc (by decide) cA) hT;
+    aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) segB hN fun _ hB =>
+    floop_leaves (Lb := loopsBelow μ cd bodies 0) (B := theBody) (X := fun _ => True) inside_ok
+      (back_reaches cd ctx.code (goal cd)) (reqs := []) rfl rfl fork
+      (fun r σ _ ht hI go _ _ =>
+        fseg_to inside_ok (back_reaches cd ctx.code (goal cd)) turn
+          (within_sound inside_ok given known_nil (aenv_turns _ _ σ r) hI) ht fun _ hk =>
+        go _ Held.nil rfl hk (round_sound inside_ok round known_nil hI))
+      step _ _ _ (aentry_transfer ctx_ok inside_ok entry hB)
+      (entry_bounds (ρ := fun _ => 0) ctx_ok inside_ok entryB known_nil (fun _ h => by cases h) bounds_nil _)
+      (fun _ _ _ d x xI =>
+        have a := aexit_at ctx_ok inside_ok ((turnedOf_at μ cd bodyAt0 _ _).trans d) exitk hB x;
+        have aI := exit_bounds ctx_ok inside_ok ((turnedOf_at μ cd bodyAt0 _ _).trans d) exitB xI;
+        aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) segC a fun _ hC =>
+        floop_leaves (Lb := loopsBelow μ cd bodies 1) (B := theBody2) (X := fun _ => True) inside2_ok
+          (back_reaches cd ctx.code (goal cd)) (reqs := []) rfl rfl fork2
+          (fun r σ _ ht hI go _ _ =>
+            fseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) turn2
+              (within_sound inside2_ok given2 known_nil (aenv_turns _ _ σ r) hI) ht fun _ hk =>
+            go _ Held.nil rfl hk (round_sound inside2_ok round2 known_nil hI))
+          step2 _ _ _ (aentry_transfer ctx_ok inside2_ok entry2 hC)
+          (entry_bounds (ρ := fun _ => 0) ctx_ok inside2_ok entryB2 known_nil (fun _ h => by cases h) aI _)
+          (fun _ _ _ d2 x2 _ =>
+            have a2 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d2) exitk2 hC x2;
+            alast_asked ctx_ok last a2 (Asked.cons cA Asked.nil))
+          (fun _ _ => trivial))
+      (fun _ _ => trivial))
+  (fun fA _ hF => revert_in (outcomeOf_refused (Refused.here fA)) (arevert_sound ctx_ok revert hF)))
+
+/-- info: 'Adder.Kernel.FactsTest.run' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms run
+
+/-! ### Refused -/
+
+/-- The turn with nothing given: the store has no test and no bound. -/
+example : fsegOk μ inside [] 20 taken back wit = false := by decide +kernel
+
+/-- The turn given its index inside another array than the region's. -/
+example : fsegOk μ inside [(4, 9)] 20 taken back wit = false := by decide +kernel
+
+/-- The turn by the rules before: `asegOk` has no access with no test. -/
+example : asegOk μ inside 20 taken back wit = false := by decide +kernel
+
+/-- The index owed without the counter's bound: that the turns left are
+    at least 1 is what puts the index below `n`. -/
+example : withinOk inside [] (some 2) inv [.subUp 4 [(0, 1)]] [(4, 3)] [[(3, 1), (1, 1)]] = false := by
+  decide +kernel
+
+/-- The counter's bound outside a turn: no counter is said to be there. -/
+example : withinOk inside [] none inv whys [(4, 3)] [[(4, 1), (3, 1), (1, 1)]] = false := by decide +kernel
+
+/-- The turns left given as an index: they reach `n`, the length. -/
+example : withinOk inside [] (some 2) inv whys [(2, 3)] [[(0, 1), (1, 1)]] = false := by decide +kernel
+
+/-- A difference whose second is not known at most its first. -/
+example : withinOk inside [] (some 2) inv [.turns 2, .subUp 4 []] [(4, 3)] [[(4, 1), (3, 1), (1, 1)]] = false := by
+  decide +kernel
+
+/-- The second loop entered with nothing known after the first: that
+    `n` is at most the length of the array the first leaves is owed. -/
+example : entryOwes ctx [] none [] [] inside2 [0, 3] [6] 2 (some 0) [] inv2 [[], []] = false := by decide +kernel
+example : entryOwes ctx [] none [] [.made 6 false] inside2 [0, 3] [6] 2 (some 0) [] inv2 [[], [(0, 1)]] = false := by
+  decide +kernel
+
+/-- Said after the first loop of the array it started from where the
+    bound is of the one it leaves, and of another node than `n`. -/
+example : exitOwes ctx inside 0 0 [0, 3] [4] 2 [.node 0] inv []
+    [.le (.one (.node 0)) (.one (.len 8))] [.le (.one (.ghost 0)) (.one (.len 3))] [[(2, 1)]] = false := by
+  decide +kernel
+example : exitOwes ctx inside 0 0 [0, 3] [4] 2 [.node 0] inv []
+    [.le (.one (.node 3)) (.one (.len 6))] [.le (.one (.ghost 0)) (.one (.len 3))] [[(2, 1)]] = false := by
+  decide +kernel
+
+/-- Said after it by a bound the loop does not have where it ends. -/
+example : exitOwes ctx inside 0 0 [0, 3] [4] 2 [.node 0] inv []
+    [.le ⟨[(.node 0, 1)], 1⟩ (.one (.len 6))] [.le ⟨[(.ghost 0, 1)], 1⟩ (.one (.len 3))] [[(2, 1)]] = false := by
+  decide +kernel
+
+/-- A turn that makes the array another: the bound on its length is not
+    owed a turn later without the two being as long. -/
+example : roundOwes inside [] [0, 7] [5] 2 inv [] inv [[(0, 1)], [(1, 1)], [(2, 1)]] = false := by decide +kernel
+
+/-- A bound a turn breaks: the sum at most 0 holds where the loop is
+    entered and not a turn later. -/
+def sumZero : List Bound := [.le (.one (.node 1)) (.num 0)]
+
+example : entryOwes ctx [] none [] [.num 3 true] inside [0, 3] [4] 2 (some 0) [] sumZero [[(0, 1)]] = true := by
+  decide +kernel
+example : roundOwes inside [] [0, 7] [5] 2 sumZero [.addUp 7] sumZero [[(0, 1), (1, 1)]] = false := by
+  decide +kernel
+
+/-- A bound that does not hold where the loop is entered: the turns left
+    below `n`. -/
+example : entryOwes ctx [] none [] [] inside [0, 3] [4] 2 (some 0) []
+    [.le ⟨[(.node 2, 1)], 1⟩ (.one (.node 0))] [[]] = false := by decide +kernel
+
+/-- The array said as long as `n` where it was made with another node. -/
+example : entryOwes ctx [] none [] [.made 4 false] inside [3, 3] [4] 2 (some 0) [.node 0] inv
+    [[], [(0, 1)], [(0, 1)]] = false := by decide +kernel
+
+end
+
+end Adder.Kernel.FactsTest
