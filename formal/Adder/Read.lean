@@ -73,6 +73,21 @@ none does the reader refuses, with the operation. A test is `<`, `≤`, `>`,
 `May` value given to a bind by an `if` that is not the function's own (a
 helper that returns by `if`), and Nat's arithmetic in a loop's body.
 
+A function of that kind that keeps an `Array Nat` is read as an `Ap`
+(`DoArr.lean`: `f.body` with `f.fns`, its functions, and `f.checked`),
+and its theorem is `f.outcome` by `arr_plain` (`ArrPlain.lean`). An array
+is made by `Array.replicate n 0`, which the code's checker follows only
+after `if n ≥ 2 ^ 32 then throw []`, read by `a[i]!` and `a.size`,
+written by `a := a.set! i v`, and hashed by
+`keccakBytes cd (arrBytes a 0 a.size 32)`; it may be a state of a `for`,
+and an argument and a result of a `@[plain_fn]` function. Every
+array that stands is carried by each loop and through each call, since
+the checker of the code forgets one that a loop or a call does not take.
+Not read of such a function: field arithmetic, a hash of bytes of words
+(`keccakOf`), Nat's arithmetic but the `i` of a `for`, a `throw` or a new
+array in a loop or a function, a call in a side of an `if`, an array a
+function takes and does not return, and `plain_kernel f called`.
+
 `for i in [0:n]` in such a function is a loop of the kernel: `counted`
 writes the function once more with each `for` as `loopExc` of its body
 (`f.counted`, and `f.counted.same` by `forIn_turns` of `For.lean`), that
@@ -107,6 +122,7 @@ import Adder.Expr
 import Adder.Do
 import Adder.For
 import Adder.PlainProps
+import Adder.ArrPlain
 
 namespace Adder.Read
 
@@ -170,6 +186,24 @@ inductive Item where
       The body gives, before the next state, 1 where it breaks and 0 where
       it goes on. -/
   | fore (count : Expr) (init : Array Expr) (cw cr : Array Expr) (body : Expr)
+  /-- Of a function that keeps arrays (`DoArr.lean`), a word's binding
+      that is no `E`: a `WOp`. -/
+  | wop (value : Expr)
+  /-- An array's binding, an `AOp`. -/
+  | aop (value : Expr)
+  /-- An `if` whose sides go on with the same rest: the `Cnd`, each side
+      an `Ap`, the kinds of what they give, and the first variable those
+      are bound to. -/
+  | ajoin (cnd a b : Expr) (kinds : Array Bool) (at_ : Nat)
+  /-- A `for`: its count, the kinds of its state, where it starts, the
+      words its body takes from outside, whether the count is one more of
+      them, the arrays it takes, the body, an `Ap`, and the first variable
+      its state is bound to. -/
+  | afor (count : Expr) (kinds : Array Bool) (init cw : Array Expr) (wc : Bool) (ca : Array Expr) (body : Expr)
+      (at_ : Nat)
+  /-- A call of function `f` of those kept, on these, each a `Val`: the
+      kinds of its results and the first variable they are bound to. -/
+  | acall (f : Nat) (args : Array Expr) (kinds : Array Bool) (at_ : Nat)
 
 /-- The turns left, where a loop's body is read: a word. -/
 def turnsLeft : Expr := mkConst ``E.turns
@@ -190,6 +224,29 @@ def num? : Expr → Option Nat
   | _ => none
 
 def isCarried (e : Expr) : Bool := (var? e).any (· ≥ carriedFrom)
+
+/-- The arrays a loop's body takes from outside, numbered from here. -/
+def acarriedFrom : Nat := 2 ^ 41
+
+/-- The number of a variable where an `Ap` has it as a number: marked, so
+    that a loop's body is renumbered as its `E`s are, until the whole
+    function is read. -/
+def varNo (n : Nat) : Expr := mkApp (mkConst `Adder.Read.varNo) (mkRawNatLit n)
+
+def varNo? : Expr → Option Nat
+  | .app (.const `Adder.Read.varNo _) (.lit (.natVal n)) => some n
+  | _ => none
+
+/-- Whether a type is that of an array of numbers. -/
+def isArr (type : Expr) : Bool := type.isAppOfArity ``Array 1 && type.appArg!.isConstOf ``Nat
+
+/-- What a function does with an array it keeps: read as it stands. -/
+def isArrayOp (name : Name) : Bool :=
+  name == ``Array.replicate || name == ``Array.set! || name == ``GetElem?.getElem! || name == ``Array.size
+    || name == ``arrBytes || name == ``keccakBytes
+
+def valW (e : Expr) : Expr := mkApp (mkConst ``Val.w) e
+def valA (j : Expr) : Expr := mkApp (mkConst ``Val.a) j
 
 /-- The variables an `E` reads as the words they are: anywhere but as an
     operand of field arithmetic, which reads a residue. -/
@@ -280,6 +337,24 @@ structure Reading where
   /-- A turn of a `for` that may break or raise is read: its end says
       which, before the next state. -/
   exits : Bool := false
+  /-- The function keeps arrays: its body is an `Ap` (`DoArr.lean`). -/
+  arr : Bool := false
+  /-- The arrays not known as the function is read, each a metavariable:
+      the variable it is, and the level it was made at. -/
+  aatoms : Std.HashMap MVarId (Nat × Nat) := {}
+  /-- The arrays the body being read takes from outside, each the
+      variable it is there. -/
+  acarried : Array Nat := #[]
+  /-- The arrays that stand as they last were, here: each is taken along
+      by a loop and through a function that is not given it, so that
+      what follows finds it where it lies. -/
+  live : Array Nat := #[]
+  /-- The turn being read reads its `for`'s `i`. -/
+  indexed : Bool := false
+  /-- The functions kept, of a function that keeps arrays, in the order
+      their bodies were read: the name, the kinds of its parameters and
+      of its results, and its body, an `Ap`. -/
+  afns : Array (Name × Array Bool × Array Bool × Expr) := #[]
 
 abbrev ReadM := StateRefT Reading MetaM
 
@@ -295,6 +370,13 @@ def refuse {α : Type} (e : Expr) (why : String := "") : ReadM α :=
 def newAtom (e : Expr) (field : Bool) : ReadM Expr := do
   let m ← mkFreshExprMVar (mkConst ``Nat) .syntheticOpaque
   modify fun s => { s with atoms := s.atoms.insert m.mvarId! (e, field, s.level) }
+  return m
+
+/-- An array standing for variable `j`. -/
+def newArr (j : Nat) : ReadM Expr := do
+  let m ← mkFreshExprMVar (mkApp (mkConst ``Array [0]) (mkConst ``Nat)) .syntheticOpaque
+  modify fun s => { s with aatoms := s.aatoms.insert m.mvarId! (j, s.level),
+                           live := if s.live.contains j then s.live else s.live.push j }
   return m
 
 /-- The term `e`, with `env` for its variables, to be read where it is used. -/
@@ -414,6 +496,70 @@ def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
         pure (mkApp4 (mkConst ``Dp.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
           (mkRawNatLit results) body)
       | .req .. => throwError "the reader cannot read `.require` in a function that returns `May`: it raises with `throw`"
+      | _ => throwError "the reader met an item of a function that keeps arrays in one that keeps none"
+  return body
+
+/-- The kinds of what a function that keeps arrays passes on: a number,
+    an array of numbers, or a tuple of them. -/
+partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
+  let type ← whnf type
+  if type.isConstOf ``Nat then return #[false]
+  if isArr type then return #[true]
+  if let .app (.app (.const ``Prod _) first) rest := type then
+    let first ← whnf first
+    if first.isConstOf ``Nat then return #[false] ++ (← kindsOf rest)
+    if isArr first then return #[true] ++ (← kindsOf rest)
+  throwError "the reader cannot read {type}: what a function that keeps arrays passes on is a number, {""
+    }an array of numbers, or a tuple of them"
+
+/-- Numbers and arrays as the tuple of them. -/
+def mixed (ks : Array Bool) (xs : Array Expr) : Expr := Id.run do
+  let nat := Lean.mkConst ``Nat
+  let ty (k : Bool) : Expr := if k then mkApp (Lean.mkConst ``Array [.zero]) nat else nat
+  let mut (value, type) := (xs.back!, ty ks.back!)
+  for i in (List.range (xs.size - 1)).reverse do
+    value := mkApp4 (Lean.mkConst ``Prod.mk [.zero, .zero]) (ty ks[i]!) type xs[i]! value
+    type := mkApp2 (Lean.mkConst ``Prod [.zero, .zero]) (ty ks[i]!) type
+  return value
+
+def kindsLit (ks : Array Bool) : MetaM Expr := mkListLit (mkConst ``Bool) (ks.toList.map bool)
+
+/-- What a body gives, as an `Ap`. -/
+def apRet (vals : Array Expr) : MetaM Expr := do
+  return mkApp (mkConst ``Ap.ret) (← mkListLit (mkConst ``Val) vals.toList)
+
+/-- The body of a function that keeps arrays from its items, in order,
+    the first variable they bind being `start`, and what it ends in: the
+    `Ap`. A variable's number is marked (`varNo`). -/
+def assembleAp (items : Array Item) (start : Nat) (last : Expr) : MetaM Expr := do
+  let mut d := start
+  let mut binds := #[]
+  for item in items do
+    binds := binds.push d
+    d := match item with
+      | .bind _ | .wop _ | .aop _ => d + 1
+      | .ajoin _ _ _ ks a | .afor _ ks _ _ _ _ _ a | .acall _ _ ks a => a + ks.size
+      | _ => d
+  let mut body := last
+  for i in (List.range items.size).reverse do
+    let at_ := varNo binds[i]!
+    let some item := items[i]? | continue
+    body ← match item with
+      | .bind value => pure (mkApp3 (mkConst ``Ap.word) at_ (mkApp (mkConst ``WOp.of) value) body)
+      | .wop value => pure (mkApp3 (mkConst ``Ap.word) at_ value body)
+      | .aop value => pure (mkApp3 (mkConst ``Ap.arr) at_ value body)
+      | .throwIf cnd data orElse =>
+        pure (mkApp4 (mkConst ``Ap.req) (bool orElse) cnd (← mkListLit (mkConst ``Nat) (data.map mkRawNatLit)) body)
+      | .ajoin cnd a b ks a_ => pure (mkAppN (mkConst ``Ap.join) #[cnd, a, b, ← kindsLit ks, varNo a_, body])
+      | .afor count ks init cw wc ca step a_ =>
+        pure (mkAppN (mkConst ``Ap.loop) #[count, ← kindsLit ks, ← mkListLit (mkConst ``Val) init.toList,
+          ← mkListLit (mkConst ``E) cw.toList, bool wc, ← mkListLit (mkConst ``Nat) ca.toList, step, varNo a_, body])
+      | .acall f args ks a_ =>
+        pure (mkAppN (mkConst ``Ap.call) #[mkRawNatLit f, ← mkListLit (mkConst ``Val) args.toList, ← kindsLit ks,
+          varNo a_, body])
+      | .nat .. => throwError "the reader cannot read Nat's own arithmetic in a function that keeps arrays: {""
+          }write `wadd`, `wmul` or `wsub`"
+      | _ => throwError "the reader met an item it does not read in a function that keeps arrays"
   return body
 
 /-- Nat's own operation a term is, on numbers: `+`, `*` or `-`. -/
@@ -489,6 +635,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if isOperation name then return e.instantiateRev env
+      -- What a function that keeps arrays does with one: `nat` and `arrv` read it.
+      if (← get).arr && isArrayOp name then return e.instantiateRev env
       -- Nat's own arithmetic on what is not known: `nat` makes it a binding.
       if (naturalOp e).isSome && !known (e.instantiateRev env) then return e.instantiateRev env
       -- A loop, unless the number of turns is known: then it is written out.
@@ -496,6 +644,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       -- The turns left as `counted` writes them: no more than the count.
       if name == ``Min.min && args.size == 4 && (← get).counts.isSome then return e.instantiateRev env
       -- A `for` over a range, which `counted` wrote as `loopExc`.
+      if name == ``loopExc && args.size == 5 && (← get).arr then
+        return ← aloop env #[args[1]!, args[3]!, args[4]!, args[2]!] args[0]!
       -- One that may break or raise is a loop whatever its count.
       if name == ``loopExc && args.size == 5 &&
           (!known (args[3]!.instantiateRev env) || mayLeave args[2]!) then
@@ -523,6 +673,9 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       if known e then return e
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
+      -- A function kept as one, of a function that keeps arrays: a call.
+      if (← get).arr && plainFn.hasTag (← getEnv) name then
+        if let some v ← acall name us args then return v
       -- A function kept as one: a call, unless every function is written out.
       if !(← get).placed && !(← get).place.contains name && plainFn.hasTag (← getEnv) name then
         if let some v ← call name us args then return v
@@ -626,6 +779,7 @@ partial def stopped (env : Array Expr) (fn : Expr) (args : Array Expr) : ReadM E
   for arg in args do
     let arg := arg.instantiateRev env
     if (← whnf (← inferType arg)).isConstOf ``Nat then given := given.push (← atomOf (← nat #[] arg))
+    else if (← get).arr && isArr (← whnf (← inferType arg)) then given := given.push (← arrv #[] arg)
     else given := given.push arg
   return mkAppN fn given
 
@@ -683,7 +837,27 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   else if v.getAppFn.isMVar && (← get).later.contains v.getAppFn.mvarId! then
     rest := some v
     for arg in v.getAppArgs do
-      if arg.isMVar && (← get).atoms.contains arg.mvarId! then outs := outs.push (← nat #[] arg).1
+      if arg.isMVar && (← get).atoms.contains arg.mvarId! then
+        let x := (← nat #[] arg).1
+        outs := outs.push (if (← get).arr then valW x else x)
+      else if arg.isMVar && (← get).aatoms.contains arg.mvarId! then outs := outs.push (valA (← arrNo #[] arg))
+  else if (← get).arr && v.isAppOfArity ``Except.ok 3 then
+    -- Of a function that keeps arrays: each thing given is a `Val`, and
+    -- the end of a turn says first whether it breaks.
+    if v.appArg!.isAppOfArity ``stepOf 3 then
+      let x := v.appArg!
+      turn := some (v.appFn!, x.getArg! 0)
+      let ks ← kindsOf (x.getArg! 0)
+      outs := #[valW (← nat #[] (x.getArg! 1)).1] ++ (← vals ks.toList #[] (x.getArg! 2))
+    else
+      let x ← head #[] v.appArg!
+      let broke := x.isAppOfArity ``ForInStep.done 2
+      if x.isAppOfArity ``ForInStep.yield 2 || broke then
+        turn := some (v.appFn!, x.appFn!.appArg!)
+        let ks ← kindsOf x.appFn!.appArg!
+        outs := #[valW (mkApp (mkConst ``E.num) (mkRawNatLit (if broke then 1 else 0)))] ++
+          (← vals ks.toList #[] x.appArg!)
+      else outs := (← items x).toArray.map valW
   else if v.isAppOfArity ``Except.ok 3 then
     -- The end of a turn of a `for`, or of the function.
     let x ← head #[] v.appArg!
@@ -729,8 +903,10 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
   modify fun s => { s with depth := d + 1 }
   let (ia, ra, ka, oa, ta) ← sideOf env args[3]!
   if let (some data, true) := (ra, ia.isEmpty) then
-    modify fun s => { s with depth := d }
+    modify fun s => { s with depth := d, live := before.live }
     return ← require false data args[4]!
+  let sb := (← get).depth
+  modify fun s => { s with live := before.live }
   let (ib, rb, kb, ob, tb) ← sideOf env args[4]!
   if let (some data, true) := (rb, ib.isEmpty) then
     -- `if c then ... else throw`: the first side is read again, as the rest.
@@ -738,14 +914,22 @@ partial def mayIf (env : Array Expr) (args : Array Expr) : ReadM Expr := do
     set { before with atoms := after.atoms, later := after.later, names := after.names }
     return ← require true data args[3]!
   -- One side ends and the other goes on: the rest is read as that side's.
-  let (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb) ←
+  let (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb) ←
     if ra.isNone && rb.isNone && ka.isSome != kb.isSome then do
       let after ← get
-      set { before with atoms := after.atoms, later := after.later, names := after.names, depth := d + 1 }
+      set { before with atoms := after.atoms, aatoms := after.aatoms, later := after.later, names := after.names,
+                        depth := d + 1 }
       let (ia, ra, ka, oa, ta) ← sideOf env args[3]! true
+      let sb := (← get).depth
+      modify fun s => { s with live := before.live }
       let (ib, rb, kb, ob, tb) ← sideOf env args[4]! true
-      pure (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb)
-    else pure (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb)
+      pure (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb)
+    else pure (ia, ra, ka, oa, ta, ib, rb, kb, ob, tb, sb)
+  if (← get).arr then
+    -- An array a side gives stands no longer: the one chosen does.
+    let given := (oa ++ ob).filterMap fun v => if v.isAppOf ``Val.a then varNo? v.appArg! else none
+    modify fun s => { s with live := before.live.filter (!given.contains ·) }
+    return ← ajoin cnd (d + 1) sb ia ra ka oa ta ib rb kb ob tb
   -- A side that raises after bindings gives numbers no one reads.
   let never := mkApp2 (mkConst ``Cnd.eq) (mkApp (mkConst ``E.num) (mkRawNatLit 0)) (mkApp (mkConst ``E.num) (mkRawNatLit 0))
   let m := if ra.isSome then ob.size else oa.size
@@ -899,6 +1083,7 @@ partial def arm (env : Array Expr) (name : Name) (us : List Level) (info : Match
 partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
   let type ← whnf type
   if type.isConstOf ``Nat then return ← named (← nat env e)
+  if (← get).arr && isArr type then return ← arrv env e
   if known e then return e
   if type.isForall || type.isConstOf ``Outcome then return ← keep env type e
   if type.isSort || (← isProp type) then return e.instantiateRev env
@@ -944,6 +1129,13 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       let st ← get
       let index := op == ``NOp.sub && b == turnsLeft && st.counts.isSome &&
         (var? a).any fun n => n ≥ carriedFrom && st.carried[n - carriedFrom]? == st.counts
+      -- Of a function that keeps arrays, that `i` alone: a `WOp`.
+      if st.arr then
+        unless index do
+          throwError "the reader cannot read {shown} in a function that keeps arrays: Nat's own arithmetic is read {""
+            }there only as the `i` of a `for i in [0:n]`. Write `wadd`, `wmul` or `wsub`"
+        modify fun s => { s with indexed := true }
+        return (← wbind (mkApp (mkConst ``WOp.idx) (varNo ((var? a).getD 0))), false)
       if (← get).level > 0 && !index then
         throwError "the reader cannot read {shown} in a loop's body: Nat's own arithmetic is read outside loops, {""
           }but for the `i` of a `for i in [0:n]` and `n - i`"
@@ -952,6 +1144,25 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       modify fun s => { s with items := s.items.push (.nat op exact a b), depth := d + 1,
                                natural := s.natural.push (d, shown) }
       return (mkApp (mkConst ``E.var) (mkRawNatLit d), false)
+  -- What is read of an array the function keeps: a word under a name.
+  if (← get).arr then
+    if v.isAppOfArity ``GetElem?.getElem! 8 then
+      unless isArr (← whnf (v.getArg! 0)) do refuse v "what is indexed is an array of numbers"
+      let a ← arrNo #[] (v.getArg! 6)
+      let i := (← nat #[] (v.getArg! 7)).1
+      return (← wbind (mkApp2 (mkConst ``WOp.aget) a i), false)
+    if v.isAppOfArity ``Array.size 2 then
+      return (← wbind (mkApp (mkConst ``WOp.alen) (← arrNo #[] v.appArg!)), false)
+    if v.isAppOfArity ``keccakBytes 2 then
+      unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
+      let bytes ← head #[] v.appArg!
+      unless bytes.isAppOfArity ``arrBytes 4 do refuse v "the bytes hashed are `arrBytes` of an array"
+      let a ← arrNo #[] (bytes.getArg! 0)
+      let start := (← nat #[] (bytes.getArg! 1)).1
+      let count := (← nat #[] (bytes.getArg! 2)).1
+      unless known (bytes.getArg! 3) do refuse bytes "how many bytes of an entry are hashed is a number known"
+      let width ← number (bytes.getArg! 3)
+      return (← wbind (mkApp4 (mkConst ``WOp.ahash) a start count (mkRawNatLit width)), false)
   -- The turns left of a `for`, which are no more than its count.
   if v.isAppOfArity ``Min.min 4 then
     -- Neither is read as a number here: the body does not take the count
@@ -1043,6 +1254,269 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     | #[(a, _), (b, _)] => return (mkApp3 (mkConst ``E.op2) (mkConst op) a b, false)
     | #[(a, _), (b, _), (c, _)] => return (mkApp4 (mkConst ``E.op3) (mkConst op) a b c, false)
     | _ => refuse v
+
+/-- A word of a function that keeps arrays, bound to a `WOp`: the `E` it is. -/
+partial def wbind (o : Expr) : ReadM Expr := do
+  let d := (← get).depth
+  modify fun s => { s with items := s.items.push (.wop o), depth := d + 1 }
+  return mkApp (mkConst ``E.var) (mkRawNatLit d)
+
+/-- An array the function keeps, as what stands for it: one bound before,
+    a new one (`Array.replicate`), or one with an entry set (`set!`),
+    under a new binding. In a loop's body, one from outside is taken
+    along. -/
+partial def arrv (env : Array Expr) (e : Expr) : ReadM Expr := do
+  let v ← head env e
+  if let .mvar m := v then
+    let some (j, level) := (← get).aatoms[m]? | refuse v "it is not an array the function keeps"
+    if level == (← get).level then return v
+    let at_ ← match (← get).acarried.idxOf? j with
+      | some i => pure i
+      | none => modifyGet fun s => (s.acarried.size, { s with acarried := s.acarried.push j })
+    return ← newArr (acarriedFrom + at_)
+  let bound (o : Expr) : ReadM Expr := do
+    let d := (← get).depth
+    modify fun s => { s with items := s.items.push (.aop o), depth := d + 1 }
+    newArr d
+  if v.isAppOfArity ``Array.replicate 3 then
+    let n := (← nat #[] (v.getArg! 1)).1
+    let x := (← nat #[] (v.getArg! 2)).1
+    return ← bound (mkApp2 (mkConst ``AOp.anew) n x)
+  if v.isAppOfArity ``Array.set! 4 then
+    let a ← arrNo #[] (v.getArg! 1)
+    let i := (← nat #[] (v.getArg! 2)).1
+    let x := (← nat #[] (v.getArg! 3)).1
+    modify fun s => { s with live := s.live.filter fun j => some j != varNo? a }
+    return ← bound (mkApp3 (mkConst ``AOp.aset) a i x)
+  refuse v "an array is `Array.replicate n v`, `a.set! i v`, or one bound before"
+
+/-- The variable an array is, marked. -/
+partial def arrNo (env : Array Expr) (e : Expr) : ReadM Expr := do
+  let .mvar m ← arrv env e | refuse e "it is not an array the function keeps"
+  let some (j, _) := (← get).aatoms[m]? | refuse e "it is not an array the function keeps"
+  return varNo j
+
+/-- What is given of these kinds, each a `Val`: one thing, or a tuple. -/
+partial def vals (ks : List Bool) (env : Array Expr) (e : Expr) : ReadM (Array Expr) := do
+  let one (kind : Bool) (env : Array Expr) (e : Expr) : ReadM Expr := do
+    if kind then return valA (← arrNo env e) else return valW (← nat env e).1
+  match ks with
+  | [] => return #[]
+  | [kind] => return #[← one kind env e]
+  | kind :: rest =>
+    let (info, v) ← constructed (← head env e)
+    unless info.name == ``Prod.mk do refuse v "it is not a tuple of numbers and arrays"
+    return #[← one kind #[] v.appFn!.appArg!] ++ (← vals rest #[] v.appArg!)
+
+/-- A `for` of a function that keeps arrays, `args` being the type of its
+    state, its count, where it starts and its step as `loopExc` has them:
+    a loop whose state is numbers and arrays. The turn is read once, as a
+    body of its own that ends in whether it breaks and the next state;
+    the words and the arrays it takes from outside are listed, the count
+    last of the words where the turn reads its `i`. -/
+partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM Expr := do
+  let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
+  if (← get).level > 0 then fail "it is inside a loop's body: put it in a function the body calls (`plain_fn`)"
+  let count := (← nat env args[1]!).1
+  let stateType ← whnf (args[0]!.instantiateRev env)
+  let ks ← kindsOf stateType
+  let k := ks.size
+  let starts ← vals ks.toList env args[2]!
+  let outer ← get
+  -- Every array that stands is taken along, read by the turn or not:
+  -- the code keeps what it knows of a region through a loop only so.
+  let kept := outer.live.filter fun j => !starts.any fun v => v.isAppOf ``Val.a && varNo? v.appArg! == some j
+  set { outer with items := #[], depth := k, level := 1, side := false, carried := #[], acarried := kept, chosen := #[],
+                   stops := none, counts := some count, exits := true, indexed := false, live := #[] }
+  let mut state := #[]
+  for i in [:k] do
+    state := state.push (← if ks[i]! then newArr i else newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false)
+  modify fun s => { s with live := s.live ++ (Array.range kept.size).map (acarriedFrom + ·) }
+  let v ← head #[] (mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft false) (mixed ks state))
+  unless v.isAppOfArity ``Except.ok 3 do
+    fail "a turn of a `for` ends in the next state or in `break`: this one raises wherever it goes"
+  let mut mark := mkApp (mkConst ``E.num) (mkRawNatLit 0)
+  let nexts ← if v.appArg!.isAppOfArity ``stepOf 3 then do
+      mark := (← nat #[] (v.appArg!.getArg! 1)).1
+      vals ks.toList #[] (v.appArg!.getArg! 2)
+    else do
+      let (info, next) ← constructed (← head #[] v.appArg!)
+      if info.name == ``ForInStep.done then mark := mkApp (mkConst ``E.num) (mkRawNatLit 1)
+      else unless info.name == ``ForInStep.yield do fail "a turn of a `for` ends in the next state or in `break`"
+      vals ks.toList #[] next.appArg!
+  let inner ← get
+  for item in inner.items do
+    if item matches .throwIf .. | .afor .. then
+      fail <| "a turn of a `for` of a function that keeps arrays binds, calls and joins the sides of an `if`: " ++
+        "it does not raise, and a loop inside it is one in a function it calls"
+  -- The words taken from outside, the count last where the turn reads its `i`.
+  let wc := inner.indexed
+  let all := (List.range inner.carried.size).toArray
+  let order := match wc, inner.carried.idxOf? count with
+    | true, some c => (all.filter (· != c)).push c
+    | _, _ => all
+  let (nw, na) := (inner.carried.size, inner.acarried.size)
+  -- The state first, then what is taken, words and arrays, then the turn's own.
+  let to (n : Nat) : Nat :=
+    if n ≥ acarriedFrom then k + nw + (n - acarriedFrom)
+    else if n ≥ carriedFrom then k + (order.idxOf? (n - carriedFrom)).getD 0
+    else if n ≥ k then n + nw + na else n
+  let renumber (e : Expr) : Expr := e.replace fun x =>
+    match var? x, varNo? x with
+    | some n, _ => some (mkApp (mkConst ``E.var) (mkRawNatLit (to n)))
+    | _, some n => some (varNo (to n))
+    | _, _ => none
+  let body := renumber (← assembleAp inner.items k (← apRet (#[valW mark] ++ nexts)))
+  let at_ := outer.depth
+  let cw := (if wc then order.pop else order).map (inner.carried[·]!)
+  set { outer with atoms := inner.atoms, aatoms := outer.aatoms.fold (fun all m v => all.insert m v) inner.aatoms,
+                   later := inner.later, afns := inner.afns, natural := inner.natural, names := inner.names,
+                   items := outer.items.push (.afor count ks starts cw wc (inner.acarried.map varNo) body at_),
+                   depth := at_ + k, live := kept }
+  let mut ended := #[]
+  for i in [:k] do
+    ended := ended.push (← if ks[i]! then newArr (at_ + i)
+      else newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (at_ + i))) false)
+  return mkApp3 (mkConst ``Except.ok [0, 0]) raised stateType (mixed ks ended)
+
+/-- The sides of an `if` of a function that keeps arrays, joined: each an
+    `Ap` from the variable it starts at, what they give chosen by the
+    test, and the rest read once with what is chosen. -/
+partial def ajoin (cnd : Expr) (sa sb : Nat) (ia : Array Item) (ra : Option (List Nat)) (ka : Option Expr)
+    (oa : Array Expr) (ta : Option (Expr × Expr)) (ib : Array Item) (rb : Option (List Nat)) (kb : Option Expr)
+    (ob : Array Expr) (tb : Option (Expr × Expr)) : ReadM Expr := do
+  let fail {α : Type} (why : String) : ReadM α :=
+    throwError "the reader cannot read an `if` of a function that keeps arrays: {why}"
+  if ra.isSome || rb.isSome then fail "a side raises after its bindings. Raise before them, and outside a loop"
+  let ks := oa.map (·.isAppOf ``Val.a)
+  unless ks == ob.map (·.isAppOf ``Val.a) do fail "its sides do not give the same numbers and arrays to what follows"
+  match ka, kb with
+  | some x, some y => unless x.getAppFn == y.getAppFn do fail "its sides go on differently"
+  | some _, none | none, some _ => fail "one side returns and the other goes on. Return after the `if`, or on both sides"
+  | none, none => pure ()
+  let a ← assembleAp ia sa (← apRet oa)
+  let b ← assembleAp ib sb (← apRet ob)
+  let db := (← get).depth
+  let mut chosen := #[]
+  for j in [:ks.size] do
+    -- A number both sides give is that number: whether a turn breaks,
+    -- where neither side does, stays the 0 that says no turn may.
+    let same := (num? oa[j]!.appArg!).isSome && num? oa[j]!.appArg! == num? ob[j]!.appArg!
+    chosen := chosen.push (← if ks[j]! then newArr (db + j)
+      else newAtom (if same then oa[j]!.appArg! else mkApp (mkConst ``E.var) (mkRawNatLit (db + j))) false)
+  modify fun s => { s with items := s.items.push (.ajoin cnd a b ks db), depth := db + ks.size }
+  match ka.orElse fun _ => kb with
+  | some call =>
+    let mut j := 0
+    let mut given := #[]
+    for arg in call.getAppArgs do
+      if arg.isMVar && ((← get).atoms.contains arg.mvarId! || (← get).aatoms.contains arg.mvarId!) then
+        given := given.push chosen[j]!
+        j := j + 1
+      else given := given.push arg
+    head #[] (mkAppN call.getAppFn given)
+  | none =>
+    if let some (ok, σ) := ta.orElse fun _ => tb then
+      if chosen.size < 2 then refuse ok "a turn of a `for` leaves a state"
+      return mkApp ok (mkApp3 (mkConst ``stepOf) σ chosen[0]! (mixed (ks.extract 1 ks.size) (chosen.extract 1 chosen.size)))
+    let list ← mkListLit (mkConst ``Nat) chosen.toList
+    return mkApp3 (mkConst ``Except.ok [0, 0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
+      (mkApp (mkConst ``List [0]) (mkConst ``Nat)) list
+
+/-- A call of the function `name`, kept as a function, in a function that
+    keeps arrays: its parameters are numbers, arrays of numbers and the
+    call, and it returns `May` of a number, an array or a tuple of them.
+    Its body is read once, as a body of its own, and does not raise. -/
+partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (Option Expr) := do
+  let fail {α : Type} (why : String) : ReadM α :=
+    throwError "the reader cannot read a call of {name}, a function kept as one (`plain_fn`): {why}"
+  let .defnInfo info ← getConstInfo name | fail "it is no definition"
+  let (takes, result) ← forallTelescope info.type fun xs result => do
+    let mut takes : Array (Option Bool) := #[]
+    for x in xs do
+      let type ← whnf (← inferType x)
+      if type.isConstOf ``Call then takes := takes.push none
+      else if type.isConstOf ``Nat then takes := takes.push (some false)
+      else if isArr type then takes := takes.push (some true)
+      else fail "its parameters are numbers, arrays of numbers, or the call"
+    return (takes, ← whnf result)
+  unless result.isAppOfArity ``Except 2 do fail "it returns `May` of a number, an array of numbers or a tuple of them"
+  let resultType ← whnf result.appArg!
+  let rks ← kindsOf resultType
+  if args.size < takes.size then return none
+  if args.size > takes.size then fail "it is given more than it takes"
+  if hasSmartUnfoldingDecl (← getEnv) name then fail "it is defined by recursion"
+  let mut given := #[]
+  let mut handed : Array Nat := #[]
+  for i in [:takes.size] do
+    match takes[i]! with
+    | none => unless some args[i]! == (← get).call do fail "it is given a call that is not the one the function is given"
+    | some true =>
+      let a ← arrNo #[] args[i]!
+      handed := handed.push ((varNo? a).getD 0)
+      given := given.push (valA a)
+    | some false => given := given.push (valW (← nat #[] args[i]!).1)
+  -- An array that stands and is not given goes through the function all
+  -- the same, and comes back as it was: the code keeps what it knows of
+  -- a region through a call only so.
+  let through := (← get).live.filter (!handed.contains ·)
+  unless through.isEmpty do
+    if (← get).side then
+      fail "it is called in a side of an `if` while the function keeps an array it is not given. Call it before the `if`"
+    if through.any (· ≥ acarriedFrom) then
+      fail <| "it is called in a turn of a `for` that takes an array from outside which the function is not given. " ++
+        "Call it outside the loop, or make the array part of what the loop changes"
+  given := given ++ through.map fun j => valA (varNo j)
+  let pks := takes.filterMap id ++ Array.replicate through.size true
+  let own := rks
+  let rks := rks ++ Array.replicate through.size true
+  let f ← match (← get).afns.findIdx? (fun fn => fn.1 == name && fn.2.1.size == pks.size) with
+    | some f => pure f
+    | none =>
+      let outer ← get
+      set { outer with items := #[], depth := pks.size, level := 0, side := false, carried := #[], acarried := #[],
+                       chosen := #[], stops := none, counts := none, exits := false, indexed := false, live := #[] }
+      let mut params := #[]
+      let mut j := 0
+      for i in [:takes.size] do
+        match takes[i]! with
+        | none => params := params.push args[i]!
+        | some true =>
+          params := params.push (← newArr j)
+          j := j + 1
+        | some false =>
+          params := params.push (← newAtom (mkApp (mkConst ``E.var) (mkRawNatLit j)) false)
+          j := j + 1
+      let mut more := #[]
+      for _ in [:through.size] do
+        more := more.push (← newArr j)
+        j := j + 1
+      let v ← head #[] (mkAppN (info.value.instantiateLevelParams info.levelParams us) params)
+      let v ← if v.hasExprMVar then pure v else whnf v
+      unless v.isAppOfArity ``Except.ok 3 do fail "its body ends in what it returns: it does not raise"
+      let mut outs ← vals own.toList #[] v.appArg!
+      for a in more do outs := outs.push (valA (← arrNo #[] a))
+      let inner ← get
+      for item in inner.items do
+        if item matches .throwIf .. then fail "it raises: a requirement is the function's that calls it"
+      let body ← assembleAp inner.items pks.size (← apRet outs)
+      set { outer with atoms := inner.atoms, aatoms := outer.aatoms.fold (fun all m v => all.insert m v) inner.aatoms,
+                       later := inner.later, natural := inner.natural,
+                       names := inner.names, afns := inner.afns.push (name, pks, rks, body) }
+      pure inner.afns.size
+  let d := (← get).depth
+  modify fun s => { s with items := s.items.push (.acall f given rks d), depth := d + rks.size,
+                           live := s.live.filter fun j => !handed.contains j && !through.contains j }
+  let mut out := #[]
+  for j in [:own.size] do
+    out := out.push (← if own[j]! then newArr (d + j) else newAtom (mkApp (mkConst ``E.var) (mkRawNatLit (d + j))) false)
+  -- What went through is from here on what came back.
+  for i in [:through.size] do
+    let (was, now) := (through[i]!, d + own.size + i)
+    modify fun s => { s with
+      aatoms := s.aatoms.fold (fun all m v => if v == (was, s.level) then all.insert m (now, s.level) else all) s.aatoms,
+      live := s.live.push now }
+  return some (mkApp3 (mkConst ``Except.ok [0, 0]) result.appFn!.appArg! resultType (mixed own out))
 
 /-- The numbers of a tuple, however many. -/
 partial def leaves (e : Expr) : ReadM (List Expr) := do
@@ -1262,6 +1736,21 @@ def readMay (name : Name) (call : Expr) : ReadM Expr := do
   let v ← if v.hasExprMVar then pure v else whnf v
   unless v.isAppOfArity ``Except.ok 3 do
     refuse v "a function that returns `May` ends in the numbers it returns"
+  if (← get).arr then
+    -- Of a function that keeps arrays: its modulus, the functions it
+    -- calls, each the kinds of its parameters and its body, and its `Ap`.
+    let outs := (← items (← head #[] v.appArg!)).toArray.map valW
+    let body ← assembleAp (← get).items 0 (← apRet outs)
+    let kinds := mkApp (mkConst ``List [0]) (mkConst ``Bool)
+    let fnType := mkApp2 (mkConst ``Prod [0, 0]) kinds (mkConst ``Ap)
+    let fns ← (← get).afns.toList.mapM fun (_, pks, _, fnBody) => do
+      return mkApp4 (mkConst ``Prod.mk [0, 0]) kinds (mkConst ``Ap) (← kindsLit pks) fnBody
+    let fns ← mkListLit fnType fns
+    let listType := mkApp (mkConst ``List [0]) fnType
+    let plain (e : Expr) : Expr := e.replace fun x => (varNo? x).map mkRawNatLit
+    return mkApp4 (mkConst ``Prod.mk [0, 0]) (Lean.mkConst ``Nat) (mkApp2 (mkConst ``Prod [0, 0]) listType (mkConst ``Ap))
+      (mkRawNatLit ((← get).modulus.getD P))
+      (mkApp4 (mkConst ``Prod.mk [0, 0]) listType (mkConst ``Ap) (plain fns) (plain body))
   let body ← assembleDp (← get).items (← items (← head #[] v.appArg!))
   let m := (← get).modulus.getD P
   for c in (← get).residues do
@@ -1291,10 +1780,11 @@ def readMay (name : Name) (call : Expr) : ReadM Expr := do
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
-def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) : MetaM Expr := do
+def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) :
+    MetaM Expr := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
-    modify fun s => { s with placed := placed, place := place, may := kind == .may }
+    modify fun s => { s with placed := placed, place := place, may := kind == .may, arr := arr }
     let mut params := #[]
     if call then
       let given ← mkFreshExprMVar (mkConst ``Call) .syntheticOpaque
@@ -1338,6 +1828,11 @@ elab "reify_may% " f:ident : term => do
 
 elab "reify_may_placed% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f) true
+
+/-- The same for a function that keeps arrays: its modulus, the functions
+    it calls and its `Ap` (`DoArr.lean`). -/
+elab "reify_arr% " f:ident : term => do
+  readFunction (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
 
 /-- The same with every function written out where it is called. -/
 elab "reify_placed% " f:ident : term => do
@@ -1643,6 +2138,89 @@ def declare (name : Name) (placed : Bool) (say : Option (Name × Name) := none) 
     if kind == .may then return (← whnf (mkProj ``Prod 0 body)).isAppOf ``List.cons
     return body.isAppOf ``Adder.Prog.fn
 
+/-- Whether `name`, or a function of its user's that it reaches, keeps an
+    array: the reader then reads it as an `Ap` (`DoArr.lean`). -/
+partial def keepsArrays (name : Name) : CoreM Bool := do
+  let env ← getEnv
+  let ours (c : Name) : Bool := match env.getModuleIdxFor? c with
+    | some i => ![`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot
+    | none => true
+  let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
+    let some (.defnInfo info) := env.find? c | return (false, met)
+    let mut met := met
+    for used in info.value.getUsedConstants do
+      if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes then
+        return (true, met)
+      if met.contains used || !ours used then continue
+      met := met.push used
+      let (found, more) := go used met
+      if found then return (true, more)
+      met := more
+    return (false, met)
+  return (go name #[name]).1
+
+/-- Declares, for a function `name` that keeps arrays, what the module's
+    header lists of one, under `as` where given: `read`, `fns`, `body`,
+    `link`, `kernel`, `checked` and `outcome`. With `say`, a function
+    that `name` is and the theorem that it is: `outcome` states that one. -/
+def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option Name := none) : CommandElabM Unit := do
+  let (takesCall, arity, kind) ← liftTermElabM <| signature name
+  let shown := as.getD name
+  unless kind == .may do
+    throwError "the reader cannot read {shown}: a function that keeps arrays returns `May (List Nat)`"
+  let part (suffix : Name) : Ident := mkIdent (`_root_ ++ shown ++ suffix)
+  let (fn, cd) := (mkIdent (`_root_ ++ name), mkIdent `cd)
+  let args ← (Array.range arity).mapM fun i => `(($cd $(quote (4 + 32 * i))))
+  let args := if takesCall then #[(cd : Term)] ++ args else args
+  let value ← `($fn $args*)
+  let (read, link, kernel, checked, body, fns) :=
+    (part `read, part `link, part `kernel, part `checked, part `body, part `fns)
+  elabCommand (← `(set_option maxRecDepth 1000000 in
+    def $read : Nat × List (List Bool × Adder.Ap) × Adder.Ap := reify_arr% $fn))
+  if (← get).messages.hasErrors then return
+  elabCommand (← `(def $fns : List (List Bool × Adder.Ap) := ($read).2.1))
+  elabCommand (← `(def $body : Adder.Ap := ($read).2.2))
+  let modulus ← liftTermElabM do
+    unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (shown ++ `read)))
+  let m := Syntax.mkNumLit (toString modulus)
+  -- What the compiler of `DoArr.lean` refuses, said once.
+  let passes ← liftTermElabM do
+    unsafe evalExpr Bool (mkConst ``Bool)
+      (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
+  unless passes do
+    throwError "the reader read {shown} as a body that does not pass `Ap.checked` (DoArr.lean). {""
+      }A function that keeps arrays has no field arithmetic and no `keccakOf`; makes an array {""
+      }(`Array.replicate`) outside every `if`, `for` and function, its length below 2^256 by a requirement {""
+      }before it (`if n ≥ 2 ^ 32 then throw ...`); raises outside them too; and a `for` that reads its `i` {""
+      }has a count so bounded"
+  elabCommand (← `(set_option maxRecDepth 1000000 in
+    kernel_rfl $link : ∀ $cd : Adder.Call,
+      Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+        (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
+  if (← get).messages.hasErrors then return
+  elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Ap.kernel $m $fns $body))
+  elabCommand (← `(set_option maxRecDepth 1000000 in
+    theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
+  let tied ← `((Adder.arr_plain $m $cd $fns $body $checked).trans (congrArg Adder.Outcome.of ($link $cd)))
+  let what := part `outcome
+  match say with
+  | none =>
+    elabCommand (← `(theorem $what ($cd : Adder.Call) :
+      Adder.Kernel.Compiled.outcome $kernel $cd = Adder.Outcome.of $value := $tied))
+  | some (stated, same) =>
+    let g := mkIdent `g
+    elabCommand (← `(theorem $what ($cd : Adder.Call) :
+        Adder.Kernel.Compiled.outcome $kernel $cd = Adder.Outcome.of ($(mkIdent (`_root_ ++ stated)) $args*) :=
+      Eq.mp (congrArg (fun $g => Adder.Kernel.Compiled.outcome $kernel $cd = Adder.Outcome.of ($g $args*))
+        $(mkIdent (`_root_ ++ same))) $tied))
+
+/-- `declareArr`, of the function with each `for` as `loopExc`: under
+    `name` still, and stating `name`. -/
+def declareArrFor (name : Name) : CommandElabM Unit := do
+  match ← (counted name).run' {} with
+  | some c => declareArr c (some (name, c ++ `same)) (some name)
+  | none => declareArr name
+
 /-- `declare`, of the function with each `for` as `loopExc` where it has
     one: under `name` still, and stating `name`. -/
 def declareFor (name : Name) (placed : Bool) (place : Option Name := none) : CommandElabM Bool := do
@@ -1875,6 +2453,8 @@ def uptoForm (name : Name) (less : Nat := 0) : CommandElabM Bool := do
     it is called: both state `f`, and the optimizer keeps the cheaper. -/
 elab "plain_kernel " f:ident : command => do
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
+  -- A function that keeps arrays has the one kernel.
+  if ← liftCoreM (keepsArrays name) then return ← declareArrFor name
   if ← declareFor name false then
     -- Where the body cannot be read with its functions written out, a loop
     -- then lying inside a loop, there is the one kernel.

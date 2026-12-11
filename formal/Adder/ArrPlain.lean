@@ -1,0 +1,1652 @@
+/-
+The kernel of a `do` function that keeps arrays computes the function:
+`arr_plain`, of `Ap.kernel` and `Ap.run` (`DoArr.lean`).
+
+The proof follows the nodes in the order they are evaluated: after each
+run of nodes every variable's node has the variable's value (`Tied`,
+`ATied`), and an array's node has the array's entries, fewer than 2^256.
+A `for` is the kernel's loop turn by turn (`loop_sim`), a function the
+kernel's body applied (`KnownAt`).
+
+What it does not do: say anything of a body the compiler refused
+(`Ap.checked`), or of the code: that is the checker's.
+-/
+import Adder.DoArr
+
+namespace Adder
+
+section
+variable {μ : Nat} {cd : Call} {L : Kernel.Loops} {env : Kernel.Env}
+
+local notation "ev" => Kernel.evalFrom μ cd L env
+
+/-! ### Nodes one after another -/
+
+theorem evalFrom_append : ∀ (ns ms : List Kernel.Node) (V : List Nat) (A : List (List Nat)),
+    ev (ns ++ ms) V A = ev ms (ev ns V A).1 (ev ns V A).2
+  | [], _, _, _ => rfl
+  | n :: ns, ms, V, A => by
+      simp only [List.cons_append, Kernel.evalFrom]
+      exact evalFrom_append ns ms _ _
+
+theorem evalFrom_len : ∀ (ns : List Kernel.Node) (V : List Nat) (A : List (List Nat)),
+    (ev ns V A).1.length = V.length + ns.length
+  | [], _, _ => rfl
+  | n :: ns, V, A => by
+      rw [Kernel.evalFrom, evalFrom_len ns]
+      simp only [List.length_append, List.length_cons, List.length_nil]
+      omega
+
+theorem evalFrom_alen (ns : List Kernel.Node) {V : List Nat} {A : List (List Nat)} (hl : V.length = A.length) :
+    (ev ns V A).2.length = V.length + ns.length := by
+  rw [← Kernel.evalFrom_length μ cd L env ns V A hl, evalFrom_len]
+
+theorem nth_snoc (l : List Nat) (x : Nat) : nth (l ++ [x]) l.length = x := by
+  have := nth_append_right l [x] 0
+  rwa [Nat.add_zero] at this
+
+theorem ev_snoc (ns : List Kernel.Node) (nd : Kernel.Node) (V : List Nat) (A : List (List Nat)) :
+    ev (ns ++ [nd]) V A =
+      ((ev ns V A).1 ++ [(Kernel.evalNode μ cd L env (ev ns V A).1 (ev ns V A).2 nd).1],
+        (ev ns V A).2 ++ [(Kernel.evalNode μ cd L env (ev ns V A).1 (ev ns V A).2 nd).2]) := by
+  rw [evalFrom_append]; rfl
+
+/-- Node `i` is there and its word is `v`. -/
+def Has (V : List Nat) (i v : Nat) : Prop := i < V.length ∧ nth V i = v
+
+theorem Has.ev {V : List Nat} {A : List (List Nat)} {i v : Nat} (h : Has V i v) (ns : List Kernel.Node) :
+    Has (ev ns V A).1 i v :=
+  ⟨by rw [evalFrom_len]; exact Nat.lt_of_lt_of_le h.1 (Nat.le_add_right _ _),
+    (Kernel.evalFrom_prefix μ cd L env ns V A i h.1).trans h.2⟩
+
+/-- The last of some nodes: it is there, and its word is what it computes
+    from those before it. -/
+theorem last_ok (pre : List Kernel.Node) (nd : Kernel.Node) (V : List Nat) (A : List (List Nat)) {at_ v : Nat}
+    (hat : at_ = V.length + pre.length)
+    (hv : (Kernel.evalNode μ cd L env (ev pre V A).1 (ev pre V A).2 nd).1 = v) :
+    Has (ev (pre ++ [nd]) V A).1 at_ v := by
+  have hl : (ev pre V A).1.length = at_ := by rw [evalFrom_len, hat]
+  rw [ev_snoc]
+  refine ⟨by rw [List.length_append, List.length_singleton, hl]; exact Nat.lt_succ_self _, ?_⟩
+  rw [← hl, nth_snoc]
+  exact hv
+
+/-- What a word's node is to its value. -/
+def WR (V : List Nat) (_k v i : Nat) : Prop := Has V i v
+
+theorem tied_grow {V V' : List Nat} {cv ci : Trie Nat} (h : Tied (WR V) cv ci)
+    (hp : ∀ i v, Has V i v → Has V' i v) : Tied (WR V') cv ci := by
+  intro k
+  have hk := h k
+  cases hv : cv.get k <;> cases hi : ci.get k <;> rw [hv, hi] at hk
+  · trivial
+  · exact hk
+  · exact hk
+  · exact hp _ _ hk
+
+theorem Tied.ev {V : List Nat} {A : List (List Nat)} {cv ci : Trie Nat} (h : Tied (WR V) cv ci)
+    (ns : List Kernel.Node) : Tied (WR (ev ns V A).1) cv ci :=
+  tied_grow h fun _ _ hh => hh.ev ns
+
+/-! ### An expression -/
+
+theorem ecomp_ok {sz r : Nat} (hsz : env.word sz = r) :
+    ∀ (e : E) (V : List Nat) (A : List (List Nat)) (ctx ci : Trie Nat),
+      V.length = A.length → Tied (WR V) ctx ci → (ecomp e ci sz V.length).ok = true →
+      Has (ev (ecomp e ci sz V.length).nodes V A).1 (ecomp e ci sz V.length).at_ (e.den μ cd ctx r)
+  | .var k, V, A, ctx, ci, hl, ht, hok => by
+      have hk := ht k
+      simp only [ecomp, E.den] at hok ⊢
+      cases hv : ctx.get k <;> cases hi : ci.get k <;> rw [hv, hi] at hk
+      · exact last_ok [] _ V A rfl rfl
+      · exact hk.elim
+      · exact hk.elim
+      · exact hk
+  | .arg o, V, A, ctx, ci, hl, ht, hok => last_ok [] _ V A rfl rfl
+  | .num c, V, A, ctx, ci, hl, ht, hok => last_ok [] _ V A rfl rfl
+  | .size, V, A, ctx, ci, hl, ht, hok => last_ok [] _ V A rfl rfl
+  | .value, V, A, ctx, ci, hl, ht, hok => last_ok [] _ V A rfl rfl
+  | .turns, V, A, ctx, ci, hl, ht, hok => last_ok [] _ V A rfl hsz
+  | .op1 o a, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok
+      refine last_ok _ _ V A rfl ?_
+      simp only [Kernel.evalNode, List.map, E.den, un_eval, ha.2]
+  | .read a, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok
+      refine last_ok _ _ V A rfl ?_
+      simp only [Kernel.evalNode, E.den, ha.2]
+  | .hash1 a, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok
+      refine last_ok _ _ V A rfl ?_
+      simp only [Kernel.evalNode, List.map, E.den, keccak, ha.2]
+  | .op2 o a b, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp, Bool.and_eq_true] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok.1
+      have hb := ecomp_ok hsz b (ev (ecomp a ci sz V.length).nodes V A).1 (ev (ecomp a ci sz V.length).nodes V A).2
+        ctx ci (Kernel.evalFrom_length μ cd L env _ V A hl) (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hb
+      rw [← List.append_assoc]
+      refine last_ok _ _ V A (by rw [List.length_append, Nat.add_assoc]) ?_
+      rw [evalFrom_append]
+      simp only [Kernel.evalNode, List.map, E.den, bin_eval, hb.2, (ha.ev _).2]
+  | .hash2 a b, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp, Bool.and_eq_true] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok.1
+      have hb := ecomp_ok hsz b (ev (ecomp a ci sz V.length).nodes V A).1 (ev (ecomp a ci sz V.length).nodes V A).2
+        ctx ci (Kernel.evalFrom_length μ cd L env _ V A hl) (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hb
+      rw [← List.append_assoc]
+      refine last_ok _ _ V A (by rw [List.length_append, Nat.add_assoc]) ?_
+      rw [evalFrom_append]
+      simp only [Kernel.evalNode, List.map, E.den, keccak, hb.2, (ha.ev _).2]
+  | .op3 o a b c, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp, Bool.and_eq_true] at hok ⊢
+      have ha := ecomp_ok hsz a V A ctx ci hl ht hok.1.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp a ci sz V.length).nodes V A hl
+      have hb := ecomp_ok hsz b _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.1.2)
+      rw [evalFrom_len] at hb
+      have hl2 := Kernel.evalFrom_length μ cd L env (ecomp b ci sz (V.length + (ecomp a ci sz V.length).nodes.length)).nodes _ _ hl1
+      have hc := ecomp_ok hsz c _ _ ctx ci hl2 ((ht.ev _).ev _) (by rw [evalFrom_len, evalFrom_len]; exact hok.2)
+      rw [evalFrom_len, evalFrom_len] at hc
+      rw [← List.append_assoc, ← List.append_assoc]
+      refine last_ok _ _ V A (by simp only [List.length_append]; omega) ?_
+      rw [evalFrom_append, evalFrom_append]
+      simp only [Kernel.evalNode, List.map, E.den, ter_eval, hc.2, (hb.ev _).2, ((ha.ev _).ev _).2]
+  | .ite c x y, V, A, ctx, ci, hl, ht, hok => by
+      simp only [ecomp, Bool.and_eq_true] at hok ⊢
+      have ha := ecomp_ok hsz c V A ctx ci hl ht hok.1.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp c ci sz V.length).nodes V A hl
+      have hb := ecomp_ok hsz x _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.1.2)
+      rw [evalFrom_len] at hb
+      have hl2 := Kernel.evalFrom_length μ cd L env (ecomp x ci sz (V.length + (ecomp c ci sz V.length).nodes.length)).nodes _ _ hl1
+      have hc := ecomp_ok hsz y _ _ ctx ci hl2 ((ht.ev _).ev _) (by rw [evalFrom_len, evalFrom_len]; exact hok.2)
+      rw [evalFrom_len, evalFrom_len] at hc
+      rw [← List.append_assoc, ← List.append_assoc]
+      refine last_ok _ _ V A (by simp only [List.length_append]; omega) ?_
+      rw [evalFrom_append, evalFrom_append]
+      simp only [Kernel.evalNode, E.den, choose, hc.2, (hb.ev _).2, ((ha.ev _).ev _).2]
+  | .fadd _ _ _ _, _, _, _, _, _, _, hok | .fmul _ _ _ _, _, _, _, _, _, _, hok | .fneg _ _, _, _, _, _, _, _, hok
+  | .felt _, _, _, _, _, _, _, hok | .pick _, _, _, _, _, _, _, hok | .hashOf _ _, _, _, _, _, _, _, hok
+  | .more _ _, _, _, _, _, _, _, hok | .last, _, _, _, _, _, _, hok => by simp [ecomp] at hok
+
+/-! ### Arrays: Lean's own are the kernel's lists -/
+
+theorem toList_replicate (n v : Nat) : (Array.replicate n v).toList = List.replicate n v := by simp
+
+theorem list_set_setAt : ∀ (l : List Nat) (i v : Nat), l.set i v = Kernel.setAt l i v
+  | [], _, _ => rfl
+  | _ :: _, 0, _ => rfl
+  | a :: l, i + 1, v => by simp [Kernel.setAt, list_set_setAt l i v]
+
+theorem toList_set (a : Array Nat) (i v : Nat) : (a.set! i v).toList = Kernel.setAt a.toList i v := by
+  rw [← list_set_setAt]
+  simp [Array.set!, Array.setIfInBounds]
+  split <;> simp_all [List.set_eq_of_length_le]
+
+theorem size_set (a : Array Nat) (i v : Nat) : (a.set! i v).size = a.size := by
+  show (a.set! i v).toList.length = a.toList.length
+  rw [toList_set, Kernel.setAt_length]
+
+theorem getD_nth : ∀ (l : List Nat) (i : Nat), l.getD i 0 = nth l i
+  | [], _ => rfl
+  | _ :: _, 0 => rfl
+  | _ :: l, i + 1 => by simpa [nth] using getD_nth l i
+
+theorem get_nth (a : Array Nat) (i : Nat) : a[i]! = nth a.toList i := by
+  rw [← getD_nth]
+  cases a with
+  | mk l => simp [List.getD_eq_getElem?_getD]
+
+theorem bytes_mod : ∀ (l : List Nat), (∀ b, b ∈ l → b % 256 = b) → l.map (· % 256) = l
+  | [], _ => rfl
+  | b :: l, h => by
+      simp only [List.map, h b (List.mem_cons_self), bytes_mod l fun x hx => h x (List.mem_cons_of_mem _ hx)]
+
+theorem wordBytes_mod (e b : Nat) (h : b ∈ wordBytes e) : b % 256 = b := by
+  simp only [wordBytes, List.mem_map] at h
+  obtain ⟨i, _, rfl⟩ := h
+  exact Nat.mod_mod _ _
+
+/-- What a hash takes of an array is what the kernel's part of it is. -/
+theorem arrBytes_part (cd : Call) (V : List Nat) (A : List (List Nat)) (a : Array Nat) (x si ci w : Nat)
+    (ha : Kernel.anth A x = a.toList) :
+    cd.chain.hash ([Kernel.Part.arr x si ci w].flatMap (Kernel.partBytes cd V A)) % W =
+      keccakBytes cd (arrBytes a (nth V si) (nth V ci) w) := by
+  unfold keccakBytes arrBytes
+  rw [bytes_mod]
+  · simp [Kernel.partBytes, ha, W]
+    rfl
+  · intro b hb
+    simp only [List.mem_flatMap, lowBytes] at hb
+    obtain ⟨e, _, hb⟩ := hb
+    exact wordBytes_mod e b (List.mem_of_mem_drop hb)
+
+/-- What an array's node is to the array: its entries, fewer than 2^256. -/
+def ATied (A : List (List Nat)) (ac : Trie (Array Nat)) (ai : Trie Nat) : Prop :=
+  ∀ k i, ai.get k = some i → i < A.length ∧ Kernel.anth A i = (aval ac k).toList ∧ (aval ac k).size < W
+
+theorem ATied.ev {V : List Nat} {A : List (List Nat)} {ac : Trie (Array Nat)} {ai : Trie Nat} (h : ATied A ac ai)
+    (hl : V.length = A.length) (ns : List Kernel.Node) : ATied (ev ns V A).2 ac ai := fun k i hk => by
+  obtain ⟨h1, h2, h3⟩ := h k i hk
+  refine ⟨?_, (Kernel.evalFrom_aprefix μ cd L env ns V A i h1).trans h2, h3⟩
+  rw [evalFrom_alen ns hl, hl]
+  exact Nat.lt_of_lt_of_le h1 (Nat.le_add_right _ _)
+
+theorem ATied.put {A : List (List Nat)} {ac : Trie (Array Nat)} {ai : Trie Nat} (h : ATied A ac ai) (d : Nat)
+    {a : Array Nat} {i : Nat} (hi : i < A.length) (ha : Kernel.anth A i = a.toList) (hs : a.size < W) :
+    ATied A (ac.put (d + 1) d a) (ai.put (d + 1) d i) := fun k j hk => by
+  by_cases hkd : k = d
+  · subst hkd
+    rw [Trie.get_put_same i _ _ _ (Nat.lt_succ_self _)] at hk
+    have : i = j := Option.some.inj hk
+    subst this
+    have hv : aval (ac.put (k + 1) k a) k = a := by
+      unfold aval; rw [Trie.get_put_same a _ _ _ (Nat.lt_succ_self _)]
+    rw [hv]
+    exact ⟨hi, ha, hs⟩
+  · rw [Trie.get_put_other i _ _ _ _ hkd] at hk
+    have hv : aval (ac.put (d + 1) d a) k = aval ac k := by
+      unfold aval; rw [Trie.get_put_other a _ _ _ _ hkd]
+    rw [hv]
+    exact h k j hk
+
+theorem alast_ok (pre : List Kernel.Node) (nd : Kernel.Node) {V : List Nat} {A : List (List Nat)} (hl : V.length = A.length)
+    {at_ : Nat} (hat : at_ = V.length + pre.length) :
+    at_ < (ev (pre ++ [nd]) V A).2.length ∧
+      Kernel.anth (ev (pre ++ [nd]) V A).2 at_ = (Kernel.evalNode μ cd L env (ev pre V A).1 (ev pre V A).2 nd).2 := by
+  have hl' : (ev pre V A).2.length = at_ := by rw [evalFrom_alen pre hl, hat]
+  rw [ev_snoc]
+  refine ⟨by rw [List.length_append, List.length_singleton, hl']; exact Nat.lt_succ_self _, ?_⟩
+  rw [← hl', Kernel.anth_append_length]
+
+/-- The nodes of what a body gives have its values. -/
+def Outs (V : List Nat) (A : List (List Nat)) (ws as : List Nat) (wv : List Nat) (av : List (Array Nat)) : Prop :=
+  ws.map (nth V) = wv ∧ as.map (Kernel.anth A) = av.map Array.toList ∧ (∀ i, i ∈ ws → i < V.length) ∧
+    (∀ i, i ∈ as → i < A.length) ∧ ∀ x, x ∈ av → x.size < W
+
+theorem Outs.ev {V : List Nat} {A : List (List Nat)} {ws as wv : List Nat} {av : List (Array Nat)}
+    (h : Outs V A ws as wv av) (hl : V.length = A.length) (ns : List Kernel.Node) :
+    Outs (ev ns V A).1 (ev ns V A).2 ws as wv av := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, h5⟩
+  · rw [← h1]
+    exact List.map_congr_left fun i hi => Kernel.evalFrom_prefix μ cd L env ns V A i (h3 i hi)
+  · rw [← h2]
+    exact List.map_congr_left fun i hi => Kernel.evalFrom_aprefix μ cd L env ns V A i (h4 i hi)
+  · intro i hi
+    rw [evalFrom_len]
+    exact Nat.lt_of_lt_of_le (h3 i hi) (Nat.le_add_right _ _)
+  · intro i hi
+    rw [evalFrom_alen ns hl, hl]
+    exact Nat.lt_of_lt_of_le (h4 i hi) (Nat.le_add_right _ _)
+
+theorem vcomp_ok {sz r : Nat} (hsz : env.word sz = r) :
+    ∀ (vals : List Val) (V : List Nat) (A : List (List Nat)) (ctx ci : Trie Nat) (ac : Trie (Array Nat)) (ai : Trie Nat),
+      V.length = A.length → Tied (WR V) ctx ci → ATied A ac ai → (vcomp vals ci ai sz V.length).ok = true →
+      Outs (ev (vcomp vals ci ai sz V.length).nodes V A).1 (ev (vcomp vals ci ai sz V.length).nodes V A).2
+        (vcomp vals ci ai sz V.length).ws (vcomp vals ci ai sz V.length).as (wds μ cd vals ctx r) (ads vals ac)
+  | [], V, A, ctx, ci, ac, ai, hl, ht, hat, hok =>
+    ⟨rfl, rfl, fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil,
+      fun _ h => absurd h List.not_mem_nil⟩
+  | .w e :: vs, V, A, ctx, ci, ac, ai, hl, ht, hat, hok => by
+      simp only [vcomp, Bool.and_eq_true] at hok ⊢
+      have he := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz e V A ctx ci hl ht hok.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp e ci sz V.length).nodes V A hl
+      have hv := vcomp_ok hsz vs _ _ ctx ci ac ai hl1 (ht.ev _) (hat.ev hl _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hv
+      rw [evalFrom_append]
+      obtain ⟨h1, h2, h3, h4, h5⟩ := hv
+      refine ⟨?_, h2, ?_, h4, h5⟩
+      · simp only [List.map, wds, h1, (he.ev _).2]
+      · intro i hi
+        cases List.mem_cons.1 hi with
+        | inl h => rw [h]; exact (he.ev _).1
+        | inr h => exact h3 i h
+  | .a j :: vs, V, A, ctx, ci, ac, ai, hl, ht, hat, hok => by
+      have hv := vcomp_ok hsz vs V A ctx ci ac ai hl ht hat
+      simp only [vcomp] at hok ⊢
+      cases hj : ai.get j with
+      | none => simp [hj] at hok
+      | some i =>
+        simp only [hj] at hok ⊢
+        obtain ⟨h1, h2, h3, h4, h5⟩ := hv hok
+        obtain ⟨g1, g2, g3⟩ := (hat.ev (μ := μ) (cd := cd) (L := L) (env := env) hl (vcomp vs ci ai sz V.length).nodes) j i hj
+        refine ⟨h1, ?_, h3, ?_, ?_⟩
+        · simp only [List.map, ads, h2, g2]
+        · intro x hx
+          cases List.mem_cons.1 hx with
+          | inl h => rw [h]; exact g1
+          | inr h => exact h4 x h
+        · intro x hx
+          simp only [ads] at hx
+          cases List.mem_cons.1 hx with
+          | inl h => rw [h]; exact g3
+          | inr h => exact h5 x h
+
+/-- The `i` of a `for` is read where the turns left are no more than its
+    count, a word. -/
+def CntInv (cnt : Option Nat) (tp : Nat) (ctx : Trie Nat) (r : Nat) : Prop :=
+  ∀ x, cnt = some x → x < tp ∧ r ≤ val ctx x ∧ val ctx x < W
+
+theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Nat) (tp : Nat) (V : List Nat) (A : List (List Nat))
+    (ctx ci : Trie Nat) (ac : Trie (Array Nat)) (ai : Trie Nat) (hl : V.length = A.length) (ht : Tied (WR V) ctx ci)
+    (hat : ATied A ac ai) (hc : CntInv cnt tp ctx r) (hok : (wcomp cnt ci ai sz V.length o).ok = true) :
+    Has (ev (wcomp cnt ci ai sz V.length o).nodes V A).1 (wcomp cnt ci ai sz V.length o).at_ (o.den μ cd ctx ac r) := by
+  cases o with
+  | of e => exact ecomp_ok hsz e V A ctx ci hl ht hok
+  | aget a i =>
+    simp only [wcomp] at hok ⊢
+    cases ha : ai.get a with
+    | none => simp [ha] at hok
+    | some x =>
+      simp only [ha] at hok ⊢
+      have hi := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz i V A ctx ci hl ht hok
+      obtain ⟨_, g2, _⟩ := (hat.ev (μ := μ) (cd := cd) (L := L) (env := env) hl (ecomp i ci sz V.length).nodes) a x ha
+      refine last_ok _ _ V A rfl ?_
+      simp only [Kernel.evalNode, WOp.den, hi.2, g2, get_nth]
+  | alen a =>
+    simp only [wcomp] at hok ⊢
+    cases ha : ai.get a with
+    | none => simp [ha] at hok
+    | some x =>
+      simp only [ha] at hok ⊢
+      obtain ⟨_, g2, g3⟩ := hat a x ha
+      refine last_ok [] _ V A rfl ?_
+      show (Kernel.anth A x).length % W = (aval ac a).size
+      rw [g2]
+      exact Nat.mod_eq_of_lt g3
+  | ahash a s c w =>
+    simp only [wcomp] at hok ⊢
+    cases ha : ai.get a with
+    | none => simp [ha] at hok
+    | some x =>
+      simp only [ha, Bool.and_eq_true] at hok ⊢
+      have hs := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz s V A ctx ci hl ht hok.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp s ci sz V.length).nodes V A hl
+      have hcc := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz c _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hcc
+      obtain ⟨_, g2, _⟩ := ((hat.ev (μ := μ) (cd := cd) (L := L) (env := env) hl (ecomp s ci sz V.length).nodes).ev
+        (μ := μ) (cd := cd) (L := L) (env := env) hl1
+        (ecomp c ci sz (V.length + (ecomp s ci sz V.length).nodes.length)).nodes) a x ha
+      rw [← List.append_assoc]
+      refine last_ok _ _ V A (by rw [List.length_append, Nat.add_assoc]) ?_
+      rw [evalFrom_append]
+      show cd.chain.hash _ % W = _
+      rw [arrBytes_part cd _ _ (aval ac a) x _ _ w g2, hcc.2, (hs.ev _).2]
+      rfl
+  | idx x =>
+    simp only [wcomp] at hok ⊢
+    have hk := ht x
+    cases hi : ci.get x with
+    | none => simp [hi] at hok
+    | some i =>
+      simp only [hi, decide_eq_true_eq] at hok ⊢
+      rw [hi] at hk
+      cases hv : ctx.get x with
+      | none => rw [hv] at hk; exact hk.elim
+      | some v =>
+        rw [hv] at hk
+        obtain ⟨_, h2, h3⟩ := hc x hok
+        have hval : val ctx x = v := by unfold val; rw [hv]
+        rw [hval] at h2 h3
+        refine last_ok [.wvar sz] _ V A rfl ?_
+        show Op.sub.eval [nth (V ++ [env.word sz]) i, nth (V ++ [env.word sz]) V.length] = val ctx x - r
+        rw [nth_snoc, nth_append_left _ _ _ hk.1, hk.2, hsz, hval, ← bin_eval]
+        exact wsub_exact h3 h2
+
+theorem acomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : AOp) (top : Bool) (B : Trie Nat) (tp : Nat) (V : List Nat)
+    (A : List (List Nat)) (ctx ci : Trie Nat) (ac : Trie (Array Nat)) (ai : Trie Nat) (hl : V.length = A.length)
+    (ht : Tied (WR V) ctx ci) (hat : ATied A ac ai) (hb : Inv B tp ctx) (hok : (acomp top B ci ai sz V.length o).ok = true) :
+    (acomp top B ci ai sz V.length o).at_ < (ev (acomp top B ci ai sz V.length o).nodes V A).2.length ∧
+      Kernel.anth (ev (acomp top B ci ai sz V.length o).nodes V A).2 (acomp top B ci ai sz V.length o).at_ =
+        (o.den μ cd ctx ac r).toList ∧ (o.den μ cd ctx ac r).size < W := by
+  cases o with
+  | anew m v =>
+    simp only [acomp, Bool.and_eq_true] at hok ⊢
+    have hm := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz m V A ctx ci hl ht hok.1.2
+    have hl1 := Kernel.evalFrom_length μ cd L env (ecomp m ci sz V.length).nodes V A hl
+    have hv := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz v _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+    rw [evalFrom_len] at hv
+    have hlt : m.den μ cd ctx r < W := by
+      have hbel := hok.1.1.2
+      unfold hiBelow at hbel
+      cases hh : m.hi B with
+      | none => simp [hh] at hbel
+      | some h =>
+        simp only [hh, decide_eq_true_eq] at hbel
+        exact Nat.lt_of_le_of_lt (hi_sound μ cd r hb m h hh) hbel
+    rw [← List.append_assoc]
+    have := alast_ok (μ := μ) (cd := cd) (L := L) (env := env)
+      ((ecomp m ci sz V.length).nodes ++ (ecomp v ci sz (V.length + (ecomp m ci sz V.length).nodes.length)).nodes)
+      (.anew (ecomp m ci sz V.length).at_ (ecomp v ci sz (V.length + (ecomp m ci sz V.length).nodes.length)).at_) hl
+      (at_ := V.length + (ecomp m ci sz V.length).nodes.length + (ecomp v ci sz (V.length + (ecomp m ci sz V.length).nodes.length)).nodes.length)
+      (by rw [List.length_append, Nat.add_assoc])
+    refine ⟨this.1, ?_, ?_⟩
+    · rw [this.2, evalFrom_append]
+      simp only [Kernel.evalNode, AOp.den, toList_replicate, hv.2, (hm.ev _).2]
+    · simpa [AOp.den] using hlt
+  | aset a i v =>
+    simp only [acomp] at hok ⊢
+    cases ha : ai.get a with
+    | none => simp [ha] at hok
+    | some x =>
+      simp only [ha, Bool.and_eq_true] at hok ⊢
+      have hi := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz i V A ctx ci hl ht hok.1
+      have hl1 := Kernel.evalFrom_length μ cd L env (ecomp i ci sz V.length).nodes V A hl
+      have hv := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz v _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
+      rw [evalFrom_len] at hv
+      obtain ⟨_, g2, g3⟩ := ((hat.ev (μ := μ) (cd := cd) (L := L) (env := env) hl (ecomp i ci sz V.length).nodes).ev
+        (μ := μ) (cd := cd) (L := L) (env := env) hl1
+        (ecomp v ci sz (V.length + (ecomp i ci sz V.length).nodes.length)).nodes) a x ha
+      rw [← List.append_assoc]
+      have := alast_ok (μ := μ) (cd := cd) (L := L) (env := env)
+        ((ecomp i ci sz V.length).nodes ++ (ecomp v ci sz (V.length + (ecomp i ci sz V.length).nodes.length)).nodes)
+        (.aset x (ecomp i ci sz V.length).at_ (ecomp v ci sz (V.length + (ecomp i ci sz V.length).nodes.length)).at_) hl
+        (at_ := V.length + (ecomp i ci sz V.length).nodes.length + (ecomp v ci sz (V.length + (ecomp i ci sz V.length).nodes.length)).nodes.length)
+        (by rw [List.length_append, Nat.add_assoc])
+      refine ⟨this.1, ?_, ?_⟩
+      · rw [this.2, evalFrom_append]
+        simp only [Kernel.evalNode, AOp.den, toList_set, hv.2, (hi.ev _).2, g2]
+      · simp only [AOp.den, size_set]; exact g3
+
+/-! ### Tuples, and what is bound of them -/
+
+theorem wds_len (c : Trie Nat) (r : Nat) : ∀ (vs : List Val), (wds μ cd vs c r).length = nF (kinds vs)
+  | [] => rfl
+  | .w _ :: vs => by simp only [wds, kinds, nF, List.length_cons, wds_len c r vs]
+  | .a _ :: vs => by simp only [wds, kinds, nF, wds_len c r vs]
+
+theorem ads_len (ac : Trie (Array Nat)) : ∀ (vs : List Val), (ads vs ac).length = nT (kinds vs)
+  | [] => rfl
+  | .w _ :: vs => by simp only [ads, kinds, nT, ads_len ac vs]
+  | .a _ :: vs => by simp only [ads, kinds, nT, List.length_cons, ads_len ac vs]
+
+theorem wordsOf_len : ∀ (ks : List Bool) (s : StK ks), (wordsOf ks s).length = nF ks
+  | [], _ => rfl
+  | [false], _ => rfl
+  | [true], _ => rfl
+  | false :: k' :: ks, s => congrArg (· + 1) (wordsOf_len (k' :: ks) s.2)
+  | true :: k' :: ks, s => by simp only [wordsOf, nF, wordsOf_len (k' :: ks) s.2]
+
+theorem arrsOf_len : ∀ (ks : List Bool) (s : StK ks), (arrsOf ks s).length = nT ks
+  | [], _ => rfl
+  | [false], _ => rfl
+  | [true], _ => rfl
+  | false :: k' :: ks, s => by simp only [arrsOf, nT, arrsOf_len (k' :: ks) s.2]
+  | true :: k' :: ks, s => congrArg (· + 1) (arrsOf_len (k' :: ks) s.2)
+
+/-- The tuple of what a body gives has its words and its arrays. -/
+theorem packV_parts (c : Trie Nat) (ac : Trie (Array Nat)) (r : Nat) : ∀ (vs : List Val),
+    wordsOf (kinds vs) (packV μ cd (kinds vs) vs c ac r) = wds μ cd vs c r ∧
+      arrsOf (kinds vs) (packV μ cd (kinds vs) vs c ac r) = ads vs ac
+  | [] => ⟨rfl, rfl⟩
+  | [.w _] => ⟨rfl, rfl⟩
+  | [.a _] => ⟨rfl, rfl⟩
+  | .w e :: v :: vs => by
+      have := packV_parts c ac r (v :: vs)
+      cases v with
+      | w _ => exact ⟨congrArg (e.den μ cd c r :: ·) this.1, this.2⟩
+      | a _ => exact ⟨congrArg (e.den μ cd c r :: ·) this.1, this.2⟩
+  | .a j :: v :: vs => by
+      have := packV_parts c ac r (v :: vs)
+      cases v with
+      | w _ => exact ⟨this.1, congrArg (aval ac j :: ·) this.2⟩
+      | a _ => exact ⟨this.1, congrArg (aval ac j :: ·) this.2⟩
+
+theorem bindL_ext : ∀ (ks : List Bool) (d : Nat) (ws : List Nat) (as : List (Array Nat))
+    (p : Trie Nat × Trie (Array Nat)) (lim : Nat), lim ≤ d → Ext lim p.1 (bindL ks d ws as p).1
+  | [], _, _, _, _, _, _ => Ext.refl _ _
+  | false :: ks, d, ws, as, p, lim, h =>
+    (Ext.put lim p.1 (nth ws 0) h).trans (bindL_ext ks (d + 1) ws.tail as _ lim (Nat.le_succ_of_le h)) (Nat.le_refl _)
+  | true :: ks, d, ws, as, _, lim, h => bindL_ext ks (d + 1) ws as.tail _ lim (Nat.le_succ_of_le h)
+
+theorem bind_tied {V : List Nat} {A : List (List Nat)} : ∀ (ks : List Bool) (d : Nat) (iw ia wv : List Nat)
+    (av : List (Array Nat)) (p : Trie Nat × Trie (Array Nat)) (q : Trie Nat × Trie Nat),
+    Outs V A iw ia wv av → wv.length = nF ks → av.length = nT ks → Tied (WR V) p.1 q.1 → ATied A p.2 q.2 →
+    Tied (WR V) (bindL ks d wv av p).1 (bindI ks d iw ia q).1 ∧ ATied A (bindL ks d wv av p).2 (bindI ks d iw ia q).2
+  | [], _, _, _, _, _, _, _, _, _, _, ht, hat => ⟨ht, hat⟩
+  | false :: ks, d, iw, ia, wv, av, p, q, ho, hw, ha, ht, hat => by
+      cases wv with
+      | nil => exact absurd hw (Nat.succ_ne_zero _).symm
+      | cons w wv =>
+        cases iw with
+        | nil => have h := ho.1; cases h
+        | cons i iw =>
+          obtain ⟨h1, h2, h3, h4, h5⟩ := ho
+          simp only [List.map, List.cons.injEq] at h1
+          exact bind_tied ks (d + 1) iw ia wv av _ _
+            ⟨h1.2, h2, fun j hj => h3 j (List.mem_cons_of_mem _ hj), h4, h5⟩ (Nat.succ.inj hw) ha
+            (ht.put d (v := w) (i := i) ⟨h3 i List.mem_cons_self, h1.1⟩) hat
+  | true :: ks, d, iw, ia, wv, av, p, q, ho, hw, ha, ht, hat => by
+      cases av with
+      | nil => exact absurd ha (Nat.succ_ne_zero _).symm
+      | cons a av =>
+        cases ia with
+        | nil => have h := ho.2.1; cases h
+        | cons i ia =>
+          obtain ⟨h1, h2, h3, h4, h5⟩ := ho
+          simp only [List.map, List.cons.injEq] at h2
+          exact bind_tied ks (d + 1) iw ia wv av _ _
+            ⟨h1, h2.2, h3, fun j hj => h4 j (List.mem_cons_of_mem _ hj), fun x hx => h5 x (List.mem_cons_of_mem _ hx)⟩
+            hw (Nat.succ.inj ha) ht
+            (hat.put d (a := a) (i := i) (h4 i List.mem_cons_self) h2.1 (h5 a List.mem_cons_self))
+
+theorem puts_tied {V : List Nat} : ∀ (vs is : List Nat) (d : Nat) (cv ci : Trie Nat), Tied (WR V) cv ci →
+    is.map (nth V) = vs → (∀ i, i ∈ is → i < V.length) → Tied (WR V) (puts cv d vs) (puts ci d is)
+  | [], [], _, _, _, ht, _, _ => ht
+  | [], _ :: _, _, _, _, _, h, _ => by simp at h
+  | _ :: _, [], _, _, _, _, h, _ => by simp at h
+  | v :: vs, i :: is, d, cv, ci, ht, h, hb => by
+      simp only [List.map, List.cons.injEq] at h
+      exact puts_tied vs is (d + 1) _ _ (ht.put d (v := v) (i := i) ⟨hb i List.mem_cons_self, h.1⟩) h.2
+        fun j hj => hb j (List.mem_cons_of_mem _ hj)
+
+theorem aputs_tied {A : List (List Nat)} : ∀ (vs : List (Array Nat)) (is : List Nat) (d : Nat) (ac : Trie (Array Nat))
+    (ai : Trie Nat), ATied A ac ai → is.map (Kernel.anth A) = vs.map Array.toList → (∀ i, i ∈ is → i < A.length) →
+    (∀ x, x ∈ vs → x.size < W) → ATied A (aputs ac d vs) (puts ai d is)
+  | [], [], _, _, _, ht, _, _, _ => ht
+  | [], _ :: _, _, _, _, _, h, _, _ => by simp at h
+  | _ :: _, [], _, _, _, _, h, _, _ => by simp at h
+  | v :: vs, i :: is, d, ac, ai, ht, h, hb, hs => by
+      simp only [List.map, List.cons.injEq] at h
+      exact aputs_tied vs is (d + 1) _ _ (ht.put d (a := v) (i := i) (hb i List.mem_cons_self) h.1 (hs v List.mem_cons_self))
+        h.2 (fun j hj => hb j (List.mem_cons_of_mem _ hj)) fun x hx => hs x (List.mem_cons_of_mem _ hx)
+
+/-! ### Nodes that read only what was there before them -/
+
+theorem ev_block (V : List Nat) (A : List (List Nat)) (hl : V.length = A.length) :
+    ∀ (ns : List Kernel.Node) (X : List Nat) (Y : List (List Nat)),
+      (∀ nd, nd ∈ ns → Kernel.ReadsBelow V.length nd) →
+      ev ns (V ++ X) (A ++ Y) =
+        (V ++ (X ++ ns.map fun nd => (Kernel.evalNode μ cd L env V A nd).1),
+          A ++ (Y ++ ns.map fun nd => (Kernel.evalNode μ cd L env V A nd).2))
+  | [], X, Y, _ => by simp [Kernel.evalFrom]
+  | nd :: ns, X, Y, h => by
+      have hc : Kernel.evalNode μ cd L env (V ++ X) (A ++ Y) nd = Kernel.evalNode μ cd L env V A nd :=
+        Kernel.evalNode_congr μ cd L env (fun i hi => nth_append_left V X i hi)
+          (fun i hi => Kernel.anth_append_left A Y i (hl ▸ hi)) nd (h nd List.mem_cons_self)
+      rw [Kernel.evalFrom, hc, List.append_assoc, List.append_assoc,
+        ev_block V A hl ns _ _ fun x hx => h x (List.mem_cons_of_mem _ hx)]
+      simp [List.append_assoc]
+
+theorem allBelow_of {k : Nat} : ∀ (l : List Nat), (∀ i, i ∈ l → i < k) → allBelow k l
+  | [], _ => trivial
+  | x :: l, h => ⟨h x List.mem_cons_self, allBelow_of l fun i hi => h i (List.mem_cons_of_mem _ hi)⟩
+
+theorem allBelow_app {k : Nat} {l l' : List Nat} (h : ∀ i, i ∈ l → i < k) (h' : ∀ i, i ∈ l' → i < k) :
+    allBelow k (l ++ l') :=
+  allBelow_of _ fun i hi => (List.mem_append.1 hi).elim (h i) (h' i)
+
+theorem nth_at : ∀ (pre r : List Nat), nth (pre ++ r) pre.length = nth r 0
+  | pre, r => by
+      have := nth_append_right pre r 0
+      rwa [Nat.add_zero] at this
+
+theorem anth_at : ∀ (pre r : List (List Nat)), Kernel.anth (pre ++ r) pre.length = Kernel.anth r 0
+  | [], _ => rfl
+  | _ :: pre, r => by simpa [Kernel.anth] using anth_at pre r
+
+theorem map_nth_range : ∀ (l pre r : List Nat), (List.range' pre.length l.length).map (nth (pre ++ (l ++ r))) = l
+  | [], _, _ => rfl
+  | x :: l, pre, r => by
+      have ih := map_nth_range l (pre ++ [x]) r
+      rw [List.length_append, List.length_singleton, List.append_assoc] at ih
+      simp only [List.length_cons, List.range'_succ, List.map, nth_at, List.cons_append, nth]
+      exact congrArg (x :: ·) ih
+
+theorem map_anth_range : ∀ (l pre r : List (List Nat)),
+    (List.range' pre.length l.length).map (Kernel.anth (pre ++ (l ++ r))) = l
+  | [], _, _ => rfl
+  | x :: l, pre, r => by
+      have ih := map_anth_range l (pre ++ [x]) r
+      rw [List.length_append, List.length_singleton, List.append_assoc] at ih
+      simp only [List.length_cons, List.range'_succ, List.map, anth_at, List.cons_append, Kernel.anth]
+      exact congrArg (x :: ·) ih
+
+/-- Nodes after `V`: first those of some words, then those of some arrays. -/
+theorem outs_block (V : List Nat) (A : List (List Nat)) (Ws Zs : List Nat) (Bl : List (List Nat)) (avs : List (Array Nat))
+    (hl : V.length = A.length) (hb : Bl.length = Ws.length) (hz : Zs.length = avs.length) (hs : ∀ x, x ∈ avs → x.size < W) :
+    Outs (V ++ (Ws ++ Zs)) (A ++ (Bl ++ avs.map Array.toList)) (List.range' V.length Ws.length)
+      (List.range' (V.length + Ws.length) avs.length) Ws avs := by
+  refine ⟨map_nth_range Ws V Zs, ?_, ?_, ?_, hs⟩
+  · have := map_anth_range (avs.map Array.toList) (A ++ Bl) []
+    rw [List.length_append, List.length_map, List.append_nil, List.append_assoc, ← hl, hb] at this
+    exact this
+  · intro i hi
+    have := (List.mem_range'_1.1 hi).2
+    simp only [List.length_append]
+    omega
+  · intro i hi
+    have := (List.mem_range'_1.1 hi).2
+    simp only [List.length_append, List.length_map]
+    omega
+
+theorem ites_len (c : Nat) : ∀ (xs ys : List Nat), xs.length = ys.length → (ites c xs ys).length = xs.length
+  | [], [], _ => rfl
+  | [], _ :: _, h => absurd h (Nat.succ_ne_zero _).symm
+  | _ :: _, [], h => absurd h (Nat.succ_ne_zero _)
+  | _ :: xs, _ :: ys, h => by simp only [ites, List.length_cons, ites_len c xs ys (Nat.succ.inj h)]
+
+theorem aites_len (c : Nat) : ∀ (xs ys : List Nat), xs.length = ys.length → (aites c xs ys).length = xs.length
+  | [], [], _ => rfl
+  | [], _ :: _, h => absurd h (Nat.succ_ne_zero _).symm
+  | _ :: _, [], h => absurd h (Nat.succ_ne_zero _)
+  | _ :: xs, _ :: ys, h => by simp only [aites, List.length_cons, aites_len c xs ys (Nat.succ.inj h)]
+
+theorem ites_vals (V : List Nat) (A : List (List Nat)) (c : Nat) : ∀ (xs ys : List Nat), xs.length = ys.length →
+    (ites c xs ys).map (fun nd => (Kernel.evalNode μ cd L env V A nd).1) =
+      if nth V c = 0 then ys.map (nth V) else xs.map (nth V)
+  | [], [], _ => by simp [ites]
+  | [], _ :: _, h => absurd h (Nat.succ_ne_zero _).symm
+  | _ :: _, [], h => absurd h (Nat.succ_ne_zero _)
+  | x :: xs, y :: ys, h => by
+      have ih := ites_vals V A c xs ys (Nat.succ.inj h)
+      show (if nth V c = 0 then nth V y else nth V x) :: (ites c xs ys).map _ = _
+      rw [ih]
+      split <;> rfl
+
+theorem aites_vals (V : List Nat) (A : List (List Nat)) (c : Nat) : ∀ (xs ys : List Nat), xs.length = ys.length →
+    (aites c xs ys).map (fun nd => (Kernel.evalNode μ cd L env V A nd).2) =
+      if nth V c = 0 then ys.map (Kernel.anth A) else xs.map (Kernel.anth A)
+  | [], [], _ => by simp [aites]
+  | [], _ :: _, h => absurd h (Nat.succ_ne_zero _).symm
+  | _ :: _, [], h => absurd h (Nat.succ_ne_zero _)
+  | x :: xs, y :: ys, h => by
+      have ih := aites_vals V A c xs ys (Nat.succ.inj h)
+      show (if nth V c = 0 then Kernel.anth A y else Kernel.anth A x) :: (aites c xs ys).map _ = _
+      rw [ih]
+      split <;> rfl
+
+theorem ites_blank (V : List Nat) (A : List (List Nat)) (c : Nat) : ∀ (xs ys : List Nat),
+    ((ites c xs ys).map (fun nd => (Kernel.evalNode μ cd L env V A nd).2)).length = (ites c xs ys).length
+  | _, _ => by rw [List.length_map]
+
+/-! ### The bodies of a kernel -/
+
+theorem turned_at (μ : Nat) (cd : Call) {Bs : List Kernel.Body} {b : Nat} {B : Kernel.Body}
+    (h : Kernel.bodyAt Bs b = some B) : ∀ (n : Nat), b < n → ∀ (r : Nat) (σ : Kernel.St),
+      (Kernel.loopsBelow μ cd Bs n).turned b r σ = Kernel.turns μ cd (Kernel.loopsBelow μ cd Bs b) B r σ
+  | 0, hb, _, _ => absurd hb (Nat.not_lt_zero _)
+  | n + 1, hb, r, σ => by
+      by_cases hn : b = n
+      · subst hn
+        simp [Kernel.loopsBelow, h]
+      · have := turned_at μ cd h n (by omega) r σ
+        simpa [Kernel.loopsBelow, hn] using this
+
+theorem called_at (μ : Nat) (cd : Call) {Bs : List Kernel.Body} {b : Nat} {B : Kernel.Body}
+    (h : Kernel.bodyAt Bs b = some B) : ∀ (n : Nat), b < n → ∀ (args : Kernel.St),
+      (Kernel.loopsBelow μ cd Bs n).called b args = Kernel.applied μ cd (Kernel.loopsBelow μ cd Bs b) B args
+  | 0, hb, _ => absurd hb (Nat.not_lt_zero _)
+  | n + 1, hb, args => by
+      by_cases hn : b = n
+      · subst hn
+        simp [Kernel.loopsBelow, h]
+      · have := called_at μ cd h n (by omega) args
+        simpa [Kernel.loopsBelow, hn] using this
+
+/-- The bytes of the first requirement whose node is zero. -/
+def fails (V : List Nat) : List (Nat × List Nat) → Option (List Nat)
+  | [] => none
+  | q :: reqs => if nth V q.1 = 0 then some q.2 else fails V reqs
+
+theorem firstFailure_fails (L : Kernel.Loops) (g : List Kernel.Node) (V : List Nat) (A : List (List Nat)) :
+    ∀ (reqs : List (Nat × List Nat)),
+      Kernel.firstFailure L g V A (reqs.map fun q => .nonzero q.1 q.2 []) = fails V reqs
+  | [] => rfl
+  | q :: reqs => by
+      simp only [List.map, Kernel.firstFailure, fails, firstFailure_fails L g V A reqs, List.flatMap_nil, List.append_nil]
+
+theorem ev_block0 (V : List Nat) (A : List (List Nat)) (hl : V.length = A.length) (ns : List Kernel.Node)
+    (h : ∀ nd, nd ∈ ns → Kernel.ReadsBelow V.length nd) :
+    ev ns V A =
+      (V ++ ns.map fun nd => (Kernel.evalNode μ cd L env V A nd).1,
+        A ++ ns.map fun nd => (Kernel.evalNode μ cd L env V A nd).2) := by
+  have := ev_block (μ := μ) (cd := cd) (L := L) (env := env) V A hl ns [] [] h
+  simpa using this
+
+end
+
+theorem bodyAt_left : ∀ (xs ys : List Kernel.Body) (j : Nat) (B : Kernel.Body),
+    Kernel.bodyAt xs j = some B → Kernel.bodyAt (xs ++ ys) j = some B
+  | [], _, _, _, h => by simp [Kernel.bodyAt] at h
+  | _ :: _, _, 0, _, h => h
+  | _ :: xs, ys, j + 1, B, h => bodyAt_left xs ys j B h
+
+theorem bodyAt_right : ∀ (xs ys : List Kernel.Body) (j : Nat), Kernel.bodyAt (xs ++ ys) (xs.length + j) = Kernel.bodyAt ys j
+  | [], _, j => by simp
+  | _ :: xs, ys, j => by
+      rw [List.cons_append, List.length_cons, show xs.length + 1 + j = xs.length + j + 1 by omega]
+      exact bodyAt_right xs ys j
+
+/-! ### A body -/
+
+/-- What is known of the functions: function `g` is body `b` of `Bs`,
+    below `nb`, and applied there it gives what `F g` does. -/
+def KnownAt (μ : Nat) (cd : Call) (Bs : List Kernel.Body) (F : AFns) (fm : FnTable) (nb : Nat) : Prop :=
+  ∀ g b pk rk, fnAt fm g = some (b, pk, rk) → b < nb ∧ ∀ N, b < N → ∀ (ws : List Nat) (as : List (Array Nat)),
+    ws.length = nF pk → as.length = nT pk → (∀ x, x ∈ as → x.size < W) →
+    ∃ s : StK rk, F g rk ws as = .ok s ∧
+      (Kernel.loopsBelow μ cd Bs N).called b ⟨ws, as.map Array.toList⟩ =
+        .done ⟨wordsOf rk s, (arrsOf rk s).map Array.toList⟩ ∧
+      ∀ x, x ∈ arrsOf rk s → x.size < W
+
+theorem KnownAt.mono {μ : Nat} {cd : Call} {Bs : List Kernel.Body} {F : AFns} {fm : FnTable} {nb nb' : Nat}
+    (h : KnownAt μ cd Bs F fm nb) (hle : nb ≤ nb') : KnownAt μ cd Bs F fm nb' := fun g b pk rk hg =>
+  ⟨Nat.lt_of_lt_of_le (h g b pk rk hg).1 hle, (h g b pk rk hg).2⟩
+
+theorem CntInv.ext {cnt : Option Nat} {tp tp' : Nat} {ctx ctx' : Trie Nat} {r : Nat} (h : CntInv cnt tp ctx r)
+    (hx : Ext tp ctx ctx') (hle : tp ≤ tp') : CntInv cnt tp' ctx' r := fun x hx' => by
+  obtain ⟨h1, h2, h3⟩ := h x hx'
+  rw [hx.val h1]
+  exact ⟨Nat.lt_of_lt_of_le h1 hle, h2, h3⟩
+
+theorem Inv.nil (d : Nat) (ctx : Trie Nat) : Inv .nil d ctx := fun _ _ h => by simp [Trie.get] at h
+
+/-- The nodes of a body compute it: evaluated after `V` and `A`, where
+    each variable's node has its value, the body does what its
+    requirements say, and where none fails the nodes it ends in have what
+    it gives. -/
+def Sound (μ : Nat) (cd : Call) (Bs : List Kernel.Body) (F : AFns) (fm : FnTable) (p : Ap) : Prop :=
+  ∀ (top : Bool) (cnt : Option Nat) (B : Trie Nat) (tp nb : Nat) (ci ai : Trie Nat) (sz : Nat)
+    (N : Nat) (env : Kernel.Env) (r : Nat) (V : List Nat) (A : List (List Nat)) (ctx : Trie Nat) (ac : Trie (Array Nat)),
+    (p.comp fm top cnt B tp nb ci ai sz V.length).ok = true →
+    KnownAt μ cd Bs F fm nb →
+    (∀ j Bd, Kernel.bodyAt (p.comp fm top cnt B tp nb ci ai sz V.length).bodies j = some Bd →
+      Kernel.bodyAt Bs (nb + j) = some Bd) →
+    nb + (p.comp fm top cnt B tp nb ci ai sz V.length).bodies.length ≤ N →
+    env.word sz = r → V.length = A.length → Tied (WR V) ctx ci → ATied A ac ai → Inv B tp ctx → CntInv cnt tp ctx r →
+    ∃ (c' : Trie Nat) (a' : Trie (Array Nat)),
+      (∀ (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → Except (List Nat) α),
+        p.run μ cd F ctx ac r α K =
+          match fails (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env
+              (p.comp fm top cnt B tp nb ci ai sz V.length).nodes V A).1
+            (p.comp fm top cnt B tp nb ci ai sz V.length).reqs with
+          | some d => .error d
+          | none => K p.rets c' a') ∧
+      (fails (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env
+            (p.comp fm top cnt B tp nb ci ai sz V.length).nodes V A).1
+          (p.comp fm top cnt B tp nb ci ai sz V.length).reqs = none →
+        Outs (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env
+            (p.comp fm top cnt B tp nb ci ai sz V.length).nodes V A).1
+          (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env
+            (p.comp fm top cnt B tp nb ci ai sz V.length).nodes V A).2
+          (p.comp fm top cnt B tp nb ci ai sz V.length).ws (p.comp fm top cnt B tp nb ci ai sz V.length).as
+          (wds μ cd p.rets c' r) (ads p.rets a'))
+
+section
+variable {μ : Nat} {cd : Call} {Bs : List Kernel.Body} {F : AFns} {fm : FnTable}
+
+theorem sound_ret (vals : List Val) : Sound μ cd Bs F fm (.ret vals) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  refine ⟨ctx, ac, fun α K => rfl, fun _ => ?_⟩
+  exact vcomp_ok hsz vals V A ctx ci ac ai hl ht hat hok
+
+theorem sound_word (d : Nat) (o : WOp) (rest : Ap) (ih : Sound μ cd Bs F fm rest) :
+    Sound μ cd Bs F fm (.word d o rest) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  simp only [Ap.comp, Bool.and_eq_true, decide_eq_true_eq] at hok hB hN ⊢
+  have ho := wcomp_ok (μ := μ) (cd := cd) (L := Kernel.loopsBelow μ cd Bs N) hsz o cnt tp V A ctx ci ac ai hl ht hat hc hok.1.2
+  have hv : ∀ h, o.hi B = some h → o.den μ cd ctx ac r ≤ h := by
+    intro h hh
+    cases o with
+    | of e => exact hi_sound μ cd r hb e h hh
+    | aget _ _ => simp [WOp.hi] at hh
+    | alen _ => simp [WOp.hi] at hh
+    | ahash _ _ _ _ => simp [WOp.hi] at hh
+    | idx _ => simp [WOp.hi] at hh
+  have ih := ih top cnt (bput B d (o.hi B)) (d + 1) nb (ci.put (d + 1) d (wcomp cnt ci ai sz V.length o).at_) ai sz N env r
+    (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (wcomp cnt ci ai sz V.length o).nodes V A).1
+    (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (wcomp cnt ci ai sz V.length o).nodes V A).2
+    (ctx.put (d + 1) d (o.den μ cd ctx ac r)) ac
+  rw [evalFrom_len] at ih
+  obtain ⟨c', a', h1, h2⟩ := ih hok.2 hK hB hN hsz
+    ((evalFrom_len _ _ _).symm.trans (Kernel.evalFrom_length μ cd _ env _ V A hl))
+    ((ht.ev _).put d ho) (hat.ev hl _)
+    (bput_inv (hb.ext (Ext.refl _ _) hok.1.1) (o.hi B) _ hv)
+    (hc.ext (Ext.put tp ctx _ hok.1.1) (Nat.le_succ_of_le hok.1.1))
+  refine ⟨c', a', fun α K => ?_, ?_⟩
+  · rw [evalFrom_append]; exact h1 α K
+  · rw [evalFrom_append]; exact h2
+
+theorem sound_arr (d : Nat) (o : AOp) (rest : Ap) (ih : Sound μ cd Bs F fm rest) :
+    Sound μ cd Bs F fm (.arr d o rest) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  simp only [Ap.comp, Bool.and_eq_true] at hok hB hN ⊢
+  obtain ⟨g1, g2, g3⟩ := acomp_ok (μ := μ) (cd := cd) (L := Kernel.loopsBelow μ cd Bs N) hsz o top B tp V A ctx ci ac ai
+    hl ht hat hb hok.1
+  have ih := ih top cnt B tp nb ci (ai.put (d + 1) d (acomp top B ci ai sz V.length o).at_) sz N env r
+    (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (acomp top B ci ai sz V.length o).nodes V A).1
+    (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (acomp top B ci ai sz V.length o).nodes V A).2
+    ctx (ac.put (d + 1) d (o.den μ cd ctx ac r))
+  rw [evalFrom_len] at ih
+  obtain ⟨c', a', h1, h2⟩ := ih hok.2 hK hB hN hsz
+    ((evalFrom_len _ _ _).symm.trans (Kernel.evalFrom_length μ cd _ env _ V A hl))
+    (ht.ev _) ((hat.ev hl _).put d g1 g2 g3) hb hc
+  refine ⟨c', a', fun α K => ?_, ?_⟩
+  · rw [evalFrom_append]; exact h1 α K
+  · rw [evalFrom_append]; exact h2
+
+theorem fails_zero {V : List Nat} {k : Nat} (data : List Nat) (reqs : List (Nat × List Nat)) (h : nth V k = 0) :
+    fails V ((k, data) :: reqs) = some data := if_pos h
+
+theorem fails_pos {V : List Nat} {k : Nat} (data : List Nat) (reqs : List (Nat × List Nat)) (h : nth V k ≠ 0) :
+    fails V ((k, data) :: reqs) = fails V reqs := if_neg h
+
+theorem sound_req (orElse : Bool) (t : Cnd) (data : List Nat) (rest : Ap) (ih : Sound μ cd Bs F fm rest) :
+    Sound μ cd Bs F fm (.req orElse t data rest) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  simp only [Ap.comp, Bool.and_eq_true] at hok hB hN ⊢
+  have he := ecomp_ok (μ := μ) (cd := cd) (L := Kernel.loopsBelow μ cd Bs N) hsz (cond orElse t.word t.nword) V A ctx ci
+    hl ht hok.1.2
+  have hwd := word_den μ cd ctx r t
+  rw [evalFrom_append]
+  have hat_ := (he.ev (μ := μ) (cd := cd) (L := Kernel.loopsBelow μ cd Bs N) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2) (rest.comp fm top cnt (learnB (cond orElse (.not t) t) B tp) tp nb ci ai sz
+    (V.length + (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes.length)).nodes).2
+  by_cases hp : (cond orElse t.word t.nword).den μ cd ctx r = 0
+  · rw [fails_zero data _ (hat_.trans hp)]
+    refine ⟨ctx, ac, fun α K => ?_, fun h => by simp at h⟩
+    cases orElse with
+    | false =>
+      have hh : t.holds μ cd ctx r := hwd.2.1 hp
+      simp only [Ap.run, cond_false, if_pos hh]
+    | true =>
+      have hh : ¬ t.holds μ cd ctx r := hwd.1.1 hp
+      simp only [Ap.run, cond_true, if_neg hh]
+  · rw [fails_pos data _ (fun h => hp (hat_.symm.trans h))]
+    have hn : ¬ (cond orElse (Cnd.not t) t).holds μ cd ctx r := by
+      cases orElse with
+      | false => exact fun hh => hp (hwd.2.2 hh)
+      | true => exact fun hh => hp (hwd.1.2 hh)
+    have ih := ih top cnt (learnB (cond orElse (.not t) t) B tp) tp nb ci ai sz N env r
+      (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).1
+      (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp (cond orElse t.word t.nword) ci sz V.length).nodes V A).2
+      ctx ac
+    rw [evalFrom_len] at ih
+    obtain ⟨c', a', h1, h2⟩ := ih hok.2 hK hB hN hsz
+      ((evalFrom_len _ _ _).symm.trans (Kernel.evalFrom_length μ cd _ env _ V A hl))
+      (ht.ev _) (hat.ev hl _) (learnB_inv μ cd r hb _ hn) hc
+    refine ⟨c', a', fun α K => ?_, h2⟩
+    have h1 := h1 α K
+    cases orElse with
+    | false =>
+      have hh : ¬ t.holds μ cd ctx r := fun hh => hp (hwd.2.2 hh)
+      simp only [Ap.run, cond_false, if_neg hh]
+      exact h1
+    | true =>
+      have hh : t.holds μ cd ctx r :=
+        @Decidable.byContradiction _ (t.dec μ cd ctx r) fun hnn => hp (hwd.1.2 hnn)
+      simp only [Ap.run, cond_true, if_pos hh]
+      exact h1
+
+theorem packV_parts' {ks : List Bool} {vs : List Val} (h : kinds vs = ks) (c : Trie Nat) (ac : Trie (Array Nat)) (r : Nat) :
+    wordsOf ks (packV μ cd ks vs c ac r) = wds μ cd vs c r ∧ arrsOf ks (packV μ cd ks vs c ac r) = ads vs ac := by
+  subst h; exact packV_parts c ac r vs
+
+theorem ites_reads {k c : Nat} (hc : c < k) : ∀ (xs ys : List Nat), (∀ i, i ∈ xs → i < k) → (∀ i, i ∈ ys → i < k) →
+    ∀ nd, nd ∈ ites c xs ys → Kernel.ReadsBelow k nd
+  | [], _, _, _, nd, h => by simp [ites] at h
+  | _ :: _, [], _, _, nd, h => by simp [ites] at h
+  | x :: xs, y :: ys, hx, hy, nd, h => by
+      simp only [ites, List.mem_cons] at h
+      cases h with
+      | inl h => rw [h]; exact ⟨hc, hx x List.mem_cons_self, hy y List.mem_cons_self⟩
+      | inr h =>
+        exact ites_reads hc xs ys (fun i hi => hx i (List.mem_cons_of_mem _ hi))
+          (fun i hi => hy i (List.mem_cons_of_mem _ hi)) nd h
+
+theorem aites_reads {k c : Nat} (hc : c < k) : ∀ (xs ys : List Nat), (∀ i, i ∈ xs → i < k) → (∀ i, i ∈ ys → i < k) →
+    ∀ nd, nd ∈ aites c xs ys → Kernel.ReadsBelow k nd
+  | [], _, _, _, nd, h => by simp [aites] at h
+  | _ :: _, [], _, _, nd, h => by simp [aites] at h
+  | x :: xs, y :: ys, hx, hy, nd, h => by
+      simp only [aites, List.mem_cons] at h
+      cases h with
+      | inl h => rw [h]; exact ⟨hc, hx x List.mem_cons_self, hy y List.mem_cons_self⟩
+      | inr h =>
+        exact aites_reads hc xs ys (fun i hi => hx i (List.mem_cons_of_mem _ hi))
+          (fun i hi => hy i (List.mem_cons_of_mem _ hi)) nd h
+
+/-- What follows a choice, a `for` or a call: the nodes of what it leaves
+    are a block after `V`, its words and then its arrays. -/
+theorem sound_tail (rest : Ap) (ih : Sound μ cd Bs F fm rest) (ks : List Bool) (at_ : Nat)
+    {top : Bool} {cnt : Option Nat} {B : Trie Nat} {tp nb : Nat} {ci ai : Trie Nat} {sz N : Nat} {env : Kernel.Env}
+    {r : Nat} {V : List Nat} {A : List (List Nat)} {ctx : Trie Nat} {ac : Trie (Array Nat)} (n : Nat)
+    (Ws Zs : List Nat) (Bl : List (List Nat)) (avs : List (Array Nat))
+    (hn : V.length = n) (hl : V.length = A.length) (hw : Ws.length = nF ks) (ha : avs.length = nT ks)
+    (hbl : Bl.length = Ws.length) (hz : Zs.length = avs.length) (hs : ∀ x, x ∈ avs → x.size < W)
+    (ht : Tied (WR V) ctx ci) (hat : ATied A ac ai) (hb : Inv B tp ctx) (hc : CntInv cnt tp ctx r) (hle : tp ≤ at_)
+    (hsz : env.word sz = r)
+    (hok : (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).ok = true)
+    (hK : KnownAt μ cd Bs F fm nb)
+    (hB : ∀ j Bd, Kernel.bodyAt (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).bodies j = some Bd → Kernel.bodyAt Bs (nb + j) = some Bd)
+    (hN : nb + (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).bodies.length ≤ N) :
+    ∃ (c' : Trie Nat) (a' : Trie (Array Nat)),
+      (∀ (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → Except (List Nat) α),
+        rest.run μ cd F (bindL ks at_ Ws avs (ctx, ac)).1 (bindL ks at_ Ws avs (ctx, ac)).2 r α K =
+          match fails (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).nodes (V ++ (Ws ++ Zs)) (A ++ (Bl ++ avs.map Array.toList))).1 (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).reqs with
+          | some d => .error d
+          | none => K rest.rets c' a') ∧
+      (fails (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).nodes (V ++ (Ws ++ Zs)) (A ++ (Bl ++ avs.map Array.toList))).1 (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).reqs = none →
+        Outs (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).nodes (V ++ (Ws ++ Zs)) (A ++ (Bl ++ avs.map Array.toList))).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).nodes (V ++ (Ws ++ Zs)) (A ++ (Bl ++ avs.map Array.toList))).2 (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).ws (rest.comp fm top cnt B (at_ + ks.length) nb (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).1 (bindI ks at_ (List.range' n (nF ks)) (List.range' (n + nF ks) (nT ks)) (ci, ai)).2 sz (n + nF ks + nT ks)).as (wds μ cd rest.rets c' r) (ads rest.rets a')) := by
+  subst hn
+  have hlen : (V ++ (Ws ++ Zs)).length = V.length + nF ks + nT ks := by
+    simp only [List.length_append, hw, hz, ha]; omega
+  have hl' : (V ++ (Ws ++ Zs)).length = (A ++ (Bl ++ avs.map Array.toList)).length := by
+    simp only [List.length_append, List.length_map, hbl, hz, hl]
+  have ho := outs_block V A Ws Zs Bl avs hl hbl hz hs
+  rw [hw, ha] at ho
+  have htg : Tied (WR (V ++ (Ws ++ Zs))) ctx ci := tied_grow ht fun i v hh =>
+    ⟨by rw [List.length_append]; exact Nat.lt_of_lt_of_le hh.1 (Nat.le_add_right _ _),
+      (nth_append_left V _ i hh.1).trans hh.2⟩
+  have hatg : ATied (A ++ (Bl ++ avs.map Array.toList)) ac ai := fun k i hk => by
+    obtain ⟨h1, h2, h3⟩ := hat k i hk
+    exact ⟨by rw [List.length_append]; exact Nat.lt_of_lt_of_le h1 (Nat.le_add_right _ _),
+      (Kernel.anth_append_left A _ i h1).trans h2, h3⟩
+  obtain ⟨g1, g2⟩ := bind_tied ks at_ _ _ Ws avs (ctx, ac) (ci, ai) ho hw ha htg hatg
+  have hx := bindL_ext ks at_ Ws avs (ctx, ac) tp hle
+  have ih := ih top cnt B (at_ + ks.length) nb
+    (bindI ks at_ (List.range' V.length (nF ks)) (List.range' (V.length + nF ks) (nT ks)) (ci, ai)).1
+    (bindI ks at_ (List.range' V.length (nF ks)) (List.range' (V.length + nF ks) (nT ks)) (ci, ai)).2
+    sz N env r (V ++ (Ws ++ Zs)) (A ++ (Bl ++ avs.map Array.toList))
+    (bindL ks at_ Ws avs (ctx, ac)).1 (bindL ks at_ Ws avs (ctx, ac)).2
+  rw [hlen] at ih
+  exact ih hok hK hB hN hsz (hlen.symm.trans hl') g1 g2 (hb.ext hx (Nat.le_trans hle (Nat.le_add_right _ _)))
+    (hc.ext hx (Nat.le_trans hle (Nat.le_add_right _ _)))
+
+theorem sound_join (t : Cnd) (a b : Ap) (ks : List Bool) (at_ : Nat) (rest : Ap)
+    (iha : Sound μ cd Bs F fm a) (ihb : Sound μ cd Bs F fm b) (ih : Sound μ cd Bs F fm rest) :
+    Sound μ cd Bs F fm (.join t a b ks at_ rest) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  simp only [Ap.comp, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff, List.length_append] at hok hB hN ⊢
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hle, hrc⟩, hfa⟩, hfb⟩, hra⟩, hrb⟩, hka⟩, hkb⟩, hf⟩ := hok
+  have he := ecomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) hsz t.word V A ctx ci hl ht hrc
+  have hl1 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A hl
+  have ht1 : Tied (WR (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1) ctx ci := ht.ev _
+  have hat1 : ATied (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2 ac ai := hat.ev hl _
+  -- the first side
+  have iha := iha false cnt .nil tp nb ci ai sz N env r (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2 ctx ac
+  rw [evalFrom_len] at iha
+  obtain ⟨ca, aa, ha1, ha2⟩ := iha hfa hK (fun j Bd h => hB j Bd (bodyAt_left _ _ j Bd h)) (by omega) hsz
+    ((evalFrom_len _ _ _).symm.trans hl1) ht1 hat1 (Inv.nil _ _) hc
+  rw [hra] at ha1 ha2
+  have ha1 : ∀ (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → Except (List Nat) α),
+      a.run μ cd F ctx ac r α K = K a.rets ca aa := fun α K => ha1 α K
+  have ha2 := ha2 rfl
+  have hl2 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2 hl1
+  have ht2 : Tied (WR (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1) ctx ci := ht1.ev _
+  have hat2 : ATied (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2 ac ai := hat1.ev hl1 _
+  -- the second
+  have ihb := ihb false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz N env r (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2 ctx ac
+  simp only [evalFrom_len] at ihb
+  obtain ⟨cb, ab, hb1, hb2⟩ := ihb hfb (hK.mono (Nat.le_add_right _ _))
+    (fun j Bd h => by
+      have := hB ((a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length + j) Bd (by rw [bodyAt_right]; exact bodyAt_left _ _ j Bd h)
+      rwa [← Nat.add_assoc] at this)
+    (by omega) hsz (by have h := hl2; simp only [evalFrom_len] at h; exact h) ht2 hat2 (Inv.nil _ _) hc
+  rw [hrb] at hb1 hb2
+  have hb1 : ∀ (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → Except (List Nat) α),
+      b.run μ cd F ctx ac r α K = K b.rets cb ab := fun α K => hb1 α K
+  have hb2 := hb2 rfl
+  have hl3 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2 hl2
+  have ht3 : Tied (WR (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1) ctx ci := ht2.ev _
+  have hat3 : ATied (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 ac ai := hat2.ev hl2 _
+  have ha3 := Outs.ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) ha2 hl2 (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes
+  have hc3 := (he.ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2) (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes).ev
+    (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2) (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes
+  have hwa : (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).ws.length = nF ks := by
+    have := congrArg List.length ha3.1
+    rw [List.length_map, wds_len, hka] at this; exact this
+  have hwb : (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).ws.length = nF ks := by
+    have := congrArg List.length hb2.1
+    rw [List.length_map, wds_len, hkb] at this; exact this
+  have haa : (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).as.length = nT ks := by
+    have := congrArg List.length ha3.2.1
+    rw [List.length_map, List.length_map, ads_len, hka] at this; exact this
+  have hab : (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).as.length = nT ks := by
+    have := congrArg List.length hb2.2.1
+    rw [List.length_map, List.length_map, ads_len, hkb] at this; exact this
+  have hblk := ev_block0 (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 hl3
+    (ites (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).ws (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).ws ++ aites (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).as (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).as)
+    (fun nd hnd => (List.mem_append.1 hnd).elim
+      (ites_reads hc3.1 _ _ ha3.2.2.1 hb2.2.2.1 nd)
+      (aites_reads hc3.1 _ _ (fun i hi => by rw [hl3]; exact ha3.2.2.2.1 i hi)
+        (fun i hi => by rw [hl3]; exact hb2.2.2.2.1 i hi) nd))
+  rw [List.map_append, List.map_append] at hblk
+  have hiv := ites_vals (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).ws (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).ws
+    (hwa.trans hwb.symm)
+  have hav := aites_vals (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).as (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).as
+    (haa.trans hab.symm)
+  rw [ha3.1, hb2.1] at hiv
+  rw [ha3.2.1, hb2.2.1] at hav
+  have hwd := (word_den μ cd ctx r t).1
+  have key : ∃ (Ws : List Nat) (avs : List (Array Nat)),
+      ((ites (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).ws (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).ws).map fun nd => (Kernel.evalNode μ cd (Kernel.loopsBelow μ cd Bs N) env (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 nd).1) = Ws ∧
+      ((aites (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).as (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).as).map fun nd => (Kernel.evalNode μ cd (Kernel.loopsBelow μ cd Bs N) env (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 nd).2) =
+        avs.map Array.toList ∧
+      Ws.length = nF ks ∧ avs.length = nT ks ∧ (∀ x, x ∈ avs → x.size < W) ∧
+      ∀ (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → Except (List Nat) α),
+        Ap.run μ cd F (.join t a b ks at_ rest) ctx ac r α K =
+          rest.run μ cd F (bindL ks at_ Ws avs (ctx, ac)).1 (bindL ks at_ Ws avs (ctx, ac)).2 r α K := by
+    haveI := t.dec μ cd ctx r
+    by_cases hh : t.holds μ cd ctx r
+    · have hnz : nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (ecomp t.word ci sz V.length).at_ ≠ 0 := fun h0 => hwd.1 (hc3.2.symm.trans h0) hh
+      refine ⟨wds μ cd a.rets ca r, ads a.rets aa, hiv.trans (if_neg hnz), hav.trans (if_neg hnz),
+        (wds_len ca r a.rets).trans (congrArg nF hka), (ads_len aa a.rets).trans (congrArg nT hka), ha3.2.2.2.2,
+        fun α K => ?_⟩
+      simp only [Ap.run, if_pos hh]
+      rw [ha1]
+      simp only [bindS, (packV_parts' hka ca aa r).1, (packV_parts' hka ca aa r).2]
+    · have hz : nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (ecomp t.word ci sz V.length).at_ = 0 := hc3.2.trans (hwd.2 hh)
+      refine ⟨wds μ cd b.rets cb r, ads b.rets ab, hiv.trans (if_pos hz), hav.trans (if_pos hz),
+        (wds_len cb r b.rets).trans (congrArg nF hkb), (ads_len ab b.rets).trans (congrArg nT hkb), hb2.2.2.2.2,
+        fun α K => ?_⟩
+      simp only [Ap.run, if_neg hh]
+      rw [hb1]
+      simp only [bindS, (packV_parts' hkb cb ab r).1, (packV_parts' hkb cb ab r).2]
+  obtain ⟨Ws, avs, kiv, kav, hw, ha, hs, e1⟩ := key
+  rw [evalFrom_append, evalFrom_append, evalFrom_append, evalFrom_append, hblk, kiv, kav]
+  obtain ⟨c', a', g1, g2⟩ := sound_tail rest ih ks at_ (top := top) (cnt := cnt) (B := B) (tp := tp)
+    (nb := nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length + (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).bodies.length) (ci := ci) (ai := ai) (sz := sz) (N := N) (env := env) (r := r)
+    (V := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2) (ctx := ctx) (ac := ac)
+    (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length + (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes.length) Ws
+    ((aites (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).as (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).as).map fun nd => (Kernel.evalNode μ cd (Kernel.loopsBelow μ cd Bs N) env (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 nd).1)
+    ((ites (ecomp t.word ci sz V.length).at_ (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).ws (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).ws).map fun nd => (Kernel.evalNode μ cd (Kernel.loopsBelow μ cd Bs N) env (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp t.word ci sz V.length).nodes V A).2).2).2 nd).2) avs
+    (by simp only [evalFrom_len]) hl3 hw ha
+    (by rw [List.length_map, ites_len _ _ _ (hwa.trans hwb.symm), hwa, hw])
+    (by rw [List.length_map, aites_len _ _ _ (haa.trans hab.symm), haa, ha]) hs ht3 hat3 hb hc hle hsz hf
+    (hK.mono (by omega))
+    (fun j Bd h => by
+      have := hB ((a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length + ((b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).bodies.length + j)) Bd (by rw [bodyAt_right, bodyAt_right]; exact h)
+      rw [show nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length + (b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).bodies.length + j =
+        nb + ((a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length + ((b.comp fm false cnt .nil tp (nb + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).bodies.length) ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length + (a.comp fm false cnt .nil tp nb ci ai sz (V.length + (ecomp t.word ci sz V.length).nodes.length)).nodes.length)).bodies.length + j)) by omega]
+      exact this)
+    (by omega)
+  exact ⟨c', a', fun α K => (e1 α K).trans (g1 α K), g2⟩
+
+theorem map_nth_all (l : List Nat) : (List.range' 0 l.length).map (nth l) = l := by
+  have := map_nth_range l [] []
+  rw [List.append_nil, List.nil_append, List.length_nil] at this
+  exact this
+
+theorem map_anth_all (l : List (List Nat)) : (List.range' 0 l.length).map (Kernel.anth l) = l := by
+  have := map_anth_range l [] []
+  rw [List.append_nil, List.nil_append, List.length_nil] at this
+  exact this
+
+section
+variable {L : Kernel.Loops} {env : Kernel.Env}
+
+/-- The nodes of what a loop or a call leaves: one for each word, then
+    one for each array. -/
+theorem out_block {V : List Nat} {A : List (List Nat)} (hl : V.length = A.length) (mk : Kernel.Out → Kernel.Node)
+    (e : Kernel.Ended) (ws : List Nat) (avs : List (Array Nat)) (nW nA : Nat) (hw : ws.length = nW)
+    (ha : avs.length = nA) (hew : ∀ j, j < nW → nth e.words j = nth ws j)
+    (hea : ∀ j, j < nA → Kernel.anth e.arrs j = Kernel.anth (avs.map Array.toList) j)
+    (hr : ∀ o, Kernel.ReadsBelow V.length (mk o))
+    (hv : ∀ o, Kernel.evalNode μ cd L env V A (mk o) = Kernel.outOf μ e o) :
+    Kernel.evalFrom μ cd L env
+        ((List.range' 0 nW).map (fun j => mk (.word j)) ++ (List.range' 0 nA).map (fun j => mk (.arr j))) V A =
+      (V ++ (ws ++ (List.range' 0 nA).map fun _ => 0),
+        A ++ ((List.range' 0 nW).map (fun _ => []) ++ avs.map Array.toList)) := by
+  subst hw; subst ha
+  have e1 : ((List.range' 0 ws.length).map fun j => mk (.word j)).map
+      (fun nd => (Kernel.evalNode μ cd L env V A nd).1) = ws := by
+    rw [List.map_map]
+    exact (List.map_congr_left fun j hj => show (Kernel.evalNode μ cd L env V A (mk (.word j))).1 = nth ws j by
+      rw [hv]; exact hew j (by have := (List.mem_range'_1.1 hj).2; omega)).trans (map_nth_all ws)
+  have e2 : ((List.range' 0 avs.length).map fun j => mk (.arr j)).map
+      (fun nd => (Kernel.evalNode μ cd L env V A nd).1) = (List.range' 0 avs.length).map fun _ => 0 := by
+    rw [List.map_map]
+    exact List.map_congr_left fun j _ => show (Kernel.evalNode μ cd L env V A (mk (.arr j))).1 = 0 by rw [hv]; rfl
+  have e3 : ((List.range' 0 ws.length).map fun j => mk (.word j)).map
+      (fun nd => (Kernel.evalNode μ cd L env V A nd).2) = (List.range' 0 ws.length).map fun _ => [] := by
+    rw [List.map_map]
+    exact List.map_congr_left fun j _ => show (Kernel.evalNode μ cd L env V A (mk (.word j))).2 = [] by rw [hv]; rfl
+  have e4 : ((List.range' 0 avs.length).map fun j => mk (.arr j)).map
+      (fun nd => (Kernel.evalNode μ cd L env V A nd).2) = avs.map Array.toList := by
+    rw [List.map_map]
+    have h4 := map_anth_all (avs.map Array.toList)
+    rw [List.length_map] at h4
+    exact (List.map_congr_left fun j hj =>
+      show (Kernel.evalNode μ cd L env V A (mk (.arr j))).2 = Kernel.anth (avs.map Array.toList) j by
+        rw [hv]; exact hea j (by have := (List.mem_range'_1.1 hj).2; omega)).trans h4
+  rw [ev_block0 V A hl _ (fun nd hnd => (List.mem_append.1 hnd).elim
+      (fun h => by obtain ⟨j, _, rfl⟩ := List.mem_map.1 h; exact hr _)
+      (fun h => by obtain ⟨j, _, rfl⟩ := List.mem_map.1 h; exact hr _)),
+    List.map_append, List.map_append, e1, e2, e3, e4]
+
+end
+
+theorem sound_call (g : Nat) (args : List Val) (ks : List Bool) (at_ : Nat) (rest : Ap)
+    (ih : Sound μ cd Bs F fm rest) : Sound μ cd Bs F fm (.call g args ks at_ rest) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  simp only [Ap.comp] at hok hB hN ⊢
+  cases hg : fnAt fm g with
+  | none => rw [hg] at hok; exact absurd hok Bool.false_ne_true
+  | some q =>
+    obtain ⟨b, pk, rk⟩ := q
+    simp only [hg, Bool.and_eq_true, decide_eq_true_eq] at hok hB hN ⊢
+    obtain ⟨⟨⟨⟨hle, hra⟩, hkp⟩, hkr⟩, hf⟩ := hok
+    subst hkr
+    have ho := vcomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) hsz args V A ctx ci ac ai hl ht hat hra
+    have hl1 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp args ci ai sz V.length).nodes V A hl
+    obtain ⟨hb', hk⟩ := hK g b pk ks hg
+    obtain ⟨s, hF, hcall, hss⟩ := hk N (by omega) (wds μ cd args ctx r) (ads args ac)
+      ((wds_len ctx r args).trans (congrArg nF hkp)) ((ads_len ac args).trans (congrArg nT hkp)) ho.2.2.2.2
+    have hblk := out_block (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) hl1
+      (fun o => Kernel.Node.call b (vcomp args ci ai sz V.length).ws (vcomp args ci ai sz V.length).as o) (.done ⟨wordsOf ks s, (arrsOf ks s).map Array.toList⟩)
+      (wordsOf ks s) (arrsOf ks s) (nF ks) (nT ks) (wordsOf_len ks s) (arrsOf_len ks s) (fun _ _ => rfl)
+      (fun _ _ => rfl)
+      (fun o => ⟨allBelow_of _ ho.2.2.1, allBelow_of _ fun i hi => by rw [hl1]; exact ho.2.2.2.1 i hi⟩)
+      (fun o => by
+        show Kernel.outOf μ ((Kernel.loopsBelow μ cd Bs N).called b ⟨(vcomp args ci ai sz V.length).ws.map (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp args ci ai sz V.length).nodes V A).1), (vcomp args ci ai sz V.length).as.map (Kernel.anth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp args ci ai sz V.length).nodes V A).2)⟩) o = _
+        rw [ho.1, ho.2.1, hcall])
+    rw [evalFrom_append, evalFrom_append, hblk]
+    obtain ⟨c', a', g1, g2⟩ := sound_tail rest ih ks at_ (top := top) (cnt := cnt) (B := B) (tp := tp)
+      (nb := nb) (ci := ci) (ai := ai) (sz := sz) (N := N) (env := env) (r := r)
+      (V := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp args ci ai sz V.length).nodes V A).1) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp args ci ai sz V.length).nodes V A).2) (ctx := ctx) (ac := ac)
+      (V.length + (vcomp args ci ai sz V.length).nodes.length) (wordsOf ks s) ((List.range' 0 (nT ks)).map fun _ => 0)
+      ((List.range' 0 (nF ks)).map fun _ => []) (arrsOf ks s)
+      (evalFrom_len _ _ _) hl1 (wordsOf_len ks s) (arrsOf_len ks s)
+      (by rw [List.length_map, List.length_range', wordsOf_len])
+      (by rw [List.length_map, List.length_range', arrsOf_len]) hss (ht.ev _) (hat.ev hl _) hb hc hle hsz hf hK hB hN
+    refine ⟨c', a', fun α K => Eq.trans ?_ (g1 α K), g2⟩
+    show Except.bind (F g ks (wds μ cd args ctx r) (ads args ac)) _ = _
+    rw [hF]; rfl
+
+/-! ### A body of its own: a turn of a `for`, a function -/
+
+theorem prelude_ev {L : Kernel.Loops} (env : Kernel.Env) (ws : List Nat) (as : List (List Nat)) (nW nA : Nat)
+    (hw : ws.length = nW) (ha : as.length = nA) (hew : ∀ j, j < nW → env.word j = nth ws j)
+    (hea : ∀ j, env.arr j = Kernel.anth as j) :
+    Kernel.evalFrom μ cd L env (prelude nW nA) [] [] =
+      (ws ++ List.map (fun _ => 0) (List.range' 0 nA), List.map (fun _ => ([] : List Nat)) (List.range' 0 nW) ++ as) := by
+  subst hw; subst ha
+  have h := ev_block0 (μ := μ) (cd := cd) (L := L) (env := env) [] [] rfl (prelude ws.length as.length)
+    (fun nd hnd => (List.mem_append.1 hnd).elim
+      (fun h => by obtain ⟨j, _, rfl⟩ := List.mem_map.1 h; trivial)
+      (fun h => by obtain ⟨j, _, rfl⟩ := List.mem_map.1 h; trivial))
+  rw [h]
+  unfold prelude
+  simp only [List.map_append, List.map_map]
+  have e1 : (List.range' 0 ws.length).map
+      ((fun nd => (Kernel.evalNode μ cd L env [] [] nd).1) ∘ Kernel.Node.wvar) = ws :=
+    (List.map_congr_left fun j hj => show env.word j = nth ws j from
+      hew j (by have := (List.mem_range'_1.1 hj).2; omega)).trans (map_nth_all ws)
+  have e2 : (List.range' 0 as.length).map
+      ((fun nd => (Kernel.evalNode μ cd L env [] [] nd).1) ∘ Kernel.Node.avar) =
+        (List.range' 0 as.length).map fun _ => 0 := List.map_congr_left fun _ _ => rfl
+  have e3 : (List.range' 0 ws.length).map
+      ((fun nd => (Kernel.evalNode μ cd L env [] [] nd).2) ∘ Kernel.Node.wvar) =
+        (List.range' 0 ws.length).map fun _ => [] := List.map_congr_left fun _ _ => rfl
+  have e4 : (List.range' 0 as.length).map
+      ((fun nd => (Kernel.evalNode μ cd L env [] [] nd).2) ∘ Kernel.Node.avar) = as :=
+    (List.map_congr_left fun j _ => show env.arr j = Kernel.anth as j from hea j).trans (map_anth_all as)
+  rw [e1, e2, e3, e4]; rfl
+
+theorem vcomp_arrs {A : List (List Nat)} {ac : Trie (Array Nat)} {ai : Trie Nat} (hat : ATied A ac ai) (ci : Trie Nat)
+    (sz n : Nat) : ∀ (ca : List Nat), (vcomp (ca.map .a) ci ai sz n).ok = true →
+      (vcomp (ca.map .a) ci ai sz n).as.map (Kernel.anth A) = (ca.map (aval ac)).map Array.toList ∧
+      (∀ i, i ∈ (vcomp (ca.map .a) ci ai sz n).as → i < A.length) ∧ (∀ x, x ∈ ca.map (aval ac) → x.size < W)
+  | [], _ => ⟨rfl, fun _ h => absurd h List.not_mem_nil, fun _ h => absurd h List.not_mem_nil⟩
+  | j :: ca, hok => by
+      have ih := vcomp_arrs hat ci sz n ca
+      simp only [List.map, vcomp] at hok ih ⊢
+      cases hj : ai.get j with
+      | none => rw [hj] at hok; exact absurd hok Bool.false_ne_true
+      | some i =>
+        simp only [hj] at hok ⊢
+        obtain ⟨h1, h2, h3⟩ := ih hok
+        obtain ⟨g1, g2, g3⟩ := hat j i hj
+        refine ⟨?_, ?_, ?_⟩
+        · simp only [List.map, h1, g2]
+        · intro x hx
+          cases List.mem_cons.1 hx with
+          | inl h => rw [h]; exact g1
+          | inr h => exact h2 x h
+        · intro x hx
+          cases List.mem_cons.1 hx with
+          | inl h => rw [h]; exact g3
+          | inr h => exact h3 x h
+
+theorem wds_w (c : Trie Nat) (r : Nat) : ∀ es : List E, wds μ cd (es.map .w) c r = denOuts μ cd es c r
+  | [] => rfl
+  | e :: es => by simp only [List.map, wds, denOuts, wds_w c r es]
+
+theorem bindL_above : ∀ (ks : List Bool) (d : Nat) (ws : List Nat) (as : List (Array Nat))
+    (p : Trie Nat × Trie (Array Nat)) (x : Nat), d + ks.length ≤ x → (bindL ks d ws as p).1.get x = p.1.get x
+  | [], _, _, _, _, _, _ => rfl
+  | false :: ks, d, ws, as, p, x, h => by
+      rw [bindL, bindL_above ks (d + 1) ws.tail as _ x (by simp only [List.length_cons] at h; omega)]
+      exact Trie.get_put_other _ _ _ _ _ (by simp only [List.length_cons] at h; omega)
+  | true :: ks, d, ws, as, p, x, h => by
+      rw [bindL, bindL_above ks (d + 1) ws as.tail _ x (by simp only [List.length_cons] at h; omega)]
+
+/-- A body run on its parameters: its state, then what it takes from
+    outside, words and arrays. It asks nothing, so it gives what its
+    nodes have. -/
+theorem frame_ok (body : Ap) (ihb : Sound μ cd Bs F fm body) (ks : List Bool) (nc na : Nat) (cnt' : Option Nat)
+    (nb N : Nat) (env : Kernel.Env) (t : Nat) (sw : List Nat) (sa : List (Array Nat)) (cwv : List Nat)
+    (cav : List (Array Nat)) (hsw : sw.length = nF ks) (hsa : sa.length = nT ks) (hcw : cwv.length = nc)
+    (hca : cav.length = na) (hss : ∀ x, x ∈ sa → x.size < W) (hcs : ∀ x, x ∈ cav → x.size < W)
+    (henv : ∀ j, j < nF ks + nc → env.word j = nth (sw ++ cwv) j) (hsz : env.word (nF ks + nc) = t)
+    (harr : ∀ j, env.arr j = Kernel.anth (sa.map Array.toList ++ cav.map Array.toList) j)
+    (hok : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ok = true) (hK : KnownAt μ cd Bs F fm nb)
+    (hB : ∀ j Bd, Kernel.bodyAt (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies j = some Bd → Kernel.bodyAt Bs (nb + j) = some Bd)
+    (hN : nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length ≤ N) (hreq : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).reqs = [])
+    (hc : CntInv cnt' (ks.length + nc + na) (bindL ks 0 sw sa (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 t) :
+    ∃ (c' : Trie Nat) (a' : Trie (Array Nat)),
+      (∀ (α : Type) (K : List Val → Trie Nat → Trie (Array Nat) → Except (List Nat) α),
+        body.run μ cd F (bindL ks 0 sw sa (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 sw sa (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2 t α K = K body.rets c' a') ∧
+      Outs (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).2 (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).as (wds μ cd body.rets c' t) (ads body.rets a') ∧
+      (List.range' (nF ks) nc).map (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).1) = cwv ∧
+      (List.range' (nF ks + nc + nT ks) na).map (Kernel.anth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).2) = cav.map Array.toList := by
+  have hpre := prelude_ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) env (sw ++ cwv)
+    (sa.map Array.toList ++ cav.map Array.toList) (nF ks + nc) (nT ks + na) (by rw [List.length_append, hsw, hcw])
+    (by rw [List.length_append, List.length_map, List.length_map, hsa, hca]) henv harr
+  rw [evalFrom_append, hpre]
+  have hlP1 : ((sw ++ cwv) ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na)))).length = nF ks + nc + (nT ks + na) := by
+    simp only [List.length_append, List.length_map, List.length_range', hsw, hcw]
+  have hlP2 : ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ (sa.map Array.toList ++ cav.map Array.toList)).length = nF ks + nc + (nT ks + na) := by
+    simp only [List.length_append, List.length_map, List.length_range', hsa, hca]
+  have hA1 : (List.range' 0 (nF ks)).map (nth ((sw ++ cwv) ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na))))) = sw := by
+    have := map_nth_range sw [] (cwv ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na))))
+    rw [hsw, List.nil_append, List.length_nil, ← List.append_assoc] at this
+    exact this
+  have hA2 : (List.range' (nF ks) nc).map (nth ((sw ++ cwv) ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na))))) = cwv := by
+    have := map_nth_range cwv sw (List.map (fun _ => 0) (List.range' 0 (nT ks + na)))
+    rw [hsw, hcw, ← List.append_assoc] at this
+    exact this
+  have hA3 : (List.range' (nF ks + nc) (nT ks)).map (Kernel.anth ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ (sa.map Array.toList ++ cav.map Array.toList))) = sa.map Array.toList := by
+    have := map_anth_range (sa.map Array.toList) (List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) (cav.map Array.toList)
+    rw [List.length_map, List.length_map, List.length_range', hsa] at this
+    exact this
+  have hA4 : (List.range' (nF ks + nc + nT ks) na).map (Kernel.anth ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ (sa.map Array.toList ++ cav.map Array.toList))) = cav.map Array.toList := by
+    have := map_anth_range (cav.map Array.toList) ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ sa.map Array.toList) []
+    rw [List.append_nil, List.length_append, List.length_map, List.length_map, List.length_map, List.length_range',
+      hsa, hca, List.append_assoc] at this
+    exact this
+  have hb2 : ∀ i, i ∈ List.range' (nF ks) nc → i < ((sw ++ cwv) ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na)))).length := fun i hi => by
+    rw [hlP1]; have := (List.mem_range'_1.1 hi).2; omega
+  have hb4 : ∀ i, i ∈ List.range' (nF ks + nc + nT ks) na → i < ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ (sa.map Array.toList ++ cav.map Array.toList)).length := fun i hi => by
+    rw [hlP2]; have := (List.mem_range'_1.1 hi).2; omega
+  have houts : Outs ((sw ++ cwv) ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na)))) ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ (sa.map Array.toList ++ cav.map Array.toList)) (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) sw sa :=
+    ⟨hA1, hA3, fun i hi => by rw [hlP1]; have := (List.mem_range'_1.1 hi).2; omega,
+      fun i hi => by rw [hlP2]; have := (List.mem_range'_1.1 hi).2; omega, hss⟩
+  obtain ⟨g1, g2⟩ := bind_tied ks 0 _ _ sw sa (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)
+    (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))
+    houts hsw hsa (puts_tied cwv _ ks.length .nil .nil (Tied.nil _) hA2 hb2)
+    (aputs_tied cav _ (ks.length + nc) .nil .nil (fun k i hk => by simp [Trie.get] at hk) hA4 hb4 hcs)
+  have ih := ihb false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) N env t ((sw ++ cwv) ++ (List.map (fun _ => 0) (List.range' 0 (nT ks + na)))) ((List.map (fun _ => ([] : List Nat)) (List.range' 0 (nF ks + nc))) ++ (sa.map Array.toList ++ cav.map Array.toList)) (bindL ks 0 sw sa (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 sw sa (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2
+  rw [hlP1] at ih
+  obtain ⟨c', a', h1, h2⟩ := ih hok hK hB hN hsz hlP2.symm g1 g2 (Inv.nil _ _) hc
+  rw [hreq] at h1 h2
+  refine ⟨c', a', fun α K => h1 α K, h2 rfl, ?_, ?_⟩
+  · exact (List.map_congr_left fun i hi => Kernel.evalFrom_prefix μ cd _ env _ _ _ i (hb2 i hi)).trans hA2
+  · exact (List.map_congr_left fun i hi => Kernel.evalFrom_aprefix μ cd _ env _ _ _ i (hb4 i hi)).trans hA4
+
+/-- A `for`'s state as its body of the kernel has it: its words, then
+    the words taken from outside; its arrays, then those taken. -/
+def stA (ks : List Bool) (cwv : List Nat) (cav : List (Array Nat)) (s : StK ks) : Kernel.St :=
+  ⟨wordsOf ks s ++ cwv, (arrsOf ks s).map Array.toList ++ cav.map Array.toList⟩
+
+theorem loopExc_go {ε σ : Type} (f : Nat → σ → Except ε (ForInStep σ)) (r : Nat) (s s' : σ)
+    (h : f (r + 1) s = .ok (.yield s')) : loopExc f (r + 1) s = loopExc f r s' := by
+  simp only [loopExc, h]
+
+theorem loopExc_end {ε σ : Type} (f : Nat → σ → Except ε (ForInStep σ)) (r : Nat) (s s' : σ)
+    (h : f (r + 1) s = .ok (.done s')) : loopExc f (r + 1) s = .ok s' := by
+  simp only [loopExc, h]
+
+theorem hiBelow_lt {B : Trie Nat} {tp : Nat} {ctx : Trie Nat} {r : Nat} (hb : Inv B tp ctx) (e : E)
+    (h : hiBelow B e = true) : e.den μ cd ctx r < W := by
+  unfold hiBelow at h
+  cases hh : e.hi B with
+  | none => rw [hh] at h; exact absurd h Bool.false_ne_true
+  | some x =>
+    simp only [hh, decide_eq_true_eq] at h
+    exact Nat.lt_of_le_of_lt (hi_sound μ cd r hb e x hh) h
+
+/-- A turn of a body that asks nothing: it goes on or stops as the word
+    `flag` says. -/
+theorem turn_step (inner : Kernel.Loops) (B : Kernel.Body) (hr : B.requires = []) (t : Nat) (σ : Kernel.St) (n : Nat)
+    (hn : B.next.length = n) (σ' : Kernel.St) (flag : Nat)
+    (hσ : (⟨B.next.map (nth (Kernel.eval μ cd inner (Kernel.loopEnv n σ t) B.nodes).1),
+      B.anext.map (Kernel.anth (Kernel.eval μ cd inner (Kernel.loopEnv n σ t) B.nodes).2)⟩ : Kernel.St) = σ')
+    (hs0 : B.stop = none → flag = 0)
+    (hs1 : ∀ s, B.stop = some s → nth (Kernel.eval μ cd inner (Kernel.loopEnv n σ t) B.nodes).1 s = flag) :
+    Kernel.turn μ cd inner B t σ = if flag = 0 then .go σ' else .stop σ' := by
+  subst hn; subst hσ
+  unfold Kernel.turn
+  rw [hr]
+  cases hst : B.stop with
+  | none => rw [if_pos (hs0 hst)]; rfl
+  | some s => rw [← hs1 s hst]; rfl
+
+/-- In a turn the turns left do not pass the count, where the body has
+    the count as the last word it takes. -/
+theorem turn_cnt (count : E) (cw : List E) (wc : Bool) (ks : List Bool) (na : Nat) (ctx : Trie Nat) (r t : Nat)
+    (sw : List Nat) (sa : List (Array Nat)) (q : Trie (Array Nat))
+    (hwc : wc = true → count.den μ cd ctx r < W) (ht : t ≤ count.den μ cd ctx r) :
+    CntInv (cond wc (some (ks.length + cw.length)) none) (ks.length + (cwAll count cw wc).length + na)
+      (bindL ks 0 sw sa (puts .nil ks.length (denOuts μ cd (cwAll count cw wc) ctx r), q)).1 t := by
+  intro x hx
+  cases wc with
+  | false => cases hx
+  | true =>
+    have hx : ks.length + cw.length = x := Option.some.inj hx
+    subst hx
+    have hv : val (bindL ks 0 sw sa (puts .nil ks.length (denOuts μ cd (cwAll count cw true) ctx r), q)).1
+        (ks.length + cw.length) = count.den μ cd ctx r := by
+      unfold val
+      rw [bindL_above ks 0 _ _ _ _ (by omega), get_puts,
+        if_pos ⟨Nat.le_add_right _ _, by
+          simp only [cwAll, cond_true, denOuts_length, List.length_append, List.length_singleton]; omega⟩]
+      show nth (denOuts μ cd (cw ++ [count]) ctx r) (ks.length + cw.length - ks.length) = _
+      rw [Nat.add_sub_cancel_left, denOuts_append, ← denOuts_length μ cd cw ctx r]
+      exact nth_snoc _ _
+    rw [hv]
+    exact ⟨by simp only [cwAll, cond_true, List.length_append, List.length_singleton]; omega, ht, hwc rfl⟩
+
+theorem loop_turn (body : Ap) (ihb : Sound μ cd Bs F fm body) (ks : List Bool) (nc na : Nat) (cnt' : Option Nat)
+    (nb : Nat) (cwv : List Nat) (cav : List (Array Nat)) (hcw : cwv.length = nc) (hca : cav.length = na)
+    (hcs : ∀ x, x ∈ cav → x.size < W) (hok : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ok = true) (hK : KnownAt μ cd Bs F fm nb)
+    (hB : ∀ j Bd, Kernel.bodyAt (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies j = some Bd → Kernel.bodyAt Bs (nb + j) = some Bd)
+    (hreq : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).reqs = []) (hkb : kinds body.rets = false :: ks) (t : Nat) (s : StK ks)
+    (hss : ∀ x, x ∈ arrsOf ks s → x.size < W) (hc : CntInv cnt' (ks.length + nc + na) (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 t) :
+    ∃ (flag : Nat) (s' : StK ks),
+      body.run μ cd F (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2 t (ForInStep (StK ks)) (fun vals c1 a1 => endA μ cd ks vals c1 a1 t) =
+        .ok (stepOf flag s') ∧
+      Kernel.turn μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (⟨prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes, (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws.tail ++ List.range' (nF ks) nc, (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).as ++ List.range' (nF ks + nc + nT ks) na, [], cond (zeroFlag body.rets) none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0))⟩ : Kernel.Body) t (stA ks cwv cav s) =
+        (if flag = 0 then .go (stA ks cwv cav s') else .stop (stA ks cwv cav s')) ∧
+      ∀ x, x ∈ arrsOf ks s' → x.size < W := by
+  obtain ⟨c', a', hrun, houts, hcwv, hcav⟩ := frame_ok body ihb ks nc na cnt' nb (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)
+    (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) t (wordsOf ks s) (arrsOf ks s) cwv cav (wordsOf_len ks s) (arrsOf_len ks s) hcw hca hss hcs
+    (fun j hj => if_neg (Nat.ne_of_lt hj)) (if_pos rfl) (fun j => rfl) hok hK hB (Nat.le_refl _) hreq hc
+  cases hrets : body.rets with
+  | nil => rw [hrets] at hkb; cases hkb
+  | cons v vs =>
+    cases v with
+    | a j => rw [hrets] at hkb; cases hkb
+    | w e =>
+      rw [hrets] at hkb houts hrun
+      have hkb' : false :: kinds vs = false :: ks := hkb
+      have hkv : kinds vs = ks := (List.cons.inj hkb').2
+      have hp := packV_parts' (μ := μ) (cd := cd) hkv c' a' t
+      have ho1 : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws.map (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).1) = e.den μ cd c' t :: wds μ cd vs c' t := houts.1
+      cases hws : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws with
+      | nil => rw [hws] at ho1; cases ho1
+      | cons i is =>
+        rw [hws] at ho1
+        have ho1' : nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).1 i :: is.map (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).1) = e.den μ cd c' t :: wds μ cd vs c' t := ho1
+        obtain ⟨hfl, his⟩ := List.cons.inj ho1'
+        have hisl : is.length = nF ks := by
+          have := congrArg List.length his
+          rw [List.length_map, wds_len, hkv] at this; exact this
+        refine ⟨e.den μ cd c' t, packV μ cd ks vs c' a' t, hrun _ _, ?_,
+          fun x hx => houts.2.2.2.2 x (by rw [hp.2] at hx; exact hx)⟩
+        rw [← hws, ← hrets]
+        refine turn_step (μ := μ) (cd := cd) (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (⟨prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes, (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws.tail ++ List.range' (nF ks) nc, (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).as ++ List.range' (nF ks + nc + nT ks) na, [], cond (zeroFlag body.rets) none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0))⟩ : Kernel.Body) rfl t (stA ks cwv cav s) (nF ks + nc) ?_ _ _ ?_ ?_ ?_
+        · show ((body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws.tail ++ List.range' (nF ks) nc).length = nF ks + nc
+          rw [hws, List.length_append, List.length_range']; exact congrArg (· + nc) hisl
+        · show (⟨((body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws.tail ++ List.range' (nF ks) nc).map (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).1),
+              ((body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).as ++ List.range' (nF ks + nc + nT ks) na).map (Kernel.anth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (Kernel.loopEnv (nF ks + nc) (stA ks cwv cav s) t) (prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes) [] []).2)⟩ : Kernel.St) =
+            ⟨wordsOf ks (packV μ cd ks vs c' a' t) ++ cwv,
+              (arrsOf ks (packV μ cd ks vs c' a' t)).map Array.toList ++ cav.map Array.toList⟩
+          rw [List.map_append, List.map_append, hws, List.tail_cons, his, hcwv, houts.2.1, hcav, hp.1, hp.2]; rfl
+        · intro h
+          have h : cond (zeroFlag body.rets) none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0)) = none := h
+          rw [hrets] at h
+          have h : cond e.isZero none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0)) = none := h
+          cases hz : e.isZero with
+          | true => exact isZero_den μ cd c' t e hz
+          | false => rw [hz] at h; cases h
+        · intro x h
+          have h : cond (zeroFlag body.rets) none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0)) = some x := h
+          rw [hrets] at h
+          have h : cond e.isZero none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0)) = some x := h
+          cases hz : e.isZero with
+          | true => rw [hz] at h; cases h
+          | false =>
+            rw [hz, hws] at h
+            have h' : i = x := Option.some.inj h
+            rw [← h']; exact hfl
+
+theorem loop_runs (body : Ap) (ihb : Sound μ cd Bs F fm body) (ks : List Bool) (nc na : Nat) (cnt' : Option Nat)
+    (nb : Nat) (cwv : List Nat) (cav : List (Array Nat)) (hcw : cwv.length = nc) (hca : cav.length = na)
+    (hcs : ∀ x, x ∈ cav → x.size < W) (hok : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ok = true) (hK : KnownAt μ cd Bs F fm nb)
+    (hB : ∀ j Bd, Kernel.bodyAt (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies j = some Bd → Kernel.bodyAt Bs (nb + j) = some Bd)
+    (hreq : (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).reqs = []) (hkb : kinds body.rets = false :: ks) (C : Nat)
+    (hcnt : ∀ (t : Nat) (s : StK ks), t ≤ C → CntInv cnt' (ks.length + nc + na) (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 t) :
+    ∀ (t : Nat) (s : StK ks), t ≤ C → (∀ x, x ∈ arrsOf ks s → x.size < W) →
+      ∃ s' : StK ks, loopExc (fun (t : Nat) (s : StK ks) => body.run μ cd F (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2 (min t C) (ForInStep (StK ks)) (fun vals c1 a1 => endA μ cd ks vals c1 a1 (min t C))) t s = .ok s' ∧
+        Kernel.turns μ cd (Kernel.loopsBelow μ cd Bs (nb + (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).bodies.length)) (⟨prelude (nF ks + nc) (nT ks + na) ++ (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).nodes, (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws.tail ++ List.range' (nF ks) nc, (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).as ++ List.range' (nF ks + nc + nT ks) na, [], cond (zeroFlag body.rets) none (some (nth (body.comp fm false cnt' .nil (ks.length + nc + na) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + nc) (nT ks)) (puts .nil ks.length (List.range' (nF ks) nc), puts .nil (ks.length + nc) (List.range' (nF ks + nc + nT ks) na))).2 (nF ks + nc) (nF ks + nc + (nT ks + na))).ws 0))⟩ : Kernel.Body) t (stA ks cwv cav s) = .done (stA ks cwv cav s') ∧
+        ∀ x, x ∈ arrsOf ks s' → x.size < W
+  | 0, s, _, hs => ⟨s, rfl, rfl, hs⟩
+  | t + 1, s, ht, hs => by
+      obtain ⟨flag, s', h1, h2, h3⟩ := loop_turn body ihb ks nc na cnt' nb cwv cav hcw hca hcs hok hK hB hreq hkb
+        (t + 1) s hs (hcnt (t + 1) s ht)
+      have hmin : min (t + 1) C = t + 1 := Nat.min_eq_left ht
+      cases flag with
+      | zero =>
+        obtain ⟨s'', g1, g2, g3⟩ := loop_runs body ihb ks nc na cnt' nb cwv cav hcw hca hcs hok hK hB hreq hkb C hcnt
+          t s' (Nat.le_of_succ_le ht) h3
+        have hf : (fun (t : Nat) (s : StK ks) => body.run μ cd F (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2 (min t C) (ForInStep (StK ks)) (fun vals c1 a1 => endA μ cd ks vals c1 a1 (min t C))) (t + 1) s = .ok (.yield s') := by simp only [hmin]; exact h1
+        exact ⟨s'', (loopExc_go _ t s s' hf).trans g1,
+          (Kernel.turns_go μ cd _ _ t _ _ (h2.trans (if_pos rfl))).trans g2, g3⟩
+      | succ k =>
+        have hf : (fun (t : Nat) (s : StK ks) => body.run μ cd F (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).1 (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length cwv, aputs .nil (ks.length + nc) cav)).2 (min t C) (ForInStep (StK ks)) (fun vals c1 a1 => endA μ cd ks vals c1 a1 (min t C))) (t + 1) s = .ok (.done s') := by simp only [hmin]; exact h1
+        exact ⟨s', loopExc_end _ t s s' hf,
+          Kernel.turns_stop μ cd _ _ t _ _ (h2.trans (if_neg (Nat.succ_ne_zero k))), h3⟩
+
+theorem sound_loop (count : E) (ks : List Bool) (init : List Val) (cw : List E) (wc : Bool) (ca : List Nat)
+    (body : Ap) (at_ : Nat) (rest : Ap) (ihb : Sound μ cd Bs F fm body) (ih : Sound μ cd Bs F fm rest) :
+    Sound μ cd Bs F fm (.loop count ks init cw wc ca body at_ rest) := by
+  intro top cnt B tp nb ci ai sz N env r V A ctx ac hok hK hB hN hsz hl ht hat hb hc
+  simp only [Ap.comp, Bool.and_eq_true, decide_eq_true_eq, List.isEmpty_iff, List.length_append,
+    List.length_cons] at hok hB hN ⊢
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hle, hrc⟩, hri⟩, hrw⟩, hra⟩, hfb⟩, hreq⟩, hki⟩, hkb⟩, hwc⟩, hf⟩ := hok
+  have he := ecomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) hsz count V A ctx ci hl ht hrc
+  have hl1 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A hl
+  have ht1 : Tied (WR (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1) ctx ci := ht.ev _
+  have hat1 : ATied (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2 ac ai := hat.ev hl _
+  have hi := vcomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) hsz init (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2 ctx ci ac ai hl1 ht1 hat1
+  rw [evalFrom_len] at hi
+  have hi := hi hri
+  have hl2 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2 hl1
+  have ht2 : Tied (WR (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1) ctx ci := ht1.ev _
+  have hat2 : ATied (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2 ac ai := hat1.ev hl1 _
+  have hw := vcomp_ok (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) hsz ((cwAll count cw wc).map .w) (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2 ctx ci ac ai
+    hl2 ht2 hat2
+  simp only [evalFrom_len] at hw
+  have hw := hw hrw
+  have hl3 := Kernel.evalFrom_length μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2 hl2
+  have ht3 : Tied (WR (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).1) ctx ci := ht2.ev _
+  have hat3 : ATied (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).2 ac ai := hat2.ev hl2 _
+  have hi3 := Outs.ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) hi hl2 (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes
+  have hc3 := (he.ev (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2) (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes).ev
+    (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2) (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes
+  obtain ⟨hra1, hra2, hra3⟩ := vcomp_arrs hat3 ci sz 0 ca hra
+  have hcw : (denOuts μ cd (cwAll count cw wc) ctx r).length = (cwAll count cw wc).length := denOuts_length μ cd (cwAll count cw wc) ctx r
+  have hca : (List.map (aval ac) ca).length = ca.length := List.length_map _
+  have hBD : Kernel.bodyAt Bs (nb + (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length) = some (⟨prelude (nF ks + (cwAll count cw wc).length) (nT ks + ca.length) ++ (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).nodes, (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).ws.tail ++ List.range' (nF ks) (cwAll count cw wc).length, (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).as ++ List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length, [], cond (zeroFlag body.rets) none (some (nth (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).ws 0))⟩ : Kernel.Body) :=
+    hB ((body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length + 0) _ (by rw [bodyAt_right]; rfl)
+  have hbN : nb + (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length < N := by omega
+  have hp0 := packV_parts' (μ := μ) (cd := cd) hki ctx ac r
+  obtain ⟨sF, hloop, hturns, hsF⟩ := loop_runs body ihb ks (cwAll count cw wc).length ca.length (cond wc (some (ks.length + cw.length)) none) nb (denOuts μ cd (cwAll count cw wc) ctx r) (List.map (aval ac) ca) hcw hca hra3 hfb hK
+    (fun j Bd h => hB j Bd (bodyAt_left _ _ j Bd h)) hreq hkb (count.den μ cd ctx r)
+    (fun t s htC => turn_cnt count cw wc ks ca.length ctx r t _ _ _
+      (fun h => hiBelow_lt hb count (by rw [h] at hwc; exact hwc)) htC)
+    (count.den μ cd ctx r) (packV μ cd ks init ctx ac r) (Nat.le_refl _) (fun x hx => hi.2.2.2.2 x (by rw [hp0.2] at hx; exact hx))
+  have hblk := out_block (μ := μ) (cd := cd) (L := (Kernel.loopsBelow μ cd Bs N)) (env := env) hl3
+    (fun o => Kernel.Node.loop (nb + (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length) (ecomp count ci sz V.length).at_ ((vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).ws ++ (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).ws) ((vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).as ++ (vcomp (ca.map .a) ci ai sz 0).as) o)
+    (.done (stA ks (denOuts μ cd (cwAll count cw wc) ctx r) (List.map (aval ac) ca) sF)) (wordsOf ks sF) (arrsOf ks sF) (nF ks) (nT ks) (wordsOf_len ks sF)
+    (arrsOf_len ks sF)
+    (fun j hj => nth_append_left _ _ j (by rw [wordsOf_len]; exact hj))
+    (fun j hj => Kernel.anth_append_left _ _ j (by rw [List.length_map, arrsOf_len]; exact hj))
+    (fun o => ⟨hc3.1, allBelow_app hi3.2.2.1 hw.2.2.1,
+      allBelow_app (fun i hi' => by rw [hl3]; exact hi3.2.2.2.1 i hi') (fun i hi' => by rw [hl3]; exact hra2 i hi')⟩)
+    (fun o => by
+      show Kernel.outOf μ ((Kernel.loopsBelow μ cd Bs N).turned (nb + (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length) (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).1 (ecomp count ci sz V.length).at_)
+        ⟨((vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).ws ++ (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).ws).map (nth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).1), ((vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).as ++ (vcomp (ca.map .a) ci ai sz 0).as).map (Kernel.anth (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).2)⟩) o = _
+      rw [turned_at μ cd hBD N hbN, hc3.2, List.map_append, List.map_append, hi3.1, hw.1, wds_w, hi3.2.1, hra1]
+      have hσ0 : (⟨wds μ cd init ctx r ++ (denOuts μ cd (cwAll count cw wc) ctx r), (ads init ac).map Array.toList ++ (List.map (aval ac) ca).map Array.toList⟩ :
+          Kernel.St) = stA ks (denOuts μ cd (cwAll count cw wc) ctx r) (List.map (aval ac) ca) (packV μ cd ks init ctx ac r) := by
+        unfold stA; rw [hp0.1, hp0.2]
+      rw [hσ0, hturns])
+  rw [evalFrom_append, evalFrom_append, evalFrom_append, evalFrom_append, hblk]
+  obtain ⟨c', a', g1, g2⟩ := sound_tail rest ih ks at_ (top := top) (cnt := cnt) (B := B) (tp := tp)
+    (nb := nb + (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length + 1) (ci := ci) (ai := ai) (sz := sz) (N := N) (env := env) (r := r)
+    (V := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).1) (A := (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).1 (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd Bs N) env (ecomp count ci sz V.length).nodes V A).2).2).2) (ctx := ctx) (ac := ac)
+    (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length + (vcomp ((cwAll count cw wc).map .w) ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length + (vcomp init ci ai sz (V.length + (ecomp count ci sz V.length).nodes.length)).nodes.length)).nodes.length) (wordsOf ks sF)
+    ((List.range' 0 (nT ks)).map fun _ => 0) ((List.range' 0 (nF ks)).map fun _ => []) (arrsOf ks sF)
+    (by simp only [evalFrom_len]) hl3 (wordsOf_len ks sF) (arrsOf_len ks sF)
+    (by rw [List.length_map, List.length_range', wordsOf_len])
+    (by rw [List.length_map, List.length_range', arrsOf_len]) hsF ht3 hat3 hb hc hle hsz hf
+    (hK.mono (by omega))
+    (fun j Bd h => by
+      have := hB ((body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length + (j + 1)) Bd (by rw [bodyAt_right]; exact h)
+      rw [show nb + (body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length + 1 + j = nb + ((body.comp fm false (cond wc (some (ks.length + cw.length)) none) .nil (ks.length + (cwAll count cw wc).length + ca.length) nb (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).1 (bindI ks 0 (List.range' 0 (nF ks)) (List.range' (nF ks + (cwAll count cw wc).length) (nT ks)) (puts .nil ks.length (List.range' (nF ks) (cwAll count cw wc).length), puts .nil (ks.length + (cwAll count cw wc).length) (List.range' (nF ks + (cwAll count cw wc).length + nT ks) ca.length))).2 (nF ks + (cwAll count cw wc).length) (nF ks + (cwAll count cw wc).length + (nT ks + ca.length))).bodies.length + (j + 1)) by omega]
+      exact this)
+    (by omega)
+  refine ⟨c', a', fun α K => Eq.trans ?_ (g1 α K), g2⟩
+  show Except.bind (loopExc (fun (t : Nat) (s : StK ks) => body.run μ cd F (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length (denOuts μ cd (cwAll count cw wc) ctx r), aputs .nil (ks.length + (cwAll count cw wc).length) (List.map (aval ac) ca))).1 (bindL ks 0 (wordsOf ks s) (arrsOf ks s) (puts .nil ks.length (denOuts μ cd (cwAll count cw wc) ctx r), aputs .nil (ks.length + (cwAll count cw wc).length) (List.map (aval ac) ca))).2 (min t (count.den μ cd ctx r)) (ForInStep (StK ks)) (fun vals c1 a1 => endA μ cd ks vals c1 a1 (min t (count.den μ cd ctx r)))) (count.den μ cd ctx r) (packV μ cd ks init ctx ac r)) _ = _
+  rw [hloop]; rfl
+
+/-- The nodes of every body compute it. -/
+theorem ap_sound : ∀ (p : Ap), Sound μ cd Bs F fm p
+  | .ret vals => sound_ret vals
+  | .word d o rest => sound_word d o rest (ap_sound rest)
+  | .arr d o rest => sound_arr d o rest (ap_sound rest)
+  | .req orElse t data rest => sound_req orElse t data rest (ap_sound rest)
+  | .join t a b ks at_ rest => sound_join t a b ks at_ rest (ap_sound a) (ap_sound b) (ap_sound rest)
+  | .loop count ks init cw wc ca body at_ rest =>
+    sound_loop count ks init cw wc ca body at_ rest (ap_sound body) (ap_sound rest)
+  | .call g args ks at_ rest => sound_call g args ks at_ rest (ap_sound rest)
+
+end
+
+/-! ### The functions, and the whole kernel -/
+
+theorem fnAt_snoc : ∀ (fm : FnTable) (x : Nat × List Bool × List Bool) (g : Nat) (y : Nat × List Bool × List Bool),
+    fnAt (fm ++ [x]) g = some y → (fnAt fm g = some y ∧ g < fm.length) ∨ (g = fm.length ∧ y = x)
+  | [], _, 0, _, h => .inr ⟨rfl, (Option.some.inj h).symm⟩
+  | [], _, _ + 1, _, h => by cases h
+  | _ :: fm, _, 0, _, h => .inl ⟨h, Nat.succ_pos _⟩
+  | _ :: fm, x, g + 1, y, h =>
+    (fnAt_snoc fm x g y h).elim (fun h' => .inl ⟨h'.1, Nat.succ_lt_succ h'.2⟩)
+      (fun h' => .inr ⟨congrArg (· + 1) h'.1, h'.2⟩)
+
+theorem fns_flag : ∀ (l : List (List Bool × Ap)) (fm : FnTable) (Bs : List Kernel.Body) (ok : Bool),
+    (fnsComp l fm Bs ok).2.2 = true → ok = true
+  | [], _, _, _, h => h
+  | (pk, body) :: l, fm, Bs, ok, h => by
+      simp only [fnsComp] at h
+      have := fns_flag l _ _ _ h
+      simp only [Bool.and_eq_true] at this
+      exact this.1.1
+
+theorem fns_prefix : ∀ (l : List (List Bool × Ap)) (fm : FnTable) (Bs : List Kernel.Body) (ok : Bool) (j : Nat)
+    (Bd : Kernel.Body), Kernel.bodyAt Bs j = some Bd → Kernel.bodyAt (fnsComp l fm Bs ok).2.1 j = some Bd
+  | [], _, _, _, _, _, h => h
+  | (pk, body) :: l, fm, Bs, ok, j, Bd, h => by
+      simp only [fnsComp]
+      exact fns_prefix l _ _ _ j Bd (bodyAt_left _ _ j Bd h)
+
+/-- Each function is a body of the kernel that, applied, gives what the
+    function does. -/
+theorem fns_known {μ : Nat} {cd : Call} (All : List Kernel.Body) : ∀ (l : List (List Bool × Ap)) (fm : FnTable)
+    (Bs : List Kernel.Body) (ok : Bool) (F : AFns), (fnsComp l fm Bs ok).2.2 = true →
+    (∀ j Bd, Kernel.bodyAt (fnsComp l fm Bs ok).2.1 j = some Bd → Kernel.bodyAt All j = some Bd) →
+    KnownAt μ cd All F fm Bs.length →
+    KnownAt μ cd All (afnsOf μ cd l fm.length F) (fnsComp l fm Bs ok).1 (fnsComp l fm Bs ok).2.1.length
+  | [], _, _, _, _, _, _, hK => hK
+  | (pk, body) :: l, fm, Bs, ok, F, hok, hpre, hK => by
+      simp only [fnsComp] at hok hpre
+      have hflag := fns_flag l _ _ _ hok
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hflag
+      have hpre' : ∀ j Bd, Kernel.bodyAt (Bs ++ ((body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies ++ [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)])) j = some Bd → Kernel.bodyAt All j = some Bd :=
+        fun j Bd h => hpre j Bd (fns_prefix l _ _ _ j Bd h)
+      have hK' : KnownAt μ cd All ((fun (j : Nat) (ks : List Bool) (ws : List Nat) (as : List (Array Nat)) => cond (Nat.beq j fm.length) (body.run μ cd F (bindL pk 0 ws as (.nil, .nil)).1 (bindL pk 0 ws as (.nil, .nil)).2 0 (StK ks) (fun vals c ac => .ok (packV μ cd ks vals c ac 0))) (F j ks ws as)) : AFns) (fm ++ [(Bs.length + (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length, pk, kinds body.rets)]) (Bs ++ ((body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies ++ [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)])).length := by
+        intro g b0 pk0 rk0 hg
+        cases fnAt_snoc fm _ g _ hg with
+        | inl h =>
+          obtain ⟨h1, h2⟩ := hK g b0 pk0 rk0 h.1
+          refine ⟨by rw [List.length_append]; omega, fun N hN ws as hw ha hs => ?_⟩
+          obtain ⟨s, e1, e2, e3⟩ := h2 N hN ws as hw ha hs
+          have hne : Nat.beq g fm.length = false := by
+            cases hq : Nat.beq g fm.length with
+            | false => rfl
+            | true => exact absurd (Nat.eq_of_beq_eq_true hq) (Nat.ne_of_lt h.2)
+          refine ⟨s, ?_, e2, e3⟩
+          show cond (Nat.beq g fm.length) _ (F g rk0 ws as) = _
+          rw [hne]; exact e1
+        | inr h =>
+          obtain ⟨hgi, hx⟩ := h
+          cases hx
+          subst hgi
+          refine ⟨by simp only [List.length_append, List.length_singleton]; omega, fun N hN ws as hw ha hs => ?_⟩
+          have hbd : Kernel.bodyAt All (Bs.length + (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length) = some (⟨prelude (nF pk) (nT pk) ++ (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body) :=
+            hpre' _ _ ((bodyAt_right Bs _ _).trans (bodyAt_right (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)] 0))
+          obtain ⟨c', a', h1, houts, _, _⟩ := frame_ok (μ := μ) (cd := cd) (Bs := All) (F := F) (fm := fm) body
+            (ap_sound body) pk 0 0 none Bs.length (Bs.length + (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length)
+            (Kernel.callEnv ⟨ws, as.map Array.toList⟩) 0 ws as [] [] hw ha rfl rfl hs
+            (fun _ h => absurd h List.not_mem_nil) (fun j _ => by rw [List.append_nil]; rfl)
+            (Kernel.nth_past ws (nF pk) (by omega)) (fun j => by rw [List.map_nil, List.append_nil]; rfl)
+            hflag.1.2 hK (fun j Bd h => hpre' _ Bd (by rw [bodyAt_right]; exact bodyAt_left _ _ j Bd h))
+            (Nat.le_refl _) hflag.2 (fun x hx => by cases hx)
+          have hp := packV_parts (μ := μ) (cd := cd) c' a' 0 body.rets
+          refine ⟨packV μ cd (kinds body.rets) body.rets c' a' 0, ?_, ?_,
+            fun x hx => houts.2.2.2.2 x (by rw [hp.2] at hx; exact hx)⟩
+          · show cond (Nat.beq fm.length fm.length) _ _ = _
+            rw [Nat.beq_refl]; exact h1 _ _
+          · rw [called_at μ cd hbd N hN, hp.1, hp.2, ← houts.1, ← houts.2.1]; rfl
+      have ih := fns_known All l (fm ++ [(Bs.length + (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies.length, pk, kinds body.rets)]) (Bs ++ ((body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).bodies ++ [(⟨prelude (nF pk) (nT pk) ++ (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).nodes, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ws, (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).as, [], none⟩ : Kernel.Body)])) (ok && (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).ok && (body.comp fm false none .nil pk.length Bs.length (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).1 (bindI pk 0 (List.range' 0 (nF pk)) (List.range' (nF pk) (nT pk)) ((.nil, .nil) : Trie Nat × Trie Nat)).2 (nF pk) (nF pk + nT pk)).reqs.isEmpty) ((fun (j : Nat) (ks : List Bool) (ws : List Nat) (as : List (Array Nat)) => cond (Nat.beq j fm.length) (body.run μ cd F (bindL pk 0 ws as (.nil, .nil)).1 (bindL pk 0 ws as (.nil, .nil)).2 0 (StK ks) (fun vals c ac => .ok (packV μ cd ks vals c ac 0))) (F j ks ws as)) : AFns) hok hpre hK'
+      rw [List.length_append, List.length_singleton] at ih
+      exact ih
+
+theorem outcome_fails (μ : Nat) (cd : Call) (L : Kernel.Loops) (env : Kernel.Env) (g : List Kernel.Node)
+    (outs : List Nat) (reqs : List (Nat × List Nat)) :
+    (∀ d, fails (Kernel.eval μ cd L env g).1 reqs = some d →
+      Kernel.outcomeOf μ cd L env g outs (reqs.map fun q => .nonzero q.1 q.2 []) = .reverts d) ∧
+    (fails (Kernel.eval μ cd L env g).1 reqs = none →
+      Kernel.outcomeOf μ cd L env g outs (reqs.map fun q => .nonzero q.1 q.2 []) =
+        .returns (outs.map (nth (Kernel.eval μ cd L env g).1))) := by
+  constructor
+  · intro d h; simp only [Kernel.outcomeOf, firstFailure_fails, h]
+  · intro h; simp only [Kernel.outcomeOf, firstFailure_fails, h]
+
+/-- A body the compiler did not refuse, with its functions: its kernel
+    does what the body does. -/
+theorem arr_plain (μ : Nat) (cd : Call) (fns : List (List Bool × Ap)) (p : Ap) (h : Ap.checked fns p = true) :
+    (Ap.kernel μ fns p).outcome cd =
+      Outcome.of (p.run μ cd (afnsOf μ cd fns 0 noAFns) .nil .nil 0 (List Nat)
+        fun vals c _ => .ok (wds μ cd vals c 0)) := by
+  unfold Ap.checked at h
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+  obtain ⟨⟨hfns, hok⟩, has⟩ := h
+  have hK := fns_known (μ := μ) (cd := cd) ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies) fns [] [] true noAFns hfns
+    (fun j Bd hj => bodyAt_left _ _ j Bd hj) (fun g b pk rk hg => by cases hg)
+  obtain ⟨c', a', h1, h2⟩ := ap_sound (μ := μ) (cd := cd) (Bs := ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies)) (F := afnsOf μ cd fns 0 noAFns)
+    (fm := (fnsComp fns [] [] true).1) p true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies).length Kernel.noEnv 0 [] [] .nil .nil
+    hok hK (fun j Bd hj => by rw [bodyAt_right]; exact hj) (by rw [List.length_append]; exact Nat.le_refl _)
+    rfl rfl (Tied.nil _) (fun k i hk => by simp [Trie.get] at hk) (Inv.nil _ _) (fun x hx => by cases hx)
+  have h1 := h1 (List Nat) fun vals c _ => .ok (wds μ cd vals c 0)
+  have hof := outcome_fails μ cd (Kernel.loopsOf μ cd ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies)) Kernel.noEnv (p.comp (fnsComp fns [] [] true).1 true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ([] : List Nat).length).nodes (p.comp (fnsComp fns [] [] true).1 true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ([] : List Nat).length).ws (p.comp (fnsComp fns [] [] true).1 true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ([] : List Nat).length).reqs
+  cases hfl : fails (Kernel.evalFrom μ cd (Kernel.loopsBelow μ cd ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies) ((fnsComp fns [] [] true).2.1 ++ (p.flat fns).bodies).length) Kernel.noEnv (p.comp (fnsComp fns [] [] true).1 true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ([] : List Nat).length).nodes [] []).1 (p.comp (fnsComp fns [] [] true).1 true none .nil 0 (fnsComp fns [] [] true).2.1.length .nil .nil 0 ([] : List Nat).length).reqs with
+  | some d =>
+    rw [hfl] at h1
+    exact (hof.1 d hfl).trans (by rw [h1]; rfl)
+  | none =>
+    rw [hfl] at h1
+    exact (hof.2 hfl).trans (by rw [h1]; exact congrArg Outcome.returns (h2 hfl).1)
+
+/-- info: 'Adder.arr_plain' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms arr_plain
+
+end Adder

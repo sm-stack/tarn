@@ -16,6 +16,8 @@ import Adder.Plain
 import Adder.Expr
 import Adder.Do
 import Adder.For
+import Adder.DoArr
+import Adder.ArrPlain
 import Adder.Read
 import Adder.ReadTest
 import Adder.PlainProps

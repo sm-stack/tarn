@@ -1135,4 +1135,41 @@ def nestedFor (n m : Nat) : May (List Nat) := do
 #guard_msgs (whitespace := lax) in
 plain_kernel nestedFor
 
+/-! ### A function that keeps an array -/
+
+/-- The words of the call in an array, each but the first added to the
+    one before it: the last, and the hash of them. -/
+def sums (cd : Call) (_ n : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  let mut a := Array.replicate n 0
+  let mut acc := 0
+  for i in [0:n] do
+    acc := wadd acc (cd (wadd 68 (wmul 32 i)))
+    a := a.set! i acc
+  return [acc, a[wsub n 1]!, a.size, keccakBytes cd (arrBytes a 0 a.size 32)]
+
+plain_kernel sums
+
+example (cd : Call) : sums.kernel.outcome cd = Outcome.of (sums cd (cd 4) (cd 36)) :=
+  sums.outcome cd
+
+/-- info: 'Adder.ReadTest.sums.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sums.outcome
+
+/-- An array made in a loop. -/
+def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
+  let mut a := Array.replicate n 0
+  for i in [0:n] do
+    a := Array.replicate i 0
+  return [a.size]
+
+/-- error: the reader read Adder.ReadTest.madeIn as a body that does not pass `Ap.checked` (DoArr.lean). A function
+that keeps arrays has no field arithmetic and no `keccakOf`; makes an array (`Array.replicate`)
+outside every `if`, `for` and function, its length below 2^256 by a requirement before it
+(`if n ≥ 2 ^ 32 then throw ...`); raises outside them too; and a `for` that reads its `i` has a
+count so bounded -/
+#guard_msgs (whitespace := lax) in
+plain_kernel madeIn
+
 end Adder.ReadTest
