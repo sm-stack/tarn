@@ -3337,3 +3337,249 @@ watch. Those stopped or failed come first.
 | `make heldout` | 0 | 53 | 116 | 125 |
 | `make -C tests/array check`, after the rerun | 0: nothing the tamper reads had changed | 12 | 11 | 13 |
 
+
+## Step c-4a: a loop that copies the call's data, as one CALLDATACOPY, 2026-12-11
+
+The first piece of c-4, cut from the rest (`memKept` wider is c-4b).
+A loop that fills a new array with `n` words of the call's data, one
+after another (`for i in [0:n] do a := a.set! i (cd (off + 32 * i))`),
+is one node of the copy the optimizer lowers and one CALLDATACOPY of
+the code. No source and no statement changed; `Lang.lean`,
+`Plain.lean` and `Evm.lean` are as they were (`cdcopy` and `copyData`
+were in the model already).
+
+It is not the `ccopy` of the design above, which makes a region of
+`data` read word by word for `examples/sphincs`' siblings. The region
+here is an array's: what the copy leaves is the array the loop left,
+so every rule for arrays reads it and nothing else is new.
+
+### The node (`Kernel.lean`)
+
+`acopy a off`: an array as long as array `a`, entry `i` the word of
+the call's data at `(off + 32 * i % W) % W`, which is to the letter
+what the source's turn `i` reads. It is a node of the kernel of the
+lower check alone: a source never has one, and a final theorem states
+the function with its loop.
+
+### One CALLDATACOPY over a region (`Check.lean`, `Region.lean`)
+
+`Check.lean` gained two arms and a line of its comment; no line of it
+changed or went (`git diff` has no `-` line):
+
+- `carr`, `.cdcopy`: the stack is a region's start, a literal `o` and
+  32 times a node `x` (`.off x`), the witness names `r`. Where `r` is
+  `acopy a' on`, the region holds `a'` as the last thing written to
+  it, `on` is the number `o`, below 2^32, and `x` is how long `a'` is
+  (`lenNode`), the region holds `r`. The rule of `cbytes` for a
+  CALLDATACOPY (a literal length of 32 bytes or fewer) refuses this
+  stack, so the arm is reached only where that one fails (`astep`).
+- `aroot`: an `acopy` has the root of the array it is as long as, so
+  that `lenIs`, `lenNode`, `sameLen` and the bounds' `.long` and
+  `.made` see through one to its `anew`. This is the second arm, and
+  it is in a function the rules before this step read: it adds a case
+  to what they accept (an array that is an `acopy`), none of which a
+  kernel could have had before.
+
+`Region.lean`: `ccopy_ok`, that the model's `copyData` over the region
+is the array `acopy` is (each word by `bytesAt`, which reads zeros past
+the data's end as a word read there does), that the region's bounds
+stand and that memory outside it is as it was; `carr_next` has the
+case, `aroot_len` the arm.
+
+### A loop read as the copy (`RefineArr.lean`)
+
+The certificate was a list, the arrays each body leaves as they were;
+it is now `Keeps`: that list, the bodies that copy with the offset of
+each (`copies`), and a `level`. `copyOk` is the fourth way a source
+node passes: `.loop b cnt [x] [a] (.arr 0)` against the copy's `acopy
+a' on`, where the certificate says body `b` copies from `o`, the map
+sends `cnt` and `x` to one node `n'`, a word of the call (`isWordNode`),
+and `a` to `a'`, which is `anew n' z`, and `on` is the number `o`.
+`copyOkB` is what a body said to copy must be (`copyBodyOk`): one word
+and one array of state, nothing asked and no stop, the word kept and
+the entry at `word 0 - word 1` set to the data's word at `o + 32 *` that
+place. `copy_turn`, `copy_turns`, `copy_all` and `copy_sound` carry it:
+`m` turns from an array of `m` entries leave `copied cd o m`.
+
+`level` is there because what the loops are (`LoopsKeep`) is built a
+body at a time: body `b` is checked against the bodies before it
+(`K.upTo b`), and a loop is read as a copy only by a body below the
+level (`copyAt`). Without it the claim about a body not yet defined
+is false of `noLoops`.
+
+No bound is asked in the upper check: past the array's end the source
+sets nothing and `acopy` has no entry.
+
+### The optimizer
+
+`arrays::copies`, run on the kernel's copy after it is put in order:
+an `ALoop(l, 0)` whose loop has the count as its one word and a new
+array of that count as its one array, the count a word of the call,
+no other result read, and a body `copier` accepts (the shape
+`copyBodyOk` asks) becomes `Num(o)` and `ACopy(array, o)`. The body
+stays in the list, with no code: the upper check still reads it.
+`flatten` lays an `ACopy` as `CdCopy(off, 32 * count, base)`, which
+`codegen` emits as the three words and CALLDATACOPY, then the base
+under a new name as after a store, so whatever reads the array comes
+after. `bounds.rs` follows an `ACopy` to its root as `aroot` does.
+
+**One is left a loop** where the bytes its array takes are asked for
+before a loop has taken the array: by the array made next, which lies
+where it ends, or by a hash of it. The checker has 32 times a length
+as a size (`.size`) only of a length a loop leaves (`.len`); 32 times
+a node is an offset (`.off`), which `cplus` adds to a start as an
+entry's address and not as the next region's start. Before this step
+every array went through its copy loop first, so the case did not
+arise. `layer`, `m31BatchInv` and `cm31BatchInv` make their second
+array straight after the first is filled and keep their loops; their
+code is the same byte for byte. What it would take is in "Not done".
+
+**The cost model.** A CALLDATACOPY into an array is 3 in the model,
+the 3 a word being the call's, like the 6 a word of a hash over an
+array: `<name>.gas` says `copy <offset>` for each (in a code that
+keeps arrays every CALLDATACOPY is one; a hash of two words a bit puts
+in order is not laid out there), and `evmrun diff` and `cost` count
+the instruction there at 3. What it pays for memory is taken out as
+of every step.
+
+### `GenArr`
+
+`copy r` in the facts is the witness of the CALLDATACOPY. `jobOf`
+reads the certificate's `copies` off the copy's bodies (a body with a
+number `o` for which `copyBodyOk` holds), each body's check is stated
+against `keeps.upTo b`, and `upCopy<b>` is `copyOkB` of each. The
+loop's body has no code and needs none: nothing of the plan names it.
+
+### Rules, users, mutants
+
+| rule | users | mutants refused (`make tamper`, each again by Lean's kernel) |
+|---|---|---|
+| `ccopy` (`carr`'s `.cdcopy`) | `sortUnique`, `runMax`; `RegionTest.lean` (`copyRun`, and four runs refused: an offset 32 past, the length of another node, a place that is no region's start, a read of the array before the copy); held-out `sortQueries`, `sortUnique`'s function | the witness the next node; the offset 32 past; 32 times another node; an entry's address for the start; the region holding another array |
+| `copyOk` | `sortUnique`, `runMax`; `RefineArrTest.lean` (`copiedOnce`, ten copies refused) | the array or the count sent to another node; the offset 32 past; a body at or above the level; a body the certificate does not say copies |
+| `copyOkB` | every body of the four (one that copies in `sortUnique`, `layer`, `runMax`) | a body that copies said to copy from 32 past; a body that does not said to |
+| `aroot` through `acopy` | `sortUnique`, `runMax`: the length of the copy where a loop takes it, and the bounds of what reads it after | none of its own |
+
+`sortUnique` and `runMax` are two functions written apart, but the
+copy loop in each is the same four lines. `layer`'s body is one that
+copies and its loop is not read as one.
+
+### Measures
+
+`evmrun diff` against each baseline, the mean over the file's calls;
+every call agrees, and `evmrun cost` holds each to its model. "Before"
+is the artifact of c-3b (`f1a841a`), measured again by the same
+command.
+
+| `tests/array` | baseline | before, bytes | now, bytes | before, gas | now, gas | now of baseline |
+|---|---|---|---|---|---|---|
+| `sortUnique`, `sort.txt` | 34,744 | 548 | 487 | 13,517 | 12,674 | 0.365 |
+| `sortUnique`, `words.txt` | 28,396 | | | 10,806 | 10,102 | 0.356 |
+| `runMax`, `words.txt` | 5,134 | 234 | 172 | 1,877 | 1,170 | 0.228 |
+| `runMax`, `sort.txt` | 6,745 | | | 2,533 | 1,687 | 0.250 |
+| `layer`, its loop kept | 5,918 | 227 | 227 | 1,795 | 1,795 | 0.303 |
+| `batchInv`, which has no such loop | 45,591 | 495 | 495 | 28,984 | 28,984 | 0.636 |
+
+| held out | baseline | before, bytes | now, bytes | before, gas | now, gas | now of baseline |
+|---|---|---|---|---|---|---|
+| `sortQueries`, `sort.txt` (`SortOnly`) | 32,541 | 548 | 487 | 13,517 | 12,674 | 0.389 |
+| `sortQueries`, `words.txt` | 26,095 | | | 10,806 | 10,102 | 0.387 |
+| `m31BatchInv`, `m31.txt`, its loop kept | 3,704 | 648 | 648 | 3,354 | 3,354 | 0.906 |
+| **`cm31BatchInv`, `cm31.txt`, its loop kept** | 5,952 | 1,009 | 1,009 | 6,661 | **6,661** | **1.119** |
+| `queries`, 19, which has no such loop | 59,436 | 784 | 784 | 25,786 | 25,786 | 0.434 |
+
+The four whose code is the same were rebuilt and compared byte for
+byte (`cmp`), `m31BatchInv`, `cm31BatchInv` and `queries` among them.
+No path is dearer. The model's costlier path is 932 from 1,026 for
+`sortUnique` and 359 from 456 for `runMax`; the copy loop's turn was
+71 in the model.
+
+The sort in stretches (`evmrun stretches`, 200 calls each of
+`/tmp/adder-dx/sort/n19.txt`, `n22.txt`, `n31.txt`; cut after the
+copy, the count's-plus-two-th CALLDATALOAD before and the CALLDATACOPY
+now, and after the KECCAK256):
+
+| | bar | before | now | |
+|---|---|---|---|---|
+| 19 words, up to the copy's end | | 1,446 | 173 | 67 a word less |
+| **19 words, the sort and the positions alone** | 21,546 | 22,024 | **21,982** | **loses by 436** |
+| 19 words, a call | | 23,492 | 22,177 | |
+| 22 words, up to the copy's end | | 1,669 | 192 | |
+| 22 words, the sort and the positions alone | | 27,435 | 27,393 | |
+| 22 words, a call | | 29,126 | 27,607 | |
+| 31 words, up to the copy's end | | 2,336 | 247 | |
+| 31 words, the sort and the positions alone | 47,966 | 46,839 | 46,797 | met |
+| 31 words, a call | | 49,197 | 47,066 | |
+
+The stretch up to the copy's end holds the entry and the requirement
+too. The sort itself is 42 less, the layout around it having moved;
+the bar at 19 words is still lost, and not by the copy.
+
+The optimizer's time: `sort-unique` 122 s beside three others (129 to
+176 s before), `run-max` 15 s, `queries` 335 s (498 s); a process of
+2,332 MB at most.
+
+### What the theorems do not say
+
+- As before: each `run` is of the code against the kernel read from
+  the function, for every call; that KECCAK256 is the model's is
+  checked by runs alone, and nothing is said of gas, the 3 a word of a
+  copy included.
+- That CALLDATACOPY on a real chain is the model's `copyData` (the
+  data's bytes in order, zeros past its end) is the model's to say and
+  is held to revm by the runs of `diff` alone.
+- `ccopy` is stated of an offset that is a literal below 2^32 and of a
+  copy over all of a region just made: nothing is proved of a copy
+  into part of an array or from a computed offset, and none is laid
+  out.
+- `copyOk` reads one shape of body. A loop that copies written
+  otherwise (a stride that is not 32, an index that is not the place,
+  a second word of state) stays a loop, at no cost to any theorem.
+
+### Not done
+
+- **A copy whose array the next is laid after** (`layer`,
+  `m31BatchInv`, `cm31BatchInv`). It needs `carr`'s rule for SHL by 5
+  to give a size, not an offset, of a node that is how long the array
+  named is (`lenIs` already says when), where today it gives one only
+  of a length a loop left. That widens a rule that exists, which this
+  step was not to do; it is the same gap that refuses two arrays made
+  one after the other with no loop between. Estimated, not measured:
+  `layer`'s loop of copies is 71 a turn in the model against 3 a word.
+- The `ccopy` of the c-4 design, a region of the call's data read in
+  place, and `memKept` wider (c-4b).
+- A tamper file for the held-out directory.
+- A test of `evmrun`'s own for the `copy` line: `make cost` of
+  `tests/array` is what holds it.
+
+### Runs
+
+Each under the watch (8 GB a process, 12 GB together, three threads
+of Lean), a process's peak and the group's. None was ended by the
+watch. Those that failed come first.
+
+| run | end | seconds | process, MB | group, MB |
+|---|---|---|---|---|
+| `lake build`, `acopy` added to `Kernel.lean` | exit 2: the cases of the new node missing in `KernelProps.lean` | 5 | 452 | 519 |
+| `make lean`, `ccopy` and the copy rule | exit 2: `RefineArrTest.lean` still gave the certificate as a list | 32 | 2,139 | 2,516 |
+| `make lean`, the tests by hand | exit 2: `GenArr.lean` the same | 3 | 723 | 1,298 |
+| `tests/array`, proofs and check with the new certificate | exit 2: the generated `loops_same` did not unify `keeps` with `K.upTo` | 11 | 1,634 | 4,437 |
+| `lake build`, the node's cases | 0 | 51 | 1,938 | 2,942 |
+| `make lean`, the generator | 0 | 6 | 1,251 | 1,314 |
+| `tests/array`, proofs and check, the code of c-3b | 0 | 32 | 1,643 | 4,977 |
+| the held-out arrays, the same | 0 | 24 | 1,721 | 4,699 |
+| `adder` on `run-max`, to scratch | 0 | 15 | 580 | 580 |
+| `run-max`, code, Lean file and its build | 0 | 19 | 1,551 | 1,612 |
+| `make -C tests/array regen` | 0 | 279 | 2,318 | 2,323 |
+| `make lean`, the mutants | 0 | 10 | 1,229 | 1,301 |
+| `make -C tests/array check` | 0 | 28 | 1,999 | 2,063 |
+| `adder` on the four held out, side by side | 0 | 335 | 2,332 | 4,985 |
+| the held-out arrays, proofs, `diff` and `cost` | 0 | 29 | 1,986 | 5,158 |
+| `make -C tests/array proofs`, the final generator | 0 | 8 | 1,285 | 1,344 |
+| `make check`, two at a time | 0 | 593 | 3,039 | 7,473 |
+| `tests/array`, proofs and build, the code of c-3b with the final library (the first commit's files) | 0 | 15 | 1,546 | 3,090 |
+| `make -C tests/array check`, the final files back | 0 | 13 | 2,051 | 3,212 |
+| `make rerun`, four at a time, after the artifacts' commit | 0: every artifact is rebuilt byte for byte | 459 | 2,330 | 5,443 |
+| `make heldout` | 0 | 159 | 3,033 | 3,113 |
+
+`make check` took 593 s where the last took 342: the library was
+rebuilt whole under it, `Kernel.lean` having changed.

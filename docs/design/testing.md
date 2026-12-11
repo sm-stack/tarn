@@ -50,7 +50,12 @@ each was measured.
   what a body leaves. A choice over a choice, an array read through a
   loop and a choice with its sides exchanged (`swapOk`) have one
   function each, and `RefineArrTest.lean` as the second user
-  (`control-flow.md`: `c-3-refine`, c-3a).
+  (`control-flow.md`: `c-3-refine`, c-3a). A loop that copies the
+  call's data read as one node (`copyOk`, `copyOkB`) and its
+  CALLDATACOPY over a region (`ccopy` in `carr`) have `sortUnique` and
+  `runMax`, with mutants in both tamper files, and a kernel by hand in
+  `RefineArrTest.lean` and in `RegionTest.lean` (`control-flow.md`:
+  c-4a).
 
 ## The cost model beside the runs
 
@@ -67,8 +72,9 @@ each was measured.
   <m>` for the JUMPI of a requirement, the gas of the costlier path up
   to it and with it, and of the revert's own code. A code that keeps
   arrays says `grows`, memory as long as a call says, whose cost is
-  then not compared; and `hash <offset>` for a KECCAK256 over an
-  array, counted at 30 whatever words it takes.
+  then not compared; `hash <offset>` for a KECCAK256 over an array,
+  counted at 30 whatever words it takes; and `copy <offset>` for a
+  CALLDATACOPY into an array, counted at 3 whatever words it copies.
 - `evmrun diff` holds each call of its second code to that file where
   one lies beside it, so no input of a `diff` is left out: a call that
   returns must cost the costlier path less what its sides and ways say,
