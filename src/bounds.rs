@@ -25,11 +25,10 @@
 //! more than one test at a time; a body named in two places with bounds
 //! the second does not owe (nothing is then laid without its test).
 //! Nothing here is trusted: a bound that does not hold is refused by the
-//! checker, and the artifact with it. Two of its lines the checker does
-//! not read yet: a turn's bounds a side at a time (`BR b way t:s`) and
-//! the lower bound of a sum (`addDown`). They are written, with the
-//! shape of a word and the turns left, only where they pay for an
-//! access that is tested without them (`find`).
+//! checker, and the artifact with it. A turn's bounds a side at a time
+//! (`BR b way t:s`) and the lower bound of a sum (`addDown`) are
+//! written, with the shape of a word and the turns left, only where
+//! they pay for an access that is tested without them (`find`).
 
 use crate::graph::{Body, FGraph, FNode};
 use ruint::aliases::U256;
@@ -82,9 +81,9 @@ pub enum Why {
     SubUp(u32, Uses),
     SubDown(u32, Uses, Uses),
     AddUp(u32),
-    /// `a + b` where the sum is a word: at least the two added. Not a
-    /// reason `Facts.lean` has yet: a bound that rests on it is tried
-    /// only where nothing else shows what is asked.
+    /// `a + b` where the sum is a word: at least the two added. A bound
+    /// that rests on it is tried only where nothing else shows what is
+    /// asked.
     AddDown(u32, Uses),
     MulUp(u32),
     ShrUp(u32),
