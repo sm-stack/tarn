@@ -2774,3 +2774,155 @@ Under the watch, `LEAN_NUM_THREADS=3`. Killed or stopped, first:
 `make lean` was run after, and passes. The held-out regen passed five
 minutes by six seconds, not asked for first: the sort alone had been
 taken for two to three.
+
+## Step c-3a, completed: what the kernel unfolds, a hash by parts, 2026-12-10
+
+Two things c-3a left: `CM31Field.batchInvInPlace`, which Lean passed
+8 GB reading, and the draw of `queries`. Both are built and proved.
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean`: no line. No
+new rule of the checker.
+
+### The 8 GB: two things the kernel unfolded
+
+`f.link` is `Ap.run … body = f cd …` by `kernel_rfl`. The kernel
+unfolds the taller side first and, of two heads as tall, both; and
+where it must bring `Nat.mul x 4294967296` on an `x` it cannot
+compute to a head, it counts the literal down. `wshl 32 x` is that
+product. `Cm31.lean` is the first function that shifts in a
+requirement (`wshl 32 im`, the two halves of a word) and passes a
+shifted word to a function. Found by cutting the function down under
+`adder.kernelSeconds` and a watch of 4 GB:
+
+- **A requirement.** `Ap.run`'s `.req` gave `cond orElse (ite …) (ite
+  …)`, and the function has the `ite` bare. The kernel, the two sides
+  apart by the `cond`, unfolded the function's `ite`, and with it the
+  instance that decides its test, the shift inside. `.req` is now two
+  cases, each an `ite` whose test and instance are the function's, so
+  the two sides are matched argument by argument.
+- **A word a function takes.** `bindL` bound it to `nth ws 0`, a
+  lookup shorter than the function's arithmetic, so the kernel
+  unfolded the arithmetic to meet it. It now matches on the list
+  (`w :: ws`), and the argument stands in the environment as it is
+  written. `bindL_word` keeps the old equation for the proofs.
+
+After the first alone the whole file still passed 8 GB (8,417 MB, 75
+s, killed); after both it reads in a second at 1,414 MB. The source
+was not changed. `ReadTest.lean`'s `shifted` holds both forms under
+`adder.kernelSeconds 20`.
+
+What this does not settle: a term on which the kernel must still
+count a literal down (a product by a large literal that is in a
+position neither rule above covers) would do the same; none is known.
+
+### A hash of bytes of words, and counts written out
+
+- `ecomp` takes `E.hashOf`: its words by `ecomps`, one node `.hash
+  words cuts`. `ecomp_ok` with `ecomps_ok`. The checker's rule for a
+  hash by parts is the one `tests/hash` and `examples/sphincs` use.
+- `emit_structured` refuses, in a kernel that keeps arrays, only the
+  hashes at a computed place; `hash_of` stores the parts from offset
+  32 on there, so that the word at 0 stays 0.
+- `Read.lean`: `for k in [0:8]`, and `min r 8`, with the count
+  written out; the `i` of such a loop as an index.
+- `Do.lean`: `hi2` bounds `wshr x y` by `y`'s bound, so that a count
+  made by a shift is known below 2^32.
+- `ReadTest.lean`'s `drawn` has all four.
+
+### The optimizer
+
+Each needed by `queries` or `cm31BatchInv`, none for gas; every
+artifact committed is laid out byte for byte (`make rerun`).
+
+- `tidy` (`arrays.rs`) keeps every result of a call one of whose
+  results is read: an array a function returns that nobody reads
+  left the call with a result missing ("every result of a call is
+  kept").
+- `swapped_up` (`codegen.rs`): where the search of arrangements finds
+  none within its moves and the stack is deep, the operands are
+  brought up without a search, two swaps each. `queries`'s loop enters
+  with eight words. Not the cheapest way; three unit tests.
+- A turn whose stop is a choice no other node of the turn makes: the
+  stop is a root of what the turn reaches (`Lowered::stop_branch`,
+  `stop_alone`), so that the turn leaves on a way of its own.
+
+Not under a kernel of `tests/`: these three paths are taken by the
+held-out functions alone. A test kernel for each is owed.
+
+### Held out: `cm31BatchInv` and the whole of `queries`
+
+`.context/heldout/arrays`, guarded access throughout. The baselines
+are the library's code under harnesses written here (`BatchInvOnly`,
+`SampleOnly`, which calls `PcsVerifierOpen._sampleQueryPositions`).
+
+| function, inputs | bytes | baseline | calls | mean, ours | mean, baseline | ours / baseline |
+|---|---|---|---|---|---|---|
+| `cm31BatchInv`, no entry zero | 1,039 | | 5,000 | 7,649 | 5,952 | **1.285, loses** |
+| `cm31BatchInv`, one entry zero (all revert) | | | 120 | 1,567 | 1,700 | 0.921 |
+| `cm31BatchInv`, `words.txt` (3,210 revert) | | | 5,001 | 5,085 | 4,339 | **1.172, loses** |
+| `queries`, 19 asked | 815 | 914 | 1,500 | 32,172 | 59,436 | 0.541 |
+| `queries`, 22 asked | | | 1,500 | 39,939 | 75,142 | 0.532 |
+| `queries`, 31 asked | | | 1,500 | 67,353 | 131,166 | 0.513 |
+| `queries`, 1 to 40 asked | | | 1,000 | 39,998 | 76,662 | 0.522 |
+
+`evmrun diff` of each file (`make -C .context/heldout/arrays diff`),
+every call agreeing, and `evmrun cost` on each (`make … cost`): the
+model's gas is the run's. From the means, between 19 and 31 asked, a
+query more costs 2,932 here and 5,978 there (the sort is quadratic,
+so this is no constant). No file of `queries` has a call that
+reverts. `cm31BatchInv` loses as `m31BatchInv` does and for the same
+reasons (each access tests its index, two arrays kept): c-3b's.
+
+`queries` is `fill` (eight draws of a word into the array) under a
+loop of `(nQ + 7) >> 3` hashes of 37 bytes, then the sort and the
+duplicates dropped; it returns the count, the hash of the array, the
+digest and the counter left. It is not the library's function for a
+log of 256 or more (the library's checked subtraction panics), nor
+for a counter or a number asked of 2^32 or more.
+
+### What the theorems say, and do not
+
+`cm31BatchInv_bytecode` and `queries_bytecode`: `Runs cd code (.of (f
+cd …))` for every call, `propext` and `Quot.sound`. Not said: that
+the function is the library's (runs alone, under the harnesses, on
+the inputs above); anything of Keccak-256; gas; memory has no end in
+the model.
+
+### Not done
+
+- `swapOk`'s second user in `tests/array` (`dropZeros`): not looked
+  into again. Its two causes stand as found in c-3a (a `Num(0)` in
+  `words.rs`, and the lower check refusing at an ISZERO).
+- Test kernels for the three paths of the optimizer above.
+- A hash at a computed place in a kernel that keeps arrays; an entry
+  at a literal index; the rest of c-3a's gaps.
+
+### What was run
+
+Under the watch, `LEAN_NUM_THREADS=3`. Killed or stopped, first:
+
+- `Cm31.lean` whole after the first cause alone: watch, 75 s, 8,417
+  MB.
+- Four cut-down copies of it killed by a limit lowered to 4 GB on
+  purpose, 9 to 11 s each (3,973 to 4,010 MB): the limit was the
+  probe.
+- `adder` on `queries`, with a first form of the stop's fix: ended
+  with exit 137 after 385 s at 4,899 MB, not by the watch. Over five
+  minutes and not asked for first. A 25 s run of the same outside
+  the watch, stopped by hand at 5.3 GB.
+- Refused on the way: `adder` on `queries` three times (a result of
+  a call missing, no arrangement, a turn that does not leave), the
+  generator on `cm31` once, the reader on `queries` four times.
+
+| command | result | time | process peak | group peak |
+|---|---|---|---|---|
+| `lake build` of `Cm31.lean`, both causes fixed | read | 1 s | 1,414 MB | 1,468 MB |
+| `adder lean` on `queries` | 815 bytes | 279 s | 2,099 MB | 2,099 MB |
+| the generator on `cm31`, on `queries` | each artifact's file | 8 s each | 1,331 MB | 1,385 MB |
+| `make test` | 60 tests of `adder` | | | |
+| `make check` (2 at a time) | 18 directories pass | 821 s | 2,998 MB | 8,869 MB |
+| `make rerun` (4 at a time) | every artifact byte for byte | 595 s | 2,207 MB | 3,883 MB |
+| `make heldout` | passes, `arrays` with four functions | 260 s | 2,991 MB | 4,557 MB |
+
+`make check` built the library again after `DoArr.lean` changed,
+which is its time and its group's peak. The commit of the first
+cause alone was cut from the finished files and not built by itself.

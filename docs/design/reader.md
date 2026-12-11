@@ -685,5 +685,6 @@ do with it is in `control-flow.md` (a loop the code leaves).
 `plain_kernel f` reads a function of `May (List Nat)` that keeps an
 `Array Nat` as an `Ap` (`DoArr.lean`) and proves `f.outcome` by
 `arr_plain` (`ArrPlain.lean`). What is read, what is not, the figures
-and the gaps: `control-flow.md`, step c-3a. `Read.lean`'s header has
+and the gaps: `control-flow.md`, step c-3a, and "c-3a, completed" for
+what `f.link` must not make the kernel unfold. `Read.lean`'s header has
 the forms.
