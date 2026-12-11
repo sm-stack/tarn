@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 378.3 with one layout of each loop (`--shapes 0`), built and not proved (d-2, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 378.3, built by the default search and not proved (d-2 and d-2b, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -2129,6 +2129,159 @@ needs no `--shapes 0`.
 
 Five short runs for the timing and the sample (100 s, 45 s twice,
 25 s twice) were outside the watch and stopped by `timeout`.
+
+## A loop's layouts priced before they are built (d-2b), 2026-12-11
+
+`src/codegen.rs` and `src/codegen/structured.rs` alone; nothing of
+`formal/`, no committed artifact written. Of the two things asked,
+the first is done and the second is not started: it is designed
+below. Nothing is proved here.
+
+### What a build spent its time on
+
+For each layout of a loop's state the whole kernel was built again
+(`emit_shaped`), and a kernel that keeps arrays twice over, once to
+learn where its arrays start. Four changes, none of which is about
+one kernel:
+
+1. **A deep search is asked once** (`DEEP`, `arrangements`). The
+   state a loop starts from is arranged by a search as deep as a
+   call's, from each of the 24 states of the beam, and every build
+   of the kernel asked it again of the loops before the one being
+   tried. Its answer is kept by all it reads. A deep search is not
+   counted as work, so a kept answer changes no build. Alone: the
+   probe from past 728 s to 148 s.
+2. **A turn is priced before the kernel is built** (`turn_of`,
+   `emit_laid`'s `scout`). One build with the layouts kept so far
+   prices a turn of the loop in every layout to be tried, where the
+   loop lies: a turn depends on the order of its state and on what
+   lies under it, and on nothing else of the kernel. A layout is
+   built only where its turn is no dearer than the turn kept, since
+   a dearer one was never taken. The order of the candidates and the
+   rule that takes one are unchanged. The price is the built turn's
+   where the layout leaves under the state what the kept one does;
+   a test holds it to that for every layout of two loops. To 76 s.
+3. **Where the arrays start is asked of a build with one layout of
+   each loop**: a layout moves the stack and no word of memory. The
+   build with every layout is held to the answer, and asked itself
+   where it differs. To 29 s.
+4. `settle` no longer searches a second time from a stack of which
+   nothing was dropped. Exact; 4 s of the probe.
+
+Each layout is priced from the work the build had done when it
+reached the loop (`WORK`): a build given a limit on its work would
+else spend it on the first prices and call the rest not laid out.
+That was found in the prices printed, after the first measures, and
+put right; the probe is 42 s with it, every layout priced in every
+build.
+
+What is left of the probe's time is `settle_search` inside the
+pricing: 376 searches that end at the limit of 400,000 layouts were
+two thirds of the layouts looked at (counted by a print since taken
+out, before the last change). A turn of nine words in an order its operations do not leave
+it in needs more swaps than the search reaches, from each of 25
+states. An exact answer for a layout that is given whole (the star
+of transpositions) would end those at once, and would lay out turns
+the search gives up on today; it changes builds, and was not tried.
+
+### Measured
+
+| Build (`adder lean`, to `/tmp`) | Before | Now | Process peak | Group peak | Output |
+|---|---|---|---|---|---|
+| the Merkle probe, default search | stopped at 728 s | 42 s | 1,491 MB | 1,493 MB | the bytes of d-2's `--shapes 0` |
+| held-out `queries` | 498 s | 58 s | 1,349 MB | 1,352 MB | differs from the stored artifact, see below |
+| `tests/array`'s four, side by side | 108 s | 49 s | 1,151 MB | 1,846 MB | three the same bytes; `sort-unique` 1 gas cheaper |
+| `make rerun DIRS="tests/control tests/do"` | 69 s (19 and 50) | 69 s | 661 MB | 684 MB | every artifact byte for byte |
+
+- `sort-unique`: the same build as before (487 bytes, 932), and
+  then one more: with less work spent, the build with swaps to any
+  depth is within the limit for trying (`Options::again`) for the
+  form kept, and is 931 with no way dearer. `evmrun diff` against
+  `SortUnique`: 5,001 calls agree, mean gas 12,673 (12,674) on
+  `sort.txt`, 10,101 (10,102) on `words.txt`; `evmrun cost` agrees,
+  931. The committed artifact is the old one, so `make rerun` on
+  `tests/array` will say it differs until d-3 builds it again.
+- `queries`: 773 bytes and 1,509 against the stored 784 and 1,556,
+  which is from before d-2. `evmrun diff` against `SampleOnly`, the
+  four files: all agree; mean gas 24,804 (25,786), 30,554 (31,677),
+  50,769 (52,315), 30,380 (31,387); `evmrun cost` agrees. How much
+  of this is d-2's and how much the retry's is not known: the build
+  of d-2 alone is 498 s and was not run.
+- `make test`: 82 of the library pass, one new.
+
+### The probe by the default search
+
+The bytes are those of `--shapes 0`, so every figure of d-2 stands:
+even 367.9, odd 377.9, pairs 427.0 (loses to solc's 363.0 and to
+both hand codes), the mix 378.3 (loses to the bar's 337.4 by 41);
+3,000 calls agree with `LayerOnly`, the model agrees at 889; the
+counts of a turn are the table of d-2 (`make turn`, `tools/
+one-turn.pl` on `even-48.txt` and `pairs-48.txt`, run again).
+
+What the search says of the layer's loop, a state of eight words
+and the counter: of the 18 orders, the plain one (the counter on
+top) is priced 437 and kept, and the other 17 are dearer, 443 to
+478. So the order at the loop's head is not
+what the join costs. The settling at the join of the way that is no
+pair (`POP SWAP3 POP SWAP5 POP SWAP6 POP SWAP3 SWAP5`, 4 POP and 5
+SWAP, about 23 gas, and the JUMP) is there in the best order: it is
+the first side laid out that fixes where the sides meet (`side`:
+`join.meet`), dropping what is dead, and the other sides settle to
+that. The DUP and SWAP of an even turn stay 22 and 13 against the
+hand code's 15 and 9.
+
+### Two arms on one block: not built
+
+Asked for d-2b and left, by the leave given for it: the first part
+changed two artifacts' bytes, and this one is not a change of the
+search but of what a plan can say. What it takes:
+
+- Today a cut test is two choices, `Ite(a, Ite(b, x, y), y)`, and
+  `sides` gives a node two arms reach to the region around both:
+  `y` is computed before the first test. One block for both arms
+  needs `y` in a region of its own with two ways in.
+- The plan is a tree: `FORK`, `ELSE`, `THEN`, `JOIN`. A block two
+  JUMPIs reach needs a line of its own (the second test's `ELSE`
+  naming the first's), and the checker a rule for it in d-3: the
+  stack at both jumps the same, tag for tag, which the emitter can
+  hold by laying the second test with nothing left of its side
+  above what the first test saw.
+- The cost model stays a tree, the block counted in each arm. A
+  requirement inside the block would have two prices up to its
+  REVERT (`dearer`), so such a block stays as it is today.
+
+Estimated at 300 to 400 lines in `structured.rs` with its tests; on
+the mix it is about 5 of the 41, and it is what makes the row of
+pairs win or lose against solc (427 against 363).
+
+### The runs
+
+None was killed or stopped. Every `adder` run was under the watch;
+the first, with `timeout` inside its script, was measured at 2 MB,
+which is the wrapper's and not the build's: 148 s, peak not known.
+
+| Run | Exit | Seconds | Process peak | Group peak |
+|---|---|---|---|---|
+| the probe, deep searches kept | 0 | 148 | not measured | not measured |
+| the probe, turns priced first | 0 | 75 | 1,529 MB | 1,532 MB |
+| the probe, sampled | 0 | 78 | 1,534 MB | 1,537 MB |
+| the probe, a branching turn priced once an order | 0 | 76 | 1,516 MB | 1,518 MB |
+| the probe, no second search | 0 | 72 | 1,519 MB | 1,522 MB |
+| the probe, settles counted | 0 | 73 | 1,518 MB | 1,521 MB |
+| the probe, arrays placed by a plain build | 0 | 29 | 1,502 MB | 1,505 MB |
+| `tests/array`'s four | 0 | 49 | 1,145 MB | 2,189 MB |
+| `queries` | 0 | 57 | 1,375 MB | 1,377 MB |
+| `make rerun`, control and do | 0 | 56 | 681 MB | 765 MB |
+| the probe, prices printed | 0 | 28 | 1,505 MB | 1,507 MB |
+| before the prices' work was put right: the probe | 0 | 27 | 1,502 MB | 1,505 MB |
+| the same: `tests/array`'s four | 0 | 49 | 1,158 MB | 2,170 MB |
+| the same: `queries` | 0 | 57 | 1,405 MB | 1,407 MB |
+| the same: `make rerun`, control and do | 0 | 50 | 691 MB | 714 MB |
+| the probe, prices printed again | 0 | 42 | 1,514 MB | 1,516 MB |
+| the last binary: the probe | 0 | 42 | 1,491 MB | 1,493 MB |
+| the last binary: `tests/array`'s four | 0 | 49 | 1,151 MB | 1,846 MB |
+| the last binary: `queries` | 0 | 58 | 1,349 MB | 1,352 MB |
+| the last binary: `make rerun`, control and do | 0 | 69 | 661 MB | 684 MB |
 
 ## The first design, as it was written
 
