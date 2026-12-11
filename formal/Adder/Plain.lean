@@ -25,6 +25,9 @@ A function written with `do` returns `May` and raises a revert's bytes
 with `throw`; it may take bytes of the data (`dataBytes`), the last bytes
 of a word (`lowBytes`) and hash bytes (`keccakBytes`). The reader does not
 read such a function yet.
+An array of words is Lean's own `Array Nat`: `Array.replicate n v`,
+`a[i]!` (0 past its end), `a.set! i v` (nothing past its end) and
+`a.size`; `arrBytes` is what a hash takes of one.
 Signed arithmetic is not defined here: a function that needs it is written
 with `sdivW`, `smodW`, `sltW` and `sarW` of `Lang.lean`, and those four, with
 `signed`, `isNeg` and `mag` there, are then read with this file.
@@ -198,6 +201,12 @@ def lowBytes (n w : Nat) : List Nat := (wordBytes w).drop (32 - n)
 /-- The hash of some bytes, as KECCAK256 leaves it: each is read as a byte,
     whatever number it is. -/
 def keccakBytes (cd : Call) (bytes : List Nat) : Nat := cd.chain.hash (bytes.map (· % 256)) % 2 ^ 256
+
+/-- Entries `start` to `start + count` of an array as bytes, each its
+    last `width`, one entry's after another's: those there are, where
+    the array is shorter. What `keccakBytes` takes of an array. -/
+def arrBytes (a : Array Nat) (start count width : Nat) : List Nat :=
+  ((a.toList.drop start).take count).flatMap (lowBytes width)
 
 /-! ### A loop
 
