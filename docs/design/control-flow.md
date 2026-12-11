@@ -3072,3 +3072,268 @@ No run was killed by the watch.
 tamper check changed with `signOf` reading an OR is `make check`'s
 and `make heldout`'s passing. The four commits were cut from the
 finished files; the first three were not built each by itself.
+
+## Step c-3b, second part: the optimizer finds the bounds, and a stop tested a side at a time, 2026-12-11
+
+The optimizer now finds the bounds, writes them into the facts, and
+lays an entry it can pay for with no test; `GenArr` copies them into
+the checks of the first part. The four functions of `tests/array` and
+the four held out (`arrays`) were built again from the same sources,
+no line of which changed. `Lang.lean`, `Plain.lean`, `Evm.lean` and
+`Check.lean`: no line. `Facts.lean`: one reason added (`pick`), one
+widened (`known` reads the path's tests through `signOf`), six taken
+out. `ArrLoop.lean`: one lemma, `enter_bounds_at`, no check.
+
+### Finding the bounds (`src/bounds.rs`)
+
+The search the checker does not do is done here, and is not trusted.
+For each unit, the kernel and each body:
+
+- What a node is gives bounds whenever its premises are already
+  known, again and again until nothing is added (`Ctx::refresh`): a
+  number, an LT whose sign is known, a difference that does not wrap,
+  a sum, a product, a shift, a choice whose test is settled, a length.
+- A sign taken as known goes down through ISZERO and the sides of an
+  OR that is zero (`assume`, `down`): a requirement of the kernel,
+  for the nodes after it; a turn's stop, zero on the way that goes on.
+- A bound owed (`x + 1 ≤ len a`) is sought as a sum of known bounds
+  with whole multipliers, depth first to nine bounds (`prove`), and
+  what is found is cut down to the bounds it used and numbered again
+  (`cert`): the certificate the checker reads.
+- A loop's bounds at its head are guessed from a few shapes over its
+  words `v`, `w` and arrays `a` (`shapes`): a length around the loop
+  at most the length inside it (`ghost`), `v ≤ len a`, `v + 1 ≤ len
+  a`, `2v ≤ len a`, `v ≤ 2^32`, `v ≤ w`, `v + 1 ≤ w`. Those the entry
+  owes are kept, then those a turn keeps of the next state given all
+  that are left, until the set stays. After the loop each is read of
+  the loop's results; a function gives back the shapes that hold
+  where it ends.
+- A body named in two places that do not owe the same bounds: nothing
+  in the kernel is then laid without its test.
+
+Each is a line of the facts, after the lines that say what a position
+is: `BI` a body's bounds at its head, `BG` an access given with what
+is known, the reasons and the sum, `BE` an entry, `BR` a turn that
+goes on or stops, `BX` a loop's exit, `BK` a function's return.
+
+An access paid for is `MLOAD` or `MSTORE` at `base + 32 i`
+(`arrays::flatten`): no LT, no MUL, no word times a test. `pos.set! u`
+in the sort, whose index is a count of entries kept, stays tested, as
+the first part said it would.
+
+### A stop that is an OR
+
+`shift` stops where `j = 0 ∨ raw[j - 1] ≤ key`, and the reader's read
+of `raw[j - 1]` is made whatever `j` is. Where the first side of a
+stop that is an OR pays for a read on the way that goes past it
+(`Finder::split_of`), the copy that is lowered has each choice on the
+stop as two, the second where the first side is zero, and the store
+of the turn that goes on as a store with no test past both. Three
+things in the layout follow (`codegen/structured.rs`):
+
+- `leaving` follows the side that goes on: it may leave in its turn.
+  `shift` has two `LEAVE`s, one after the test of `j` and one after
+  the read and the test of the entry.
+- An operation on an array's memory ran on every way, where the
+  source has it. One with no test of its index now stays on the side
+  it is read on (`settled`), where that moves it past nothing else on
+  memory: every operation on memory or loop between it and the branch
+  of each side it is in is on that side too. One with its test is
+  where it was.
+- The checker has no new rule. It reads the code against the copy
+  that keeps the arrays, where the stop is still the OR: the first
+  test's sign is the OR's or leaves the second to say (`signOf`), and
+  a region the path left as it was, or stored to, is read again as
+  what the turn leaves under the path's tests (`areadOk`,
+  `aread_regions`), before `astepOk` or `aleaveOk`.
+
+Not done, by choice: a read under an OR that is a choice and no stop
+(`i = 0 ∨ raw[i] ≠ raw[i - 1]` where the sort drops duplicates) keeps
+its test, a JUMPI costing about what the test does; a store under a
+choice whose index is paid for and whose turn does not stop there
+(`runMax`) keeps its test too, there being no rule for a store on one
+side of a branch that joins.
+
+### Two things the optimizer does otherwise for arrays
+
+- **No certificate of words.** A kernel that keeps arrays is checked
+  against the copy with its arrays and that copy against the kernel:
+  the entries `words.rs` wrote of each operation were read by
+  nothing, and could not say that two choices stand for one on an OR.
+  They are no longer written for such a kernel; its facts are the
+  positions, the map and the bounds.
+- **Lengths nothing reads.** With no test, the length of an array is
+  read by nothing in many bodies, and lies dead in what a loop leaves
+  and in what a function is given. Five dead copies at once, or three
+  in a stack of twelve, are dropped one at a time before the search
+  for a layout (`dropping_first`): the search failed on them after
+  all its work, each time, and `queries` was not laid out in 25
+  minutes. Fewer are left to the search, which is cheaper where it
+  ends (dropping first at three: 57 gas a call of the sort more).
+
+### `GenArr`
+
+It finds nothing. A stretch `astep` refuses is tried with the pairs
+of the unit's `BG` lines, cut down to those it needs (`fsegOk`), and
+the certificate is copied with each bound it takes as known named by
+its place among the bounds of the path (`Cert.over`, `withinOk`,
+`within_sound`). A loop with a `BI` line is `floop_leaves` with
+`entryOwes`, `roundOwes` at each `back` and `out`, and `exitOwes`; a
+call is `entryOwes` and `backOwes`, and what either gives is added to
+the path's bounds (`bounds_append`). `enter_bounds_at` is
+`enter_bounds` taking the stack from the state the function is
+entered in: stated with a hole, the stack was left unknown wherever
+nothing after it fixed it.
+
+### Rules, users, mutants
+
+Each rule has a mutant refused by `decide +kernel` in the tamper file
+of each kernel of `tests/array` that takes it (`make -C tests/array
+tamper`); the held-out directory has no tamper file.
+
+| rule | `tests/array` | held out | mutants in the four tamper files |
+|---|---|---|---|
+| `fsegOk` | all four | all four | 17, 13, 12, 16 |
+| `withinOk` | all four | all four | 5, 4, 4, 4 |
+| `entryOwes` | all four | all four | 6, 4, 3, 4 |
+| `roundOwes` | all four | all four | 4, 3, 2, 3 |
+| `exitOwes` | all four | all four | 3, 3, 3, 3 |
+| `backOwes` | `sortUnique`, `batchInv` | all four | 4, 3 |
+| `areadOk` | `sortUnique` | `sort`, `queries` | 2 |
+| `readOk` | `runMax` (no longer `sortUnique`) | | 1 |
+
+`areadOk` has one user, the sort's `shift`, three times over: the
+held-out sort is the same function and `queries` holds it. The rule
+of two unrelated users is not met for it.
+
+The reasons, by who takes one (the facts of the eight):
+
+| `Why` | taken by |
+|---|---|
+| `known`, `below`, `num`, `turns`, `subUp`, `made`, `long` | all eight |
+| `subDown` | `batchInv`, `m31BatchInv`, `cm31BatchInv` |
+| `flip`, `neither`, `pick` | the sort alone (`sortUnique`, `sort`, `queries`) |
+| `addUp`, `mulUp`, `shrUp` | `layer` alone |
+
+Taken out, with no user in the eight: `equal`, `some`, `addDown`,
+`mulDown`, `shrDown`, `both`. Kept with one user: `flip`, `neither`
+and `pick` are what the stop's OR and the choices on it need, and
+`addUp`, `mulUp` and `shrUp` what `layer`'s `2i + 1 < 2n` needs; the
+verifier's Merkle layer is the second user they wait for.
+
+### Measures
+
+`evmrun diff` against each baseline, the mean over the file's calls;
+every call agrees, and `evmrun cost` holds each to its model. "Before"
+is the artifact of the first part, every access tested, measured
+again by the same command.
+
+| `tests/array` | baseline | before, bytes | now, bytes | before, gas | now, gas | now of baseline |
+|---|---|---|---|---|---|---|
+| `sortUnique`, `sort.txt` | 34,744 | 583 | 548 | 17,446 | 13,517 | 0.389 |
+| `sortUnique`, `words.txt` | 28,396 | | | 13,849 | 10,806 | 0.381 |
+| `layer` | 5,918 | 252 | 227 | 2,358 | 1,795 | 0.303 |
+| `batchInv` | 45,591 | 509 | 495 | 29,485 | 28,984 | 0.636 |
+| `runMax`, `words.txt` | 5,134 | 244 | 234 | 2,199 | 1,877 | 0.366 |
+| `runMax`, `sort.txt` | 6,745 | | | 2,934 | 2,533 | 0.376 |
+
+A turn of `layer`'s loop of pairs is 161 in the model, from 220, and
+of its loop of copies 71, from 99 (`layer.gas`, which `evmrun cost`
+holds every call to).
+
+| held out | baseline | before, bytes | now, bytes | before, gas | now, gas | now of baseline |
+|---|---|---|---|---|---|---|
+| `sortQueries`, `sort.txt` (`SortOnly`) | 32,541 | 583 | 548 | 17,446 | 13,517 | 0.415 |
+| `sortQueries`, `words.txt` | 26,095 | | | 13,849 | 10,806 | 0.414 |
+| `m31BatchInv`, `m31.txt` | 3,704 | 686 | 648 | 4,369 | 3,354 | 0.906 |
+| `m31BatchInv`, `words.txt` | 2,885 | | | 3,306 | 2,434 | 0.844 |
+| **`cm31BatchInv`, `cm31.txt`** | 5,952 | 1,039 | 1,009 | 7,649 | **6,661** | **1.119** |
+| `cm31BatchInv`, `words.txt` | 4,339 | | | 5,085 | 4,241 | 0.977 |
+| `queries`, 19 (`SampleOnly`) | 59,436 | 815 | 784 | 32,172 | 25,786 | 0.434 |
+| `queries`, 22 | 75,142 | | | 39,939 | 31,677 | 0.422 |
+| `queries`, 31 | 131,166 | | | 67,353 | 52,315 | 0.399 |
+| `queries`, 1 to 40 | 76,662 | | | 39,998 | 31,387 | 0.409 |
+
+The sort against the code by hand with no test (`mid.pl`, `evmrun
+stretches` cut after the copy's last CALLDATALOAD and after the
+KECCAK256, 200 calls each; a shift is `edge.txt`'s 31 words in
+reverse less in order, over 465):
+
+| | bar | by hand, no test | before | now | |
+|---|---|---|---|---|---|
+| **19 words, the sort and the positions alone** | 21,546 | 19,587 | 28,691 | **22,024** | **loses by 478** |
+| 22 words, the same | | 24,754 | 35,992 | 27,435 | |
+| 31 words, the same | 47,966 | 43,605 | 62,408 | 46,839 | met |
+| a shift | 134 | 122.6 | 161.4 | 114.5 | met (121 a turn in the model) |
+| 31 words in order, a call | | 16,633 | 26,613 | 21,718 | |
+
+The bar at 19 words is lost. A shift is cheaper than by hand; what
+loses is the rest of an outer turn, 164 gas more than by hand over
+the 31 words in order, and it weighs most where the shifts are few.
+At 19 words, a call (`evmrun split`, against by hand): computing
+7,081 against 6,089, copies needed 6,747 against 6,160, SWAP and POP
+2,765 against 2,060, branches and loops 6,441 against 6,611, calls
+456 against none. Three accesses of the sort still test their index.
+
+`cm31BatchInv` still loses to its baseline, by 709. One access of it
+is tested, so the tests are not what is left (`evmrun split`, ours
+against the baseline's): computing 2,766 against 2,346, copies needed
+2,183 against 1,850, SWAP and POP 1,200 against 806, branches and
+loops 462 against 830, calls 48 against 120. It computes more and
+moves more on the stack; its branches are fewer.
+
+### The optimizer's time
+
+`queries`: 420 s before this part (`3864048`, built in a worktree of
+its own), 498 s now, a process of 2,154 MB and of 1,921 MB; before
+the dead lengths were dropped first it had not ended after 25
+minutes. `sortUnique` is 129 to 176 s as other runs go beside it
+(128 s with the stop left whole, by a switch since removed; the
+first cut of the split, with the memory operations still on every
+way, 335 s).
+
+### What the theorems do not say
+
+- As before: each `run` is of the code against the kernel read from
+  the function, for every call; that KECCAK256 is the model's is
+  checked by runs alone, and nothing is said of gas.
+- The bounds are the optimizer's guess and the checker's proof: a
+  bound the optimizer misses costs a test, never a wrong theorem,
+  and what it finds beyond the shapes above is nothing.
+- That memory is touched in the source's order where an access moved
+  to a side is the optimizer's care and the checker's proof for each
+  artifact; no rule says it of the layout in general.
+
+### Not done
+
+- A read under a choice's OR, a store under a choice with no stop,
+  `pos.set! u`: tested, as said above.
+- An access with no test in the last stretch of a kernel (`alastOk`
+  has no form given bounds); none of the eight has one.
+- The rest of an outer turn of the sort, and `cm31BatchInv`'s
+  arithmetic: neither is a matter of bounds.
+- A tamper file for the held-out directory.
+
+### Runs
+
+Each under the watch (8 GB a process, 12 GB together, three threads
+of Lean), a process's peak and the group's. None was ended by the
+watch. Those stopped or failed come first.
+
+| run | end | seconds | process, MB | group, MB |
+|---|---|---|---|---|
+| `adder` on `sort-unique`, five times, not watched | stopped by hand at 100 to 130 s, taken for a search with no end; it is what the layout takes | | 2,267 | |
+| `adder` on seven, four at a time | `queries` stopped by hand at 25 minutes, the six others ended | 1,503 | 2,294 | 6,127 |
+| `adder` on four, five dead copies dropped first | `queries` stopped by hand at 10 minutes, the three others ended | 604 | 2,060 | 4,291 |
+| `adder` on `queries`, once on a binary a failed build had left | stopped by hand | | | |
+| `make -C tests/array check` | exit 2: `sortUnique` no longer takes `readOk`, and its tamper line asked for a mutant of it | 10 | 1,722 | 4,752 |
+| `make rerun`, four at a time | exit 2: it holds the artifacts to the last commit, and the four of `tests/array` were not committed yet; nothing else differed | 678 | 2,206 | 3,586 |
+| `adder` on `queries` at `3864048` | 0 | 420 | 2,154 | 2,154 |
+| `adder` on four, the rule as it is | 0 | 498 | 1,921 | 3,096 |
+| `adder` on the eight in place, four at a time | 0 | 494 | 1,941 | 4,960 |
+| `make lean` | 0 | 16 | 1,217 | 1,673 |
+| `tests/array` and the held-out arrays, proofs and check | 0 | 96 | 1,704 | 4,686 |
+| `make check`, two at a time | 0 | 342 | 2,785 | 3,542 |
+| `make heldout` | 0 | 53 | 116 | 125 |
+| `make -C tests/array check`, after the rerun | 0: nothing the tamper reads had changed | 12 | 11 | 13 |
+
