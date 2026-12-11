@@ -2926,3 +2926,149 @@ Under the watch, `LEAN_NUM_THREADS=3`. Killed or stopped, first:
 `make check` built the library again after `DoArr.lean` changed,
 which is its time and its group's peak. The commit of the first
 cause alone was cut from the finished files and not built by itself.
+
+## Step c-3b, first part: bounds and the accesses with no test, in the checker, 2026-12-10
+
+The step was cut where its message allowed: the checker's rules,
+their soundness and a test by hand are in; the optimizer, `GenArr`,
+the mutants of the tamper files and every measure are not. No
+artifact changed and no gas figure moved. `Lang.lean`, `Plain.lean`
+and `Evm.lean`: no line. `Check.lean`: 73 lines added after
+`aforkValOk`, none changed.
+
+### An access with no test (`Check.lean`, `Facts.lean`)
+
+`fsegOk μ c F n a b w` is `asegOk` given `F`, pairs of an index node
+and an array node. Where `astep` refuses, `farr` takes an MLOAD or an
+MSTORE at `entry j x` whose region holds an array as long as one `x`
+is given with (`givenIn`, by `sameLen`): the read is `aget a x`, the
+store leaves `aset a x y`. The tested forms stand as they were and
+are tried first, so an access with nothing given is checked as
+before.
+
+`fseg_to` is `aseg_to` with one premise more: `Within`, that each
+index given is below its array's length in the view. `store_ok`'s
+end was cut out as `region_stored` (`Region.lean`), which both
+stores use.
+
+### Bounds, and why they are sums
+
+The message's fact was `le (x c y)`, `x + c ≤ y` between two nodes.
+Three things in the functions at hand are not of that form: `layer`
+reads at `2i` and `2i + 1` below a length that is `2n`; a loop's
+index is its count less the turns left, and the count is a value of
+the view around the body, no node of it; an array's length is no
+node at all. So a bound is `l ≤ r` with each side a sum over Nat of
+quantities with coefficients and a constant (`Side`), a quantity
+(`Qty`) being a node, a literal, an array's length or a `ghost`, a
+value the view around a body fixes. A second form says a node is
+zero or is not (`sign`). There is no subtraction and no normal form.
+
+Nothing is searched for. `follows known uses l r` is given which
+known bounds to add and how many times each, and checks `l + Σ λ·rᵢ
+≤ r + Σ λ·lᵢ` quantity by quantity (`coversTs`); `follows_le` is
+its soundness. Where a bound comes from is named (`Why`, `derive`,
+`derive_sound`):
+
+| `Why` | the bound |
+|---|---|
+| `known`, `flip`, `both`, `neither` | a test the path passed (`K`), through ISZERO, AND, OR |
+| `below`, `equal`, `some` | an LT or an EQ whose sign is known; a node not zero at least 1 |
+| `num` | a number, either way |
+| `turns` | the turns left at least 1, in a turn (`ctr`) |
+| `subUp`, `subDown` | `a - b` where `b ≤ a` is owed |
+| `addUp`, `addDown`, `mulUp`, `mulDown` | a sum, a product by a number; the lower bound where it is owed a word |
+| `shrUp`, `shrDown` | a shift right by a number |
+| `made`, `long` | an array's length: the node it is made with, another array's (`sameLen`) |
+
+`owes` runs a list of them, each seeing those before; `withinOk`
+asks `x + 1 ≤ len a` of each pair by `follows`; `within_sound` gives
+`Within`.
+
+### Through a loop, a function (`ArrLoop.lean`)
+
+A loop has bounds that hold at its head (`inv`). `floop_leaves` is
+`aloop_leaves` with them: a turn is given them and owes them of the
+state it leaves, whether it goes on or stops, and the exit has them.
+
+| check | theorem | what is owed |
+|---|---|---|
+| `entryOwes` | `entry_bounds`, `enter_bounds` | each bound of `inv` read where the loop or the function is entered: a parameter is its argument, the turns left the count, a `ghost` the quantity of the caller it is said to be |
+| `roundOwes` | `round_sound` | each bound of `inv` of the next state: a parameter is the node the turn leaves, the turns left one fewer (the 1 goes to the other side) |
+| `exitOwes` | `exit_bounds` | a bound after the loop, matched against one that follows from the body's where it ends (`vias`) |
+| `backOwes` | `back_bounds` | the same after a call of a function |
+
+Two more went in for a turn whose stop is an OR, neither used yet:
+`signOf` reads an OR (not zero where a side is known so, zero where
+both are), and `areadOk` reads a state again with regions (`aunder`,
+`aread_regions`).
+
+### The test by hand (`FactsTest.lean`)
+
+155 bytes written by hand: `n` zeros, a loop that stores `i` at `i`
+and adds the entry, a second that adds the entries; neither tests an
+index. `run : Runs cd ctx.code (goal cd)` for every call, `propext`
+and `Quot.sound`. The first loop's bounds are the turns left at most
+`n`, `n` at most the length, and the `n` around it at most the
+length; the last is what says, after it, that `n` is at most the
+length of the array it leaves, which the second loop enters with.
+
+Refused there, each by `decide +kernel`, `= false`: the turn with
+nothing given, given another array, or by `asegOk`; the index owed
+without the counter's bound, with it outside a turn, or without the
+premise of its difference; the turns left as an index; the second
+loop entered with nothing known; three wrong bounds after the first
+loop; a turn that leaves another array without `long`; a bound a
+turn breaks, one false at the entry, an array made with another
+node.
+
+### What the theorems do not say, and what has no user
+
+- No artifact passes through any of this: the rules' one user is a
+  code written by hand, with no upper check after it. The rule of
+  this repository, two unrelated users and a mutant refused in a
+  tamper file for each rule, is not met yet.
+- `enter_bounds`, `backOwes` with `back_bounds`, and `aread_regions`
+  are proved and used by nothing. Of `Why`, the test takes `made`,
+  `long`, `turns`, `subUp`, `num` and `addUp`; the others are proved
+  and not taken.
+- A region's capacity is its array's length, so a store with no test
+  is owed the bound a read is. Where the index is a count of entries
+  kept so far, below a length only by the reason the count is (the
+  positions kept in `sortUnique`), the store stays tested.
+- A bound of a node that is a choice whose test is not known.
+
+### Not done: the rest of c-3b
+
+- The optimizer: which accesses a bound pays for, the certificates
+  (`Why`, `uses`), the code with no LT, MUL or masked value.
+- A stop that is an OR whose second side reads an entry (`j = 0 or
+  raw[j-1] ≤ x`): the reader's read is eager, and it is with no test
+  only if the optimizer cuts the stop in two leaves. That is the
+  shift's read, and the bar of 134 a turn.
+- `GenArr`: what a segment is given, a loop's and a function's
+  bounds, and a mutant for each rule.
+- The measures: `tests/array` beside its tested form, the sort's
+  stretch at 19 and 31, `queries` beside `SampleOnly`, the two
+  `batchInv` beside their baselines. None was run.
+
+### What was run
+
+Under the watch, `LEAN_NUM_THREADS=3`. Killed or stopped, first:
+
+- `make check`, stopped by hand after 17 s (in the Rust tests) to
+  take a sentence back out of a header, and started again.
+
+No run was killed by the watch.
+
+| command | result | time | process peak | group peak |
+|---|---|---|---|---|
+| `make lean`, before the last change to `outOk` | 37 jobs | 42 s | 1,974 MB | 2,073 MB |
+| `make check` (2 at a time) | 60 tests of `adder`, 18 directories pass | 835 s | 3,012 MB | 9,333 MB |
+| `make heldout` | passes | 251 s | 3,059 MB | 4,601 MB |
+| `make rerun` (4 at a time) | every artifact byte for byte | 593 s | 2,203 MB | 4,599 MB |
+
+`src/` did not change, so `make rerun` says only that; that no
+tamper check changed with `signOf` reading an OR is `make check`'s
+and `make heldout`'s passing. The four commits were cut from the
+finished files; the first three were not built each by itself.
