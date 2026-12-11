@@ -364,11 +364,26 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
         }
         node => node.reads(),
     };
+    // A call leaves every result of its function: where one is read the
+    // others stay, as `lower` keeps them.
+    let call_of = |id: usize| match out.nodes[id] {
+        FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) if out.loops[l as usize].count.is_none() => Some(l),
+        _ => None,
+    };
+    let mut results: HashMap<u32, Vec<u32>> = HashMap::new();
+    for id in 0..out.nodes.len() {
+        if let Some(l) = call_of(id) {
+            results.entry(l).or_default().push(id as u32);
+        }
+    }
     let mut live = vec![false; out.nodes.len()];
     let mut stack = roots.clone();
     while let Some(id) = stack.pop() {
         if !std::mem::replace(&mut live[id as usize], true) {
             stack.extend(reads(id));
+            if let Some(l) = call_of(id as usize) {
+                stack.extend(&results[&l]);
+            }
         }
     }
     let mut kept = FGraph::over(g.modulus);

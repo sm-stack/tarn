@@ -279,6 +279,9 @@ pub struct Lowered {
     /// not zero (`Body::stop`). A body with one, or that requires, keeps its
     /// choices as choices: a turn of it is laid out by its ways.
     pub stop_at: Option<u32>,
+    /// Set by the layout of a turn that branches on the stop itself
+    /// (`structured::stop_alone`): the stop is then among what is laid out.
+    pub stop_branch: bool,
 }
 
 fn model_cost(op: &LOp) -> u64 {
@@ -890,6 +893,7 @@ fn lower_graph(
         tables: g.tables.clone(),
         modulus: p,
         stop_at: None,
+        stop_branch: false,
     }
 }
 

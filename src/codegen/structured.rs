@@ -788,8 +788,21 @@ fn revert_gas(bytes: &[u8]) -> u32 {
 
 /// What the outputs reach, never following an edge of `skip`: from the
 /// branch to its taken arm (true) or to its other arm.
+/// Whether a body's stop is a choice of two numbers on a test that what
+/// the body leaves reads and no choice it leaves is made on.
+fn stop_alone(low: &Lowered) -> Option<()> {
+    let LOp::Ite(c, x, y) = low.ops[low.stop_at? as usize] else { return None };
+    let all = reach(low, &[]);
+    let number = |v: u32| matches!(low.ops[v as usize], LOp::Num(_));
+    let tested = (0..low.ops.len()).any(|id| all[id] && matches!(low.ops[id], LOp::Ite(of, ..) if of == c));
+    (!tested && all[c as usize] && number(x) && number(y)).then_some(())
+}
+
 fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
     let mut live = vec![false; low.ops.len()];
+    if let Some(stop) = low.stop_at.filter(|_| low.stop_branch) {
+        live[stop as usize] = true;
+    }
     for &o in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)) {
         live[o as usize] = true;
     }
@@ -1996,14 +2009,14 @@ fn gather<'a>(low: &'a Lowered, places: &'a Places, into: &mut BTreeMap<usize, (
 /// own memory ends, and then with its first array there. The word at
 /// address 0 is left to the reads and stores whose index is past an
 /// array's end: nothing else is kept there. The words such a kernel
-/// hashes are stored from offset 32 on (`LOp::Hash`); it may not hash
-/// parts of words, which are stored from offset 0.
+/// hashes, whole or by parts, are stored from offset 32 on (`LOp::Hash`,
+/// `hash_of`); the hashes at a computed place are not laid out for one.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     if !any_op(low, &on_array) {
         return emit_whole(low, places, opt, base);
     }
-    if any_op(low, &|op| matches!(op, LOp::HashOf(_) | LOp::HashAt(_) | LOp::HashPair(..))) {
-        return Err("a kernel that keeps arrays and hashes parts of words is not laid out: they would be stored where a read past an array's end finds zero".into());
+    if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
+        return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
     let first = emit_whole(low, places, &Options { array_base: 1 << 15, ..*opt }, base)?;
     let from = first.top.max(first.memory_end).max(32).div_ceil(32) * 32;
@@ -2997,6 +3010,19 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     // A loop of a kernel that keeps arrays starts from where each array
     // lies and how long it is besides its words: as deep, in any unit.
     let opt = &Options { deep_entry: several || opt.array_base > 0, ..*opt };
+    // A turn whose stop is a choice of numbers on a test no other choice
+    // takes (its words are all stored, none chosen) branches on the stop
+    // itself: there is no other place to leave from.
+    let branched;
+    let low = match stop_alone(low).filter(|_| turn.is_some()) {
+        Some(()) => {
+            let mut with_stop = low.clone();
+            with_stop.stop_branch = true;
+            branched = with_stop;
+            &branched
+        }
+        None => low,
+    };
     let mut b = Builder::new(low, opt);
     if let Some(frame) = turn {
         // A turn pushes its own constants, and finds its tables in memory.

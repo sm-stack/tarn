@@ -755,6 +755,10 @@ impl<'a> Builder<'a> {
     fn hash_of(&mut self, id: usize, parts: Parts, pair: Option<(u32, [u32; 5])>, ops: &mut Vec<Op>) {
         let (words, cuts) = (parts.words(), parts.cuts());
         let (start, at) = window(&cuts);
+        // In a kernel that keeps arrays, a word further on: the word at 0
+        // stays 0 (`LOp::Hash`).
+        let over = if self.array_base > 0 { 32 } else { 0 };
+        let (start, at): (usize, Vec<usize>) = (start + over, at.iter().map(|&a| a + over).collect());
         let total: usize = cuts.iter().map(|&(_, len)| len as usize).sum();
         // Calls wrote into it, and the rest was stored before them, or is
         // now where a result's store ran over it.
@@ -1351,7 +1355,71 @@ fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Opt
     if !deep {
         WORK.with(|work| work.set(work.get() + nodes.len() as u64));
     }
+    if deep && goals.is_empty() {
+        return swapped_up(start, op, need, opt, mem).into_iter().collect();
+    }
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
+}
+
+/// The operands brought up without a search. First what is missing is
+/// put on top: an immediate pushed, a value the operation reads more
+/// often than it lies, or reads for the last time but once, copied.
+/// Then each operand, the deepest first, goes to the top and from there
+/// to its place, two swaps at most. For a loop's state of more words
+/// than the search reaches in its moves; not the cheapest way. None
+/// where a value lies past a DUP16 or a SWAP16.
+fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, u16)]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    let k = op.req.len();
+    let (mut stack, mut bytes, mut cost) = (start.to_vec(), Vec::new(), 0u32);
+    for (at, &v) in op.req.iter().enumerate() {
+        if op.req[..at].contains(&v) {
+            continue;
+        }
+        if v & IMM != 0 {
+            if !stack.contains(&v) {
+                let slot = (v & !IMM) as usize;
+                let (push, gas) = match op.places.get(slot).copied().flatten() {
+                    Some(place) => ([push_bytes(U256::from(place)), vec![0x51]].concat(), if place == 0 { 5 } else { 6 }),
+                    None => push_const(op.imms[slot], opt.runs),
+                };
+                stack.push(v);
+                bytes.extend(push);
+                cost += gas;
+            }
+            continue;
+        }
+        let read = op.req.iter().filter(|&&r| r == v).count();
+        let kept = mem.iter().any(|&(held, _)| held == v);
+        let wanted = read + usize::from(need[v as usize] as usize > read && !kept);
+        while stack.iter().filter(|&&s| s == v).count() < wanted {
+            let depth = stack.len() - stack.iter().rposition(|&s| s == v)?;
+            if depth > 16 {
+                return None;
+            }
+            stack.push(v);
+            bytes.push(0x7f + depth as u8);
+            cost += 3;
+        }
+    }
+    let len = stack.len();
+    if len < k || len > 17 {
+        return None;
+    }
+    for (at, &v) in (len - k..len).zip(&op.req) {
+        if stack[at] == v {
+            continue;
+        }
+        // The copy nearest the top that is in no place already filled.
+        let from = (0..len).rev().find(|&i| stack[i] == v && !(len - k..at).contains(&i))?;
+        for other in [from, at] {
+            if other != len - 1 {
+                stack.swap(len - 1, other);
+                bytes.push(0x8f + (len - 1 - other) as u8);
+                cost += 3;
+            }
+        }
+    }
+    (matches(&stack, op) && legal(&stack, op, need, mem)).then_some((stack, cost, bytes))
 }
 
 /// Swaps and pops that bring the stack to a layout accepted by `done`: the
@@ -1898,4 +1966,62 @@ pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emi
     let beam = run(&suffix, vec![state], &mut need, b.p, opt)?;
     let winner = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
     Ok(finish(winner, low.outputs.len(), &table, patch, ((dest + table.len()) / 32) as u64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An operation that reads `req`, the deepest first, and leaves nothing.
+    fn reads(req: Vec<u32>, imms: Vec<U256>) -> Op {
+        Op { req, imms, commutes: false, result: None, tail: Vec::new(), gas: 0, wit: None, places: Vec::new(), more: Vec::new(), call: None }
+    }
+
+    #[test]
+    fn operands_past_the_search_are_swapped_up_two_swaps_each() {
+        // Arrange: eight values in the stack's order turned round, each
+        // read once and not after.
+        let op = reads((0..8).collect(), Vec::new());
+        let start: Vec<u32> = (0..8).rev().collect();
+        let need = vec![1; 8];
+
+        // Act
+        let (stack, cost, bytes) = swapped_up(&start, &op, &need, &Options::default(), &[]).expect("an arrangement");
+
+        // Assert: the operands in their order, by swaps alone.
+        assert_eq!(stack, op.req);
+        assert!(bytes.iter().all(|b| (0x90..=0x9f).contains(b)));
+        assert_eq!(cost as usize, 3 * bytes.len());
+    }
+
+    #[test]
+    fn an_operand_read_twice_and_one_needed_later_are_copied_first() {
+        // Arrange: value 0 read twice, value 1 read once here and once
+        // more later, and an immediate not yet on the stack.
+        let op = reads(vec![0, 1, 0, IMM], vec![U256::from(7)]);
+        let need = vec![2, 2];
+
+        // Act
+        let (stack, _, bytes) = swapped_up(&[1, 0], &op, &need, &Options::default(), &[]).expect("an arrangement");
+
+        // Assert: a copy of 1 is left under the operands, and the code
+        // has two DUPs and the PUSH.
+        assert_eq!(stack, vec![1, 0, 1, 0, IMM]);
+        assert_eq!(bytes.iter().filter(|b| (0x80..=0x8f).contains(*b)).count(), 2);
+        assert!(bytes.windows(2).any(|w| w == [0x60, 7]));
+    }
+
+    #[test]
+    fn a_value_past_the_sixteenth_place_is_not_swapped_up() {
+        // Arrange: value 0 read twice, its one copy seventeen deep.
+        let op = reads(vec![0, 0], Vec::new());
+        let start: Vec<u32> = (0..17).collect();
+        let need = vec![2; 17];
+
+        // Act
+        let found = swapped_up(&start, &op, &need, &Options::default(), &[]);
+
+        // Assert
+        assert!(found.is_none());
+    }
 }
