@@ -2,73 +2,82 @@ B
 WV 0
 WV 1
 WV 2
-WV 3
-AV 0
-wsub 0 3
-U 20
-wmul 6 5
-wadd 1 7
-read 8
-U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-wmulmod 2 9 10
-aset 4 5 2
-AN 12
-N 0 1 11
-B
-WV 0
-WV 1
-WV 2
 U 1
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 AV 0
 D 2 3
+E 6 3
 wmulmod 1 0 4
-T 6 7 1
+T 7 8 1
 wmulmod 0 0 4
 shrby 3 2
+U 0
 AN 5
-N 9 8 10
+N 10 9 11
 B
 WV 0
+WV 1
 AV 0
 U 1
-U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffffff
 U fe
-XL 1 4 w 1 0 2 3 | 1
-XL 1 4 a 0 0 2 3 | 1
-AN 6
-N 5
+XL 0 4 a 0 0 3 1 | 2
+XL 0 4 w 1 0 3 1 | 2
+AN 5
+N 6
+B
+WV 0
+WV 1
+WV 2
+AV 0
+wsub 1 2
+aset 3 4 0
+U 20
+wmul 6 4
+U 44
+wadd 8 7
+read 9
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+wmulmod 0 10 11
+U 0
+AN 5
+N 12 1
 B
 WV 0
 WV 1
 WV 2
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 AV 0
+wsub 1 2
 U 1
-wsub 2 5
+wsub 1 6
+wsub 7 5
+aget 4 8
+wmulmod 0 9 3
+aset 4 8 10
 U 20
-wmul 7 6
-wadd 0 8
-read 9
-aget 4 6
-wmulmod 1 11 3
-wmulmod 1 10 3
-aset 4 6 12
-AN 14
-N 0 13
+wmul 12 8
+U 44
+wadd 14 13
+read 15
+wmulmod 0 16 3
+U 0
+AN 11
+N 17 1
 W 36
 U 0
-U 44
 U 100000000
-S 0 3
+S 0 2
 anew 0 1
 U 1
-XL 0 0 w 2 0 2 6 | 5
-XL 0 0 a 0 0 2 6 | 5
-xcall 2 w 0 7 | 8
-xcall 2 a 0 7 | 8
-XL 3 0 a 0 2 9 | 10
-alen 11
-harr 11 1 12 32
-O 13
-Q 4
+XL 2 0 w 0 5 0 | 4
+XL 2 0 a 0 5 0 | 4
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593efffffff
+xcall 1 w 0 6 8 | 7
+xcall 1 a 0 6 8 | 7
+XL 3 0 w 0 9 0 | 10
+XL 3 0 a 0 9 0 | 10
+alen 12
+harr 12 1 13 32
+W 4
+O 14
+Q 3
