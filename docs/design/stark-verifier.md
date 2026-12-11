@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 378.3, built by the default search and not proved (d-2 and d-2b, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 372.8, built by the default search and not proved (d-2 to d-2c, 2026-12-11; 536.3 in d-1); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -2282,6 +2282,145 @@ which is the wrapper's and not the build's: 148 s, peak not known.
 | the last binary: `tests/array`'s four | 0 | 49 | 1,151 MB | 1,846 MB |
 | the last binary: `queries` | 0 | 58 | 1,349 MB | 1,352 MB |
 | the last binary: `make rerun`, control and do | 0 | 69 | 661 MB | 684 MB |
+
+## Dead copies dropped toward where the sides meet (d-2c), 2026-12-11
+
+`src/codegen.rs` and `src/codegen/structured.rs` alone; nothing of
+`formal/`, no committed artifact written, no line of a plan new.
+Nothing is proved here.
+
+### What the join cost, found again
+
+d-2b said the settling of the way that is no pair came of the first
+side fixing where the sides meet. The stacks that arrive, printed,
+say otherwise. Where the sides of the layer's turn meet:
+
+- the pair's side comes first with `7 5 8 6 3 44 1 40 60 14 17x 42`
+  (`x`: nothing reads it) and leaves `7 5 8 6 3 44 1 40 60 14 42`;
+- the other comes with `7 5 8 6 3 2x 1 0x 60 14 16x 42 44 40 18x`.
+  Words 44 and 40 are two of the state: the pair leaves them as
+  they were, in their places; this side computed them anew, on top,
+  and the old ones lie dead where the new are wanted.
+
+Four dead copies, one on top: a POP, and for each of the other
+three a swap and a POP, 17 gas, is the least any layout to meet in
+costs this side, and with the new word swapped into the old one's
+place that is also all it takes to be in the pair's layout. The
+pair's side has one dead copy under its top: 5 gas, its least. So
+no other choice of where to meet is cheaper for either side, and
+the choice was left as it is. What cost the 6 gas more was
+`dropping_first`: with three dead copies in a stack of twelve it
+drops them the shallowest first, before any search (the search does
+not reach that far), and each swap then put on top whatever lay
+there: `POP SWAP3 POP SWAP5 POP SWAP6 POP`, and two swaps to put
+right the three words that had so changed places.
+
+### The change
+
+`cleared_toward` (`codegen.rs`): the copies are dropped as before,
+but where the value on top is one the layout wants at a place a
+dead copy now holds, that copy is the one swapped up and dropped.
+The stack is laid beside the layout from the bottom to find those
+places. `dropping_first` takes a layout where it is known whole
+(where sides meet, where a turn that leaves goes out, where a turn
+or a function ends), tries both ways of dropping, and keeps the
+cheaper; where one is as cheap and already there, no search is
+made. It is asked only where `dropping_first` already dropped
+first: a kernel that keeps arrays, with five dead copies or three
+in a stack of twelve. A search that failed after the plain dropping
+may now be answered, so more layouts of a loop get a price.
+
+Tests (`make test`: 84 of the library pass, two new): the three
+words computed anew go into the places of the old for one swap
+each, where the plain dropping leaves three out of place for the
+same price; and with no value above wanted at a dead copy's place
+the dropping is the plain one.
+
+### Measured
+
+`make -C .context/heldout/stwo/merkle turn`; the probe by the
+default search, 397 bytes (401).
+
+| A turn | even | odd | pairs | the mix |
+|---|---|---|---|---|
+| `LayerOnly` (solc) | 446.9 | 431.9 | 363.0 | 434.1 |
+| `hot/merkle-jump.hex`, the bar | 348.1 | 335.1 | 291.0 | 337.4 |
+| `hot/merkle-select.hex` | 399.0 | 399.0 | 399.0 | 399.0 |
+| the probe in d-2b | 367.9 | 377.9 | 427.0 | 378.3 |
+| the probe now (not the source, not proved) | 361.9 | 371.9 | 427.0: unchanged, loses to solc and to both hand codes | 372.8: loses to the bar by 35 |
+
+`evmrun diff` against `LayerOnly`, `in:out/rand.txt`: 3,000 calls
+agree, mean gas 10,655 (10,775 in d-2b; solc 10,418, so the whole
+call still loses by 2.3%: the setup, not the turn). `evmrun cost`:
+the model agrees, 889.
+
+A turn's instructions (`tools/one-turn.pl`, `even-48.txt` and
+`pairs-48.txt`):
+
+| | LT | MUL | SHL | MLOAD | MSTORE | KECCAK256 | JUMPI | JUMP | DUP | SWAP | POP | gas |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| even, d-2b | 2 | 0 | 3 | 3 | 4 | 1 | 5 | 1 | 22 | 13 | 4 | 369 |
+| even, now | 2 | 0 | 3 | 3 | 4 | 1 | 5 | 1 | 22 | 11 | 4 | 363 |
+| `merkle-jump`, even | 3 | 0 | 2 | 3 | 4 | 1 | 5 | 2 | 15 | 9 | 1 | 349 |
+| pairs, d-2b and now | 2 | 0 | 3 | 4 | 6 | 2 | 5 | 0 | 23 | 12 | 3 | 427 |
+
+The end of the way that is no pair was `POP SWAP3 POP SWAP5 POP
+SWAP6 POP SWAP3 SWAP5 PUSH2 JUMP` and is `POP SWAP6 POP SWAP7 POP
+SWAP1 POP PUSH2 JUMP`. The pair's way has the same instructions as
+before.
+
+| Build (`adder lean`, to `/tmp/adder-dx/d2c`) | d-2b | Now | Process peak | Group peak | Output |
+|---|---|---|---|---|---|
+| the Merkle probe, default search | 42 s | 52 s | 1,548 MB | 1,550 MB | 397 bytes, a turn 6 gas cheaper |
+| `tests/array`'s four, side by side | 49 s | 56 s | 1,136 MB | 1,881 MB | the bytes of d-2b, all four |
+| held-out `queries` and `cm31`, side by side | 58 s (`queries` alone) | 63 s (`queries` 62, `cm31` 14) | 1,483 MB | 2,166 MB | `cm31` the stored bytes; `queries` 771 bytes (773) |
+| `make rerun DIRS="tests/control tests/do"` | 69 s | 72 s | 689 MB | 714 MB | every artifact byte for byte |
+
+- `queries`: the model's costlier path is 1,509 as before; a turn
+  of one loop is 744 (746) and one side of a branch saves 6 more.
+  `evmrun diff` against `SampleOnly`: all agree, mean gas 24,798
+  (24,804), 30,548 (30,554), 50,763 (50,769), 30,375 (30,380);
+  `evmrun cost` agrees. No way is dearer in the model's file.
+- The builds are slower by 5 to 10 s: two ways of dropping are
+  priced where there was one, and layouts that had no price have
+  one. `sort-unique` is as in d-2b: 1 gas under its committed
+  artifact, for the reason given there.
+
+### What is left at the join
+
+Not the layout: the dead copies themselves, 22 gas on the way that
+is no pair and 5 on the pair's.
+
+- A word of the state one side changes and the other keeps (two
+  here): the new value is computed from a copy, on top, and the old
+  one dropped for a swap and a POP, 5 gas each. Changed in place it
+  would cost nothing; the scheduler copies because the old value is
+  still read after.
+- A value computed before the branch that one side alone reads
+  (16 or 17, one on each way): 5 gas where it is dropped.
+- What the second test of the cut read (18): a POP.
+
+These are the scheduler's and the regions', not the join's, and
+belong with the block two arms share (d-2d).
+
+### The runs
+
+None was killed or stopped; all under the watch.
+
+| Run | Exit | Seconds | Process peak | Group peak |
+|---|---|---|---|---|
+| the probe, `--shapes 0`, arriving stacks printed (twice) | 0 | 2, 2 | 143 MB | 146 MB |
+| the probe, the copy sought by where it would end | 0 | 45 | 1,503 MB | 1,506 MB |
+| the probe, the stack laid beside the layout | 0 | 52 | 1,474 MB | 1,475 MB |
+| the probe, no search where the answer is known | 0 | 51 | 1,513 MB | 1,515 MB |
+| `tests/array`'s four | 0 | 56 | 1,136 MB | 1,881 MB |
+| `queries` and `cm31` | 0 | 63 | 1,483 MB | 2,166 MB |
+| `make rerun`, control and do | 0 | 72 | 689 MB | 714 MB |
+| the last binary: the probe | 0 | 52 | 1,548 MB | 1,550 MB |
+
+The array tests and the held-out two were built by the binary
+before the unit tests were added, which changed no line outside
+them; the probe and the rerun are of the last.
 
 ## The first design, as it was written
 
