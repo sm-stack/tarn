@@ -1504,6 +1504,53 @@ fn cleared(start: &[u32], need: &[u32]) -> (Vec<u32>, u32, Vec<u8>) {
     (stack, cost, bytes)
 }
 
+/// `cleared`, toward a layout the stack is to come to: where the value
+/// on top is read later and the place it has in `layout` is now held
+/// by a copy nothing reads, the two are swapped and the copy dropped,
+/// so that the value lies where it is wanted for the one swap that
+/// dropping the copy takes anyway. A value a side of a branch computes
+/// for a word the other side leaves as it was comes so into the word's
+/// place. Else the shallowest such copy is dropped, as in `cleared`.
+fn cleared_toward(start: &[u32], need: &[u32], layout: &[u32]) -> (Vec<u32>, u32, Vec<u8>) {
+    let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0, Vec::new());
+    loop {
+        let dead = |at: usize| {
+            let v = stack[at];
+            v & IMM == 0 && (need[v as usize] == 0 || stack[..at].contains(&v))
+        };
+        let len = stack.len();
+        // The stack beside the layout, from the bottom: a value that
+        // stays lies where the layout has it; a copy nothing reads
+        // holds the place of the layout's next value where that one
+        // lies above it, and is else only in the way.
+        let (mut wanted, mut next) = (vec![None; len], 0);
+        for at in 0..len {
+            let Some(&want) = layout.get(next) else { break };
+            if stack[at] == want && !dead(at) {
+                next += 1;
+            } else if dead(at) {
+                if (at + 1..len).any(|above| stack[above] == want && !dead(above)) {
+                    wanted[at] = Some(want);
+                    next += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let home = (1..len.min(17)).find(|&depth| !dead(len - 1) && wanted[len - 1 - depth] == Some(stack[len - 1]));
+        let Some(depth) = home.or_else(|| (0..len.min(17)).find(|&depth| dead(len - 1 - depth))) else { break };
+        if depth > 0 {
+            stack.swap(len - 1, len - 1 - depth);
+            bytes.push(0x8f + depth as u8);
+            cost += 3;
+        }
+        stack.pop();
+        bytes.push(0x50);
+        cost += 2;
+    }
+    (stack, cost, bytes)
+}
+
 fn settle_search(start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
     let mut nodes = vec![Search { stack: start.to_vec(), cost: 0, parent: usize::MAX, step: vec![] }];
     let mut seen: HashSet<Vec<u32>> = HashSet::new();
@@ -2054,6 +2101,44 @@ mod tests {
         assert_eq!(stack, vec![1, 0, 1, 0, IMM]);
         assert_eq!(bytes.iter().filter(|b| (0x80..=0x8f).contains(*b)).count(), 2);
         assert!(bytes.windows(2).any(|w| w == [0x60, 7]));
+    }
+
+    #[test]
+    fn a_value_on_top_takes_the_place_of_the_dead_copy_that_holds_its_own() {
+        // Arrange: where two sides of a branch meet, words 3 and 5 as
+        // one side left them and 7 computed; the other side computed
+        // all three anew (6, 7, 8 on top), so that the old 0 and 2
+        // and a value 4 only the first side read are dead.
+        let layout = [7, 1, 8, 9, 6];
+        let start = [0, 1, 2, 9, 4, 6, 7, 8];
+        let mut need = vec![1; 10];
+        [0, 2, 4].iter().for_each(|&dead: &usize| need[dead] = 0);
+
+        // Act
+        let aimed = cleared_toward(&start, &need, &layout);
+        let plain = cleared(&start, &need);
+
+        // Assert: each dead copy goes for one swap and one pop, and the
+        // stack is then the layout; dropped the shallowest first, the
+        // same swaps leave three words out of place.
+        assert_eq!(aimed.0, layout);
+        assert_eq!(aimed.1, 15);
+        assert_eq!(aimed.2, vec![0x94, 0x50, 0x95, 0x50, 0x90, 0x50]);
+        assert_eq!(plain.1, 15);
+        assert_ne!(plain.0, layout);
+    }
+
+    #[test]
+    fn a_dead_copy_no_value_above_is_wanted_at_is_dropped_as_before() {
+        // Arrange: nothing of the layout lies above the dead copies.
+        let start = [0, 1, 2, 3];
+        let need = vec![0, 1, 0, 1];
+
+        // Act
+        let aimed = cleared_toward(&start, &need, &[1, 3]);
+
+        // Assert
+        assert_eq!(aimed, cleared(&start, &need));
     }
 
     #[test]

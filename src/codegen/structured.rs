@@ -1045,9 +1045,9 @@ impl<'a> Emitter<'a> {
     /// Schedule `ops` from `at`, then swaps and pops to a layout `done` accepts:
     /// of the schedules the search ends with, the cheapest once it is there,
     /// which need not be the cheapest before.
-    fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
+    fn run_to(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
         if ops.is_empty() {
-            return self.settle(at, need, done);
+            return self.settle(at, need, done, toward);
         }
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top }], need, self.p, opt, false)?;
@@ -1055,7 +1055,7 @@ impl<'a> Emitter<'a> {
         let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
         for state in std::iter::once(first).chain(&beam) {
-            let Some((stack, cost, bytes)) = self.dropping_first(&state.stack, need, &done) else { continue };
+            let Some((stack, cost, bytes)) = self.dropping_first(&state.stack, need, &done, toward) else { continue };
             if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
                 best = Some((state.cost + cost, state, stack, bytes));
             }
@@ -1069,8 +1069,8 @@ impl<'a> Emitter<'a> {
     }
 
     /// Swaps and pops from `at` to a layout `done` accepts.
-    fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool) -> Result<At, String> {
-        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
+    fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
+        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
         Ok(At { stack, cost: at.cost + cost })
@@ -1083,13 +1083,30 @@ impl<'a> Emitter<'a> {
     /// five or more, or three in a stack of twelve, are dropped first,
     /// one at a time, and the search starts from what is left. Fewer are
     /// left to the search, which drops them for less where it ends.
-    fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    /// Where the layout to come to is known whole (`toward`: where the
+    /// sides of a branch meet, where a turn ends), the copies are also
+    /// dropped toward it (`cleared_toward`), and the cheaper of the two
+    /// is kept.
+    fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Option<(Vec<u32>, u32, Vec<u8>)> {
         let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
         if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
-            let (stack, cost, mut bytes) = cleared(start, need);
-            if let Some((stack, more, rest)) = settle_search(&stack, need, done) {
+            let then = |(stack, cost, mut bytes): (Vec<u32>, u32, Vec<u8>)| {
+                let (stack, more, rest) = settle_search(&stack, need, done)?;
                 bytes.extend(rest);
-                return Some((stack, cost + more, bytes));
+                Some((stack, cost + more, bytes))
+            };
+            // No search where its answer is known: the two the same, or
+            // the one already there for no more than the other's drops.
+            let plain = cleared(start, need);
+            let aimed = toward.map(|layout| cleared_toward(start, need, layout)).filter(|aimed| *aimed != plain);
+            if let Some(aimed) = aimed.as_ref().filter(|aimed| aimed.1 <= plain.1 && done(&aimed.0)) {
+                return Some(aimed.clone());
+            }
+            let (plain, aimed) = (then(plain), aimed.and_then(then));
+            match (plain, aimed) {
+                (Some(plain), Some(aimed)) => return Some(if aimed.1 < plain.1 { aimed } else { plain }),
+                (Some(found), None) | (None, Some(found)) => return Some(found),
+                (None, None) => {}
             }
         }
         settle(start, need, done)
@@ -1267,7 +1284,7 @@ impl<'a> Emitter<'a> {
         // only p, constants and calldata words may stay under the state.
         let alive = need.clone();
         let clean = |stack: &[u32]| stack.iter().all(|&v| alive[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
-        let at = self.settle(at, &alive, clean)?;
+        let at = self.settle(at, &alive, clean, None)?;
         // Each table of the body into memory: its words up to the mask, entry 0 first.
         let mut copied = 0;
         for (t, &(place, words)) in self.tables[l].clone().iter().enumerate() {
@@ -1319,7 +1336,7 @@ impl<'a> Emitter<'a> {
             top.iter().for_each(|&v| alive[v as usize] += 1);
             let under = at.stack.len();
             let with: Vec<u32> = at.stack.iter().chain(&top).copied().collect();
-            let at = self.settle(At { stack: with, cost: at.cost }, &alive, |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]))?;
+            let at = self.settle(At { stack: with, cost: at.cost }, &alive, |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]), None)?;
             At { stack: at.stack[..under].to_vec(), cost: at.cost }
         };
         if let (LOp::Word(offset), true) = (self.low.ops[count as usize], on_top) {
@@ -1411,7 +1428,7 @@ impl<'a> Emitter<'a> {
             }
             self.in_body = true;
             let back = layout(&ids.out, ids.ctr2);
-            let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()));
+            let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), None);
             self.in_body = false;
             let turned = turned?;
             self.cut("BODY");
@@ -1491,7 +1508,7 @@ impl<'a> Emitter<'a> {
             true => vec![start],
             false => run_with(&ops, vec![start], &mut reads, self.p, &self.body_opt, false)?,
         };
-        let least = beam.iter().filter_map(|state| self.dropping_first(&state.stack, &reads, &done).map(|(_, cost, _)| state.cost + cost)).min();
+        let least = beam.iter().filter_map(|state| self.dropping_first(&state.stack, &reads, &done, None).map(|(_, cost, _)| state.cost + cost)).min();
         Ok(least.ok_or("no swaps and pops reach the stack layout a branch or loop needs")? + 18)
     }
 
@@ -1505,7 +1522,7 @@ impl<'a> Emitter<'a> {
                 // p was kept for every turn of the loops: now it is read by
                 // what is left, and then dropped.
                 need[self.p as usize] = pending.iter().flat_map(|op| op.values()).filter(|&v| v == self.p).count() as u32 + self.keeps_p as u32;
-                self.run_to(&pending, at, need, |stack| stack == layout)
+                self.run_to(&pending, at, need, |stack| stack == layout, Some(layout))
             }
             None => self.run(&pending, at, need),
         }
@@ -1841,7 +1858,7 @@ impl<'a> Emitter<'a> {
         }
         last.extend(ends);
         let there = self.run(&last, there, &mut need_gone)?;
-        let there = self.settle(there, &need_gone, |stack| stack == &exit.layout[..])?;
+        let there = self.settle(there, &need_gone, |stack| stack == &exit.layout[..], Some(&exit.layout))?;
         self.push_label(exit.label);
         self.code.push(0x56);
         self.steps += 1;
@@ -2111,13 +2128,13 @@ impl<'a> Emitter<'a> {
             None => {
                 let after = need.clone();
                 let clean = |stack: &[u32]| stack.iter().all(|&v| after[v as usize] > 0 && stack.iter().filter(|&&s| s == v).count() == 1);
-                let at = self.settle(at, &after, clean)?;
+                let at = self.settle(at, &after, clean, None)?;
                 (join.meet, join.after) = (Some(at.stack.clone()), after);
                 at
             }
             Some(meet) => {
                 assert_eq!(*need, join.after, "the sides of a branch leave different reads ahead");
-                self.settle(at, need, |stack| stack == &meet[..])?
+                self.settle(at, need, |stack| stack == &meet[..], Some(&meet))?
             }
         };
         let mut cost = at.cost;
