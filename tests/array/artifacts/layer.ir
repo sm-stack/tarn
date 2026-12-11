@@ -10,14 +10,11 @@ wmul 6 5
 U 44
 wadd 8 7
 read 9
-S 5 2
 U 5
-shlby 12 5
-wadd 1 13
-wmul 11 14
-wmul 11 10
-mstore 15 16 1
-N 0 17 2
+shlby 11 5
+wadd 1 12
+mstore 13 10 1
+N 0 14 2
 B
 WV 0
 WV 1
@@ -29,27 +26,20 @@ WV 5
 wsub 0 6
 U 2
 wmul 8 7
-S 9 4
 U 5
-shlby 11 9
-wadd 2 12
-wmul 10 13
-mload 14
+shlby 10 9
+wadd 2 11
+mload 12
 U 1
-wadd 9 16
-S 17 4
-shlby 11 17
-wadd 2 19
-wmul 18 20
-mload 21
-keccak 15 22
-S 7 3
-shlby 11 7
-wadd 1 25
-wmul 24 26
-wmul 24 23
-mstore 27 28 1
-N 0 29 2 3 4
+wadd 9 14
+shlby 10 15
+wadd 2 16
+mload 17
+keccak 13 18
+shlby 10 7
+wadd 1 20
+mstore 21 19 1
+N 0 22 2 3 4
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 W 36
 U 100000000

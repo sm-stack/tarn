@@ -10,9 +10,10 @@
 # after a loop that only reads it.
 # A test of the reader of such functions (`DoArr.lean`, `ArrPlain.lean`),
 # of the rules for regions (`formal/Adder/Region.lean`, `ArrLoop.lean`,
-# `carr` in `Check.lean`), of the upper check of a kernel that keeps
-# arrays (`RefineArr.lean`) and of the generator for both (`GenArr.lean`),
-# not an example.
+# `carr` in `Check.lean`), of the bounds an entry is read or written
+# under with no test of its index (`Facts.lean`, found by `src/bounds.rs`),
+# of the upper check of a kernel that keeps arrays (`RefineArr.lean`) and
+# of the generator for all of it (`GenArr.lean`), not an example.
 #
 # check   Lean proofs, tamper rejection, the EVM comparison and the cost
 #         model.
@@ -35,10 +36,16 @@ KERNELS := sort-unique layer batch-inv run-max
 BASE    := baseline/out-r500/Array.sol
 # The rules every one of the four takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk aforkOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
+# An entry read or written with no test, and the bounds that pay for it,
+# through a loop: every one of the four.
+BOUNDS  := fsegOk withinOk entryOwes roundOwes exitOwes
 # A store under a choice and a loop that stops: `sortUnique`, `runMax`.
-CHOICE  := ctest "an address under a choice's test" "a word to store under a choice's test" "a store under a choice" aleaveOk readOk signOf achooseOk
-# A function: `sortUnique`, `batchInv`.
-CALL    := aenterOk abackOk
+# The end of a turn is read again by `readOk` in `runMax`, and with its
+# regions by `areadOk` in `sortUnique`, whose stop is tested a side at a
+# time and whose store is made past both.
+CHOICE  := ctest "an address under a choice's test" "a word to store under a choice's test" "a store under a choice" aleaveOk signOf achooseOk
+# A function, and the bounds it gives back: `sortUnique`, `batchInv`.
+CALL    := aenterOk abackOk backOwes
 # A second region after one whose length is no literal: `sortUnique`, `layer`.
 SECOND  := "the end of a region, where the next starts"
 # The upper check, of every one: a node under the map, what a body keeps
@@ -73,10 +80,10 @@ lean:
 # refuses each again.
 tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
-	$(call TAMPERED,sort-unique) $(CHOICE) $(CALL) $(SECOND) rootOf swapOk
-	$(call TAMPERED,layer) $(SECOND)
-	$(call TAMPERED,batch-inv) $(CALL) achooseOk
-	$(call TAMPERED,run-max) $(CHOICE) mergeOk
+	$(call TAMPERED,sort-unique) $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) rootOf swapOk areadOk
+	$(call TAMPERED,layer) $(BOUNDS) $(SECOND)
+	$(call TAMPERED,batch-inv) $(BOUNDS) $(CALL) achooseOk
+	$(call TAMPERED,run-max) $(BOUNDS) $(CHOICE) mergeOk readOk
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said

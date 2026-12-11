@@ -1,14 +1,15 @@
-gas 1172
+gas 1026
 memory 6
 grows
-hash 452
-turn 97 99
-turn 191 382
-turn 293 151
-turn 445 216
-turn 564 172
+hash 425
+turn 89 71
+turn 172 292
+turn 270 137
+turn 418 202
+turn 521 121
 revert 14 28 4
-side 242 0 2
-revert 305 813 4
-side 390 0 2
-side 521 179 0
+side 219 0 2
+revert 282 681 4
+side 363 0 2
+side 454 198 0
+side 473 142 0

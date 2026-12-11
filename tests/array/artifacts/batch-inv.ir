@@ -6,21 +6,18 @@ WV 3
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 WV 4
 wsub 1 5
-S 6 3
 U 5
-shlby 8 6
-wadd 2 9
-wmul 7 10
-wmul 7 0
-mstore 11 12 2
+shlby 7 6
+wadd 2 8
+mstore 9 0 2
 U 20
-wmul 14 6
+wmul 11 6
 U 44
-wadd 16 15
-read 17
+wadd 13 12
+read 14
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-wmulmod 0 18 19
-N 20 1 13 3
+wmulmod 0 15 16
+N 17 1 10 3
 B
 WV 0
 WV 1
@@ -63,22 +60,19 @@ wsub 1 5
 U 1
 wsub 1 8
 wsub 9 7
-S 10 3
 U 5
-shlby 12 10
-wadd 2 13
-wmul 11 14
-mload 15
-wmulmod 0 16 6
-wmul 11 17
-mstore 15 18 2
+shlby 11 10
+wadd 2 12
+mload 13
+wmulmod 0 14 6
+mstore 13 15 2
 U 20
-wmul 20 10
+wmul 17 10
 U 44
-wadd 22 21
-read 23
-wmulmod 0 24 6
-N 25 1 19 3
+wadd 19 18
+read 20
+wmulmod 0 21 6
+N 22 1 16 3
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 W 36
 U 100000000

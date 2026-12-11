@@ -10,14 +10,11 @@ wmul 6 5
 U 44
 wadd 8 7
 read 9
-S 5 2
 U 5
-shlby 12 5
-wadd 1 13
-wmul 11 14
-wmul 11 10
-mstore 15 16 1
-N 0 17 2
+shlby 11 5
+wadd 1 12
+mstore 13 10 1
+N 0 14 2
 B
 WV 0
 WV 1
@@ -27,29 +24,25 @@ U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 U 0
 U 1
 wsub 0 6
-S 7 3
 U 5
-shlby 9 7
-wadd 2 10
-wmul 8 11
-mload 12
+shlby 8 7
+wadd 2 9
+mload 10
 S 5 0
+Z 12
+S 1 11
 Z 14
-S 1 13
-Z 16
-or 15 17
-Z 18
-S 0 3
-shlby 9 0
-wadd 2 21
-D 19 20
-wmul 23 22
-wmul 23 13
-mstore 24 25 2
-T 18 6 5
-T 18 0 7
-stop 27
-N 28 1 26 3
+shlby 8 0
+wadd 2 16
+mstore 17 11 2
+T 15 2 18
+T 13 2 19
+T 15 6 5
+T 13 6 21
+T 15 0 7
+T 13 0 23
+stop 22
+N 24 1 20 3
 B
 WV 0
 WV 1
@@ -68,22 +61,17 @@ WV 2
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 WV 3
 wsub 0 4
-S 5 2
 U 5
-shlby 7 5
-wadd 1 8
-wmul 6 9
-mload 10
-wcall 2 0 5 11 1 2
-wcall 2 1 5 11 1 2
-wcall 2 2 5 11 1 2
-S 12 14
-shlby 7 12
-wadd 13 16
-wmul 15 17
-wmul 15 11
-mstore 18 19 13
-N 0 20 14
+shlby 6 5
+wadd 1 7
+mload 8
+wcall 2 0 5 9 1 2
+wcall 2 1 5 9 1 2
+wcall 2 2 5 9 1 2
+shlby 6 10
+wadd 11 13
+mstore 14 9 11
+N 0 15 12
 B
 WV 0
 WV 1
@@ -93,25 +81,23 @@ U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 WV 4
 U 1
 wsub 1 5
-S 7 3
 U 5
-shlby 9 7
-wadd 2 10
-wmul 8 11
-mload 12
+shlby 8 7
+wadd 2 9
+mload 10
 wsub 7 6
-S 14 3
-shlby 9 14
-wadd 2 16
-wmul 15 17
-mload 18
+S 12 3
+shlby 8 12
+wadd 2 14
+wmul 13 15
+mload 16
 Z 7
-E 13 19
-Z 21
-or 20 22
+E 11 17
+Z 19
+or 18 20
 wadd 0 6
-T 23 24 0
-N 25 1 2 3
+T 21 22 0
+N 23 1 2 3
 B
 WV 0
 WV 1
@@ -123,32 +109,30 @@ U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 WV 6
 U 1
 wsub 1 7
-S 9 5
 U 5
-shlby 11 9
-wadd 3 12
-wmul 10 13
-mload 14
+shlby 10 9
+wadd 3 11
+mload 12
 wsub 9 8
-S 16 5
-shlby 11 16
-wadd 3 18
-wmul 17 19
-mload 20
+S 14 5
+shlby 10 14
+wadd 3 16
+wmul 15 17
+mload 18
 Z 9
-E 15 21
-Z 23
-or 22 24
+E 13 19
+Z 21
+or 20 22
 S 0 4
-shlby 11 0
-wadd 2 27
-D 25 26
-wmul 29 28
-wmul 29 15
-mstore 30 31 2
+shlby 10 0
+wadd 2 25
+D 23 24
+wmul 27 26
+wmul 27 13
+mstore 28 29 2
 wadd 0 8
-T 25 33 0
-N 34 1 32 3 4 5
+T 23 31 0
+N 32 1 30 3 4 5
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 W 36
 U 0
