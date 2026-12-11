@@ -679,3 +679,11 @@ do with it is in `control-flow.md` (a loop the code leaves).
   other), `mixUntil` (a call and a hash in the turn).
 - Lines: `Do.lean` 1,010 more (2,745), `Read.lean` 123, `ReadTest.lean`
   54; the test 76, its Solidity 43, its inputs 70, its statements 54.
+
+## A function that keeps arrays, 2026-12-10
+
+`plain_kernel f` reads a function of `May (List Nat)` that keeps an
+`Array Nat` as an `Ap` (`DoArr.lean`) and proves `f.outcome` by
+`arr_plain` (`ArrPlain.lean`). What is read, what is not, the figures
+and the gaps: `control-flow.md`, step c-3a. `Read.lean`'s header has
+the forms.

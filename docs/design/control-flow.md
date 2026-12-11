@@ -2597,3 +2597,180 @@ branch that leaves, above).
 `make check` ran before `RefineArrTest.lean` lost its import of the
 generator (a map it now builds itself); `make lean` was run after, and
 passes.
+
+## Step c-3a, the reader of `Array Nat`, 2026-12-10
+
+A function that keeps arrays is now an ordinary Lean function, and the
+theorem of its code states that function. `tests/array`'s four are
+read so, and two functions of the held-out verifier.
+
+### `Plain.lean`: nine lines, trusted
+
+The nine lines approved above (three of header, `arrBytes` with its
+doc), and nothing else. The header's three stand one sentence later
+than the proposal placed them, after the sentence on `keccakBytes`
+ends, so that no line there before is changed. `Lang.lean` and
+`Evm.lean`: no line.
+
+### The reader
+
+- `DoArr.lean` (515 lines): `Ap`, a `do` body that keeps arrays: a
+  word's binding (`WOp`: an expression, `aget`, `alen`, `ahash`, the
+  loop's `idx`), an array's (`AOp`: `anew`, `aset`), a requirement, a
+  join of an `if`, a `for` with its words and arrays, a call.
+  `Ap.run` is what it means, on Lean's arrays; `Ap.kernel` the kernel
+  it compiles to; `Ap.checked` what the compiler takes.
+- `ArrPlain.lean` (1,652 lines): `arr_plain`, that the kernel of a
+  body that passes computes `Ap.run` of it (`propext`, `Quot.sound`).
+- `Read.lean` (596 lines more): `plain_kernel f` on a function that
+  keeps an `Array Nat` declares `f.body`, `f.fns`, `f.checked`,
+  `f.link` (the function is `Ap.run` of the body, by unfolding),
+  `f.kernel` and `f.outcome`. Read: `Array.replicate n 0`, `a[i]!`,
+  `a.set! i v`, `a.size`, `keccakBytes cd (arrBytes a 0 a.size 32)`;
+  an array in a `for`'s state, in an `if`, as an argument and a
+  result of a `@[plain_fn]` function, a `break`.
+- Every array that stands is carried by each loop and handed through
+  each call, though neither reads it (`Reading.live`): the lower check
+  forgets a region that a loop or a call does not take, and learns
+  nothing new here. The price is a word of state for each.
+
+### What changed below the reader
+
+- `RefineArr.lean`: `swapOk`, with `swap_sound`. `aite c x y` of the
+  source is `aite (iszero c) y x` of the copy. The lower check follows
+  a store on the side its test holds; a reader's `if` with a test
+  under `∨` stores where the joined test is zero, and `arrays.rs`
+  (`tidy`) exchanges the sides at the store's place.
+- `GenArr.lean`: a region is not said new while an array of an
+  earlier region has a later version before the new array; mutants of
+  `swapOk`.
+- `graph.rs`: a new array is never shared with another of its length
+  (two arrays of one length were one node, and one region).
+- `structured.rs`: a plan names its loops and calls by the source's
+  body numbers; and the cost model counted a loop's count twice
+  where it is a word not on top (6 gas over the runs; found by
+  `evmrun cost`, which refused the code).
+
+### `tests/array`: four functions
+
+`Kernels.lean` is gone, with `sortRead` and `runMaxRead`:
+`Functions.lean` holds `sortUnique` (with `shift`), `layer`,
+`batchInv` (with `powP`) and `runMax`, and `Statements.lean` states
+each code against its function; what is read is the functions,
+`Plain.lean` and `Evm.lean`.
+
+| function | bytes | modelled, the costlier path | mean of 5,000 calls | baseline | by hand, c-3-refine |
+|---|---|---|---|---|---|
+| `sortUnique`, `sort.txt` | 583 | 1,172 | 17,446 | 34,744 | 578 B, 16,509 |
+| `sortUnique`, `words.txt` | | | 13,849 | 28,396 | |
+| `layer` | 252 | 559 | 2,358 | 5,918 | 253 B, 2,354 |
+| `batchInv` | 509 | 654 | 29,485 | 45,591 | 500 B, 27,888 |
+| `runMax`, `words.txt` | 244 | 492 | 2,199 | 5,134 | 244 B, 2,244 |
+| `runMax`, `sort.txt` | | | 2,934 | 6,745 | |
+
+Measured: `make -C tests/array check` (`evmrun diff`, 5,001 calls
+each, one reverting, every call at its model's price; `evmrun cost`).
+Against the kernels by hand the sort is 5.7 % dearer and `batchInv`
+5.7 %: the arrays carried through loops and calls that do not read
+them. No path of a function read is compared with a baseline it
+loses to; against the hand kernel three of four lose.
+
+Tamper: 378 cases in four files (120, 81, 89, 88), each refused by the
+check and again by Lean's kernel.
+
+| rule | taken by | a mutant refused |
+|---|---|---|
+| `rootOf` through a loop | `sortUnique`; `RefineArrTest.lean` | the loop said to leave no array as it was |
+| `mergeOk` | `runMax`; `RefineArrTest.lean` | the outer test, the inner test, the array the inner choice ends in |
+| `swapOk` | `sortUnique`; `RefineArrTest.lean` (a kernel by hand, two copies refused); held-out `sortQueries`, the same function | the test said another node; the array stored to said the one left |
+
+`swapOk` has one function under `tests/` and one hand test: a second
+function was tried (`dropZeros`: the words not zero kept at the
+front) and is not there. With `if w = 0 then pure () else ...` the
+optimizer stops (`Num(0) is not an instruction on words`, the `if`'s
+own value a choice of two zeros); with `if w ≠ 0 then ...` the lower
+check refuses the code at the ISZERO of the word. Both are gaps.
+
+### Held out: two functions of the verifier
+
+`.context/heldout/arrays`, guarded access throughout.
+
+| function | bytes | baseline | calls | mean, ours | mean, baseline | ours / baseline |
+|---|---|---|---|---|---|---|
+| `sortQueries`, `sort.txt` | 583 | 770 | 5,001 | 17,446 | 32,541 | 0.536 |
+| `sortQueries`, `words.txt` | | | 5,001 | 13,849 | 26,095 | 0.531 |
+| `m31BatchInv`, no entry zero | 686 | 1,167 | 5,000 | 4,369 | 3,704 | **1.180, loses** |
+| `m31BatchInv`, one entry zero (all revert) | | | 120 | 1,085 | 1,245 | 0.872 |
+| `m31BatchInv`, `words.txt` (3,210 revert) | | | 5,001 | 3,306 | 2,885 | **1.146, loses** |
+
+`make -C .context/heldout/arrays check`; the baselines are the
+library's own code under harnesses written here (`SortOnly`,
+`BatchInvOnly`), solc 0.8.36 there, via-IR, 500 runs. One call of
+`m31BatchInv` (`evmrun gas`): 1,023 against 586 with no entry, 4,371
+against 3,756 with 8, 7,709 against 6,246 with 16: an entry costs 417
+against 311. The library works in place by assembly with no test of
+an index; here each access tests its index, two arrays are kept, and
+the inverse is computed where there is no entry. That is c-3b's
+(accesses with no test), not looked into further here.
+
+Not built of what was asked:
+
+- **The draw of `queries`**: it hashes 37 bytes, a hash of bytes of
+  words, which `Ap` and `emit_structured` do not take in a function
+  that keeps arrays. `sortQueries` is the sort and the duplicates
+  dropped, its draws the call's array.
+- **`CM31Field.batchInvInPlace`**: written (`Arrays/Cm31.lean`, not
+  imported). Lean passed 8 GB reading it, twice; the cause was not
+  found (a function called with expressions for arguments, or a call
+  in a call's argument, under `f.link`).
+
+### Gaps found, not closed
+
+- An entry at a literal index (`a[0]!`): read, and the optimizer
+  folds the offset to a literal the lower check does not take as an
+  address. `m31BatchInv` reads the call's word instead.
+- A hash of bytes of words in a function that keeps arrays.
+- A call in a side of an `if`; an array carried by a loop through a
+  call in its turn; an array a function takes and does not return; a
+  `throw` or a new array in a loop or a function; `plain_kernel f
+  called`; a loop in a loop but through a function.
+- The two of `dropZeros` above.
+
+### What the theorems say, and do not
+
+`sortUnique_bytecode cd : Runs cd sortUniqueCode (.of (sortUnique cd
+(cd 4) (cd 36)))`, and so each: every call, no hypothesis, `propext`
+and `Quot.sound`. Not said: that a function is the Solidity beside it
+(5,000 runs) or the library's; anything of Keccak-256 (the hash is a
+parameter); gas; memory has no end in the model. A function's array
+is Lean's, as long as the call says: that the code reverts on a
+length of 2^32 or more is the function's own `throw`.
+
+### What was run
+
+Under the watch, `LEAN_NUM_THREADS=3`. Killed or stopped, first:
+
+- `lake build` of the held-out functions with CM31: by hand at 7,874
+  MB, three minutes in, started outside the watch by mistake.
+- The same with one call of the inverse: watch, 65 s, 8,266 MB.
+- The same with the inverse written into its caller: watch, 53 s,
+  8,552 MB.
+- `make check`, first time: the harness's ten minutes ended it in
+  its last directory (`examples/imt`), no failure before; run again.
+- Refused on the way: the generator on `sortUnique`, `batchInv` and
+  `m31BatchInv` before the changes above (each a second or so).
+
+| command | result | time | process peak | group peak |
+|---|---|---|---|---|
+| `make -C tests/array regen` | four artifacts and their files | 199 s | 2,305 MB | 2,309 MB |
+| `make -C tests/array check` | passes, 378 refused | 30 s | 1,737 MB | 3,150 MB |
+| `make -C .context/heldout/arrays regen` | two artifacts and their files | 306 s | 2,301 MB | 3,097 MB |
+| `make test` | 57 tests of `adder` | | | |
+| `make check` (2 at a time), second time | 18 directories pass | 234 s | 2,514 MB | 3,029 MB |
+| `make rerun` (4 at a time) | every artifact byte for byte | 611 s | 891 MB | 1,324 MB |
+| `make heldout` | passes, `arrays` among them | 229 s | 2,659 MB | 3,143 MB |
+
+`make check` ran before `RefineArrTest.lean` got its third kernel;
+`make lean` was run after, and passes. The held-out regen passed five
+minutes by six seconds, not asked for first: the sort alone had been
+taken for two to three.
