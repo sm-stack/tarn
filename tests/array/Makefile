@@ -42,8 +42,9 @@ BOUNDS  := fsegOk withinOk entryOwes roundOwes exitOwes
 # A store under a choice and a loop that stops: `sortUnique`, `runMax`.
 # The end of a turn is read again by `readOk` in `runMax`, and with its
 # regions by `areadOk` in `sortUnique`, whose stop is tested a side at a
-# time and whose store is made past both.
-CHOICE  := ctest "an address under a choice's test" "a word to store under a choice's test" "a store under a choice" aleaveOk signOf achooseOk
+# time and whose store is made past both. A stop that is an ISZERO tells
+# its path of the node under it (`flipOk`), in both.
+CHOICE  := ctest "an address under a choice's test" "a word to store under a choice's test" "a store under a choice" aleaveOk signOf achooseOk flipOk
 # A function, and the bounds it gives back: `sortUnique`, `batchInv`.
 CALL    := aenterOk abackOk backOwes
 # A second region after one whose length is no literal: `sortUnique`, `layer`.
