@@ -55,7 +55,9 @@ each was measured.
   CALLDATACOPY over a region (`ccopy` in `carr`) have `sortUnique` and
   `runMax`, with mutants in both tamper files, and a kernel by hand in
   `RefineArrTest.lean` and in `RegionTest.lean` (`control-flow.md`:
-  c-4a).
+  c-4a). A size that is 32 times the node an array was made as long
+  as (`csize`), and a copy of that size, have `layer` and
+  `RegionTest.lean` (c-4a-2).
 
 ## The cost model beside the runs
 

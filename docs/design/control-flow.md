@@ -3583,3 +3583,112 @@ watch. Those that failed come first.
 
 `make check` took 593 s where the last took 342: the library was
 rebuilt whole under it, `Kernel.lean` having changed.
+
+## Step c-4a-2: the size of an array no loop has taken, 2026-12-11
+
+What c-4a left a loop: a copy whose array the next is laid after.
+The rule for SHL by 5 is widened, by leave given for it, and the
+optimizer's limit is gone. No source and no statement changed;
+`Lang.lean`, `Plain.lean` and `Evm.lean` are as they were.
+
+### The rule (`Check.lean`, `Region.lean`)
+
+`carr`, `.shl` by 5, of a word that is neither a literal nor a length
+a loop left (`.len`): where the witness names an array the word is
+how long (`lenIs`: the array's root is an `anew` of a node the word
+is exactly), the result is that array's size, `.size a`; else, as
+before, where the witness names the node the word is, an offset,
+`.off a`. The arm for `.len` is as it was. A witness that passed
+before passes as before: it named a word's node, whose root is itself
+and no `anew`, so `lenIs` is false of it. `carr_next`'s case is
+`lenIs_sound`, which was there.
+
+A second change, not in what was asked and needed for it: the arm of
+c-4a for a CALLDATACOPY took its length as `.off x` only. Laid once,
+32 times the count is both the copy's length and what the next
+array's start adds, and one instruction has one tag: it must be the
+size for `cplus` to give the next region's start. So the arm has a
+second pattern, the length a size of an array as long as the region's
+(`sameLen`), and `ccopy_ok` takes the length as a number with what it
+equals, for either. The first pattern is as it was, and `sortUnique`
+and `runMax`, whose copy's length is asked for once, are the same to
+the byte of their facts.
+
+`Check.lean` in this step: one arm of `.shl` rewritten as above, one
+pattern added to `.cdcopy`, two comments.
+
+### The optimizer and `GenArr`
+
+`arrays::copies` reads every such loop as a copy. `flatten` tells the
+checker the shift is the array's size where the next array or a hash
+asks for it (`sized`), over what the copy said of it. `GenArr` names
+the path (`csize`) and makes its mutants where a stretch takes it.
+
+### Rules, users, mutants
+
+| rule | users | mutants refused |
+|---|---|---|
+| `.shl` of a node as a size (`csize`) | `layer`; `RegionTest.lean` (`copyRunSized`, two refused: a node that is no array, an array made as long as another node); held-out `m31BatchInv`, `cm31BatchInv` | another array, made as long as another node, named; a shift by 4 |
+| `ccopy` of a size | the same | the witness the next node; the offset 32 past; the size of an array of another length |
+| `copyOk` | now `layer` too | as in c-4a |
+
+Under `tests/` the widened shift has one function, `layer`, and the
+test by hand.
+
+### Measures
+
+`evmrun diff`, the mean over the file's calls; every call agrees and
+`evmrun cost` holds each to its model. "Before" is c-4a's artifact.
+
+| | baseline | before, bytes | now, bytes | before, gas | now, gas | now of baseline |
+|---|---|---|---|---|---|---|
+| `layer`, `words.txt` | 5,918 | 227 | 162 | 1,795 | 1,082 | 0.183 |
+| held out `m31BatchInv`, `m31.txt` | 3,704 | 648 | 583 | 3,354 | 2,778 | 0.750 |
+| `m31BatchInv`, `m31-zero.txt` (reverts) | 1,245 | | | 816 | 546 | 0.438 |
+| `m31BatchInv`, `words.txt` | 2,885 | | | 2,434 | 1,721 | 0.597 |
+| **held out `cm31BatchInv`, `cm31.txt`** | 5,952 | 1,009 | 943 | 6,661 | **6,082** | **1.022, loses by 130** |
+| `cm31BatchInv`, `cm31-zero.txt` (reverts) | 1,700 | | | 1,309 | 1,036 | 0.609 |
+| `cm31BatchInv`, `words.txt` | 4,339 | | | 4,241 | 3,525 | 0.812 |
+
+`sortUnique`, `batchInv`, `runMax`, held-out `sortQueries` and
+`queries` were rebuilt and are the same byte for byte, code and facts
+(`cmp`, `git status`). No path is dearer. The model's costlier path:
+`layer` 369 from 472, `m31BatchInv` 1,198 from 1,301, `cm31BatchInv`
+2,613 from 2,719.
+
+`cm31BatchInv` still loses on the inputs that run its inversion, by
+130 where it lost by 709; what is left is what c-3b's record says of
+it, its arithmetic and its moves on the stack, not the copy.
+
+### What the theorems do not say
+
+As in c-4a. And: that the size of an array no loop has taken is right
+rests on the array's root being an `anew` of the node shifted; an
+array whose length is known otherwise (a parameter of a body) has its
+size as before, from a length a loop left.
+
+### Not done
+
+- A kernel under `tests/` with two arrays made one after the other
+  and no copy between: the rule now takes it, and nothing here builds
+  one.
+- The `ccopy` of the c-4 design and `memKept` wider (c-4b); a tamper
+  file for the held-out directory.
+
+### Runs
+
+Each under the watch (8 GB a process, 12 GB together, three threads
+of Lean). None was ended by the watch. The one that failed first.
+
+| run | end | seconds | process, MB | group, MB |
+|---|---|---|---|---|
+| `make lean`, the test by hand | exit 2: a refusal's witness had a word too many, so the check ran past the SHL | 1 | 658 | 721 |
+| `make lean`, the rule and its proof | 0 | 41 | 2,167 | 2,556 |
+| `layer`, code, Lean file and its build | 0 | 21 | 1,650 | 1,711 |
+| `make lean`, the mutants | 0 | 5 | 675 | 738 |
+| `make lean`, the test by hand, again | 0 | 3 | 645 | 709 |
+| `adder` on the eight in place, four at a time | 0 | 461 | 2,311 | 4,548 |
+| `tests/array` and the held-out arrays: proofs, check, `diff`, `cost` | 0 | 55 | 2,017 | 4,864 |
+| `make check`, two at a time | 0 | 580 | 3,002 | 7,449 |
+| `make rerun`, four at a time, after the artifacts' commit | 0: every artifact is rebuilt byte for byte | 439 | 2,273 | 4,727 |
+| `make heldout` | 0 | 165 | 3,034 | 3,101 |
