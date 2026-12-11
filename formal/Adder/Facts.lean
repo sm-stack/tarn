@@ -23,8 +23,8 @@ bound owed is then shown as a sum of bounds known, each times a number
 Not here: bounds through a loop or a function (`ArrLoop.lean`); a
 capacity above an array's length, so a write is owed the same bound as
 a read; a bound of a node that is a choice whose test is not known; a
-bound from below of a sum, a product or a shift, one from an EQ, and
-the sides of an AND: reasons no function at hand took, taken out.
+bound from below of a product or a shift, one from an EQ, and the
+sides of an AND: reasons no function at hand took, taken out.
 -/
 import Adder.Region
 import Adder.Loop
@@ -470,6 +470,8 @@ inductive Why where
   | subDown (x : Nat) (uses word : List (Nat × Nat))
   /-- `a + b`, at most the two added. -/
   | addUp (x : Nat)
+  /-- The same where the two added are a word: at least them. -/
+  | addDown (x : Nat) (word : List (Nat × Nat))
   /-- A number times `b`, at most that. -/
   | mulUp (x : Nat)
   /-- `a` shifted right by a number `k`: times `2^k`, at most `a`. -/
@@ -540,6 +542,13 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
     (match c.node x with
       | some (.op .add [a, b]) =>
         if a < x ∧ b < x then some (.le (.one (.node x)) ⟨[(.node a, 1), (.node b, 1)], 0⟩) else none
+      | _ => none)
+  | .addDown x word =>
+    (match c.node x with
+      | some (.op .add [a, b]) =>
+        if a < x ∧ b < x ∧ follows known word ⟨[(.node a, 1), (.node b, 1)], 1⟩ (.num W) = true then
+          some (.le ⟨[(.node a, 1), (.node b, 1)], 0⟩ (.one (.node x)))
+        else none
       | _ => none)
   | .mulUp x =>
     (match c.node x with
@@ -756,6 +765,23 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
         have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hh.1, hh.2, trivial⟩ : allBelow x [a, b'])
         simp only [List.map, Op.eval] at e
         have := Nat.mod_le (den μ cd L env g a + den μ cd L env g b') W
+        bsimp
+        omega
+      · cases h
+    · cases h
+  | addDown x word =>
+    simp only [derive] at h
+    split at h
+    · rename_i a b' hnode
+      split at h
+      · rename_i hh
+        cases h
+        obtain ⟨ha, hb, hw⟩ := hh
+        have e := den_op μ cd L env g (ctx_node hc hnode) (⟨ha, hb, trivial⟩ : allBelow x [a, b'])
+        simp only [List.map, Op.eval] at e
+        have hW := follows_le _ known hle hw
+        bsimp_at hW
+        rw [Nat.mod_eq_of_lt (by omega)] at e
         bsimp
         omega
       · cases h

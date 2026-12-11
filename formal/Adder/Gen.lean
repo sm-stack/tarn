@@ -1331,6 +1331,12 @@ inductive Plan where
   | ret (steps : Nat) (wit : List Nat)
   /-- The end of a side of a branch. -/
   | join
+  /-- The end of a taken side that goes on into the block of the branch
+      around its own (`INTO`), and where that block starts in the taken
+      side of that branch (`BLOCK`). `parsePlan` writes the block out in
+      place of each, so no plan it returns has either. -/
+  | into
+  | block (rest : Plan)
   | last (steps : Nat) (wit : List Nat)
   deriving Inhabited
 
@@ -1353,7 +1359,27 @@ partial def Plan.loops : Plan → List (Nat × Nat)
   | .call _ _ _ _ rest => rest.loops
   | _ => []
 
-/-- The plan a list of lines starts with, and the lines after it. -/
+/-- The block a taken side has, past the pieces that lead to it, and the
+    side without the mark. -/
+partial def Plan.blockOf : Plan → Option (Plan × Plan)
+  | .block rest => some (rest, rest)
+  | .seg steps wit rest => rest.blockOf.map fun (b, r) => (b, .seg steps wit r)
+  | _ => none
+
+/-- A side with the block written where it goes on into it: at the end of
+    the taken side of the branch the side ends with, which is laid out
+    just before the block. -/
+partial def Plan.fill (b : Plan) : Plan → Plan
+  | .into => b
+  | .seg steps wit rest => .seg steps wit (Plan.fill b rest)
+  | .fork cond steps wit other taken ites asked .join named => .fork cond steps wit other (Plan.fill b taken) ites asked .join named
+  | p => p
+
+/-- The plan a list of lines starts with, and the lines after it. Two
+    tests that lead to one block (`INTO`, `BLOCK`) are two ways through
+    the block's code: the block is followed once from each, with what
+    that way knows, so the plan is a tree and no rule is of a place two
+    ways come to. -/
 partial def parsePlan (μ : Nat) : List String → Except String (Plan × List String)
   | [] => .error "the plan ends without END"
   | line :: lines =>
@@ -1419,6 +1445,9 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
           let (ites, asked) := match l.splitOn ";" with
             | [a, b] => (nats a, nats b)
             | _ => (nats l, [])
+          let (other, taken) := match taken.blockOf with
+            | some (b, taken) => (Plan.fill b other, taken)
+            | none => (other, taken)
           return (.fork (head.getD 0 0) (head.getD 1 0) wit other taken ites asked rest named, after)
         else throw "THEN without JOIN"
       | [] => throw "THEN without JOIN"
@@ -1465,6 +1494,11 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
       return (.ret (head.getD 0 0) wit, lines)
     else if line.startsWith "THEN" || line.startsWith "JOIN" || line.startsWith "FN" || line.startsWith "CASE" then
       return (.join, line :: lines)
+    else if line.startsWith "INTO" then
+      return (.into, lines)
+    else if line.startsWith "BLOCK" then do
+      let (rest, after) ← parsePlan μ lines
+      return (.block rest, after)
     else if line.isEmpty then parsePlan μ lines
     else throw s!"unknown plan line: {line}"
 
@@ -2099,6 +2133,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
     match r.leave with
     | some lv => atJoin (lv.known.map fun (x, b, p) => ⟨p, x, b, none, false⟩) s name h
     | none => atJoin facts s name h
+  | .into, _, _, _ | .block _, _, _, _ => throw "INTO or BLOCK outside two tests that lead to one block"
   | .back steps wit, s, name, h => do
     if steps > 400 then
       return ← firstSteps μ c r s name h wit fun s' name' h' wit' =>

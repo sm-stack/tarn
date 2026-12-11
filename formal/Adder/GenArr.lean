@@ -280,6 +280,7 @@ def parseWhy (t : String) : Option Why :=
   | ["subUp", x, u] => do return .subUp (← x.toNat?) (← parseUses u)
   | ["subDown", x, u, w] => do return .subDown (← x.toNat?) (← parseUses u) (← parseUses w)
   | ["addUp", x] => x.toNat?.map .addUp
+  | ["addDown", x, w] => do return .addDown (← x.toNat?) (← parseUses w)
   | ["mulUp", x] => x.toNat?.map .mulUp
   | ["shrUp", x] => x.toNat?.map .shrUp
   | ["made", a, up] => do return .made (← a.toNat?) (up == "1")
@@ -315,6 +316,7 @@ def whyText : Why → String
   | .subUp x u => s!".subUp {x} {usesText u}"
   | .subDown x u w => s!".subDown {x} {usesText u} {usesText w}"
   | .addUp x => s!".addUp {x}"
+  | .addDown x w => s!".addDown {x} {usesText w}"
   | .mulUp x => s!".mulUp {x}"
   | .shrUp x => s!".shrUp {x}"
   | .made a up => s!".made {a} {boolText up}"
@@ -353,6 +355,7 @@ def Cert.over (c : Cert) (fuel : Nat) (P : List Bound) (shift : Nat) :
     | .below i => .below (at_ i)
     | .subUp x u => .subUp x (us u)
     | .subDown x u w => .subDown x (us u) (us w)
+    | .addDown x w => .addDown x (us w)
     | .pick i x up => .pick (at_ i) x up
     | y => y
   return (whys, c.uses.map us)
@@ -369,7 +372,9 @@ structure BoundLines where
   inv : List (Nat × List Bound) := []
   given : List (Nat × Nat × Nat × Cert) := []
   entry : List (String × List Qty × Cert) := []
-  round : List (Nat × String × Cert) := []
+  /-- A turn's bounds: the body, the way it ends, and where they are
+      shown a side of a test at a time, the node tested and how. -/
+  round : List (Nat × String × Option (Nat × Bool) × Cert) := []
   out : List (String × List Bound × List Bound × Cert) := []
 
 def parseBounds (text : String) : Except String BoundLines := do
@@ -396,7 +401,13 @@ def parseBounds (text : String) : Except String BoundLines := do
       out := { out with entry := out.entry ++ [(s!"{u} {b} {init} {ainit}", ghosts, ← cert h w us)] }
     | [["BR", b, way], h, w, us] =>
       let some b := b.toNat? | throw s!"no body: {line}"
-      out := { out with round := out.round ++ [(b, way, ← cert h w us)] }
+      out := { out with round := out.round ++ [(b, way, none, ← cert h w us)] }
+    | [["BR", b, way, side], h, w, us] =>
+      let some b := b.toNat? | throw s!"no body: {line}"
+      let some side := (match side.splitOn ":" with
+        | [t, s] => t.toNat?.map fun t => (t, s == "1")
+        | _ => none) | throw s!"no side of a test: {line}"
+      out := { out with round := out.round ++ [(b, way, some side, ← cert h w us)] }
     | [["BX", u, b, init, ainit], outs, vias, h, w, us] | [["BK", u, b, init, ainit], outs, vias, h, w, us] =>
       out := { out with out := out.out ++ [(s!"{u} {b} {init} {ainit}", ← bounds outs, ← bounds vias, ← cert h w us)] }
     | _ => pure ()
@@ -420,6 +431,10 @@ structure View where
   hb : String := "(bounds_nil (ρ := fun _ => 0))"
   ctr : Option Nat := none
   ctrH : String := "(fun _ h => by cases h)"
+  /-- In a turn whose bounds are kept a side of a test at a time: the
+      term that the next turn has them, once the path has passed a test
+      that settles the side. -/
+  round : Option String := none
 
 def View.ok (v : View) : String := s!"{v.name}_ok"
 
@@ -688,11 +703,12 @@ def Facts.pairs (fs : Facts) : List (Nat × Bool) := fs.map fun (x, b, _) => (x,
 
 def Facts.text (fs : Facts) : String := list (fs.map fun (x, b, _) => s!"({x}, {boolText b})")
 
-/-- The facts with the last turned round, for a mutant. -/
+/-- The facts with the last test turned round, and with it what it told
+    of the nodes under it (`learn`), for a mutant. -/
 def turned (fs : Facts) : List (Nat × Bool) :=
-  match fs.pairs.reverse with
-  | (x, b) :: rest => rest.reverse ++ [(x, !b)]
-  | [] => []
+  let told := (fs.reverse.takeWhile fun (_, _, proof) => proof.startsWith "(flip_known").length
+  let kept := fs.length - told - 1
+  (indexed fs).map fun ((x, b, _), q) => (x, if q < kept then b else !b)
 
 def turnedText (fs : Facts) : String := list ((turned fs).map fun (x, b) => s!"({x}, {boolText b})")
 
@@ -916,6 +932,9 @@ structure Ends where
   out : Option (View → Facts → CState → String → String → GenM String) := none
   ret : Option (View → Facts → CState → String → String → GenM String) := none
   join : Option (View → Facts → CState → String → String → GenM String) := none
+  /-- In a turn: the next turn's bounds where the facts settle the side
+      they are shown on, as the `have` that states them and its name. -/
+  round : Option (View → Facts → GenM (Option (String × String))) := none
 
 /-- Whether a node before `r` makes an array of array `t`: a store, a
     choice, or a loop or a call that takes it. -/
@@ -1006,6 +1025,22 @@ def refused (j : Job) (facts : Facts) (cond : Nat) (data : List Nat) (fails : St
     | _ :: _ => .error "the kernel asks of a loop or a call that it did not fail"
   go j.k.requires
 
+/-- The facts of a path with a test that came out, and with what the test
+    is the ISZERO of, the other way (`flip_known`): the optimizer's
+    bounds name the node under it. -/
+partial def learn (v : View) (facts : Facts) (x : Nat) (nz : Bool) (proof : String) : GenM Facts := do
+  let facts := facts ++ [(x, nz, proof)]
+  match v.c.node x with
+  | some (.op .iszero [m]) =>
+    if flipOk v.c x m && !(facts.any fun (y, _, _) => y == m) then do
+      let i ← fresh
+      addCheck s!"flip{i}" s!"flipOk {v.name} {x} {m}"
+      addMutant "flipOk" "a test said to be the ISZERO of another node"
+        (fun _ => s!"flipOk {v.name} {x} {m + 1}") (fun _ => flipOk v.c x (m + 1))
+      learn v facts m (!nz) s!"(flip_known {v.ok} flip{i} {proof} rfl)"
+    else pure facts
+  | _ => pure facts
+
 /-- The proof that the code from state `s`, named `name` and holding by
     the term `h`, does what the kernel says, written a rule at a time. -/
 partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CState → String → String → GenM String
@@ -1073,7 +1108,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     addMutant "arevertOk" "a REVERT on the path where its requirement holds"
       (fun _ => s!"arevertOk μ {v.name} {revert} {nameT} [] {bytes data}") (fun _ => arevertOk j.μ v.c revert sT [] data)
     let fails ← lift (refused j facts cond data s!"f{i}")
-    let facts' := facts ++ [(cond, true, s!"c{i}")]
+    let facts' ← learn v facts cond true s!"c{i}"
     let (s', name', h', made) ← news j facts' 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
@@ -1089,22 +1124,91 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
     forkMutants j v atJ nameJ cond sT sE nameT nameE
     -- Each side to its end; the rest is written once and put after both.
-    let mark (side : String) : View → Facts → CState → String → String → GenM String := fun _ _ s n h => do
-      modify fun w => { w with ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}", s)] }
+    let mark (side : String) : View → Facts → CState → String → String → GenM String := fun vEnd fs s n h => do
+      let known := " ".intercalate (fs.pairs.map fun (x, b) => s!"{x} {if b then 1 else 0}")
+      modify fun w => { w with ends := w.ends ++ [(s!"{side}{i}\n{n}\n{h}\n{fs.proof}\n{known}\n{vEnd.round.getD ""}", s)] }
       pure s!"@@{side}{i}@@"
-    let termT ← follow j v (facts ++ [(cond, true, s!"c{i}")]) { e with join := some (mark "T") } taken sT nameT s!"h{i}"
-    let termE ← follow j v (facts ++ [(cond, false, s!"c{i}")]) { e with join := some (mark "E") } other sE nameE s!"h{i}"
-    let ended (side : String) : GenM (CState × String × String) := do
+    -- A side starts with what its test tells, and in a turn with the
+    -- next turn's bounds where that settles the side they are shown on.
+    let start (nz : Bool) : GenM (View × Facts × String) := do
+      let fs ← learn v facts cond nz s!"c{i}"
+      match e.round, v.round with
+      | some round, none =>
+        match ← round v fs with
+        | some (text, name) => pure ({ v with round := some name }, fs, text)
+        | none => pure (v, fs, "")
+      | _, _ => pure (v, fs, "")
+    let (vT, fT, preT) ← start true
+    let (vE, fE, preE) ← start false
+    let termT := preT ++ (← follow j vT fT { e with join := some (mark "T") } taken sT nameT s!"h{i}")
+    let termE := preE ++ (← follow j vE fE { e with join := some (mark "E") } other sE nameE s!"h{i}")
+    let ended (side : String) : GenM (CState × String × String × String × List (Nat × Bool) × String) := do
       let w ← get
       match w.ends.find? fun (key, _) => key.startsWith s!"{side}{i}\n" with
       | some (key, s) =>
         match key.splitOn "\n" with
-        | [_, n, h] => pure (s, n, h)
+        | [_, n, h, proof, known, round] =>
+          pure (s, n, h, proof, (pairsOf (nats known)).map fun (x, b) => (x, b != 0), round)
         | _ => throw "a side of a branch ends twice"
       | none => throw "a side of a branch does not reach its JOIN"
-    let (endT, nT, hT) ← ended "T"
-    let (endE, nE, hE) ← ended "E"
-    let ites ← lift (ites.mapM (j.node v))
+    let (endT, nT, hT, pT, KT, rT) ← ended "T"
+    let (endE, nE, hE, pE, KE, rE) ← ended "E"
+    -- Past the sides the bounds are had where both ways have them.
+    let v := if rT != "" && rT == rE then { v with round := some rT } else v
+    -- A choice the optimizer made of a test taken a side at a time is no
+    -- node of the kernel: the sides then meet as the kernel's own choice.
+    let ites := ites.filterMap fun p => (j.node v p).toOption
+    -- Sides that do not meet by their one test meet by what each way
+    -- knows (`areadOk`): a choice on a node the tests settle, a region
+    -- holding what a choice of arrays is there, and of the bytes below
+    -- the regions nothing where the sides wrote differently.
+    let fuel := v.nodes.length + 1
+    let plain : CState := ⟨endT.pc, (endT.tags.zip endE.tags).map fun (a, b) =>
+      if a == b then a
+      else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
+        | some o => .is o
+        | none => a, endT.mem⟩
+    unless achooseOk j.μ v.c cond true endT plain && achooseOk j.μ v.c cond false endE plain do
+      let choices := ites ++ (indexed v.nodes).filterMap fun
+        | (.ite .., o) => some o
+        | _ => none
+      let tags := (endT.tags.zip endE.tags).map fun (a, b) =>
+        if a == b then a
+        else match choices.find? fun o => slotUnder j.μ v.c KT fuel (.is o) a && slotUnder j.μ v.c KE fuel (.is o) b with
+          | some o => .is o
+          | none => a
+      let held (mem : List Seg) (r : Nat) : Option Nat := (regions mem).findSome? fun (r', _, t) =>
+        match t with
+        | .arr a => if r' == r then some a else none
+        | _ => none
+      let mem := if endT.mem == endE.mem then endT.mem else viewMemAt j.lo endT.mem fun r a =>
+        match held endE.mem r with
+        | some b =>
+          if a == b then some a
+          else (indexed v.nodes).findSome? fun
+            | (.aite .., o) =>
+              if aunder v.c KT fuel o == aunder v.c KT fuel a && aunder v.c KE fuel o == aunder v.c KE fuel b then some o else none
+            | _ => none
+        | none => none
+      let joined : CState := ⟨endT.pc, tags, mem⟩
+      unless areadOk j.μ v.c KT fuel endT joined && areadOk j.μ v.c KE fuel endE joined do
+        throw s!"the sides of the branch on node {cond} do not meet: {state endT} and {state endE}, read as {state joined}"
+      let nameJ' ← addState joined
+      let text (K : List (Nat × Bool)) (n : String) (t : String) : String :=
+        s!"areadOk μ {v.name} {list (K.map fun (x, b) => s!"({x}, {boolText b})")} {fuel} {n} {t}"
+      addCheck s!"chT{i}" (text KT nT nameJ')
+      addCheck s!"chE{i}" (text KE nE nameJ')
+      mutate "areadOk" joined (fun t => areadOk j.μ v.c KT fuel endT t) fun t => text KT nT t
+      addMutant "areadOk where sides meet" "a side of a branch met as what it is where its tests came out the other way"
+        (fun _ => text KE nT nameJ') (fun _ => areadOk j.μ v.c KE fuel endT joined)
+      addMutant "areadOk where sides meet" "a side of a branch met without how its tests came out"
+        (fun _ => text [] nT nameJ') (fun _ => areadOk j.μ v.c [] fuel endT joined)
+      let restTerm ← follow j v facts e rest joined nameJ' s!"j{i}"
+      let after (hEnd chk proof : String) : String :=
+        s!"(have j{i} := aread_regions {v.ok} {chk}{i} {proof} {hEnd};\n  {restTerm})"
+      let termT := termT.replace s!"@@T{i}@@" (after hT "chT" pT)
+      let termE := termE.replace s!"@@E{i}@@" (after hE "chE" pE)
+      return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let tags := (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
       else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
@@ -1138,8 +1242,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let nameE ← addState sE
     addCheck s!"fork{i}" s!"aforkValOk μ {v.name} 0 {nameJ} {cond} {nameT} {nameE} []"
     forkMutants j v atJ nameJ cond sT sE nameT nameE
-    let fT := facts ++ [(cond, true, s!"c{i}")]
-    let fE := facts ++ [(cond, false, s!"c{i}")]
+    let fT ← learn v facts cond true s!"c{i}"
+    let fE ← learn v facts cond false s!"c{i}"
     let termT ← follow j v fT e (if taken then out else rest) sT nameT s!"h{i}"
     let termE ← follow j v fE e (if taken then rest else out) sE nameE s!"h{i}"
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
@@ -1228,10 +1332,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
                      ctrH := s!"(aenv_turns _ _ σ{i} r{i})" }
       | none => inner
     -- What a turn keeps of them, on the way it goes on or the way it stops.
-    let roundOf (vB : View) (fs : Facts) (way : String) (n : Nat) : GenM String := do
+    let settled (fs : Facts) : Option (Nat × Bool) → Bool
+      | none => true
+      | some (t, s) => signOf inner.c fs.pairs (B.nodes.length + 1) t == some s
+    let roundBy (vB : View) (fs : Facts) (way : String) (cert : Cert) (n : Nat) : GenM String := do
       let some (inv, _) := bnds | pure ""
-      let some (_, _, cert) := j.bnd.round.find? fun (b', w, _) => b' == b && w == way
-        | throw s!"the facts do not say what a turn of body {b} keeps its bounds by where it {way}s"
       let (whys, uses) ← lift (cert.over (B.nodes.length + 1) vB.bounds 0)
       let K := fs.pairs
       unless roundOwes inner.c K B.next B.anext words vB.bounds whys inv uses do
@@ -1252,6 +1357,25 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         (fun l => roundOwes inner.c K B.next l words vB.bounds whys inv uses) fun l =>
         s!"roundOwes {inner.name} {fs.text} {nums B.next} {l} {words} {vB.bname} {whysText whys} inv{b} {usesList uses}"
       pure s!" (round_sound {inner.ok} round{n} {fs.proof} {vB.hb})"
+    let roundOf (vB : View) (fs : Facts) (way : String) (n : Nat) : GenM String := do
+      if bnds.isNone then return ""
+      if let (some name, true) := (vB.round, way == "go") then return s!" {name}"
+      let some (_, _, _, cert) := j.bnd.round.find? fun (b', w, side, _) => b' == b && w == way && settled fs side
+        | throw s!"the facts do not say what a turn of body {b} keeps its bounds by where it {way}s"
+      roundBy vB fs way cert n
+    -- Bounds shown a side of a test at a time are had from where the
+    -- path settles the side: the sides may meet before the turn ends,
+    -- and what the next turn starts with does not depend on the way.
+    let sideRound : View → Facts → GenM (Option (String × String)) := fun vB fs => do
+      if bnds.isNone then return none
+      match j.bnd.round.find? fun (b', w, side, _) => b' == b && w == "go" && side.isSome && settled fs side with
+      | none => pure none
+      | some (_, _, _, cert) => do
+        let n ← fresh
+        -- Stated with its body and its turn, which nothing here gives.
+        let term := (← roundBy vB fs "go" cert n).replace "(round_sound "
+          s!"(round_sound (B := lowB{b}) (r := r{i}) (σ := σ{i}) "
+        pure (some (s!"have rd{i} :={term};\n  ", s!"rd{i}"))
     let (atJ, _) ← lift (run j.μ inner.c head hd [])
     let some (taken, exit) := cfork inner.c words atJ
       | throw s!"no branch on the turns left at code offset {atJ.pc}: {state atJ}"
@@ -1348,7 +1472,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"aleaveOk μ {inner.name} {l} {nums B.anext} {words} {stopText} {fs.text} {fuel} {nameX} {nameL}"
       pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ Held.nil l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
     unless B.requires.isEmpty do throw s!"body {b} asks: a requirement inside a body"
-    let turnTerm ← follow j innerT [] { back := some back, out := some out } turn taken nameT s!"t{i}"
+    let turnTerm ← follow j innerT [] { back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -1577,6 +1701,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     return pre ++
       s!"have e{i} := aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB};\n  {enterT}{fnTerm}"
   | .ways .., _, _, _ => throw "a jump by a table in a kernel that keeps arrays"
+  | .into, _, _, _ | .block _, _, _, _ => throw "INTO or BLOCK outside two tests that lead to one block"
 
 /-! ### The file -/
 

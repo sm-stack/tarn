@@ -21,6 +21,12 @@ the body's bounds give where it ends (`exitOwes`, `exit_bounds`). Into
 a function and back: `enter_bounds`, `backOwes`, `back_bounds`. A value
 of the view around a body is a `ghost` inside it.
 
+Two sides of a branch meet by `achoose_to` where they remember the same
+of memory and differ by the branch's own choices, and else each is read
+as what both are (`aread_regions`) on what its way knows, the bytes
+below the regions forgotten where the sides wrote them differently. A
+way that tested an ISZERO knows of the node under it (`flip_known`).
+
 Not here: a function reached by a JUMP and left by its return address
 (`Call.lean`) does not carry regions, so a function over arrays is laid
 where it is called, asks nothing, and its regions are those of its one
@@ -1139,6 +1145,44 @@ theorem aread_under [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : 
   simp only [readOk, Bool.and_eq_true, decide_eq_true_eq] at h
   rw [h.2]
   exact hm.2
+
+/-- Node `x` is the ISZERO of node `m`. -/
+def flipOk (c : Ctx) (x m : Nat) : Bool :=
+  match c.node x with
+  | some (.op .iszero [m']) => Nat.beq m' m && decide (m < x)
+  | _ => false
+
+/-- A test that came out one way: the node it is the ISZERO of came out
+    the other. A path that tested `ISZERO (LT a b)` knows of the LT.
+    The way is a Boolean of its own, so that the statement is matched
+    against what is asked without computing. -/
+theorem flip_known {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {x m : Nat}
+    (h : flipOk c x m = true) {nz nz' : Bool} (hx : Chosen (den μ cd L env g x) nz) (e : (!nz) = nz') :
+    Chosen (den μ cd L env g m) nz' := by
+  subst e
+  unfold flipOk at h
+  split at h
+  · rename_i m' hnode
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    have e1 : m' = m := Nat.eq_of_beq_eq_true h.1
+    subst e1
+    have e := den_op μ cd L env g (ctx_node hc hnode) (⟨h.2, trivial⟩ : allBelow x [m'])
+    simp only [List.map, Op.eval] at e
+    cases nz with
+    | true =>
+      have h1 : den μ cd L env g x ≠ 0 := hx
+      show den μ cd L env g m' = 0
+      by_cases hz : den μ cd L env g m' = 0
+      · exact hz
+      · rw [e, if_neg hz] at h1
+        exact absurd rfl h1
+    | false =>
+      have h1 : den μ cd L env g x = 0 := hx
+      show den μ cd L env g m' ≠ 0
+      intro hz
+      rw [e, if_pos hz] at h1
+      cases h1
+  · cases h
 
 /-- `chooseOk` for two sides that remember the same of memory. -/
 def achooseOk (μ : Nat) (c : Ctx) (x : Nat) (nz : Bool) (a b : CState) : Bool :=

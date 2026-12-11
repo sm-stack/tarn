@@ -12,6 +12,10 @@ at most the array's length; the index is `n` less the turns left. That
 `n` is at most the length of the array the first loop leaves is known
 after it by a bound of the first loop about a value fixed around it.
 
+Then two rules alone, each with what it refuses: the lower bound of a
+sum (`addDown`) on the first body's sum, and what a test of an ISZERO
+tells of the node under it (`flip_known`) on three nodes.
+
 Not tested here: bounds into a function and back (`enter_bounds`,
 `back_bounds`) and a region read again on a path (`aread_regions`).
 -/
@@ -307,6 +311,49 @@ example : entryOwes ctx [] none [] [] inside [0, 3] [4] 2 (some 0) []
 /-- The array said as long as `n` where it was made with another node. -/
 example : entryOwes ctx [] none [] [.made 4 false] inside [3, 3] [4] 2 (some 0) [.node 0] inv
     [[], [(0, 1)], [(0, 1)]] = false := by decide +kernel
+
+/-! A sum from below (`addDown`): node 7 of the body is the sum so far
+and the entry, and is at least the two added where they are a word. -/
+
+def sumWord : List Bound := [.le ⟨[(.node 1, 1), (.node 6, 1)], 1⟩ (.num W)]
+
+example : (owes inside [] none sumWord [.addDown 7 [(0, 1)]]).isSome = true := by decide +kernel
+
+/-- With the bound it gives, the sum is below `W` less the entry's bound:
+    what a reader of it is owed. -/
+example : (match owes inside [] none sumWord [.addDown 7 [(0, 1)]] with
+    | some known => follows known [(1, 1)] ⟨[(.node 1, 1)], 0⟩ (.one (.node 7))
+    | none => false) = true := by decide +kernel
+
+/-- Nothing says the two added are a word: the sum may have wrapped. -/
+example : (owes inside [] none sumWord [.addDown 7 []]).isSome = false := by decide +kernel
+
+/-- They are said at most `W`, not below it: the sum may be 0. -/
+example : (owes inside [] none [.le ⟨[(.node 1, 1), (.node 6, 1)], 0⟩ (.num W)] [.addDown 7 [(0, 1)]]).isSome = false := by
+  decide +kernel
+
+/-- Said of a node that is no sum: the difference, node 4. -/
+example : (owes inside [] none sumWord [.addDown 4 [(0, 1)]]).isSome = false := by decide +kernel
+
+/-! A test of an ISZERO tells of the node under it (`flip_known`). -/
+
+def flipNodes : List Node := [Node.word 0, Node.op .iszero [0], Node.op .iszero [1]]
+
+abbrev flips : Ctx := ⟨Gen.ofList flipNodes, 3, (Gen.tableOf bytes).1, bytes.length, bytes, []⟩
+
+theorem flips_ok : CtxOk flipNodes flips := ⟨by decide +kernel, ctx_ok.table⟩
+
+theorem flip1 : flipOk flips 1 0 = true := by decide +kernel
+
+/-- A path that found the ISZERO zero knows the word is not. -/
+example (cd : Call) (L : Loops) (e : Env) (h : Chosen (den μ cd L e flipNodes 1) false) :
+    Chosen (den μ cd L e flipNodes 0) true := flip_known flips_ok flip1 h rfl
+
+/-- Of another node than the one it is the ISZERO of, of a node that is
+    no ISZERO, and of the ISZERO of the ISZERO. -/
+example : flipOk flips 1 1 = false := by decide +kernel
+example : flipOk flips 0 0 = false := by decide +kernel
+example : flipOk flips 2 0 = false := by decide +kernel
 
 end
 
