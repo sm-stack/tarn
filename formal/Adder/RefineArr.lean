@@ -14,7 +14,10 @@ node of the copy. Beyond that:
   reads it by the name it had, the copy as what the loop left;
 - a choice whose other side is a choice that ends in the same array is one
   choice under both tests (`mergeOk`): `aite c a (aite d b a)` is
-  `aite (and (iszero c) d) b a`.
+  `aite (and (iszero c) d) b a`;
+- a choice with its sides exchanged under the test that is zero where the
+  source's is not is the source's (`swapOk`): the copy stores on the side
+  its test holds, which is where the checker of the code follows a store.
 
 A body is checked like the kernel, and a turn or a call of the copy's is
 then the source's on every state (`EntryA`), so the two kernels have the
@@ -482,6 +485,19 @@ def mergeOk (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s 
       | _, _ => false)
   | _, _ => false
 
+/-- SWAP. `aite c x y` is the choice of the copy with its sides
+    exchanged, under the ISZERO of the test: what a store on the side
+    where the test is zero is. -/
+def swapOk (K : List (List Nat)) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Node) (w : Nat) : Bool :=
+  match n, ic.node w with
+  | .aite c x y, some (.aite t x' y') =>
+    decide (t < w ∧ x' < w ∧ y' < w) && notOf ic M t c &&
+      (match M.get x, M.get y with
+        | some mx, some my =>
+          rootOf K ic fuel x' == rootOf K ic fuel my && rootOf K ic fuel y' == rootOf K ic fuel mx
+        | _, _ => false)
+  | _, _ => false
+
 /-- Source node `s` passes: the certificate says nothing of it, or the
     node of the copy it names is it by one of the rules. -/
 def nodeOkA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s : Nat) : Bool :=
@@ -491,7 +507,7 @@ def nodeOkA (K : List (List Nat)) (src ic : Ctx) (M : Trie Nat) (fuel : Nat) (s 
     match src.node s with
     | some n =>
       n.readsB s &&
-        (sentOk K ic M fuel n w || mergeOk K src ic M fuel s n w)
+        (sentOk K ic M fuel n w || mergeOk K src ic M fuel s n w || swapOk K ic M fuel n w)
     | none => false
 
 /-- The same for the `n` source nodes from `lo`. -/
@@ -704,6 +720,32 @@ theorem merge_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {
     · cases h
   · cases h
 
+theorem swap_sound (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {s w : Nat} {n : Node}
+    (hn : src.node s = some n) (hr : n.readsB s = true) (hih : ∀ x, x < s → Same μ cd L env g ir M x)
+    (h : swapOk K ic M fuel n w = true) :
+    den μ cd L env ir w = den μ cd L env g s ∧ aden μ cd L env ir w = aden μ cd L env g s := by
+  unfold swapOk at h
+  split at h
+  · rename_i c x y t x' y' hn'
+    obtain ⟨hlt, hd, ha⟩ := aite_src (μ := μ) (cd := cd) (L := L) (env := env) hg hn hr
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨hlts, hnot⟩, h⟩ := h
+    obtain ⟨hd', ha'⟩ := aite_low (μ := μ) (cd := cd) (L := L) (env := env) hi hn' hlts
+    obtain ⟨c', hc, hp⟩ := notOf_sound (μ := μ) (cd := cd) (L := L) (env := env) hi hnot
+    rw [(hih c hlt.1 c' hc).1] at hp
+    split at h
+    · rename_i mx my hx hy
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      have ex := root_same (fuel := fuel) hi hK hx (hih x hlt.2.1)
+      have ey := root_same (fuel := fuel) hi hK hy (hih y hlt.2.2)
+      have e1 : aden μ cd L env ir x' = aden μ cd L env g y := by rw [← rootOf_sound hi hK fuel x', h.1, ey]
+      have e2 : aden μ cd L env ir y' = aden μ cd L env g x := by rw [← rootOf_sound hi hK fuel y', h.2, ex]
+      refine ⟨by rw [hd, hd'], ?_⟩
+      rw [ha, ha', e1, e2, hp]
+      by_cases h0 : den μ cd L env g c = 0 <;> simp [h0]
+    · cases h
+  · cases h
+
 /-- Checked nodes are the source's: each node of the copy that the map
     gives for a source node is the same word and the same array. -/
 theorem nodes_same (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {n : Nat}
@@ -721,9 +763,10 @@ theorem nodes_same (hg : CtxOk g src) (hi : CtxOk ir ic) (hK : LoopsKeep K L) {n
     · rename_i nd hnd
       simp only [Bool.and_eq_true, Bool.or_eq_true] at hok
       obtain ⟨hr, hrule⟩ := hok
-      rcases hrule with h1 | h4
+      rcases hrule with (h1 | h4) | h5
       · exact sent_sound hg hi hK hnd hr hih h1
       · exact merge_sound hg hi hK hnd hr hih h4
+      · exact swap_sound hg hi hK hnd hr hih h5
     · cases hok
 
 end

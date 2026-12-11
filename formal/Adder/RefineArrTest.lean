@@ -1,9 +1,10 @@
 /-
-Tests of `RefineArr.lean`: two kernels that keep arrays written by hand,
+Tests of `RefineArr.lean`: kernels that keep arrays written by hand,
 each beside a copy as the optimizer would lower it, held to it by the
 upper check, and the copies and certificates that check refuses. One has
 a choice of arrays over a choice and an entry read twice, the other an
 array read after a loop that only reads it by the name it had before.
+A third, smaller, stores where its test is zero.
 
 No code is here and no lower check: what is tested is that the rules
 join into a theorem that the copy does what the kernel does, and that a
@@ -195,6 +196,59 @@ example : endsOkA keeps inside same 2 5 sumB ⟨sumBody, [3], [2], [], none⟩ =
 
 example : nodeOkA keeps rsrc (ctxOf (readLow.set 6 (Node.loop 0 0 [1] [2] (.arr 0))) [8]) rmap 2 6 = false := by
   decide +kernel
+
+/-! ### A store where the test is zero -/
+
+/-- Four zeros; entry 0 set to `cd 32` where `cd 0` is zero; entry 0. -/
+def swapSrc : List Node := [
+  Node.num 4,
+  Node.num 0,
+  Node.anew 0 1,
+  Node.word 0,
+  Node.word 32,
+  Node.aset 2 1 4,
+  Node.aite 3 2 5,
+  Node.aget 6 1]
+
+/-- The same with the store on the side its test holds. -/
+def swapLow : List Node := [
+  Node.num 4,
+  Node.num 0,
+  Node.anew 0 1,
+  Node.word 0,
+  Node.word 32,
+  Node.aset 2 1 4,
+  Node.op .iszero [3],
+  Node.aite 6 5 2,
+  Node.aget 7 1]
+
+abbrev ssrc : Ctx := ctxOf swapSrc [7]
+abbrev slow : Ctx := ctxOf swapLow [8]
+
+def smap : Trie Nat := mapOf [some 0, some 1, some 2, some 3, some 4, some 5, some 7, some 8]
+
+theorem ssrc_ok : CtxOk swapSrc ssrc := ⟨by decide +kernel, by decide +kernel⟩
+theorem slow_ok : CtxOk swapLow slow := ⟨by decide +kernel, by decide +kernel⟩
+theorem sup : nodesOkA [] ssrc slow smap 1 0 8 = true := by decide +kernel
+theorem souts : wordsOkA smap 8 [7] [8] = true := by decide +kernel
+
+/-- On every call the copy returns what the kernel returns. -/
+theorem swapped (cd : Call) :
+    outcomeOf μ cd noLoops noEnv swapLow [8] [] = outcomeOf μ cd noLoops noEnv swapSrc [7] [] :=
+  arr_refine ssrc_ok slow_ok (loopsKeep_none []) (covA_of sup) souts [] [] rfl
+
+/-- info: 'Adder.Kernel.RefineArrTest.swapped' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms swapped
+
+/-! Refused: the sides exchanged under the source's own test. -/
+
+example : nodeOkA [] ssrc (ctxOf (swapLow.set 7 (Node.aite 3 5 2)) [8]) smap 1 6 = false := by decide +kernel
+
+/-! Refused: the test that is zero where the source's is not, the sides
+as the source has them. -/
+
+example : nodeOkA [] ssrc (ctxOf (swapLow.set 7 (Node.aite 6 2 5)) [8]) smap 1 6 = false := by decide +kernel
 
 end
 

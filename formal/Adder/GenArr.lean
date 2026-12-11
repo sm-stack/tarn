@@ -506,11 +506,23 @@ structure Ends where
   ret : Option (Facts → CState → String → String → GenM String) := none
   join : Option (Facts → CState → String → String → GenM String) := none
 
+/-- Whether a node before `r` makes an array of array `t`: a store, a
+    choice, or a loop or a call that takes it. -/
+def laterOf (nodes : List Node) (t r : Nat) : Bool :=
+  (indexed nodes).any fun (n, x) => t < x && x < r && (match n with
+    | .aset a _ _ => a == t
+    | .aite _ a b => a == t || b == t
+    | .loop _ _ _ ainit _ => ainit.contains t
+    | .call _ _ aargs _ => aargs.contains t
+    | _ => false)
+
 /-- The regions that can be made new in a state, in order: region `r` is
     the `r`-th `anew` of the kernel, and its length is a literal below
     2^32 or a node the path knows to be below a literal that is at most
-    2^32. Returns the state, its name, the term that it holds, and the
-    rules. -/
+    2^32. One is made where the code has come to it: not while a region
+    holds an array that the kernel still changes before that `anew`, or
+    a loop on the way would leave nothing said of the new one. Returns
+    the state, its name, the term that it holds, and the rules. -/
 def news (j : Job) (facts : Facts) : Nat → CState → String → String → String → GenM (CState × String × String × String)
   | 0, s, name, h, pre => pure (s, name, h, pre)
   | fuel + 1, s, name, h, pre => do
@@ -519,6 +531,10 @@ def news (j : Job) (facts : Facts) : Nat → CState → String → String → St
       | (.anew n _, r) => some (r, n)
       | _ => none
     let some (r, n) := anews[made]? | return (s, name, h, pre)
+    if (regions s.mem).any fun (_, _, t) => match t with
+        | .arr t => laterOf j.k.nodes t r
+        | _ => false then
+      return (s, name, h, pre)
     let i ← fresh
     let bound : Option (GenM String) := match nodeAt j.k.nodes n with
       | some (.num c) =>
@@ -717,6 +733,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let termE ← follow j v fE e (if taken then rest else out) sE nameE s!"h{i}"
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .turns b countP size steps wit head order turn rest, s, name, h => do
+    -- A region the loop may take is made new here, where it was not
+    -- when its length was held below 2^32.
+    if v.body.isNone then
+      let (s', name', h', made) ← news j facts 64 s name h ""
+      if made != "" then
+        return made ++ (← follow j v facts e (.turns b countP size steps wit head order turn rest) s' name' h')
     let (arrive, nameA, hA, _, pre) ← j.walk v steps wit s name h
     let count ← lift (j.node v countP)
     let (inner, B) ← lift (j.inside b)
@@ -881,7 +903,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n  (fun _ _ _ d{i} x{i} =>\n" ++
       s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {restTerm})\n" ++
       "  (fun _ _ => trivial)"
-  | .call f steps wit _ rest, s, name, h => do
+  | .call f steps wit lands rest, s, name, h => do
+    if v.body.isNone then
+      let (s', name', h', made) ← news j facts 64 s name h ""
+      if made != "" then return made ++ (← follow j v facts e (.call f steps wit lands rest) s' name' h')
     -- The JUMP to the function is a step like any other.
     let (before, nameB, hB, _, pre) ← j.walk v (steps + 1) wit s name h
     let some fn := j.fns.find? (·.number == f) | throw s!"the plan has no function {f}"
@@ -1211,6 +1236,14 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
               addMutant "mergeOk" "the test of the choice inside said to be another node"
                 (fun _ => nodeText "keeps" (wrong c2 (c2' + 1)) s) (fun _ => ok (wrong c2 (c2' + 1)) s)
           let _ := x
+      else if swapOk j.keeps sd.low sd.map F n w then
+        if let .aite c x y := n then
+          if let some c' := sd.map.get c then
+            addMutant "swapOk" "the test of a choice with its sides exchanged said to be another node"
+              (fun _ => nodeText "keeps" (wrong c (c' + 1)) s) (fun _ => ok (wrong c (c' + 1)) s)
+          if let some x' := sd.map.get x then
+            addMutant "swapOk" "the array a choice stores to where its test is zero said to be the one it leaves"
+              (fun _ => nodeText "keeps" (wrong y x') s) (fun _ => ok (wrong y x') s)
   for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
     let some b := sd.body | continue
     let n := sd.nodes.length
