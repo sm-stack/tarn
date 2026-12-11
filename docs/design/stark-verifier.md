@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | not built; 437 the project's own | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written is refused by the reader; without its `throw` 536.3, built and not proved (d-1, 2026-12-11); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -1770,6 +1770,195 @@ to 32 s, the largest process 2,440 MB. Of building them: `starknet`
   process peaks no higher.
 - `tests/meaning` holds samples, not proofs that a function is its
   kernel.
+
+## The Merkle layer as written, on today's tool (d-1), 2026-12-11
+
+Row 3 of the bar. Nothing of `src/` or `formal/` was changed: the
+layer was written as an ordinary function, held to the library in
+revm, and put through each part of the tool as it is, to see where it
+passes and where it stops. All of it lies in
+`.context/heldout/stwo/merkle/`, with a Makefile that fixes the
+commands. Nothing is proved here.
+
+### The function, its baseline and the measure
+
+`formal/Merkle/Layer.lean` is one layer of
+`MerkleVerifier._verifyInPlacePtr` with `Array Nat`, `for`, `if`,
+`throw` and `keccakOf`: the pair test (`i + 1 < len` and the
+positions differing in the low bit), the 26 bytes of witness read
+from the call with `MerkleWitnessTooShort` where none is left, the
+order by the position's low bit, the hash of 52 bytes, the parent
+written at `out` in the arrays read, and the `break` at `i ≥ len`.
+Where it is not the library's: the library sets a code, leaves the
+loop and reverts later, and one layer alone reverts at once; the
+arrays are copied from the call; a length of 2^32 or more is refused.
+
+`baseline/src/LayerOnly.sol` is the library's inner loop, its lines
+as they are, between a CALLDATACOPY of the two arrays and a hash of
+each (solc 0.8.36, via-IR, 500 runs, as the verifier is built).
+
+- `make model`: the Lean function, run as Lean with EthLib's
+  Keccak-256 (`model/Run.lean`), beside the baseline in revm: 3,000
+  random layers and 300 with the witness cut give the same bytes
+  (3,004 return, 296 revert with `d8686529`). This holds the function
+  to the library's layer by runs, and by nothing else.
+- `make turn`: the gas of a turn, cut in `evmrun trace` at the last
+  offset run exactly as often as the layer has turns
+  (`tools/turn.pl`). The mix is the second fixture's: 401 turns with
+  a witness at an even position, 401 at an odd, 72 pairs.
+
+| A turn | even | odd | pairs | the mix |
+|---|---|---|---|---|
+| `LayerOnly` (solc) | 446.9 | 431.9 | 363.0 | 434.1 |
+| `hot/merkle-jump.hex`, the bar | 348.1 | 335.1 | 291.0 | 337.4 (from the three: it takes its own calls) |
+| `hot/merkle-select.hex` | 399.0 | 399.0 | 399.0 | 399.0 |
+| the layer without its `throw`, built today (not the source, not proved) | 535.0 | 543.0 | 506.0 | 536.3: loses to all three |
+
+### Where each part passes and where it stops
+
+Four variants were read: the source, and three probes made from it
+by one line each (`ProbeNoThrow`: the `throw` removed; `ProbeLate`: a
+flag set there and the error raised after the loop; `ProbeFlag`: the
+library's own shape, the flag set and `break`).
+
+**The reader.** It reads the `if`/`else` inside the `for`, the `if`
+inside that, `keccakOf` of two parts of 26 bytes, the four reads and
+the two writes after the join (`ProbeNoThrow`, `ProbeLate`: 129 and
+142 lines of graph). It refuses two things:
+
+- the source: "the reader read Merkle.layer as a body that does not
+  pass `Ap.checked`": a `throw` inside a `for` or an `if` of a
+  function that keeps arrays. `Ap.comp` takes a requirement only
+  outside them (`top`), and a loop or a join only of sides that ask
+  nothing;
+- `ProbeFlag`: "its sides do not give the same numbers and arrays to
+  what follows": a `break` inside one side of an `if`.
+
+Past the reader the same wall stands three more times: `exportArrays`
+("a body that keeps arrays and asks is not laid out"), `GenArr`
+("a requirement inside a body", four places) and `RefineArr`'s
+`bodyOk` (`B.requires.isEmpty`). `ArrLoop.lean` does not have it: its
+turn is stated for a body that asks (`turn_asks`, `aturn_fails`).
+
+**The bounds.** None of the six accesses of the turn is laid without
+its test: the facts have six `inside` lines for the body and no `BG`
+line, and its bounds at the head are only that the length is at most
+each array's. Why, in `bounds.rs`:
+
+- `pos[i]`, `hash[i]`: `i < len` is the turn's stop, and a stop is
+  assumed only after the turn. The reader's graph computes the turn
+  and then chooses by the stop; reads only past a test are found for
+  the first side of a stop that is an OR (`split_of`), and this stop
+  is one test.
+- `pos[i+1]`, `hash[i+1]`: `i + 1 < len` is a side of the `if`'s
+  test, and a test of a path that is no requirement and no stop is
+  not followed. `pos[i+1]` is read to compute that same test, so the
+  test has to be laid a side at a time before the bound is of use.
+- the writes at `out`: `out ≤ i` is among the shapes guessed, and is
+  not kept, because what a turn leaves of `out` and `i` are choices
+  by the stop and by the pair, and a turn's bounds are shown once for
+  the way that goes on, not for each path through it.
+
+`Facts.lean` has the reasons these need (`known`: a node the path's
+tests settle; `neither`; `pick`: a choice whose test is settled), and
+`GenArr` passes a branch's test into `withinOk` with the path. So the
+gap is the finder's and the layout's first; whether `roundOwes` takes
+a turn shown path by path is not known until tried.
+
+**The optimizer.** `ProbeLate` is refused after 9 s: "operation 24:
+no stack arrangement within reach: what it reads lies up to 18 deep
+among the 18 values on the stack". `ProbeNoThrow` is built, in 500 s
+(445 bytes; the model says 995 a call and 543 a turn, and `evmrun
+diff` holds 3,000 calls to it and to the baseline: mean 14,532 for
+10,418, 1.395 times). The first copy is one CALLDATACOPY; the second
+stays a loop, its offset being no literal. In a turn:
+
+- the hashes are laid with jumps: one KECCAK256 a turn, and five
+  JUMPI. That part is not masked;
+- all four reads come before the branch, `hash[i+1]` too, which a
+  turn with a witness does not use;
+- each access has its test: 8 LT and 8 MUL a turn, where the hand
+  code has 3 LT and no MUL;
+- the stop is computed first and carried as a flag to the end, each
+  store masked by it;
+- 39 DUP and 26 SWAP (195 gas) for the hand code's 15 and 9 (72) and
+  solc's 23 and 25 (144).
+
+A `throw` laid as a REVERT in place could not be tried: no graph with
+one comes out of the reader.
+
+**The checker.** `GenArr` refuses the code built for `ProbeNoThrow`,
+after 8 s: "the sides of the branch on node 28 do not join". The two
+sides (even, odd) each write the scratch words and hash, so they
+remember different words at 32 and 58. `chooseOk` lets a join
+remember less (`memSub`); `achooseOk` of `ArrLoop.lean` adds that both
+sides remember the same, and `GenArr` builds the joined state with
+one side's memory where `Gen.lean` takes what the sides have in
+common. So no `if` whose sides hash different words passes today in
+a function that keeps arrays, with or without a `throw`. The join
+itself is of words only, as expected: `parent`, `i` and the offset of
+the witness; no array is written inside the `if`.
+
+### The plan of Step d
+
+The goal: the source as it is, built and proved, a turn at 338 or
+less on the mix; no rule for one kernel; `Lang.lean`, `Plain.lean`
+and `Evm.lean` unchanged. Lines are estimates, the doubled figure in
+brackets.
+
+| | What | Where | Lines |
+|---|---|---|---|
+| d-2 | Bounds under a path: an access needed only where the turn goes on, for a stop of one test; an access under a side of a choice; a test that is an AND followed a side at a time; a turn's bounds shown for each path | `src/bounds.rs` | 250 (500) |
+| d-2 | The layout to match: the stop's test first and the turn past it; a read under the side that needs it; an AND tested a side at a time where its second side pays for a read. Measured on `ProbeNoThrow` in revm | `src/arrays.rs`, `src/codegen/structured.rs` | 300 (600) |
+| d-3 | A join of sides that remember different scratch words, the regions the same, with its soundness; the joined memory in the generator; a mutant; `ProbeNoThrow` proved | `ArrLoop.lean`, `GenArr.lean` | 200 (400) |
+| d-4 | A requirement inside a turn and under an `if`, for a function that keeps arrays: the reader, the graph text, the copy against the kernel, the generator's failing way of a turn; the REVERT in place. The source proved | `DoArr.lean`, `Export.lean`, `RefineArr.lean`, `GenArr.lean`, `structured.rs` | 650 (1,300) |
+| d-5 | A kernel under `tests/array` that takes both rules (a turn that asks, two sides that hash), its tamper cases, the record | `tests/array`, `docs/design/` | 150 (300) |
+
+About 550 lines of Rust (1,100) and 1,000 of Lean (2,000).
+
+What the gas would be, estimated from the instructions of a turn and
+not measured: the six tests are about 116 gas of the even turn's 535
+(four reads at about 14, two masked stores at about 30), the read not
+needed about 12, so d-2 should leave a turn near 400 to 410. The 60
+to 70 left to the bar are DUP and SWAP (about 43 against 24): eight
+values of state are held on the stack across the turn. Nothing in
+this plan is known to close that, and it is what to measure first
+when d-2 is in.
+
+Risks, the worst first:
+
+- The bar may not be met by removing tests and lazy reads alone; the
+  rest is the arrangement of the stack, where `cm31BatchInv` also
+  stopped (130 gas).
+- The search took 500 s for a body of 46 nodes, and refused a state
+  one word wider at 18 deep. The source has the same width as
+  `ProbeNoThrow`; a turn that asks adds a path.
+- `roundOwes` may not take bounds shown path by path, and then a rule
+  of `ArrLoop.lean` changes, not only the finder.
+- `RefineArr`'s proofs are stated for bodies that ask nothing (three
+  places); the failing way of a turn goes through each.
+- The join rule needs a second user that is not this layer: zk-kit's
+  `_verify` has a hash on each side of an `if` and keeps no array, so
+  the second user has to be written under `tests/array`.
+
+Not in the plan: a `break` inside a side of an `if` (the library's
+own shape; the source as written here does not need it), the second
+copy as one CALLDATACOPY (setup, not a turn), values kept in memory
+across turns (c-4b, on hold).
+
+### The runs
+
+| Run | Exit | Seconds | Process peak | Group peak |
+|---|---|---|---|---|
+| `lake build` of the source (the reader) | 1, as recorded above | 8 | 1,268 MB | 1,326 MB |
+| `adder lean` on `ProbeLate` | 1, as recorded above | 9 | with the next | with the next |
+| `adder lean` on `ProbeNoThrow`, beside it | 0 | 500: past five minutes, not known beforehand and not asked | 1,784 MB | 2,755 MB |
+| `GenArr` on `ProbeNoThrow` | 1, as recorded above | 8 | 1,287 MB | 1,331 MB |
+| the probes built and exported | 0 | 2 | 1,297 MB | 2,656 MB |
+| `make model`, 3,300 calls | 0 | 70 | 1,324 MB | 1,382 MB |
+
+None was killed by the watch. The first export failed (exit 1) on an
+import of the source, which does not build; the lines were removed.
 
 ## The first design, as it was written
 
