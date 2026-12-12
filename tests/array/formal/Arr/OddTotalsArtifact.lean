@@ -198,237 +198,237 @@ def s0 : CState := ⟨0, [], [⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 def s2 : CState := ⟨0, [], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s5 : CState := ⟨13, [.lit 0x8, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s4 : CState := ⟨13, [.lit 0x8, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w6 : List Nat := [
+def w5 : List Nat := [
   5]
 
-def s8 : CState := ⟨13, [.is 6, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s7 : CState := ⟨13, [.is 6, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s10 : CState := ⟨17, [.lit 0x12d, .is 7, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s9 : CState := ⟨17, [.lit 0x12d, .is 7, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w11 : List Nat := [
+def w10 : List Nat := [
   7]
 
-def s13 : CState := ⟨301, [.lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s12 : CState := ⟨301, [.lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s14 : CState := ⟨18, [.lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s13 : CState := ⟨18, [.lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s16 : CState := ⟨23, [.lit 0x0, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s15 : CState := ⟨23, [.lit 0x0, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w17 : List Nat := [
+def w16 : List Nat := [
 ]
 
-def s19 : CState := ⟨22, [.lit 0x8, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s18 : CState := ⟨22, [.lit 0x8, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w20 : List Nat := [
+def w19 : List Nat := [
 ]
 
-def s22 : CState := ⟨22, [.is 6, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s21 : CState := ⟨22, [.is 6, .lit 0x1, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s24 : CState := ⟨23, [.is 8, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s23 : CState := ⟨23, [.is 8, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w25 : List Nat := [
+def w24 : List Nat := [
   8]
 
-def s26 : CState := ⟨23, [.is 9, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s25 : CState := ⟨23, [.is 9, .lit 0x40], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s28 : CState := ⟨139, [.is 9, .lit 0x0, .lit 0x40, .lit 0x40, .lit 0x8, .lit 0x8], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s27 : CState := ⟨139, [.is 9, .lit 0x0, .lit 0x40, .lit 0x40, .lit 0x8, .lit 0x8], [⟨.region 0 64, 0, .arr 5, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w29 : List Nat := [
+def w28 : List Nat := [
 ]
 
-def s31 : CState := ⟨139, [.exact 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s30 : CState := ⟨139, [.exact 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 abbrev inv1 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 3, 1)], 0⟩, .le ⟨[(.ghost 1, 1)], 0⟩ ⟨[(.len 4, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 3, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 4, 1)], 0⟩] : List Bound)
 
-def s32 : CState := ⟨36, [.pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s31 : CState := ⟨36, [.pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s33 : CState := ⟨145, [.lit 0x0, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s32 : CState := ⟨145, [.lit 0x0, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s35 : CState := ⟨40, [.len 4, .pos 1, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s34 : CState := ⟨40, [.len 4, .pos 1, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w36 : List Nat := [
+def w35 : List Nat := [
 ]
 
-def s38 : CState := ⟨40, [.is 5, .pos 1, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s37 : CState := ⟨40, [.is 5, .pos 1, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s40 : CState := ⟨44, [.lit 0x133, .is 6, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s39 : CState := ⟨44, [.lit 0x133, .is 6, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w41 : List Nat := [
+def w40 : List Nat := [
   6]
 
-def s43 : CState := ⟨307, [.pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s42 : CState := ⟨307, [.pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s44 : CState := ⟨45, [.pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s43 : CState := ⟨45, [.pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s46 : CState := ⟨47, [.lit 0x0, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s45 : CState := ⟨47, [.lit 0x0, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w47 : List Nat := [
+def w46 : List Nat := [
 ]
 
-def s49 : CState := ⟨46, [.len 4, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s48 : CState := ⟨46, [.len 4, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w50 : List Nat := [
+def w49 : List Nat := [
 ]
 
-def s52 : CState := ⟨46, [.is 5, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s51 : CState := ⟨46, [.is 5, .pos 1, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s54 : CState := ⟨47, [.is 7, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s53 : CState := ⟨47, [.is 7, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w55 : List Nat := [
+def w54 : List Nat := [
   7]
 
-def s56 : CState := ⟨47, [.is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s55 : CState := ⟨47, [.is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s58 : CState := ⟨91, [.lit 0x61, .is 16, .is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s57 : CState := ⟨91, [.lit 0x61, .is 16, .is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w59 : List Nat := [
+def w58 : List Nat := [
   9, 3, 9, 10, 11, 11, 3, 11, 12, 13, 13, 14, 15, 16]
 
-def s61 : CState := ⟨97, [.is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s60 : CState := ⟨97, [.is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s62 : CState := ⟨92, [.is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s61 : CState := ⟨92, [.is 9, .pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s64 : CState := ⟨104, [.pos 1, .is 17, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s63 : CState := ⟨104, [.pos 1, .is 17, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w65 : List Nat := [
+def w64 : List Nat := [
   17]
 
-def s67 : CState := ⟨104, [.pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s66 : CState := ⟨104, [.pos 1, .is 0, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w68 : List Nat := [
+def w67 : List Nat := [
 ]
 
-def s69 : CState := ⟨104, [.pos 1, .is 18, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s68 : CState := ⟨104, [.pos 1, .is 18, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s71 : CState := ⟨139, [.pred 1, .is 18, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s70 : CState := ⟨139, [.pred 1, .is 18, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 14, 0⟩, ⟨.region 0 64, 0, .arr 3, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w72 : List Nat := [
+def w71 : List Nat := [
 ]
 
-def s74 : CState := ⟨139, [.pred 1, .is 18, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 19, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s73 : CState := ⟨139, [.pred 1, .is 18, .addr 0, .addr 0, .len 3, .len 4], [⟨.region 0 64, 0, .arr 19, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s75 : CState := ⟨145, [.lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s74 : CState := ⟨145, [.lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-abbrev bnd30 : List Bound := ([] : List Bound) ++ ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound)
+abbrev bnd29 : List Bound := ([] : List Bound) ++ ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound)
 
-def s80 : CState := ⟨145, [.lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s79 : CState := ⟨145, [.lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s82 : CState := ⟨154, [.len 11, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s81 : CState := ⟨154, [.len 11, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w83 : List Nat := [
+def w82 : List Nat := [
   11]
 
-def s85 : CState := ⟨154, [.is 13, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s84 : CState := ⟨154, [.is 13, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s87 : CState := ⟨158, [.lit 0x13b, .is 14, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s86 : CState := ⟨158, [.lit 0x13b, .is 14, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w88 : List Nat := [
+def w87 : List Nat := [
   14]
 
-def s90 : CState := ⟨315, [.addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s89 : CState := ⟨315, [.addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s91 : CState := ⟨159, [.addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s90 : CState := ⟨159, [.addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s93 : CState := ⟨168, [.is 10, .addr 0, .lit 0x0, .len 11, .addr 1], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s92 : CState := ⟨168, [.is 10, .addr 0, .lit 0x0, .len 11, .addr 1], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w94 : List Nat := [
+def w93 : List Nat := [
 ]
 
-def s96 : CState := ⟨162, [.len 11, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s95 : CState := ⟨162, [.len 11, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w97 : List Nat := [
+def w96 : List Nat := [
 ]
 
-def s99 : CState := ⟨162, [.is 13, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s98 : CState := ⟨162, [.is 13, .lit 0x1, .addr 1, .lit 0x0, .is 10, .addr 0, .addr 0, .len 11, .any], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s101 : CState := ⟨168, [.is 10, .addr 0, .is 15, .len 11, .addr 1], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s100 : CState := ⟨168, [.is 10, .addr 0, .is 15, .len 11, .addr 1], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w102 : List Nat := [
+def w101 : List Nat := [
   15]
 
-def s103 : CState := ⟨168, [.is 10, .addr 0, .is 16, .len 11, .addr 1], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s102 : CState := ⟨168, [.is 10, .addr 0, .is 16, .len 11, .addr 1], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s105 : CState := ⟨277, [.is 16, .lit 0x0, .addr 1, .addr 0, .is 10, .len 11, .is 10], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s104 : CState := ⟨277, [.is 16, .lit 0x0, .addr 1, .addr 0, .is 10, .len 11, .is 10], [⟨.region 1 64, 0, .arr 12, 0⟩, ⟨.region 0 64, 0, .arr 11, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w106 : List Nat := [
+def w105 : List Nat := [
 ]
 
-def s108 : CState := ⟨277, [.exact 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s107 : CState := ⟨277, [.exact 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
 abbrev inv2 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 3, 1)], 0⟩, .le ⟨[(.ghost 1, 1)], 0⟩ ⟨[(.len 4, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 4, 1)], 0⟩] : List Bound)
 
-def s109 : CState := ⟨177, [.pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s108 : CState := ⟨177, [.pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s110 : CState := ⟨283, [.lit 0x0, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s109 : CState := ⟨283, [.lit 0x0, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s112 : CState := ⟨181, [.len 4, .pos 1, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s111 : CState := ⟨181, [.len 4, .pos 1, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w113 : List Nat := [
+def w112 : List Nat := [
 ]
 
-def s115 : CState := ⟨181, [.is 5, .pos 1, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s114 : CState := ⟨181, [.is 5, .pos 1, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s117 : CState := ⟨185, [.lit 0x146, .is 6, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s116 : CState := ⟨185, [.lit 0x146, .is 6, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w118 : List Nat := [
+def w117 : List Nat := [
   6]
 
-def s120 : CState := ⟨326, [.pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s119 : CState := ⟨326, [.pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s121 : CState := ⟨186, [.pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s120 : CState := ⟨186, [.pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s123 : CState := ⟨188, [.lit 0x0, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s122 : CState := ⟨188, [.lit 0x0, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w124 : List Nat := [
+def w123 : List Nat := [
 ]
 
-def s126 : CState := ⟨187, [.len 4, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s125 : CState := ⟨187, [.len 4, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w127 : List Nat := [
+def w126 : List Nat := [
 ]
 
-def s129 : CState := ⟨187, [.is 5, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s128 : CState := ⟨187, [.is 5, .pos 1, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s131 : CState := ⟨188, [.is 7, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s130 : CState := ⟨188, [.is 7, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w132 : List Nat := [
+def w131 : List Nat := [
   7]
 
-def s133 : CState := ⟨188, [.is 9, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s132 : CState := ⟨188, [.is 9, .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s135 : CState := ⟨229, [.lit 0xeb, .is 12, .guarded 1 0 3 (some 12), .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s134 : CState := ⟨229, [.lit 0xeb, .is 12, .guarded 1 0 3 (some 12), .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w136 : List Nat := [
+def w135 : List Nat := [
   9, 4, 9, 10, 11, 12, 0, 3, 0, 10, 16]
 
-def s138 : CState := ⟨235, [.guarded 1 0 3 (some 12), .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s137 : CState := ⟨235, [.guarded 1 0 3 (some 12), .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s139 : CState := ⟨230, [.guarded 1 0 3 (some 12), .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s138 : CState := ⟨230, [.guarded 1 0 3 (some 12), .pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s141 : CState := ⟨242, [.pos 1, .is 14, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s140 : CState := ⟨242, [.pos 1, .is 14, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w142 : List Nat := [
+def w141 : List Nat := [
   14]
 
-def s144 : CState := ⟨242, [.pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s143 : CState := ⟨242, [.pos 1, .is 0, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w145 : List Nat := [
+def w144 : List Nat := [
 ]
 
-def s146 : CState := ⟨242, [.pos 1, .is 15, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s145 : CState := ⟨242, [.pos 1, .is 15, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def s148 : CState := ⟨277, [.pred 1, .is 15, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s147 : CState := ⟨277, [.pred 1, .is 15, .addr 1, .addr 0, .len 3, .len 4, .kept 6], [⟨.region 1 64, 0, .arr 16, 0⟩, ⟨.region 1 64, 0, .arr 3, 0⟩, ⟨.region 0 64, 0, .arr 4, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-def w149 : List Nat := [
+def w148 : List Nat := [
 ]
 
-def s151 : CState := ⟨283, [.lit 0x0, .is 17, .addr 1, .addr 0, .len 18, .any, .is 10], [⟨.region 1 64, 0, .arr 18, 0⟩, ⟨.region 0 64, 0, .lit 0x0, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
+def s150 : CState := ⟨283, [.lit 0x0, .is 17, .addr 1, .addr 0, .len 18, .any, .is 10], [⟨.region 1 64, 0, .arr 18, 0⟩, ⟨.region 0 64, 0, .lit 0x0, 0⟩, ⟨.gone 32, 32, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-abbrev bnd107 : List Bound := bnd30 ++ ([.le ⟨[(.len 12, 1)], 0⟩ ⟨[(.len 18, 1)], 0⟩] : List Bound)
+abbrev bnd106 : List Bound := bnd29 ++ ([.le ⟨[(.len 12, 1)], 0⟩ ⟨[(.len 18, 1)], 0⟩] : List Bound)
 
-def w153 : List Nat := [
+def w152 : List Nat := [
   18, 20]
 
 theorem zero : zeroOk s s0 = true := by decide +kernel
@@ -437,159 +437,159 @@ theorem new1n : nodeAt lowNodes 2 = some (.num 0x8) := by decide +kernel
 
 theorem new1 : newOk ctx 0 64 3 2 s0 s2 = true := by decide +kernel
 
-theorem seg4 : asegOk μ ctx 7 s2 s5 w6 = true := by decide +kernel
+theorem seg3 : asegOk μ ctx 7 s2 s4 w5 = true := by decide +kernel
 
-theorem lens7 : lengthViewOk μ ctx s5 s8 = true := by decide +kernel
+theorem lens6 : lengthViewOk μ ctx s4 s7 = true := by decide +kernel
 
-theorem seg9 : asegOk μ ctx 2 s8 s10 w11 = true := by decide +kernel
+theorem seg8 : asegOk μ ctx 2 s7 s9 w10 = true := by decide +kernel
 
-theorem fork12 : aforkValOk μ ctx 0 s10 7 s13 s14 [] = true := by decide +kernel
+theorem fork11 : aforkValOk μ ctx 0 s9 7 s12 s13 [] = true := by decide +kernel
 
-theorem seg15 : asegOk μ ctx 4 s13 s16 w17 = true := by decide +kernel
+theorem seg14 : asegOk μ ctx 4 s12 s15 w16 = true := by decide +kernel
 
-theorem seg18 : asegOk μ ctx 2 s14 s19 w20 = true := by decide +kernel
+theorem seg17 : asegOk μ ctx 2 s13 s18 w19 = true := by decide +kernel
 
-theorem lens21 : lengthViewOk μ ctx s19 s22 = true := by decide +kernel
+theorem lens20 : lengthViewOk μ ctx s18 s21 = true := by decide +kernel
 
-theorem seg23 : asegOk μ ctx 1 s22 s24 w25 = true := by decide +kernel
+theorem seg22 : asegOk μ ctx 1 s21 s23 w24 = true := by decide +kernel
 
-theorem chT12 : achooseOk μ ctx 7 true s16 s26 = true := by decide +kernel
+theorem chT11 : achooseOk μ ctx 7 true s15 s25 = true := by decide +kernel
 
-theorem chE12 : achooseOk μ ctx 7 false s24 s26 = true := by decide +kernel
+theorem chE11 : achooseOk μ ctx 7 false s23 s25 = true := by decide +kernel
 
-theorem seg27 : asegOk μ ctx 9 s26 s28 w29 = true := by decide +kernel
+theorem seg26 : asegOk μ ctx 9 s25 s27 w28 = true := by decide +kernel
 
-theorem entry30 : aentryOk μ ctx inside1 [0] [5, 5] 1 9 s28 s31 = true := by decide +kernel
+theorem entry29 : aentryOk μ ctx inside1 [0] [5, 5] 1 9 s27 s30 = true := by decide +kernel
 
-theorem entryB30 : entryOwes ctx [] none ([] : List Bound) ([.num 2 false, .made 3 false, .long 3 5] : List Why) inside1 [0] [5, 5] 1 (some 9) ([.len 5, .len 5] : List Qty) inv1 ([[], [], [(0, 1), (1, 1), (2, 1)], [(0, 1), (1, 1), (2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem entryB29 : entryOwes ctx [] none ([] : List Bound) ([.num 2 false, .made 3 false, .long 3 5] : List Why) inside1 [0] [5, 5] 1 (some 9) ([.len 5, .len 5] : List Qty) inv1 ([[], [], [(0, 1), (1, 1), (2, 1)], [(0, 1), (1, 1), (2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem fork30 : aforkOk μ inside1 3 s31 1 s32 s33 [] = true := by decide +kernel
+theorem fork29 : aforkOk μ inside1 3 s30 1 s31 s32 [] = true := by decide +kernel
 
-theorem seg34 : asegOk μ inside1 4 s32 s35 w36 = true := by decide +kernel
+theorem seg33 : asegOk μ inside1 4 s31 s34 w35 = true := by decide +kernel
 
-theorem lens37 : lengthViewOk μ inside1 s35 s38 = true := by decide +kernel
+theorem lens36 : lengthViewOk μ inside1 s34 s37 = true := by decide +kernel
 
-theorem seg39 : asegOk μ inside1 2 s38 s40 w41 = true := by decide +kernel
+theorem seg38 : asegOk μ inside1 2 s37 s39 w40 = true := by decide +kernel
 
-theorem fork42 : aforkValOk μ inside1 0 s40 6 s43 s44 [] = true := by decide +kernel
+theorem fork41 : aforkValOk μ inside1 0 s39 6 s42 s43 [] = true := by decide +kernel
 
-theorem seg45 : asegOk μ inside1 6 s43 s46 w47 = true := by decide +kernel
+theorem seg44 : asegOk μ inside1 6 s42 s45 w46 = true := by decide +kernel
 
-theorem seg48 : asegOk μ inside1 1 s44 s49 w50 = true := by decide +kernel
+theorem seg47 : asegOk μ inside1 1 s43 s48 w49 = true := by decide +kernel
 
-theorem lens51 : lengthViewOk μ inside1 s49 s52 = true := by decide +kernel
+theorem lens50 : lengthViewOk μ inside1 s48 s51 = true := by decide +kernel
 
-theorem seg53 : asegOk μ inside1 1 s52 s54 w55 = true := by decide +kernel
+theorem seg52 : asegOk μ inside1 1 s51 s53 w54 = true := by decide +kernel
 
-theorem chT42 : achooseOk μ inside1 6 true s46 s56 = true := by decide +kernel
+theorem chT41 : achooseOk μ inside1 6 true s45 s55 = true := by decide +kernel
 
-theorem chE42 : achooseOk μ inside1 6 false s54 s56 = true := by decide +kernel
+theorem chE41 : achooseOk μ inside1 6 false s53 s55 = true := by decide +kernel
 
-theorem seg57 : asegOk μ inside1 37 s56 s58 w59 = true := by decide +kernel
+theorem seg56 : asegOk μ inside1 37 s55 s57 w58 = true := by decide +kernel
 
-theorem fork60 : aforkValOk μ inside1 0 s58 16 s61 s62 [] = true := by decide +kernel
+theorem fork59 : aforkValOk μ inside1 0 s57 16 s60 s61 [] = true := by decide +kernel
 
-theorem seg63 : asegOk μ inside1 6 s61 s64 w65 = true := by decide +kernel
+theorem seg62 : asegOk μ inside1 6 s60 s63 w64 = true := by decide +kernel
 
-theorem seg66 : asegOk μ inside1 3 s62 s67 w68 = true := by decide +kernel
+theorem seg65 : asegOk μ inside1 3 s61 s66 w67 = true := by decide +kernel
 
-theorem chT60 : achooseOk μ inside1 16 true s64 s69 = true := by decide +kernel
+theorem chT59 : achooseOk μ inside1 16 true s63 s68 = true := by decide +kernel
 
-theorem chE60 : achooseOk μ inside1 16 false s67 s69 = true := by decide +kernel
+theorem chE59 : achooseOk μ inside1 16 false s66 s68 = true := by decide +kernel
 
-theorem seg70 : asegOk μ inside1 3 s69 s71 w72 = true := by decide +kernel
+theorem seg69 : asegOk μ inside1 3 s68 s70 w71 = true := by decide +kernel
 
-theorem read73 : areadOk μ inside1 [] 22 s71 s74 = true := by decide +kernel
+theorem read72 : areadOk μ inside1 [] 22 s70 s73 = true := by decide +kernel
 
-theorem step30 : astepOk μ inside1 [18] [19, 4] 1 s31 s74 = true := by decide +kernel
+theorem step29 : astepOk μ inside1 [18] [19, 4] 1 s30 s73 = true := by decide +kernel
 
-theorem round73 : roundOwes inside1 [] [18] [19, 4] 1 inv1 ([.long 3 19] : List Why) inv1 ([[(0, 1), (4, 1)], [(1, 1)], [(2, 1), (4, 1)], [(3, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem round72 : roundOwes inside1 [] [18] [19, 4] 1 inv1 ([.long 3 19] : List Why) inv1 ([[(0, 1), (4, 1)], [(1, 1)], [(2, 1), (4, 1)], [(3, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem exit30 : aexitOk ctx inside1 1 9 [0] [5, 5] 1 s28 s33 s75 = true := by decide +kernel
+theorem exit29 : aexitOk ctx inside1 1 9 [0] [5, 5] 1 s27 s32 s74 = true := by decide +kernel
 
-theorem exitB30 : exitOwes ctx inside1 1 9 [0] [5, 5] 1 ([.len 5, .len 5] : List Qty) inv1 ([] : List Why) ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 3, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 3, 1)], 0⟩] : List Bound) ([[(0, 1)], [(2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem exitB29 : exitOwes ctx inside1 1 9 [0] [5, 5] 1 ([.len 5, .len 5] : List Qty) inv1 ([] : List Why) ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 3, 1)], 0⟩, .le ⟨[], 8⟩ ⟨[(.len 3, 1)], 0⟩] : List Bound) ([[(0, 1)], [(2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem live77 : regionSizeOk ctx s28 6 5 0 2 8 = true := by decide +kernel
+theorem live76 : regionSizeOk ctx s27 6 5 0 2 8 = true := by decide +kernel
 
-theorem range78 : rangeSizeOk ctx 9 6 1 7 0 8 = true := by decide +kernel
+theorem range77 : rangeSizeOk ctx 9 6 1 7 0 8 = true := by decide +kernel
 
-theorem count79 : countedSizeOk ctx 10 1 9 0 0 [0] [5, 5] = true := by decide +kernel
+theorem count78 : countedSizeOk ctx 10 1 9 0 0 [0] [5, 5] = true := by decide +kernel
 
-theorem tally79 : tallyOk lowB1 0 18 16 17 0 2 = true := by decide +kernel
+theorem tally78 : tallyOk lowB1 0 18 16 17 0 2 = true := by decide +kernel
 
-theorem new76 : newOk ctx 1 64 12 10 s75 s80 = true := by decide +kernel
+theorem new75 : newOk ctx 1 64 12 10 s74 s79 = true := by decide +kernel
 
-theorem seg81 : asegOk μ ctx 7 s80 s82 w83 = true := by decide +kernel
+theorem seg80 : asegOk μ ctx 7 s79 s81 w82 = true := by decide +kernel
 
-theorem lens84 : lengthViewOk μ ctx s82 s85 = true := by decide +kernel
+theorem lens83 : lengthViewOk μ ctx s81 s84 = true := by decide +kernel
 
-theorem seg86 : asegOk μ ctx 2 s85 s87 w88 = true := by decide +kernel
+theorem seg85 : asegOk μ ctx 2 s84 s86 w87 = true := by decide +kernel
 
-theorem fork89 : aforkValOk μ ctx 0 s87 14 s90 s91 [] = true := by decide +kernel
+theorem fork88 : aforkValOk μ ctx 0 s86 14 s89 s90 [] = true := by decide +kernel
 
-theorem seg92 : asegOk μ ctx 9 s90 s93 w94 = true := by decide +kernel
+theorem seg91 : asegOk μ ctx 9 s89 s92 w93 = true := by decide +kernel
 
-theorem seg95 : asegOk μ ctx 2 s91 s96 w97 = true := by decide +kernel
+theorem seg94 : asegOk μ ctx 2 s90 s95 w96 = true := by decide +kernel
 
-theorem lens98 : lengthViewOk μ ctx s96 s99 = true := by decide +kernel
+theorem lens97 : lengthViewOk μ ctx s95 s98 = true := by decide +kernel
 
-theorem seg100 : asegOk μ ctx 6 s99 s101 w102 = true := by decide +kernel
+theorem seg99 : asegOk μ ctx 6 s98 s100 w101 = true := by decide +kernel
 
-theorem chT89 : achooseOk μ ctx 14 true s93 s103 = true := by decide +kernel
+theorem chT88 : achooseOk μ ctx 14 true s92 s102 = true := by decide +kernel
 
-theorem chE89 : achooseOk μ ctx 14 false s101 s103 = true := by decide +kernel
+theorem chE88 : achooseOk μ ctx 14 false s100 s102 = true := by decide +kernel
 
-theorem seg104 : asegOk μ ctx 7 s103 s105 w106 = true := by decide +kernel
+theorem seg103 : asegOk μ ctx 7 s102 s104 w105 = true := by decide +kernel
 
-theorem entry107 : aentryOk μ ctx inside2 [0] [12, 11] 1 16 s105 s108 = true := by decide +kernel
+theorem entry106 : aentryOk μ ctx inside2 [0] [12, 11] 1 16 s104 s107 = true := by decide +kernel
 
-theorem entryB107 : entryOwes ctx [] none bnd30 ([] : List Why) inside2 [0] [12, 11] 1 (some 16) ([.len 12, .len 11] : List Qty) inv2 ([[], [], [(1, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem entryB106 : entryOwes ctx [] none bnd29 ([] : List Why) inside2 [0] [12, 11] 1 (some 16) ([.len 12, .len 11] : List Qty) inv2 ([[], [], [(1, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem fork107 : aforkOk μ inside2 3 s108 1 s109 s110 [] = true := by decide +kernel
+theorem fork106 : aforkOk μ inside2 3 s107 1 s108 s109 [] = true := by decide +kernel
 
-theorem seg111 : asegOk μ inside2 4 s109 s112 w113 = true := by decide +kernel
+theorem seg110 : asegOk μ inside2 4 s108 s111 w112 = true := by decide +kernel
 
-theorem lens114 : lengthViewOk μ inside2 s112 s115 = true := by decide +kernel
+theorem lens113 : lengthViewOk μ inside2 s111 s114 = true := by decide +kernel
 
-theorem seg116 : asegOk μ inside2 2 s115 s117 w118 = true := by decide +kernel
+theorem seg115 : asegOk μ inside2 2 s114 s116 w117 = true := by decide +kernel
 
-theorem fork119 : aforkValOk μ inside2 0 s117 6 s120 s121 [] = true := by decide +kernel
+theorem fork118 : aforkValOk μ inside2 0 s116 6 s119 s120 [] = true := by decide +kernel
 
-theorem seg122 : asegOk μ inside2 6 s120 s123 w124 = true := by decide +kernel
+theorem seg121 : asegOk μ inside2 6 s119 s122 w123 = true := by decide +kernel
 
-theorem seg125 : asegOk μ inside2 1 s121 s126 w127 = true := by decide +kernel
+theorem seg124 : asegOk μ inside2 1 s120 s125 w126 = true := by decide +kernel
 
-theorem lens128 : lengthViewOk μ inside2 s126 s129 = true := by decide +kernel
+theorem lens127 : lengthViewOk μ inside2 s125 s128 = true := by decide +kernel
 
-theorem seg130 : asegOk μ inside2 1 s129 s131 w132 = true := by decide +kernel
+theorem seg129 : asegOk μ inside2 1 s128 s130 w131 = true := by decide +kernel
 
-theorem chT119 : achooseOk μ inside2 6 true s123 s133 = true := by decide +kernel
+theorem chT118 : achooseOk μ inside2 6 true s122 s132 = true := by decide +kernel
 
-theorem chE119 : achooseOk μ inside2 6 false s131 s133 = true := by decide +kernel
+theorem chE118 : achooseOk μ inside2 6 false s130 s132 = true := by decide +kernel
 
-theorem seg134 : asegOk μ inside2 35 s133 s135 w136 = true := by decide +kernel
+theorem seg133 : asegOk μ inside2 35 s132 s134 w135 = true := by decide +kernel
 
-theorem fork137 : aforkValOk μ inside2 0 s135 12 s138 s139 [] = true := by decide +kernel
+theorem fork136 : aforkValOk μ inside2 0 s134 12 s137 s138 [] = true := by decide +kernel
 
-theorem seg140 : asegOk μ inside2 6 s138 s141 w142 = true := by decide +kernel
+theorem seg139 : asegOk μ inside2 6 s137 s140 w141 = true := by decide +kernel
 
-theorem seg143 : asegOk μ inside2 3 s139 s144 w145 = true := by decide +kernel
+theorem seg142 : asegOk μ inside2 3 s138 s143 w144 = true := by decide +kernel
 
-theorem chT137 : achooseOk μ inside2 12 true s141 s146 = true := by decide +kernel
+theorem chT136 : achooseOk μ inside2 12 true s140 s145 = true := by decide +kernel
 
-theorem chE137 : achooseOk μ inside2 12 false s144 s146 = true := by decide +kernel
+theorem chE136 : achooseOk μ inside2 12 false s143 s145 = true := by decide +kernel
 
-theorem seg147 : asegOk μ inside2 3 s146 s148 w149 = true := by decide +kernel
+theorem seg146 : asegOk μ inside2 3 s145 s147 w148 = true := by decide +kernel
 
-theorem step107 : astepOk μ inside2 [15] [16, 4] 1 s108 s148 = true := by decide +kernel
+theorem step106 : astepOk μ inside2 [15] [16, 4] 1 s107 s147 = true := by decide +kernel
 
-theorem round150 : roundOwes inside2 [] [15] [16, 4] 1 inv2 ([.long 3 16] : List Why) inv2 ([[(0, 1), (3, 1)], [(1, 1)], [(2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem round149 : roundOwes inside2 [] [15] [16, 4] 1 inv2 ([.long 3 16] : List Why) inv2 ([[(0, 1), (3, 1)], [(1, 1)], [(2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem exit107 : aexitOk ctx inside2 2 16 [0] [12, 11] 1 s105 s110 s151 = true := by decide +kernel
+theorem exit106 : aexitOk ctx inside2 2 16 [0] [12, 11] 1 s104 s109 s150 = true := by decide +kernel
 
-theorem exitB107 : exitOwes ctx inside2 2 16 [0] [12, 11] 1 ([.len 12, .len 11] : List Qty) inv2 ([] : List Why) ([.le ⟨[(.len 12, 1)], 0⟩ ⟨[(.len 18, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 3, 1)], 0⟩] : List Bound) ([[(0, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem exitB106 : exitOwes ctx inside2 2 16 [0] [12, 11] 1 ([.len 12, .len 11] : List Qty) inv2 ([] : List Why) ([.le ⟨[(.len 12, 1)], 0⟩ ⟨[(.len 18, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 3, 1)], 0⟩] : List Bound) ([[(0, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem last152 : alastOk μ ctx 15 s151 w153 = true := by decide +kernel
+theorem last151 : alastOk μ ctx 15 s150 w152 = true := by decide +kernel
 
 /-- The code does what the kernel says, its regions laid. -/
 theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
@@ -597,304 +597,304 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)
   exact (
   have n1 := new_ok ctx_ok new1 rfl (fun _ => rfl) (cap0 cd) (by rw [den_num μ cd (sem cd) (env cd) lowNodes new1n]; decide) h0;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg4 n1 fun _ h4 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg9 (lengthView_ok ctx_ok lens7 h4) fun _ h9 =>
-  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork12 h9
-  (fun c12 _ h12 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg15 h12 fun _ h15 =>
-  (have j12 := achoose_to ctx_ok c12 chT12 h15;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg27 j12 fun _ h27 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg3 n1 fun _ h3 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg8 (lengthView_ok ctx_ok lens6 h3) fun _ h8 =>
+  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork11 h8
+  (fun c11 _ h11 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg14 h11 fun _ h14 =>
+  (have j11 := achoose_to ctx_ok c11 chT11 h14;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg26 j11 fun _ h26 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 1) (B := lowB1) (X := fun _ => True) inside1_ok (back_reaches cd ctx.code (goal cd))
-  (reqs := []) rfl rfl fork30
-  (fun r30 σ30 _ t30 i30 go30 stop30 _ =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg34 t30 fun _ h34 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg39 (lengthView_ok inside1_ok lens37 h34) fun _ h39 =>
-  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork42 h39
-  (fun c42 _ h42 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg45 h42 fun _ h45 =>
-  (have j42 := achoose_to inside1_ok c42 chT42 h45;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg57 j42 fun _ h57 =>
-  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork60 h57
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg63 h60 fun _ h63 =>
-  (have j60 := achoose_to inside1_ok c60 chT60 h63;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30)))
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg66 h60 fun _ h66 =>
-  (have j60 := achoose_to inside1_ok c60 chE60 h66;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30)))))
-  (fun c42 _ h42 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg48 h42 fun _ h48 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg53 (lengthView_ok inside1_ok lens51 h48) fun _ h53 =>
-  (have j42 := achoose_to inside1_ok c42 chE42 h53;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg57 j42 fun _ h57 =>
-  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork60 h57
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg63 h60 fun _ h63 =>
-  (have j60 := achoose_to inside1_ok c60 chT60 h63;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30)))
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg66 h60 fun _ h66 =>
-  (have j60 := achoose_to inside1_ok c60 chE60 h66;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30))))))
-  step30 _ _ _ (aentry_transfer ctx_ok inside1_ok entry30 h27)
-  (entry_bounds ctx_ok inside1_ok entryB30 known_nil (fun _ h => by cases h) (bounds_nil (ρ := fun _ => 0)) _)
-  (fun _ _ _ d30 x30 xI30 =>
-  have a30 := aexit_at ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d30) exit30 h27 x30;
-  have b30 := bounds_append (bounds_nil (ρ := fun _ => 0)) (exit_bounds ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d30) exitB30 xI30);
-  have n76 := new_ok ctx_ok new76 rfl (fun _ => rfl) (cap1 cd) (Nat.lt_of_le_of_lt (countedSize_ok ctx_ok bodyAt1 count79 tally79 (rangeSize_ok ctx_ok range78 (regionSize_ok ctx_ok live77 (cap0 cd) h27))) (by decide +kernel)) a30;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg81 n76 fun _ h81 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg86 (lengthView_ok ctx_ok lens84 h81) fun _ h86 =>
-  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork89 h86
-  (fun c89 _ h89 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg92 h89 fun _ h92 =>
-  (have j89 := achoose_to ctx_ok c89 chT89 h92;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg104 j89 fun _ h104 =>
+  (reqs := []) rfl rfl fork29
+  (fun r29 σ29 _ t29 i29 go29 stop29 _ =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg33 t29 fun _ h33 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg38 (lengthView_ok inside1_ok lens36 h33) fun _ h38 =>
+  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork41 h38
+  (fun c41 _ h41 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg44 h41 fun _ h44 =>
+  (have j41 := achoose_to inside1_ok c41 chT41 h44;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg56 j41 fun _ h56 =>
+  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork59 h56
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg62 h59 fun _ h62 =>
+  (have j59 := achoose_to inside1_ok c59 chT59 h62;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29)))
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg65 h59 fun _ h65 =>
+  (have j59 := achoose_to inside1_ok c59 chE59 h65;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29)))))
+  (fun c41 _ h41 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg47 h41 fun _ h47 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg52 (lengthView_ok inside1_ok lens50 h47) fun _ h52 =>
+  (have j41 := achoose_to inside1_ok c41 chE41 h52;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg56 j41 fun _ h56 =>
+  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork59 h56
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg62 h59 fun _ h62 =>
+  (have j59 := achoose_to inside1_ok c59 chT59 h62;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29)))
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg65 h59 fun _ h65 =>
+  (have j59 := achoose_to inside1_ok c59 chE59 h65;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29))))))
+  step29 _ _ _ (aentry_transfer ctx_ok inside1_ok entry29 h26)
+  (entry_bounds ctx_ok inside1_ok entryB29 known_nil (fun _ h => by cases h) (bounds_nil (ρ := fun _ => 0)) _)
+  (fun _ _ _ d29 x29 xI29 =>
+  have a29 := aexit_at ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d29) exit29 h26 x29;
+  have b29 := bounds_append (bounds_nil (ρ := fun _ => 0)) (exit_bounds ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d29) exitB29 xI29);
+  have n75 := new_ok ctx_ok new75 rfl (fun _ => rfl) (cap1 cd) (Nat.lt_of_le_of_lt (countedSize_ok ctx_ok bodyAt1 count78 tally78 (rangeSize_ok ctx_ok range77 (regionSize_ok ctx_ok live76 (cap0 cd) h26))) (by decide +kernel)) a29;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg80 n75 fun _ h80 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg85 (lengthView_ok ctx_ok lens83 h80) fun _ h85 =>
+  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork88 h85
+  (fun c88 _ h88 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg91 h88 fun _ h91 =>
+  (have j88 := achoose_to ctx_ok c88 chT88 h91;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg103 j88 fun _ h103 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 2) (B := lowB2) (X := fun _ => True) inside2_ok (back_reaches cd ctx.code (goal cd))
-  (reqs := []) rfl rfl fork107
-  (fun r107 σ107 _ t107 i107 go107 stop107 _ =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg111 t107 fun _ h111 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg116 (lengthView_ok inside2_ok lens114 h111) fun _ h116 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork119 h116
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg122 h119 fun _ h122 =>
-  (have j119 := achoose_to inside2_ok c119 chT119 h122;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))))
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg125 h119 fun _ h125 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg130 (lengthView_ok inside2_ok lens128 h125) fun _ h130 =>
-  (have j119 := achoose_to inside2_ok c119 chE119 h130;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107))))))
-  step107 _ _ _ (aentry_transfer ctx_ok inside2_ok entry107 h104)
-  (entry_bounds ctx_ok inside2_ok entryB107 known_nil (fun _ h => by cases h) b30 _)
-  (fun _ _ _ d107 x107 xI107 =>
-  have a107 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exit107 h104 x107;
-  have b107 := bounds_append b30 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exitB107 xI107);
-  alast_asked ctx_ok last152 a107 Asked.nil)
+  (reqs := []) rfl rfl fork106
+  (fun r106 σ106 _ t106 i106 go106 stop106 _ =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg110 t106 fun _ h110 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg115 (lengthView_ok inside2_ok lens113 h110) fun _ h115 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork118 h115
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg121 h118 fun _ h121 =>
+  (have j118 := achoose_to inside2_ok c118 chT118 h121;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))))
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg124 h118 fun _ h124 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg129 (lengthView_ok inside2_ok lens127 h124) fun _ h129 =>
+  (have j118 := achoose_to inside2_ok c118 chE118 h129;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106))))))
+  step106 _ _ _ (aentry_transfer ctx_ok inside2_ok entry106 h103)
+  (entry_bounds ctx_ok inside2_ok entryB106 known_nil (fun _ h => by cases h) b29 _)
+  (fun _ _ _ d106 x106 xI106 =>
+  have a106 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exit106 h103 x106;
+  have b106 := bounds_append b29 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exitB106 xI106);
+  alast_asked ctx_ok last151 a106 Asked.nil)
   (fun _ _ => trivial)))
-  (fun c89 _ h89 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg95 h89 fun _ h95 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg100 (lengthView_ok ctx_ok lens98 h95) fun _ h100 =>
-  (have j89 := achoose_to ctx_ok c89 chE89 h100;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg104 j89 fun _ h104 =>
+  (fun c88 _ h88 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg94 h88 fun _ h94 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg99 (lengthView_ok ctx_ok lens97 h94) fun _ h99 =>
+  (have j88 := achoose_to ctx_ok c88 chE88 h99;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg103 j88 fun _ h103 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 2) (B := lowB2) (X := fun _ => True) inside2_ok (back_reaches cd ctx.code (goal cd))
-  (reqs := []) rfl rfl fork107
-  (fun r107 σ107 _ t107 i107 go107 stop107 _ =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg111 t107 fun _ h111 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg116 (lengthView_ok inside2_ok lens114 h111) fun _ h116 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork119 h116
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg122 h119 fun _ h122 =>
-  (have j119 := achoose_to inside2_ok c119 chT119 h122;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))))
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg125 h119 fun _ h125 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg130 (lengthView_ok inside2_ok lens128 h125) fun _ h130 =>
-  (have j119 := achoose_to inside2_ok c119 chE119 h130;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107))))))
-  step107 _ _ _ (aentry_transfer ctx_ok inside2_ok entry107 h104)
-  (entry_bounds ctx_ok inside2_ok entryB107 known_nil (fun _ h => by cases h) b30 _)
-  (fun _ _ _ d107 x107 xI107 =>
-  have a107 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exit107 h104 x107;
-  have b107 := bounds_append b30 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exitB107 xI107);
-  alast_asked ctx_ok last152 a107 Asked.nil)
+  (reqs := []) rfl rfl fork106
+  (fun r106 σ106 _ t106 i106 go106 stop106 _ =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg110 t106 fun _ h110 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg115 (lengthView_ok inside2_ok lens113 h110) fun _ h115 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork118 h115
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg121 h118 fun _ h121 =>
+  (have j118 := achoose_to inside2_ok c118 chT118 h121;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))))
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg124 h118 fun _ h124 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg129 (lengthView_ok inside2_ok lens127 h124) fun _ h129 =>
+  (have j118 := achoose_to inside2_ok c118 chE118 h129;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106))))))
+  step106 _ _ _ (aentry_transfer ctx_ok inside2_ok entry106 h103)
+  (entry_bounds ctx_ok inside2_ok entryB106 known_nil (fun _ h => by cases h) b29 _)
+  (fun _ _ _ d106 x106 xI106 =>
+  have a106 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exit106 h103 x106;
+  have b106 := bounds_append b29 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exitB106 xI106);
+  alast_asked ctx_ok last151 a106 Asked.nil)
   (fun _ _ => trivial))))
   (fun _ _ => trivial)))
-  (fun c12 _ h12 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg18 h12 fun _ h18 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg23 (lengthView_ok ctx_ok lens21 h18) fun _ h23 =>
-  (have j12 := achoose_to ctx_ok c12 chE12 h23;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg27 j12 fun _ h27 =>
+  (fun c11 _ h11 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg17 h11 fun _ h17 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg22 (lengthView_ok ctx_ok lens20 h17) fun _ h22 =>
+  (have j11 := achoose_to ctx_ok c11 chE11 h22;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg26 j11 fun _ h26 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 1) (B := lowB1) (X := fun _ => True) inside1_ok (back_reaches cd ctx.code (goal cd))
-  (reqs := []) rfl rfl fork30
-  (fun r30 σ30 _ t30 i30 go30 stop30 _ =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg34 t30 fun _ h34 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg39 (lengthView_ok inside1_ok lens37 h34) fun _ h39 =>
-  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork42 h39
-  (fun c42 _ h42 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg45 h42 fun _ h45 =>
-  (have j42 := achoose_to inside1_ok c42 chT42 h45;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg57 j42 fun _ h57 =>
-  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork60 h57
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg63 h60 fun _ h63 =>
-  (have j60 := achoose_to inside1_ok c60 chT60 h63;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30)))
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg66 h60 fun _ h66 =>
-  (have j60 := achoose_to inside1_ok c60 chE60 h66;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30)))))
-  (fun c42 _ h42 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg48 h42 fun _ h48 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg53 (lengthView_ok inside1_ok lens51 h48) fun _ h53 =>
-  (have j42 := achoose_to inside1_ok c42 chE42 h53;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg57 j42 fun _ h57 =>
-  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork60 h57
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg63 h60 fun _ h63 =>
-  (have j60 := achoose_to inside1_ok c60 chT60 h63;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30)))
-  (fun c60 _ h60 =>
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg66 h60 fun _ h66 =>
-  (have j60 := achoose_to inside1_ok c60 chE60 h66;
-  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg70 j60 fun _ h70 =>
-  go30 _ Held.nil rfl (aread_regions inside1_ok read73 known_nil h70) (round_sound inside1_ok round73 known_nil i30))))))
-  step30 _ _ _ (aentry_transfer ctx_ok inside1_ok entry30 h27)
-  (entry_bounds ctx_ok inside1_ok entryB30 known_nil (fun _ h => by cases h) (bounds_nil (ρ := fun _ => 0)) _)
-  (fun _ _ _ d30 x30 xI30 =>
-  have a30 := aexit_at ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d30) exit30 h27 x30;
-  have b30 := bounds_append (bounds_nil (ρ := fun _ => 0)) (exit_bounds ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d30) exitB30 xI30);
-  have n76 := new_ok ctx_ok new76 rfl (fun _ => rfl) (cap1 cd) (Nat.lt_of_le_of_lt (countedSize_ok ctx_ok bodyAt1 count79 tally79 (rangeSize_ok ctx_ok range78 (regionSize_ok ctx_ok live77 (cap0 cd) h27))) (by decide +kernel)) a30;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg81 n76 fun _ h81 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg86 (lengthView_ok ctx_ok lens84 h81) fun _ h86 =>
-  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork89 h86
-  (fun c89 _ h89 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg92 h89 fun _ h92 =>
-  (have j89 := achoose_to ctx_ok c89 chT89 h92;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg104 j89 fun _ h104 =>
+  (reqs := []) rfl rfl fork29
+  (fun r29 σ29 _ t29 i29 go29 stop29 _ =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg33 t29 fun _ h33 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg38 (lengthView_ok inside1_ok lens36 h33) fun _ h38 =>
+  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork41 h38
+  (fun c41 _ h41 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg44 h41 fun _ h44 =>
+  (have j41 := achoose_to inside1_ok c41 chT41 h44;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg56 j41 fun _ h56 =>
+  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork59 h56
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg62 h59 fun _ h62 =>
+  (have j59 := achoose_to inside1_ok c59 chT59 h62;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29)))
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg65 h59 fun _ h65 =>
+  (have j59 := achoose_to inside1_ok c59 chE59 h65;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29)))))
+  (fun c41 _ h41 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg47 h41 fun _ h47 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg52 (lengthView_ok inside1_ok lens50 h47) fun _ h52 =>
+  (have j41 := achoose_to inside1_ok c41 chE41 h52;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg56 j41 fun _ h56 =>
+  aforkVal_to inside1_ok (back_reaches cd ctx.code (goal cd)) fork59 h56
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg62 h59 fun _ h62 =>
+  (have j59 := achoose_to inside1_ok c59 chT59 h62;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29)))
+  (fun c59 _ h59 =>
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg65 h59 fun _ h65 =>
+  (have j59 := achoose_to inside1_ok c59 chE59 h65;
+  aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg69 j59 fun _ h69 =>
+  go29 _ Held.nil rfl (aread_regions inside1_ok read72 known_nil h69) (round_sound inside1_ok round72 known_nil i29))))))
+  step29 _ _ _ (aentry_transfer ctx_ok inside1_ok entry29 h26)
+  (entry_bounds ctx_ok inside1_ok entryB29 known_nil (fun _ h => by cases h) (bounds_nil (ρ := fun _ => 0)) _)
+  (fun _ _ _ d29 x29 xI29 =>
+  have a29 := aexit_at ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d29) exit29 h26 x29;
+  have b29 := bounds_append (bounds_nil (ρ := fun _ => 0)) (exit_bounds ctx_ok inside1_ok ((turnedOf_at μ cd bodyAt1 _ _).trans d29) exitB29 xI29);
+  have n75 := new_ok ctx_ok new75 rfl (fun _ => rfl) (cap1 cd) (Nat.lt_of_le_of_lt (countedSize_ok ctx_ok bodyAt1 count78 tally78 (rangeSize_ok ctx_ok range77 (regionSize_ok ctx_ok live76 (cap0 cd) h26))) (by decide +kernel)) a29;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg80 n75 fun _ h80 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg85 (lengthView_ok ctx_ok lens83 h80) fun _ h85 =>
+  aforkVal_to ctx_ok (back_reaches cd ctx.code (goal cd)) fork88 h85
+  (fun c88 _ h88 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg91 h88 fun _ h91 =>
+  (have j88 := achoose_to ctx_ok c88 chT88 h91;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg103 j88 fun _ h103 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 2) (B := lowB2) (X := fun _ => True) inside2_ok (back_reaches cd ctx.code (goal cd))
-  (reqs := []) rfl rfl fork107
-  (fun r107 σ107 _ t107 i107 go107 stop107 _ =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg111 t107 fun _ h111 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg116 (lengthView_ok inside2_ok lens114 h111) fun _ h116 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork119 h116
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg122 h119 fun _ h122 =>
-  (have j119 := achoose_to inside2_ok c119 chT119 h122;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))))
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg125 h119 fun _ h125 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg130 (lengthView_ok inside2_ok lens128 h125) fun _ h130 =>
-  (have j119 := achoose_to inside2_ok c119 chE119 h130;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107))))))
-  step107 _ _ _ (aentry_transfer ctx_ok inside2_ok entry107 h104)
-  (entry_bounds ctx_ok inside2_ok entryB107 known_nil (fun _ h => by cases h) b30 _)
-  (fun _ _ _ d107 x107 xI107 =>
-  have a107 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exit107 h104 x107;
-  have b107 := bounds_append b30 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exitB107 xI107);
-  alast_asked ctx_ok last152 a107 Asked.nil)
+  (reqs := []) rfl rfl fork106
+  (fun r106 σ106 _ t106 i106 go106 stop106 _ =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg110 t106 fun _ h110 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg115 (lengthView_ok inside2_ok lens113 h110) fun _ h115 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork118 h115
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg121 h118 fun _ h121 =>
+  (have j118 := achoose_to inside2_ok c118 chT118 h121;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))))
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg124 h118 fun _ h124 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg129 (lengthView_ok inside2_ok lens127 h124) fun _ h129 =>
+  (have j118 := achoose_to inside2_ok c118 chE118 h129;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106))))))
+  step106 _ _ _ (aentry_transfer ctx_ok inside2_ok entry106 h103)
+  (entry_bounds ctx_ok inside2_ok entryB106 known_nil (fun _ h => by cases h) b29 _)
+  (fun _ _ _ d106 x106 xI106 =>
+  have a106 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exit106 h103 x106;
+  have b106 := bounds_append b29 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exitB106 xI106);
+  alast_asked ctx_ok last151 a106 Asked.nil)
   (fun _ _ => trivial)))
-  (fun c89 _ h89 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg95 h89 fun _ h95 =>
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg100 (lengthView_ok ctx_ok lens98 h95) fun _ h100 =>
-  (have j89 := achoose_to ctx_ok c89 chE89 h100;
-  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg104 j89 fun _ h104 =>
+  (fun c88 _ h88 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg94 h88 fun _ h94 =>
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg99 (lengthView_ok ctx_ok lens97 h94) fun _ h99 =>
+  (have j88 := achoose_to ctx_ok c88 chE88 h99;
+  aseg_to ctx_ok (back_reaches cd ctx.code (goal cd)) seg103 j88 fun _ h103 =>
   floop_leaves (Lb := loopsBelow μ cd lowBodies 2) (B := lowB2) (X := fun _ => True) inside2_ok (back_reaches cd ctx.code (goal cd))
-  (reqs := []) rfl rfl fork107
-  (fun r107 σ107 _ t107 i107 go107 stop107 _ =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg111 t107 fun _ h111 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg116 (lengthView_ok inside2_ok lens114 h111) fun _ h116 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork119 h116
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg122 h119 fun _ h122 =>
-  (have j119 := achoose_to inside2_ok c119 chT119 h122;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))))
-  (fun c119 _ h119 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg125 h119 fun _ h125 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg130 (lengthView_ok inside2_ok lens128 h125) fun _ h130 =>
-  (have j119 := achoose_to inside2_ok c119 chE119 h130;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg134 j119 fun _ h134 =>
-  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork137 h134
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg140 h137 fun _ h140 =>
-  (have j137 := achoose_to inside2_ok c137 chT137 h140;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107)))
-  (fun c137 _ h137 =>
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg143 h137 fun _ h143 =>
-  (have j137 := achoose_to inside2_ok c137 chE137 h143;
-  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg147 j137 fun _ h147 =>
-  go107 _ Held.nil rfl h147 (round_sound inside2_ok round150 known_nil i107))))))
-  step107 _ _ _ (aentry_transfer ctx_ok inside2_ok entry107 h104)
-  (entry_bounds ctx_ok inside2_ok entryB107 known_nil (fun _ h => by cases h) b30 _)
-  (fun _ _ _ d107 x107 xI107 =>
-  have a107 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exit107 h104 x107;
-  have b107 := bounds_append b30 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d107) exitB107 xI107);
-  alast_asked ctx_ok last152 a107 Asked.nil)
+  (reqs := []) rfl rfl fork106
+  (fun r106 σ106 _ t106 i106 go106 stop106 _ =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg110 t106 fun _ h110 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg115 (lengthView_ok inside2_ok lens113 h110) fun _ h115 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork118 h115
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg121 h118 fun _ h121 =>
+  (have j118 := achoose_to inside2_ok c118 chT118 h121;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))))
+  (fun c118 _ h118 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg124 h118 fun _ h124 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg129 (lengthView_ok inside2_ok lens127 h124) fun _ h129 =>
+  (have j118 := achoose_to inside2_ok c118 chE118 h129;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg133 j118 fun _ h133 =>
+  aforkVal_to inside2_ok (back_reaches cd ctx.code (goal cd)) fork136 h133
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg139 h136 fun _ h139 =>
+  (have j136 := achoose_to inside2_ok c136 chT136 h139;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106)))
+  (fun c136 _ h136 =>
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg142 h136 fun _ h142 =>
+  (have j136 := achoose_to inside2_ok c136 chE136 h142;
+  aseg_to inside2_ok (back_reaches cd ctx.code (goal cd)) seg146 j136 fun _ h146 =>
+  go106 _ Held.nil rfl h146 (round_sound inside2_ok round149 known_nil i106))))))
+  step106 _ _ _ (aentry_transfer ctx_ok inside2_ok entry106 h103)
+  (entry_bounds ctx_ok inside2_ok entryB106 known_nil (fun _ h => by cases h) b29 _)
+  (fun _ _ _ d106 x106 xI106 =>
+  have a106 := aexit_at ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exit106 h103 x106;
+  have b106 := bounds_append b29 (exit_bounds ctx_ok inside2_ok ((turnedOf_at μ cd bodyAt2 _ _).trans d106) exitB106 xI106);
+  alast_asked ctx_ok last151 a106 Asked.nil)
   (fun _ _ => trivial))))
   (fun _ _ => trivial))))
 
