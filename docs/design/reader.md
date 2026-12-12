@@ -971,3 +971,32 @@ inside a turn and would have to carry a failing inner loop's
 `ran` evidence. These are separate work for e-4b. No nested
 bytecode, tamper or gas result is claimed here. The optimizer,
 `GenArr`, `Lang`, `Plain`, `Evm` and `Check` are unchanged.
+
+### Verification and memory
+
+No watch kill or memory-limit retry. The equation timeouts above
+are internal to the reader. The first diagnostic batch used 25
+seconds per equation and peaked at 7,668 MiB for one process and
+7,669 MiB for its group (7,859 MiB including concurrent work).
+The final batches used 7 seconds. RSS in MiB was sampled every
+100 ms over the process tree by `/tmp/adder-dx/e4/watch.pl`.
+The peaks below are from its `runs.txt`. The two diagnostic rows
+include failures and timeouts. Other rows exited successfully.
+
+| Watched command | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|
+| `cd formal && lake build Adder.ReadTest` | 23.3 | 2,171 | 2,244 | 2,244 |
+| `sh batch.sh $(cut -d' ' -f1 cohort.txt) boundaries` | 101.9 | 3,600 | 3,603 | 7,262 |
+| `sh batch.sh $(cut -d' ' -f1 other.txt)` | 92.2 | 4,109 | 4,112 | 7,262 |
+| Point sequence above, including optimizer | 30.9 | 1,444 | 1,448 | 3,279 |
+| Point sequence with graph comparison, reusing bytecode and baseline | 9.2 | 1,446 | 1,451 | 2,811 |
+| `make test` | 4.1 | 105 | 191 | 191 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 574.9 | 3,011 | 8,868 | 8,868 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` after `4b986c9` | 487.8 | 2,206 | 3,929 | 3,929 |
+| `make heldout LEAN_NUM_THREADS=3` | 181.6 | 3,048 | 4,908 | 4,908 |
+
+The rerun reproduced every tracked artifact byte for byte. The
+held-out target separately compared its own corpora. Its losing
+rows remain `rpow` (1.086), `sphincs-plain-row1` (1.193–1.744)
+and `sphincs-plain` (1.180–1.726), measured by that target's
+`evmrun diff` calls.
