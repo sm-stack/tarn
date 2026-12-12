@@ -4874,6 +4874,206 @@ Summing fields 1 and 4 of the held-out log lines containing
 losses remain rpow (1.086), SPHINCS row 1 (1.193–1.744) and plain
 SPHINCS (1.180–1.726).
 
+## Direct proofs and nested tree bounds (e-5c-2, 1e4419e)
+
+All five direct graphs from e-5c-1 now have source-to-bytecode
+theorems. The three trees beat the Solidity controls on the valid
+and reverting samples. The coset routine still costs over three
+times as much. These are standalone calls on the same inputs as
+e-5c-1. The verifier targets at the top of this document are unchanged.
+
+### What the checker requires
+
+* `lengthViewOk` changes the meaning assigned to a stack slot only
+  where Lean proves the two descriptions agree. The PC and memory
+  must be identical. A fixed length, the length of an array after
+  updates and its graph word can share a value. A scaled byte size
+  stays a byte size. No old element becomes readable from a proof
+  about length.
+* `GenArr.news` uses a live region's capacity, a checked constant,
+  a scaled size or a guarded subtraction. For a derived count it
+  checks the initial zero, the actual trip count and the projection.
+  `tally_turns` proves by induction that keeping the accumulator or
+  adding one increases it by at most the number of turns. A new
+  region still requires a proof of the strict bound below 2^32.
+  Rust's estimate cannot discharge this obligation.
+* A successful nested loop may preserve a projected input.
+  `RefineArr.retained` follows earlier bodies. `rootsOk` checks
+  that the corresponding run was required with those arguments.
+  `GenArr.stages` proves agreement through each prefix of the
+  requirements before using the resulting aliases. This keeps
+  earlier failures independent of later successful calls.
+* Bounds travel from a nested exit to the enclosing back edge and
+  back into the next inner entry. Matching upper and lower bounds
+  preserve lengths across each frame. In the trees the active count
+  stays below or equal to both capacities. Within the inner loop
+  `w ≤ i ≤ n` and the non-exit edge give `w ≤ i < n`. The second
+  read of each array also needs the separate lookahead test.
+  `Facts.derive_sound` checks the reasons for fixed sizes, lengths,
+  equality and strict inequality. Disequality alone cannot give
+  the direction of an inequality.
+* The optimizer exposes the length test by reassociating a bitwise
+  OR, checked by `Simplify.step_ok`. It groups a requirement-only
+  choice with a later choice on the same condition in the same
+  region when the inputs permit it. This also works without a
+  conditional memory access. The requirement still runs on its
+  original side. The ordinary branch proof checks the result.
+* An equality exit can replace the runtime counter when the head
+  invariant forbids overshooting, the entry and all continuing
+  paths pay for the remaining gap and the first exit is an identity
+  satisfying the requirements. At zero remaining turns the gap
+  and the invariant force equality. `floop_stop_head` covers both
+  LT and ISZERO of EQ. The Rust regression
+  `equality_stops_only_when_the_index_cannot_skip_the_end` keeps
+  the counter for a possible step of two. `FactsTest` rejects a
+  missing ordering premise and a wrong guard.
+
+### Reproduction and measurements
+
+In local `.context/heldout/stark128/e5c`, `cmp out/$id.graph
+out/$id.current` agrees for the five original exports from e-5c-1.
+Use `adder lean out/$id.graph out $id --places 22 --beam 8
+--shapes 0 --again 1 --swap 8` for the three trees and cosets.
+For sort use `--shapes 0 --beam 3 --again 0 --swap 6` because the
+wider search gave 23,909 gas on the same `bash measure2.sh` sample.
+The tracked array layouts use `make -C tests/array regen` settings
+with beam 10 for oddTotals and 5 for filterPair, both with
+`--shapes 0 --again 1 --swap 6`. The wider filter search failed
+at operation 18 with an operand 18 deep among 20 values.
+The selected filter bytecode matches e-5c-1.
+
+Count `BG 3` in `out/v2-merkleK.facts` and `BG 4` in
+`out/goldilocks3-{baseTreeK,extTreeK}.facts`, using
+`grep -c '^BG 3 '` or `grep -c '^BG 4 '`. Each has six checked
+bounds for the four loads and two stores in its hot body. All
+six omit the runtime index guard. Compare `grep -E '^(GUARD|FORK) '`
+on `before/$id.plan` and `out/$id.plan`. The two pair forks at
+node 37 or 39 become one at node 29 or 31 respectively, and the
+new head uses GUARD 12 or 14. Node numbers change with lowering.
+
+The first two rows use `make -C tests/array workspace` within
+`make check`. The trees use `bash measure.sh v2-merkleK
+goldilocks3-extTreeK goldilocks3-baseTreeK`. Sort and cosets use
+`bash measure2.sh`. These run `evmrun diff` and `evmrun cost ...
+path:any`. The old column repeats e-5c-1 with its commands above.
+All numbers are measured mean execution gas in revm or byte counts.
+
+| Kernel | Calls | Adder / solc B | Old gas | Adder / solc gas | Ratio |
+|---|---:|---:|---:|---:|---:|
+| oddTotals | 1,000 | 334 / 545 | 3,032 | 3,028 / 5,821 | 0.520 |
+| filterPair | 1,064 | 879 / 684 | 25,951 | 25,951 / 26,031 | 0.997 |
+| Fr255 merkleK | 24 | 472 / 814 | 77,428 | 36,967 / 40,550 | 0.912 |
+| same, revert | 96 | 472 / 814 | 76,507 | 36,549 / 40,045 | 0.913 |
+| Goldilocks3 baseTreeK | 24 | 724 / 1,118 | 149,077 | 63,023 / 66,449 | 0.948 |
+| same, revert | 144 | 724 / 1,118 | 77,503 | 34,200 / 38,061 | 0.899 |
+| Goldilocks3 extTreeK | 24 | 782 / 1,163 | 164,545 | 77,530 / 78,476 | 0.988 |
+| same, revert | 144 | 782 / 1,163 | 87,728 | 43,869 / 48,023 | 0.914 |
+| Fr255 sortK | 3,100 | 501 / 460 | 22,971 | 22,444 / 36,827 | 0.609 |
+| Fr255 cosetsK | 3,600 | 281 / 164 | 6,895 | 6,344 / 1,861 | **3.409** |
+
+All 9,220 calls agree including the 384 reverts. The model matched
+the execution price on every call. `bash heights.sh` splits the same
+24 valid Fr255 calls into six per height. Adder / solc gas was
+10,786 / 12,602 at height 5, 27,099 / 30,049 at 12,
+47,724 / 51,983 at 21 and 62,258 / 67,567 at 27.
+These samples do not estimate the aggregate Merkle cost in a verifier.
+
+### Direct proofs and negative tests
+
+The five local source theorems use `bash prove2.sh $id`,
+`bash kernel2.sh ${k}Artifact` and `bash review2.sh $id`, where
+`k=${id#*-}`. The review checks the source theorem and runs the
+generated tamper file. The watched batch was `bash final.sh v8
+v2-merkleK goldilocks3-baseTreeK goldilocks3-extTreeK v2-sortK
+v2-cosetsK`. The local script `bash reproduce-c2.sh` combines the
+individual export, build, proof and measurement commands for reuse
+under the watchdog. For the two tracked cases use the generator
+from `make -C tests/array proofs`, then `lake env lean
+Arr/${k}Artifact.lean` in `tests/array/formal`, and the
+`Statements` and `tamper` checks in `make check`.
+
+Time is the artifact proof command alone, excluding generation
+and tamper. RSS is sampled in MiB every 0.1 s with
+`LEAN_NUM_THREADS=3 perl /tmp/adder-dx/e5c2/watch.pl LABEL COMMAND`
+and an 8 GiB process and 12 GiB combined limit. The watch labels
+are `v8${k}-proof` or `arr8${k}-proof`. Count tactic occurrences with
+`grep -o 'decide +kernel' FILE | wc -l` and lines with
+`grep -c 'decide +kernel' FILE` on the artifact. Count rejections
+with `grep -c '^/-! Refused:' FILE` on the checked tamper file.
+
+| Kernel | Seconds | Process / group MiB | Tactic occurrences / lines | Mutants refused |
+|---|---:|---:|---:|---:|
+| OddTotals | 2.6 | 1,902 / 1,957 | 111 / 111 | 119 |
+| FilterPair | 4.9 | 1,642 / 1,696 | 121 / 110 | 126 |
+| merkleK | 4.9 | 1,561 / 1,568 | 170 / 156 | 150 |
+| baseTreeK | 16.1 | 3,599 / 3,606 | 235 / 218 | 158 |
+| extTreeK | 17.5 | 3,947 / 3,954 | 237 / 220 | 158 |
+| sortK | 4.2 | 1,511 / 1,518 | 175 / 158 | 150 |
+| cosetsK | 2.8 | 1,432 / 1,439 | 103 / 92 | 124 |
+
+The five direct probes refused 740 mutants. The fourteen
+`tests/array/formal/*Tamper.lean` files refused 1,282 including
+the two tracked rows. Mutants change a length view, region capacity,
+scale, range test, trip count or tally increment, assume a successful
+projection too early, omit the ordering at a strict comparison or
+remove the no-overshoot bound at an equality exit.
+
+Each source theorem has the form `Runs cd code (.of (f ...))` and
+`#guard_msgs` checks `#print axioms` for `[propext, Quot.sound]`.
+It covers return or revert in the modeled EVM with the model's
+hash function. The Solidity comparisons, gas, hash security, full
+verifier and protocol soundness are outside this proof.
+`git diff ab99d93..1e4419e -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+is empty.
+
+### Final regression
+
+No watchdog kill or out-of-memory event occurred. Two intermediate
+baseTreeK proof attempts hit the 200,000-heartbeat limit while
+elaborating the old body entry proof with extra aliases. Watch labels
+`baseproof` and `baseproof2` recorded process / group peaks of
+3,545 / 3,551 and 3,454 / 3,460 MiB. Generating the explicit
+`EntryA.ofRoots` argument resolved the mismatch. An intermediate
+review raced a rebuild of GenArr and could not find its object file
+(`t7baseTreeK-review`, 1,300 / 1,306 MiB). The failed filter layout
+above used 210 / 210 MiB (`hifilter-pair`). All final proofs ran
+within the original memory limit.
+
+Each top-level gate ran once. The rerun followed the artifact commit
+`1e4419e`. Times and process / group peaks are the `gate*` rows in
+`/tmp/adder-dx/e5c2/runs.txt`. The highest combined sample over all
+runs was 5,759 MiB during check. The largest individual process
+was the extTreeK proof at 3,947 MiB.
+
+| Command | Result | Seconds | Process / group MiB |
+|---|---|---:|---:|
+| `make test` | 141 passed | 13.2 | 755 / 1,326 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 18 directories passed | 240.9 | 2,798 / 5,759 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | exit 0, byte-identical | 488.3 | 2,206 / 3,689 |
+| `make heldout LEAN_NUM_THREADS=3` | 6 directories passed | 52.7 | 2,005 / 5,173 |
+
+As in e-5c-1, pass
+`HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`.
+These are all top-level held-out Makefiles with a `check` target.
+The stark128 probes run separately above. Sum fields 1 and 4 of
+`inputs agree` in `gateHeldout.log` for 60,826 matching calls
+including 10,809 reverts. The following are regression sets with
+at least one reported ratio above 1.000, from
+`grep 'inputs agree' target/check/*.log /tmp/adder-dx/e5c2/gateHeldout.log`.
+The ratios compare the second implementation with each test's own
+first control. Ranges include only losing cases.
+
+| Command | Directory | Losing mean gas ratios |
+|---|---|---:|
+| check | tests/do | 1.137–1.138 |
+| check | examples/babyjubjub | 1.102 |
+| check | examples/exp64 | 1.213 |
+| check | examples/sphincs | 1.025–1.509 |
+| check | examples/starknet | 1.356 |
+| heldout | rpow | 1.086 |
+| heldout | sphincs-plain-row1 | 1.193–1.744 |
+| heldout | sphincs-plain | 1.180–1.726 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
