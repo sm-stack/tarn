@@ -1,0 +1,35 @@
+B
+WV 0
+WV 1
+AV 0
+wsub 0 1
+U 20
+wmul 4 3
+U 4
+wadd 6 5
+read 7
+aset 2 3 8
+U 0
+AN 9
+N 0
+U 0
+U 4
+U ffff
+anew 1 0
+acopy 3 1
+aget 4 0
+U 3
+aget 4 6
+D 5 2
+D 7 2
+U 10
+shlby 10 9
+or 8 11
+U 1
+aget 4 13
+U 101
+waddmod 9 14 15
+alen 4
+harr 4 0 17 32
+wmod 9 15
+O 18 12 16

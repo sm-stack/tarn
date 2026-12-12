@@ -357,6 +357,23 @@ example : copyBodyOk (ctxOf (copyBody.set 8 (Node.read 3)) []) copyB 68 = false 
 example : copyBodyOk cin ⟨copyBody, [0], [9], [], some 1⟩ 68 = false := by decide +kernel
 example : copyBodyOk cin copyB 100 = false := by decide +kernel
 
+/-- The low byte survives a disjoint OR. A narrower mask, or an
+    unshifted second operand, invalidates the same proposed answer. -/
+def lanes : Ctx := Gen.bare [
+  .word 4, .word 36, .num 255, .op .and [0,2], .num 8, .op .shl [4,1],
+  .op .or [3,5], .op .or [3,1], .num 127, .op .mod [0,2], .op .mod [0,8],
+  .op .addmod [0,1,2], .op .mulmod [0,1,2], .wvar 0, .num 0]
+
+example : Simplify.step lanes none 3 .and [6,2] = true := by decide +kernel
+example : Simplify.step lanes none 3 .and [6,8] = false := by decide +kernel
+example : Simplify.step lanes none 3 .and [7,2] = false := by decide +kernel
+example : Simplify.step lanes none 11 .addmod [9,1,2] = true := by decide +kernel
+example : Simplify.step lanes none 11 .addmod [10,1,2] = false := by decide +kernel
+example : Simplify.step lanes none 12 .mulmod [9,1,2] = true := by decide +kernel
+example : Simplify.step lanes none 12 .mulmod [10,1,2] = false := by decide +kernel
+example : Simplify.step lanes none 13 .add [13,14] = false := by decide +kernel
+example : Simplify.step lanes (some 0) 13 .add [13,14] = true := by decide +kernel
+
 end
 
 end Adder.Kernel.RefineArrTest

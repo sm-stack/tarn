@@ -152,3 +152,12 @@ contract PackRuns {
         return (used, keccak256(abi.encodePacked(samples)), keccak256(abi.encodePacked(widths)));
     }
 }
+
+contract Window {
+    function window(uint256[4] calldata xs) external pure returns (bytes32, uint256, uint256) {
+        uint256[4] memory samples = xs;
+        uint256 packed = (samples[0] & 65535) | ((samples[3] & 65535) << 16);
+        uint256 upper = (packed >> 16) & 65535;
+        return (keccak256(abi.encodePacked(samples)), packed, addmod(upper % 257, samples[1], 257));
+    }
+}

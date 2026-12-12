@@ -1211,6 +1211,17 @@ def carr (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Na
                 else none
               | _ => none)
           | _, _ => none)
+      | td :: .lit o :: .lit bytes :: t, r :: w' =>
+        (match baseOf s.mem td, c.node r with
+          | some j, some (.acopy a' on) =>
+            (match regionAt j s.mem 0 with
+              | some (lo, .arr a'') =>
+                if a'' = a' ∧ a' < r ∧ on < r ∧ o < 2 ^ 32 ∧ isNum c on o = true ∧
+                    bytes = 32 * (bytes / 32) % W ∧ lenIs μ c (.lit (bytes / 32)) a' = true then
+                  some (⟨next, t, ⟨.region j lo, 0, .arr r, 0⟩ :: s.mem⟩, w')
+                else none
+              | _ => none)
+          | _, _ => none)
       | _, _ => none)
   | _ => none
 

@@ -3,7 +3,7 @@ STATEMENTS for functions that keep arrays.
 
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
-`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`), what they are
+`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -35,6 +35,7 @@ import Arr.LayerArtifact
 import Arr.BatchArtifact
 import Arr.MaxArtifact
 import Arr.PackArtifact
+import Arr.WindowArtifact
 
 open Adder
 
@@ -108,5 +109,12 @@ theorem packRuns_bytecode (cd : Call) : Runs cd packRunsCode (.of (packRuns cd (
 /-- info: 'Arr.packRuns_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms packRuns_bytecode
+
+theorem window_bytecode (cd : Call) : Runs cd WindowArtifact.code (.of (window cd)) :=
+  window.outcome cd ▸ WindowArtifact.runs cd
+
+/-- info: 'Arr.window_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms window_bytecode
 
 end Arr

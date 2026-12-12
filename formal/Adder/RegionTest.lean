@@ -392,6 +392,18 @@ theorem missized_refused : crefusedAt (copyOf wide) 9 [1, 3] = true := by decide
 #guard_msgs in
 #print axioms fillRun
 
+/-- A two-word region can take exactly 64 bytes. Rounding the byte
+    count down or checking only its alignment would accept a wrong copy. -/
+def fixed : Ctx := Gen.bare [.num 2, .num 0, .anew 0 1, .num 4, .acopy 2 3]
+
+def fixedAt (n : Nat) : CState :=
+  ⟨0, [.addr 0, .lit 4, .lit n], [⟨.region 0 128, 0, .arr 2, 0⟩, Seg.word 0 (.lit 0)]⟩
+
+example : (carr μ fixed .cdcopy 1 (fixedAt 64) [4]).isSome = true := by decide +kernel
+example : (carr μ fixed .cdcopy 1 (fixedAt 63) [4]).isSome = false := by decide +kernel
+example : (carr μ fixed .cdcopy 1 (fixedAt 65) [4]).isSome = false := by decide +kernel
+example : (carr μ fixed .cdcopy 1 (fixedAt 96) [4]).isSome = false := by decide +kernel
+
 end
 
 end Adder.Kernel.RegionTest

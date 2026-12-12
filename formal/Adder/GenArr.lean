@@ -525,7 +525,6 @@ def lift {α : Type} : Except String α → GenM α
 def addClaim (name claim : String) : GenM Unit :=
   modify fun w => { w with checks := w.checks ++ s!"theorem {name} : {claim} := by decide +kernel\n\n" }
 
-def indexed {α : Type} (l : List α) : List (α × Nat) := l.zip (List.range l.length)
 
 /-- `n` steps of the checker with the rules for regions. -/
 def run (μ : Nat) (c : Ctx) : Nat → CState → List Nat → Except String (CState × List Nat)
@@ -656,6 +655,12 @@ def copyMutants (μ : Nat) (v : View) : Nat → CState → List Nat → GenM Uni
     match astep μ v.c s w with
     | .next s' w' => do
       match cstep μ v.c s w, v.c.instr s.pc, s.tags, w with
+      | .fail, some (.cdcopy, len), td :: .lit o :: .lit bytes :: rest, r :: _ =>
+        for delta in [1, 32] do
+          let t := { s with tags := td :: .lit o :: .lit (bytes + delta) :: rest }
+          addMutant "fixedCopy" s!"a literal copy too long by {delta} byte(s)"
+            (fun _ => s!"(carr μ {v.name} .cdcopy {s.pc + len} {stateText t} [{r}]).isSome")
+            (fun _ => (carr μ v.c .cdcopy (s.pc + len) t [r]).isSome)
       | .fail, some (.cdcopy, len), td :: .lit o :: .off x :: rest, r :: _ =>
         let next := s.pc + len
         let wrong (what : String) (t : CState) (u : List Nat) : GenM Unit :=
@@ -771,6 +776,23 @@ def Job.givens (j : Job) (v : View) (facts : List (Nat × Bool)) : List ((Nat ×
     | .error _ => false
   owed.foldl (fun acc pc => if acc.any (·.1 == pc.1) then acc else acc ++ [pc]) []
 
+/-- Cut just after a literal index has been scaled. Its instruction
+    consumed no witness, so the next word still names the index. -/
+def offsetCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String) (total : Nat) :
+    Nat → Nat → CState → List Nat → Option Nat
+  | 0, _, _, _ => none
+  | n+1, i, s, w =>
+    match fstep μ c F s w with
+    | .next t u =>
+      match c.instr s.pc, s.tags, w with
+      | some (.shl, _), .lit 5 :: .lit k :: _, x :: _ =>
+        let label := labels[total - w.length]?
+        if (label == some "the index an offset is 32 times" && isNum c x k) ||
+            (label == some "the array a size in bytes is of" && lenIs μ c (.lit k) x) then some (i+1)
+        else offsetCut μ c F labels total n (i+1) t u
+      | _, _, _ => offsetCut μ c F labels total n (i+1) t u
+    | _ => none
+
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
     far. -/
@@ -780,7 +802,9 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
-      let m := min n 400
+      let cut := if l.contains "the index an offset is 32 times" || l.contains "the array a size in bytes is of" then
+        offsetCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length (min n 400) 0 s w else none
+      let m := cut.getD (min n 400)
       -- A piece the rules before refuse is run given what the facts
       -- say is inside, and then given only what it needs of that.
       let (given, (s', w')) ← match run j.μ v.c m s w with
@@ -798,13 +822,32 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let i ← fresh
       let name' ← addState s'
       let used := w.take (w.length - w'.length)
+      let (sn,nn,hn,wn) ← match cut, w', s'.tags with
+        | some _, x :: rest, .lit _ :: ts => do
+          if l[w.length - w'.length]? == some "the array a size in bytes is of" then
+            let next := { s' with tags := .size x :: ts }
+            let nn ← addState next
+            addCheck s!"size{i}" s!"literalSizeOk μ {v.name} {x} {name'} {nn}"
+            addMutant "literalSizeOk" "a literal size for another array"
+              (fun _ => s!"literalSizeOk μ {v.name} {x+1} {name'} {nn}")
+              (fun _ => literalSizeOk j.μ v.c (x+1) s' next)
+            pure (next,nn,s!"(literalSize_ok {v.ok} size{i} h{i})",rest)
+          else
+            let next := { s' with tags := .off x :: ts }
+            let nn ← addState next
+            addCheck s!"offset{i}" s!"literalOffOk {v.name} {x} {name'} {nn}"
+            addMutant "literalOffOk" "a literal offset for a different index"
+              (fun _ => s!"literalOffOk {v.name} {x+1} {name'} {nn}")
+              (fun _ => literalOffOk v.c (x+1) s' next)
+            pure (next,nn,s!"(literalOff_ok {v.ok} offset{i} h{i})",rest)
+        | _, _, _ => pure (s',name',s!"h{i}",w')
       if given.isEmpty then
         addTook (rulesIn j.μ v.c m s w)
         copyMutants j.μ v m s w
         addCheck s!"seg{i}" s!"asegOk μ {v.name} {m} {name} {name'} {← addWitness used}"
         mutateWitness "asegOk" used l (fun u => asegOk j.μ v.c m s s' u) fun u => s!"asegOk μ {v.name} {m} {name} {name'} {u}"
         mutate "asegOk" s' (fun t => asegOk j.μ v.c m s t used) fun t => s!"asegOk μ {v.name} {m} {name} {t} {numbers used}"
-        walk j v facts fuel (n - m) w' (l.drop used.length) s' name' s!"h{i}" (pre ++ s!"aseg_to {v.ok} {qT} seg{i} {h} fun _ h{i} =>\n  ")
+        walk j v facts fuel (n - m) wn (l.drop (w.length - wn.length)) sn nn hn (pre ++ s!"aseg_to {v.ok} {qT} seg{i} {h} fun _ h{i} =>\n  ")
       else
         let F := given.map (·.1)
         let (whys, uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds (given.map (·.2)))
@@ -842,7 +885,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
           (fun _ => within K none whys F uses) (fun _ => withinOk v.c K none v.bounds whys F uses)
         addMutant "withinOk" "an index below a length by a test the path did not pass"
           (fun _ => within [] v.ctr whys F uses) (fun _ => withinOk v.c [] v.ctr v.bounds whys F uses)
-        walk j v facts fuel (n - m) w' (l.drop used.length) s' name' s!"h{i}"
+        walk j v facts fuel (n - m) wn (l.drop (w.length - wn.length)) sn nn hn
           (pre ++ s!"fseg_to {v.ok} {qT} seg{i} (within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb}) {h} fun _ h{i} =>\n  ")
 
 def Job.walk (j : Job) (v : View) (facts : Facts) (n : Nat) (wit : List Nat) (s : CState) (name h : String) :
@@ -1096,7 +1139,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     if v.body.isSome then throw "END inside a body"
     let w ← lift (j.witness v wit)
     let labels ← lift (j.labels v wit)
-    let ahead := if steps > 400 then steps - 200 else 0
+    -- A final piece can itself contain reads needing bounds or literal offsets.
+    let ahead := if steps ≤ 400 && alastOk j.μ v.c (steps + 1) s w then 0
+      else if labels.contains "the index an offset is 32 times" || labels.contains "the array a size in bytes is of" then steps - 2
+      else if steps > 400 then steps - 200 else 0
     let (s', name', h', w', pre) ← walk j v facts (ahead + 1) ahead w labels s name h ""
     let left := steps - ahead
     let some n := [left, left + 1, left - 1].find? fun n => alastOk j.μ v.c n s' w'
@@ -2224,15 +2270,19 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
     | .ranIf .. => pure ()
 
 /-- The artifact file of a kernel that keeps arrays. -/
-def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String) :
-    Except String String := do
+def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
+    (witness : String := "") : Except String String := do
+  let rw? ← readRewrite k t.kernel parseArrNode anode witness
+  let original := t.kernel
+  let k := (rw?.map (·.kernel)).getD k
+  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let sides ← j.sides
   let job : GenM String := do
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t ["Adder.ArrLoop", "Adder.RefineArr"] ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t ["Adder.ArrLoop", "Adder.RefineArr"] ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
@@ -2248,7 +2298,8 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   out := out ++ "/-- On every call the code does what the kernel says: it reverts where a\n"
   out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
-  out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {t.kernel} cd) := by\n"
+  out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
+  if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
   out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"
   out := out ++ "  rw [modulus_ok, nodes_same, bodies_same, outs_same, reqs_same]\n"
   out := out ++ "  have h := run cd\n"
@@ -2265,7 +2316,9 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     the plan was followed, each stated refused. `rules` are those a
     mutant must have been kept of. -/
 def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex factsText planText lowText : String)
-    (rules : List String) : Except String String := do
+    (rules : List String) (witness : String := "") : Except String String := do
+  let rw? ← readRewrite k t.kernel parseArrNode anode witness
+  let k := (rw?.map (·.kernel)).getD k
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let sides ← j.sides
   let job : GenM String := do
@@ -2277,9 +2330,10 @@ def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex facts
   for rule in rules do
     unless written.mutants.any (·.1.startsWith s!"{rule}: ") || written.took.any (·.startsWith rule) do
       throw s!"`{rule}`: the code takes no such rule, or no mutant of it is refused for this kernel"
-  let mut out := header t ["Adder.ArrLoop", "Adder.RefineArr", artifact] ++ s!"open {artifact}\n\n" ++
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr", artifact] ++ (if rw?.isSome then ["Adder.Gen"] else [])) ++ s!"open {artifact}\n\n" ++
     "/-! The rules for regions the code's instructions take:\n" ++
     "".intercalate (written.took.map (s!"- {·}\n")) ++ "-/\n\n"
+  out := out ++ (rw?.map (·.mutants)).getD ""
   for (key, claim) in written.mutants do
     out := out ++ s!"/-! Refused: {key}. -/\n\nexample : {claim} = false := by\n  decide +kernel\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
@@ -2303,10 +2357,10 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
   match args with
   | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile))
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile))
   | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: lowFile :: outFile :: rules =>
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules)
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile))
   | _ =>
     IO.eprintln "usage: structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
     return 1

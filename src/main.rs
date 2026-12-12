@@ -56,8 +56,8 @@
 //! and --again N: a build is made once more with no copy of a value read
 //! for the last time where its search looked at no more than N million
 //! layouts (20 unless given, 0 for never).
-//! and --simplify 1: experimental word rewrites, fixed copies and index
-//! bounds for one graph. The extra .rewrite map is not checked yet.
+//! and --simplify 0: disable word rewrites, fixed copies and affine
+//! index bounds. Rewrites are for a single graph without hints.
 //! and --stop-only 0: keep the counter even where the first stop test
 //! and a bound on the turns suffice.
 //! and --shapes 0: one layout of each loop, its state in the source's
@@ -230,6 +230,13 @@ struct Copy {
     shared: Shared,
 }
 
+/// Cheaper over the expected calls and no way through dearer.
+fn nowhere_dearer(new: &codegen::Structured, kept: &codegen::Structured, runs: u64) -> bool {
+    let price = |b: &codegen::Structured| cost(b.gas, b.linked().len(), runs);
+    let no_dearer = |a: &[u32], b: &[u32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x <= y);
+    price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
+}
+
 impl Kernel {
     /// A kernel that keeps arrays has the one copy, shared: the check
     /// of its memory reads no node twice, and the check of the copy
@@ -352,15 +359,19 @@ impl Kernel {
     /// then, so that a kernel that was laid out is laid out as it was, and
     /// only where a stretch failed that it would try in another order.
     fn structured(&self, opt: &codegen::Options, base: usize, label: &str) -> (codegen::Structured, adder::words::Words) {
+        self.try_structured(opt, base, label).unwrap_or_else(|| {
+            eprintln!("{label}: no copy of the kernel could be laid out");
+            std::process::exit(1)
+        })
+    }
+
+    fn try_structured(&self, opt: &codegen::Options, base: usize, label: &str) -> Option<(codegen::Structured, adder::words::Words)> {
         let again = || {
             println!("  [{label}] no copy laid out: again, with each operation where it is first needed");
             self.laid_out(&by_need(opt), base, label)
         };
         codegen::order_untried();
-        self.laid_out(opt, base, label).or_else(|| codegen::order_untried().then(again).flatten()).unwrap_or_else(|| {
-            eprintln!("{label}: no copy of the kernel could be laid out");
-            std::process::exit(1)
-        })
+        self.laid_out(opt, base, label).or_else(|| codegen::order_untried().then(again).flatten())
     }
 
     /// The same, or nothing where no copy can be laid out.
@@ -368,11 +379,7 @@ impl Kernel {
         let price = |built: &codegen::Structured| cost(built.gas, built.linked().len(), opt.runs);
         let mut lowered = Vec::new();
         let mut best: Option<(codegen::Structured, usize)> = None;
-        let no_dearer = |new: &[u32], old: &[u32]| new.len() == old.len() && new.iter().zip(old).all(|(new, old)| new <= old);
-        // Cheaper, and no way through the code dearer.
-        let nowhere_dearer = |new: &codegen::Structured, kept: &codegen::Structured| {
-            price(new) < price(kept) && new.gas <= kept.gas && no_dearer(&new.paths, &kept.paths) && no_dearer(&new.turns, &kept.turns)
-        };
+        let nowhere_dearer = |new: &_, kept: &_| nowhere_dearer(new, kept, opt.runs);
         // Each copy, and where a turn of a loop has a choice between words
         // the copy again with the choice a branch of the turn and not a
         // mask: one more way to lay the copy out, taken where no way
@@ -634,10 +641,13 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
     let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
     std::fs::create_dir_all(outdir).expect("create outdir");
-    if share.simplify && (!functions.is_empty() || placed.is_some() || !forms.is_empty() || hint.is_some()) {
-        eprintln!("--simplify needs a single graph without hints or other forms");
-        std::process::exit(1)
+    let sidecar = format!("{outdir}/{name}.rewrite");
+    // A later build with no rewrite must not pick up an old certificate.
+    if std::path::Path::new(&sidecar).exists() {
+        std::fs::remove_file(&sidecar).expect("remove obsolete rewrite");
     }
+    let single = functions.is_empty() && placed.is_none() && forms.is_empty() && hint.is_none();
+    let share = Copies { simplify: share.simplify && single, ..share };
     if !functions.is_empty() {
         return lean_contract(functions, outdir, name, opt, share);
     }
@@ -721,10 +731,19 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         return;
     }
     let mut source = read_graph(path);
-    if share.simplify {
-        eprintln!("experimental: equivalence of the rewritten graph has not been checked");
-        let witness = adder::simplify::rewrite(&mut source);
-        std::fs::write(format!("{outdir}/{name}.rewrite"), witness).expect("write");
+    let mut alternative = None;
+    if share.simplify && adder::simplify::eligible(&source) {
+        let arrays = source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
+        let mut candidate = read_graph(path);
+        let witness = adder::simplify::rewrite(&mut candidate);
+        if !witness.is_empty() {
+            if arrays {
+                source = candidate;
+                std::fs::write(&sidecar, witness).expect("write");
+            } else {
+                alternative = Some((candidate, witness));
+            }
+        }
     }
     let mut kernel = Kernel::of(source, share);
     println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
@@ -742,7 +761,18 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // check knows field arithmetic only and follows no branch on an input.
     let mut builds: Vec<Build> = Vec::new();
     if !straight_line {
-        let (built, lowered) = kernel.structured(opt, 0, "structured");
+        let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
+        // Pre-sharing may increase stack pressure. Keep a word rewrite
+        // only where the actual layout wins with no dearer path.
+        if let Some((candidate, witness)) = alternative {
+            let other = Kernel::of(candidate, share);
+            if let Some((new, words)) = other.try_structured(opt, 0, "simplified") {
+                if nowhere_dearer(&new, &built, opt.runs) {
+                    (built, lowered) = (new, words);
+                    std::fs::write(&sidecar, witness).expect("write");
+                }
+            }
+        }
         let code = built.linked();
         builds.push(Build { tag: "structured", file: name.to_string(), code, gas: built.gas, words: lowered.graph, facts: lowered.facts, low: lowered.low, guide: ("plan", built.plan.join("\n") + "\n"), model: built.model() });
     } else {
@@ -939,7 +969,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { simplify: flag(args, "--simplify") == Some("1"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
+    Copies { simplify: !off("--simplify"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -1017,8 +1047,8 @@ fn stop_only_is_on_unless_explicitly_disabled() {
 }
 
 #[test]
-fn experimental_rewrites_need_an_explicit_request() {
-    assert!(!sharing(&[]).simplify);
+fn rewrites_are_on_unless_disabled() {
+    assert!(sharing(&[]).simplify);
     assert!(!sharing(&["--simplify".into(), "0".into()]).simplify);
     let requested = sharing(&["--stop-only".into(), "0".into(), "--simplify".into(), "1".into()]);
     assert!(requested.simplify && !requested.stops);

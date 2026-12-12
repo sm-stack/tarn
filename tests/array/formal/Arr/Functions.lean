@@ -1,15 +1,15 @@
 /-
-Five functions that keep arrays, written as a person would in Lean, and
+Six functions that keep arrays, written as a person would in Lean, and
 the kernel the reader makes of each (`plain_kernel`): `sortUnique.kernel`
 with the theorem `sortUnique.outcome`, that the kernel's outcome on a call
-is the function's, and so for `layer`, `batchInv`, `runMax` and `packRuns`.
+is the function's, and so for `layer`, `batchInv`, `runMax`, `packRuns` and `window`.
 
 `sortUnique` is an insertion sort with its duplicates dropped, its inner
 loop a function; `layer` hashes the words of an array two by two into a
 new one; `batchInv` inverts every word of the call modulo `P` with one
 power, a function; `runMax` raises each word to the largest before it and
 stops at the first zero. `packRuns` records runs of one or two equal
-samples in place. Each takes one `uint256[]` or `bytes32[]` as
+samples in place. `window` takes four words. The others take one `uint256[]` or `bytes32[]` as
 Solidity lays it out: the offset of the array, which the functions do not
 read, then at 36 its length `n`, and its words from 68.
 
@@ -146,6 +146,18 @@ def packRuns (cd : Call) (_ n : Nat) : May (List Nat) := do
     used := wadd used 1
   return [used, keccakBytes cd (arrBytes samples 0 samples.size 32), keccakBytes cd (arrBytes widths 0 widths.size 32)]
 
+/-- A fixed frame of four samples. Return its hash, the packed 16-bit
+    endpoints and a checksum of the upper lane and the second sample. -/
+def window (cd : Call) : May (List Nat) := do
+  let mut samples := Array.replicate 4 0
+  for i in [0:4] do
+    samples := samples.set! i (cd (wadd 4 (wmul 32 i)))
+  let packed := wor (wand samples[0]! 65535) (wshl 16 (wand samples[3]! 65535))
+  let upper := wand (wshr 16 packed) 65535
+  let checksum := waddmod (wmod upper 257) samples[1]! 257
+  return [keccakBytes cd (arrBytes samples 0 samples.size 32), packed, checksum]
+
+plain_kernel window
 plain_kernel sortUnique
 plain_kernel layer
 plain_kernel batchInv

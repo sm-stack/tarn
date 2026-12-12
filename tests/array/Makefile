@@ -3,8 +3,8 @@
 # into a second array), `layer` (a Merkle layer: an array hashed two words
 # at a time into a new one), `batchInv` (the inverses of an array's words
 # by one power, the power a function), `runMax` (a loop that stops, a
-# store under a choice) and `packRuns` (equal neighbours packed in place,
-# a singleton zero rejected). Each is an ordinary Lean function with Lean's
+# store under a choice), `packRuns` (equal neighbours packed in place,
+# a singleton zero rejected) and `window` (a fixed frame). Each uses Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
 # a choice of arrays over a choice, and an array read by its old name
@@ -28,21 +28,22 @@ CALLS   := $(ROOT)/target/release/array-rs
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
 # sortUnique(uint256[]), layer(bytes32[]), batchInv(uint256[]),
-# runMax(uint256[]) and packRuns(uint256[])
+# runMax(uint256[]), packRuns(uint256[]) and window(uint256[4])
 SORT    := 54ab6f1c
 LAYER   := 5be0e822
 BATCH   := b9e82f1c
 MAX     := 001b1f1c
 PACK    := f9032d85
-KERNELS := sort-unique layer batch-inv run-max pack-runs
+WINDOW  := d37837b6
+KERNELS := sort-unique layer batch-inv run-max pack-runs window
 BASE    := baseline/out-r500/Array.sol
-# The rules every kernel takes, each with a mutant refused.
+# The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
 # A head with a counter, and a head bounded by its first test.
 COUNTED := aforkOk
 GUARD   := BZ BP GUARD firstExitOk
 # An entry read or written with no test, and the bounds that pay for it,
-# through a loop: every kernel.
+# through a loop: every variable-length kernel.
 BOUNDS  := fsegOk withinOk entryOwes roundOwes exitOwes
 # A store under a choice and a loop that stops: `sortUnique`, `runMax`.
 # The end of a turn is read again by `readOk` in `runMax`, and with its
@@ -72,6 +73,7 @@ layer        := Layer
 batch-inv    := Batch
 run-max      := Max
 pack-runs    := Pack
+window       := Window
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
@@ -103,11 +105,16 @@ tamper-run: lean
 	grep -qx INTO artifacts/pack-runs.plan
 	grep -qx BLOCK artifacts/pack-runs.plan
 	$(call TAMPERED,pack-runs) $(GUARD) firstHeld $(FAILING) $(BOUNDS) $(SECOND) $(COPY) $(SIZED) flipOk
+	cd formal && $(GEN) window tamper Arr.WindowTamper Arr.WindowArtifact $(call FILES,window) WindowTamper.lean fixedCopy literalOffOk literalSizeOk copyOk
+	grep -q "rewrite with a wrong mask" formal/WindowTamper.lean
+	grep -q "rewrite dropping an overlapping OR operand" formal/WindowTamper.lean
+	grep -q "rewrite across different moduli" formal/WindowTamper.lean
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
 # to be 2^32 words long, on which code and baseline revert alike.
 diff: tools
+	$(EVMRUN) diff $(BASE)/Window.json artifacts/window.hex 4 5000 $(WINDOW)
 	mkdir -p out
 	$(CALLS) sort 5000 > out/sort.txt
 	$(CALLS) words 5000 > out/words.txt
@@ -125,6 +132,7 @@ diff: tools
 # `batchInv`'s costlier path multiplies on every turn of its power, which
 # no exponent's bits ask of it here: `path:any`.
 cost: diff
+	$(EVMRUN) cost artifacts/window.hex artifacts/window.gas 4 1000 $(WINDOW)
 	$(EVMRUN) cost artifacts/sort-unique.hex artifacts/sort-unique.gas 1 0 $(SORT) in:out/sort.txt
 	$(EVMRUN) cost artifacts/layer.hex artifacts/layer.gas 1 0 $(LAYER) in:out/words.txt
 	$(EVMRUN) cost artifacts/batch-inv.hex artifacts/batch-inv.gas 1 0 $(BATCH) in:out/words.txt path:any

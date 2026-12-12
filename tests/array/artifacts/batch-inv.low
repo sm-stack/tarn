@@ -47,22 +47,22 @@ WV 1
 WV 2
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
 AV 0
-wsub 1 2
 U 1
-wsub 1 6
-wsub 7 5
-aget 4 8
-wmulmod 0 9 3
-aset 4 8 10
+wsub 2 5
+aget 4 6
+wmulmod 0 7 3
+aset 4 6 8
 U 20
-wmul 12 8
+wmul 10 6
 U 44
-wadd 14 13
-read 15
-wmulmod 0 16 3
+wadd 12 11
+read 13
+wmulmod 0 14 3
+wsub 1 2
+wsub 1 5
 U 0
-AN 11
-N 17 1
+AN 9
+N 15 1
 W 36
 U 0
 U 100000000

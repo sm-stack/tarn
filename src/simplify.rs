@@ -1,4 +1,4 @@
-//! Experimental word rewrites before sharing and array lowering.
+//! Checked word rewrites before sharing and array lowering.
 //! Each old node maps to an equal word (or the same array). The intermediate
 //! nodes and map are retained for a separate refinement check. The existing
 //! facts describe lowering from that intermediate graph only.
@@ -206,14 +206,31 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
     to
 }
 
+/// The sidecar uses the word graph vocabulary. In particular it cannot
+/// describe the extra nodes introduced by translating residue operations.
+/// Avoid pre-sharing across large trees of choices or across functions:
+/// the as-written alternative is important to their stack layout.
+pub fn eligible(p: &Parsed) -> bool {
+    let arrays = p.graph.has_arrays() || p.bodies.iter().any(|b| b.graph.has_arrays());
+    std::iter::once(&p.graph).chain(p.bodies.iter().map(|b| &b.graph)).all(|g| {
+        !g.nodes.iter().any(|n| matches!(n, Input(_) | Const(_) | Add(..) | Mul(..) | Neg(_) |
+            OfWord(_) | Var(_) | Loop(..) | Shr(..) | WShl(..))) &&
+        (arrays || (g.nodes.iter().filter(|n| matches!(n, Ite(..))).count() <= 16 &&
+            !g.loops.iter().any(|l| l.count.is_none())))
+    })
+}
+
 /// One MAP line (source id to intermediate id) followed by the intermediate
 /// nodes of each unit. All ends and requirements follow the same map.
 pub fn rewrite(source: &mut Parsed) -> String {
+    let mut changed = false;
     let mut witness = String::new();
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
+        let old = g.nodes.clone();
         let to = unit(g, &roots, true);
+        changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
-        witness += &format!("MAP {id} {ids}\n{}", g.to_text(&[]));
+        witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
         to
     };
     let roots = source.outputs.iter().copied().chain(source.requires.iter().map(|r| r.0)).collect();
@@ -233,7 +250,7 @@ pub fn rewrite(source: &mut Parsed) -> String {
             *x = to[*x as usize];
         }
     }
-    witness
+    if changed { witness } else { String::new() }
 }
 
 #[cfg(test)]
@@ -256,6 +273,15 @@ mod tests {
             }
         }
         (p.graph, to)
+    }
+
+    #[test]
+    fn unchanged_words_need_no_rewrite_and_residues_are_excluded() {
+        let mut p = parse("W 0\nW 32\nwadd 0 1\nO 2\n");
+        assert!(eligible(&p));
+        assert!(rewrite(&mut p).is_empty());
+        p.graph.nodes[2] = Add(0, 1);
+        assert!(!eligible(&p));
     }
 
     #[test]

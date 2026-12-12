@@ -10,6 +10,7 @@ def main (args : List String) : IO UInt32 :=
   | "batch-inv" :: rest => Adder.Kernel.GenArr.main Arr.batchInv.kernel "Arr.batchInv.kernel" imports rest
   | "run-max" :: rest => Adder.Kernel.GenArr.main Arr.runMax.kernel "Arr.runMax.kernel" imports rest
   | "pack-runs" :: rest => Adder.Kernel.GenArr.main Arr.packRuns.kernel "Arr.packRuns.kernel" imports rest
+  | "window" :: rest => Adder.Kernel.GenArr.main Arr.window.kernel "Arr.window.kernel" imports rest
   | _ => do
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs, then the generator's arguments"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window, then the generator's arguments"
     return 1

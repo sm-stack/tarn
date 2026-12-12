@@ -941,6 +941,29 @@ theorem carr_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
           · cases h
         · cases h
       · cases h
+    · split at h
+      · rename_i hbase hn
+        split at h
+        · rename_i hra
+          split at h
+          · rename_i hh
+            cases h
+            obtain ⟨vd, vo, sl', rfl, hd, ho, ht'⟩ := rel_cons2 hs
+            obtain ⟨vl, sl, rfl, hl, ht⟩ := rel_cons ht'
+            obtain ⟨e1, hlt1, hlt2, ho32, hnum, heq, hlen⟩ := hh
+            subst e1
+            have hbv := baseOf_sound hr hd hbase
+            have ho' : vo = _ := ho
+            have hl' : vl = _ := hl
+            subst hbv ho' hl'
+            rw [heq]
+            have ht0 (n : Nat) : TagOk μ cd L env g (.lit n) n := rfl
+            obtain ⟨hm', hr'⟩ := ccopy_ok hc hm hr hra hn hlt1 hlt2 ho32 hnum
+              (fun _ => (lenIs_sound hc (ht0 _) hlen).1)
+            exact ⟨_, rfl, ⟨rfl, ht, hm'⟩, hr'⟩
+          · cases h
+        · cases h
+      · cases h
     · cases h
   | _ => simp [carr] at h
 
@@ -1369,6 +1392,55 @@ theorem arevert_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
   · cases h
 
 /-! ### Word 0 and a new region -/
+
+/-- Reinterpret a folded literal at a segment boundary. The instruction
+    checker evaluates a shift of two literals before it sees a region. -/
+def literalOffOk (c : Ctx) (x : Nat) (a b : CState) : Bool :=
+  match a.tags, c.node x with
+  | .lit d :: t, some (.num i) =>
+    decide (d = 32 * i % W ∧ b = ⟨a.pc, .off x :: t, a.mem⟩)
+  | _, _ => false
+
+theorem literalOff_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {a b : CState} {m : Machine} {x : Nat}
+    (h : literalOffOk c x a b = true) (hm : AState μ cd L env g a m) :
+    AState μ cd L env g b m := by
+  unfold literalOffOk at h
+  split at h
+  · rename_i d t i ht hn
+    obtain ⟨hd,rfl⟩ := of_decide_eq_true h
+    obtain ⟨⟨pc,hs,mem⟩,hr⟩ := hm
+    rw [ht] at hs
+    obtain ⟨v,sl,he,hv,rest⟩ := rel_cons hs
+    refine ⟨⟨pc,?_,mem⟩,hr⟩
+    rw [he]
+    exact ⟨(show v = d from hv).trans (hd.trans (by rw [den_num _ _ _ _ _ (ctx_node hc hn)])),rest⟩
+  · cases h
+
+def literalSizeOk (μ : Nat) (c : Ctx) (x : Nat) (a b : CState) : Bool :=
+  match a.tags with
+  | .lit d :: t =>
+    lenIs μ c (.lit (d / 32)) x &&
+      decide (d = 32 * (d / 32) % W ∧ b = ⟨a.pc, .size x :: t, a.mem⟩)
+  | _ => false
+
+theorem literalSize_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {a b : CState} {m : Machine} {x : Nat}
+    (h : literalSizeOk μ c x a b = true) (hm : AState μ cd L env g a m) :
+    AState μ cd L env g b m := by
+  unfold literalSizeOk at h
+  split at h
+  · rename_i d t ht
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hl,hd,rfl⟩ := h
+    obtain ⟨⟨pc,hs,mem⟩,hr⟩ := hm
+    rw [ht] at hs
+    obtain ⟨v,sl,he,hv,rest⟩ := rel_cons hs
+    refine ⟨⟨pc,?_,mem⟩,hr⟩
+    rw [he]
+    have h0 : TagOk μ cd L env g (.lit (d / 32)) (d / 32) := rfl
+    exact ⟨(show v = d from hv).trans (hd.trans (by rw [(lenIs_sound hc h0 hl).1])),rest⟩
+  · cases h
 
 /-- A state that remembers no write, read as one that remembers the
     literal 0 at offset 0. -/

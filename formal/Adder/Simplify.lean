@@ -1,0 +1,534 @@
+/-
+Local word identities in a proposed intermediate graph. A mask is an
+upper bound on possible one bits. Unknowns can be arbitrary naturals,
+even in a loop body. Only the counter of a bounded loop gets a bound
+from the caller. This file knows nothing about the emitted code.
+-/
+import Adder.RefineArr
+
+namespace Adder.Kernel.Simplify
+
+/-- Look through a node only if its inputs precede it. -/
+def get (c : Ctx) (i : Nat) : Option Node :=
+  match c.node i with
+  | some n => if n.readsB i then some n else none
+  | none => none
+
+theorem lookup {c : Ctx} {i : Nat} {n : Node} (h : get c i = some n) :
+    c.node i = some n ∧ n.readsB i = true := by
+  unfold get at h
+  split at h
+  · split at h
+    · cases h; exact ⟨by assumption, by assumption⟩
+    · cases h
+  · cases h
+
+/-- The interface to graph evaluation used by the arithmetic checker. -/
+structure Values (c : Ctx) (r : Option Nat) (v : Nat → Nat) : Prop where
+  num : ∀ {i k}, c.node i = some (.num k) → v i = k
+  op : ∀ {i o xs}, get c i = some (.op o xs) → v i = o.eval (xs.map v)
+  word : ∀ {i}, isWordNode c i = true → v i < W
+  counter : ∀ {i j}, c.node i = some (.wvar j) → r = some j → v i < W
+
+def lit (c : Ctx) (i : Nat) : Option Nat :=
+  match c.node i with
+  | some (.num n) => some n
+  | _ => none
+
+variable {c : Ctx} {r : Option Nat} {v : Nat → Nat}
+theorem Values.litEq (h : Values c r v) {i n} (e : lit c i = some n) : v i = n := by
+  unfold lit at e
+  split at e
+  · cases e; exact h.num (by assumption)
+  · cases e
+
+def mask (n : Nat) := 2 ^ n - 1
+
+-- The library proof of this identity depends on Classical.choice.
+theorem bit_mask (n i : Nat) : Nat.testBit (2^n-1) i = decide (i < n) := by
+  induction i generalizing n with
+  | zero =>
+    cases n with
+    | zero => rfl
+    | succ n =>
+      rw [Nat.testBit_eq_decide_div_mod_eq, Nat.div_one, Nat.pow_succ]
+      have := Nat.two_pow_pos n
+      rw [decide_eq_true (show 0 < n+1 by omega), decide_eq_true_eq]
+      omega
+  | succ i ih =>
+    cases n with
+    | zero => simp only [Nat.pow_zero, Nat.sub_self, Nat.zero_testBit, Nat.not_lt_zero, decide_false]
+    | succ n =>
+      rw [Nat.testBit_succ, Nat.pow_succ, show (2^n * 2 - 1) / 2 = 2^n - 1 by omega, ih]
+      simp only [Nat.succ_lt_succ_iff]
+
+/-- An overestimate, or no finite bound. A shift left cuts at bit 256
+    even for an input without a bound. -/
+def bits (c : Ctx) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f + 1, x =>
+    match get c x with
+    | some (.num k) => some k
+    | some (.op .and [a,b]) =>
+      match lit c b with
+      | some m => some m
+      | none => lit c a
+    | some (.op .or [a,b]) =>
+      match bits c f a, bits c f b with
+      | some m, some n => some (m ||| n)
+      | _, _ => none
+    | some (.op .shl [s,a]) =>
+      match lit c s with
+      | some k => if k < 256 then some (((bits c f a).getD (mask 256) <<< k) &&& mask 256) else none
+      | none => none
+    | some (.op .shr [s,a]) =>
+      match lit c s, bits c f a with
+      | some k, some n => if k < 256 then some (n >>> k) else none
+      | _, _ => none
+    | some (.op .mod [_,m]) | some (.op .addmod [_,_,m]) | some (.op .mulmod [_,_,m]) =>
+      (lit c m).map fun n => mask ((n-1).log2 + 1)
+    | _ => if isWordNode c x then some (mask 256) else none
+
+def Covers (x m : Nat) := ∀ i, x.testBit i = true → m.testBit i = true
+
+theorem low {x n : Nat} (h : x < 2 ^ n) : Covers x (mask n) := by
+  intro i hi
+  rw [mask, bit_mask, decide_eq_true_eq]
+  exact Nat.lt_of_not_ge fun e => Bool.noConfusion (hi.symm.trans
+    (Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le h (Nat.pow_le_pow_right (by decide) e))))
+
+theorem residue {m x n : Nat} (e : (lit c m).map (fun k => mask ((k-1).log2 + 1)) = some n)
+    (h : Values c r v) : Covers (if v m = 0 then 0 else x % v m) n := by
+  obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp e
+  rw [h.litEq hk]
+  apply low
+  have := Nat.lt_log2_self (n := k-1)
+  split
+  · omega
+  · have := Nat.mod_lt x (y := k) (by omega); omega
+
+theorem bits_ok (h : Values c r v) : ∀ f x n, bits c f x = some n → Covers (v x) n
+  | 0, _, _, e => by cases e
+  | f+1, x, n, e => by
+    simp only [bits] at e
+    split at e
+    · rename_i k hk
+      cases e; rw [h.num (lookup hk).1]; exact fun _ a => a
+    · rename_i a b hx
+      rw [h.op hx]; change Covers (v a &&& v b) n
+      split at e
+      · rename_i m hm
+        cases e; rw [← h.litEq hm]
+        intro i hi; rw [Nat.testBit_and, Bool.and_eq_true] at hi; exact hi.2
+      · rw [← h.litEq e]
+        intro i hi; rw [Nat.testBit_and, Bool.and_eq_true] at hi; exact hi.1
+    · rename_i a b hx
+      rw [h.op hx]; change Covers (v a ||| v b) n
+      split at e
+      · rename_i m l hm hl
+        cases e
+        intro i hi
+        simp only [Nat.testBit_or, Bool.or_eq_true] at *
+        exact hi.imp (bits_ok h f a m hm i) (bits_ok h f b l hl i)
+      · cases e
+    · rename_i s a hx
+      split at e
+      · rename_i k hk
+        split at e
+        · rename_i lt
+          cases e
+          rw [h.op hx]; simp only [List.map, Op.eval, h.litEq hk, if_pos lt, ← Nat.shiftLeft_eq, W]
+          intro i hi
+          simp only [Nat.testBit_mod_two_pow, Nat.testBit_and, Nat.testBit_shiftLeft, mask,
+            bit_mask, Bool.and_eq_true, decide_eq_true_eq] at hi ⊢
+          refine ⟨⟨hi.2.1, ?_⟩, hi.1⟩
+          cases hm : bits c f a with
+          | some m => exact bits_ok h f a m hm _ hi.2.2
+          | none => simp only [Option.getD, bit_mask, decide_eq_true_eq]; omega
+        · cases e
+      · cases e
+    · rename_i s a hx
+      split at e
+      · rename_i k m hk hm
+        split at e
+        · rename_i lt
+          cases e
+          rw [h.op hx]; simp only [List.map, Op.eval, h.litEq hk, if_pos lt, ← Nat.shiftRight_eq_div_pow]
+          intro i hi
+          rw [Nat.testBit_shiftRight] at hi ⊢
+          exact bits_ok h f a m hm _ hi
+        · cases e
+      · cases e
+    · rename_i _ _ hx; rw [h.op hx]; exact residue (x := _) e h
+    · rename_i _ _ _ hx; rw [h.op hx]; exact residue (x := _ + _) e h
+    · rename_i _ _ _ hx; rw [h.op hx]; exact residue (x := _ * _) e h
+    · split at e
+      · cases e; exact low (h.word (by assumption))
+      · cases e
+
+
+def clip (x d m : Nat) := (x >>> d) &&& m
+
+theorem clip_or (x y d m : Nat) :
+    clip (x ||| y) d m = clip x d m ||| clip y d m := by
+  apply Nat.eq_of_testBit_eq; intro i
+  simp only [clip, Nat.testBit_and, Nat.testBit_or, Nat.testBit_shiftRight]
+  cases m.testBit i <;> simp
+
+theorem clip_left (x d m k : Nat) (hk : k ≤ d) :
+    clip ((x <<< k) % W) d m = clip x (d-k) (m &&& (mask 256 >>> d)) := by
+  apply Nat.eq_of_testBit_eq; intro i
+  simp only [clip, W, mask, Nat.testBit_and, Nat.testBit_shiftRight, Nat.testBit_mod_two_pow,
+    Nat.testBit_shiftLeft, bit_mask, show d+i-k = d-k+i by omega,
+    decide_eq_true (show d+i ≥ k by omega), Bool.true_and]
+  simp [Bool.and_comm, Bool.and_left_comm]
+
+theorem clip_right (x d m k : Nat) :
+    clip (x >>> k) d m = clip x (k+d) m := by
+  simp only [clip, Nat.shiftRight_add]
+
+theorem clip_and (x d m k : Nat) :
+    clip (x &&& k) d m = clip x d (clip k d m) := by
+  apply Nat.eq_of_testBit_eq; intro i
+  simp [clip, Nat.testBit_and, Nat.testBit_shiftRight, Bool.and_assoc]
+
+def clear (c : Ctx) (x d m : Nat) : Bool :=
+  match bits c 8 x with
+  | some b => clip b d m == 0
+  | none => false
+
+theorem clear_ok (h : Values c r v) {x d m} (e : clear c x d m = true) : clip (v x) d m = 0 := by
+  unfold clear at e
+  split at e
+  · rename_i b hb
+    apply Nat.eq_of_testBit_eq; intro i
+    have z := congrArg (fun y : Nat => y.testBit i) (eq_of_beq e)
+    simp only [clip, Nat.testBit_and, Nat.testBit_shiftRight, Nat.zero_testBit] at z ⊢
+    by_cases t : (v x).testBit (d+i) = true
+    · rw [t, ← bits_ok h 8 x b hb _ t]; exact z
+    · simp [t]
+  · cases e
+
+def fits (c : Ctx) (x d m : Nat) : Bool :=
+  match bits c 8 x with
+  | some b => clip b d m == b >>> d
+  | none => false
+
+theorem fits_ok (h : Values c r v) {x d m} (e : fits c x d m = true) : clip (v x) d m = v x >>> d := by
+  unfold fits at e
+  split at e
+  · rename_i b hb
+    apply Nat.eq_of_testBit_eq; intro i
+    have z := congrArg (fun y : Nat => y.testBit i) (eq_of_beq e)
+    simp only [clip, Nat.testBit_and, Nat.testBit_shiftRight] at z ⊢
+    by_cases t : (v x).testBit (d+i) = true
+    · rw [t, ← bits_ok h 8 x b hb _ t]; exact z
+    · simp [t]
+  · cases e
+
+def shifted (c : Ctx) (x d w : Nat) : Bool :=
+  (d == 0 && w == x) ||
+  match get c w with
+  | some (.op .shr [s,a]) => lit c s == some d && decide (d < 256) && a == x
+  | _ => false
+
+theorem shifted_ok (h : Values c r v) {x d w} (e : shifted c x d w = true) : v w = v x >>> d := by
+  simp only [shifted, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+  rcases e with ⟨rfl,rfl⟩ | e
+  · simp
+  split at e
+  · rename_i s a hw
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
+    simp only [h.op hw, List.map, Op.eval, h.litEq e.1.1, e.2, if_pos e.1.2, Nat.shiftRight_eq_div_pow]
+  · cases e
+
+def leaf (c : Ctx) (x d m w : Nat) : Bool :=
+  (shifted c x d w && fits c x d m) ||
+  match get c w with
+  | some (.op .and [a,b]) => shifted c x d a && lit c b == some m
+  | _ => false
+
+theorem leaf_ok (h : Values c r v) {x d m w} (e : leaf c x d m w = true) : v w = clip (v x) d m := by
+  simp only [leaf, Bool.or_eq_true, Bool.and_eq_true] at e
+  rcases e with ⟨hs,hf⟩ | e
+  · exact (shifted_ok h hs).trans (fits_ok h hf).symm
+  split at e
+  · rename_i a b hw
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    rw [h.op hw]; simp only [List.map, shifted_ok h e.1, h.litEq e.2]; rfl
+  · cases e
+
+/-- Follow one contributing branch at a time, carrying the requested
+    bits back through each shift. Every discarded branch must be clear. -/
+def slice (c : Ctx) (w : Nat) : Nat → Nat → Nat → Nat → Bool
+  | 0, _, _, _ => false
+  | f+1, x, d, m => leaf c x d m w ||
+    match get c x with
+    | some (.op .or [a,b]) =>
+      (clear c a d m && slice c w f b d m) || (clear c b d m && slice c w f a d m)
+    | some (.op .shl [s,a]) =>
+      match lit c s with
+      | some k => decide (k ≤ d ∧ k < 256) && slice c w f a (d-k) (m &&& (mask 256 >>> d))
+      | none => false
+    | some (.op .shr [s,a]) =>
+      match lit c s with
+      | some k => decide (k < 256) && slice c w f a (k+d) m
+      | none => false
+    | some (.op .and [a,b]) =>
+      match lit c b, lit c a with
+      | some k, _ => slice c w f a d (clip k d m)
+      | _, some k => slice c w f b d (clip k d m)
+      | _, _ => false
+    | _ => false
+
+theorem slice_ok (h : Values c r v) (w : Nat) : ∀ f x d m, slice c w f x d m = true → v w = clip (v x) d m
+  | 0, _, _, _, e => by cases e
+  | f+1, x, d, m, e => by
+    simp only [slice, Bool.or_eq_true] at e
+    rcases e with e | e
+    · exact leaf_ok h e
+    split at e
+    · rename_i a b hx
+      rw [h.op hx]; change v w = clip (v a ||| v b) d m
+      rw [clip_or]
+      simp only [Bool.or_eq_true, Bool.and_eq_true] at e
+      rcases e with ⟨z,t⟩ | ⟨z,t⟩
+      · rw [clear_ok h z, Nat.zero_or]; exact slice_ok h w f _ _ _ t
+      · rw [clear_ok h z, Nat.or_zero]; exact slice_ok h w f _ _ _ t
+    · rename_i s a hx
+      split at e
+      · rename_i k hk
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+        simp only [h.op hx, List.map, Op.eval, h.litEq hk, if_pos e.1.2, ← Nat.shiftLeft_eq, clip_left _ _ _ _ e.1.1]
+        exact slice_ok h w f _ _ _ e.2
+      · cases e
+    · rename_i s a hx
+      split at e
+      · rename_i k hk
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+        simp only [h.op hx, List.map, Op.eval, h.litEq hk, if_pos e.1, ← Nat.shiftRight_eq_div_pow, clip_right]
+        exact slice_ok h w f _ _ _ e.2
+      · cases e
+    · rename_i a b hx
+      rw [h.op hx]; change v w = clip (v a &&& v b) d m
+      split at e
+      · rename_i k hk
+        rw [h.litEq hk, clip_and]; exact slice_ok h w f _ _ _ e
+      · rename_i k hk _
+        rw [Nat.and_comm, h.litEq hk, clip_and]; exact slice_ok h w f _ _ _ e
+      · cases e
+    · cases e
+
+/-- A factor which guards subtraction at zero. The extra modulus at
+    zero disappears in the enclosing exact modular operation. -/
+def guarded (c : Ctx) (m p q : Nat) : Bool :=
+  match get c p, get c q with
+  | some (.op .iszero [z]), some (.op .sub [n,a]) =>
+    n == m && isWordNode c m && decide (get c z = some (.op .iszero [a]))
+  | _, _ => false
+
+def raw (c : Ctx) (m x : Nat) : Nat :=
+  match get c x with
+  | some (.op .mod [a,n]) => if n = m then a else x
+  | some (.op .mul [p,q]) =>
+    if guarded c m p q then q else if guarded c m q p then p else x
+  | _ => x
+
+theorem guarded_ok (h : Values c r v) {p q m} (e : guarded c m p q = true) :
+    ((v p * v q) % W) % v m = v q % v m := by
+  unfold guarded at e
+  split at e
+  · rename_i z n a hp hq
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
+    rw [h.op hp, h.op hq]
+    have hm := h.word e.1.2
+    simp only [List.map, Op.eval, h.op e.2, e.1.1]
+    by_cases ha : v a = 0
+    · simp [ha, Nat.mod_eq_of_lt hm]
+    · simp [ha]
+  · cases e
+
+theorem raw_ok (h : Values c r v) (m x : Nat) (hm : v m ≠ 0) :
+    v (raw c m x) % v m = v x % v m := by
+  unfold raw
+  split
+  · rename_i a n hx
+    split
+    · subst n; simp [h.op hx, Op.eval, hm]
+    · rfl
+  · rename_i p q hx
+    split
+    · rename_i e
+      rw [h.op hx]; exact (guarded_ok h e).symm
+    · split
+      · rename_i e
+        rw [h.op hx]; simp only [List.map, Op.eval, Nat.mul_comm (v p)]
+        exact (guarded_ok h e).symm
+      · rfl
+  · rfl
+
+def reduced (c : Ctx) (x m : Nat) : Bool :=
+  match get c x with
+  | some (.op .mod [_,n]) | some (.op .addmod [_,_,n]) | some (.op .mulmod [_,_,n]) => m == n
+  | _ => false
+
+theorem reduced_ok (h : Values c r v) {x m} (e : reduced c x m = true) :
+    Op.mod.eval [v x, v m] = v x := by
+  unfold reduced at e
+  split at e <;> try cases e
+  all_goals
+    rename_i hx
+    simp only [beq_iff_eq] at e
+    subst m
+    rw [h.op hx]
+    simp only [List.map, Op.eval]
+    split <;> simp
+
+def isOp (c : Ctx) (w : Nat) (o : Op) (xs : List Nat) := decide (get c w = some (.op o xs))
+
+theorem Values.eqOp (h : Values c r v) {w o xs} (e : isOp c w o xs = true) :
+    v w = o.eval (xs.map v) := h.op (of_decide_eq_true e)
+
+def modular (c : Ctx) (w : Nat) (o : Op) (x y m : Nat) : Bool :=
+  let a := raw c m x
+  let b := raw c m y
+  isOp c w o [a,b,m] ||
+    (decide (o = .mulmod) &&
+     ((lit c a == some 1 && isOp c w .mod [b,m]) || (lit c b == some 1 && isOp c w .mod [a,m])))
+
+theorem modular_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mulmod)
+    (e : modular c w o x y m = true) : v w = o.eval [v x, v y, v m] := by
+  have eq : v w = o.eval [v (raw c m x), v (raw c m y), v m] := by
+    simp only [modular, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
+    rcases e with e | ⟨rfl, ⟨a,b⟩ | ⟨a,b⟩⟩
+    · exact h.eqOp e
+    · simp [h.eqOp b, h.litEq a, Op.eval]
+    · simp [h.eqOp b, h.litEq a, Op.eval]
+  rw [eq]
+  by_cases hm : v m = 0
+  · rcases ho with rfl | rfl <;> simp [Op.eval, hm]
+  rcases ho with rfl | rfl
+  · simp only [Op.eval, if_neg hm]
+    rw [Nat.add_mod, raw_ok h m x hm, raw_ok h m y hm, ← Nat.add_mod]
+  · simp only [Op.eval, if_neg hm]
+    rw [Nat.mul_mod, raw_ok h m x hm, raw_ok h m y hm, ← Nat.mul_mod]
+
+def small (c : Ctx) (r : Option Nat) (x : Nat) : Bool :=
+  isWordNode c x || match c.node x with
+  | some (.wvar j) => r == some j
+  | _ => false
+
+theorem small_ok (h : Values c r v) {x} (e : small c r x = true) : v x < W := by
+  simp only [small, Bool.or_eq_true] at e
+  rcases e with e | e
+  · exact h.word e
+  split at e
+  · exact h.counter (by assumption) (eq_of_beq e)
+  · cases e
+
+def cancel (c : Ctx) (r : Option Nat) (w a b : Nat) : Bool :=
+  match get c a, get c b with
+  | some (.op .sub [n,k]), some (.op .sub [p,j]) =>
+    n == p && small c r k && small c r j && isOp c w .sub [j,k]
+  | _, _ => false
+
+theorem sub_cancel (n j k : Nat) (hj : j < W) (hk : k < W) :
+    ((n + W - k) % W + W - (n + W - j) % W) % W = (j + W - k) % W := by
+  have hW : 0 < W := by decide
+  have hm := Nat.mod_lt (n + W - j) hW
+  have a := Nat.mod_add_div (n + W - j) W
+  have b := Nat.mod_add_div (n + W - k) W
+  have t : ((n + W - k) % W + W - (n + W - j) % W) + W * ((n + W - k) / W) =
+      (j + W - k) + W * ((n + W - j) / W) := by omega
+  simpa only [Nat.add_mul_mod_self_left] using congrArg (· % W) t
+
+theorem cancel_ok (h : Values c r v) {w a b} (e : cancel c r w a b = true) :
+    v w = Op.sub.eval [v a,v b] := by
+  unfold cancel at e
+  split at e
+  · rename_i n k p j ha hb
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    simp only [h.eqOp e.2, h.op ha, h.op hb, e.1.1.1, List.map, Op.eval]
+    exact (sub_cancel _ _ _ (small_ok h e.1.2) (small_ok h e.1.1.2)).symm
+  · cases e
+
+def twice (c : Ctx) (w x : Nat) :=
+  match get c w with
+  | some (.op .shl [s,y]) => lit c s == some 1 && x == y
+  | _ => false
+
+theorem twice_ok (h : Values c r v) {w x} (e : twice c w x = true) : v w = v x * 2 % W := by
+  unfold twice at e
+  split at e
+  · rename_i s y hw
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    simp [h.op hw, h.litEq e.1, e.2, Op.eval]
+  · cases e
+
+def step (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
+  | .add, [a,b] => (a == b && twice c w a) ||
+      (lit c a == some 0 && w == b && small c r b) || (lit c b == some 0 && w == a && small c r a)
+  | .sub, [a,b] => cancel c r w a b || (lit c b == some 0 && w == a && small c r a)
+  | .mul, [a,b] => isOp c w .mul [b,a] ||
+      (lit c a == some 2 && twice c w b) || (lit c b == some 2 && twice c w a) ||
+      (lit c a == some 1 && w == b && small c r b) || (lit c b == some 1 && w == a && small c r a)
+  | .shl, [s,a] => lit c s == some 0 && w == a && small c r a
+  | .shr, [s,a] =>
+    match lit c s with
+    | some d => (d == 0 && w == a) ||
+        (decide (d < 256) && fits c a d (mask 256) && slice c w 16 a d (mask 256))
+    | none => false
+  | .and, [a,b] =>
+    match lit c b, lit c a with
+    | some m, _ => slice c w 16 a 0 m
+    | _, some m => slice c w 16 b 0 m
+    | _, _ => false
+  | .mod, [a,m] => w == a && reduced c a m
+  | .mulmod, [x,y,m] => modular c w .mulmod x y m
+  | .addmod, [x,y,m] => modular c w .addmod x y m
+  | _, _ => false
+
+theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
+    v w = o.eval (xs.map v) := by
+  unfold step at e
+  split at e
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+    rcases e with (⟨rfl,t⟩ | ⟨⟨a,rfl⟩,s⟩) | ⟨⟨a,rfl⟩,s⟩
+    · simp [twice_ok h t, Op.eval, Nat.mul_two]
+    all_goals simp [h.litEq a, Op.eval, Nat.mod_eq_of_lt (small_ok h s)]
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+    rcases e with t | ⟨⟨a,rfl⟩,s⟩
+    · exact cancel_ok h t
+    · simp [h.litEq a, Op.eval, Nat.mod_eq_of_lt (small_ok h s)]
+  · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+    rcases e with (((t | ⟨a,t⟩) | ⟨a,t⟩) | ⟨⟨a,rfl⟩,s⟩) | ⟨⟨a,rfl⟩,s⟩
+    · simp [h.eqOp t, Op.eval, Nat.mul_comm]
+    · simp [twice_ok h t, h.litEq a, Op.eval, Nat.mul_comm]
+    · simp [twice_ok h t, h.litEq a, Op.eval]
+    all_goals simp [h.litEq a, Op.eval, Nat.mod_eq_of_lt (small_ok h s)]
+  · simp only [Bool.and_eq_true, beq_iff_eq] at e
+    obtain ⟨⟨a,rfl⟩,s⟩ := e
+    simp [h.litEq a, Op.eval, Nat.mod_eq_of_lt (small_ok h s)]
+  · split at e
+    · rename_i d hd
+      simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at e
+      rcases e with ⟨rfl,rfl⟩ | ⟨⟨lt,hf⟩,hs⟩
+      · simp [h.litEq hd, Op.eval]
+      · simp only [List.map, Op.eval, h.litEq hd, if_pos lt, slice_ok h w _ _ _ _ hs, fits_ok h hf,
+          Nat.shiftRight_eq_div_pow]
+    · cases e
+  · rename_i a b
+    change v w = v a &&& v b
+    split at e
+    · rename_i m hm
+      rw [h.litEq hm]; exact slice_ok h w _ _ _ _ e
+    · rename_i m hm _
+      rw [Nat.and_comm, h.litEq hm]; exact slice_ok h w _ _ _ _ e
+    · cases e
+  · simp only [Bool.and_eq_true, beq_iff_eq] at e
+    rw [e.1]; exact (reduced_ok h e.2).symm
+  · exact modular_ok h (.inr rfl) e
+  · exact modular_ok h (.inl rfl) e
+  · cases e
+
+end Adder.Kernel.Simplify

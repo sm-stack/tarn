@@ -9,6 +9,7 @@ to find the states, so they cannot drift from what the checker computes.
 import Adder.Build
 import Adder.Check
 import Adder.Refine
+import Adder.Rewrite
 import Adder.Loop
 import Adder.Call
 import Adder.Aside
@@ -652,6 +653,144 @@ def asksText (asks : List Req) : String :=
 
 /-- A context for nodes alone: of a source kernel, or of a loop body. -/
 def bare (nodes : List Node) : Ctx := ⟨ofList nodes, nodes.length, .nil, 0, [], []⟩
+
+/-! ### The source before sharing
+
+A sidecar supplies only the proposed nodes and position map. Rebuild
+every end from the original. Use the loop counter bound only where
+the local check actually needs it, and check all entries to such bodies. -/
+
+structure Rewritten where
+  kernel : Kernel.Compiled
+  defs : String
+  mutants : String
+
+def rewriteFile (hexFile : String) : IO String := do
+  let path := (System.FilePath.mk hexFile).withExtension "rewrite"
+  if ← path.pathExists then IO.FS.readFile path else return ""
+
+def indexed {α : Type} (l : List α) : List (α × Nat) := l.zip (List.range l.length)
+
+/-- Change a premise of an actual rewrite, retaining the proposed answer.
+    Try one example of each kind, checked again in the tamper file. -/
+def rewriteMutants (u : Nat) (a : Body) (t : Simplify.Cert) (ls : List Nat)
+    (r : Option Nat) (counter : String) : String := Id.run do
+  let mut out := ""
+  let mut seen := []
+  for (x,i) in indexed a.nodes do
+    let n := x.sent t.atN t.atN
+    let w := t.atN i
+    if t.dst.node w == some n then continue
+    let cert := s!"rwCert{u}"
+    let emit (why bad : String) :=
+      s!"/-! Refused: rewrite {why}. -/\nexample : Simplify.check {bad} rwBound {counter} {i} = false := by decide +kernel\n\n"
+    if out.isEmpty then
+      let j := t.dst.nodes
+      out := emit "to a missing node" s!"⟨{cert}.src, {cert}.dst, Adder.Kernel.Gen.set 64 {cert}.map {i} {j}⟩"
+    let mut edits : List (String × Nat × Node) := []
+    match n with
+    | .op .and [_,m] =>
+      if let .op .and [p,_] := x then
+        if let some k := Simplify.lit t.dst m then
+          let why := "with a wrong mask"
+          if !seen.contains why then
+            for j in [:i] do
+              if let some l := Simplify.lit t.dst (t.atN j) then
+                if l == k then continue
+                let wrong := Node.op .and [p,j]
+                let src := { t.src with graph := set 64 t.src.graph i wrong }
+                unless Simplify.check { t with src } ls r i do
+                  let bad := s!"⟨⟨Adder.Kernel.Gen.set 64 {cert}.src.graph {i} ({node wrong}), {src.nodes}, .nil, 0, [], []⟩, {cert}.dst, {cert}.map⟩"
+                  out := out ++ emit why bad
+                  seen := why :: seen
+                  break
+    | .op .shr [s,p] =>
+      if let some (.op .or [lo,hi]) := t.dst.node p then
+        if let some d := Simplify.lit t.dst s then
+          if d < 256 then
+            let other := if Simplify.clear t.dst lo d (Simplify.mask 256) then lo else hi
+            edits := [("dropping an overlapping OR operand",other,.num (2^d))]
+    | .op .addmod [p,q,m] | .op .mulmod [p,q,m] =>
+      for y in [p,q] do
+        if let some (.op .mod [v,k]) := t.dst.node y then
+          if k == m && v != k then edits := [("across different moduli",y,.op .mod [v,v])]
+    | _ => pure ()
+    for (why,j,replacement) in edits do
+      if seen.contains why then continue
+      let dst := { t.dst with graph := set 64 t.dst.graph j replacement }
+      unless Simplify.check { t with dst } ls r i do
+        seen := why :: seen
+        let bad := s!"⟨{cert}.src, ⟨Adder.Kernel.Gen.set 64 {cert}.dst.graph {j} ({node replacement}), {dst.nodes}, .nil, 0, [], []⟩, {cert}.map⟩"
+        out := out ++ emit why bad
+  return out
+
+def readRewrite (k : Kernel.Compiled) (term : String) (parse : String → Option Node)
+    (print : Node → String) (text : String) : Except String (Option Rewritten) := do
+  if text.isEmpty then return none
+  let mut units := #[]
+  let mut bounded := []
+  let mut lines := (text.splitOn "\n").filter (· != "")
+  for (a,u) in indexed (Simplify.top k :: k.bodies) do
+    let "MAP" :: id :: ids := words (lines.headD "") | throw s!"expected MAP {u}"
+    unless id.toNat? == some u && ids.length == a.nodes.length do throw s!"bad MAP {u} size"
+    let some ns := ids.mapM String.toNat? | throw "bad node number in MAP"
+    lines := lines.drop 1
+    let body := lines.takeWhile fun l => words l != ["O"]
+    if body.length == lines.length then throw s!"unterminated rewrite unit {u}"
+    lines := lines.drop (body.length + 1)
+    let nodes ← (body.filter fun l => !l.startsWith "P ").mapM fun line =>
+      match parse line with
+      | some n => pure n
+      | none => throw s!"unknown rewrite node: {line}"
+    let t : Simplify.Cert := ⟨bare a.nodes, bare nodes, ofList ns⟩
+    let f := t.atN
+    let asks := a.requires.map fun
+      | .nonzero x d xs => Req.nonzero (f x) d (xs.map f)
+      | .ran x => .ran (f x)
+      | .ranIf c x => .ranIf (f c) (f x)
+    let b : Body := ⟨nodes, a.next.map f, a.anext.map f, asks, a.stop.map f⟩
+    if u > 0 && !Simplify.checks t [] none 0 ns.length then bounded := (u-1) :: bounded
+    units := units.push (a,b,t)
+  unless lines.isEmpty do throw "extra rewrite units"
+  let mut defs := "set_option Elab.async false\nset_option maxRecDepth 8192\n\n"
+  let mut mutants := ""
+  let mut steps := s!"  have h0 := Simplify.initial rwBound {term}.modulus cd {term}.bodies intermediate.bodies\n"
+  let mut bodies := []
+  let mut names := []
+  defs := defs ++ s!"def rwBound : List Nat := {list (bounded.map toString)}\n\n"
+  for ((a,b,t),u) in indexed units.toList do
+    let r := if u == 0 then none else Simplify.boundAt bounded (u-1) a
+    let counter := match r with | none => "none" | some j => s!"(some {j})"
+    for (body,side) in [(a,"rwOld"),(b,"rwNew")] do
+      let stop := match body.stop with | none => "none" | some j => s!"some {j}"
+      defs := defs ++ s!"def {side}{u} : Body :=\n  ⟨{list (body.nodes.map print)},\n   {list (body.next.map toString)}, {list (body.anext.map toString)}, {asksText body.requires}, {stop}⟩\n\n"
+    let ctx (c : Ctx) := s!"⟨{trie print c.graph}, {c.nodes}, .nil, 0, [], []⟩"
+    defs := defs ++ s!"def rwCert{u} : Simplify.Cert :=\n  ⟨{ctx t.src},\n   {ctx t.dst},\n   {trie toString t.map}⟩\n\n"
+    let mut proof := ""
+    let n := a.nodes.length
+    for lo in [0:n+1:100] do
+      if lo > 0 && lo == n then break
+      let size := min 100 (n-lo)
+      unless Simplify.checks t bounded r lo size do
+        for i in [lo:lo+size] do
+          unless Simplify.check t bounded r i do
+            let op := (a.nodes[i]?.map fun x => print (x.sent t.atN t.atN)).getD "?"
+            throw s!"rewrite {u}/{i}: {op} does not match {t.atN i}: {(t.dst.node (t.atN i) |>.map print).getD "?"}"
+      let name := s!"rwPart{u}_{lo}"
+      defs := defs ++ s!"theorem {name} : Simplify.checks rwCert{u} rwBound {counter} {lo} {size} = true := by decide +kernel\n\n"
+      proof := if lo == 0 then s!"(Simplify.passed {name})" else s!"(Simplify.Passed.join {proof} (Simplify.passed {name}))"
+    defs := defs ++ s!"theorem converted{u} : Simplify.Converts rwBound {counter} rwOld{u} rwNew{u} :=\n  ⟨rwCert{u}, {n}, ⟨by decide +kernel, by decide⟩, ⟨by decide +kernel, by decide⟩, {proof}, by decide +kernel⟩\n\n"
+    mutants := mutants ++ rewriteMutants u a t bounded r counter
+    if u > 0 then
+      bodies := bodies ++ [b]
+      names := names ++ [s!"rwNew{u}"]
+      steps := steps ++ s!"  have h{u} := h{u-1}.extend (a := rwOld{u}) (b := rwNew{u}) (by decide +kernel) (by decide +kernel) converted{u}\n"
+  let some (_,top,_) := units[0]? | throw "missing top"
+  let mid : Kernel.Compiled := ⟨top.nodes, top.next, bodies, top.requires, k.modulus⟩
+  defs := defs ++ s!"def intermediate : Adder.Kernel.Compiled :=\n  ⟨rwNew0.nodes, rwNew0.next, {list names}, rwNew0.requires, {k.modulus}⟩\n\n"
+  defs := defs ++ s!"theorem rewritten (cd : Call) : intermediate.outcome cd = {term}.outcome cd ∧ intermediate.denote cd = {term}.denote cd := by\n"
+  defs := defs ++ steps ++ s!"  have e : Simplify.top {term} = rwOld0 := by decide +kernel\n  apply Simplify.sound (ls := rwBound) cd (by decide +kernel) h{bodies.length}\n  rw [e]\n  exact converted0\n\n"
+  return some ⟨mid,defs,mutants⟩
 
 /-- `Covered` for facts `0` to `n`, proved in pieces of 400 under `name`. -/
 def coveredText (name frame src low T : String) (n : Nat) : String := Id.run do
@@ -3025,7 +3164,11 @@ def functionText (μ : Nat) (bodies : List Body) (c : Ctx) (main : Reading) (fn 
     against the kernel of words, and the upper check carries the outcome to
     the source. -/
 def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan : String)
-    (stated : Option String := none) : Except String String := do
+    (stated : Option String := none) (witness : String := "") : Except String String := do
+  let original := if k.read then t.kernel else s!"(up (compile {t.kernel}))"
+  let rw? ← readRewrite k.full original parseNode node witness
+  let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
+  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] } else t
   let l ← lowered μ k (fromHex codeHex) irText factsText
   let (parsed, after) ← parsePlan μ (plan.splitOn "\n")
   let fns ← parseFns μ after
@@ -3054,7 +3197,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   -- The rule for memory put aside over a loop is a module of its own.
   let aside := if written.put.isEmpty then [] else ["Adder.Aside"]
   let mut out := header t ((if calls then ["Adder.Refine", "Adder.Call"] else ["Adder.Refine"]) ++ aside) ++
-    modulusDefs μ source.term ++ lowerDefs l codeHex
+    (rw?.map (·.defs)).getD "" ++ modulusDefs μ source.term ++ lowerDefs l codeHex
   if asking then
     out := out ++ "/-- What the kernel of words asks: a node required, with the data to revert\n"
     out := out ++ "    with, or of a loop that it did not fail. -/\n"
@@ -3080,7 +3223,8 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   out := out ++ "    where a requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
   if source.read then
-    out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {source.term} cd) := by\n"
+    out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
+    if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
     out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"
   else
     out := out ++ s!"    Runs cd code (Adder.outcomeOf {source.term}.modulus cd {sem} {source.term}.outs {source.term}.requires) := by\n"
@@ -3100,12 +3244,12 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
     out := out ++ "/-- The kernel requires nothing: on every calldata the code returns its outputs. -/\n"
     out := out ++ "theorem returns (cd : Call) :\n"
     if source.read then
-      out := out ++ s!"    Returns cd code (Adder.Kernel.Compiled.denote {source.term} cd) := by\n"
+      out := out ++ s!"    Returns cd code (Adder.Kernel.Compiled.denote {original} cd) := by\n"
       out := out ++ "  have h := runs cd\n  unfold Adder.Kernel.Compiled.outcome at h\n  unfold Adder.Kernel.Compiled.denote\n"
     else
       out := out ++ s!"    Returns cd code ({source.term}.outs.map (Adder.den {source.term}.modulus cd {sem})) := by\n"
       out := out ++ "  have h := runs cd\n"
-    out := out ++ s!"  rw [show {source.term}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
+    out := out ++ s!"  rw [show {if source.read then original else source.term}.requires = [] from by decide +kernel] at h\n  exact h\n\n"
   -- Where the kernel was read from a function, what the code does is said
   -- of the function: the reader's theorem that the kernel is the function,
   -- whichever kernel of the function this one is.
@@ -4846,20 +4990,25 @@ def main {α : Type} [Source α] (given : α) (kernel : String) (imports : List 
       (← IO.FS.readFile factsFile) (← numbers witFile))
   | ["structured", namespace_, hexFile, irFile, factsFile, planFile, outFile] =>
     finish outFile (structured μ k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile)
-      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile) (← IO.FS.readFile planFile) stated)
+      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile) (← IO.FS.readFile planFile) stated (← rewriteFile hexFile))
   | ["tamper-facts", namespace_, module, hexFile, irFile, factsFile, outFile] =>
-    finish outFile (tamperFacts μ k ⟨kernel, imports ++ [module], namespace_⟩ module (← IO.FS.readFile hexFile)
-      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile))
+    let rw? ← IO.ofExcept (readRewrite k.full kernel parseNode node (← rewriteFile hexFile))
+    let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
+    finish outFile (tamperFacts μ k ⟨kernel, imports ++ [module] ++ (if rw?.isSome then ["Adder.Gen"] else []), namespace_⟩ module (← IO.FS.readFile hexFile)
+      (← IO.FS.readFile irFile) (← IO.FS.readFile factsFile)
+      ((rw?.map fun w => s!"open {module}\n{w.mutants}").getD ""))
   -- With the plan, for a kernel that loops: the lower check's loop rules too.
   | ["tamper-facts", namespace_, module, hexFile, irFile, factsFile, planFile, outFile] =>
     let (code, ir, facts) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile factsFile)
     let plan ← IO.FS.readFile planFile
+    let rw? ← IO.ofExcept (readRewrite k.full kernel parseNode node (← rewriteFile hexFile))
+    let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
     finish outFile do
       -- A loop whose body asks or stops has its own cases.
       let (more, extra) ← match ← leaveCases μ k module code ir facts plan with
         | some cases => pure cases
         | none => pure (← wordLoopCases μ k module code ir facts plan, 3)
-      tamperFacts μ k ⟨kernel, imports ++ [module], namespace_⟩ module code ir facts more extra
+      tamperFacts μ k ⟨kernel, imports ++ [module] ++ (if rw?.isSome then ["Adder.Gen"] else []), namespace_⟩ module code ir facts (more ++ (rw?.map fun w => s!"open {module}\n{w.mutants}").getD "") extra
   | ["tamper-calls", namespace_, hexFile, irFile, planFile, outFile] =>
     let (code, ir, plan) := (← IO.FS.readFile hexFile, ← IO.FS.readFile irFile, ← IO.FS.readFile planFile)
     finish outFile do
