@@ -3487,6 +3487,215 @@ held-out results from the same `evmrun diff` lines are below.
 | `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 446.9 | 1345 | 1946 | 1946 |
 | `make heldout LEAN_NUM_THREADS=3` | 0 | 33.6 | 115 | 124 | 124 |
 
+## Fixed copies, affine indices and packed words (e-2a), 2026-12-12
+
+This is the Rust experiment. `adder lean ... --simplify 1` takes a
+single graph without hints, placements or alternative forms. The
+default stays off. No Lean file, source fixture or stored artifact
+changed. The results below are measurements on existing exports.
+There is no new bytecode theorem here.
+
+### What changes
+
+* The copy recognizer in `arrays.rs` also accepts a literal count
+  below 2^32. The count, the initial word and the length of the fresh
+  array must still agree. The turn still reads at a fixed base plus
+  32 times the entry it writes, without a requirement or an early
+  stop. The byte length in the lowered graph is a literal. A short
+  read is zero padded by the EVM.
+* `bounds.rs` tries the literal upper bound of an unchanged argument
+  and the literal lower bound of an array length. Both go through the
+  usual entry and induction checks. An exit can pass a length to the
+  next loop. For an access, work backwards from one plus the index.
+  Use `addUp` and scale by the coefficient in `mulUp` in one step.
+  For the count minus the remaining turns, use `subUp` and
+  `turns` to subtract one from the count's ceiling. The combination
+  names only existing facts. Checked arithmetic or a missing fact can
+  end the attempt, leaving the ordinary search and guarded access.
+* `simplify.rs` rewrites each unit before sharing. It removes identities,
+  shares commuted products, shifts to double and cancels a common
+  minuend in two nested word subtractions. An index keeps the literal
+  factor first for the bound and copy recognizers. A product modulo
+  a word with a factor of one becomes a remainder. An exact ADDMOD
+  or MULMOD can consume either argument before a remainder by the
+  same modulus. It can also consume `m - x` in place of
+  `(x != 0) * (m - x)` under that modulus. The two differ only at
+  zero, where the difference is the modulus. No reduction moves
+  through a wrapping product or sum. Modulus zero is included.
+* Possible one bits are overestimated from literals, shifts, masks,
+  OR and the width of a literal modulus minus one. To extract a
+  slice, discard one side of an OR only when no selected bit can
+  come from it. Keep the truncation of a left shift and combine
+  nested masks. Other readers can still use the pack. In an array
+  unit, if the candidate would keep more than 16 nonliteral values
+  live in source order, retry without extracting slices. This is a
+  pressure heuristic. The initial unrestricted and distance-limited
+  trials both failed to lay out `boxes`.
+
+### Reproduction
+
+Here `D=/tmp/adder-dx/e2`, `P=.context/heldout/stwo/port`,
+`M=.context/heldout/stwo/merkle`, `A=.context/heldout/arrays`
+and `T=tests/array`. The binaries are in `target/release`.
+`cargo build --offline --release -p adder` built the optimizer.
+For each name K, `cmp` checked the copy in `$D/graphs/K.graph`
+against the corresponding `out/K.graph` (K is `merkle` for
+`$M/out/layer.graph`). Run the following under the RSS watch with
+the arguments below. OLD and NEW are paths without extensions.
+The before column uses the existing bytecode in each directory.
+
+```sh
+adder lean "$D/graphs/$K.graph" "$D/current" "$K" --simplify 1
+NEW="$D/current/$K"
+for X in "$OLD" "$NEW"; do
+  evmrun diff "$SOLC" "$X.hex" "$W" 0 "$SEL" in:"$INPUT"
+done
+evmrun diff "$OLD.hex" "$NEW.hex" "$W" 0 "$SEL" in:"$INPUT" each
+for X in "$OLD" "$NEW"; do
+  evmrun cost "$X.hex" "$X.gas" "$W" 0 "$SEL" in:"$PRIMARY" $EXTRA
+done
+```
+
+* The six port graphs use `$P/out/b/K.base.hex`, `$P/out/b/K/K`
+  and `$P/out/b/K.txt` with `0 0 00000000`.
+* The other rows use `artifacts/K` and `out/INPUT.txt` under A, M
+  or T, with the baseline paths from each Makefile. In A, use
+  `BatchInvOnly` with one word and `a0ec2378` or `8e06d273` for
+  cm31 or m31, and `SampleOnly` with four and `b418228a` for queries.
+  In M, use `LayerOnly`, `artifacts/layer`, two and `baabd1ec`.
+  The five T rows use one and respectively `54ab6f1c`, `5be0e822`,
+  `b9e82f1c`, `001b1f1c`, `f9032d85` in the order below.
+* Every input file gets all three comparisons. The first file per
+  kernel also gets both explicit cost checks, as does short in M.
+  EXTRA is empty except for `path:any` on `specs` and `batch-inv`.
+  The strict trial on the old `specs` failed the path coverage
+  requirement. The branches depend on the loop index, so a single
+  execution cannot take the most expensive branch on every turn.
+  The per-call gas comparison remains exact.
+
+### Execution gas in revm (Osaka)
+
+| Kernel | Input | Calls | Reverts | Bytes before → after | Mean gas before → after | solc | After / solc |
+|---|---|---:|---:|---:|---:|---:|---:|
+| boxes | boxes | 128 | 0 | 1986 → 1863 | 70017 → 57486 | 63639 | 0.903 |
+| internalLinearK | internalLinearK | 128 | 0 | 873 → 628 | 15301 → 10270 | 7336 | 1.400 |
+| foldPair | foldPair | 128 | 0 | 610 → 398 | 1241 → 848 | 715 | 1.186 |
+| specs | specs | 128 | 0 | 323 → 307 | 16601 → 14529 | 24606 | 0.590 |
+| denominator | denominator | 128 | 0 | 373 → 309 | 676 → 508 | 757 | 0.671 |
+| bitReverse | bitReverse | 128 | 0 | 117 → 117 | 199 → 199 | 271 | 0.734 |
+| cm31 | cm31 | 5000 | 0 | 943 → 899 | 6082 → 5905 | 5952 | 0.992 |
+| cm31 | cm31-zero | 120 | 120 | 943 → 899 | 1036 → 1034 | 1700 | 0.608 |
+| cm31 | words | 5001 | 3210 | 943 → 899 | 3525 → 3468 | 4339 | 0.799 |
+| m31 | m31 | 5000 | 0 | 583 → 580 | 2778 → 2706 | 3704 | 0.731 |
+| m31 | m31-zero | 120 | 120 | 583 → 580 | 546 → 546 | 1245 | 0.438 |
+| m31 | words | 5001 | 3210 | 583 → 580 | 1721 → 1703 | 2885 | 0.590 |
+| queries | qany | 1000 | 0 | 717 → 717 | 26768 → 26768 | 76662 | 0.349 |
+| queries | q19 | 1500 | 0 | 717 → 717 | 22257 → 22257 | 59436 | 0.374 |
+| queries | q22 | 1500 | 0 | 717 → 717 | 27180 → 27180 | 75142 | 0.362 |
+| queries | q31 | 1500 | 0 | 717 → 717 | 44351 → 44351 | 131166 | 0.338 |
+| merkle | rand | 3000 | 0 | 353 → 353 | 9771 → 9771 | 10418 | 0.938 |
+| merkle | short | 300 | 296 | 353 → 353 | 9174 → 9174 | 10096 | 0.909 |
+| sort-unique | sort | 5001 | 1 | 433 → 433 | 11280 → 11280 | 34744 | 0.325 |
+| sort-unique | words | 5001 | 1 | 433 → 433 | 9053 → 9053 | 28396 | 0.319 |
+| layer | words | 5001 | 1 | 162 → 162 | 1082 → 1082 | 5918 | 0.183 |
+| batch-inv | words | 5001 | 1 | 495 → 492 | 28984 → 28894 | 45591 | 0.634 |
+| run-max | words | 5001 | 1 | 172 → 172 | 1170 → 1170 | 5134 | 0.228 |
+| run-max | sort | 5001 | 1 | 172 → 172 | 1687 → 1687 | 6745 | 0.250 |
+| pack-runs | sort | 5001 | 2143 | 192 → 192 | 2270 → 2270 | 9245 | 0.246 |
+| pack-runs | words | 5001 | 3020 | 192 → 192 | 1568 → 1568 | 6397 | 0.245 |
+
+`evmrun diff` agreed on the result and bytes of 69,818 cases across
+26 input sets, counting each case once across the three comparisons.
+12,125 reverted. The `each` comparison with the previous code found
+21,792 cheaper, 48,026 tied and none dearer. All 32 explicit
+`evmrun cost` runs agreed on every call. The two losses against solc
+are `internalLinearK` by 2,934 and `foldPair` by 133. The changes
+save 12,531 on `boxes` and 177 on the main `cm31BatchInv` set,
+putting them 6,153 and 47 below solc respectively. These differences
+use the displayed integer means. They measure the combined changes
+and do not predict savings in a whole verifier.
+
+`cmp` found identical hex for `bitReverse`, `queries`, the held-out
+Merkle layer and all of T except `batch-inv`.
+`perl "$M/tools/turn.pl" "$X.hex" baabd1ec "$M/out/mix.txt"` gave
+333.2 gas per turn for both builds across 2,619 turns of three calls.
+The existing theorem still applies to those identical Merkle bytes.
+
+For each of the first three rows, count the second column of
+`evmrun trace "$X.hex" "00000000$(head -1 "$P/out/b/$K.txt")"`.
+On that first input `boxes` went from 129 CALLDATALOADs to one,
+zero CALLDATACOPYs to one and 64 LTs to zero.
+`internalLinearK` went from 16 CALLDATALOADs to zero, zero
+CALLDATACOPYs to one and 128 MULMODs to 64. In `foldPair` the
+OR count fell from 15 to three and the MOD count from four to zero.
+`grep -c '^BG 2 ' "$D/current/boxes.facts"` gives four index
+certificates in the second body. `grep -c '^BG ' "$D/current/specs.facts"`
+gives three across the graph.
+
+### Verification still due
+
+Each unit of `.rewrite` has a MAP from source node numbers to
+intermediate node numbers, followed by the intermediate nodes.
+Outputs, loop arguments, stops, requirements and the references to
+loops that ran must follow those maps. The ordinary facts start at
+this intermediate graph. Before turning the flag on by default,
+the upper checker must verify those maps and the word equalities
+including the bit bounds, and check the fixed copy and affine
+certificates. The lower check needs the literal byte length and its
+soundness proof. Tamper tests and regeneration belong to that step.
+The comparisons above are finite tests. They do not prove the new
+code against its Lean source, the gas model, the Solidity baseline
+or the implementation of Keccak.
+
+`make test` passed 125 Rust tests, including cases for wraparound,
+zero modulus, different moduli, overlapping lanes, high bits lost
+by shifts, loop references, copy stride and the last legal index.
+No Lean build, `make check`, `make rerun` or `make heldout` in this
+Rust-only step.
+
+### Watch
+
+`LEAN_NUM_THREADS=3`. The watch sampled RSS by PID and process group
+with descendants every 0.1 s. Combined includes concurrent tools.
+The limits were 8 GiB per process and 12 GiB in total. No kill,
+stall, timeout or higher-limit retry. The nonzero exits were the
+two layout attempts above (`first`, `try2`), the path coverage
+check (`sample4`) and a test for combining nested masks (`unit`),
+fixed before the final test. The final optimizer build was `build7`,
+the graph builds `release1` and `release2`, the opcode counts
+`opcounts` and the comparisons `measured`. The table comes from
+`cat "$D/runs.txt"` written by `perl "$D/watch.pl" LABEL COMMAND ...`.
+
+| Run | Exit | Seconds | Process MiB | Group MiB | Combined MiB |
+|---|---:|---:|---:|---:|---:|
+| `build1` | 0 | 8.2 | 743 | 813 | 813 |
+| `first` | 1 | 60.5 | 1067 | 1887 | 1887 |
+| `build2` | 0 | 9.5 | 768 | 838 | 3101 |
+| `sample` | 0 | 2.8 | 9 | 12 | 3552 |
+| `try2` | 1 | 24.1 | 1769 | 1771 | 3758 |
+| `build3` | 0 | 8.6 | 766 | 837 | 1256 |
+| `rest` | 0 | 85.7 | 1398 | 2920 | 3760 |
+| `try3` | 0 | 23.8 | 1881 | 1883 | 1883 |
+| `build4` | 0 | 7.5 | 759 | 830 | 830 |
+| `sample4` | 1 | 3.1 | 9 | 12 | 989 |
+| `build5` | 0 | 7.8 | 784 | 855 | 1443 |
+| `arith4` | 0 | 61.7 | 1883 | 2726 | 2726 |
+| `unit` | 101 | 11.4 | 789 | 860 | 3771 |
+| `unit2` | 0 | 10.4 | 754 | 824 | 2295 |
+| `full` | 0 | 136.5 | 1777 | 4033 | 4033 |
+| `build6` | 0 | 8.8 | 786 | 857 | 857 |
+| `trial` | 0 | 30.5 | 31 | 41 | 3535 |
+| `build7` | 0 | 9.9 | 800 | 835 | 3807 |
+| `unit3` | 0 | 9.9 | 794 | 865 | 886 |
+| `bounds7` | 0 | 23.7 | 16 | 16 | 811 |
+| `finalbuild` | 0 | 124.6 | 1787 | 4423 | 4423 |
+| `unit4` | 0 | 9.0 | 786 | 857 | 3409 |
+| `tests` | 0 | 14.7 | 770 | 1398 | 3644 |
+| `opcounts` | 0 | 0.3 | 3 | 5 | 905 |
+| `release1` | 0 | 101.8 | 1881 | 3750 | 4114 |
+| `release2` | 0 | 98.1 | 1066 | 1071 | 4109 |
+| `measured` | 0 | 32.7 | 31 | 42 | 42 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this

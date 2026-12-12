@@ -97,6 +97,10 @@ impl Shared {
 
     /// Try the stop-only layout when enabled.
     pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
+        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false })
+    }
+
+    pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
         let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
         // The shared copy is put in order from what the kernel needs of
         // it: where each node went, and where `roots` went, the first
@@ -145,23 +149,23 @@ impl Shared {
         let roots: Vec<u32> = requires.iter().map(|(r, _)| *r).chain(outputs.iter().copied()).collect();
         let (mut graph, mut to, mut went) = copy(source, &roots, 0, fold == AtOnce::Everywhere, &below);
         // A loop that fills a new array from the call's data is one node.
-        if let Some((copied, moved)) = (arrays && share).then(|| arrays::copies(&graph, &copies)).flatten() {
+        if let Some((copied, moved)) = (arrays && share).then(|| arrays::copies_with(&graph, &copies, options.simplify)).flatten() {
             let through = |t: u32| if t == u32::MAX { t } else { moved[t as usize] };
             (to, went) = (to.iter().map(|&t| through(t)).collect(), went.iter().map(|&r| through(r)).collect());
             graph = copied;
         }
         let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
         let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
-        copy.flat(stops)
+        copy.flat(options)
     }
 
     /// The copy with its arrays as memory, where it has any: what is
     /// lowered then.
-    fn flat(self, stops: bool) -> Result<Shared, String> {
+    fn flat(self, options: arrays::Options) -> Result<Shared, String> {
         if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
             return Ok(self);
         }
-        let flat = arrays::flatten_with_stops(&self.graph, &self.bodies, &self.requires, stops)?;
+        let flat = arrays::flatten_with(&self.graph, &self.bodies, &self.requires, options)?;
         let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| if t == u32::MAX { t } else { flat[t as usize] }).collect() };
         Ok(Shared {
             outputs: through(&self.outputs, &flat.to),

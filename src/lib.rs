@@ -11,5 +11,6 @@ pub mod lift;
 pub mod lower;
 pub mod pack;
 pub mod period;
+pub mod simplify;
 pub mod words;
 pub mod yul;

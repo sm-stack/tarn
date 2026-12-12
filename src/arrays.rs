@@ -462,6 +462,12 @@ fn copier(body: &Body) -> Option<U256> {
     (node(by) == FNode::Num(U256::from(32)) && of == i && from < U256::from(1u64 << 32)).then_some(from)
 }
 
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub stops: bool,
+    pub simplify: bool,
+}
+
 /// A kernel's graph with each loop that fills a new array from the
 /// call's data as one node, `ACopy`, and where each node went; none
 /// where it has no such loop. The loop runs a body that copies
@@ -474,6 +480,10 @@ fn copier(body: &Body) -> Option<U256> {
 /// That the result computes the graph is the upper check's to say
 /// (`copyOk` in `RefineArr.lean`).
 pub fn copies(g: &FGraph, bodies: &[Body]) -> Option<(FGraph, Vec<u32>)> {
+    copies_with(g, bodies, false)
+}
+
+pub(crate) fn copies_with(g: &FGraph, bodies: &[Body], fixed: bool) -> Option<(FGraph, Vec<u32>)> {
     let named = |l: u32| g.nodes.iter().filter(|node| matches!(**node, FNode::Loop(k, _) | FNode::WLoop(k, _) | FNode::ALoop(k, _) if k == l)).count();
     let mut found: HashMap<usize, U256> = HashMap::new();
     for (id, node) in g.nodes.iter().enumerate() {
@@ -481,7 +491,13 @@ pub fn copies(g: &FGraph, bodies: &[Body]) -> Option<(FGraph, Vec<u32>)> {
         let spec = &g.loops[l as usize];
         let (Some(count), &[word], &[a]) = (spec.count, &spec.init[..], &spec.ainit[..]) else { continue };
         let made = matches!(g.nodes[a as usize], FNode::ANew(n, _) if n == count);
-        let said = matches!(g.nodes[count as usize], FNode::Word(_) | FNode::Read(_));
+        let said = match g.nodes[count as usize] {
+            FNode::Word(_) | FNode::Read(_) => true,
+            // The same memory limit as ANew. Neither the byte count
+            // nor the last calldata offset can wrap.
+            FNode::Num(n) => fixed && n < U256::from(1u64 << 32),
+            _ => false,
+        };
         if let (true, Some(from)) = (word == count && made && said && named(l) == 1, copier(&bodies[spec.body as usize])) {
             found.insert(id, from);
         }
@@ -683,15 +699,15 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with_stops(graph, bodies, requires, true)
+    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false })
 }
 
-pub(crate) fn flatten_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Result<Flat, String> {
+pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
     let mut uses: Vec<Use> = Vec::new();
     for body in bodies {
         uses.push(used(body, &uses));
     }
-    let found = crate::bounds::find_with_stops(graph, bodies, requires, stops);
+    let found = crate::bounds::find_options(graph, bodies, requires, options);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
     let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
     // The kernel, then each body after every unit that may name it.
@@ -865,7 +881,10 @@ pub(crate) fn flatten_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u
                     u.live(a, "a copy of the call's data")?;
                     u.gone[a as usize] = true;
                     (u.len[id], u.root[id]) = (u.len[a as usize], u.root[a as usize]);
-                    let bytes = u.times32(u.to[count as usize], Why::Off(count));
+                    let bytes = match g.nodes[count as usize] {
+                        FNode::Num(n) if options.simplify => u.word(FNode::Num(n << 5)),
+                        _ => u.times32(u.to[count as usize], Why::Off(count)),
+                    };
                     u.made(FNode::CdCopy(u.to[off as usize], bytes, u.to[a as usize]), Why::Copy(id as u32))
                 }
                 FNode::HashArr(a, start, count, width) => {
@@ -1029,6 +1048,27 @@ mod tests {
         assert_eq!((test, base), (flat.to[6], flat.to[4]));
         assert!(matches!(g.nodes[put as usize], FNode::MStore(at, value, _) if value == flat.to[7] && matches!(g.nodes[at as usize], FNode::WAdd(..))));
         assert_eq!(g.held.get(&put), Some(&vec![(flat.to[6], true)]));
+    }
+
+    #[test]
+    fn a_fixed_copy_needs_the_same_stride_and_a_small_count() {
+        // Arrange
+        let text = COPY.replace('$', "U 1\naget 5 6\nO 7\n").replace("W 36", "U 10");
+        let p = parse(&text);
+
+        // Act
+        let (g, _) = copies_with(&p.graph, &p.bodies, true).expect("fixed copy");
+        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true }).unwrap();
+
+        // Assert
+        assert!(copies(&p.graph, &p.bodies).is_none());
+        assert!(flat.graph.nodes.iter().any(|n| matches!(*n, FNode::CdCopy(_, bytes, _)
+            if flat.graph.nodes[bytes as usize] == FNode::Num(U256::from(512)))));
+        for bad in [text.replace("U 20\n", "U 40\n"), text.replace("U 10\n", "U 100000000\n"),
+                    text.replace("XL 0 0 a 0 0", "XL 0 0 a 0 3")] {
+            let p = parse(&bad);
+            assert!(copies_with(&p.graph, &p.bodies, true).is_none());
+        }
     }
 
     #[test]

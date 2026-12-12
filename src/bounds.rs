@@ -415,6 +415,95 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    // A previous exit can supply the bound verbatim. Avoid spending
+    // the search budget on combinations of unrelated literals first.
+    fn prove_shape(&self, l: &Side, r: &Side, fixed: bool) -> Option<Uses> {
+        if fixed && l.ts.is_empty() && r.k == 0 {
+            if let &[(Qty::Len(a), 1)] = r.ts.as_slice() {
+                let len = Side::one(Qty::Len(root(self.g, a)));
+                if let Some(&at) = self.index.get(&Bound::Le(l.clone(), len.clone())) {
+                    let mut uses = vec![(at, 1)];
+                    if len != *r {
+                        uses.push((*self.index.get(&Bound::Le(len, r.clone()))?, 1));
+                    }
+                    return Some(uses);
+                }
+            }
+        }
+        self.prove(l, r)
+    }
+
+    /// A candidate length from an allocation or a previous loop's exit.
+    fn length_floor(&self, a: u32) -> Option<u128> {
+        let a = root(self.g, a);
+        if let FNode::ANew(n, _) = self.g.nodes[a as usize] {
+            if let FNode::Num(k) = self.g.nodes[n as usize] {
+                return small(k);
+            }
+        }
+        let len = Side::one(Qty::Len(a));
+        self.known.iter().filter_map(|b| match b {
+            Bound::Le(l, r) if l.ts.is_empty() && *r == len => Some(l.k),
+            _ => None,
+        }).max()
+    }
+
+    /// Prove x + 1 ≤ length using a literal length invariant. Walk the
+    /// index backwards, scaling a fact once rather than searching k levels
+    /// for k copies of it. Every substitution names a fact already known.
+    fn fixed_index(&self, x: u32, a: u32) -> Option<Uses> {
+        let limit = self.length_floor(a)?;
+        let mut uses = self.prove_shape(&Side::num(limit), &Side::one(Qty::Len(a)), true)?;
+        let mut need = BTreeMap::from([(x, 1u64)]);
+        let mut total = 1u128;
+        while let Some((id, times)) = need.pop_last() {
+            let here = Side::one(Qty::Node(id));
+            let fact = |l, r| self.index.get(&Bound::Le(l, r)).copied();
+            let mut add = |i: u32, k: u64| -> Option<()> {
+                let next = need.entry(i).or_default();
+                *next = next.checked_add(times.checked_mul(k)?)?;
+                Some(())
+            };
+            let at = match self.g.nodes[id as usize] {
+                FNode::WAdd(i, j) => {
+                    add(i, 1)?;
+                    add(j, 1)?;
+                    fact(here, Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?
+                }
+                FNode::WMul(c, i) => {
+                    let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
+                    let k = u64::try_from(k).ok()?;
+                    if k != 0 { add(i, k)?; }
+                    fact(here, Side::of(&[(Qty::Node(i), k)], 0))?
+                }
+                FNode::WSub(n, r) => {
+                    // subUp already proves no underflow. Each such
+                    // difference saves at least one against the bound on n.
+                    let under = fact(Side::of(&[(Qty::Node(id), 1), (Qty::Node(r), 1)], 0), Side::one(Qty::Node(n)))?;
+                    let turns = fact(Side::num(1), Side::one(Qty::Node(r)))?;
+                    uses.extend([(under, times), (turns, times)]);
+                    let (k, at) = self.ceiling(n)?;
+                    total = total.checked_add(k.checked_sub(1)?.checked_mul(times as u128)?)?;
+                    at
+                }
+                _ => {
+                    let (k, at) = self.ceiling(id)?;
+                    total = total.checked_add(k.checked_mul(times as u128)?)?;
+                    at
+                }
+            };
+            uses.push((at, times));
+        }
+        (total <= limit).then_some(uses)
+    }
+
+    fn ceiling(&self, id: u32) -> Option<(u128, usize)> {
+        self.known.iter().enumerate().filter_map(|(at, b)| match b {
+            Bound::Le(l, r) if r.ts.is_empty() && *l == Side::one(Qty::Node(id)) => Some((r.k, at)),
+            _ => None,
+        }).min()
+    }
+
     /// The bounds `goals` rest on, put in order: those that are given,
     /// then those with a reason, each place renamed.
     fn cert(&self, goals: &[Uses]) -> Cert {
@@ -681,6 +770,7 @@ fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<
 struct Finder<'a> {
     guards: HashMap<usize, u32>,
     sites: Vec<usize>,
+    fixed: bool,
     graph: &'a FGraph,
     bodies: &'a [Body],
     requires: Vec<u32>,
@@ -731,7 +821,8 @@ impl<'a> Finder<'a> {
             match *node {
                 FNode::AGet(a, x) | FNode::ASet(a, x, _) => {
                     ctx.refresh();
-                    if let Some(uses) = ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a))) {
+                    let proof = || ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a)));
+                    if let Some(uses) = (if self.fixed { ctx.fixed_index(x, a) } else { None }).or_else(proof) {
                         let cert = ctx.cert(&[uses]);
                         self.free[unit].insert(id);
                         self.lines[unit].push(format!("BG {unit} {x} {a} ; {}", cert_text(&cert)));
@@ -772,12 +863,35 @@ impl<'a> Finder<'a> {
                 Qty::Len(a) => p.arrays.iter().position(|w| *w == Some(a)).map(|k| Qty::Len(spec.ainit[k])),
             }
         };
-        let owed = |ctx: &Ctx, b: &Bound| through(b, &enter).and_then(|(l, r)| ctx.prove(&l, &r));
+        let literal = self.fixed;
+        let owed = |ctx: &Ctx, b: &Bound| through(b, &enter).and_then(|(l, r)| ctx.prove_shape(&l, &r, literal));
         let fixed = matches!(&self.inv[b], Some((_, place)) if *place != (unit, l));
         let mut inv: Vec<Bound> = match &self.inv[b] {
             Some((inv, _)) if fixed => inv.clone(),
             _ => shapes(&p, self.more).into_iter().filter(|c| owed(ctx, c).is_some()).collect(),
         };
+        // Guess tight bounds on literal arguments and array lengths.
+        // Entry and every turn must prove them just like any other shape.
+        if self.fixed && !fixed {
+            let mut guess = |c: Bound| {
+                if !inv.contains(&c) && owed(ctx, &c).is_some() {
+                    inv.push(c);
+                }
+            };
+            for ((&word, &arg), &out) in p.words.iter().zip(&spec.init).zip(&body.next) {
+                if word != Some(out) { continue; }
+                if let (Some(x), FNode::Num(k)) = (word, g.nodes[arg as usize]) {
+                    if let Some(k) = small(k) {
+                        guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
+                    }
+                }
+            }
+            for (&array, &arg) in p.arrays.iter().zip(&spec.ainit) {
+                if let (Some(a), Some(k)) = (array, ctx.length_floor(arg)) {
+                    guess(Bound::Le(Side::num(k), Side::one(Qty::Len(a))));
+                }
+            }
+        }
         if fixed && inv.iter().any(|c| owed(ctx, c).is_none()) {
             return Err(format!("body {b} is named in two places, and the second does not owe the bounds of the first"));
         }
@@ -815,7 +929,7 @@ impl<'a> Finder<'a> {
                     at.assume(test, nz == stops);
                 }
                 at.refresh();
-                let shown = |at: &Ctx| -> Vec<Option<Uses>> { inv.iter().map(|c| after(c).and_then(|(l, r)| at.prove(&l, &r))).collect() };
+                let shown = |at: &Ctx| -> Vec<Option<Uses>> { inv.iter().map(|c| after(c).and_then(|(l, r)| at.prove_shape(&l, &r, literal))).collect() };
                 let uses = shown(&at);
                 if uses.iter().all(|u| u.is_some()) {
                     let uses: Vec<Uses> = uses.into_iter().flatten().collect();
@@ -1134,25 +1248,30 @@ pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Fou
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
+    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false })
+}
+
+pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
     let mut sites = vec![0; bodies.len()];
-    if stops {
+    if options.stops {
         for spec in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).flat_map(|g| &g.loops) {
             sites[spec.body as usize] += 1;
         }
     }
     // With the reasons the checker reads; and with the others too, kept
     // only where they pay for an access more.
-    let plain = find_with(graph, bodies, requires, false, sites.clone());
-    let more = find_with(graph, bodies, requires, true, sites);
+    let plain = find_with(graph, bodies, requires, false, sites.clone(), options.simplify);
+    let more = find_with(graph, bodies, requires, true, sites, options.simplify);
     let paid = |found: &Found| -> usize { (0..found.free.len()).map(|unit| found.free[unit].len() + found.held[unit].len() + found.stores[unit].len()).sum() };
     if (paid(&more), more.guards.len()) > (paid(&plain), plain.guards.len()) { more } else { plain }
 }
 
-fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>) -> Found {
+fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>, fixed: bool) -> Found {
     let units = bodies.len() + 1;
     let mut finder = Finder {
         guards: HashMap::new(),
         sites,
+        fixed,
         graph,
         bodies,
         requires: requires.iter().map(|(r, _)| *r).collect(),
@@ -1189,6 +1308,48 @@ mod tests {
     /// the entry is not above a key: an array of n entries, n above 0,
     /// and n turns from j = n - 1.
     const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
+
+    #[test]
+    fn a_scaled_index_must_fit_even_on_the_last_turn() {
+        // Arrange: 5 + 13*i for i = 0..3, ending at entry 44.
+        let text = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU d\nwmul 4 3\nU 5\nwadd 6 5\naget 2 7\nAN 2\nN 0\nU 4\nU 2d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n";
+        let bounds = |s: &str| {
+            let p = parse(s);
+            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true })
+        };
+
+        // Act
+        let ok = bounds(text);
+        let past = bounds(&text.replace("U 2d", "U 2c"));
+        let changing = bounds(&text.replace("N 0\n", "N 8\n"));
+
+        // Assert: use a scaled proof, and drop a bound the turn does not keep.
+        assert!(ok.free[1].contains(&8));
+        let line = ok.lines.iter().find(|l| l.starts_with("BG 1 ")).unwrap();
+        for why in ["num:", "turns:", "subUp:", "mulUp:", "addUp:", "*13"] {
+            assert!(line.contains(why), "{line}");
+        }
+        assert!(!past.free[1].contains(&8));
+        assert!(!changing.free[1].contains(&8));
+    }
+
+    #[test]
+    fn a_literal_length_survives_stores_and_a_second_loop() {
+        // Arrange: each loop writes four entries. The next starts at offset four.
+        let turn = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU $\nwadd 4 3\naset 2 5 1\nAN 6\nN 0\n";
+        let text = turn.replace('$', "0") + &turn.replace('$', "4")
+            + "U 4\nU 8\nU 0\nanew 1 2\nXL 0 0 a 0 0 | 3\nXL 1 0 a 0 0 | 4\naget 5 2\nO 6\n";
+        let p = parse(&text);
+
+        // Act
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true });
+
+        // Assert
+        for unit in [1, 2] {
+            assert!(got.free[unit].contains(&6));
+            assert!(got.lines.iter().any(|line| line.starts_with(&format!("BR {} go ", unit - 1)) && line.contains("long:")));
+        }
+    }
 
     #[test]
     fn a_store_at_the_count_less_the_turns_left_is_free_and_a_read_past_the_loop_is_not() {

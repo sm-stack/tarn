@@ -1,0 +1,330 @@
+//! Experimental word rewrites before sharing and array lowering.
+//! Each old node maps to an equal word (or the same array). The intermediate
+//! nodes and map are retained for a separate refinement check. The existing
+//! facts describe lowering from that intermediate graph only.
+
+use crate::graph::{FGraph, FNode, Parsed};
+use ruint::aliases::U256;
+use FNode::*;
+
+fn literal(g: &FGraph, i: u32) -> Option<U256> {
+    if let Num(n) = g.nodes[i as usize] { Some(n) } else { None }
+}
+
+fn shift(g: &FGraph, s: u32) -> Option<usize> {
+    literal(g, s).filter(|n| *n < U256::from(256)).map(|n| n.to())
+}
+
+/// Superset of the one bits, even on unreduced, full-width inputs. A
+/// remainder can have any bit below the bit length of m-1 (zero for m=0).
+fn bits(g: &FGraph, seen: &[U256], node: FNode) -> U256 {
+    let at = |x: u32| seen[x as usize];
+    match node {
+        Num(n) => n,
+        And(x, y) => at(x) & at(y),
+        Or(x, y) => at(x) | at(y),
+        ShlBy(s, x) => shift(g, s).map_or(U256::MAX, |k| at(x) << k),
+        ShrBy(s, x) => shift(g, s).map_or(U256::MAX, |k| at(x) >> k),
+        WMod(_, m) | WAddMod(_, _, m) | WMulMod(_, _, m) => {
+            match literal(g, m) {
+                Some(n) if n <= U256::ONE => U256::ZERO,
+                Some(n) => U256::MAX >> (n - U256::ONE).leading_zeros(),
+                None => U256::MAX,
+            }
+        }
+        _ => U256::MAX,
+    }
+}
+
+/// Select (x >> offset) & mask. Descend an OR only if one input
+/// contributes no selected bits. A left shift can discard high bits:
+/// retain the truncation in mask, including for an unmasked outer SHR.
+fn slice(g: &mut FGraph, seen: &[U256], mut x: u32, mut offset: usize, mut mask: U256) -> Option<u32> {
+    let mut unpacked = false;
+    loop {
+        mask &= U256::MAX >> offset;
+        let hits = |i: u32| (seen[i as usize] >> offset) & mask;
+        match g.nodes[x as usize] {
+            Or(a, b) => {
+                x = if hits(a).is_zero() { b } else if hits(b).is_zero() { a } else { break };
+                unpacked = true;
+            }
+            ShlBy(s, a) => {
+                let Some(k) = shift(g, s).filter(|k| *k <= offset) else { break };
+                offset -= k;
+                x = a;
+                unpacked = true;
+            }
+            ShrBy(s, a) => {
+                let Some(k) = shift(g, s).filter(|k| *k + offset < 256) else { break };
+                offset += k;
+                x = a;
+            }
+            And(a, b) => {
+                // Combine a second mask with the one left by a
+                // truncating shift, even if the OR is already gone.
+                let (value, m) = if literal(g, b).is_some() { (a, b) }
+                    else if literal(g, a).is_some() { (b, a) } else { break };
+                unpacked |= offset == 0;
+                mask &= hits(m);
+                x = value;
+            }
+            _ => break,
+        }
+    }
+    if !unpacked { return None; }
+    let value = if offset == 0 { x } else {
+        let s = g.node(Num(U256::from(offset)));
+        g.node(ShrBy(s, x))
+    };
+    if ((seen[x as usize] >> offset) & !mask).is_zero() {
+        Some(value)
+    } else {
+        let m = g.node(Num(mask));
+        Some(g.node(And(value, m)))
+    }
+}
+
+/// An input of an exact modular operation. This does not move reductions
+/// past wrapping ADD, SUB or MUL. Modulus zero gives zero either way.
+fn unreduced(g: &FGraph, x: u32, m: u32) -> u32 {
+    match g.nodes[x as usize] {
+        WMod(a, n) if n == m => a,
+        // Nonzero(a) * (m - a) differs from m - a only at a = 0,
+        // where m itself vanishes under the outer reduction.
+        WMul(p, q) => {
+            for (test, diff) in [(p, q), (q, p)] {
+                if let (IsZero(z), WSub(n, a)) = (g.nodes[test as usize], g.nodes[diff as usize]) {
+                    if n == m && g.nodes[z as usize] == IsZero(a) { return diff; }
+                }
+            }
+            x
+        }
+        _ => x,
+    }
+}
+
+fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool) -> Option<u32> {
+    let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
+    match node {
+        // copyBodyOk expects an explicit base even at calldata offset zero.
+        WAdd(a, b) if index && is(a, 0) && matches!(g.nodes[b as usize], WMul(c, _) if is(c, 32)) => None,
+        WAdd(a, b) if is(a, 0) => Some(b),
+        WAdd(a, b) if !index && a == b => {
+            let one = g.node(Num(U256::ONE));
+            Some(g.node(ShlBy(one, a)))
+        }
+        WAdd(a, b) | WSub(a, b) if is(b, 0) => Some(a),
+        WSub(a, b) => match (g.nodes[a as usize], g.nodes[b as usize]) {
+            // (n - c) - (n - r) = r - c in the word ring.
+            (WSub(n, c), WSub(m, r)) if n == m => Some(g.node(WSub(r, c))),
+            _ => None,
+        },
+        WMul(a, b) if is(a, 1) => Some(b),
+        WMul(a, b) if is(b, 1) => Some(a),
+        // Keep literal products in indices for the mulUp certificate.
+        WMul(a, b) if !index && (is(a, 2) || is(b, 2)) => {
+            let x = if is(a, 2) { b } else { a };
+            let one = g.node(Num(U256::ONE));
+            Some(g.node(ShlBy(one, x)))
+        }
+        WMul(a, b) if index && literal(g, a).is_none() && literal(g, b).is_some() => Some(g.node(WMul(b, a))),
+        WMul(a, b) if !index && a > b && literal(g, a).is_none() && literal(g, b).is_none() => Some(g.node(WMul(b, a))),
+        Shr(0, x) | WShl(0, x) => Some(x),
+        ShlBy(s, x) | ShrBy(s, x) if is(s, 0) => Some(x),
+        ShrBy(s, x) if unpack => slice(g, seen, x, shift(g, s)?, U256::MAX),
+        And(a, b) if unpack => {
+            let (x, m) = if let Some(m) = literal(g, b) { (a, m) } else { (b, literal(g, a)?) };
+            if (seen[x as usize] & !m).is_zero() { Some(x) } else { slice(g, seen, x, 0, m) }
+        }
+        WMod(x, m) => match g.nodes[x as usize] {
+            WMod(_, n) | WAddMod(_, _, n) | WMulMod(_, _, n) if n == m => Some(x),
+            _ => None,
+        },
+        WAddMod(x, y, m) | WMulMod(x, y, m) => {
+            let (a, b) = (unreduced(g, x, m), unreduced(g, y, m));
+            let mul = matches!(node, WMulMod(..));
+            let next = if mul && (is(a, 1) || is(b, 1)) {
+                WMod(if is(a, 1) { b } else { a }, m)
+            } else if mul { WMulMod(a, b, m) } else { WAddMod(a, b, m) };
+            (next != node).then(|| g.node(next))
+        }
+        _ => None,
+    }
+}
+
+// A pack can save stack space. Estimate live nonliteral values in
+// source order before committing to keeping the lanes apart.
+fn crowded(g: &FGraph, roots: impl Iterator<Item = u32>) -> bool {
+    let mut live: std::collections::HashSet<_> = roots.collect();
+    for id in (0..g.nodes.len() as u32).rev() {
+        if live.remove(&id) {
+            live.extend(g.reads(id).into_iter().filter(|&i| !matches!(g.nodes[i as usize], Num(_) | Const(_))));
+            if live.len() > 16 { return true; }
+        }
+    }
+    false
+}
+
+fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
+    let mut index = vec![false; source.nodes.len()];
+    for (id, &node) in source.nodes.iter().enumerate().rev() {
+        match node {
+            AGet(_, x) | ASet(_, x, _) | Read(x) => index[x as usize] = true,
+            WAdd(a, b) | WSub(a, b) | WMul(a, b) if index[id] => {
+                index[a as usize] = true;
+                index[b as usize] = true;
+            }
+            _ => {}
+        }
+    }
+    let mut g = FGraph::over(source.modulus);
+    let mut to = Vec::new();
+    let mut seen = Vec::new();
+    let mut changed = false;
+    for (&node, index) in source.nodes.iter().zip(index) {
+        let mapped = node.reading(|x| to[x as usize]);
+        let next = step(&mut g, &seen, mapped, index, unpack);
+        changed |= next.is_some();
+        to.push(next.unwrap_or_else(|| g.node(mapped)));
+        while seen.len() < g.nodes.len() {
+            seen.push(bits(&g, &seen, g.nodes[seen.len()]));
+        }
+    }
+    if !changed { return (0..source.nodes.len() as u32).collect(); }
+    g.loops = source.loops.clone();
+    for spec in &mut g.loops {
+        for x in spec.init.iter_mut().chain(&mut spec.ainit).chain(&mut spec.count) {
+            *x = to[*x as usize];
+        }
+    }
+    if unpack && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
+        return unit(source, roots, false);
+    }
+    g.tables = std::mem::take(&mut source.tables);
+    *source = g;
+    to
+}
+
+/// One MAP line (source id to intermediate id) followed by the intermediate
+/// nodes of each unit. All ends and requirements follow the same map.
+pub fn rewrite(source: &mut Parsed) -> String {
+    let mut witness = String::new();
+    let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
+        let to = unit(g, &roots, true);
+        let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
+        witness += &format!("MAP {id} {ids}\n{}", g.to_text(&[]));
+        to
+    };
+    let roots = source.outputs.iter().copied().chain(source.requires.iter().map(|r| r.0)).collect();
+    let to = run(0, &mut source.graph, roots);
+    for x in source.outputs.iter_mut().chain(source.requires.iter_mut().map(|r| &mut r.0)) {
+        *x = to[*x as usize];
+    }
+    for (_, x, guard) in &mut source.ran {
+        *x = to[*x as usize];
+        *guard = guard.map(|i| to[i as usize]);
+    }
+    source.position = (0..source.graph.nodes.len() as u32).map(|i| (i, i)).collect();
+    for (b, body) in source.bodies.iter_mut().enumerate() {
+        let roots = body.next.iter().chain(&body.anext).copied().chain(body.stop).chain(body.requires.iter().map(|r| r.0)).collect();
+        let to = run(b + 1, &mut body.graph, roots);
+        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(body.requires.iter_mut().map(|r| &mut r.0)) {
+            *x = to[*x as usize];
+        }
+    }
+    witness
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::parse;
+
+    // Compare every intermediate, including nodes no end still reads.
+    fn checked(text: &str) -> (FGraph, Vec<u32>) {
+        let mut p = parse(text);
+        let before = p.graph.clone();
+        let to = unit(&mut p.graph, &p.outputs, true);
+        for x in [U256::ZERO, U256::ONE, U256::MAX, U256::from(0x1234)] {
+            for y in [U256::MAX, U256::from(0xabcd), U256::ZERO] {
+                for m in [U256::ZERO, U256::ONE, U256::from(13), U256::MAX] {
+                    let data = [x, y, m].map(|v| v.to_be_bytes::<32>()).concat();
+                    let new = p.graph.eval(&data);
+                    assert_eq!(before.eval(&data), to.iter().map(|&i| new[i as usize]).collect::<Vec<_>>());
+                }
+            }
+        }
+        (p.graph, to)
+    }
+
+    #[test]
+    fn identities_and_doubling_hold_across_word_wrap() {
+        // Arrange, Act
+        let (g, t) = checked("W 0\nU 0\nU 1\nU 2\nshlby 1 0\nshrby 1 4\nwmul 2 5\nwadd 1 6\nwsub 7 1\nwmul 3 8\nwadd 0 0\nW 32\nwsub 0 11\nwsub 0 2\nwsub 12 13\nO 9 10 14\n");
+        // Assert
+        assert_eq!(&t[4..9], &[t[0]; 5]);
+        assert_eq!(t[9], t[10]);
+        assert_eq!(g.nodes[t[9] as usize], ShlBy(t[2], t[0]));
+        assert_eq!(g.nodes[t[14] as usize], WSub(t[2], t[11]));
+    }
+
+    #[test]
+    fn only_reductions_with_the_same_modulus_disappear() {
+        // Arrange, Act
+        let (g, t) = checked("W 0\nW 32\nW 64\nU 1\nwmulmod 0 3 2\nwmod 1 2\nwaddmod 4 5 2\nwmulmod 5 4 2\nwmod 6 2\nwmulmod 4 5 3\nZ 0\nZ 10\nwsub 2 0\nwmul 11 12\nwmulmod 13 1 2\nO 4 6 7 8 9 14\n");
+        // Assert
+        let at = |i: usize| g.nodes[t[i] as usize];
+        assert_eq!(at(4), WMod(t[0], t[2]));
+        assert_eq!(at(6), WAddMod(t[0], t[1], t[2]));
+        assert_eq!(at(7), WMulMod(t[1], t[0], t[2]));
+        assert_eq!(t[8], t[6]);
+        assert_eq!(at(9), WMulMod(t[4], t[5], t[3]));
+        assert_eq!(at(14), WMulMod(t[12], t[1], t[2]));
+    }
+
+    #[test]
+    fn the_middle_lane_needs_both_the_mask_and_the_shift() {
+        // Arrange, Act
+        let (g, t) = checked("W 0\nW 32\nW 64\nU ff\nU 8\nU 10\nD 0 3\nD 1 3\nshlby 4 7\nor 6 8\nshlby 5 2\nor 9 10\nshrby 4 11\nD 3 12\nO 11 12 13\n");
+        // Assert
+        assert_eq!(g.nodes[t[12] as usize], ShrBy(t[4], t[11]));
+        assert_eq!(t[13], t[7]);
+    }
+
+    #[test]
+    fn loop_arguments_requirements_and_stops_follow_their_units() {
+        // Arrange
+        let mut p = parse("B\nWV 0\nU 0\nwadd 1 0\nZ 2\nQ 2:ff\nstop 3\nN 2\nW 4\nU 0\nshrby 1 0\nWL 0 2 0 2\nO 3\nQ 2:aa ranif:2:3\n");
+        // Act
+        let map = rewrite(&mut p);
+        // Assert
+        assert!(map.starts_with("MAP 0 0 1 0 2\n"));
+        assert!(map.contains("\nMAP 1 0 1 0 2\n"));
+        assert_eq!(p.graph.loops[0].init, [0]);
+        assert_eq!(p.graph.loops[0].count, Some(0));
+        assert_eq!(p.outputs, [2]);
+        assert_eq!(p.requires, [(0, vec![0xaa])]);
+        assert_eq!(p.ran, [(1, 2, Some(0))]);
+        let b = &p.bodies[0];
+        assert_eq!(b.next, [0]);
+        assert_eq!(b.requires, [(0, vec![0xff])]);
+        assert_eq!(b.stop, Some(2));
+    }
+
+    #[test]
+    fn unpacking_keeps_the_pack_and_masks_truncation_and_overlap() {
+        // Arrange: one disjoint pack and one with an unmasked low input.
+        let text = "W 0\nW 32\nU ff\nU 8\nD 0 2\nshlby 3 1\nor 4 5\nshrby 3 6\nD 7 2\nD 6 2\nor 0 5\nshrby 3 10\nD 11 2\nO 6 7 8 9 12\n";
+        // Act
+        let (g, t) = checked(text);
+        // Assert
+        let at = |i: usize| g.nodes[t[i] as usize];
+        assert_eq!(at(6), Or(t[4], t[5]));
+        assert!(matches!(at(7), And(x, m) if x == t[1] && literal(&g, m) == Some(U256::MAX >> 8)));
+        assert_eq!(at(8), And(t[1], t[2]));
+        assert_eq!(t[9], t[4]);
+        assert_eq!(at(11), ShrBy(t[3], t[10]));
+        assert_eq!(at(12), And(t[11], t[2]));
+    }
+}

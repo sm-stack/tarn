@@ -56,6 +56,8 @@
 //! and --again N: a build is made once more with no copy of a value read
 //! for the last time where its search looked at no more than N million
 //! layouts (20 unless given, 0 for never).
+//! and --simplify 1: experimental word rewrites, fixed copies and index
+//! bounds for one graph. The extra .rewrite map is not checked yet.
 //! and --stop-only 0: keep the counter even where the first stop test
 //! and a bound on the turns suffice.
 //! and --shapes 0: one layout of each loop, its state in the source's
@@ -232,11 +234,11 @@ impl Kernel {
     /// A kernel that keeps arrays has the one copy, shared: the check
     /// of its memory reads no node twice, and the check of the copy
     /// against the source knows no sum at once.
-    fn of(source: Parsed, Copies { share, fold, stops }: Copies) -> Kernel {
+    fn of(source: Parsed, Copies { share, fold, stops, simplify }: Copies) -> Kernel {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy = |share: bool, fold: AtOnce| {
-            Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, stops).unwrap_or_else(|why| {
+            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify }).unwrap_or_else(|why| {
                 eprintln!("not laid out: {why}");
                 std::process::exit(1)
             })
@@ -632,6 +634,10 @@ fn hinted(kernel: &Kernel, path: &str, name: &str, opt: &codegen::Options, share
 fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Copies, placed: Option<&str>, first: &str, forms: &[(String, String)], hint: Option<&str>) {
     let functions = parse_contract(&std::fs::read_to_string(path).expect("read graph"));
     std::fs::create_dir_all(outdir).expect("create outdir");
+    if share.simplify && (!functions.is_empty() || placed.is_some() || !forms.is_empty() || hint.is_some()) {
+        eprintln!("--simplify needs a single graph without hints or other forms");
+        std::process::exit(1)
+    }
     if !functions.is_empty() {
         return lean_contract(functions, outdir, name, opt, share);
     }
@@ -714,7 +720,13 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         std::fs::write(format!("{outdir}/{name}.plan"), built.plan.join("\n") + "\n").expect("write");
         return;
     }
-    let mut kernel = Kernel::of(read_graph(path), share);
+    let mut source = read_graph(path);
+    if share.simplify {
+        eprintln!("experimental: equivalence of the rewritten graph has not been checked");
+        let witness = adder::simplify::rewrite(&mut source);
+        std::fs::write(format!("{outdir}/{name}.rewrite"), witness).expect("write");
+    }
+    let mut kernel = Kernel::of(source, share);
     println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
     // With `--places`, a kernel in a straight line is laid out as one that
     // is more, its values sent to memory past that many on the stack: to
@@ -880,6 +892,7 @@ fn compile_yul(input: &str, out: &str) {
 #[derive(Clone, Copy)]
 struct Copies {
     stops: bool,
+    simplify: bool,
     share: bool,
     fold: bool,
 }
@@ -926,7 +939,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
+    Copies { simplify: flag(args, "--simplify") == Some("1"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -955,7 +968,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" | "--stop-only" => {}
+            "--share" | "--fold" | "--stop-only" | "--simplify" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -1001,4 +1014,12 @@ fn stop_only_is_on_unless_explicitly_disabled() {
     assert!(sharing(&[]).stops);
     assert!(sharing(&["--stop-only".into(), "1".into()]).stops);
     assert!(!sharing(&["--share".into(), "1".into(), "--stop-only".into(), "0".into()]).stops);
+}
+
+#[test]
+fn experimental_rewrites_need_an_explicit_request() {
+    assert!(!sharing(&[]).simplify);
+    assert!(!sharing(&["--simplify".into(), "0".into()]).simplify);
+    let requested = sharing(&["--stop-only".into(), "0".into(), "--simplify".into(), "1".into()]);
+    assert!(requested.simplify && !requested.stops);
 }

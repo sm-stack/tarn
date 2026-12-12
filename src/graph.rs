@@ -579,7 +579,7 @@ impl FGraph {
 
     /// What a node reads. A `Loop` node reads where its loop starts from,
     /// then its count.
-    fn reads(&self, id: u32) -> Vec<u32> {
+    pub(crate) fn reads(&self, id: u32) -> Vec<u32> {
         match self.nodes[id as usize] {
             FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => {
                 let spec = &self.loops[l as usize];
