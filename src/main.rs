@@ -56,6 +56,8 @@
 //! and --again N: a build is made once more with no copy of a value read
 //! for the last time where its search looked at no more than N million
 //! layouts (20 unless given, 0 for never).
+//! and --stop-only 1: experimental array loops whose first stop test
+//! replaces the counter. The Lean generator does not read these plans yet.
 //! and --shapes 0: one layout of each loop, its state in the source's
 //! order, and no other tried: a build of bounded time.
 //! and --runs N, the calls the contract is expected to get (500 unless
@@ -230,11 +232,11 @@ impl Kernel {
     /// A kernel that keeps arrays has the one copy, shared: the check
     /// of its memory reads no node twice, and the check of the copy
     /// against the source knows no sum at once.
-    fn of(source: Parsed, Copies { share, fold }: Copies) -> Kernel {
+    fn of(source: Parsed, Copies { share, fold, stops }: Copies) -> Kernel {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy = |share: bool, fold: AtOnce| {
-            Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold).unwrap_or_else(|why| {
+            Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, stops).unwrap_or_else(|why| {
                 eprintln!("not laid out: {why}");
                 std::process::exit(1)
             })
@@ -877,6 +879,7 @@ fn compile_yul(input: &str, out: &str) {
 /// Which copies of a kernel are lowered.
 #[derive(Clone, Copy)]
 struct Copies {
+    stops: bool,
     share: bool,
     fold: bool,
 }
@@ -923,7 +926,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { share: !off("--share"), fold: !off("--fold") }
+    Copies { stops: args.chunks(2).any(|pair| pair[0] == "--stop-only" && pair[1] == "1"), share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -952,7 +955,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" => {}
+            "--share" | "--fold" | "--stop-only" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.

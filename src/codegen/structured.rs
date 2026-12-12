@@ -572,6 +572,15 @@ impl Shape {
         Shape { order: (0..size).rev().chain([size]).collect(), at: vec![] }
     }
 
+    /// With no counter, vary the top three slots. One swap saved at
+    /// the end of a turn pays for one at entry on the first turn.
+    fn guarded(size: usize) -> Vec<Shape> {
+        let mut orders = Vec::new();
+        let mut order: Vec<_> = (0..size).rev().collect();
+        permutations(&mut order, size.saturating_sub(3), &mut orders);
+        orders.into_iter().map(|order| Shape { order, at: vec![] }).collect()
+    }
+
     /// Every order of a small state, and of a larger one the counter at each
     /// depth over the state in either direction; each with the count taken
     /// first or last.
@@ -752,15 +761,48 @@ struct Apart {
     marks: Vec<(usize, Mark)>,
 }
 
+/// The test between JUMPDEST and PUSH2 body, JUMPI. A counted loop
+/// copies its counter. A stop-only loop copies the inputs of the first
+/// comparison instead, leaving precisely the state on both edges.
+struct Head {
+    test: Vec<u8>,
+    guard: Option<u32>,
+}
+
+impl Head {
+    fn of(body: &Lowered, places: &Places, order: &[usize]) -> Result<Self, String> {
+        let depth = |slot| order.iter().rev().position(|&s| s == slot);
+        if let Some(d) = depth(body.outputs.len()) {
+            return Ok(Self { test: vec![0x80 + d as u8], guard: None });
+        }
+        let lt = places.guard.ok_or("missing stop evidence")?;
+        let LOp::Lt(x, y) = body.ops[lt as usize] else { return Err("stop comparison expected".into()) };
+        let copy = |id: u32, above| match body.ops[id as usize] {
+            LOp::Num(k) if k.is_zero() => Ok(0x5f),
+            LOp::Var(slot) => depth(slot as usize).map(|d| d + above).filter(|&d| d < 16)
+                .map(|d| 0x80 + d as u8).ok_or("stop operand out of reach"),
+            _ => Err("stop operand is not an input"),
+        };
+        Ok(Self { test: vec![copy(y, 0)?, copy(x, 1)?, 0x10], guard: Some(lt) })
+    }
+
+    fn gas(&self) -> u32 {
+        1 + self.test.iter().map(|&op| if op == 0x5f { 2 } else { 3 }).sum::<u32>() + 3 + 10
+    }
+}
+
 /// Where a turn of a loop starts that is laid out as a code of its own
 /// (`emit_laid`): a body with a branch, which the scheduler of a straight
 /// turn does not lay out.
 struct TurnFrame {
+    /// The head's cost through JUMPI and the LT it has already tested, if any.
+    head_gas: u32,
+    guard: Option<u32>,
     /// How many values lie under the state, and which of them is p.
     rest: usize,
     p: Option<usize>,
-    /// The state's slots from the bottom, the counter's being the last
-    /// number.
+    /// The state's slots from the bottom. The optional counter's slot
+    /// number is the state size.
     order: Vec<usize>,
     /// The instructions of the piece the turn's first operations go on.
     steps: usize,
@@ -788,13 +830,13 @@ struct Piece {
 
 /// Where a turn that leaves goes: the label of the loop's exit, the layout
 /// there, and in it the names of the state's components and of the
-/// counter, which is 0.
+/// counter, if present, which is 0.
 #[derive(Clone)]
 struct Exit {
     label: usize,
     layout: Vec<u32>,
     names: Vec<u32>,
-    zero: u32,
+    zero: Option<u32>,
 }
 
 /// A kernel's or a function's code, or a turn.
@@ -1341,9 +1383,10 @@ impl<'a> Emitter<'a> {
         let at = At { stack: at.stack, cost: at.cost + copied };
         // What the loop starts from is under its state for good: moved, not copied.
         let shape = self.shapes[l].clone();
+        let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order)?;
         let on_top = shape.order.last() == Some(&size);
         let mut entering = Vec::new();
-        if let (LOp::Word(offset), false) = (self.low.ops[count as usize], on_top) {
+        if let (LOp::Word(offset), false, None) = (self.low.ops[count as usize], on_top, head.guard) {
             let loaded = self.loops[l].loaded;
             need[loaded as usize] += 1;
             entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], call: None });
@@ -1380,7 +1423,7 @@ impl<'a> Emitter<'a> {
             self.code.push(0x35);
             self.steps += 2;
         }
-        // The counter is tested below the body, one jump a turn, and the
+        // The loop is tested below the body, one jump a turn, and the
         // loop is entered at the test: the checker's head is there.
         let (body, test) = (self.label(), self.label());
         self.push_label(test);
@@ -1413,17 +1456,18 @@ impl<'a> Emitter<'a> {
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
             rest.iter().copied().chain(shape.order.iter().map(|&slot| if slot == size { counter } else { state[slot] })).collect()
         };
-        // From the test to its JUMPI: a JUMPDEST, the counter copied, the body's
-        // address. Then the slots as they lie, from the top.
+        // Count instructions up to JUMPI, then list the slots from the top.
         let slots: Vec<String> = shape.order.iter().rev().map(|slot| slot.to_string()).collect();
-        self.plan.push(format!("HEAD 3 : {}", slots.join(" ")));
-        let depth = shape.order.iter().rev().position(|&slot| slot == size).expect("a shape has the counter");
+        self.plan.push(format!("HEAD {} : {}", head.test.len() + 2, slots.join(" ")));
+        if let Some(lt) = head.guard {
+            self.plan.push(format!("GUARD {}", self.inner[l].node[lt as usize]));
+        }
         let done = self.label();
         // A turn with a branch: laid out as a code of its own, in its own
         // numbering, and taken in below. With the choices of one test as
         // one branch, where that is laid out and its costlier way is
         // cheaper.
-        let piece = self.turn_piece(l, &shape.order, &rest)?;
+        let piece = self.turn_piece(l, &shape.order, &rest, &head)?;
         // A turn that leaves by itself, at the body's own stop.
         let leaves = piece.as_ref().is_some_and(|piece| piece.exit.is_some());
         let (ops, named) = ids.turn_ops(&shape);
@@ -1472,34 +1516,36 @@ impl<'a> Emitter<'a> {
         };
 
         self.place(test);
-        self.code.push(0x80 + depth as u8);
+        self.code.extend(&head.test);
         self.push_label(body);
-        // A turn that leaves is 36 from the loop's JUMPI to the exit, a
-        // JUMPDEST, and its JUMPI is counted as a turn that never ends:
-        // 36 for two turns.
         let landed = leaves as u32;
-        let turn = turned.cost + 18;
+        let turn = turned.cost + head.gas() + 1;
         self.loops_at.push((self.code.len(), turn));
         self.code.push(0x57);
         self.turns[l] = turn;
-        // Not taken: no turns are left, and what follows the loop is next.
+        // Not taken: the loop is done, and what follows the loop is next.
         self.steps = 0;
         if leaves {
             self.place(done);
         }
         // The jump to the test, the test twice and a turn: the modelled gas counts one turn.
         let loaded = if on_top && matches!(self.low.ops[count as usize], LOp::Word(_)) { 6 } else { 0 };
-        Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * 17 + 1 + turned.cost + landed })
+        Ok(At { stack: layout(&ids.after, ids.spent), cost: at.cost + loaded + 11 + 2 * head.gas() + 1 + turned.cost + landed })
     }
 
     /// A turn of loop `l` that branches, as a code of its own over `rest`
     /// with its state in `order`; none for a turn in a straight line.
-    fn turn_piece(&self, l: usize, order: &[usize], rest: &[u32]) -> Result<Option<Piece>, String> {
-        let Some((body, table_base)) = &self.nested[l] else { return Ok(None) };
+    fn turn_piece(&self, l: usize, order: &[usize], rest: &[u32], head: &Head) -> Result<Option<Piece>, String> {
+        let Some((body, table_base)) = &self.nested[l] else {
+            if head.guard.is_some() {
+                return Err("a stop needs a branching turn".into());
+            }
+            return Ok(None);
+        };
         let p = rest.iter().position(|&v| v == self.p);
         let mut best: Option<(u32, Piece)> = None;
         let mut refused = None;
-        let frame = TurnFrame { rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        let frame = TurnFrame { head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
         for together in [false, true] {
             match emit_laid(body, &self.inner[l], &self.body_opt, 0, &[], &[], None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None) {
                 Ok(Laid::Turn(piece)) => {
@@ -1522,8 +1568,9 @@ impl<'a> Emitter<'a> {
     /// what a layout is worth is known before the kernel is built with
     /// it. `need` is as it stands where the loop starts.
     fn turn_of(&self, l: usize, shape: &Shape, rest: &[u32], need: &[u32]) -> Result<u32, String> {
-        if let Some(piece) = self.turn_piece(l, &shape.order, rest)? {
-            return Ok(piece.cost + 18);
+        let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order)?;
+        if let Some(piece) = self.turn_piece(l, &shape.order, rest, &head)? {
+            return Ok(piece.cost + head.gas() + 1);
         }
         let (ids, size) = (&self.loops[l], self.low.loops[l].init.len());
         let layout = |state: &[u32], counter: u32| -> Vec<u32> {
@@ -1545,7 +1592,7 @@ impl<'a> Emitter<'a> {
             false => run_with(&ops, vec![start], &mut reads, self.p, &self.body_opt, false)?,
         };
         let least = beam.iter().filter_map(|state| self.dropping_first(&state.stack, &reads, &done, None).map(|(_, cost, _)| state.cost + cost)).min();
-        Ok(least.ok_or("no swaps and pops reach the stack layout a branch or loop needs")? + 18)
+        Ok(least.ok_or("no swaps and pops reach the stack layout a branch or loop needs")? + head.gas() + 1)
     }
 
     /// Lay out `region`, then `tail`.
@@ -1931,6 +1978,34 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The first exit becomes the untaken edge of the head. It must
+    /// leave the state unchanged and cannot fail a requirement, even
+    /// on a call that still has turns left. The body is reached with
+    /// the opposite test known, just as it was after the first LEAVE.
+    fn take_guard(&mut self, lt: u32, need: &mut [u32]) -> Result<(), String> {
+        let first = |&id: &usize| self.region[id] == 0 && self.arms.contains_key(&id) && !self.led.contains(&id);
+        let id = self.order.iter().copied().find(first).ok_or("no first stop")?;
+        let LOp::Ite(c, ..) = self.low.ops[id] else { return Err("no stop branch".into()) };
+        let Some((true, values)) = self.leaves.remove(&id) else { return Err("first branch does not leave".into()) };
+        let leaving = HashMap::from([(c, true)]);
+        if self.low.ops[c as usize] != LOp::IsZero(lt)
+            || values.iter().enumerate().any(|(j, &v)| self.low.ops[v as usize] != LOp::Var(j as u32))
+            || self.low.requires.iter().any(|&(r, _)| self.sign(&leaving, r) != Some(true))
+        {
+            return Err("first stop is not an identity exit".into());
+        }
+        self.known.insert(c, false);
+        for test in [lt, c] {
+            for op in std::mem::take(&mut self.ops[test as usize]) {
+                op.values().for_each(|v| need[v as usize] -= 1);
+            }
+        }
+        if self.leaves.is_empty() {
+            self.exit = None;
+        }
+        Ok(())
+    }
+
     /// The branch `id`, one side of which leaves the loop: that side ends
     /// at the loop's exit with what the turn leaves there, and the other
     /// goes on as the code after the branch, its choices named. Where the
@@ -1952,8 +2027,7 @@ impl<'a> Emitter<'a> {
         self.marks.push((self.code.len(), Mark::Side(0, 0)));
         self.code.push(0x57);
 
-        // What the side that leaves ends with: each component's name at
-        // the exit, and 0 for the counter.
+        // Each component's name at the exit, and 0 for a counter if present.
         let name = |v: u32, name: u32| {
             let (req, imms) = match self.low.ops[v as usize] {
                 LOp::Const(k) | LOp::Num(k) => (vec![IMM], vec![k]),
@@ -1962,7 +2036,9 @@ impl<'a> Emitter<'a> {
             Op { req, imms, commutes: false, result: Some(name), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
         };
         let mut ends: Vec<Op> = values.iter().zip(&exit.names).map(|(&v, &to)| name(v, to)).collect();
-        ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(exit.zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+        if let Some(zero) = exit.zero {
+            ends.push(Op { req: vec![IMM], imms: vec![U256::ZERO], commutes: false, result: Some(zero), tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None });
+        }
         let mut need_gone = vec![0u32; need.len()];
         self.reads(gone, &mut need_gone);
         ends.iter().flat_map(|op| op.values()).chain(exit.layout.iter().copied()).for_each(|v| need_gone[v as usize] += 1);
@@ -3290,10 +3366,20 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         (built.scores.len() == tried.len()).then_some(built.scores)
     };
     let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant, None);
-    let mut shapes: Vec<Shape> = low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect();
+    let counted = || low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect::<Vec<_>>();
+    let mut shapes = counted();
+    for (shape, inner) in shapes.iter_mut().zip(&places.inner) {
+        if inner.guard.is_some() {
+            shape.order.pop();
+        }
+    }
     // What one build of the kernel takes: the layouts its searches look at.
     let before = work_done();
     let mut first = emit_with(&[], &shapes);
+    if first.is_err() && places.inner.iter().any(|p| p.guard.is_some()) {
+        shapes = counted();
+        first = emit_with(&[], &shapes);
+    }
     let one_build = work_done() - before;
     // Each loop in turn takes the shape whose turn is cheapest, among those
     // that make neither a turn nor the whole call with one turn dearer.
@@ -3320,14 +3406,18 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
         // nothing where moving two does, and an order is only as good as
         // the places it allows. Else every order with the count taken first
         // or last, and then, in the best, each such operation at each place.
-        let all = Shape::all(low.loops[l].init.len());
+        let size = low.loops[l].init.len();
+        let all = if shapes[l].order.contains(&size) { Shape::all(size) } else { Shape::guarded(size) };
         let places = best.places[l].clone();
+        // The counted orders each occur twice, for the two placements
+        // of the decrement. A guarded order occurs once.
+        let orders = if shapes[l].order.contains(&size) { all.len() / 2 } else { all.len() };
         let together: usize = places.iter().map(|&(from, to)| to + 1 - from).product();
         // And not too much work: each layout is a build of the whole
         // kernel, and what a build takes grows with its bodies and its
         // loops. A turn that is several turns of the source's loop has a
         // long body, and the turns that remain are a loop more.
-        if all.len() / 2 * together <= 2000 && (all.len() / 2 * together) as u64 * one_build <= ALL_LAYOUTS {
+        if orders * together <= 2000 && (orders * together) as u64 * one_build <= ALL_LAYOUTS {
             let mut every = Vec::new();
             for shape in all.iter().filter(|shape| shape.at.is_empty()) {
                 let mut at: Vec<usize> = places.iter().map(|&(from, _)| from).collect();
@@ -3774,7 +3864,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         frame = Some((start, end));
     } else if let Some(turn) = turn {
         // A turn starts with what lies under the state, then the state in
-        // the loop's order with the counter. It ends with the counter one
+        // the loop's order. It ends with the counter (if present) one
         // less and each component's next value in its place: a next value
         // is the value where it lies, and takes a name of its own where it
         // is a number or another component's as well.
@@ -3782,11 +3872,13 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             values += 1;
             values - 1
         };
-        let size = turn.order.len() - 1;
+        let size = low.outputs.len();
         let under: Vec<u32> = (0..turn.rest).map(|i| if turn.p == Some(i) { b.p } else { fresh() }).collect();
         let state: Vec<u32> = (0..size as u32).map(|j| low.ops.iter().position(|op| *op == LOp::Var(j)).map_or_else(&mut fresh, |i| i as u32)).collect();
         let less = fresh();
-        tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+        if turn.guard.is_none() {
+            tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
+        }
         let mut next: Vec<u32> = Vec::new();
         for (j, &o) in low.outputs.iter().enumerate() {
             let number = matches!(low.ops[o as usize], LOp::Const(_) | LOp::Num(_));
@@ -3807,10 +3899,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // A stop that is the number 0 is no way out: the turn of a loop
         // that only requires, as a reader of a function writes it.
         if low.stop_at.is_some_and(|stop| !matches!(low.ops[stop as usize], LOp::Num(zero) if zero.is_zero())) {
-            // At the exit the counter's slot holds 0, as where no turn is left.
+            // A counted loop leaves 0 in its counter slot.
             let zero = fresh();
             let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
-            leaving = Some(Exit { label: 0, layout: lay(&names, zero), names, zero });
+            leaving = Some(Exit { label: 0, layout: lay(&names, zero), names, zero: turn.guard.is_none().then_some(zero) });
         }
     } else {
         b.outputs(&mut tail);
@@ -4100,10 +4192,16 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         e.steps = turn.steps;
         end.iter().for_each(|&v| need[v as usize] += 1);
         // What says the turn leaves: the body's own stop.
+        if turn.guard.is_some() && leaving.is_none() {
+            return Err("no exit for the stop comparison".into());
+        }
         if let (Some(done), Some(mut exit)) = (low.stop_at, leaving) {
             exit.label = e.label();
             e.exit = Some(exit);
             e.leaves = e.leaving(done)?;
+            if let Some(lt) = turn.guard {
+                e.take_guard(lt, &mut need)?;
+            }
             // What a side that leaves reads is kept until its branch.
             for (_, values) in e.leaves.values() {
                 values.iter().filter(|&&v| !e.number(v)).for_each(|&v| need[v as usize] += 1);
@@ -4118,7 +4216,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // the head would make after it, and the turn the model counts for
         // a loop's JUMPI taken and never passed again.
         for &(mark, taken, upto) in &e.left {
-            let Some(less) = (2 * at.cost + 35).checked_sub(upto) else {
+            let Some(less) = (2 * (at.cost + turn.head_gas) + 1).checked_sub(upto) else {
                 return Err("a way out of a turn is dearer than two turns".into());
             };
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
@@ -4267,9 +4365,13 @@ mod tests {
     /// A kernel's text lowered and laid out as `adder lean` does its shared
     /// copy: what was lowered, the kernel of words and the code.
     fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
+        laid_with_stops(text, false)
+    }
+
+    fn laid_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words, Structured) {
         use crate::words::{words, AtOnce, Shared};
         let source = crate::graph::parse(text);
-        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).expect("a copy that is laid out");
+        let shared = Shared::with_stops(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere, stops).expect("a copy that is laid out");
         let low = crate::lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
         let words = words(&source.graph, &source.outputs, &source.bodies, &source.requires, &source.ran, &shared, &low).unwrap();
         let built = emit_structured(&low, &words.places, &Options::default(), 0).unwrap();
@@ -4458,12 +4560,14 @@ mod tests {
         assert!(words.facts.lines().any(|line| line.starts_with("S ")));
     }
 
+    const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
+
     #[test]
     fn a_stop_that_is_an_or_leaves_at_each_side_and_reads_past_the_first() {
         // Arrange: a turn that moves entry j - 1 to entry j and stops
         // where j is 0 or the entry is not above a key; n entries, n
         // above 0, from j = n - 1.
-        let text = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";
+        let text = SHIFT;
 
         // Act
         let (_, _, built) = laid(text);
@@ -4476,6 +4580,52 @@ mod tests {
         assert_eq!(made(leaves[0]), 2);
         assert!(made(leaves[1]) > 2);
         assert_eq!(built.plan.iter().filter(|line| line.starts_with("OUT")).count(), 2);
+    }
+
+    #[test]
+    fn the_first_stop_replaces_the_counter_and_the_other_still_leaves() {
+        // Arrange, Act
+        let (_, _, counted) = laid(SHIFT);
+        let (_, words, guarded) = laid_with_stops(SHIFT, true);
+
+        // Assert: one fewer conditional jump, an LT at the head instead
+        // of the DUP, the other exit still inside the turn.
+        assert!(words.facts.lines().any(|line| line.starts_with("BZ ")));
+        assert!(guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
+        assert_eq!(guarded.plan.iter().filter(|line| line.starts_with("LEAVE ")).count(), 1);
+        assert_eq!(count_of(&guarded.linked(), 0x57) + 1, count_of(&counted.linked(), 0x57));
+        assert!(guarded.turns[0] < counted.turns[0]);
+    }
+
+    #[test]
+    fn a_short_count_or_a_stop_that_updates_the_state_keeps_the_counter() {
+        // Arrange: the count can be too small, or the first exit
+        // changes the key even when j is zero.
+        for text in [SHIFT.replace("XL 0 0 a", "XL 0 3 a"), SHIFT.replace("N 16 1", "N 16 3")] {
+            // Act
+            let (_, _, guarded) = laid_with_stops(&text, true);
+
+            // Assert
+            assert!(!guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
+            assert_eq!(guarded.linked(), laid(&text).2.linked());
+        }
+    }
+
+    #[test]
+    fn the_stop_replaces_only_a_test_before_which_nothing_can_fail() {
+        // Arrange: advance i from zero to n, requiring entry i to be
+        // nonzero. A second body requires i itself at the stop.
+        let text = "B\nWV 0\nWV 1\nAV 0\nU 1\nS 0 1\nZ 4\naget 2 0\nwadd 0 3\nT 5 0 7\nT 5 3 6\nU 0\nT 5 3 10\nQ 9:01\nstop 11\nAN 2\nN 8 1\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 0 3 0 | 4\nO 5\nQ 2 ran:5\n";
+
+        // Act
+        let (_, _, guarded) = laid_with_stops(text, true);
+        let (_, _, counted) = laid_with_stops(&text.replace("T 5 3 6", "T 5 0 6"), true);
+
+        // Assert
+        assert!(guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
+        assert!(!guarded.plan.iter().any(|line| line.starts_with("LEAVE")));
+        assert_eq!(guarded.model().lines().filter(|line| line.starts_with("revert")).count(), 2);
+        assert!(!counted.plan.iter().any(|line| line.starts_with("GUARD ")));
     }
 
     /// The first place of an opcode in a code, past the data of pushes.

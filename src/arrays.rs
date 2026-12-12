@@ -57,6 +57,8 @@ pub struct Flat {
     /// The bounds that pay for the accesses laid with no test, as lines
     /// of the facts (`bounds`).
     pub bounds: Vec<String>,
+    /// The stop comparisons, in the flat bodies' numbering.
+    pub guards: HashMap<usize, u32>,
 }
 
 /// What a node made here is to the checker, which reads the kernel with
@@ -681,11 +683,15 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
+    flatten_with_stops(graph, bodies, requires, false)
+}
+
+pub(crate) fn flatten_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Result<Flat, String> {
     let mut uses: Vec<Use> = Vec::new();
     for body in bodies {
         uses.push(used(body, &uses));
     }
-    let found = crate::bounds::find(graph, bodies, requires);
+    let found = crate::bounds::find_with_stops(graph, bodies, requires, stops);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
     let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
     // The kernel, then each body after every unit that may name it.
@@ -961,7 +967,8 @@ pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> 
         body_to.push(to);
         why.push(made);
     }
-    Ok(Flat { graph, to, bodies: out, body_to, why, bounds: found.lines })
+    let guards = found.guards.into_iter().map(|(b, lt)| (b, body_to[b][lt as usize])).collect();
+    Ok(Flat { graph, to, bodies: out, body_to, why, bounds: found.lines, guards })
 }
 
 #[cfg(test)]

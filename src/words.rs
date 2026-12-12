@@ -62,6 +62,8 @@ pub struct Shared {
     pub why: Vec<HashMap<u32, arrays::Why>>,
     /// The bounds of the accesses laid with no test, as lines of the facts.
     pub bounds: Vec<String>,
+    /// For each loop that needs no counter, the comparison in its flat body.
+    guards: HashMap<usize, u32>,
     /// And the copy with its arrays, which the lower check runs against.
     pub low: Option<Low>,
 }
@@ -90,6 +92,11 @@ impl Shared {
     /// keeps arrays is made ready for them (`arrays::tidy`) and then has
     /// them as memory; an error where that is not laid out.
     pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Result<Shared, String> {
+        Self::with_stops(source, outputs, bodies, requires, share, fold, false)
+    }
+
+    /// Try the experimental stop-only layout when requested.
+    pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
         let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
         // The shared copy is put in order from what the kernel needs of
         // it: where each node went, and where `roots` went, the first
@@ -144,17 +151,17 @@ impl Shared {
             graph = copied;
         }
         let requires: Vec<(u32, Vec<u8>)> = requires.iter().zip(&went).map(|((_, data), &r)| (r, data.clone())).collect();
-        let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), low: None };
-        copy.flat()
+        let copy = Shared { outputs: went[requires.len()..].to_vec(), requires, graph, to, hinted: vec![false; copies.len()], bodies: copies, body_to, why: Vec::new(), bounds: Vec::new(), guards: HashMap::new(), low: None };
+        copy.flat(stops)
     }
 
     /// The copy with its arrays as memory, where it has any: what is
     /// lowered then.
-    fn flat(self) -> Result<Shared, String> {
+    fn flat(self, stops: bool) -> Result<Shared, String> {
         if !self.graph.has_arrays() && !self.bodies.iter().any(|body| body.graph.has_arrays()) {
             return Ok(self);
         }
-        let flat = arrays::flatten(&self.graph, &self.bodies, &self.requires)?;
+        let flat = arrays::flatten_with_stops(&self.graph, &self.bodies, &self.requires, stops)?;
         let through = |to: &[u32], flat: &[u32]| -> Vec<u32> { to.iter().map(|&t| if t == u32::MAX { t } else { flat[t as usize] }).collect() };
         Ok(Shared {
             outputs: through(&self.outputs, &flat.to),
@@ -168,6 +175,7 @@ impl Shared {
             // with its arrays: the lower check runs against that.
             why: flat.why,
             bounds: flat.bounds,
+            guards: flat.guards,
             low: Some(Low { graph: self.graph, outputs: self.outputs, requires: self.requires, bodies: self.bodies, to: self.to, body_to: self.body_to, flat: flat.to, body_flat: flat.body_to }),
         })
     }
@@ -186,6 +194,8 @@ impl Shared {
 /// loops and calls name, and the same for those bodies.
 #[derive(Clone)]
 pub struct Places {
+    /// The lowered LT that can replace the count at this loop's head.
+    pub guard: Option<u32>,
     pub node: Vec<u32>,
     pub number: Vec<usize>,
     pub inner: Vec<Places>,
@@ -753,7 +763,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         facts += &map_lines(kept);
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
-    Ok(Words { graph, facts, node: node.clone(), places: Places { node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, facts, node: node.clone(), places: Places { guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -827,7 +837,8 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                 *facts += &array_lines(shared, number + 1, &kept.body_flat[number], &lp.body, &node);
             }
         }
-        out.push(Places { node, number: numbers.inner[l].of.clone(), inner: deeper });
+        let guard = shared.guards.get(&number).and_then(|&lt| lp.body.at(lt));
+        out.push(Places { guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }

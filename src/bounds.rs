@@ -30,7 +30,7 @@
 //! written, with the shape of a word and the turns left, only where
 //! they pay for an access that is tested without them (`find`).
 
-use crate::graph::{Body, FGraph, FNode};
+use crate::graph::{Body, FGraph, FNode, LoopSpec};
 use ruint::aliases::U256;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -125,6 +125,8 @@ pub type Test = (u32, bool);
 /// (`cuts`); and the lines of the facts.
 #[derive(Clone, Debug, Default)]
 pub struct Found {
+    /// Per body, the first LT that can replace the counter (BZ and BP in lines).
+    pub guards: HashMap<usize, u32>,
     pub free: Vec<HashSet<u32>>,
     pub held: Vec<HashMap<u32, Vec<Test>>>,
     pub stores: Vec<HashMap<u32, (u32, Vec<Test>)>>,
@@ -619,7 +621,66 @@ fn stop_test(g: &FGraph, stop: u32) -> (u32, bool) {
     }
 }
 
+/// An extra invariant when the first way out is the failure of x < y:
+/// y <= x + r. No node names r. At r = 0 this rules out x < y. To keep
+/// it when r decreases, show y' + x + 1 <= y + x' on every continuing
+/// path, with exactly the tests available to that path's round proof.
+/// A literal zero for x also covers a decreasing index.
+fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<u32>) -> Option<(u32, Vec<String>)> {
+    let count = spec.count?;
+    let g = &body.graph;
+    if g.nodes.iter().any(|n| matches!(n, FNode::Pick(..)) || matches!(n, FNode::Var(j) | FNode::WVar(j) if *j as usize >= spec.init.len())) {
+        return None;
+    }
+    let (test, nz) = stop_test(g, body.stop?);
+    let first = match g.nodes[test as usize] {
+        FNode::Or(first, _) if nz => first,
+        _ => test,
+    };
+    let (lt, flip) = base(g, first);
+    if flip != nz {
+        return None;
+    }
+    let FNode::Lt(x, y) = g.nodes[lt as usize] else { return None };
+    let FNode::WVar(j) = g.nodes[y as usize] else { return None };
+    let mut start = Side::one(Qty::Node(count));
+    let mut lhs = Side::of(&[(Qty::Node(body.next[j as usize]), 1)], 1);
+    let mut rhs = Side::one(Qty::Node(y));
+    match g.nodes[x as usize] {
+        FNode::WVar(i) => {
+            start.ts.push((Qty::Node(spec.init[i as usize]), 1));
+            lhs.ts.push((Qty::Node(x), 1));
+            rhs.ts.push((Qty::Node(body.next[i as usize]), 1));
+        }
+        FNode::Num(k) if k.is_zero() => {}
+        _ => return None,
+    }
+    let enter = entry.prove(&Side::one(Qty::Node(spec.init[j as usize])), &start)?;
+    let b = spec.body;
+    let mut lines = vec![format!("BZ {b} {lt} ; {}", cert_text(&entry.cert(&[enter])))];
+    let mut go = end.clone();
+    go.assume(test, !nz);
+    go.refresh();
+    let prove = |at: &Ctx, side: &str| {
+        let used = at.prove(&lhs, &rhs)?;
+        Some(format!("BP {b}{side} ; {}", cert_text(&at.cert(&[used]))))
+    };
+    if let Some(t) = split {
+        for sign in [true, false] {
+            let mut side = go.clone();
+            side.assume_all(t, sign);
+            side.refresh();
+            lines.push(prove(&side, &format!(" {t}:{}", sign as u8))?);
+        }
+    } else {
+        lines.push(prove(&go, "")?);
+    }
+    Some((lt, lines))
+}
+
 struct Finder<'a> {
+    guards: HashMap<usize, u32>,
+    sites: Vec<usize>,
     graph: &'a FGraph,
     bodies: &'a [Body],
     requires: Vec<u32>,
@@ -742,7 +803,8 @@ impl<'a> Finder<'a> {
             (Some(_), None) => vec![("go", false)],
             (Some(_), Some(_)) => vec![("go", false), ("stop", true)],
         };
-        let (end, rounds) = loop {
+        let (end, rounds, split) = loop {
+            let mut split = None;
             let end = self.unit(b + 1, &inv, spec.count.map(|_| words as u32))?;
             let mut rounds = Vec::new();
             let mut kept = vec![true; inv.len()];
@@ -796,6 +858,9 @@ impl<'a> Finder<'a> {
                             true => sides.iter().map(|(nz, side, uses)| format!("BR {b} {way} {t}:{} ; {}", *nz as u8, cert_text(&side.cert(&uses.iter().flatten().cloned().collect::<Vec<Uses>>())))).collect(),
                             false => Vec::new(),
                         };
+                        if !stops && kept_here == inv.len() {
+                            split = Some(t);
+                        }
                         best = (kept_here, both, lines);
                     }
                 }
@@ -803,7 +868,7 @@ impl<'a> Finder<'a> {
                 rounds.extend(best.2);
             }
             if kept.iter().all(|&k| k) {
-                break (end, rounds);
+                break (end, rounds, split);
             }
             if fixed {
                 return Err(format!("body {b} does not keep its bounds"));
@@ -819,6 +884,15 @@ impl<'a> Finder<'a> {
             format!("BE {key} ; {} ; {}", join(&ghosts, |q| qty_text(*q)), cert_text(&ctx.cert(&entry))),
         ];
         lines.extend(rounds);
+        // A single site fixes the count and the initial values. Revisit
+        // its evidence whenever the enclosing invariant is weakened.
+        if self.sites[b] == 1 && body.stop.is_some() {
+            self.guards.remove(&b);
+            if let Some((lt, evidence)) = progress(&spec, body, ctx, &end, split) {
+                self.guards.insert(b, lt);
+                lines.extend(evidence);
+            }
+        }
         // What is known after it: of a loop its bounds read where it
         // ends, of a function what its end owes of a few shapes.
         let result = |j: usize| g.nodes.iter().position(|n| *n == FNode::WLoop(l, j as u32)).map(|x| Qty::Node(x as u32));
@@ -1056,17 +1130,29 @@ impl<'a> Finder<'a> {
 /// The bounds of a kernel and its bodies; nothing where a body is named
 /// in two places that do not owe the same.
 pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Found {
-    // With the reasons the checker reads; and with the others too, kept
-    // only where they pay for an access more.
-    let plain = find_with(graph, bodies, requires, false);
-    let more = find_with(graph, bodies, requires, true);
-    let paid = |found: &Found| -> usize { (0..found.free.len()).map(|unit| found.free[unit].len() + found.held[unit].len() + found.stores[unit].len()).sum() };
-    if paid(&more) > paid(&plain) { more } else { plain }
+    find_with_stops(graph, bodies, requires, false)
 }
 
-fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool) -> Found {
+pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
+    let mut sites = vec![0; bodies.len()];
+    if stops {
+        for spec in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).flat_map(|g| &g.loops) {
+            sites[spec.body as usize] += 1;
+        }
+    }
+    // With the reasons the checker reads; and with the others too, kept
+    // only where they pay for an access more.
+    let plain = find_with(graph, bodies, requires, false, sites.clone());
+    let more = find_with(graph, bodies, requires, true, sites);
+    let paid = |found: &Found| -> usize { (0..found.free.len()).map(|unit| found.free[unit].len() + found.held[unit].len() + found.stores[unit].len()).sum() };
+    if (paid(&more), more.guards.len()) > (paid(&plain), plain.guards.len()) { more } else { plain }
+}
+
+fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>) -> Found {
     let units = bodies.len() + 1;
     let mut finder = Finder {
+        guards: HashMap::new(),
+        sites,
         graph,
         bodies,
         requires: requires.iter().map(|(r, _)| *r).collect(),
@@ -1079,8 +1165,8 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
         lines: vec![Vec::new(); units],
     };
     match finder.unit(0, &[], None) {
-        Ok(_) => Found { free: finder.free, held: finder.held, stores: finder.stores, cuts: finder.cuts, lines: finder.lines.into_iter().flatten().collect() },
-        Err(_) => Found { free: vec![HashSet::new(); units], held: vec![HashMap::new(); units], stores: vec![HashMap::new(); units], cuts: vec![HashMap::new(); units], lines: Vec::new() },
+        Ok(_) => Found { guards: finder.guards, free: finder.free, held: finder.held, stores: finder.stores, cuts: finder.cuts, lines: finder.lines.into_iter().flatten().collect() },
+        Err(_) => Found { guards: HashMap::new(), free: vec![HashSet::new(); units], held: vec![HashMap::new(); units], stores: vec![HashMap::new(); units], cuts: vec![HashMap::new(); units], lines: Vec::new() },
     }
 }
 
@@ -1218,6 +1304,45 @@ mod tests {
         assert_eq!(found.held[1].get(&7), Some(&vec![(5, true)]));
         assert_eq!(found.stores[1].get(&15), Some(&(13, vec![(5, true)])));
         assert!(found.free[1].is_empty());
+    }
+
+    fn with_stops(text: &str) -> Found {
+        let parsed = parse(text);
+        find_with_stops(&parsed.graph, &parsed.bodies, &parsed.requires, true)
+    }
+
+    #[test]
+    fn a_stop_covers_zero_turns_only_with_entry_and_progress_on_every_side() {
+        // Arrange, Act: i starts at zero and advances one or two. The
+        // other loop counts j down, with a second way out after j > 0.
+        let pack = with_stops(PACK);
+        let shift = with_stops(SHIFT);
+
+        // Assert
+        assert_eq!(pack.guards.get(&0), Some(&5));
+        assert_eq!(shift.guards.get(&0), Some(&7));
+        for prefix in ["BZ 0 5 ;", "BP 0 11:1 ;", "BP 0 11:0 ;"] {
+            assert!(pack.lines.iter().any(|line| line.starts_with(prefix)));
+        }
+        assert!(shift.lines.iter().any(|line| line.starts_with("BP 0 ;") && line.contains("subUp:")));
+        assert!(found(PACK).guards.is_empty());
+    }
+
+    #[test]
+    fn keep_the_counter_if_it_can_run_out_first_or_the_turn_reads_it() {
+        // Arrange: zero turns for a possibly positive length, no progress
+        // on one side, a possible wrap, a read of r, or a second site.
+        for text in [
+            PACK.replace("XL 0 0 w", "XL 0 3 w"),
+            PACK.replace("T 11 10 8", "T 11 1 8"),
+            PACK.replace("U 2\n", &format!("U {:x}\n", U256::MAX)),
+            PACK.replace("D 7 4", "WV 3"),
+            PACK.replace("O 5", "XL 0 3 w 0 3 3 0 | 4\nO 5 6"),
+            SHIFT.replace("T 11 0 5", "T 11 0 0"),
+        ] {
+            // Act, Assert
+            assert!(with_stops(&text).guards.is_empty(), "{text}");
+        }
     }
 
     #[test]
