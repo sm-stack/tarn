@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written 364.2, proved including its `throw` (d-4b, 2026-12-12), **loses**. Without the `throw` 348.2, proved in d-3. The project spends 437, its loop alone 434.1 | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | **333.2 measured**, proof pending (`--stop-only 1`, d-6a, 2026-12-12). The proved source with its `throw` still costs 364.2 and **loses** (d-4b). Without the `throw` 348.2, proved in d-3. The project spends 437, its loop alone 434.1 | 338 or less, the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -3101,6 +3101,204 @@ These are sampled maxima, so a shorter spike could be missed.
 | `make check CHECK_JOBS=1 LEAN_NUM_THREADS=2` | 0 | 398.2 | 2744 | 2796 | 3943 |
 | `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2` | 0 | 842.6 | 1495 | 1667 | 2151 |
 | `make heldout LEAN_NUM_THREADS=2` | 0 | 33.9 | 115 | 124 | 124 |
+
+## A stop that covers the last turn (d-6a), 2026-12-12
+
+The unchanged layer measures **333.2 gas per turn** with the experimental
+`adder lean ... --stop-only 1`. The default stays counted. Its six files
+still match the proved layer byte for byte. The new bytes have no Lean
+theorem yet. This stage changes only Rust and this note.
+
+### When the counter can stay in the proof
+
+Take the first exit to be the failure of `x < y`, possibly followed by
+another exit. Both operands are state words, or the left one is zero.
+For a body with a single loop site and no read of the remaining count,
+`bounds::progress` tries one extra invariant over natural numbers,
+`y ≤ x + r`. Here `r` is the number of turns still allowed. The bounds
+file records two obligations using the existing arithmetic certificates.
+
+* `BZ b lt` names the comparison in body `b` of the low graph. At entry
+  the initial values must satisfy `y₀ ≤ x₀ + count`.
+* `BP b` requires `y' + x + 1 ≤ y + x'` on a continuing turn, under
+  its ordinary bounds and the assumption that the stop is false. If
+  the round proof split on a test, both sides need their own `BP`.
+  These are inequalities of natural numbers on the actual word values.
+  A wrapping addition alone gives no lower bound.
+
+Together they give `y' ≤ x' + (r - 1)` for positive `r`. At zero,
+`x < y` contradicts the invariant. No extra word or synthetic counter
+node is needed. The layer and packed runs advance an index by one or
+two. The sort's shift decreases `j` under `0 < j`. A turn that computes
+an index from the remaining count, as in `runMax`, keeps that count.
+
+The layout checks a separate condition. When the first exit is taken,
+every output must still be its input and every requirement must hold.
+This matters when the source still has turns to spend. Otherwise the
+layout falls back to a counted loop. The new plan's `HEAD 5` lists
+only state slots. `GUARD` names the comparison in the kernel of words.
+The entry jumps to the test below the body. The test copies its
+operands, runs LT and jumps back into the body only on success.
+A second exit still uses LEAVE. Neither edge carries a counter.
+The gas model prices the actual head, including the final failed test,
+and adjusts the credit for leaving early. The search tries the orders
+of the top three slots. On the layer the plain order (`--shapes 0`)
+measured 339.2 on the mix. Reordering saves two SWAPs on the even turn.
+
+### Reproducing the measurements
+
+Here `M=.context/heldout/stwo/merkle`, `A=.context/heldout/arrays`,
+`T=tests/array`, and `D=.context/heldout/track-a/d6`. Binaries are from
+`target/release`. All execution gas below is from revm, excluding
+transaction intrinsic gas. The commands were run under the RSS watch.
+The previous column uses each directory's stored artifacts.
+
+* `(cd "$M/formal" && lake env lean --run Export.lean layer)` matched
+  `$M/out/layer.graph` by `cmp`. The source and all six stored files
+  passed `shasum -a 256 -c .context/heldout/track-a/original.sum`.
+  `adder lean "$M/out/layer.graph" "$D/merkle" layer --stop-only 1`
+  kept the same `.low` and `.ir`.
+* `make -C "$M" turn one` produced the reference columns. For the new
+  column run the same `perl tools/turn.pl <hex> baabd1ec out/<file>.txt`
+  in `$M` with the absolute path to `$D/merkle/layer.hex`. The mix
+  measures 2,619 intervals over three calls. The hand code has its
+  own inputs and no mixed call. Its mix is an **estimate** weighted
+  by 401 even, 401 odd and 72 pair turns out of 874.
+
+| Layer turn | solc | Hand jump | d-4b | d-6a | Against hand |
+|---|---:|---:|---:|---:|---|
+| even-48 | 446.9 | 348.1 | 363.9 | 332.9 | wins |
+| odd-48 | 431.9 | 335.1 | 370.9 | 339.9 | **loses by 4.8** |
+| pairs-48 | 363.0 | 291.0 | 317.0 | 286.0 | wins |
+| mix | 434.1 | ~337.4 | 364.2 | **333.2** | below the bar of 338, proof pending |
+
+`perl tools/one-turn.pl <hex> baabd1ec out/even-48.txt 48` and the
+same with `out/pairs-48.txt 24` measure one complete interval each.
+These are gas contributions. The even interval differs from the mean
+above because the last element has no neighbour.
+
+| Opcode | Even before | Even after | Pair before | Pair after |
+|---|---:|---:|---:|---:|
+| DUP | 66 | 63 | 57 | 54 |
+| PUSH | 60 | 54 | 54 | 48 |
+| JUMPI | 60 | 50 | 40 | 30 |
+| SWAP | 33 | 27 | 24 | 18 |
+| ADD | 27 | 24 | 30 | 27 |
+| ISZERO | 12 | 9 | 9 | 6 |
+| KECCAK256 | 42 | 42 | 42 | 42 |
+| Other instructions | 65 | 65 | 61 | 61 |
+| Total | 365 | 334 | 317 | 286 |
+
+### Whole calls and the sort
+
+For the layer, run `evmrun diff "$M/baseline/out/LayerOnly.sol/LayerOnly.json" <hex> 2 0 baabd1ec in:<file>`
+and `evmrun cost <hex> <gas> 2 0 baabd1ec in:<file>` for both versions
+and both files under `$M/out`. For each array kernel use
+`adder lean out/<name>.graph <dir> <name> --stop-only 1` in its package,
+with `<dir>` the absolute path to `$D/array` or `$D/held`.
+The two sort graphs match by `cmp`, so the new sort was built once
+and used for both baselines. The stored sorts differ by one gas on
+the returning calls.
+
+The table uses the `evmrun diff` commands in each Makefile with
+the existing inputs and baselines, first against `artifacts` and then
+against the new directory. All returned and reverted bytes matched.
+Every call matched the gas model. The explicit `evmrun cost` commands
+from the same Makefiles also passed, including `path:any` for
+`batchInv`. Sizes are runtime bytes. The ratio is new mean gas / solc.
+
+| Kernel, input file | Calls / reverts | Bytes | solc gas | Mean gas | Ratio |
+|---|---:|---:|---:|---:|---:|
+| Merkle layer, rand | 3,000 / 0 | 410 → 353 | 10,418 | 10,483 → 9,771 | 0.938 |
+| Merkle layer, short | 300 / 296 | 410 → 353 | 10,096 | 9,838 → 9,174 | 0.909 |
+| sortUnique, sort | 5,001 / 1 | 487 → 433 | 34,744 | 12,673 → 11,280 | 0.325 |
+| sortUnique, words | 5,001 / 1 | 487 → 433 | 28,396 | 10,101 → 9,053 | 0.319 |
+| layer, words | 5,001 / 1 | 162 → 162 | 5,918 | 1,082 → 1,082 | 0.183 |
+| batchInv, words | 5,001 / 1 | 495 → 495 | 45,591 | 28,984 → 28,984 | 0.636 |
+| runMax, words | 5,001 / 1 | 172 → 172 | 5,134 | 1,170 → 1,170 | 0.228 |
+| runMax, sort | 5,001 / 1 | 172 → 172 | 6,745 | 1,687 → 1,687 | 0.250 |
+| packRuns, sort | 5,001 / 2,143 | 247 → 192 | 9,245 | 2,521 → 2,270 | 0.246 |
+| packRuns, words | 5,001 / 3,020 | 247 → 192 | 6,397 | 1,737 → 1,568 | 0.245 |
+| sortQueries, sort | 5,001 / 1 | 487 → 433 | 32,541 | 12,674 → 11,280 | 0.347 |
+| sortQueries, words | 5,001 / 1 | 487 → 433 | 26,095 | 10,102 → 9,053 | 0.347 |
+| m31BatchInv, m31 | 5,000 / 0 | 583 → 583 | 3,704 | 2,778 → 2,778 | 0.750 |
+| m31BatchInv, m31-zero | 120 / 120 | 583 → 583 | 1,245 | 546 → 546 | 0.438 |
+| m31BatchInv, words | 5,001 / 3,210 | 583 → 583 | 2,885 | 1,721 → 1,721 | 0.597 |
+| cm31BatchInv, cm31 | 5,000 / 0 | 943 → 943 | 5,952 | 6,082 → 6,082 | **1.022 loses** |
+| cm31BatchInv, cm31-zero | 120 / 120 | 943 → 943 | 1,700 | 1,036 → 1,036 | 0.609 |
+| cm31BatchInv, words | 5,001 / 3,210 | 943 → 943 | 4,339 | 3,525 → 3,525 | 0.812 |
+| queries, q19 | 1,500 / 0 | 771 → 717 | 59,436 | 24,798 → 22,257 | 0.374 |
+| queries, q22 | 1,500 / 0 | 771 → 717 | 75,142 | 30,548 → 27,180 | 0.362 |
+| queries, q31 | 1,500 / 0 | 771 → 717 | 131,166 | 50,763 → 44,351 | 0.338 |
+| queries, qany | 1,000 / 0 | 771 → 717 | 76,662 | 30,375 → 26,768 | 0.349 |
+
+For the changed codes, `evmrun diff <stored.hex> <new.hex> ... each`
+with the same arguments measured 38,353 cheaper calls, 453 ties and
+no increase over 38,806 comparisons, counting the two sort suites
+separately. The other five codes matched by `cmp`. This comparison is
+limited to the supplied calls.
+
+For each line of `/tmp/adder-dx/sort/n19.txt` (200 calls),
+`evmrun stretches <sort-unique.hex> 54ab6f1c<line> CALLDATACOPY 1 1+KECCAK256`
+cuts just after the copy and just after the hash. The middle stretch
+averaged **19,310** against the 21,546 bar, down from 21,984.2 on
+the current stored test artifact. The full call averaged 19,502,
+down from 22,176.2. In `evmrun trace <sort-unique.hex> 54ab6f1c<first-line>`,
+86 intervals between consecutive executions of the shift JUMPI
+cost 96 each, down from 121 (the last `turn` in each `.gas` file).
+An earlier search rotating the whole state reached 19,196 on the
+sort but left the layer above the bar. The reported builds all use
+the same top-three search.
+
+### Scope and validation
+
+`make test` passed all 115 tests. New tests cover entry, progress
+on both branches, possible wrap, a second loop site, a body reading
+the count, a secondary exit, a changed state on exit and a requirement
+that could fail there. The experiment uses the existing exported
+graphs. No tracked artifacts or Lean files changed. The full
+`make check`, `make rerun` and `make heldout` are deferred to d-6b.
+
+The next step needs an induction with the remaining count only in
+the proof. At zero it must rule out the taken guard. At a positive
+count it must justify the identity exit, carry the progress inequality
+through a successful turn and preserve secondary exits and failures.
+The generator must check the evidence, including rejection of a forged
+zero-turn claim by `decide +kernel`. The d-4b and d-5 theorems apply only
+to the old bytes. They treat the hash as a `Chain` parameter. They do
+not prove gas, resource limits, Keccak-256, equivalence to Solidity
+or correctness of a whole verifier.
+
+No run was killed or stopped. One probe used an invalid flag and
+exited 101. Its corrected command passed. All commands used
+`LEAN_NUM_THREADS=2`. The watch (`$D/watch.pl`, logs in `$D/runs.txt`)
+sampled RSS every 250 ms. The columns give the largest single process,
+the simultaneous group sum and the sum including visible concurrent
+builds, in MiB. Short spikes can escape sampling. The overall maxima
+including the development probes were 1,482 / 1,482 / 2,585 MiB.
+
+| Run | Exit | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|---:|
+| Invalid `adder lean --depth 16` | 101 | 0.3 | 1 | 1 | 1 |
+| Corrected probe with `--swap 16 --again 0` | 0 | 27.8 | 1231 | 1231 | 1465 |
+| Earlier rotating layout, layer | 0 | 58.5 | 1482 | 1482 | 2181 |
+| `cargo build --release -p adder` and counter test | 0 | 13.0 | 703 | 775 | 775 |
+| `lake env lean --run Export.lean layer` and `cmp` | 0 | 7.8 | 1237 | 1286 | 2585 |
+| `adder lean` on the layer with `--stop-only 1` | 0 | 15.3 | 357 | 357 | 1751 |
+| Default `adder lean` on the layer and six `cmp`s | 0 | 73.9 | 849 | 852 | 1880 |
+| `make turn one`, new turn traces, layer `diff` and `cost`, SHA-256 | 0 | 4.2 | 33 | 48 | 814 |
+| `adder lean` on the sort | 0 | 36.6 | 810 | 810 | 2582 |
+| `adder lean` on packed runs | 0 | 2.5 | 8 | 8 | 531 |
+| `adder lean` on queries | 0 | 62.1 | 1425 | 1425 | 2582 |
+| `adder lean` on the other three array tests and `cmp` | 0 | 74.4 | 422 | 424 | 929 |
+| `adder lean` on M31 and CM31 and `cmp` | 0 | 58.0 | 679 | 682 | 843 |
+| `evmrun stretches` and `trace` | 0 | 1.1 | 2 | 8 | 488 |
+| `evmrun diff` with `each` | 0 | 5.9 | 23 | 26 | 845 |
+| `make test` | 0 | 13.1 | 702 | 1316 | 1937 |
+| Array tests, stored `diff` and `cost` | 0 | 7.3 | 11 | 16 | 472 |
+| Array tests, new `diff` and `cost` | 0 | 8.6 | 11 | 16 | 1863 |
+| Held-out arrays, stored `diff` and `cost` | 0 | 7.1 | 11 | 16 | 1952 |
+| Held-out arrays, new `diff` and `cost` | 0 | 6.7 | 11 | 16 | 994 |
 
 ## The first design, as it was written
 
