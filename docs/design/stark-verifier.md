@@ -4834,6 +4834,46 @@ alias after mutation and bound the result of a counted loop.
 already established on the path. It cannot take Rust's inferred bound
 on trust.
 
+### Regression measurements for c34f45a
+
+In `.context/heldout/stark128/e5c`, `bash heights.sh` splits the
+same valid Fr255 cases by height. Each row is six calls. All four
+`evmrun diff` and `evmrun cost` comparisons agree.
+
+| Height | Adder / solc mean execution gas | Ratio |
+|---|---:|---:|
+| 5 | 22,322 / 12,602 | **1.771** |
+| 12 | 56,744 / 30,049 | **1.888** |
+| 21 | 100,280 / 51,983 | **1.929** |
+| 27 | 130,366 / 67,567 | **1.929** |
+
+Commands ran under `LEAN_NUM_THREADS=3 WATCH_KB=8388608 perl
+/tmp/adder-dx/e5c/watch.pl LABEL`. Peak RSS is sampled every 0.1 s
+in MiB. Group includes child processes and combined also counts
+concurrent builds. No watchdog termination or timeout occurred.
+Two early exploratory commands used the invalid option `--wide 0`
+and exited 101 before a memory sample. The measured builds use
+`--swap 6`. Compiler and generator refusals are recorded above.
+
+| Command | Result | Seconds | Process | Group | Combined |
+|---|---|---:|---:|---:|---:|
+| `make test` | 140 passed | 17.8 | 807 | 1,424 | 2,359 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 18 directories passed | 233.6 | 2,814 | 3,272 | 3,272 |
+| `bash verify.sh` | 6 exports, 5 layouts and comparisons | 36.9 | 1,405 | 1,418 | 1,418 |
+| `bash heights.sh` | 4 subsets passed | 0.3 | 6 | 10 | 981 |
+| `bash /tmp/adder-dx/e5c/more.sh` | direct and forwarded calls agree | 4.0 | 8 | 14 | 1,693 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | byte-identical after commit | 487.5 | 2,214 | 3,732 | 3,732 |
+| `make heldout LEAN_NUM_THREADS=3` | 6 directories passed | 34.3 | 116 | 125 | 125 |
+
+The held-out command specifies
+`HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`.
+These are all the top-level held-out Makefiles providing `check`.
+The separate stark128 comparison above runs the original probes.
+Summing fields 1 and 4 of the held-out log lines containing
+`inputs agree` gives 60,826 matches including 10,809 reverts. The
+losses remain rpow (1.086), SPHINCS row 1 (1.193–1.744) and plain
+SPHINCS (1.180–1.726).
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
