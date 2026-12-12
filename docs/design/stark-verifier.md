@@ -4333,6 +4333,62 @@ The 332,836 gas attributed to Merkle32 by Track B is a segment of
 the v2 Solidity run (`make -C .context/heldout/stark128 gas`),
 31.5% of 1,057,449 rounded. It gives no estimate of Adder gas.
 
+### Verification and memory
+
+An intermediate build stopped in Fr255 `poseidonK` at the per-process
+limit. The revised Reader retried that probe once as part of the
+final batch with the shorter deadline and the same memory limit.
+Both `poseidonK` probes and G3 `drawOodsK` exceeded the 4 s equation
+deadline. A diagnostic G3 draw also exceeded 9 s. These are
+Reader deadlines, distinct from the watcher's memory stop.
+
+The local command prefix was
+`LEAN_NUM_THREADS=3 WATCH_KB=8388608 perl /tmp/adder-dx/e5a/watch.pl LABEL`.
+Each peak is sampled RSS in MiB. The group includes descendants,
+and the combined column includes concurrent jobs seen by the watcher.
+The local `runs.txt` records timings in seconds. The row for the
+first Merkle attempt and its two variants used the baseline graph.
+
+| Command or label | Result | s | Process | Group | Combined |
+|---|---|---:|---:|---:|---:|
+| `b3`, intermediate `sh batch.sh b3 drawK poseidonK …` | killed, 143 | 32.7 | 8,194 | 8,197 | 9,622 |
+| `ext`, `lean --run Ext.lean` | timeout, 1 | 17.6 | 4,151 | 4,153 | 4,153 |
+| `sh batch.sh before $names` | 2 exports | 31.6 | 1,466 | 1,468 | 1,468 |
+| `sh batch.sh after $names` | 22 exports | 57.2 | 2,700 | 2,704 | 2,704 |
+| `sh merkle.sh`, baseline | layout refused | 11.0 | 1,468 | 1,470 | 1,470 |
+| `adder lean` above with `--swap 16` | layout refused | 3.6 | 694 | 694 | 694 |
+| same with `--stop-only 0` | layout refused | 3.6 | 719 | 719 | 719 |
+| `sh merkle.sh`, final | layout refused | 4.2 | 1,400 | 1,402 | 1,402 |
+| `cd formal && lake build Adder.ReadTest` | passed | 21.7 | 2,188 | 2,262 | 2,262 |
+| `make test` | 136 passed | 4.1 | 111 | 197 | 1,562 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 18 directories passed | 569.6 | 3,023 | 9,021 | 9,021 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` after `41fffdb` | byte-identical | 499.0 | 2,207 | 3,456 | 3,456 |
+| `make heldout LEAN_NUM_THREADS=3` with the list below | passed | 174.0 | 3,000 | 4,930 | 4,930 |
+
+The held-out run set
+`HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`.
+The adjacent `stark128` Makefile has no `check` target. Its probes
+were measured separately above. Summing fields 1 and 4 of lines
+containing `inputs agree` in the held-out log gives 60,826 matching
+calls including 10,809 reverts. The following are measured ratios
+from those `evmrun diff` calls, plus the separate tracked SPHINCS
+caller comparison in `target/check/examples-sphincs.log`. The
+caller run uses a layered assembly baseline and includes call
+overhead. The plain row in The bar has its own corpus.
+
+| Command | Corpus | Adder / baseline execution gas |
+|---|---|---:|
+| `make heldout` | sortQueries | 0.347 |
+| same | m31BatchInv | 0.438–0.731 |
+| same | cm31BatchInv | 0.608–0.992 |
+| same | queries | 0.338–0.374 |
+| same | draw | 0.843 |
+| same | imt-do | 0.477 |
+| same | rpow | **1.086** |
+| same | sphincs-plain-row1 | **1.193–1.744** |
+| same | sphincs-plain | **1.180–1.726** |
+| `make check` | sphincs callers, known through changed | **1.025–1.466** (changed 85,192 / 59,570) |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
