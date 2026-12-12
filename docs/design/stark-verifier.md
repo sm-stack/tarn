@@ -4084,6 +4084,36 @@ nothing about equivalence to Solidity, the correctness of the protocol,
 gas, deployment limits or a complete verifier. linearPart remains larger
 and more expensive than its baseline.
 
+### Regression checks and memory
+
+`make test` passed 134 tests (sum of the passed counts), including the
+dynamic empty lookup. All 18 directories passed `make check`. After
+artifact commit `f6e7385`, `make rerun` reproduced every tracked artifact
+byte for byte, including tariff and score. `make heldout` passed the six
+top-level Makefiles. The three STARK probes used the separate harness
+above.
+
+Sampled RSS in MiB from `/tmp/adder-dx/e3b/watch.pl` every 0.1 s with
+`LEAN_NUM_THREADS=3`. Group includes descendants, combined includes
+concurrent jobs. No kills, interruptions or memory retries. The first
+row gives column maxima for 24 development runs. Eight Lean diagnostics
+during proof development and a misquoted grep after a successful tamper
+run accounted for all nine nonzero exits. The corrected checks passed.
+
+| Command or phase | Exit | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|---:|
+| Development builds and probes | 9 nonzero | — | 2,217 | 2,220 | 4,724 |
+| `make -C tests/array regen KERNELS="tariff score"` | 0 | 39.5 | 2,165 | 2,720 | 2,720 |
+| STARK export, build, diff, cost and gen above | 0 | 34.3 | 3,546 | 3,551 | 4,721 |
+| `prove.sh proof linearPart` | 0 | 28.5 | 2,277 | 2,280 | 2,774 |
+| `prove.sh statement linearPart` | 0 | 0.8 | 1,259 | 1,262 | 1,262 |
+| `prove.sh tamper linearPart` | 0 | 3.2 | 1,502 | 1,504 | 1,504 |
+| `prove.sh` proof, statement and tamper for tableMay and rcTable | 0 | 7.6 | 1,401 | 1,406 | 2,173 |
+| `make test` | 0 | 12.5 | 798 | 884 | 2,858 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 0 | 578.8 | 3,032 | 8,413 | 8,413 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 486.8 | 2,205 | 3,656 | 3,656 |
+| `make heldout LEAN_NUM_THREADS=3` | 0 | 173.8 | 2,998 | 4,926 | 4,926 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
