@@ -5074,6 +5074,178 @@ first control. Ranges include only losing cases.
 | heldout | sphincs-plain-row1 | 1.193–1.744 |
 | heldout | sphincs-plain | 1.180–1.726 |
 
+## Branches, temporary arrays and batch inversion (e-5d, c00164b)
+
+### What the kernel checks
+
+The Reader keeps the direct `Ap` for the source equation. It can also
+emit a scheduled body. Before `arr_plain` can connect that body to
+the source, the kernel must check an equality of the two `Ap.run`
+terms for every call. The expression traversal, the choice of
+schedule and the Rust layout search are outside the trusted base.
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` are unchanged
+(`git diff 031e54a..c00164b -- formal/Adder/{Lang,Plain,Evm,Check}.lean`).
+
+* A one-sided branch can lift its loops to the enclosing frame.
+  The skipped side takes zero turns. If the test already establishes
+  that the count is zero, the count itself suffices. Otherwise
+  `maskedCount` and `replaceCount` carry the selection through the
+  count used for the index as well. The ordinary `ran` requirement
+  now applies on either path. Requirements between loops retain
+  their guard and stores keep the old array on the inactive side.
+  `GenArr` uses `knows_sound` to recover the guarded requirement on a
+  failing path and the facts common to both paths at the join.
+* A pure consumer of two different arrays can run on each side of the
+  choice. The join then selects words. In `scaled` the empty result
+  hashes one zero word and the other result hashes a separate array
+  of input length. `ReadTest.selectBuffer` also checks the case of
+  two arrays already live before the test. When a skipped loop returns
+  the original array, the schedule can use the projection directly.
+  `RefineArr` composes equalities for read-only projections on both
+  sides of a required loop. `inheritedSize_ok` uses the live region
+  and its checked capacity to bound a subsequent allocation.
+* A zero-initialized row of loop-invariant length can occupy one
+  additional region after the outer allocations. The loop carries
+  that region and clears the written indices in reverse order.
+  `eraseStep` and `eraseComm` cover repeated writes and indices outside
+  the row. `loopExc_link` relates the extra slot to a fresh row at
+  each iteration. Memory for the row is independent of the iteration
+  count. The reset stores cost gas. The ordinary region checker sees
+  every store, including those at the back edge.
+* Closed numeric expressions can reduce to a numeral by definitional
+  reduction if evaluation fails. This handles a counted power at a
+  constant argument. The source equation still has to pass.
+  A wide stack prefix can use an explicit permutation when the
+  search for an ordered prefix fails. Every emitted swap goes through
+  the existing checker.
+
+The Reader accepts more allocations than the layout supports. Scheduling
+currently handles one-sided outer branches with a passive return or a
+word-only continuation, and a single straight-line temporary zero buffer
+in a stateful loop with a literal or captured length. There is no general
+allocator for escaping rows, multiple nested buffers, or capacities
+that vary by turn. A later consumer that needs to carry two unrelated
+array bases through arbitrary further control flow can still fail.
+An exported graph alone does not certify layout.
+
+### Measured calls
+
+Run `make -C tests/array scoped` for the first two rows (solc 0.8.34,
+via IR, 500 runs, Osaka). The other rows use `bash measure.sh v2 goldilocks3`
+and `bash wide.sh` in the local `.context/heldout/stark128/e5d` directory.
+Each runs `evmrun diff` and `evmrun cost ... path:any`. The Solidity controls
+call the original field libraries with the same calldata loads and return
+the hash of the output array (solc 0.8.36, via IR, 500 runs, Cancun).
+Gas is mean execution gas. Ratios are Adder divided by the control.
+
+| Kernel and input | Calls (reverts) | Bytes Adder / solc | Gas Adder / solc | Ratio |
+|---|---:|---:|---:|---:|
+| scaled | 1,000 (136) | 147 / 450 | 584 / 1,818 | 0.321 |
+| buckets | 1,000 (100) | 147 / 398 | 1,705 / 5,226 | 0.326 |
+| Fr255 batchInvK, small | 264 (0) | 633 / 611 | 33,866 / 9,994 | 3.389 |
+| Fr255 batchInvK, wide | 256 (0) | 633 / 611 | 34,910 / 10,283 | 3.395 |
+| Fr255 batchInvK, failure | 137 (137) | 633 / 611 | 816 / 1,992 | 0.410 |
+| Goldilocks3 batchInvK, small | 264 (0) | 1,392 / 922 | 30,356 / 27,119 | 1.119 |
+| Goldilocks3 batchInvK, wide | 256 (0) | 1,392 / 922 | 31,278 / 27,943 | 1.119 |
+| Goldilocks3 batchInvK, failure | 137 (137) | 1,392 / 922 | 5,516 / 6,766 | 0.815 |
+
+All 3,314 comparisons and cost checks agree. Small inputs cover lengths
+0 through 32. Wide inputs use lengths 1 through 32 with nonzero canonical
+field values, including all three Goldilocks coefficients and the value
+one below the modulus. Failure inputs put a zero in each position for
+lengths 1 through 16 and include the rejected length 2^32. The success
+paths of both batch kernels cost more. Fr255's Lean source uses a
+255-turn binary exponentiation where the Solidity library calls the
+modexp precompile (see `Field.lean` and the `Fr255.sol` input to
+`baseline.mjs`). No breakdown of the difference is assumed.
+
+### Reproduction and proof scope
+
+In the held-out directory source `env.sh` first. For each row below,
+`bash one.sh $id` reads the original probe, exports the graph, runs
+`adder lean` with `--shapes 0 --again 0 --swap 6` and beam 6 or 4
+respectively, and generates the artifact. Check it with
+`"$L" -o ${k}Artifact.olean ${k}Artifact.lean`. Run
+`bash review.sh v2-batchInvK inheritedSize "guarded failure" aturn_fails`
+or `bash review.sh goldilocks3-batchInvK inheritedSize arevertOk aentryOk`
+for the source theorem and tamper checks. For the tracked kernels see
+`tests/array/formal/Arr/Statements.lean` and `make -C tests/array check`.
+Each source-level `Runs` theorem has only `[propext, Quot.sound]`.
+The counts use `grep -c 'decide +kernel' *BatchArtifact.lean` and
+`grep -c '^/-! Refused:' *BatchTamper.lean` with analogous globs in
+`tests/array/formal`. Times and MiB below come from the finalGen,
+finalProof and finalReview rows of `/tmp/adder-dx/e5d/runs.txt`.
+Each pair is peak process / group RSS.
+
+| id, k | Read through generation, s (MiB) | Artifact, s (MiB) | Review, s (MiB) | Decisions | Refused |
+|---|---:|---:|---:|---:|---:|
+| v2, FrBatch | 5.6 (1,413 / 1,420) | 4.4 (1,563 / 1,563) | 3.3 (1,373 / 1,380) | 141 | 139/139 |
+| goldilocks3, GoldBatch | 8.4 (1,440 / 1,446) | 8.7 (1,766 / 1,766) | 3.8 (1,402 / 1,409) | 137 | 130/130 |
+
+The proof covers return and revert in the modeled EVM relative to
+the Lean source and its hash parameter. Agreement with Solidity and
+the gas model is sampled. The theorem does not establish the correctness
+of the cryptography, actual memory availability or gas sufficiency,
+or verification of a whole proof.
+
+### Remaining probe limits
+
+Compare the earlier `stark128/e5b/after.txt` with
+`bash batch.sh final batchInvK selectorsK oodsK deepK friK verifyK entry`,
+`bash stage.sh` and `bash explain.sh` under e5d. The last script traces
+a diagnostic copy of the compiler. It is outside the proofs.
+The four-second budget is per source equation in this survey.
+A timeout leaves the equation unresolved. Body numbers below identify
+indexed counts missing a `hiBelow` proof at `Ap.checked` (word range).
+For those bodies the conditional loop requirement check passed.
+
+| Probe | Fr255 v2, before → now | Goldilocks3, before → now |
+|---|---|---|
+| batchInvK | Ap.checked → Runs | export → Runs |
+| selectorsK | Ap.checked → link timeout | no such probe |
+| oodsK | Ap.checked → link timeout | link timeout → link timeout |
+| deepK | closed power → loopId_link, word vs array and word | loopId_link → same, array turn at offsets 17540 vs 2308 |
+| friK | allocation → counts 13, 16, 17 | allocation → counts 35, 46 |
+| verifyK | closed power → counts 57, 60, 61 | allocation → counts 74, 85 |
+| entry | allocation → counts 58, 59, 62, 63 | allocation → counts 76, 86, 87 and allocation length at node 144 |
+
+The watch stopped two development builds at the process cap. The first
+Goldilocks3 scheduling proof (`g5`, 67.3 s, 8,327 / 8,332 MiB) now uses
+explicit equations for bindings and captured values. An exploratory
+`scaled` with a masked subtraction as its count (`new4`, 55.5 s,
+8,270 / 8,320 MiB) hit the cap in artifact checking. The tracked kernel
+uses the actual input length and still joins different arrays. The
+exploratory variant remains unverified. Neither stop required a higher cap.
+
+### Final regression
+
+Each top-level command ran once under `perl /tmp/adder-dx/e5d/watch.pl`
+with `LEAN_NUM_THREADS=3`. The gate rows of `runs.txt` give elapsed
+seconds and peak RSS in MiB. The highest combined reading was 9,385
+MiB during check. Rerun followed the artifact commit.
+
+| Command | Result | Seconds | Process / group MiB |
+|---|---|---:|---:|
+| `make test` | 141 passed | 14.9 | 808 / 1,416 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 18 directories passed | 587.7 | 3,040 / 9,385 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | exit 0, byte-identical | 503.8 | 2,208 / 3,549 |
+| `make heldout LEAN_NUM_THREADS=3` | 6 directories passed | 177.0 | 3,025 / 5,175 |
+
+Pass the same `HELDOUT` argument listed in e-5c-2. The six directories
+have check targets. The separate stark128 tests are above.
+Summing columns 1 and 4 of the `inputs agree` lines gives 818,592
+comparisons including 138,387 reverts across `target/check/*.log`
+and 60,826 including 10,809 reverts in `/tmp/adder-dx/e5d/gateHeldout.log`.
+These count comparisons, so the same input may occur more than once.
+The losing regression ratios from those lines match the e-5c-2 table.
+
+The array tamper run checked 1,452 refusals including 98 for scaled
+and 72 for buckets. The four new proofs account for 439 refusals,
+including a swapped branch, a missing loop requirement, a failure on
+the passing path, a length inherited from the wrong array and a stale
+region after a clearing store. Use `grep -c '^/-! Refused:' tests/array/formal/*Tamper.lean`
+and the two review commands above.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
