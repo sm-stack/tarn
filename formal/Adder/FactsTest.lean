@@ -336,6 +336,13 @@ example : (owes inside [] none [.le ⟨[(.node 1, 1), (.node 6, 1)], 0⟩ (.num 
 /-- Said of a node that is no sum: the difference, node 4. -/
 example : (owes inside [] none sumWord [.addDown 4 [(0, 1)]]).isSome = false := by decide +kernel
 
+/-! An unresolved join on a leave path may only select the same slot. -/
+abbrev joins : Ctx :=
+  ⟨Gen.ofList [.num 0, .num 1, .ite 0 1 1, .ite 0 2 1, .ite 0 2 0], 5, .nil, 0, [], []⟩
+
+example : isUnder μ joins [] 5 (.is 1) 3 = true := by decide +kernel
+example : isUnder μ joins [] 5 (.is 1) 4 = false := by decide +kernel
+
 /-! A test of an ISZERO tells of the node under it (`flip_known`). -/
 
 def flipNodes : List Node := [Node.word 0, Node.op .iszero [0], Node.op .iszero [1]]

@@ -819,3 +819,155 @@ The optimizer, exporter, trusted files and checker were unchanged.
 The hashes from `git hash-object --stdin-paths` matched the index for
 all 449 files from `git ls-files '*/artifacts/*'`. No optimizer rerun
 was performed.
+
+## Pure ranges and nested turns (e-4a, 2026-12-12)
+
+A range in `Id.run` computes a state directly. The reader used to
+unfold the implementation of the range iterator and try to read Nat
+arithmetic on its dependent pair. `forIn_id_turns` now replaces the
+iterator with `loopId` before reading the helper. The index is the
+count minus the remaining turns, just as for a range in `May`.
+`loopId_link` lifts a proof for one pure turn to the entire loop,
+including early exit. The encoding maps Boolean fields to words by
+`Bool.toNat`. The generated proof splits on these fields in the
+turn, never on the count. It checks both the initial state and how
+the caller uses the result. This supports inlined pure ranges in a
+`May` entry point. The proof search still needs the corresponding bind
+visible in the interpreter. It need not find a match behind an earlier
+exceptional bind or a kept function.
+
+Nested ranges use the array reader even with only word state.
+Each frame numbers its own variables. The parent renumbers the
+arguments and continuation of an inner loop, leaving its turn alone.
+Values captured across two boundaries go through the parent. In
+particular an outer index must be bound before entering another
+range, even when the two counts coincide. The bound on a range
+index follows from the bound on its count, so it can itself count
+an inner range. For other Nat operations the array reader uses the
+existing word bounds and the saturating subtraction rule of `Do`.
+
+`Ap.comp` emits the inner body first. Its caller can ask that the
+inner loop ran, just as the main graph can ask that the outer loop
+ran. `ransOk` checks each such reference against the nodes in its
+own frame. On failure the proof uses the static word count of the
+frame and the first failure in requirement order. Only success needs
+the values of its outputs. A loop that can fail must be unconditional
+in its frame. The reader still refuses a fresh mutable allocation
+inside a turn.
+
+`cd formal && lake build Adder.ReadTest Adder.FactsTest` covers
+`nestedFor`, `firstResult` (Boolean state and break), `passesResult`
+(a triangular pure loop followed by a second range) and `rows`
+(equal counts, an array update, two breaks and an inner throw).
+The four outcome guards require exactly `[propext, Quot.sound]`.
+Two hand checks of `isUnder` exercise a leave with an unresolved
+choice. `agrees_sound` allows a join when both children denote
+the requested slot. The search divides its budget between children
+to bound work even on a graph with shared subexpressions.
+
+### The point lookup
+
+The local working directory `H=.context/heldout/stwo/e4` imports
+the port's modules read-only. In the commands below `ROOT` and
+`H` are exported absolute paths and `P=$H/../port`. The watch used
+`LEAN_NUM_THREADS=3`. From the root, the watched shell ran
+
+```sh
+. "$H/env.sh"
+"$L" Double.lean
+sh probe.sh pointMay
+"$ROOT/target/release/adder" lean pointMay.graph . pointMay
+for step in gen proof statement tamper; do sh prove.sh "$step" pointMay; done
+sh prepare.sh
+sh measure.sh pointMay
+```
+
+The two additional wrappers of `repeatedDoubleXQM31` and
+`canonicCosetVanishing` both passed the outcome check with
+`[propext, Quot.sound]`. The point graph has 93 lines.
+`StatementpointMay.lean` checks
+`Probe.pointMay_bytecode (cd : Call) : Runs cd ArtifactpointMay.code (.of (pointMay (cd 4)))`
+with exactly the same axioms. The artifact has 58 kernel decisions
+and all 45 tamper cases were rejected (`grep -c 'decide +kernel'`
+on the two generated files and Lean on each). Both ROM reads use
+the guarded rule. The last index-bound change left the exported
+graph identical by `cmp`. The proof and measurements were repeated
+against that graph.
+
+| Runtime | Bytes | Mean gas | Adder / solc |
+|---|---:|---:|---:|
+| CircleDomain adapter, solc 0.8.36 via IR, 500 runs, Cancun | 1,360 | 2,333 | |
+| Adder | 1,301 | 2,926 | **1.254** |
+
+`measure.sh` ran `evmrun diff pointMay.base.hex pointMay.hex 0 0 00000000 in:point.txt`
+and `evmrun cost pointMay.hex pointMay.gas 0 0 00000000 in:point.txt path:any`.
+All 3,321 calls agreed, none reverted, and every call matched its
+modelled price. The sample covered all six ways through the loop
+in 25,459 turns. No call took exactly the model's 472 gas scenario
+(one turn on the costlier path). The theorem covers every call in
+the Lean model. Solidity equivalence and gas are measured only.
+It makes no claim about protocol soundness or a whole verifier.
+
+### Which diagnostics moved
+
+The e-1 list of 17 nested and 11 range cases was the subset whose
+diagnostic **changed in e-1**. The same two errors were already
+present for another 32 probes. These are variant counts, not counts
+of independent algorithms. The rerun used both groups, plus
+`boundaries` separately. From the root with the variables above,
+the two lists and watched commands were
+
+```sh
+for t in moved same; do
+  case "$t" in moved) f=cohort;; same) f=other;; esac
+  awk -F '\t' -v t="$t" '$1==t && ($5=="nested" || $5=="range"){print $2,$3,$5}' \
+    .context/heldout/track-a/e1/results.tsv > "$H/$f.txt"
+done
+cd "$H"
+sh batch.sh $(cut -d' ' -f1 cohort.txt) boundaries
+sh batch.sh $(cut -d' ' -f1 other.txt)
+```
+
+The local script took copies of the existing `Test*.lean` files,
+set `adder.kernelSeconds` to 7 per equation, printed outcome axioms,
+and ran the export with `lean --run`. A successful log starts with
+the axiom line. `tail -n+2 "$k.log" | wc -l` counts the graph lines.
+Batch exit status alone does not imply that any individual probe passed.
+
+| e-1 group | Probes | Export | Allocation in turn | `Ap.checked` | Other error | Timed out |
+|---|---:|---:|---:|---:|---:|---:|
+| Changed to nested | 17 | 4 | 5 | 5 | 1 | 2 |
+| Changed to range | 11 | 0 | 1 | 3 | 4 | 3 |
+| Already nested | 24 | 6 | 9 | 5 | 2 | 2 |
+| Already range | 8 | 2 | 0 | 0 | 6 | 0 |
+
+All twelve exports reported `[propext, Quot.sound]`.
+
+| Probe variants | Graph lines each |
+|---|---:|
+| `foldStep2C`, `foldStep2M` | 1,145 |
+| `foldStep3C`, `foldStep3M` | 2,269 |
+| `lineStep2C`, `lineStep2M` | 1,125 |
+| `lineStep3C`, `lineStep3M` | 2,282 |
+| `externalLinearK` | 886 |
+| `externalLinearInvK` | 1,349 |
+| `pointMay`, `pointW` | 93 |
+
+`friTree`, `subsets` and `evalLineM` reached `Ap.checked` and
+failed. `inplace` reached a kernel type mismatch in its link.
+`keptPoint` needs the pure loop behind a kept call. The timed-out
+equations were positions C/M/W, foldStep2W, foldStep3W, evaluator,
+keptLinear and, outside the table, boundaries. They are inconclusive.
+In an earlier 25-second diagnostic before fixing outer indices,
+both external linear probes and boundaries also timed out.
+
+Running `"$ROOT/target/release/adder" lean "$k.graph" . "$k"`
+on each external linear graph failed at the explicit nested range
+refusal in `src/codegen/structured.rs`. The final graphs matched
+the inputs to those runs by `cmp`. An inner loop needs a layout
+that carries its parent's stack and live regions through its own
+head, exits and continuation. `GenArr` also requires `plainAsks`
+inside a turn and would have to carry a failing inner loop's
+`ran` evidence. These are separate work for e-4b. No nested
+bytecode, tamper or gas result is claimed here. The optimizer,
+`GenArr`, `Lang`, `Plain`, `Evm` and `Check` are unchanged.

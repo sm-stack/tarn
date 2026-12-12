@@ -1131,10 +1131,61 @@ def nestedFor (n m : Nat) : May (List Nat) := do
       acc := wadd acc 1
   return [acc]
 
-/-- error: the reader cannot read a loop: it is inside a loop's body: put it in a function the body calls
-(`plain_fn`) -/
-#guard_msgs (whitespace := lax) in
 plain_kernel nestedFor
+
+/-- info: 'Adder.ReadTest.nestedFor.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms nestedFor.outcome
+
+def firstHit (x : Nat) : Nat := Id.run do
+  let mut hit := false
+  let mut sum := 0
+  for i in [0:8] do
+    if i = x then break
+    if !hit then
+      sum := wadd x i
+      hit := true
+    else
+      sum := wadd sum i
+  return sum
+
+def firstResult (x : Nat) : May (List Nat) := do return [firstHit x]
+
+plain_kernel firstResult
+/-- info: 'Adder.ReadTest.firstResult.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms firstResult.outcome
+
+/-- A nested pure range, followed by another using its result. -/
+def passes (x : Nat) : Nat := Id.run do
+  let mut acc := 0
+  for i in [0:4] do
+    for j in [0:i] do
+      acc := wadd (wadd i x) (wadd j acc)
+  for _ in [0:x] do acc := wadd acc x
+  return acc
+
+def passesResult (x : Nat) : May (List Nat) := do return [passes x]
+
+plain_kernel passesResult
+/-- info: 'Adder.ReadTest.passesResult.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms passesResult.outcome
+
+def rows (n x : Nat) : May (List Nat) := do
+  let mut a := Array.replicate 4 x
+  for i in [0:4] do
+    for j in [0:4] do
+      if j = n then break
+      if a[i]! = 7 then throw [2]
+      a := a.set! i (wadd a[i]! (wadd j x))
+    if a[i]! = 3 then break
+  return [a[0]!, a[3]!]
+
+plain_kernel rows
+/-- info: 'Adder.ReadTest.rows.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms rows.outcome
 
 /-! ### A function that keeps an array -/
 
@@ -1242,12 +1293,11 @@ def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := do
       a := a.set! i lim
   return [a.size]
 
-/-- error: the reader read Adder.ReadTest.filledIf as a body that does not pass `Ap.checked` (DoArr.lean). A function
-that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
-outside every `if`, `for` and function, its length below 2^256 by a requirement before it
-(`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for`
-only where the `for` is outside every `if`; and a `for` that reads its `i`
-has a count so bounded -/
+/-- error: the reader read Adder.ReadTest.filledIf as a body that does not pass `Ap.checked` (DoArr.lean). Check for unsupported
+field arithmetic or unbounded Nat arithmetic. Allocate an array (`Array.replicate`)
+outside branches, loops and kept functions, its length below 2^256 by a requirement
+before it (`if n ≥ 2 ^ 32 then throw ...`). Keep loops that can raise outside branches and kept
+functions. A `for` that reads its `i` needs a count so bounded -/
 #guard_msgs (whitespace := lax) in
 plain_kernel filledIf
 
@@ -1258,13 +1308,8 @@ def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
     a := Array.replicate i 0
   return [a.size]
 
-/-- error: the reader read Adder.ReadTest.madeIn as a body that does not pass `Ap.checked` (DoArr.lean). A function
-that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
-outside every `if`, `for` and function, its length below 2^256 by a requirement before it
-(`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for`
-only where the `for` is outside every `if`; and a `for` that reads its `i`
-has a count so bounded -/
-#guard_msgs (whitespace := lax) in
+/-- error: the reader cannot allocate a mutable array inside a loop -/
+#guard_msgs in
 plain_kernel madeIn
 
 /-- A dynamic loop is behind a bind in the caller. Its result cannot be

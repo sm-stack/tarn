@@ -520,11 +520,41 @@ theorem known_cons {cd : Call} {env : Env} {body : List Node} {x : Nat} {b : Boo
     (h : Chosen (den μ cd Lb env body x) b) (hK : Known μ cd Lb env body K) :
     Known μ cd Lb env body ((x, b) :: K) := ⟨h, hK⟩
 
+/-- A join with identical results on every path needs no test. Split
+    the search budget between children to bound work on shared DAGs. -/
+def agrees (c : Ctx) (x : Nat) : Nat → Nat → Bool
+  | 0, o => x == o
+  | f+1, o => x == o || match c.node o with
+    | some (.ite t a b) => decide (t < o ∧ a < o ∧ b < o) &&
+        agrees c x (f / 2) a && agrees c x (f / 2) b
+    | _ => false
+termination_by f _ => f
+decreasing_by all_goals omega
+
+theorem agrees_sound {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c)
+    {env : Env} (x : Nat) : ∀ f o, agrees c x f o = true →
+    den μ cd Lb env body x = den μ cd Lb env body o
+  | 0, o, h => by simp [agrees] at h; rw [h]
+  | f+1, o, h => by
+    rw [agrees, Bool.or_eq_true] at h
+    rcases h with he | h
+    · rw [eq_of_beq he]
+    split at h
+    · rename_i t a b hn
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [den_ite μ cd Lb env body (ctx_node hc hn) h.1.1.1 h.1.1.2.1 h.1.1.2.2]
+      split
+      · exact agrees_sound hc x (f / 2) b h.2
+      · exact agrees_sound hc x (f / 2) a h.1.2
+    · cases h
+termination_by f _ _ => f
+decreasing_by all_goals omega
+
 /-- A slot holds node `o` on a path that knows `K`: a node that is the
     same there, or exactly what `o` is there. -/
 def isUnder (μ : Nat) (c : Ctx) (K : List (Nat × Bool)) (fuel : Nat) (l : Tag) (o : Nat) : Bool :=
   match l with
-  | .is x => under c K fuel x == under c K fuel o
+  | .is x => under c K fuel x == under c K fuel o || agrees c (under c K fuel x) fuel (under c K fuel o)
   | _ => exactIs μ c l (under c K fuel o)
 
 theorem isUnder_sound [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc : CtxOk body c) {env : Env}
@@ -537,10 +567,12 @@ theorem isUnder_sound [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc 
   unfold isUnder at h
   split at h
   · rename_i x
-    have hx : under c K fuel x = under c K fuel o := by simpa using h
     obtain ⟨hval, hlt⟩ := hl
     refine ⟨?_, hlt⟩
-    rw [hval, ← under_sound hc hK fuel x, hx, under_sound hc hK]
+    rw [hval, ← under_sound hc hK fuel x, ← under_sound hc hK fuel o]
+    rcases Bool.or_eq_true_iff.mp h with he | he
+    · rw [eq_of_beq he]
+    · exact agrees_sound hc _ _ _ he
   all_goals exact hexact h
 
 /-- A slot of the exit's state, `e`, against the slot `l` of a state the

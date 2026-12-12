@@ -12,9 +12,9 @@ both. Each variable is named by the number the reader gave it.
 
 What it does not do: field arithmetic and a hash of bytes of words are
 not read here (`ecomp` refuses them); a function a body calls asks
-nothing; a `for` whose turn asks stands outside every `if`, `for` and
-function, and its turn asks only of nodes; a new array
-stands outside every `if`, `for` and function, and its length must have
+nothing. A loop that can fail must be unconditional in its frame. Its
+turn may ask that an inner loop ran. A new array likewise needs an
+unconditional binding, and its length must have
 a bound below 2^256 by a requirement before it; a `for` that reads its
 `i` has a count with such a bound.
 -/
@@ -36,6 +36,7 @@ inductive WOp where
   | alen (a : Nat)
   | ahash (a : Nat) (s c : E) (w : Nat)
   | idx (x : Nat)
+  | nat (o : NOp) (a b : E)
 
 /-- What an array is bound to. -/
 inductive AOp where
@@ -89,6 +90,7 @@ def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → N
   | .aget a i, c, ac, r => (aval ac a)[i.den μ cd c r]!
   | .alen a, _, ac, _ => (aval ac a).size
   | .ahash a s n w, c, ac, r => keccakBytes cd (arrBytes (aval ac a) (s.den μ cd c r) (n.den μ cd c r) w)
+  | .nat o a b, c, _, r => o.den (a.den μ cd c r) (b.den μ cd c r)
   | .idx x, c, _, r => val c x - r
 
 def AOp.den (μ : Nat) (cd : Call) : AOp → Trie Nat → Trie (Array Nat) → Nat → Array Nat
@@ -340,7 +342,7 @@ def vcomp : List Val → Trie Nat → Trie Nat → Nat → Nat → VC
 
 /-- A word's binding as nodes. The `i` of a `for` is read where `cnt`
     names the variable that holds its count. -/
-def wcomp (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WOp → EC
+def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WOp → EC
   | .of e => ecomp e ci sz n
   | .aget a i =>
     let ri := ecomp i ci sz n
@@ -358,6 +360,9 @@ def wcomp (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WOp → EC
     | some x => ⟨rs.ok && rc.ok, n + rs.nodes.length + rc.nodes.length,
         rs.nodes ++ (rc.nodes ++ [.hashOf [.arr x rs.at_ rc.at_ w]])⟩
     | none => ⟨false, n, []⟩
+  | .nat o a b =>
+    let rc := ecomp (natE o false a b) ci sz n
+    { rc with ok := natOk o false a b B [] && rc.ok }
   | .idx x =>
     match ci.get x with
     | some i => ⟨decide (cnt = some x), n + 1, [.wvar sz, .op .sub [i, n]]⟩
@@ -389,6 +394,8 @@ def acomp (top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp → 
 
 def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .of e => e.hi B
+  | .nat o a b => some (natHi o a b B)
+  | .alen _ | .idx _ => some (W - 1)
   | _ => none
 
 /-- How many words kinds name, and how many arrays. -/
@@ -448,11 +455,6 @@ def AReq.req (q : AReq) : Kernel.Req :=
   | none => .nonzero q.k q.data []
   | some _ => .ran q.k
 
-/-- No requirement is of a loop. -/
-def allNz : List AReq → Bool
-  | [] => true
-  | q :: l => q.run.isNone && allNz l
-
 /-- Each requirement of a loop names a node of that loop. -/
 def ransOk (g : List Kernel.Node) : List AReq → Bool
   | [] => true
@@ -496,7 +498,7 @@ def loopWitness (ks : List Bool) (node : Kernel.Out → Kernel.Node) : List Kern
   if ks.isEmpty then [node (.word 0)] else []
 
 /-- `gd`: the tests of the `if`s around, the innermost first, each with
-    the side this is on. `top`: outside every `if`, `for` and function.
+    the side this is on. `top`: unconditional in the main body or a turn.
     `cnt`: the variable that holds the count of the `for` this is a turn
     of, where it reads its `i`. `B`: what bounds the variables. `tp`:
     every variable bound so far is below it. `nb`: the number of the next
@@ -507,14 +509,14 @@ def loopWitness (ks : List Bool) (node : Kernel.Out → Kernel.Node) : List Kern
     (`gcomp`), and a bound is learned only from one outside every `if`. A
     `for` whose turn asks is a loop that may fail: its body has the
     turn's requirements, and the kernel asks that it ran, outside every
-    `if`, `for` and function. -/
+    `if` and kept function. -/
 def Ap.comp (fm : FnTable) :
     Ap → List (Nat × Bool) → Bool → Option Nat → Trie Nat → Nat → Nat → Trie Nat → Trie Nat → Nat → Nat → AFlat
   | .ret vals, _, _, _, _, _, _, ci, ai, sz, n =>
     let rv := vcomp vals ci ai sz n
     ⟨rv.ok, rv.nodes, [], [], rv.ws, rv.as⟩
   | .word d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
-    let ro := wcomp cnt ci ai sz n o
+    let ro := wcomp B cnt ci ai sz n o
     let f := rest.comp fm gd top cnt (bput B d (o.hi B)) (d + 1) nb (ci.put (d + 1) d ro.at_) ai sz (n + ro.nodes.length)
     ⟨decide (tp ≤ d) && ro.ok && f.ok, ro.nodes ++ f.nodes, f.bodies, f.reqs, f.ws, f.as⟩
   | .arr d o rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
@@ -552,7 +554,7 @@ def Ap.comp (fm : FnTable) :
     let pb := bindI ks 0 (List.range' 0 (nF ks)) (List.range' nW (nT ks))
       (puts .nil ks.length (List.range' (nF ks) cws.length),
         puts .nil (ks.length + cws.length) (List.range' (nW + nT ks) ca.length))
-    let fb := body.comp fm [] false (cond wc (some (ks.length + cw.length)) none) .nil
+    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) .nil
       (ks.length + cws.length + ca.length) nb pb.1 pb.2 nW (nW + nA)
     let bd : Kernel.Body :=
       ⟨prelude nW nA ++ fb.nodes, fb.ws.tail ++ List.range' (nF ks) cws.length,
@@ -566,7 +568,7 @@ def Ap.comp (fm : FnTable) :
     let ask : List AReq :=
       cond fb.reqs.isEmpty [] [⟨n4, [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
     ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&
-        (allNz fb.reqs && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
+        (ransOk bd.nodes fb.reqs && decide (fb.ws.tail.length = nF ks) && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,
       rc.nodes ++ (ri.nodes ++ (rw.nodes ++
         (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.word j)) ++

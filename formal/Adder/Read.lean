@@ -88,8 +88,8 @@ the checker of the code forgets one that a loop or a call does not take.
 A `for` over `[0:8]`, its count written out, is read like one over
 `[0:n]`, and `keccakOf` like anywhere.
 Not read of such a function: field arithmetic,
-Nat's arithmetic but the `i` of a `for`, a new mutable array in a loop or a
-function, a `throw` in a function another calls, in a `for` on a side
+Nat arithmetic without a word bound, a new mutable array in a branch, loop or
+kept function, a `throw` in a function another calls, in a `for` on a side
 of an `if`, or as all a side of an `if` does after it binds, a call in
 a side of an `if`, an array a function takes and does not return, and
 `plain_kernel f called`. A `throw` in a turn of a `for`, under its
@@ -99,7 +99,7 @@ An array loop with no assignments has state `PUnit`. It gives no results,
 so a projection of a carried word names the loop for that requirement.
 
 `for i in [0:n]` in such a function is a loop of the kernel: `counted`
-writes the function once more with each `for` as `loopExc` of its body
+writes each range as `loopExc` for May or `loopId` for Id
 (`f.counted`, and `f.counted.same` by `forIn_turns` of `For.lean`), that
 one is read, and the theorems state `f`. The state is what the body
 assigns; an `if` in the body joins; `i` is the count less the turns left,
@@ -107,8 +107,8 @@ and `n - i` the turns left. A body with `break` or `throw` is read as a
 `fore` (`Do.lean`): each is an end of the turn under the `if`s around it,
 and where one side of an `if` ends the turn and the other goes on, what
 follows the `if` is read as that side's. An `if` with a call on each side
-is two calls and a choice of what they give. Not read: a `for` inside a
-`for`, a `for` unrolled, and a word-only `for` that may leave with no state.
+is two calls and a choice of what they give. Nested ranges use separate
+frames. A pure loop's Boolean fields become words by `loopId_link`.
 
 A function marked `plain_fn` that loops a count given it, where every
 place it is called gives a count with a bound the reader knows (a mask, a
@@ -517,12 +517,12 @@ def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
     an array of numbers, or a tuple of them. -/
 partial def kindsOf (type : Expr) : MetaM (Array Bool) := do
   let type ← whnf type
-  if type.isConstOf ``Nat then return #[false]
+  if type.isConstOf ``Nat || type.isConstOf ``Bool then return #[false]
   if isArr type then return #[true]
   if type.isConstOf ``PUnit then return #[]
   if let .app (.app (.const ``Prod _) first) rest := type then
     let first ← whnf first
-    if first.isConstOf ``Nat || isArr first then
+    if first.isConstOf ``Nat || first.isConstOf ``Bool || isArr first then
       let ks ← kindsOf rest
       unless ks.isEmpty do return #[isArr first] ++ ks
   throwError "the reader cannot read {type}: what a function that keeps arrays passes on is a number, {""
@@ -633,6 +633,24 @@ def natEq? (p : Expr) : MetaM (Option (Expr × Expr)) := do
     return some (a.appFn!.appArg!, a.appArg!)
   return none
 
+/-- A nested step owns its slots. Only the arguments and continuation
+    of its loop are in the enclosing frame. -/
+partial def renumberFrame (to : Nat → Nat) (e : Expr) : Expr :=
+  e.replace fun x =>
+    if x.isAppOfArity ``Ap.loop 9 then
+      some (mkAppN x.getAppFn (x.getAppArgs.mapIdx fun i a => if i == 6 then a else renumberFrame to a))
+    else match var? x, varNo? x with
+    | some n, _ => some (mkApp (mkConst ``E.var) (mkRawNatLit (to n)))
+    | _, some n => some (varNo (to n))
+    | _, _ => none
+
+/-- A pure turn has no error alternative. -/
+def turnResult (v : Expr) : Expr :=
+  if v.isAppOf ``ForInStep.done || v.isAppOf ``ForInStep.yield || v.isAppOf ``stepOf then
+    mkApp3 (mkConst ``Except.ok [0,0]) (mkApp (mkConst ``List [0]) (mkConst ``Nat))
+      (mkApp (mkConst ``ForInStep [0]) (v.getArg! 0)) v
+  else v
+
 mutual
 
 /-- What `e` is, once nothing more can be done at its head: a term that is
@@ -671,6 +689,8 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       -- The turns left as `counted` writes them: no more than the count.
       if name == ``Min.min && args.size == 4 && (← get).counts.isSome then return e.instantiateRev env
       -- A `for` over a range, which `counted` wrote as `loopExc`.
+      if name == ``loopId && args.size == 4 && (← get).arr then
+        return (← aloop env #[args[0]!, args[2]!, args[3]!, args[1]!] (mkApp (mkConst ``List [0]) (mkConst ``Nat))).appArg!
       if name == ``loopExc && args.size == 5 && (← get).arr then
         return ← aloop env #[args[1]!, args[3]!, args[4]!, args[2]!] args[0]!
       -- One that may break or raise is a loop whatever its count.
@@ -695,6 +715,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
         let type ← whnf (args[0]!.instantiateRev env)
         if type.isConstOf ``Outcome then return ← choice env args
         if type.isAppOf ``Except then return ← mayIf env args
+        if type.isAppOf ``ForInStep && (← get).arr then return (← mayIf env args).appArg!
         -- A pure choice of words. Catch the test before unfolding Nat.decEq.
         if type.isConstOf ``Nat then
           if let some (a, b) ← natEq? (args[1]!.instantiateRev env) then
@@ -832,6 +853,11 @@ partial def test (p : Expr) : ReadM Expr := do
     unless (← whnf (← inferType a)).isConstOf ``Nat do refuse p how
     return mkApp2 (mkConst ctor) (← nat #[] a).1 (← nat #[] b).1
   let args := p.getAppArgs
+  if p.isAppOfArity ``Eq 3 && args[0]!.isConstOf ``Bool && args[2]!.isConstOf ``Bool.true &&
+      (args[1]!.isMVar || args[1]!.isAppOf ``Bool.not) then
+    let neg := args[1]!.isAppOf ``Bool.not
+    return mkApp2 (mkConst ``Cnd.eq) (← nat #[] (if neg then args[1]!.appArg! else args[1]!)).1
+      (mkApp (mkConst ``E.num) (mkRawNatLit (if neg then 0 else 1)))
   if p.isAppOfArity ``Not 1 then return mkApp (mkConst ``Cnd.not) (← test p.appArg!)
   if p.isAppOfArity ``Or 2 then return mkApp2 (mkConst ``Cnd.or) (← test args[0]!) (← test args[1]!)
   if p.isAppOfArity ``And 2 then return mkApp2 (mkConst ``Cnd.and) (← test args[0]!) (← test args[1]!)
@@ -864,6 +890,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
   let v ← head env e
   -- A side with nothing not known in it is Lean's to work out.
   let v ← if v.hasExprMVar then pure v else whnf v
+  let v := turnResult v
   let mut (raised, rest, outs, turn) := (none, none, #[], none)
   if let some data ← thrown v then raised := some data
   else if v.getAppFn.isMVar && (← get).later.contains v.getAppFn.mvarId! then
@@ -1151,6 +1178,8 @@ partial def bindAll (type : Expr) (args : Array Expr) : ReadM (Array Expr) := do
 /-- A number as an `E`, and whether it is a field element. -/
 partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
   let v ← head env e
+  if v.isConstOf ``Bool.true || v.isConstOf ``Bool.false then
+    return (mkApp (mkConst ``E.num) (mkRawNatLit (if v.isConstOf ``Bool.true then 1 else 0)), false)
   -- Nat's own `+`, `*` or `-`: a binding of a `do` function, which `Dp.fits`
   -- holds to the word's operation by a bound.
   if let some op := naturalOp v then
@@ -1165,7 +1194,7 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       let st ← get
       let index := op == ``NOp.sub && b == turnsLeft && st.counts.isSome &&
         (var? a).any fun n => n ≥ carriedFrom && st.carried[n - carriedFrom]? == st.counts
-      -- Of a function that keeps arrays, that `i` alone: a `WOp`.
+      -- In an Ap, distinguish the range index from bounded Nat operations.
       if st.arr then
         -- A count that is written out is taken along as the count is.
         if op == ``NOp.sub && b == turnsLeft && st.counts == some a && (num? a).isSome then
@@ -1173,9 +1202,7 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
           if slot == st.carried.size then modify fun s => { s with carried := s.carried.push a }
           modify fun s => { s with indexed := true }
           return (← wbind (mkApp (mkConst ``WOp.idx) (varNo (carriedFrom + slot))), false)
-        unless index do
-          throwError "the reader cannot read {shown} in a function that keeps arrays: Nat's own arithmetic is read {""
-            }there only as the `i` of a `for i in [0:n]`. Write `wadd`, `wmul` or `wsub`"
+        unless index do return (← wbind (mkApp3 (mkConst ``WOp.nat) (mkConst op) a b), false)
         modify fun s => { s with indexed := true }
         return (← wbind (mkApp (mkConst ``WOp.idx) (varNo ((var? a).getD 0))), false)
       if (← get).level > 0 && !index then
@@ -1257,6 +1284,9 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     -- From outside the loop whose body this is: the body takes it along.
     -- Whether as a residue or as the word it is, is settled once the body
     -- is read; until then it counts as a field element.
+    -- A grandparent slot is named by its origin until the parent
+    -- captures it. Local slot numbers coincide across frames.
+    let x := if level + 1 < (← get).level then v else x
     let at_ ← match (← get).carried.idxOf? x with
       | some i => pure i
       | none => modifyGet fun s => (s.carried.size, { s with carried := s.carried.push x })
@@ -1334,6 +1364,8 @@ partial def arrv (env : Array Expr) (e : Expr) : ReadM Expr := do
     modify fun s => { s with items := s.items.push (.aop o), depth := d + 1 }
     newArr d
   if v.isAppOfArity ``Array.replicate 3 then
+    if (← get).level > 0 then
+      throwError "the reader cannot allocate a mutable array inside a loop"
     let n := (← nat #[] (v.getArg! 1)).1
     let x := (← nat #[] (v.getArg! 2)).1
     return ← bound (mkApp2 (mkConst ``AOp.anew) n x)
@@ -1379,7 +1411,6 @@ partial def vals (ks : List Bool) (env : Array Expr) (e : Expr) : ReadM (Array E
     last of the words where the turn reads its `i`. -/
 partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM Expr := do
   let fail {α : Type} (why : String) : ReadM α := throwError "the reader cannot read a loop: {why}"
-  if (← get).level > 0 then fail "it is inside a loop's body: put it in a function the body calls (`plain_fn`)"
   let count := (← nat env args[1]!).1
   let stateType ← whnf (args[0]!.instantiateRev env)
   let ks ← kindsOf stateType
@@ -1389,7 +1420,11 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
   -- Every array that stands is taken along, read by the turn or not:
   -- the code keeps what it knows of a region through a loop only so.
   let kept := outer.live.filter fun j => !starts.any fun v => v.isAppOf ``Val.a && varNo? v.appArg! == some j
-  set { outer with items := #[], depth := k, level := 1, side := false, carried := #[], acarried := kept, chosen := #[],
+  -- Translate inherited array slots through the immediate parent.
+  let aatoms := outer.aatoms.fold (fun m id (j,l) =>
+    if l < outer.level then m.insert id (acarriedFrom + outer.acarried.idxOf j, outer.level)
+    else m) outer.aatoms
+  set { outer with items := #[], depth := k, level := outer.level + 1, side := false, carried := #[], aatoms, acarried := kept, chosen := #[],
                    stops := none, counts := some count, exits := true, indexed := false, live := #[], tables := #[] }
   let mut state := #[]
   for i in [:k] do
@@ -1398,6 +1433,7 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
   let v ← head #[] (mkApp2 (args[3]!.instantiateRev env) (← newAtom turnsLeft false) (mixed ks state))
   -- After the last check, `pure (.yield ())` can be entirely known.
   let v ← if v.hasExprMVar then pure v else whnf v
+  let v := turnResult v
   unless v.isAppOfArity ``Except.ok 3 do
     fail "a turn of a `for` ends in the next state or in `break`: this one raises wherever it goes"
   let mut mark := mkApp (mkConst ``E.num) (mkRawNatLit 0)
@@ -1410,10 +1446,6 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
       else unless info.name == ``ForInStep.yield do fail "a turn of a `for` ends in the next state or in `break`"
       vals ks.toList #[] next.appArg!
   let inner ← get
-  for item in inner.items do
-    if item matches .afor .. then
-      fail <| "a turn of a `for` of a function that keeps arrays binds, calls, raises and joins the sides of " ++
-        "an `if`: a loop inside it is one in a function it calls"
   -- The words taken from outside, the count last where the turn reads its `i`.
   let wc := inner.indexed
   let all := (List.range inner.carried.size).toArray
@@ -1429,18 +1461,14 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
     if n ≥ acarriedFrom then k + nw + (n - acarriedFrom)
     else if n ≥ carriedFrom then k + (order.idxOf? (n - carriedFrom)).getD 0
     else if n ≥ k then n + nw + na else n
-  let renumber (e : Expr) : Expr := e.replace fun x =>
-    match var? x, varNo? x with
-    | some n, _ => some (mkApp (mkConst ``E.var) (mkRawNatLit (to n)))
-    | _, some n => some (varNo (to n))
-    | _, _ => none
-  let body := renumber (← assembleAp inner.items k (← apRet (#[valW mark] ++ nexts)))
+  let body := renumberFrame to (← assembleAp inner.items k (← apRet (#[valW mark] ++ nexts)))
   let at_ := outer.depth
   let cw := if witness then #[count] else (if wc then order.pop else order).map (inner.carried[·]!)
   set { outer with atoms := inner.atoms, aatoms := outer.aatoms.fold (fun all m v => all.insert m v) inner.aatoms,
-                   later := inner.later, afns := inner.afns, natural := inner.natural, names := inner.names,
-                   items := outer.items.push (.afor count ks starts cw wc (inner.acarried.map varNo) body at_),
-                   depth := at_ + k, live := kept }
+                   later := inner.later, afns := inner.afns, natural := inner.natural, names := inner.names }
+  let cw ← cw.mapM fun x => if x.isMVar then do pure (← nat #[] x).1 else pure x
+  modify fun s => { s with items := outer.items.push (.afor count ks starts cw wc (inner.acarried.map varNo) body at_),
+                           depth := at_ + k, live := kept }
   let mut ended := #[]
   for i in [:k] do
     ended := ended.push (← if ks[i]! then newArr (at_ + i)
@@ -1956,6 +1984,8 @@ theorem bindIf {α β : Type} (p : Prop) [Decidable p] (a b : May α) (k : α �
     (if p then a else b) >>= k = (if p then a >>= k else b >>= k) := by
   split <;> rfl
 
+theorem idBind {α β : Type} (x : Id α) (k : α → Id β) : x >>= k = k x := rfl
+
 theorem chooseEq (x y a b : Nat) :
     (if x = y then a else b) = choose (weq x y) a b := by
   by_cases h : x = y <;> simp [choose, weq, h]
@@ -1966,7 +1996,7 @@ theorem chooseEq (x y a b : Nat) :
 def inlineLink (rhs : Expr) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
-  for lemma in [``bind_assoc, ``pure_bind, ``bindIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq] do
+  for lemma in [``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq] do
     rules ← rules.addConst lemma
   let mut todo := rhs.getUsedConstants
   let mut seen : NameSet := {}
@@ -1985,6 +2015,71 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
   let (r, _) ← Meta.simp rhs ctx
   mkEqSymm (← r.getProof)
 
+theorem encStepIf {σ τ : Type} (enc : σ → τ) (p : Prop) [Decidable p] (a b : ForInStep σ) :
+    encStep enc (if p then a else b : Id (ForInStep σ)) = if p then encStep enc a else encStep enc b := by
+  split <;> rfl
+
+/-- Encode just the Boolean fields. Projections preserve sharing of the
+    original loop in the continuation. -/
+partial def encodeState (s : Expr) : MetaM Expr := do
+  let t ← whnf (← inferType s)
+  if t.isConstOf ``Bool then return ← mkAppM ``Bool.toNat #[s]
+  if t.isAppOf ``Prod then
+    return ← mkAppM ``Prod.mk #[← encodeState (mkProj ``Prod 0 s), ← encodeState (mkProj ``Prod 1 s)]
+  return s
+
+mutual
+
+/-- Check a single turn, by cases on the Boolean fields of the source
+    state. Push the encoding through the source's choices only. -/
+partial def linkTurn (goal : MVarId) (fields : List Expr) : MetaM Unit := goal.withContext do
+  if let x :: xs := fields then
+    let t ← whnf (← inferType x)
+    if t.isAppOf ``Prod || t.isConstOf ``Bool then
+      for sub in ← goal.cases x.fvarId! do
+        linkTurn sub.mvarId (sub.fields.toList ++ xs.map sub.subst.apply)
+    else linkTurn goal xs
+  else
+    let some (_, lhs, rhs) := (← goal.getType).eq? | throwError "expected a turn equation"
+    let rules ← ({} : SimpTheorems).addConst ``encStepIf
+    let (r, _) ← Meta.simp rhs (← Simp.mkContext (simpTheorems := #[rules]))
+    goal.assign (← mkEqTrans (← linkPure lhs r.expr #[]) (← mkEqSymm (← r.getProof)))
+
+/-- Match the pure loop in the source to the exceptional loop in the
+    interpreter. The kernel checks the initial state and continuation as
+    well as the turn equation. -/
+partial def linkPure (lhs src : Expr) (seen : Array Expr) : MetaM Expr := do
+  let fresh := fun (x : Expr) => x.isAppOfArity ``loopId 4 && !x.hasLooseBVars && !seen.contains x
+  let some loop := src.find? fresh | return ← mkEqRefl src
+  -- An earlier loop can supply the count or initial state.
+  let mut loop := loop
+  while let some earlier := ((loop.getArg! 2).find? fresh).orElse (fun _ => loop.appArg!.find? fresh) do
+    loop := earlier
+  let b ← withCanUnfoldPred (fun _ c => pure (c.name != ``Except.bind)) (whnf lhs)
+  unless b.isAppOf ``Except.bind do throwError "expected the bind of a pure loop, got {b.getAppFn}"
+  let run := b.appFn!.appArg!
+  unless run.isAppOfArity ``loopExc 5 do throwError "the pure loop is behind a function call"
+  let f := loop.getArg! 1
+  let g := run.getArg! 2
+  let enc ← withLocalDeclD `s (loop.getArg! 0) fun s => do mkLambdaFVars #[s] (← encodeState s)
+  let lemma ← mkAppM ``loopId_link #[enc, f, g]
+  let goal ← mkFreshExprSyntheticOpaqueMVar (← whnf (← inferType lemma)).bindingDomain!
+  let (ids, turn) ← goal.mvarId!.introN 2
+  linkTurn turn [mkFVar ids[1]!]
+  let eq := mkApp3 lemma (← instantiateMVars goal) (loop.getArg! 2) loop.appArg!
+  let bind ← withLocalDeclD `x (← inferType run) fun x =>
+    mkLambdaFVars #[x] (mkApp2 b.appFn!.appFn! x b.appArg!)
+  let rest := mkApp b.appArg! (mkApp enc loop)
+  mkEqTrans (← mkCongrArg bind eq) (← linkPure rest src (seen.push loop))
+
+end
+
+def linkId (lhs rhs : Expr) : MetaM Expr := do
+  let proof ← inlineLink rhs
+  let some (_, src, _) := (← inferType proof).eq? | return proof
+  unless src.getUsedConstants.contains ``loopId do return proof
+  mkEqTrans (← linkPure lhs src #[]) proof
+
 /-- Try `Eq.refl` first. For a source link that needs the helper equations,
     retry with their proof. A timeout ends the check either way.
     The elaborator's own check of the
@@ -2002,7 +2097,7 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
     let proof ← liftTermElabM <| forallTelescope type fun xs body => do
       let some (_, lhs, rhs) := body.eq? | throw ex
       unless lhs.isAppOf ``Ap.run || lhs.isAppOf ``Dp.run || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out do throw ex
-      mkLambdaFVars xs (← inlineLink rhs)
+      mkLambdaFVars xs (← if lhs.isAppOf ``Ap.run then linkId lhs rhs else inlineLink rhs)
     if let some e ← liftCoreM <| addWithin (.thmDecl { name, levelParams := [], type, value := proof }) then throw e
 
 /-- Whether a constant is of Lean's own modules: nothing there loops with
@@ -2071,7 +2166,8 @@ def rangeFor? (x : Expr) : Option (Expr × Expr × Expr × Expr × Expr) := do
   _root_.guard (x.isAppOfArity ``ForIn.forIn 8)
   let args := x.getAppArgs
   -- What is raised: `May` is `Except (List Nat)`.
-  let raised ← if args[0]!.isAppOfArity ``Except 1 then some args[0]!.appArg!
+  let raised ← if args[0]!.isConstOf ``Id then some args[0]!
+    else if args[0]!.isAppOfArity ``Except 1 then some args[0]!.appArg!
     else if args[0]!.isConstOf ``May then some (mkApp (mkConst ``List [0]) (mkConst ``Nat)) else none
   _root_.guard (args[5]!.isAppOfArity ``Std.Legacy.Range.mk 4)
   let range := args[5]!.getAppArgs
@@ -2126,12 +2222,22 @@ partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Op
       -- Under the count's name, the turns left and the state: the body
       -- with `min r n` for `n - i`, and `n - min r n` for any other `i`.
       let body := (mkApp2 (step.liftLooseBVars 0 3) indexHere (.bvar 0)).headBeta
-      let turn := Expr.lam `r nat (.lam `s (state.liftLooseBVars 0 2) (atTurn n least body 0) .default) .default
+      -- Bind the outer index before entering a nested frame. A deferred
+      -- subtraction would otherwise use the inner turn counter.
+      let used := body.getUsedConstants
+      let body := if used.contains `Adder.Read.indexHere &&
+          (used.contains ``loopExc || used.contains ``loopId) then
+        .letE `i nat (atTurn n least indexHere 0)
+          (mkApp2 (step.liftLooseBVars 0 4) (.bvar 0) (.bvar 1)).headBeta true
+        else atTurn n least body 0
+      let turn := Expr.lam `r nat (.lam `s (state.liftLooseBVars 0 2) body .default) .default
       -- A helper returning May PUnit can be polymorphic in the state's
       -- universe. Keep the input universe of the ForIn monad here.
+      let u := x.getAppFn.constLevels![2]!
+      let loop := if raised.isConstOf ``Id then Lean.mkConst ``loopId [u]
+        else mkApp (mkConst ``loopExc [u]) (raised.liftLooseBVars 0 1)
       return .done (.letE `n nat n
-        (mkApp5 (mkConst ``loopExc [x.getAppFn.constLevels![2]!]) (raised.liftLooseBVars 0 1) (state.liftLooseBVars 0 1) turn (.bvar 0)
-          (start.liftLooseBVars 0 1)) true)
+        (mkApp4 loop (state.liftLooseBVars 0 1) turn (.bvar 0) (start.liftLooseBVars 0 1)) true)
     return .continue)
   if value == info.value then return none
   let name := countedName c
@@ -2145,7 +2251,7 @@ partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Op
     elabCommand (← `(set_option linter.unusedSimpArgs false in
       theorem $(mkIdent (`_root_ ++ name ++ `same)) : @$new = @$old := by
         delta $new $old
-        simp only [Adder.forIn_turns, Adder.sub_turn, $lemmas,*]))
+        simp only [Adder.forIn_turns, Adder.forIn_id_turns, Adder.sub_turn, $lemmas,*]))
   modify (·.insert c (some name))
   return some name
 
@@ -2262,6 +2368,8 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
   let rec go (c : Name) (met : Array Name) : Bool × Array Name := Id.run do
     let some (.defnInfo info) := env.find? c | return (false, met)
     let mut met := met
+    if (info.value.find? fun x => (rangeFor? x).any fun (m, _, _, _, step) =>
+        m.isConstOf ``Id || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
@@ -2304,11 +2412,10 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
   unless passes do
     throwError "the reader read {shown} as a body that does not pass `Ap.checked` (DoArr.lean). {""
-      }A function that keeps arrays has no field arithmetic; makes an array {""
-      }(`Array.replicate`) outside every `if`, `for` and function, its length below 2^256 by a requirement {""
-      }before it (`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for` {""
-      }only where the `for` is outside every `if`; and a `for` that reads its `i` {""
-      }has a count so bounded"
+      }Check for unsupported field arithmetic or unbounded Nat arithmetic. Allocate an array {""
+      }(`Array.replicate`) outside branches, loops and kept functions, its length below 2^256 by a requirement {""
+      }before it (`if n ≥ 2 ^ 32 then throw ...`). Keep loops that can raise outside branches and kept {""
+      }functions. A `for` that reads its `i` needs a count so bounded"
   elabCommand (← `(set_option maxRecDepth 1000000 in
     kernel_rfl $link : ∀ $cd : Adder.Call,
       Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $body Adder.Trie.nil Adder.Trie.nil 0 (List Nat)

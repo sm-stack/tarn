@@ -79,4 +79,49 @@ theorem sub_turn (r n : Nat) : n - (n - min r n) = min r n :=
 #guard_msgs in
 #print axioms sub_turn
 
+
+/-- Pure counterpart of loopExc. The count is also available to a turn
+    whose index is used after an early exit test. -/
+def loopId {σ : Type u} (f : Nat → σ → ForInStep σ) : Nat → σ → σ
+  | 0, s => s
+  | k+1, s => match f (k+1) s with
+    | .done s' => s'
+    | .yield s' => loopId f k s'
+
+theorem range_loop_id {σ : Type u} (n : Nat) (f : Nat → σ → Id (ForInStep σ)) :
+    ∀ (k i : Nat) (s : σ) (_ : i + k = n) (w₁) (w₂),
+      range_loop% (m := Id) [0:n] (fun a _ b => f a b) s i w₁ w₂ =
+        loopId (fun r s => f (n - min r n) s) k s
+  | 0, i, s, h, w₁, w₂ => by
+      unfold_range_loop
+      have : ¬ i < n := by omega
+      simp only [this, dite_false]; rfl
+  | k+1, i, s, h, w₁, w₂ => by
+      unfold_range_loop
+      have hi : i < n := by omega
+      have hn : n - min (k+1) n = i := by omega
+      simp only [hi, dite_true, loopId, hn]
+      cases f i s with
+      | done s' => rfl
+      | yield s' => exact range_loop_id n f k (i+1) s' (by omega) _ _
+
+theorem forIn_id_turns {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
+    forIn (m := Id) [0:n] s f = loopId (fun r s => f (n - min r n) s) n s :=
+  range_loop_id n f n 0 s (by omega) _ _
+
+def encStep {σ τ : Type} (enc : σ → τ) : ForInStep σ → Except (List Nat) (ForInStep τ)
+  | .done s => .ok (.done (enc s))
+  | .yield s => .ok (.yield (enc s))
+
+theorem loopId_link {σ τ : Type} (enc : σ → τ) (f : Nat → σ → ForInStep σ)
+    (g : Nat → τ → Except (List Nat) (ForInStep τ))
+    (h : ∀ r s, g r (enc s) = encStep enc (f r s)) :
+    ∀ n s, loopExc g n (enc s) = .ok (enc (loopId f n s))
+  | 0, s => rfl
+  | n+1, s => by
+    rw [loopExc, loopId, h]
+    cases f (n+1) s with
+    | done _ => rfl
+    | yield s' => exact loopId_link enc f g h n s'
+
 end Adder
