@@ -23,6 +23,10 @@ own: its body is checked as one that copies the call's data, with the
 offset this file reads in it (`copyOkB`), and the CALLDATACOPY is a step
 of the stretch it lies in, its witness the `acopy` (`copy` in the facts).
 
+A slice has one hash witness. Split the stretch at its instructions
+and use Slice's block rule with the reserved tail of memory. A body
+that hashes calldata carries the tail address after its array lengths.
+
 A turn may ask on a side. At a join we keep the requirements proved on
 both ways. A failed turn proves the first failure of the enclosing loop.
 
@@ -32,7 +36,7 @@ in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
 -/
 import Adder.Gen
-import Adder.Rom
+import Adder.Slice
 import Adder.ArrLoop
 import Adder.RefineArr
 
@@ -171,6 +175,8 @@ def parseArrNode (line : String) : Option Node :=
   | ["acopy", a, off] => do return .acopy (← a.toNat?) (← off.toNat?)
   | ["aget", a, i] => do return .aget (← a.toNat?) (← i.toNat?)
   | ["alen", a] => a.toNat?.map .alen
+  | ["hdata", o, n] => do return .hashOf [.data (← o.toNat?) (← n.toNat?)]
+  | ["hdata", o, n, p] => do return .hashOf [.word (← p.toNat?) 0 32, .data (← o.toNat?) (← n.toNat?)]
   | ["harr", a, start, count, width] => do
     return .hashOf [.arr (← a.toNat?) (← start.toNat?) (← count.toNat?) (← width.toNat?)]
   | _ => parseNode line
@@ -827,15 +833,92 @@ def site? (c : Ctx) (pc : Nat) (w : List Nat) : Option Site := do
     let finish ← Rom.trace c (Rom.program t d guarded) pc
     return ⟨t,xs,a,r,x,d,guarded,finish⟩
 
-def romCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
-    Nat → Nat → CState → List Nat → Option (Nat × Site)
+def isSlice : Node → Bool
+  | .hashOf [.data ..] | .hashOf [.word _ 0 32,.data ..] => true
+  | _ => false
+
+def Job.hasSlices (j : Job) : Bool :=
+  j.k.nodes.any isSlice || j.k.bodies.any (fun b => b.nodes.any isSlice)
+
+structure Window where
+  r : Nat
+  o : Nat
+  n : Nat
+  pref : Option Nat
+  finish : Nat
+
+def window? (c : Ctx) (pc : Nat) (w : List Nat) : Option Window := do
+  let r ← w.head?
+  match ← c.node r with
+  | .hashOf [.data o n] => return ⟨r,o,n,none,← Rom.trace c Slice.bare pc⟩
+  | .hashOf [.word p 0 32,.data o n] => return ⟨r,o,n,some p,← Rom.trace c Slice.tagged pc⟩
+  | _ => none
+
+/-- Supply the arithmetic proof separately so a length may use a
+    comparison on the current path. -/
+def fitsTerm (v : View) (facts : Facts) (n : Nat) : GenM String := do
+  let ok := v.ok
+  let dec := "(by decide +kernel)"
+  for (x,nz,f) in facts do
+    if nz then
+      if let some (.op .lt [a,b]) := v.c.node x then
+        if let some (.num k) := v.c.node b then
+          if n == a && k+32 ≤ W then
+            return s!"(Slice.checked (x := {x}) (m := {b}) (k := {k}) {ok} {dec} {dec} {dec} {f})"
+  match v.c.node n with
+  | some (.num k) => return s!"(Slice.literal (k := {k}) {ok} {dec} {dec})"
+  | some (.op .and [a,b]) =>
+    for m in [a,b] do
+      if let some (.num k) := v.c.node m then
+        if k + 32 < W then
+          return s!"(Slice.masked (a := {a}) (b := {b}) (m := {m}) (k := {k}) {ok} {dec} {dec} {dec})"
+  | some (.op .shr [a,b]) =>
+    if let some (.num k) := v.c.node a then
+      let proof := match v.c.node b with
+        | some (.word o) => some s!"by rw [den_word _ _ _ _ _ (ctx_node {ok} (r := {b}) (nd := .word {o}) {dec})]; exact Call.word_lt .."
+        | some .size => some s!"by rw [den_size _ _ _ _ _ (ctx_node {ok} (r := {b}) (nd := .size) {dec})]; exact Nat.mod_lt _ (by decide)"
+        | _ => none
+      if let some hb := proof then
+        return s!"(Slice.shifted (a := {a}) (b := {b}) (k := {k}) {ok} {dec} {dec} {dec} ({hb}))"
+  | _ => pure ()
+  throw s!"no proof that length {n} leaves room for a word"
+
+def sliceStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : Window) :
+    GenM (CState × String × String × String) := do
+  let i ← fresh
+  let u := { s with pc := z.finish, tags := .is z.r :: s.tags.drop (if z.pref.isSome then 4 else 3) }
+  let nn ← addState u
+  let count := (j.k.nodes.filter (· matches .anew ..)).length
+  let what := if z.pref.isSome then "tagged" else "bare"
+  let claim (state : String) :=
+    s!"Slice.{what}Ok μ {v.name} {count} {j.lo} {z.r} {z.o} {z.n} {(z.pref.map fun p => s!"{p} ").getD ""}{state} {nn}"
+  let test (t : CState) := match z.pref with
+    | none => Slice.bareOk j.μ v.c count j.lo z.r z.o z.n t u
+    | some p => Slice.taggedOk j.μ v.c count j.lo z.r z.o z.n p t u
+  unless test s do throw s!"invalid {what} slice at {s.pc}: {state s}"
+  addCheck s!"slice{i}" (claim name)
+  let wrong (rule desc : String) (t : CState) : GenM Unit :=
+    addMutant rule desc (fun _ => claim (stateText t)) (fun _ => test t)
+  let d := if z.pref.isSome then 1 else 0
+  wrong "sliceOffset" "a different calldata offset" { s with tags := s.tags.set d (.is (z.o+1)) }
+  wrong "sliceLength" "a different byte count" { s with tags := s.tags.set (d+2) (.is (z.n+1)) }
+  wrong "sliceScratch" "scratch over word zero" { s with tags := s.tags.set (d+1) (.lit 0) }
+  if count > 0 then
+    wrong "sliceRegion" "scratch over a live region" { s with tags := s.tags.set (d+1) (.addr (count-1)) }
+  if let some p := z.pref then
+    wrong "slicePrefix" "a different prefix word" { s with tags := s.tags.set 0 (.is (p+1)) }
+  let fit ← if z.pref.isSome then fitsTerm v facts z.n else pure ""
+  return (u,nn,s!"h{i}",s!"Slice.{what}_to {v.ok} {qT} slice{i} {fit} {h} fun _ h{i} =>\n  ")
+
+def pluginCut {α : Type} (detect : Ctx → Nat → List Nat → Option α) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
+    Nat → Nat → CState → List Nat → Option (Nat × α)
   | 0, _, _, _ => none
   | n+1, i, s, w =>
-    match site? c s.pc w with
+    match detect c s.pc w with
     | some z => some (i,z)
     | none =>
       match fstep μ c F s w with
-      | .next t u => romCut μ c F n (i+1) t u
+      | .next t u => pluginCut detect μ c F n (i+1) t u
       | _ => none
 
 def View.hasTables (v : View) : Bool := v.nodes.any fun n => n matches .alit _
@@ -911,11 +994,17 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
-      let site := if v.hasTables then romCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      let win := if v.nodes.any isSlice then pluginCut window? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,z) := win then
+        let (u,nn,hn,term) ← sliceStep j v facts s name h z
+        let steps := if z.pref.isSome then Slice.tagged.length else Slice.bare.length
+        if steps > n then throw "a calldata hash straddles a plan boundary"
+        return ← walk j v facts fuel (n - steps) w.tail l.tail u nn hn (pre ++ term)
+      let site := if v.hasTables then pluginCut site? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := site then
         let (u,nn,hn,term) ← romStep j v facts s name h z
         return ← walk j v facts fuel (n - (Rom.program z.t z.d z.guarded).length) w.tail l.tail u nn hn (pre ++ term)
-      let limit := (site.map (·.1)).getD (min n 400)
+      let limit := min ((site.map (·.1)).getD (min n 400)) ((win.map (·.1)).getD 400)
       let cut := if l.contains "the index an offset is 32 times" || l.contains "the array a size in bytes is of" then
         offsetCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length limit 0 s w else none
       let m := cut.getD limit
@@ -1039,7 +1128,8 @@ def viewMemAt (lo : Nat) (mem : List Seg) (arr : Nat → Nat → Option Nat) : L
       | _ => .lit 0
     (⟨.region r l, 0, held, 0⟩ : Seg)) ++
   (if lo > 32 then [(⟨.gone 32, lo - 32, .lit 0, 0⟩ : Seg)] else []) ++
-  [if lookupWord mem 0 == some (.lit 0) then Seg.word 0 (.lit 0) else ⟨.gone 0, 32, .lit 0, 0⟩]
+  [if lookupWord mem 0 == some (.lit 0) then Seg.word 0 (.lit 0) else ⟨.gone 0, 32, .lit 0, 0⟩] ++
+  (if mem.contains Slice.reserve then [Slice.reserve] else [])
 
 def viewMem (lo : Nat) (mem : List Seg) (arr : Nat → Option Nat) : List Seg :=
   viewMemAt lo mem fun _ => arr
@@ -1075,9 +1165,13 @@ def underTag (q : Nat) : Tag → Tag
   | _ => .kept q
 
 /-- The slot of a body's parameter `f`, counted as the optimizer does:
-    the words, where each array starts, how long each is. -/
+    the words, where each array starts, how long each is, then optional scratch. -/
 def paramTag (B : Body) (words arrays : Nat) (mem : List Seg) (q f : Nat) (t : Tag) : Except String Tag :=
-  if f < words then
+  if f == words + 2 * arrays then
+    match t with
+    | .addr _ | .lit _ => pure t
+    | _ => throw s!"slot {q} is to hold the scratch address, and holds {tag t}"
+  else if f < words then
     pure (match B.nodes.findIdx? (· == .wvar f) with
       | some i => .is i
       | none => .kept q)
@@ -1131,7 +1225,14 @@ def news (j : Job) (facts : Facts) : Nat → CState → String → String → St
     let anews := (indexed j.k.nodes).filterMap fun
       | (.anew n _, r) => some (r, n)
       | _ => none
-    let some (r, n) := anews[made]? | return (s, name, h, pre)
+    let some (r, n) := anews[made]? | do
+      if !j.hasSlices || s.mem.contains Slice.reserve then return (s,name,h,pre)
+      let u := { s with mem := s.mem ++ [Slice.reserve] }
+      unless Slice.sealOk s u do throw "cannot reserve scratch in the current memory view"
+      let nu ← addState u
+      let i ← fresh
+      addCheck s!"reserve{i}" s!"Slice.sealOk {name} {nu}"
+      return (u,nu,s!"sealed{i}",pre ++ s!"have sealed{i} := Slice.seal_ok reserve{i} {h};\n  ")
     if (regions s.mem).any fun (_, _, t) => match t with
         | .arr t => laterOf j.k.nodes t r
         | _ => false then
@@ -1255,7 +1356,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let labels ← lift (j.labels v wit)
     -- A final piece can itself contain reads needing bounds or literal offsets.
     let ahead := if steps ≤ 400 && alastOk j.μ v.c (steps + 1) s w then 0
-      else if v.hasTables || labels.contains "the index an offset is 32 times" || labels.contains "the array a size in bytes is of" then steps - 2
+      else if v.hasTables || v.nodes.any isSlice || labels.contains "the index an offset is 32 times" || labels.contains "the array a size in bytes is of" then steps - 2
       else if steps > 400 then steps - 200 else 0
     let (s', name', h', w', pre) ← walk j v facts (ahead + 1) ahead w labels s name h ""
     let left := steps - ahead
@@ -1475,7 +1576,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let invOf := (j.bnd.inv.find? (·.1 == b)).map (·.2)
     let words := B.next.length
     let arrays := B.anext.length
-    let fsize := words + 2 * arrays
+    let fsize := words + 2 * arrays + (if j.hasSlices && size == words + 2 * arrays + 1 then 1 else 0)
     if size != fsize then throw s!"the plan's loop on body {b} has a state of {size} words, the kernel's of {fsize}"
     let (guardTest, turn) ← match turn with
       | .guard p turn => do
@@ -1904,7 +2005,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let firstOf (args aargs : List Nat) : Except String CState := do
       let wn := args.length
       let an := aargs.length
-      if fn.args != wn + 2 * an then throw s!"function {f} takes {fn.args} words in the plan"
+      if fn.args != wn + 2 * an && !(j.hasSlices && fn.args == wn + 2 * an + 1) then throw s!"function {f} takes {fn.args} words in the plan"
       let params ← (indexed ((before.tags.drop 1).take fn.args)).mapM fun (t, q) =>
         paramTag B wn an before.mem (q + 1) q t
       let under := (indexed (before.tags.drop (fn.args + 1))).map fun (t, q) => underTag (q + fn.args + 1) t
@@ -2418,7 +2519,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"

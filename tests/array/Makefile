@@ -5,7 +5,8 @@
 # by one power, the power a function), `runMax` (a loop that stops, a
 # store under a choice), `packRuns` (equal neighbours packed in place,
 # a singleton zero rejected), `window` (a fixed frame), `tariff` and `score`
-# (constant tables with and without an index test), and two nested loops,
+# (constant tables with and without an index test), `digest` and `tagged`
+# (calldata slices with and without a word prefix), and two nested loops,
 # `distribute` and `scanRows` (inner break and revert). Each uses Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
@@ -37,7 +38,7 @@ BATCH   := b9e82f1c
 MAX     := 001b1f1c
 PACK    := f9032d85
 WINDOW  := d37837b6
-SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score
+SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged
 NESTED  := distribute scan-rows
 KERNELS := $(SINGLE) $(NESTED)
 BASE    := baseline/out-r500/Array.sol
@@ -82,13 +83,15 @@ tariff       := Tariff
 score        := Score
 distribute   := Distribute
 scan-rows    := ScanRows
+digest       := Digest
+tagged       := Tagged
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested
+check: lean tamper diff cost rom nested slices
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -123,6 +126,8 @@ tamper-run: lean
 	cd formal && $(GEN) score tamper Arr.ScoreTamper Arr.ScoreArtifact $(call FILES,score) ScoreTamper.lean imageOk lookupOk unchecked guarded literal mask
 	cd formal && $(GEN) distribute tamper Arr.DistributeTamper Arr.DistributeArtifact $(call FILES,distribute) DistributeTamper.lean aentryOk astepOk aexitOk entryOwes withinOk
 	cd formal && $(GEN) scan-rows tamper Arr.ScanRowsTamper Arr.ScanRowsArtifact $(call FILES,scan-rows) ScanRowsTamper.lean $(GUARD) nested reqsRanOkA "arevertOk in a turn" aturn_fails aleaveOk
+	cd formal && $(GEN) digest tamper Arr.DigestTamper Arr.DigestArtifact $(call FILES,digest) DigestTamper.lean sliceOffset sliceLength sliceScratch
+	cd formal && $(GEN) tagged tamper Arr.TaggedTamper Arr.TaggedArtifact $(call FILES,tagged) TaggedTamper.lean sliceOffset sliceLength sliceScratch sliceRegion slicePrefix
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
@@ -156,7 +161,7 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
@@ -164,7 +169,7 @@ regen: tools
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.
@@ -199,16 +204,13 @@ nested: tools
 	$(EVMRUN) diff baseline/out-r500/Nested.sol/ScanRows.json artifacts/scan-rows.hex 2 3000 006f1b78 in:out/rows.txt
 	$(EVMRUN) cost artifacts/scan-rows.hex artifacts/scan-rows.gas 2 3000 006f1b78 in:out/rows.txt
 
-# Reader proofs and differential execution while the region proof is pending.
+# Byte windows including high offsets, short inputs and zero lengths.
 .PHONY: slices
 slices: tools
 	mkdir -p out
-	cd formal && lake build Arr.Slices Adder.Export
-	cd formal && for k in digest tagged; do lake env lean --run Slices.lean $$k > ../out/$$k.graph || exit 1; done
-	for k in digest tagged; do $(ADDER) lean out/$$k.graph out $$k || exit 1; done
 	perl -e 'for my $$o (0, 4, 35, 67, 68, 99, 100, 101) { for (0..127) { printf "%064x%064x\n", $$o, $$_ } } for (0..127) { print "f"x64, sprintf("%064x\n", $$_) }' >out/slices.txt
 	perl -MDigest::SHA=sha256_hex -ne 'print sha256_hex($$.), $$_' out/slices.txt >out/tags.txt
-	$(EVMRUN) diff baseline/out-r500/Slices.sol/Digest.json out/digest.hex 2 3000 2d17d96c in:out/slices.txt
-	$(EVMRUN) cost out/digest.hex out/digest.gas 2 3000 2d17d96c in:out/slices.txt
-	$(EVMRUN) diff baseline/out-r500/Slices.sol/Tagged.json out/tagged.hex 3 3000 35896b06 in:out/tags.txt
-	$(EVMRUN) cost out/tagged.hex out/tagged.gas 3 3000 35896b06 in:out/tags.txt
+	$(EVMRUN) diff baseline/out-r500/Slices.sol/Digest.json artifacts/digest.hex 2 3000 2d17d96c in:out/slices.txt
+	$(EVMRUN) cost artifacts/digest.hex artifacts/digest.gas 2 3000 2d17d96c in:out/slices.txt
+	$(EVMRUN) diff baseline/out-r500/Slices.sol/Tagged.json artifacts/tagged.hex 3 3000 35896b06 in:out/tags.txt
+	$(EVMRUN) cost artifacts/tagged.hex artifacts/tagged.gas 3 3000 35896b06 in:out/tags.txt

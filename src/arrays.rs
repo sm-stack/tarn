@@ -561,14 +561,16 @@ impl Unit<'_> {
     fn scratch(&mut self, saved: &mut Option<u32>) -> Result<u32, String> {
         if let Some(base) = *saved { return Ok(base); }
         let mut base = self.word(FNode::Base(None));
-        for node in &self.g.nodes {
+        for (a, node) in self.g.nodes.iter().enumerate() {
             if let FNode::ANew(n, _) = *node {
                 let count = match self.g.nodes[n as usize] {
                     FNode::Num(x) => self.word(FNode::Num(x)),
                     _ if self.to[n as usize] != u32::MAX => self.to[n as usize],
                     _ => return Err("a calldata hash precedes a dynamic array length it needs for scratch".into()),
                 };
-                let bytes = self.times32(count, Why::Plain);
+                let bytes = self.times32(count, Why::Size(a as u32));
+                // A previous bulk copy may already have used this shift as an offset.
+                self.why.insert(bytes, Why::Size(a as u32));
                 base = self.word(FNode::WAdd(base, bytes));
             }
         }
@@ -944,6 +946,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     let bounded = fits(len) || match g.nodes[len as usize] {
                         FNode::And(x, y) => fits(x) || fits(y),
                         FNode::Shr(k, _) => k > 0,
+                        FNode::ShrBy(k, _) => matches!(g.nodes[k as usize], FNode::Num(s) if s != U256::ZERO),
                         _ => false,
                     } || body.is_none() && requires.iter().any(|&(r, _)| matches!(g.nodes[r as usize], FNode::Lt(x, y) if x == len && fits(y)));
                     if pref.is_some() && !bounded {
@@ -1076,6 +1079,8 @@ mod tests {
         assert!(matches!(flat(unbounded), Err(s) if s.contains("overflow")));
         assert!(flat(&format!("{unbounded}U 100\nS 1 3\nQ 4\n")).is_ok());
         assert!(flat("W 4\nW 36\nhdata 0 1\nO 2\n").is_ok());
+        assert!(flat("W 4\nU 1\nshrby 1 0\nhdata 0 2 0\nO 3\n").is_ok());
+        assert!(flat("W 4\nU 0\nshrby 1 0\nhdata 0 2 0\nO 3\n").is_err());
         for n in [0, 48, 192] {
             assert!(flat(&format!("W 4\nU {n:x}\nhdata 0 1 0\nO 2\n")).is_ok());
         }

@@ -4,7 +4,8 @@ STATEMENTS for functions that keep arrays.
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
-`score`, and `Arr/Nested.lean` for `distribute` and `scanRows`), what they are
+`score`, `Arr/Nested.lean` for `distribute` and `scanRows`, and `Arr/Slices.lean`
+for `digest` and `tagged`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -42,6 +43,8 @@ import Arr.TariffArtifact
 import Arr.ScoreArtifact
 import Arr.DistributeArtifact
 import Arr.ScanRowsArtifact
+import Arr.DigestArtifact
+import Arr.TaggedArtifact
 
 open Adder
 
@@ -150,5 +153,21 @@ theorem scanRows_bytecode (cd : Call) : Runs cd ScanRowsArtifact.code (.of (scan
 /-- info: 'Arr.scanRows_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms scanRows_bytecode
+
+theorem digest_bytecode (cd : Call) :
+    Runs cd DigestArtifact.code (.of (digest cd (cd 4) (cd 36))) :=
+  digest.outcome cd ▸ DigestArtifact.runs cd
+
+/-- info: 'Arr.digest_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms digest_bytecode
+
+theorem tagged_bytecode (cd : Call) :
+    Runs cd TaggedArtifact.code (.of (tagged cd (cd 4) (cd 36) (cd 68))) :=
+  tagged.outcome cd ▸ TaggedArtifact.runs cd
+
+/-- info: 'Arr.tagged_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms tagged_bytecode
 
 end Arr
