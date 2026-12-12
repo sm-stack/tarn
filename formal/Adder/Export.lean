@@ -185,11 +185,14 @@ def exportArrays (k : Kernel.Compiled) : IO Unit := do
   if k.modulus != Compiled.empty.modulus then
     IO.println s!"P {hexDigits k.modulus}"
   for b in k.bodies do
-    if Kernel.upReqs (Kernel.downReqs b.requires) != b.requires then
-      throw (IO.userError "the graph text has no line for a body that asks beyond nodes that are nonzero")
     IO.println "B"
     for n in b.nodes do put n
-    unless b.requires.isEmpty do IO.println ("Q " ++ " ".intercalate ((Kernel.downReqs b.requires).map askText))
+    unless b.requires.isEmpty do
+      let asks ← b.requires.mapM fun
+        | .nonzero r data [] => pure (askText (r, data))
+        | .ran r => pure s!"ran:{r}"
+        | _ => throw (IO.userError "a turn can ask for a word or an unconditional inner loop")
+      IO.println ("Q " ++ " ".intercalate asks)
     if let some s := b.stop then IO.println s!"stop {s}"
     if !b.anext.isEmpty then IO.println ("AN " ++ " ".intercalate (b.anext.map toString))
     IO.println ("N " ++ " ".intercalate (b.next.map toString))

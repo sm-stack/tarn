@@ -730,8 +730,8 @@ struct Emitter<'a> {
     /// the other side's code does not fall past.
     apart: Vec<Apart>,
     /// The code set aside while a piece is laid out apart, with how long
-    /// `placed`, `fixups`, `calls`, `ways` and `marks` were.
-    aside: Vec<(Vec<u8>, usize, usize, usize, usize, usize)>,
+    /// `placed`, `fixups`, `calls`, `ways`, `marks` and `loops_at` were.
+    aside: Vec<(Vec<u8>, usize, usize, usize, usize, usize, usize)>,
     /// Places holding a byte of a jump's table: how far the second label
     /// lies past the first.
     ways: Vec<(usize, usize, usize)>,
@@ -770,6 +770,7 @@ struct Emitter<'a> {
 
 /// A stretch of code with the places in it that hold or are an address.
 struct Apart {
+    loops_at: Vec<(usize, u32)>,
     code: Vec<u8>,
     placed: Vec<(usize, usize)>,
     fixups: Vec<(usize, usize)>,
@@ -830,6 +831,8 @@ struct TurnFrame {
 /// still its own, the plan's lines of all but its last piece, that piece's
 /// steps and witness, and the gas of its costlier way.
 struct Piece {
+    /// Nested tests, relative to the first byte of this turn.
+    loops_at: Vec<(usize, u32)>,
     code: Vec<u8>,
     placed: Vec<(usize, usize)>,
     fixups: Vec<(usize, usize)>,
@@ -1018,13 +1021,14 @@ impl<'a> Emitter<'a> {
 
     /// What is laid out from here on goes after the rest of the code.
     fn set_apart(&mut self) {
-        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len(), self.marks.len()));
+        self.aside.push((std::mem::take(&mut self.code), self.placed.len(), self.fixups.len(), self.calls.len(), self.ways.len(), self.marks.len(), self.loops_at.len()));
     }
 
     /// Back to where the code was left.
     fn rejoin(&mut self) {
-        let (code, placed, fixups, calls, ways, marks) = self.aside.pop().expect("code was set aside");
+        let (code, placed, fixups, calls, ways, marks, loops) = self.aside.pop().expect("code was set aside");
         let apart = Apart {
+            loops_at: self.loops_at.split_off(loops),
             code: std::mem::replace(&mut self.code, code),
             placed: self.placed.split_off(placed),
             fixups: self.fixups.split_off(fixups),
@@ -1040,6 +1044,7 @@ impl<'a> Emitter<'a> {
         for apart in std::mem::take(&mut self.apart) {
             let from = self.code.len();
             self.code.extend(apart.code);
+            self.loops_at.extend(apart.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
             for (label, at) in apart.placed {
                 self.labels[label] = self.base + from + at;
             }
@@ -1056,6 +1061,7 @@ impl<'a> Emitter<'a> {
         let from = self.code.len();
         let labels: Vec<usize> = (0..piece.labels).map(|label| if piece.exit == Some(label) { exit } else { self.label() }).collect();
         self.code.extend(piece.code);
+        self.loops_at.extend(piece.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
         for (label, at) in piece.placed {
             self.labels[labels[label]] = self.base + from + at;
             self.placed.push((labels[label], from + at));
@@ -1066,7 +1072,7 @@ impl<'a> Emitter<'a> {
         for apart in piece.apart {
             let placed = apart.placed.into_iter().map(|(label, at)| (labels[label], at)).collect();
             let fixups = apart.fixups.into_iter().map(|(at, label)| (at, labels[label])).collect();
-            self.apart.push(Apart { code: apart.code, placed, fixups, calls: apart.calls, ways: apart.ways, marks: apart.marks });
+            self.apart.push(Apart { loops_at: apart.loops_at, code: apart.code, placed, fixups, calls: apart.calls, ways: apart.ways, marks: apart.marks });
         }
         self.plan.extend(piece.plan);
     }
@@ -1620,8 +1626,17 @@ impl<'a> Emitter<'a> {
         let mut best: Option<(u32, Piece)> = None;
         let mut refused = None;
         let frame = TurnFrame { head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
-        for together in [false, true] {
-            match emit_laid(body, &self.inner[l], &self.body_opt, 0, &[], &[], None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None) {
+        // A nested loop uses the same state convention as one in the
+        // main graph. Its enclosing turn already supplies the stack prefix.
+        let shapes = initial_shapes(body, &self.inner[l]);
+        let choices = if body.loops.is_empty() || body.ops.iter().any(|op| matches!(op, LOp::Ite(..))) { &[false, true][..] } else { &[false][..] };
+        for &together in choices {
+            let lay = |s: &[Shape]| emit_laid(body, &self.inner[l], &self.body_opt, 0, &[], s, None, self.functions, self.memory, Variant { together, ..Variant::default() }, Some(&frame), None);
+            let mut built = lay(&shapes);
+            if built.is_err() && self.inner[l].inner.iter().any(|p| p.guard.is_some()) {
+                built = lay(&body.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect::<Vec<_>>());
+            }
+            match built {
                 Ok(Laid::Turn(piece)) => {
                     if best.as_ref().is_none_or(|(least, kept)| (piece.cost, piece.code.len()) < (*least, kept.code.len())) {
                         best = Some((piece.cost, piece));
@@ -3509,6 +3524,14 @@ impl Asking<'_> {
     }
 }
 
+fn initial_shapes(low: &Lowered, places: &Places) -> Vec<Shape> {
+    low.loops.iter().zip(&places.inner).map(|(lp, inner)| {
+        let mut shape = Shape::plain(lp.init.len());
+        if inner.guard.is_some() { shape.order.pop(); }
+        shape
+    }).collect()
+}
+
 /// The kernel laid out one way, each of its loops in the shape that is
 /// cheapest.
 #[allow(clippy::too_many_arguments)]
@@ -3519,12 +3542,7 @@ fn emit_shaped(low: &Lowered, places: &Places, opt: &Options, base: usize, funct
     };
     let emit_with = |spill: &[u32], shapes: &[Shape]| emit_with(low, places, opt, base, spill, shapes, function, functions, memory, variant, None);
     let counted = || low.loops.iter().map(|lp| Shape::plain(lp.init.len())).collect::<Vec<_>>();
-    let mut shapes = counted();
-    for (shape, inner) in shapes.iter_mut().zip(&places.inner) {
-        if inner.guard.is_some() {
-            shape.order.pop();
-        }
-    }
+    let mut shapes = initial_shapes(low, places);
     // What one build of the kernel takes: the layouts its searches look at.
     let before = work_done();
     let mut first = emit_with(&[], &shapes);
@@ -4097,9 +4115,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             continue;
         }
         first.insert(at, l);
-        if lp.body.loops.iter().any(|inner| inner.count.is_some()) {
-            return Err("a loop in a loop's body is not laid out: make the inner loop a function".into());
-        }
+        // A turn containing a range needs its own value numbers, just
+        // like a turn that branches. The recursive layout emits its plan.
+        let contains_loop = lp.body.loops.iter().any(|inner| inner.count.is_some());
         // A choice between words was lowered to a mask. A choice left a
         // choice (`lower::turn_jumps`) is a branch of the turn, and the
         // turn a code of its own: `lay_loop`.
@@ -4107,7 +4125,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // A turn that requires, or that ends the loop by a node of its
         // own (`Lowered::stop_at`), is a code of its own too: its REVERT
         // and its way out are laid out as a kernel's are.
-        let branched = branched || lp.body.stop_at.is_some() || !lp.body.requires.is_empty();
+        let branched = contains_loop || branched || lp.body.stop_at.is_some() || !lp.body.requires.is_empty();
         if branched && lp.body.ops.iter().enumerate().any(|(id, op)| matches!(op, LOp::Ite(..)) && !lp.body.word[id]) {
             return Err("a branch inside a loop's body is not laid out: there a `choose` between residues may only put in order the two words of a hash, on a comparison, an ISZERO or an AND with 1".into());
         }
@@ -4364,8 +4382,8 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
         let at = e.run(&prologue, At { stack: start.clone(), cost: 0 }, &mut need)?;
         let at = e.region(0, at, &mut need, tail, Some(end))?;
-        if !(e.ways.is_empty() && e.data.is_empty() && e.loops_at.is_empty()) {
-            return Err("a turn with a branch has a table or a loop of its own".into());
+        if !(e.ways.is_empty() && e.data.is_empty()) {
+            return Err("a turn with a branch has a table of its own".into());
         }
         // A way that leaves saves a call the rest of its turn, the test
         // the head would make after it, and the turn the model counts for
@@ -4377,7 +4395,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
         let wit = e.wit.iter().flat_map(|id| [Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
-        return Ok(Laid::Turn(Piece { code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
+        return Ok(Laid::Turn(Piece { loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
     let gas = match &frame {
         None => {
@@ -4765,6 +4783,34 @@ mod tests {
         assert!(has("stop ") && has("Q ran:"));
         assert!(words.graph.lines().any(|line| line.starts_with("Q ") && line.ends_with(":01")));
         assert!(words.facts.lines().any(|line| line.starts_with("S ")));
+    }
+
+    #[test]
+    fn nested_turns_relocate_both_tests_and_the_inner_revert() {
+        // The outer turn keeps its own count while the inner adds one
+        // per turn, failing at zero. Both Q lines name a loop result.
+        let text = "B\nWV 0\nU 1\nwadd 0 1\nQ 0:42\nN 2\n\
+                    B\nWV 0\nWV 1\nWL 0 1 0 0\nQ ran:2\nN 2 1\n\
+                    W 4\nW 36\nW 68\nWL 1 0 0 1 2\nO 3\nQ ran:3\n";
+        let (_, words, built) = laid(text);
+        let code = built.linked();
+        assert_eq!(words.graph.lines().filter(|l| l.starts_with("Q ran:")).count(), 2);
+        assert_eq!(built.loops_at.len(), 2);
+        assert!(built.loops_at.iter().all(|&(pc, gas)| code[pc] == 0x57 && gas > 0));
+        let tests: Vec<_> = built.marks.iter().filter(|(_, m)| matches!(m, Mark::Revert(..))).collect();
+        assert_eq!(tests.len(), 1);
+        assert_eq!(code[tests[0].0], 0x57);
+        assert!(tests[0].0 < built.loops_at[0].0 && built.loops_at[0].0 < built.loops_at[1].0);
+    }
+
+    #[test]
+    fn a_nested_failure_cannot_silently_pass_another_check() {
+        use crate::words::{AtOnce, Shared};
+        let p = crate::graph::parse("B\nWV 0\nQ 0:42\nN 0\n\
+            B\nWV 0\nWL 0 0 0 0\nQ 0:41 ran:1\nN 1\n\
+            W 4\nWL 1 0 0 0\nO 1\nQ ran:1\n");
+        let copy = Shared::with_stops(&p.graph, &p.outputs, &p.bodies, &p.requires, true, AtOnce::Nowhere, true);
+        assert!(copy.err().unwrap().contains("multiple failure sites"));
     }
 
     const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";

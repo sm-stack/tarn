@@ -4,7 +4,7 @@ STATEMENTS for functions that keep arrays.
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
-`score`), what they are
+`score`, and `Arr/Nested.lean` for `distribute` and `scanRows`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -40,6 +40,8 @@ import Arr.PackArtifact
 import Arr.WindowArtifact
 import Arr.TariffArtifact
 import Arr.ScoreArtifact
+import Arr.DistributeArtifact
+import Arr.ScanRowsArtifact
 
 open Adder
 
@@ -134,5 +136,19 @@ theorem score_bytecode (cd : Call) : Runs cd ScoreArtifact.code (.of (score (cd 
 /-- info: 'Arr.score_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms score_bytecode
+
+theorem distribute_bytecode (cd : Call) : Runs cd DistributeArtifact.code (.of (distribute (cd 4) (cd 36))) :=
+  distribute.outcome cd ▸ DistributeArtifact.runs cd
+
+/-- info: 'Arr.distribute_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms distribute_bytecode
+
+theorem scanRows_bytecode (cd : Call) : Runs cd ScanRowsArtifact.code (.of (scanRows (cd 4) (cd 36))) :=
+  scanRows.outcome cd ▸ ScanRowsArtifact.runs cd
+
+/-- info: 'Arr.scanRows_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms scanRows_bytecode
 
 end Arr

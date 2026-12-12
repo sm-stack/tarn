@@ -1,0 +1,38 @@
+B
+WV 0
+WV 1
+WV 2
+WV 3
+AV 0
+wsub 2 3
+aget 4 5
+wadd 6 1
+aset 4 5 7
+wadd 0 7
+U 0
+AN 8
+N 9 1 2
+B
+WV 0
+WV 1
+WV 2
+WV 3
+AV 0
+wsub 2 3
+wadd 1 5
+XL 0 5 w 0 0 6 5 | 4
+XL 0 5 a 0 0 6 5 | 4
+U 0
+AN 8
+N 7 1 2
+W 36
+U 0
+U 10
+S 0 2
+anew 0 1
+W 4
+XL 1 0 w 0 1 5 0 | 4
+XL 1 0 a 0 1 5 0 | 4
+aget 7 1
+O 6 8
+Q 3:41

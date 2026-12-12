@@ -452,7 +452,7 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
 /// What the upper check asks of such a body (`copyBodyOk`).
 fn copier(body: &Body) -> Option<U256> {
     let node = |x: u32| body.graph.nodes[x as usize];
-    if !body.requires.is_empty() || body.stop.is_some() {
+    if body.ends() {
         return None;
     }
     let (&[kept], &[set]) = (&body.next[..], &body.anext[..]) else { return None };
@@ -1002,7 +1002,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     let (mut out, mut body_to, mut why) = (Vec::new(), Vec::new(), vec![first]);
     for (body, (graph, to, next, asked, stop, made)) in bodies.iter().zip(flats) {
         let requires = asked.into_iter().zip(&body.requires).map(|(r, (_, data))| (r, data.clone())).collect();
-        out.push(Body { graph, next, anext: Vec::new(), requires, stop });
+        let ran = body.ran.iter().map(|&r| to[r as usize]).collect();
+        out.push(Body { graph, next, anext: Vec::new(), requires, ran, stop });
         body_to.push(to);
         why.push(made);
     }

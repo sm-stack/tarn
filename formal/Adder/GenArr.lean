@@ -1667,10 +1667,15 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let stopText := match B.stop with
       | some st => s!"(some {st})"
       | none => "none"
-    unless plainAsks B.requires do throw s!"a nested loop requirement in body {b}"
+    let nested := nestedReq B.requires
+    unless nested.isSome || plainAsks B.requires do throw s!"unsupported combination of requirements in body {b}"
     let reqs := downReqs B.requires
     let lv : Leaving := ⟨i, B.next, words, reqs, B.stop, hd, exit, nameX, fuel, []⟩
-    let held (fs : Facts) (n : Nat) := ({ lv with known := fs } : Leaving).held inner.c inner.name s!"{n}"
+    let held (view : View) (fs : Facts) (n : Nat) : GenM String := do
+      if let some x := nested then
+        let some proof := view.ran.lookup x | throw s!"body {b} left before inner loop {x} completed"
+        return proof
+      ({ lv with known := fs } : Leaving).held inner.c inner.name s!"{n}"
     let back : View → Facts → CState → String → String → GenM String := fun vB fs sB nameB hB => do
       let n ← fresh
       -- The end of the turn read as what the body's `next` names, on the
@@ -1722,7 +1727,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => s!"(signOf {inner.name} {turnedText fs} {fuel} {st} == some false)")
             (fun _ => signOf inner.c (turned fs) fuel st == some false)
           pure s!"(signOf_sound {inner.ok} {fs.proof} {fuel} {st} goes{n})"
-      pure s!"go{i} _ {← held fs n} {goes} {hR}{← roundOf vB fs "go" n}"
+      pure s!"go{i} _ {← held vB fs n} {goes} {hR}{← roundOf vB fs "go" n}"
     let out : View → Facts → CState → String → String → GenM String := fun vL fs sL nameL hL => do
       let n ← fresh
       -- A region the way out left as it was, read as what the turn
@@ -1750,7 +1755,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       mutateNats "aleaveOk" "a way out said to leave another word" B.next
         (fun l => aleaveOk j.μ inner.c l B.anext words B.stop fs.pairs fuel exit sL) fun l =>
         s!"aleaveOk μ {inner.name} {l} {nums B.anext} {words} {stopText} {fs.text} {fuel} {nameX} {nameL}"
-      pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ {← held fs n} l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
+      pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ {← held vL fs n} l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
     let first ← match guardTest with
       | none => pure ""
       | some (lt, _, _) => do
@@ -1767,7 +1772,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           addMutant "firstHeld" "a requirement said to hold on the other side of the guard"
             (fun _ => s!"knowsOk {inner.name} [({lt}, true)] {fuel} {x} true")
             (fun _ => knowsOk inner.c [(lt, true)] fuel x true)
-        pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held fs i})\n"
+        pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held inner fs i})\n"
     let start := guardTest.toList.map fun (lt, _, _) => (lt, true, s!"g{i}")
     let turnTerm ← follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
     -- After the loop: what its state ended as is the kernel's `loop`
@@ -1838,9 +1843,14 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
           pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
             s!"have b{i} := bounds_append {v.hb} (exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i});\n  ")
-    let (v', X, failName, onFail) ← if reqs.isEmpty then pure (v', "fun _ => True", "_", "fun _ _ => trivial")
+    let (v', X, failName, onFail) ← if B.requires.isEmpty then pure (v', "fun _ => True", "_", "fun _ _ => trivial")
       else do
-        let some x := j.k.requires.findSome? (fun
+        let parent ← match v.body with
+          | none => pure j.k.requires
+          | some p => do
+            let some outer := bodyAt j.k.bodies p | throw s!"no enclosing body {p}"
+            pure outer.requires
+        let some x := parent.findSome? (fun
           | .ran x => if let some (.loop b' c' ws as_ _) := v.c.node x then
               if b == b' && count == c' && init == ws && ainit == as_ then some x else none
             else none
@@ -1849,9 +1859,15 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         addClaim s!"asked{i}" s!"{v.name}.node {x} = some ({anode node})"
         let ran := s!"(aran_done {v.ok} asked{i} ({turned}.trans d{i}))"
         let failed := s!"(afailed_with {v.ok} asked{i} ({turned}.trans f{i}))"
-        let proof ← lift (refused j v facts x [] failed true)
+        let propagate ← match e.turn with
+          | none => do
+            let proof ← lift (refused j v facts x [] failed true)
+            pure s!"outcomeOf_refused {proof}"
+          | some outer => do
+            unless nestedReq parent == some x do throw s!"no single enclosing requirement for loop {x}"
+            pure s!"fail{outer.i} _ {failed}"
         pure ({ v' with ran := (x, ran) :: v'.ran }, "fun data => goal cd = .reverts data", s!"fail{i}",
-          s!"fun _ f{i} => outcomeOf_refused {proof}")
+          s!"fun _ f{i} => {propagate}")
     let restTerm ← follow j v' facts e rest after nameF s!"a{i}"
     if bnds.isNone then
       return pre ++
@@ -2235,14 +2251,15 @@ def upper (j : Job) (sides : List Side) : Except String String := do
   for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
     let some b := sd.body | throw "a body without its number"
     let n := sd.nodes.length
-    unless endsOkA (sd.keeps j.keeps) sd.low sd.map j.fuel n B B' do
+    unless endsOkA (sd.keeps j.keeps) sd.low sd.map j.fuel n B B' sd.src do
       throw s!"the upper check refuses what body {b} of the copy leaves: {nums B'.next}, arrays {nums B'.anext}"
     unless keepOkA (sd.keeps j.keeps) sd.low j.fuel B'.anext (keptOf j.keeps b) do
       throw s!"body {b} of the copy does not leave the arrays {nums (keptOf j.keeps b)} as they were"
     unless copyOkB j.keeps sd.low b B' do
       throw s!"body {b} of the copy does not copy the call's data as the certificate says"
+    let source := if plainAsks B.requires then "" else s!" {sd.srcName}"
     out := out ++
-      s!"theorem upEnds{b} : endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {j.fuel} {n} srcB{b} lowB{b} = true := by decide +kernel\n\n" ++
+      s!"theorem upEnds{b} : endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {j.fuel} {n} srcB{b} lowB{b}{source} = true := by decide +kernel\n\n" ++
       s!"theorem upKeep{b} : keepOkA {sd.keepsName} {sd.lowName} {j.fuel} lowB{b}.anext (keptOf keeps {b}) = true := by decide +kernel\n\n" ++
       s!"theorem upCopy{b} : copyOkB keeps {sd.lowName} {b} lowB{b} = true := by decide +kernel\n\n" ++
       s!"theorem upEntry{b} (cd : Call) : EntryA μ cd keeps srcBodies lowBodies {b} :=\n" ++
@@ -2346,6 +2363,11 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
     match copyOf j.keeps.copies b with
     | some o => said "a body that copies said to copy from an offset 32 past the one it reads at" (o + 32)
     | none => said "a body that does not copy the call's data said to" 68
+    if let [.ran _] := B'.requires then
+      for asks in [[], [Req.ran 0]] do
+        addMutant "nested" (if asks.isEmpty then "inner failure ignored" else "failure attributed to another node")
+          (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums B'.next}, {nums B'.anext}, {asksText asks}, {stopText B'.stop}⟩ {sd.srcName}")
+          (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B { B' with requires := asks } sd.src)
     if let .nonzero x d [] :: rest := B'.requires then
       let asks := Req.nonzero x (0 :: d) [] :: rest
       addMutant "endsOkA" "a turn asked to fail with other bytes"
@@ -2353,8 +2375,8 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
         (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B { B' with requires := asks })
     let left (what : String) (next anext : List Nat) (stop : Option Nat) : GenM Unit :=
       addMutant "endsOkA" what
-        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, {asksText B'.requires}, {stopText stop}⟩")
-        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B ⟨B'.nodes, next, anext, B'.requires, stop⟩)
+        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, {asksText B'.requires}, {stopText stop}⟩ {sd.srcName}")
+        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B ⟨B'.nodes, next, anext, B'.requires, stop⟩ sd.src)
     for next in wrongNats B'.next do
       left "a word a turn leaves said to be another node" next B'.anext B'.stop
     for anext in wrongNats B'.anext do

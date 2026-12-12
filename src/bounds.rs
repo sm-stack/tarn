@@ -1010,7 +1010,6 @@ impl<'a> Finder<'a> {
         };
         self.inv[b] = Some((inv.clone(), self.inv[b].as_ref().map_or((unit, l), |(_, place)| *place)));
         let roots: Vec<u32> = body.next.iter().chain(&body.anext).chain(&body.stop).chain(body.requires.iter().map(|(r, _)| r)).copied().collect();
-        self.paths(b + 1, &end, &HashMap::new(), &roots, &body.anext, body.stop);
         let entry: Vec<Uses> = inv.iter().map(|c| owed(ctx, c).expect("a bound owed")).collect();
         let mut lines = vec![
             format!("BI {b} ; {}", join(&inv, bound_text)),
@@ -1019,13 +1018,14 @@ impl<'a> Finder<'a> {
         lines.extend(rounds);
         // A single site fixes the count and the initial values. Revisit
         // its evidence whenever the enclosing invariant is weakened.
-        if self.sites[b] == 1 && body.stop.is_some() {
+        if self.sites[b] == 1 && body.stop.is_some() && body.ran.is_empty() {
             self.guards.remove(&b);
             if let Some((lt, evidence)) = progress(&spec, body, ctx, &end, split) {
                 self.guards.insert(b, lt);
                 lines.extend(evidence);
             }
         }
+        self.paths(b + 1, &end, &HashMap::new(), &roots, &body.anext, body.stop);
         // What is known after it: of a loop its bounds read where it
         // ends, of a function what its end owes of a few shapes.
         let result = |j: usize| g.nodes.iter().position(|n| *n == FNode::WLoop(l, j as u32)).map(|x| Qty::Node(x as u32));
@@ -1216,10 +1216,12 @@ impl<'a> Finder<'a> {
                 plain = more;
                 continue;
             }
-            // A cut none of whose sides shows anything is not made.
+            // Keep the first stop separate when it pays for the counter,
+            // even if every index is already bounded on both sides.
+            let guard = unit.checked_sub(1).and_then(|b| self.guards.get(&b));
             let takes = |cut: &Cut| shown.values().any(|(taken, _)| taken.iter().any(|t| t.0 == cut.first || t.0 == cut.second));
             let before = cuts.len();
-            cuts.retain(|_, cut| takes(cut));
+            cuts.retain(|&o, cut| takes(cut) || (stops == Some(o) && guard == Some(&base(g, cut.first).0)));
             if cuts.len() == before {
                 break shown;
             }

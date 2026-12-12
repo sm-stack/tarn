@@ -151,7 +151,14 @@ impl Shared {
             let requires = body.requires.iter().map(|(_, data)| (went.next().expect("a root"), data.clone())).collect();
             let stop = body.stop.map(|_| went.next().expect("a root"));
             let next = body.next.iter().map(|_| went.next().expect("a root")).collect();
-            let copied = Body { next, anext: went.collect(), requires, stop, graph };
+            if body.ran.len() > 1 || (!body.ran.is_empty() && !body.requires.is_empty()) {
+                return Err("multiple failure sites including an inner loop in one turn are not laid out".into());
+            }
+            let ran: Vec<_> = body.ran.iter().map(|&r| to[r as usize]).collect();
+            if ran.contains(&u32::MAX) {
+                return Err("a nested loop that may fail and that nothing reads is not laid out".into());
+            }
+            let copied = Body { next, anext: went.collect(), requires, ran, stop, graph };
             below.push(if arrays { arrays::carried(&copied, &below) } else { Vec::new() });
             copies.push(copied);
             body_to.push(to);
@@ -244,6 +251,9 @@ fn low_text(low: &Low) -> String {
         text += &format!("B\n{}", nodes(&body.graph));
         if !body.requires.is_empty() {
             text += &format!("Q {}\n", body.requires.iter().map(|(r, data)| asked(*r, data)).collect::<Vec<_>>().join(" "));
+        }
+        for r in &body.ran {
+            text += &format!("Q ran:{r}\n");
         }
         if let Some(stop) = body.stop {
             text += &format!("stop {stop}\n");
@@ -807,6 +817,23 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             if !lp.body.requires.is_empty() {
                 let reqs: Vec<String> = lp.body.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
                 ends += &format!("Q {}\n", reqs.join(" "));
+            }
+            for &r in &shared.bodies[number].ran {
+                // A requirement can name a dead projection (e.g. the
+                // index) while the array of that same loop is live.
+                let g = &shared.bodies[number].graph;
+                let loop_of = |n: FNode| match n {
+                    FNode::Loop(l, _) | FNode::WLoop(l, _) => Some(l),
+                    _ => None,
+                };
+                let l = loop_of(g.nodes[r as usize]).ok_or("a nested failure must name a loop")?;
+                let first = g.nodes.iter().enumerate().find_map(|(x, &n)| {
+                    if loop_of(n) != Some(l) { return None; }
+                    let op = lp.body.at(x as u32)? as usize;
+                    let LOp::LoopOut(_, j) = lp.body.ops[op] else { return None };
+                    Some(node[op] - j)
+                }).ok_or("a nested failure must name a live loop")?;
+                ends += &format!("Q ran:{first}\n");
             }
             if let Some(stop) = lp.body.stop_at {
                 ends += &format!("stop {}\n", node[stop as usize]);

@@ -1086,8 +1086,9 @@ end
 /-- What the copy's body asks, what it leaves and where it stops are the
     source's. A body that asks is said to leave no array as it was: a
     loop that fails leaves none, and `K.level` is this body's place. -/
-def endsOkA (K : Keeps) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) (B B' : Body) : Bool :=
-  reqsOkA M n B.requires B'.requires && (B'.requires.isEmpty || (keptOf K K.level).isEmpty) &&
+def endsOkA (K : Keeps) (ic : Ctx) (M : Trie Nat) (fuel : Nat) (n : Nat) (B B' : Body)
+    (src : Ctx := ic) : Bool :=
+  reqsRanOkA K src ic M fuel n B.requires B'.requires && (B'.requires.isEmpty || (keptOf K K.level).isEmpty) &&
     wordsOkA M n B.next B'.next &&
     arrsOkA K ic M fuel n B.anext B'.anext &&
     (match B.stop, B'.stop with
@@ -1106,7 +1107,7 @@ variable {cd : Call} {L : Loops} {sb ib : List Node} {src ic : Ctx} {K : Keeps}
 /-- A turn of the copy's body is the source's, on every state. -/
 theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K L)
     (h : CovA K src ic M fuel 0 n) {B B' : Body} (hB : B.nodes = sb) (hB' : B'.nodes = ib)
-    (he : endsOkA K ic M fuel n B B' = true) (r : Nat) (σ : St) :
+    (he : endsOkA K ic M fuel n B B' src = true) (r : Nat) (σ : St) :
     turn μ cd L B' r σ = turn μ cd L B r σ := by
   obtain ⟨nodes, next, anext, reqs, stop⟩ := B
   obtain ⟨nodes', next', anext', reqs', stop'⟩ := B'
@@ -1120,7 +1121,7 @@ theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K L)
   have hs := nodes_same (μ := μ) (cd := cd) (L := L) (env := loopEnv next.length σ r) hg hi hK h
   have hw := (words_same hs next next' hnext).1
   have ha := arrs_same hi hK hs anext anext' hanext
-  have hf := fails_same hs reqs reqs' hq
+  have hf := fails_ran hg hi hK hs reqs reqs' hq
   simp only [turn, hlen, hw, ha, hf]
   cases firstFailure L nodes (eval μ cd L (loopEnv next.length σ r) nodes).1
       (eval μ cd L (loopEnv next.length σ r) nodes).2 reqs with
@@ -1139,7 +1140,7 @@ theorem turn_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K L)
 /-- A call of the copy's body is the source's, on every arguments. -/
 theorem applied_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K L)
     (h : CovA K src ic M fuel 0 n) {B B' : Body} (hB : B.nodes = sb) (hB' : B'.nodes = ib)
-    (he : endsOkA K ic M fuel n B B' = true) (args : St) :
+    (he : endsOkA K ic M fuel n B B' src = true) (args : St) :
     applied μ cd L B' args = applied μ cd L B args := by
   obtain ⟨nodes, next, anext, reqs, stop⟩ := B
   obtain ⟨nodes', next', anext', reqs', stop'⟩ := B'
@@ -1150,7 +1151,7 @@ theorem applied_same (hg : CtxOk sb src) (hi : CtxOk ib ic) (hK : LoopsKeep cd K
   have hs := nodes_same (μ := μ) (cd := cd) (L := L) (env := callEnv args) hg hi hK h
   have hw := (words_same hs next next' hnext).1
   have ha := arrs_same hi hK hs anext anext' hanext
-  have hf := fails_same hs reqs reqs' hq
+  have hf := fails_ran hg hi hK hs reqs reqs' hq
   simp only [applied, hw, ha, hf]
 
 end
@@ -1436,7 +1437,7 @@ theorem EntryA.of {cd : Call} {K : Keeps} {Bs Ba : List Body} {b : Nat} {B B' : 
     {sb ib : List Node} {src ic : Ctx} {M : Trie Nat} {fuel n : Nat}
     (hBs : bodyAt Bs b = some B) (hBa : bodyAt Ba b = some B') (hg : CtxOk sb src) (hi : CtxOk ib ic)
     (hB : B.nodes = sb) (hB' : B'.nodes = ib) (h : CovA (K.upTo b) src ic M fuel 0 n)
-    (he : endsOkA (K.upTo b) ic M fuel n B B' = true)
+    (he : endsOkA (K.upTo b) ic M fuel n B B' src = true)
     (hk : keepOkA (K.upTo b) ic fuel B'.anext (keptOf K b) = true) (hcp : copyOkB K ic b B' = true) :
     EntryA μ cd K Bs Ba b := by
   refine ⟨B, B', hBs, hBa, fun L hK =>

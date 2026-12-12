@@ -282,6 +282,9 @@ pub struct Body {
     /// The nodes a turn requires to be nonzero, each with the data the call
     /// reverts with from inside the loop where it is the first that is not.
     pub requires: Vec<(u32, Vec<u8>)>,
+    /// Inner loop results whose turns must have succeeded. Layout currently
+    /// accepts one such requirement with no competing failure in this turn.
+    pub ran: Vec<u32>,
     /// The node that ends the loop where it is not zero: the state the loop
     /// ends in is then what this turn leaves, and no turn follows.
     pub stop: Option<u32>,
@@ -290,12 +293,12 @@ pub struct Body {
 impl Body {
     /// A body with no requirement and no stop.
     pub fn plain(graph: FGraph, next: Vec<u32>) -> Body {
-        Body { graph, next, anext: Vec::new(), requires: Vec::new(), stop: None }
+        Body { graph, next, anext: Vec::new(), requires: Vec::new(), ran: Vec::new(), stop: None }
     }
 
     /// Whether a turn may end the loop or the call by itself.
     pub fn ends(&self) -> bool {
-        self.stop.is_some() || !self.requires.is_empty()
+        self.stop.is_some() || !self.requires.is_empty() || !self.ran.is_empty()
     }
 
     /// Which components of the state the body takes as words: those its
@@ -821,9 +824,9 @@ impl FGraph {
 /// first, each from a `B` line to an `N next...` line, with `V j` for its
 /// parameters; before its `N` line a body may have a `Q` line of its own,
 /// what a turn requires, and a `stop node` line, the node that ends the
-/// loop where it is not zero. An entry `ran:node` of the kernel's `Q` line
+/// loop where it is not zero. An entry `ran:node` of either `Q` line
 /// asks that the loop node `node` is a component of did not fail, and
-/// `ranif:c:node` asks it only where node `c` is not zero. A `P hex` line before them all names the modulus, where it
+/// the kernel's `ranif:c:node` asks it only where node `c` is not zero. A `P hex` line before them all names the modulus, where it
 /// is not the one a kernel has by default.
 ///
 /// Arrays: `anew n v`, `aset a i v`, `aite c x y`, `aget a i`, `alen a` and
@@ -883,6 +886,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut requires: Vec<(u32, Vec<u8>)> = Vec::new();
     let mut ran: Vec<(usize, u32, Option<u32>)> = Vec::new();
     // What the body being read requires, and its stop.
+    let mut body_ran = Vec::new();
     let mut asked: Vec<(u32, Vec<u8>)> = Vec::new();
     let mut stop: Option<u32> = None;
     let mut anext: Vec<u32> = Vec::new();
@@ -903,7 +907,7 @@ pub fn parse(text: &str) -> Parsed {
             "N" => {
                 let next = (0..args.len()).map(at).collect();
                 let (kernel, positions) = outer.take().expect("N without B");
-                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next, anext: std::mem::take(&mut anext), requires: std::mem::take(&mut asked), stop: stop.take() });
+                bodies.push(Body { graph: std::mem::replace(&mut graph, kernel), next, anext: std::mem::take(&mut anext), requires: std::mem::take(&mut asked), ran: std::mem::take(&mut body_ran), stop: stop.take() });
                 here = positions;
                 continue;
             }
@@ -1026,12 +1030,15 @@ pub fn parse(text: &str) -> Parsed {
                 for arg in &args {
                     let place = |node: &str| here[node.parse::<usize>().expect("number")];
                     if let Some(node) = arg.strip_prefix("ran:") {
-                        assert!(outer.is_none(), "a body asks about no loop");
-                        ran.push((requires.len(), place(node), None));
+                        if outer.is_some() {
+                            body_ran.push(place(node));
+                        } else {
+                            ran.push((requires.len(), place(node), None));
+                        }
                         continue;
                     }
                     if let Some((under, node)) = arg.strip_prefix("ranif:").and_then(|rest| rest.split_once(':')) {
-                        assert!(outer.is_none(), "a body asks about no loop");
+                        assert!(outer.is_none(), "a body cannot ask conditionally about an inner loop");
                         ran.push((requires.len(), place(node), Some(place(under))));
                         continue;
                     }

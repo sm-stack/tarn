@@ -181,29 +181,65 @@ theorem aenv_arr (E : Env) (size : Nat) (σ : St) (r i : Nat) : (aenv E size σ 
 def aturn (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (size r : Nat) (σ : St) : St :=
   ⟨B.next.map (den μ cd inner (loopEnv size σ r) B.nodes), B.anext.map (aden μ cd inner (loopEnv size σ r) B.nodes)⟩
 
-/-- A turn of a body that asks only that nodes are not zero. -/
-theorem turn_asks (μ : Nat) (cd : Call) (inner : Loops) (B : Body) {reqs : List (Nat × List Nat)}
-    (hreq : B.requires = upReqs reqs) (r : Nat) (σ : St) :
-    turn μ cd inner B r σ =
-      match wfails μ cd inner (loopEnv B.next.length σ r) B.nodes reqs with
+/-- A turn may check its own tests or ask that an inner loop completed.
+    The latter needs the failure of the loop, not its projected value. -/
+abbrev nestedReq : List Req → Option Nat
+  | [.ran x] => some x
+  | _ => none
+
+def turnReqs (reqs : List (Nat × List Nat)) : Option Nat → List Req
+  | none => upReqs reqs
+  | some x => [.ran x]
+
+abbrev TurnResult (μ : Nat) (cd : Call) (L : Loops) (e : Env) (B : Body)
+    (reqs : List (Nat × List Nat)) (result : Option (List Nat)) : Prop :=
+  match nestedReq B.requires, result with
+  | none, none => Held μ cd L e B.nodes reqs
+  | none, some d => FailsAt μ cd L e B.nodes reqs d
+  | some x, none => Ran μ cd L e B.nodes x
+  | some x, some d => Failed μ cd L e B.nodes x d
+
+theorem turn_asks {cd : Call} {B : Body} {reqs : List (Nat × List Nat)}
+    (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
+    {r : Nat} {σ : St} {E : Env} {result : Option (List Nat)}
+    (h : TurnResult μ cd Lb (aenv E B.next.length σ r) B reqs result) :
+    turn μ cd Lb B r σ =
+      match result with
       | some d => .fail d
       | none =>
         match B.stop with
-        | none => .go (aturn μ cd inner B B.next.length r σ)
+        | none => .go (aturn μ cd Lb B B.next.length r σ)
         | some s =>
-          if den μ cd inner (loopEnv B.next.length σ r) B.nodes s = 0 then .go (aturn μ cd inner B B.next.length r σ)
-          else .stop (aturn μ cd inner B B.next.length r σ) := by
-  simp only [turn, hreq, firstFailure_wfails]
-  rfl
+          if den μ cd Lb (loopEnv B.next.length σ r) B.nodes s = 0 then .go (aturn μ cd Lb B B.next.length r σ)
+          else .stop (aturn μ cd Lb B B.next.length r σ) := by
+  let e := loopEnv B.next.length σ r
+  have eq : firstFailure Lb B.nodes (eval μ cd Lb e B.nodes).1 (eval μ cd Lb e B.nodes).2 B.requires = result := by
+    unfold TurnResult at h
+    cases hn : nestedReq B.requires with
+    | none =>
+      rw [hn] at hreq h
+      rw [hreq, turnReqs, firstFailure_wfails, ← wfails_regs μ cd Lb E]
+      cases result with
+      | none => exact wfails_held h
+      | some d => exact wfails_failsAt h
+    | some x =>
+      rw [hn] at hreq h
+      have hx : (nodeAt B.nodes x).bind (failureAt Lb (eval μ cd Lb (withRegs E e) B.nodes).1
+          (eval μ cd Lb (withRegs E e) B.nodes).2) = result := by cases result <;> exact h
+      simp only [eval, evalFrom_regs] at hx
+      simp only [hreq, turnReqs, firstFailure, eval, hx]
+      cases result <;> rfl
+  unfold turn
+  dsimp only
+  rw [eq]
+  cases result <;> rfl
 
-theorem aturn_goes {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs)
-    {E : Env} {r : Nat} {σ : St} (hh : Held μ cd Lb (aenv E B.next.length σ r) B.nodes reqs)
+theorem aturn_goes {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
+    {E : Env} {r : Nat} {σ : St} (hh : TurnResult μ cd Lb (aenv E B.next.length σ r) B reqs none)
     (hs : Stops μ cd Lb (aenv E B.next.length σ r) B.nodes B.stop false) :
     turn μ cd Lb B r σ = .go (aturn μ cd Lb B B.next.length r σ) := by
-  have h1 : wfails μ cd Lb (loopEnv B.next.length σ r) B.nodes reqs = none := by
-    rw [← wfails_regs μ cd Lb E]
-    exact wfails_held hh
-  rw [turn_asks μ cd Lb B hreq, h1]
+  rw [turn_asks hreq hh]
+  dsimp only
   cases hst : B.stop with
   | none => rfl
   | some s =>
@@ -213,14 +249,12 @@ theorem aturn_goes {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq 
       exact hs
     simp only [hz, if_true]
 
-theorem aturn_stops {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs)
-    {E : Env} {r : Nat} {σ : St} (hh : Held μ cd Lb (aenv E B.next.length σ r) B.nodes reqs)
+theorem aturn_stops {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
+    {E : Env} {r : Nat} {σ : St} (hh : TurnResult μ cd Lb (aenv E B.next.length σ r) B reqs none)
     (hs : Stops μ cd Lb (aenv E B.next.length σ r) B.nodes B.stop true) :
     turn μ cd Lb B r σ = .stop (aturn μ cd Lb B B.next.length r σ) := by
-  have h1 : wfails μ cd Lb (loopEnv B.next.length σ r) B.nodes reqs = none := by
-    rw [← wfails_regs μ cd Lb E]
-    exact wfails_held hh
-  rw [turn_asks μ cd Lb B hreq, h1]
+  rw [turn_asks hreq hh]
+  dsimp only
   cases hst : B.stop with
   | none =>
     rw [hst] at hs
@@ -232,13 +266,10 @@ theorem aturn_stops {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq
       exact hs
     simp only [hnz, if_false]
 
-theorem aturn_fails {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs)
+theorem aturn_fails {cd : Call} {B : Body} {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
     {E : Env} {r : Nat} {σ : St} {data : List Nat}
-    (hf : FailsAt μ cd Lb (aenv E B.next.length σ r) B.nodes reqs data) : turn μ cd Lb B r σ = .fail data := by
-  have h1 : wfails μ cd Lb (loopEnv B.next.length σ r) B.nodes reqs = some data := by
-    rw [← wfails_regs μ cd Lb E]
-    exact wfails_failsAt hf
-  rw [turn_asks μ cd Lb B hreq, h1]
+    (hf : TurnResult μ cd Lb (aenv E B.next.length σ r) B reqs (some data)) : turn μ cd Lb B r σ = .fail data := by
+  exact turn_asks hreq hf
 
 /-! ### From one turn to the next, and out by a turn that stops -/
 
@@ -402,19 +433,19 @@ theorem aleave_transfer [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxO
 /-- LEAVES, with regions: `loop_leaves` for a state that holds arrays. -/
 theorem aloop_leaves [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
     {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
-    {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs) {size nF : Nat}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
     {head taken exit back : CState} {wF : List Nat}
     (hsize : B.next.length = size)
     (hfork : aforkOk μ c nF head size taken exit wF = true)
     (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
       AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
-      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
         Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
         AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' → Q m') →
-      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
         Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop true →
         AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes exit m' → Q m') →
-      (∀ data, FailsAt μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs data → X data) → Q m)
+      (∀ data, TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs (some data) → X data) → Q m)
     (hstep : astepOk μ c B.next B.anext size head back = true) :
     ∀ (r : Nat) (σ : St) (m : Machine),
       AState μ cd Lb (aenv E size σ r) B.nodes head m →
@@ -1483,22 +1514,22 @@ theorem round_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E :
     of the next, and the state the loop ends in has them. -/
 theorem floop_leaves [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
     {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
-    {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs) {size nF : Nat}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
     {head taken exit back : CState} {wF : List Nat} {inv : List Bound} {ρ : Nat → Nat}
     (hsize : B.next.length = size)
     (hfork : aforkOk μ c nF head size taken exit wF = true)
     (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
       AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
       BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ inv →
-      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
         Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
         AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' →
         BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
-      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
         Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop true →
         AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes exit m' →
         BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
-      (∀ data, FailsAt μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs data → X data) → Q m)
+      (∀ data, TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs (some data) → X data) → Q m)
     (hstep : astepOk μ c B.next B.anext size head back = true) :
     ∀ (r : Nat) (σ : St) (m : Machine),
       AState μ cd Lb (aenv E size σ r) B.nodes head m →
@@ -2085,11 +2116,11 @@ private theorem nth_array : ∀ (l : List (List Nat)) (i : Nat) (h : i < l.lengt
   | _ :: l, i + 1, h => nth_array l i (by simpa using h)
 
 theorem firstExit_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
-    {E : Env} {r lt fuel : Nat} {σ : St} {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs)
+    {E : Env} {r lt fuel : Nat} {σ : St} {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
     (h : firstExitOk c lt fuel B.next B.anext B.stop = true)
     (hlen : σ.words.length = B.next.length ∧ σ.arrs.length = B.anext.length)
     (hf : Chosen (den μ cd Lb (aenv E B.next.length σ r) B.nodes lt) false)
-    (hh : Held μ cd Lb (aenv E B.next.length σ r) B.nodes reqs) :
+    (hh : TurnResult μ cd Lb (aenv E B.next.length σ r) B reqs none) :
     turn μ cd Lb B r σ = .stop σ := by
   have hK : Known μ cd Lb (aenv E B.next.length σ r) B.nodes [(lt, false)] := ⟨hf, trivial⟩
   simp only [firstExitOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -2128,30 +2159,30 @@ theorem firstExit_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
     must implement a full stopping turn, including its requirements. -/
 theorem floop_stop_only [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
     {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
-    {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs) {size nF : Nat}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = turnReqs reqs (nestedReq B.requires)) {size nF : Nat}
     {head taken exit back : CState} {lt x y fuel : Nat} {inv : List Bound} {ρ : Nat → Nat}
     (hsize : B.next.length = size)
     (hguard : guardOk c lt x y = true)
     (hfork : aforkValOk μ c nF head lt taken exit [lt] = true)
     (hfirst : firstExitOk c lt fuel B.next B.anext B.stop = true)
     (hheld : ∀ (r : Nat) (σ : St), Chosen (den μ cd Lb (aenv E size σ (r + 1)) B.nodes lt) false →
-      Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs)
+      TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none)
     (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
       Chosen (den μ cd Lb (aenv E size σ (r + 1)) B.nodes lt) true →
       den μ cd Lb (aenv E size σ (r + 1)) B.nodes y ≤ den μ cd Lb (aenv E size σ (r + 1)) B.nodes x + (r + 1) →
       AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
       BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ inv →
-      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
         Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
         AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' →
         BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv ∧
           (let e := aenv E size (aturn μ cd Lb B size (r + 1) σ) r
            den μ cd Lb e B.nodes y ≤ den μ cd Lb e B.nodes x + r) → Q m') →
-      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+      (∀ m', TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs none →
         Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop true →
         AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes exit m' →
         BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
-      (∀ data, FailsAt μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs data → X data) → Q m)
+      (∀ data, TurnResult μ cd Lb (aenv E size σ (r + 1)) B reqs (some data) → X data) → Q m)
     (hstep : astepOk μ c B.next B.anext size head back = true) :
     ∀ (r : Nat) (σ : St) (m : Machine),
       AState μ cd Lb (aenv E size σ r) B.nodes head m →

@@ -1,4 +1,41 @@
-# The Circle STARK verifier
+# STARK verifiers
+
+The targets at `b297a16` are the three 128-bit verifiers below.
+The project archived the M31 verifiers in `experimental/stwo-m31/`.
+Their kernels remain regression cases. The historical profiles and
+stage plans below describe that earlier target.
+
+## The bar (2026-12-12)
+
+Each stage reports measured execution gas against these limits. The
+first three values are carried forward from earlier measurements.
+
+| Target | Today | Limit |
+|---|---:|---:|
+| `sphincs` plain | 88,565 (over) | ≤ 58,850 |
+| `hash2` | 19,217 (passed) | ≤ 19,898 |
+| Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | not built | 1,203,363 or less |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | not built | 2,289,962 or less |
+| `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
+
+The first three have source proofs. For plain `sphincs`, see
+`make -C .context/heldout/sphincs-plain gas`. For `hash2`, see
+`adder lean out/hash2.graph artifacts hash2` and the `evmrun diff`
+on `hash2-canon.txt` and `hash2-edge.txt` in [layout.md](layout.md).
+For Merkle, see `make -C .context/heldout/stwo/merkle turn`, the
+`layer` row on `mix.txt` in d-6b.
+
+The last three limits are the approved targets, pending independent
+measurement here.
+
+<!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
+Poseidon2TornadoVerifier.verify 2,330,568
+TinyVmPoseidon2TornadoVerifier.verify 3,224,526
+TinyVmBlake2bTornadoVerifier.verify 5,270,963
+-->
+
+## Historical M31 plan at d4c84ee
 
 The verifier the language grows toward since 2026-12-08: `stwo-solidity`
 at `d4c84ee`, StarkWare's Stwo verifier in Solidity and Yul, to be moved
@@ -19,21 +56,6 @@ source is rewritten for it.
 
 Measured and estimated are kept apart: a figure is measured where a
 command is named, and an estimate says what it is counted from.
-
-## The bar (2026-12-09)
-
-The measure of this tool is not that a stage is better than the one
-before but the figures below. Each stage's report begins with this
-table and today's value of each row.
-
-| | Today | The bar |
-|---|---|---|
-| `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
-| `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | **333.2 measured, source proved, passed** (d-6b, 2026-12-12). The default build includes the short-witness throw. The counted loop cost 364.2. The project spends 437, its loop alone 434.1 | 338 or less, the jump written by hand |
-| `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
-| `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
-| `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
 
 `WideFibVerifier` is not in the table: its gas is no goal. It is the
 smallest verifier that goes through all of the common machinery, and
@@ -4113,6 +4135,95 @@ run accounted for all nine nonzero exits. The corrected checks passed.
 | `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 0 | 578.8 | 3,032 | 8,413 | 8,413 |
 | `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 486.8 | 2,205 | 3,656 | 3,656 |
 | `make heldout LEAN_NUM_THREADS=3` | 0 | 173.8 | 2,998 | 4,926 | 4,926 |
+
+## Nested range loops in bytecode (e-4b, 2026-12-12)
+
+The array reader in [e-4a](reader.md#pure-ranges-and-nested-turns-e-4a-2026-12-12)
+already gave each range its own body. A turn that contains another
+range now gets its own layout, as a branching turn does. The parent
+keeps its live stack under the child's state. The same entry, back
+edge and exit rules carry the regions through both heads. A child
+may use either a count or a first test with a proof of progress. The
+emitter relocates its gas model's loop tests along with the labels,
+including when an arm is placed after the main code.
+
+The bounds search instantiates the child's invariant from the
+parent's facts. In `distribute`, the outer index `i` counts the
+inner range. The entry proof carries the bound on `i` into the
+inner turn. Both the read and the write at `j` omit a runtime test
+(two `BG 1` lines in `distribute.facts`). In `scanRows` each row
+counts a prefix of set bits. The first test `j < width` makes the
+counter redundant (`BZ`, `BP`, `GUARD 12`). The next test leaves the
+row on an empty bit. Splitting these two tests matters even when
+neither proves a new array bound. A marked bit inside the prefix
+reverts with byte `42` in hex. Excess width fails earlier with `43`.
+
+A body can ask that an inner loop ran, using `Q ran:x`. The word
+named by `x` may be dead while an array of the same loop is live.
+The optimizer identifies a loop by its invocation, and the upper
+check uses `reqsRanOkA` and `fails_ran` on the source and copy in
+that frame. In the code proof, `aran_done` justifies continuing the
+outer turn and `afailed_with` passes the same failure bytes to its
+failure continuation. `turn_asks` connects both to `firstFailure`.
+The two new tamper cases drop the requirement or blame a different
+node. No change to `Lang`, `Plain`, `Evm` or `Check` was needed.
+
+The supported failing child is unconditional, has a live result,
+and is the only failure requirement in its parent turn. A parent
+with this obligation keeps its counter so that an early guard
+cannot skip the obligation. Conditional inner requirements, competing
+failure sites in that turn, and fresh mutable allocation inside a
+turn remain outside this path. The usual stack and layout limits
+still apply.
+
+### Reproduction and measurements
+
+With `LEAN_NUM_THREADS=3`, under the watcher, from the workspace root.
+The three builds use `--shapes 0 --beam 3 --again 0` to limit search.
+The two tracked proofs are in `tests/array/formal/Arr`. The local
+M31 probe imports the unchanged port and stays under the held-out
+directory.
+
+```sh
+make -C tests/array regen SINGLE= KERNELS="distribute scan-rows"
+make -C tests/array check
+export ROOT=$PWD H=$PWD/.context/heldout/stwo/e4 P=$PWD/.context/heldout/stwo/port
+cd "$H"
+sh probe.sh externalLinearK
+"$ROOT/target/release/adder" lean externalLinearK.graph . externalLinearK --shapes 0 --beam 3 --again 0
+sh external.sh
+for action in gen proof statement tamper; do
+  sh verify-external.sh "$action" externalLinearK || exit 1
+done
+```
+
+`make -C tests/array nested` and `sh external.sh` run `evmrun diff`
+and `cost`. The table gives measured runtime bytes and mean execution
+gas, including reverts. Every output and revert matched, and every
+call matched its modeled gas. Solidity used via IR and 500 optimizer
+runs, 0.8.34 Osaka for the tracked tests and 0.8.36 Cancun for the
+M31 adapter. The latter reads sixteen canonical QM31 words and
+returns the hash after the original external linear layer. Its inputs
+include zero, maximal residues, and deterministic SHA-256 samples.
+
+| Kernel | Calls | Reverts | Turns | Bytes Adder / solc | Gas Adder / solc | Ratio | Decisions | Mutants refused |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| distribute | 3,004 | 177 | 119,965 | 192 / 390 | 3,569 / 11,397 | 0.313 | 53 | 87 |
+| scanRows | 3,123 | 2,520 | 8,376 | 248 / 438 | 528 / 1,074 | 0.492 | 87 | 123 |
+| externalLinearK | 3,002 | 0 | 72,048 | 2,286 / 767 | 20,086 / 6,952 | **2.889** | 110 | 104 |
+
+`wc -l externalLinearK.graph` gave 886. Decisions count occurrences
+with `grep -o 'decide +kernel' FILE | wc -l` (110 across 96 lines in
+the probe). Mutants count `grep -c '^example' FILE` in the corresponding
+tamper files checked by Lean. The three `Runs` theorems
+`Arr.distribute_bytecode`, `Arr.scanRows_bytecode` and
+`Probe.externalLinearK_bytecode` each guard exactly
+`[propext, Quot.sound]`. They relate modeled EVM outcomes to the
+Lean functions for all calls. Solidity equivalence and gas are
+sampled. The theorems do not establish ABI dispatch, cryptographic
+or protocol soundness, or a complete verifier. The M31 layer loses
+on both gas and size. None of the three new verifier targets has
+been built in this step.
 
 ## The first design, as it was written
 

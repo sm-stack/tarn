@@ -260,7 +260,7 @@ pub fn rewrite(source: &mut Parsed) -> String {
     for (b, body) in source.bodies.iter_mut().enumerate() {
         let roots = body.next.iter().chain(&body.anext).copied().chain(body.stop).chain(body.requires.iter().map(|r| r.0)).collect();
         let to = run(b + 1, &mut body.graph, roots);
-        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(body.requires.iter_mut().map(|r| &mut r.0)) {
+        for x in body.next.iter_mut().chain(&mut body.anext).chain(&mut body.stop).chain(&mut body.ran).chain(body.requires.iter_mut().map(|r| &mut r.0)) {
             *x = to[*x as usize];
         }
     }

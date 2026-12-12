@@ -1,0 +1,68 @@
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+U 1
+AV 0
+U 8
+wmul 1 7
+wadd 8 0
+S 0 2
+Z 10
+shrby 9 3
+D 12 5
+Z 13
+or 11 14
+shrby 9 4
+D 16 5
+E 17 5
+Z 18
+T 15 5 19
+wadd 0 5
+aset 6 1 21
+Z 15
+aite 23 22 6
+U 0
+T 15 5 25
+T 15 0 21
+Q 20:42
+stop 26
+AN 24
+N 27 1 2 3 4
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+AV 0
+wsub 3 4
+U 0
+XL 0 0 w 0 7 6 0 1 2 | 5
+XL 0 0 a 0 7 6 0 1 2 | 5
+Q ran:8
+AN 9
+N 0 1 2 3
+W 4
+U 0
+U 4
+U 20
+shrby 3 0
+U f
+D 4 5
+U 9
+S 6 7
+anew 2 1
+W 36
+XL 1 2 a 0 6 0 10 2 | 9
+aget 11 1
+U 1
+aget 11 13
+U 2
+aget 11 15
+U 3
+aget 11 17
+O 12 14 16 18
+Q 8:43

@@ -5,7 +5,8 @@
 # by one power, the power a function), `runMax` (a loop that stops, a
 # store under a choice), `packRuns` (equal neighbours packed in place,
 # a singleton zero rejected), `window` (a fixed frame), `tariff` and `score`
-# (constant tables with and without an index test). Each uses Lean's
+# (constant tables with and without an index test), and two nested loops,
+# `distribute` and `scanRows` (inner break and revert). Each uses Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
 # a choice of arrays over a choice, and an array read by its old name
@@ -36,7 +37,9 @@ BATCH   := b9e82f1c
 MAX     := 001b1f1c
 PACK    := f9032d85
 WINDOW  := d37837b6
-KERNELS := sort-unique layer batch-inv run-max pack-runs window tariff score
+SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score
+NESTED  := distribute scan-rows
+KERNELS := $(SINGLE) $(NESTED)
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -77,13 +80,15 @@ pack-runs    := Pack
 window       := Window
 tariff       := Tariff
 score        := Score
+distribute   := Distribute
+scan-rows    := ScanRows
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom
+check: lean tamper diff cost rom nested
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -116,6 +121,8 @@ tamper-run: lean
 	grep -q "wrong folded entry" formal/TariffTamper.lean
 	grep -q "wrong folded length" formal/TariffTamper.lean
 	cd formal && $(GEN) score tamper Arr.ScoreTamper Arr.ScoreArtifact $(call FILES,score) ScoreTamper.lean imageOk lookupOk unchecked guarded literal mask
+	cd formal && $(GEN) distribute tamper Arr.DistributeTamper Arr.DistributeArtifact $(call FILES,distribute) DistributeTamper.lean aentryOk astepOk aexitOk entryOwes withinOk
+	cd formal && $(GEN) scan-rows tamper Arr.ScanRowsTamper Arr.ScanRowsArtifact $(call FILES,scan-rows) ScanRowsTamper.lean $(GUARD) nested reqsRanOkA "arevertOk in a turn" aturn_fails aleaveOk
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
@@ -149,14 +156,15 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
-	for k in $(KERNELS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
+	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.
@@ -174,3 +182,19 @@ rom: tools
 	perl -e 'for my $$i (0..8) { for (0..7) { printf "%064x%064x\n", $$i, $$_; print "f"x62, sprintf("%02x%064x\n", 255-$$i, $$_) } }' > out/windows.txt
 	$(EVMRUN) diff baseline/out-r500/Rom.sol/Score.json artifacts/score.hex 2 5000 b445e7a1 in:out/windows.txt
 	$(EVMRUN) cost artifacts/score.hex artifacts/score.gas 2 5000 b445e7a1 in:out/windows.txt
+
+# Every triangular size, the first invalid size, wrapping additions,
+# early and late failures, empty rows and re-entry after a short row.
+.PHONY: nested
+nested: tools
+	mkdir -p out
+	test "$$(grep -c '^LOOP ' artifacts/distribute.plan)" = 2
+	test "$$(grep -c '^BG 1 ' artifacts/distribute.facts)" = 2
+	grep -q '^Q ran:' artifacts/scan-rows.low
+	grep -q '^GUARD ' artifacts/scan-rows.plan
+	perl -MDigest::SHA=sha256_hex -e 'for (0..3001) { print sha256_hex($$_), sprintf("%064x", $$_%17),"\n" } print "f"x64, sprintf("%064x", 15),"\n","f"x128,"\n"' >out/payments.txt
+	perl -e 'for (0..32) { printf "%064x%064x\n", (8<<32)+4294967295, 1<<$$_ } for my $$w (0..9) { for (0..8) { printf "%064x%064x\n", ($$w<<32)+((1<<$$_)-1)*0x01010101,0 } }' >out/rows.txt
+	$(EVMRUN) diff baseline/out-r500/Nested.sol/Distribute.json artifacts/distribute.hex 2 0 7625391a in:out/payments.txt
+	$(EVMRUN) cost artifacts/distribute.hex artifacts/distribute.gas 2 0 7625391a in:out/payments.txt
+	$(EVMRUN) diff baseline/out-r500/Nested.sol/ScanRows.json artifacts/scan-rows.hex 2 3000 006f1b78 in:out/rows.txt
+	$(EVMRUN) cost artifacts/scan-rows.hex artifacts/scan-rows.gas 2 3000 006f1b78 in:out/rows.txt
