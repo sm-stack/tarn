@@ -1,0 +1,74 @@
+B
+WV 0
+WV 1
+AV 0
+wsub 0 1
+U 20
+wmul 4 3
+U 44
+wadd 6 5
+read 7
+aset 2 3 8
+U 0
+AN 9
+N 0
+B
+WV 0
+WV 1
+WV 2
+U 1
+U 2
+AV 0
+AV 1
+S 1 2
+Z 7
+aget 5 1
+wadd 1 3
+aget 5 10
+S 10 2
+Z 12
+E 11 9
+Z 14
+or 13 15
+Z 16
+keccak 9 9
+wadd 1 4
+T 17 3 9
+T 8 3 20
+keccak 9
+T 17 19 10
+T 17 18 22
+T 17 4 3
+aset 5 0 24
+Z 8
+aite 27 26 5
+aset 6 0 25
+aite 27 29 6
+wadd 0 3
+U 0
+T 8 3 32
+T 8 0 31
+T 8 1 23
+Q 21:f6afcbed
+stop 33
+AN 28 30
+N 34 35 2
+W 36
+U 0
+U 100000000
+S 0 2
+anew 0 1
+U 44
+acopy 4 5
+anew 0 1
+XL 1 0 w 0 1 1 0 | 6 7
+XL 1 0 w 1 1 1 0 | 6 7
+XL 1 0 a 0 1 1 0 | 6 7
+XL 1 0 a 1 1 1 0 | 6 7
+alen 10
+harr 10 1 12 32
+alen 11
+harr 11 1 14 32
+W 4
+O 8 13 15
+Q 3

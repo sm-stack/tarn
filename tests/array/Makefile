@@ -2,8 +2,9 @@
 # insertion sort, its inner loop a function that stops, duplicates dropped
 # into a second array), `layer` (a Merkle layer: an array hashed two words
 # at a time into a new one), `batchInv` (the inverses of an array's words
-# by one power, the power a function) and `runMax` (a loop that stops, a
-# store under a choice). Each is an ordinary Lean function with Lean's
+# by one power, the power a function), `runMax` (a loop that stops, a
+# store under a choice) and `packRuns` (equal neighbours packed in place,
+# a singleton zero rejected). Each is an ordinary Lean function with Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
 # a choice of arrays over a choice, and an array read by its old name
@@ -26,18 +27,19 @@ EVMRUN  := $(ROOT)/target/release/evmrun
 CALLS   := $(ROOT)/target/release/array-rs
 GEN     := lake env lean --run Gen.lean
 EXPORT  := lake env lean --run Export.lean
-# sortUnique(uint256[]), layer(bytes32[]), batchInv(uint256[]) and
-# runMax(uint256[])
+# sortUnique(uint256[]), layer(bytes32[]), batchInv(uint256[]),
+# runMax(uint256[]) and packRuns(uint256[])
 SORT    := 54ab6f1c
 LAYER   := 5be0e822
 BATCH   := b9e82f1c
 MAX     := 001b1f1c
-KERNELS := sort-unique layer batch-inv run-max
+PACK    := f9032d85
+KERNELS := sort-unique layer batch-inv run-max pack-runs
 BASE    := baseline/out-r500/Array.sol
-# The rules every one of the four takes, each with a mutant refused.
+# The rules every kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk aforkOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
 # An entry read or written with no test, and the bounds that pay for it,
-# through a loop: every one of the four.
+# through a loop: every kernel.
 BOUNDS  := fsegOk withinOk entryOwes roundOwes exitOwes
 # A store under a choice and a loop that stops: `sortUnique`, `runMax`.
 # The end of a turn is read again by `readOk` in `runMax`, and with its
@@ -47,22 +49,26 @@ BOUNDS  := fsegOk withinOk entryOwes roundOwes exitOwes
 CHOICE  := ctest "an address under a choice's test" "a word to store under a choice's test" "a store under a choice" aleaveOk signOf achooseOk flipOk
 # A function, and the bounds it gives back: `sortUnique`, `batchInv`.
 CALL    := aenterOk abackOk backOwes
-# A second region after one whose length is no literal: `sortUnique`, `layer`.
+# A second region after one whose length is no literal: `sortUnique`, `layer`, `packRuns`.
 SECOND  := "the end of a region, where the next starts"
 # The upper check, of every one: a node under the map, what a body keeps
 # and leaves, whether it copies the call's data, the outputs, what is asked.
-UPPER   := sentOk keepOkA endsOkA copyOkB wordsOkA reqsOkA
+UPPER   := sentOk keepOkA endsOkA copyOkB wordsOkA
+# A turn that can fail and a shared block reached by either short-circuit
+# test. The next turn's bounds are checked on each side before they meet.
+FAILING := "areadOk where sides meet" "roundOwes by side" addDown "arevertOk in a turn" aturn_fails reqsRanOkA
 # A loop that fills a new array from the call's data, as one node and one
-# CALLDATACOPY: `sortUnique`, `layer`, `runMax`.
+# CALLDATACOPY: `sortUnique`, `layer`, `runMax`, `packRuns`.
 COPY    := ccopy copyOk
 # A second array laid after one no loop has taken, whose size is 32 times
-# the node it was made as long as: `layer`.
+# the node it was made as long as: `layer`, `packRuns`.
 SIZED   := csize
 # The module, the Lean file and the tamper file of each kernel.
 sort-unique  := Sort
 layer        := Layer
 batch-inv    := Batch
 run-max      := Max
+pack-runs    := Pack
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
@@ -87,10 +93,13 @@ lean:
 # refuses each again.
 tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
-	$(call TAMPERED,sort-unique) $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) $(COPY) rootOf swapOk areadOk
-	$(call TAMPERED,layer) $(BOUNDS) $(SECOND) $(COPY) $(SIZED)
-	$(call TAMPERED,batch-inv) $(BOUNDS) $(CALL) achooseOk
-	$(call TAMPERED,run-max) $(BOUNDS) $(CHOICE) $(COPY) mergeOk readOk
+	$(call TAMPERED,sort-unique) reqsOkA $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) $(COPY) rootOf swapOk areadOk
+	$(call TAMPERED,layer) reqsOkA $(BOUNDS) $(SECOND) $(COPY) $(SIZED)
+	$(call TAMPERED,batch-inv) reqsOkA $(BOUNDS) $(CALL) achooseOk
+	$(call TAMPERED,run-max) reqsOkA $(BOUNDS) $(CHOICE) $(COPY) mergeOk readOk
+	grep -qx INTO artifacts/pack-runs.plan
+	grep -qx BLOCK artifacts/pack-runs.plan
+	$(call TAMPERED,pack-runs) $(FAILING) $(BOUNDS) $(SECOND) $(COPY) $(SIZED) aleaveOk flipOk
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
@@ -107,6 +116,8 @@ diff: tools
 	$(EVMRUN) diff $(BASE)/BatchInv.json artifacts/batch-inv.hex 1 0 $(BATCH) in:out/words.txt
 	$(EVMRUN) diff $(BASE)/RunMax.json artifacts/run-max.hex 1 0 $(MAX) in:out/words.txt
 	$(EVMRUN) diff $(BASE)/RunMax.json artifacts/run-max.hex 1 0 $(MAX) in:out/sort.txt
+	$(EVMRUN) diff $(BASE)/PackRuns.json artifacts/pack-runs.hex 1 0 $(PACK) in:out/sort.txt
+	$(EVMRUN) diff $(BASE)/PackRuns.json artifacts/pack-runs.hex 1 0 $(PACK) in:out/words.txt
 
 # `batchInv`'s costlier path multiplies on every turn of its power, which
 # no exponent's bits ask of it here: `path:any`.
@@ -115,6 +126,7 @@ cost: diff
 	$(EVMRUN) cost artifacts/layer.hex artifacts/layer.gas 1 0 $(LAYER) in:out/words.txt
 	$(EVMRUN) cost artifacts/batch-inv.hex artifacts/batch-inv.gas 1 0 $(BATCH) in:out/words.txt path:any
 	$(EVMRUN) cost artifacts/run-max.hex artifacts/run-max.gas 1 0 $(MAX) in:out/words.txt
+	$(EVMRUN) cost artifacts/pack-runs.hex artifacts/pack-runs.gas 1 0 $(PACK) in:out/sort.txt
 
 regen: tools
 	$(MAKE) -C $(ROOT) lean

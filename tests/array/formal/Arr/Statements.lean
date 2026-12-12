@@ -3,7 +3,7 @@ STATEMENTS for functions that keep arrays.
 
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
-`shift`, `layer`, `batchInv` with `powP`, `runMax`), what they are
+`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -34,6 +34,7 @@ import Arr.SortArtifact
 import Arr.LayerArtifact
 import Arr.BatchArtifact
 import Arr.MaxArtifact
+import Arr.PackArtifact
 
 open Adder
 
@@ -44,6 +45,7 @@ example : sortUnique.kernel.modulus = P := rfl
 example : layer.kernel.modulus = P := rfl
 example : batchInv.kernel.modulus = P := rfl
 example : runMax.kernel.modulus = P := rfl
+example : packRuns.kernel.modulus = P := rfl
 
 /-- The bytes compiled from `sortUnique`. -/
 def sortUniqueCode : List Nat := SortArtifact.code
@@ -94,5 +96,17 @@ theorem runMax_bytecode (cd : Call) : Runs cd runMaxCode (.of (runMax cd (cd 4) 
 /-- info: 'Arr.runMax_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms runMax_bytecode
+
+/-- The bytes compiled from `packRuns`. -/
+def packRunsCode : List Nat := PackArtifact.code
+
+/-- On every call the code packs equal neighbours and reverts on an
+    unpaired zero, including one in the last slot. -/
+theorem packRuns_bytecode (cd : Call) : Runs cd packRunsCode (.of (packRuns cd (cd 4) (cd 36))) :=
+  packRuns.outcome cd ▸ PackArtifact.runs cd
+
+/-- info: 'Arr.packRuns_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms packRuns_bytecode
 
 end Arr

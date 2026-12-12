@@ -1,0 +1,77 @@
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+WV 5
+WV 6
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+U 1
+U 2
+S 1 2
+Z 10
+U 5
+shlby 12 1
+wadd 3 13
+mload 14
+wadd 1 8
+shlby 12 16
+wadd 3 17
+mload 18
+S 16 2
+Z 20
+E 19 15
+Z 22
+keccak 15 15
+wadd 1 9
+T 23 15 8
+T 21 15 26
+T 11 8 27
+keccak 15
+T 23 16 25
+T 21 16 30
+T 23 29 24
+T 21 29 32
+T 23 8 9
+T 21 8 34
+shlby 12 0
+wadd 3 36
+mstore 37 33 3
+T 11 3 38
+wadd 4 36
+mstore 40 35 4
+T 11 4 41
+wadd 0 8
+U 0
+T 11 8 44
+T 11 0 43
+T 11 1 31
+Q 28:f6afcbed
+stop 45
+N 46 47 2 39 42 5 6
+U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+W 36
+U 0
+U 100000000
+S 1 3
+base 
+U 44
+U 5
+shlby 7 1
+cdcopy 6 8 5
+wadd 9 8
+base 10
+WL 0 1 0 2 2 1 9 11 1 1
+WL 0 1 1 2 2 1 9 11 1 1
+WL 0 1 2 2 2 1 9 11 1 1
+WL 0 1 3 2 2 1 9 11 1 1
+WL 0 1 4 2 2 1 9 11 1 1
+WL 0 1 5 2 2 1 9 11 1 1
+WL 0 1 6 2 2 1 9 11 1 1
+shlby 7 17
+hashmem 15 19
+shlby 7 18
+hashmem 16 21
+O 12 20 22
+Q 4 ran:12

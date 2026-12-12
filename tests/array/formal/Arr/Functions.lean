@@ -1,14 +1,15 @@
 /-
-Four functions that keep arrays, written as a person would in Lean, and
+Five functions that keep arrays, written as a person would in Lean, and
 the kernel the reader makes of each (`plain_kernel`): `sortUnique.kernel`
 with the theorem `sortUnique.outcome`, that the kernel's outcome on a call
-is the function's, and so for `layer`, `batchInv` and `runMax`.
+is the function's, and so for `layer`, `batchInv`, `runMax` and `packRuns`.
 
 `sortUnique` is an insertion sort with its duplicates dropped, its inner
 loop a function; `layer` hashes the words of an array two by two into a
 new one; `batchInv` inverts every word of the call modulo `P` with one
 power, a function; `runMax` raises each word to the largest before it and
-stops at the first zero. Each takes one `uint256[]` or `bytes32[]` as
+stops at the first zero. `packRuns` records runs of one or two equal
+samples in place. Each takes one `uint256[]` or `bytes32[]` as
 Solidity lays it out: the offset of the array, which the functions do not
 read, then at 36 its length `n`, and its words from 68.
 
@@ -115,9 +116,40 @@ def runMax (cd : Call) (_ n : Nat) : May (List Nat) := do
     seen := wadd seen 1
   return [seen, best, keccakBytes cd (arrBytes a 0 a.size 32)]
 
+/-- Pack equal neighbours together, recording each run's width and digest.
+    A zero sample is valid only in a pair. Hash both buffers, including
+    the unused tail, so a stray write there changes the result too. -/
+def packRuns (cd : Call) (_ n : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  let mut samples := Array.replicate n 0
+  for i in [0:n] do
+    samples := samples.set! i (cd (wadd 68 (wmul 32 i)))
+  let mut widths := Array.replicate n 0
+  let mut used := 0
+  let mut i := 0
+  for _ in [0:n] do
+    if i ≥ n then break
+    let x := samples[i]!
+    let mut digest := 0
+    let mut width := 0
+    if wadd i 1 < n ∧ samples[wadd i 1]! = x then
+      digest := keccak cd [x, x]
+      width := 2
+      i := wadd i 2
+    else
+      if x = 0 then throw [0xf6, 0xaf, 0xcb, 0xed]
+      digest := keccak cd [x]
+      width := 1
+      i := wadd i 1
+    samples := samples.set! used digest
+    widths := widths.set! used width
+    used := wadd used 1
+  return [used, keccakBytes cd (arrBytes samples 0 samples.size 32), keccakBytes cd (arrBytes widths 0 widths.size 32)]
+
 plain_kernel sortUnique
 plain_kernel layer
 plain_kernel batchInv
 plain_kernel runMax
+plain_kernel packRuns
 
 end Arr

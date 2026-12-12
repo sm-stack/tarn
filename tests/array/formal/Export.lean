@@ -8,7 +8,8 @@ def main (args : List String) : IO UInt32 := do
   | ["layer"] => Adder.exportArrays Arr.layer.kernel
   | ["batch-inv"] => Adder.exportArrays Arr.batchInv.kernel
   | ["run-max"] => Adder.exportArrays Arr.runMax.kernel
+  | ["pack-runs"] => Adder.exportArrays Arr.packRuns.kernel
   | _ =>
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs"
     return 1
   return 0

@@ -1,0 +1,12 @@
+gas 520
+memory 9
+grows
+hash 176
+hash 182
+copy 29
+turn 168 285
+revert 14 28 4
+side 52 525 0
+side 71 41 0
+side 85 0 4
+revert 213 -43 19

@@ -2,7 +2,7 @@
 pragma solidity 0.8.34;
 
 // The baselines of `tests/array`, written here from the Lean functions of
-// `formal/Arr/Kernels.lean`, statement by statement: the call's array is
+// `formal/Arr/Functions.lean`, statement by statement: the call's array is
 // copied to memory where the function copies it, and nothing is marked
 // `unchecked` or written in assembly.
 
@@ -117,5 +117,38 @@ contract RunMax {
             seen++;
         }
         return (seen, best, keccak256(abi.encodePacked(a)));
+    }
+}
+
+contract PackRuns {
+    error UnpairedZero();
+
+    /// Pack each pair of equal samples together. Singletons must be nonzero.
+    function packRuns(uint256[] calldata xs) external pure returns (uint256, bytes32, bytes32) {
+        uint256 n = xs.length;
+        if (n >= 2 ** 32) revert();
+        uint256[] memory samples = xs;
+        uint256[] memory widths = new uint256[](n);
+        uint256 used = 0;
+        uint256 i = 0;
+        while (i < n) {
+            uint256 x = samples[i];
+            bytes32 digest;
+            uint256 width;
+            if (i + 1 < n && samples[i + 1] == x) {
+                digest = keccak256(abi.encodePacked(x, x));
+                width = 2;
+                i += 2;
+            } else {
+                if (x == 0) revert UnpairedZero();
+                digest = keccak256(abi.encodePacked(x));
+                width = 1;
+                i++;
+            }
+            samples[used] = uint256(digest);
+            widths[used] = width;
+            used++;
+        }
+        return (used, keccak256(abi.encodePacked(samples)), keccak256(abi.encodePacked(widths)));
     }
 }
