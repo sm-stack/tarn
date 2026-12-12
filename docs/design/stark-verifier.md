@@ -4225,6 +4225,38 @@ or protocol soundness, or a complete verifier. The M31 layer loses
 on both gas and size. None of the three new verifier targets has
 been built in this step.
 
+### Regression checks and memory
+
+All four gates exited 0. `make test` passed 136 tests (sum of
+`test result` counts), including two nested layout tests. All 18
+directories passed `make check` (`grep -c 'check passed'`).
+After commit `807eea1`, `make rerun` reproduced the artifacts.
+The 483 hashes from `git ls-files '*/artifacts/*' | git hash-object --stdin-paths`
+matched the second column of `git ls-files -s '*/artifacts/*'`.
+The generated `.ir` and `.plan` files keep the emitter's trailing
+space after an empty list delimiter. The held-out gate used
+`HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`
+to keep the other track's work separate. All six passed.
+
+RSS in MiB from `/tmp/adder-dx/e4b/runs.txt`, sampled at 100 ms
+by `watch.pl` with `LEAN_NUM_THREADS=3`. The group includes child
+processes. Combined adds other observed compiler and runner jobs.
+No memory kills, interruptions or retries. Development had three
+nonzero exits, two Lean elaboration failures and an initial refusal
+of the dead word projection in scanRows. All three were resolved.
+The first row gives column maxima over the first 20 runs.
+
+| Command or phase | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|
+| Development, including nested tests | — | 1,922 | 1,926 | 10,388 |
+| externalLinearK export, layout, diff, cost and gen | 17.4 | 1,817 | 1,822 | 2,950 |
+| `sh verify-external.sh proof externalLinearK` | 14.5 | 1,913 | 1,916 | 3,307 |
+| externalLinearK statement and tamper | 7.6 | 1,535 | 1,540 | 1,540 |
+| `make test` | 13.0 | 774 | 1,373 | 1,373 |
+| `make check CHECK_JOBS=1 LEAN_NUM_THREADS=3` | 442.9 | 2,864 | 4,853 | 4,853 |
+| `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=3` | 902.0 | 2,205 | 2,952 | 4,460 |
+| `make heldout LEAN_NUM_THREADS=3` with the list above | 52.0 | 1,993 | 5,149 | 5,149 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
