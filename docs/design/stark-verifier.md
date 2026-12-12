@@ -4570,6 +4570,137 @@ the plain SPHINCS row of The bar.
 | same | sphincs-plain | **1.180–1.726** |
 | `make check` | SPHINCS callers, known through changed | **1.025–1.466** |
 
+## Calldata slice proofs (e-5b-2, 2026-12-12)
+
+`bc6da81` checks both calldata hash layouts. The source theorems
+`Arr.digest_bytecode` and `Arr.tagged_bytecode` in
+`tests/array/formal/Arr/Statements.lean` quantify over every call.
+Both axiom reports are guarded at `[propext, Quot.sound]`.
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` are unchanged.
+
+### Scratch memory and byte equality
+
+`Slice.lean` uses `Rom.Block` and `Back`. The generator splits a
+straight stretch at the hash witness, and the checker matches the
+instructions at that program counter. The bare block takes the
+offset, scratch base and length. The tagged block also takes a word
+and writes it with MSTORE. CALLDATACOPY starts immediately after
+that prefix. The proof reads back the copied bytes one by one from
+the model's `copyData`, including when the offset is the largest
+word. It joins the prefix and slice with `bytesAt_add`. KECCAK256
+thus consumes exactly the bytes in the corresponding `hashOf` node.
+
+There are two separate additions in the tagged block. The base plus
+32 fits by the region layout. The length plus 32 must fit by a
+literal, a mask on either side, a positive literal right shift of a
+known word, or an actual upper comparison on the taken path.
+`GenArr` supplies the shifted operand bound for calldata words and
+calldata size. A comparison somewhere else in the graph is insufficient.
+A bare slice needs no prefix bound.
+
+A memory view with every allocation present takes an extra oldest
+segment, `Slice.reserve`. This forgets the unused tail up to twice
+the word modulus without losing any live tag. It prevents a later
+fresh allocation from assuming that scratch still contains zeros.
+The base must be the end of the last region, or the fixed low limit
+when there are no regions. Each visible literal word and byte range
+lies below it, as does each region. The memory proof preserves their
+tags and contents, including word zero. Above the reserved interval
+memory is unchanged because both base and byte length fit a word.
+This argument uses natural-number memory addresses in the EVM model.
+A body receives its optional scratch address after the lengths.
+The layout marks a shift used to form that address as a size even
+when the shift was already used by a bulk copy.
+
+### Measurements and exact scope
+
+`make -C tests/array check` now includes `slices` and `tamper` with
+the two regular, tracked artifacts. The corpora are the same as in
+e-5b-1. For the last two rows, run `bash prove2.sh` and
+`bash measure2.sh` in the local `.context/heldout/stark128/e5b`
+directory. These use the Fr255 v2 modules from `v2/out`. Count
+mutants with `grep -c '^/-! Refused:'` on the corresponding
+`*Tamper.lean` files. The gas columns are measured means from
+`evmrun diff`. Each `evmrun cost` matched every execution in its row.
+No call in these four corpora reverted.
+
+| Command | Kernel | Calls | Adder / solc B | Adder / solc gas | Ratio | Rejected |
+|---|---|---:|---:|---:|---:|---:|
+| `make -C tests/array slices` | digest | 4,152 | 22 / 190 | 105 / 508 | 0.207 | 12/12 |
+| same | tagged | 4,152 | 134 / 319 | 509 / 1,401 | 0.364 | 79/79 |
+| `bash measure2.sh` | Fr255 sortK | 3,100 | 499 / 460 | 21,903 / 36,827 | 0.595 | 146/146 |
+| same | Fr255 cosetsK | 3,600 | 311 / 164 | 6,444 / 1,861 | **3.462** | 124/124 |
+
+The slice mutants include a different offset, length, scratch at
+zero, scratch in a live array and a different prefix. Each refusal
+uses `decide +kernel`. A separate local test (`. ./env.sh && bash
+extra.sh`) proves three consecutive tagged hashes past a dynamically
+sized array, using a checked length, 48 bytes and a shifted word.
+An earlier run also checked a zero literal length.
+
+The held-out controls use independent Solidity 0.8.34 functions
+with via-IR, 500 runs and Osaka. Each returns just the count and first
+entry, as the probe does. The Solidity coset scan can compute both
+in one pass without building an output array. The Lean program counts
+and then builds it. The inputs include 3,000 generated calls per
+kernel and 100 directed sequences, with six shift choices per sequence
+for cosets. The cost check uses `path:any`. One of eight sort paths
+was unobserved.
+
+`bash direct2.sh` records the current refusals of the unmodified
+graphs with `adder lean out/$id.graph direct $id --shapes 0 --beam 3
+--again 0`. The 140-line sort graph captures a length through the
+same array that it updates. The 94-line coset graph allocates from
+a loop result without a layout certificate below 2^32. The direct
+Goldilocks3 baseTreeK and batchInvK graphs also fail that allocation
+check. A temporary layout experiment allowing derived lengths
+reached operation 25 of baseTreeK, which needs a value 18 deep in
+a stack of 22. The unrestricted swap search exceeded its work limit.
+The experiment is excluded from the compiler and measurements.
+
+For the two Fr255 results, `Fixed.lean` makes the 17-entry size
+explicit, seeds zero by subtracting the first word from itself to
+retain the load dependency, and checks the count before allocation.
+`Equal.lean` proves that loading, sorting and filling preserve the
+required sizes and counting advances at most once per turn. The
+check cannot fail. The two equations then transport the generated
+proofs to **the original** `Probe.sortK` and `Probe.cosetsK`.
+`Statements.lean` checks both `Runs` axiom reports against
+`[propext, Quot.sound]`. This specialization is local. Neither
+Fr255 control exercises a slice. No direct Goldilocks3 tree or full
+verifier proof follows. The theorems concern modeled execution with
+a parameterized hash. They give no gas or physical memory guarantee,
+Solidity equivalence proof, or protocol soundness result.
+
+### Regression measurements for bc6da81
+
+All runs used `LEAN_NUM_THREADS=3 WATCH_KB=8388608 perl
+/tmp/adder-dx/e5b2/watch.pl LABEL` before the command. RSS figures
+are sampled every 0.1 seconds in MiB. No watcher kill or timeout
+occurred. The direct layout refusals above are compiler diagnostics.
+The four regression commands ran sequentially. The rerun followed
+the artifact commit.
+
+| Command | Outcome | Seconds | Process | Group | Combined |
+|---|---|---:|---:|---:|---:|
+| `make test` | 138 passed | 11.1 | 801 | 887 | 1,101 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 18 directories passed | 230.1 | 2,840 | 3,255 | 3,255 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | byte-identical | 504.7 | 2,209 | 3,679 | 3,679 |
+| `make heldout LEAN_NUM_THREADS=3` | 6 directories passed | 34.0 | 116 | 125 | 125 |
+| `bash direct2.sh` | 4 refusals | 3.8 | 14 | 21 | 2,724 |
+| `bash prove2.sh` | both source proofs and tamper passed | 28.5 | 1,546 | 1,552 | 1,552 |
+| `bash measure2.sh` | both comparisons and costs passed | 2.6 | 10 | 19 | 19 |
+| `. ./env.sh && bash extra.sh` | dynamic base and three lengths passed | 3.6 | 1,448 | 1,454 | 1,878 |
+
+The array check rejected 1,037 mutants across the suite
+(`grep -h '^/-! Refused:' tests/array/formal/*Tamper.lean | wc -l`).
+The held-out gate used the same explicit `HELDOUT` list as e-5b-1
+because `stark128` has no `check` target. Summing columns 1 and 4
+of its `inputs agree` lines gives 60,826 matches with 10,809 reverts.
+Its measured ratios reproduced the e-5b-1 table, including losses
+on rpow (1.086), SPHINCS row 1 (1.193–1.744) and plain SPHINCS
+(1.180–1.726).
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
