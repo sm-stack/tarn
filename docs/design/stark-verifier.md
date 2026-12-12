@@ -4525,6 +4525,51 @@ for derived lengths (`alen` and six times `alen`). The standalone
 Fr255 `mixK` exposes an unrestricted length, so its prefixed addition
 is refused. These are export successes only.
 
+### Regression measurements for 06a34a1
+
+No watcher killed a process. The three equation timeouts above
+occurred inside Lean. The batch scripts report individual failures
+in their local logs. The watcher prefix was
+`LEAN_NUM_THREADS=3 WATCH_KB=8388608 perl /tmp/adder-dx/e5b/watch.pl LABEL`.
+Peaks in MiB are sampled every 0.1 s for one process, its job
+including descendants and the combined concurrent jobs. Intermediate
+compile errors were corrected before the gates.
+
+| Watched command | Result | Seconds | Process | Group | Combined |
+|---|---|---:|---:|---:|---:|
+| `sh eight.sh eight batchFixedK oodsK tablesK` | 3 timeouts | 60.0 | 4,103 | 4,106 | 4,497 |
+| `sh batch.sh before $names` | 0 exports | 26.9 | 1,385 | 1,390 | 1,390 |
+| `sh batch.sh after $names` | 11 exports | 62.7 | 2,610 | 2,615 | 3,728 |
+| `sh trees.sh` | 3 layout refusals | 7.7 | 16 | 18 | 4,339 |
+| `cd formal && lake build Adder.ReadTest` | passed | 27.7 | 2,190 | 2,274 | 2,274 |
+| `make -C tests/array slices` | passed | 47.6 | 1,274 | 1,337 | 4,333 |
+| `make test` | 138 passed | 12.8 | 806 | 848 | 4,594 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 18 directories passed | 575.5 | 3,022 | 8,969 | 8,969 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` after commit | byte-identical | 507.5 | 2,207 | 3,452 | 3,452 |
+| `make heldout LEAN_NUM_THREADS=3` with the list below | passed | 168.2 | 2,997 | 4,973 | 4,973 |
+
+The held-out command used
+`HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`.
+The sibling `stark128` Makefile provides no `check` target. Its
+wrappers were run separately. Summing fields 1 and 4 on the
+`inputs agree` lines of the held-out log gives 60,826 calls and
+10,809 reverts. The following ratios include losses. The caller
+test includes the call overhead and has a separate baseline from
+the plain SPHINCS row of The bar.
+
+| Command | Corpus | Adder / baseline execution gas |
+|---|---|---:|
+| `make -C tests/array slices` | digest / tagged | 0.207 / 0.364 |
+| `make heldout` | sortQueries | 0.347 |
+| same | m31BatchInv | 0.438–0.731 |
+| same | cm31BatchInv | 0.608–0.992 |
+| same | queries | 0.338–0.374 |
+| same | draw / imt-do | 0.843 / 0.477 |
+| same | rpow | **1.086** |
+| same | sphincs-plain-row1 | **1.193–1.744** |
+| same | sphincs-plain | **1.180–1.726** |
+| `make check` | SPHINCS callers, known through changed | **1.025–1.466** |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
