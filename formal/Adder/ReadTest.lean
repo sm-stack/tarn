@@ -1283,7 +1283,7 @@ example (cd : Call) : filled.kernel.outcome cd = Outcome.of (filled cd (cd 4) (c
 example : filled.kernel.bodies.map (·.requires) = [[.nonzero 10 [1] [], .nonzero 16 [2, 3] []]] ∧
     filled.kernel.requires = [.nonzero 4 [] [], .ran 8] := by decide
 
-/-- A `for` whose turn raises, on a side of an `if`: not read. -/
+/-- A `for` whose turn raises runs only on the selected side of an `if`. -/
 def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := do
   if n ≥ 2 ^ 32 then throw []
   let mut a := Array.replicate n 0
@@ -1293,13 +1293,31 @@ def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := do
       a := a.set! i lim
   return [a.size]
 
-/-- error: the reader read Adder.ReadTest.filledIf as a body that does not pass `Ap.checked` (DoArr.lean). Check for unsupported
-field arithmetic or unbounded Nat arithmetic. Allocate an array (`Array.replicate`)
-outside branches, loops and kept functions, its length below 2^256 by a requirement
-before it (`if n ≥ 2 ^ 32 then throw ...`). Keep loops that can raise outside branches and kept
-functions. A `for` that reads its `i` needs a count so bounded -/
-#guard_msgs (whitespace := lax) in
 plain_kernel filledIf
+
+/-- info: 'Adder.ReadTest.filledIf.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms filledIf.outcome
+
+/-- Two independent roots already live when the branch runs. -/
+def pickBuffer (i : Nat) : May (Array Nat) := do
+  let a := Array.replicate 2 0
+  let b := Array.replicate 3 0
+  if i = 1 then return a else return b
+
+def selectBuffer (cd : Call) (i : Nat) : May (List Nat) := do
+  let a ← pickBuffer i
+  return [keccakBytes cd (arrBytes a 0 a.size 32)]
+
+plain_kernel selectBuffer
+
+/-- info: 'Adder.ReadTest.selectBuffer.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms selectBuffer.outcome
+
+example : (selectBuffer.kernel.nodes.any fun n => match n with
+    | .aite .. => true
+    | _ => false) = false := by decide +kernel
 
 /-- An array made in a loop. -/
 def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
@@ -1308,9 +1326,11 @@ def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
     a := Array.replicate i 0
   return [a.size]
 
-/-- error: the reader cannot allocate a mutable array inside a loop -/
-#guard_msgs in
 plain_kernel madeIn
+
+/-- info: 'Adder.ReadTest.madeIn.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms madeIn.outcome
 
 /-- A dynamic loop is behind a bind in the caller. Its result cannot be
     computed while the caller is read. -/

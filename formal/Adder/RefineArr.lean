@@ -600,7 +600,8 @@ theorem LoopsKeep.rooted {cd : Call} {L : Loops} {env : Env} {ir : List Node} {i
 def rootsOk (bs : List Body) (ir : List Node) (ic : Ctx) (K R : Keeps) (fuel : Nat) (qs : List Req) : Bool :=
   decide (K.copies = R.copies ∧ K.level = R.level) &&
   (List.range ic.nodes).all fun x =>
-    rootOf R ic fuel x == rootOf K ic fuel x || rootOf R ic fuel x == retained bs K.level K.level ir qs x
+    rootOf R ic fuel x == rootOf K ic fuel x ||
+      rootOf R ic fuel x == rootOf K ic fuel (retained bs K.level K.level ir qs (rootOf K ic fuel x))
 
 theorem roots_ok {cd : Call} {bs : List Body} {env : Env} {ir : List Node} {ic : Ctx}
     {K R : Keeps} {fuel : Nat} {qs : List Req} (hi : CtxOk ir ic)
@@ -614,7 +615,7 @@ theorem roots_ok {cd : Call} {bs : List Body} {env : Env} {ir : List Node} {ic :
     by_cases hx : x < ic.nodes
     · rcases h.2 x hx with he | he
       · rw [he, rootOf_sound hi hK]
-      · rw [he, retained_ok μ cd bs _ _ _ _ _ _ hf]
+      · rw [he, rootOf_sound hi hK, retained_ok μ cd bs _ _ _ _ _ _ hf, rootOf_sound hi hK]
     · cases fuel <;> simp [rootOf, Ctx.node, hx]
   · intro b o ho
     apply hK.2 b o
@@ -711,6 +712,7 @@ def isWordNode (ic : Ctx) (x : Nat) : Bool :=
   match ic.node x with
   | some (.word _) => true
   | some (.read y) => decide (y < x)
+  | some (.alen a) => decide (a < x)
   | some (.num c) => decide (c < W)
   | _ => false
 
@@ -987,6 +989,9 @@ theorem isWordNode_sound (hi : CtxOk ir ic) {x : Nat} (h : isWordNode ic x = tru
   · rename_i y hn
     rw [den_read μ cd L env ir (ctx_node hi hn) (of_decide_eq_true h)]
     exact cd.word_lt _
+  · rename_i a hn
+    rw [den_alen μ cd L env ir (ctx_node hi hn) (of_decide_eq_true h)]
+    exact Nat.mod_lt _ (by decide)
   · rename_i c hn
     rw [den_num μ cd L env ir (ctx_node hi hn)]
     exact of_decide_eq_true h

@@ -1,0 +1,35 @@
+B
+WV 0
+WV 1
+WV 2
+WV 3
+U 0
+U 1
+AV 0
+wsub 2 3
+U 20
+wmul 8 7
+U 24
+wadd 10 9
+read 11
+D 12 5
+aset 6 13 12
+aget 14 4
+aget 14 5
+U 3
+wmul 17 16
+wadd 15 18
+wadd 0 19
+aset 14 13 4
+AN 21
+N 20 1 2
+W 4
+U 0
+U 8
+U 9
+S 0 3
+anew 0 1
+XL 0 2 w 0 1 0 2 | 5
+XL 0 2 a 0 1 0 2 | 5
+O 6
+Q 4

@@ -12,11 +12,10 @@ both. Each variable is named by the number the reader gave it.
 
 What it does not do: field arithmetic and a hash of bytes of words are
 not read here (`ecomp` refuses them); a function a body calls asks
-nothing. A loop that can fail must be unconditional in its frame. Its
-turn may ask that an inner loop ran. A new array likewise needs an
-unconditional binding, and its length must have
-a bound below 2^256 by a requirement before it; a `for` that reads its
-`i` has a count with such a bound.
+nothing. A loop that can fail must be unconditional in its frame after
+scheduling. Its turn may ask that an inner loop ran. A new array in
+any frame needs a length below 2^256. An indexed loop needs the
+same bound on its count.
 -/
 import Adder.Do
 import Adder.KernelProps
@@ -392,15 +391,15 @@ def hiBelow (B : Trie Nat) (e : E) : Bool :=
   | some h => decide (h < W)
   | none => false
 
-/-- An array's binding as nodes. A new array stands where `top`, and its
-    length has a bound. -/
-def acomp (top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp → EC
+/-- Array bindings are pure even in a branch or a turn. A new array
+    still needs a word-sized length. Physical placement is checked later. -/
+def acomp (_top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp → EC
   | .alit table =>
     ⟨decide (table.length < 2^32) && table.all (fun x => decide (x < W)), n, [.alit table]⟩
   | .anew m v =>
     let rm := ecomp m ci sz n
     let rv := ecomp v ci sz (n + rm.nodes.length)
-    ⟨top && hiBelow B m && rm.ok && rv.ok, n + rm.nodes.length + rv.nodes.length,
+    ⟨hiBelow B m && rm.ok && rv.ok, n + rm.nodes.length + rv.nodes.length,
       rm.nodes ++ (rv.nodes ++ [.anew rm.at_ rv.at_])⟩
   | .aset a i v =>
     let ri := ecomp i ci sz n

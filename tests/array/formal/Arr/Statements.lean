@@ -5,7 +5,8 @@ What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
 `score`, `Arr/Nested.lean` for `distribute` and `scanRows`, and `Arr/Slices.lean`
-for `digest` and `tagged`, and `Arr/Workspace.lean` for `filterPair` and `oddTotals`), what they are
+for `digest` and `tagged`, `Arr/Workspace.lean` for `filterPair` and `oddTotals`,
+and `Arr/Scoped.lean` for `scaled` and `buckets`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -47,6 +48,8 @@ import Arr.DigestArtifact
 import Arr.TaggedArtifact
 import Arr.FilterPairArtifact
 import Arr.OddTotalsArtifact
+import Arr.ScaledArtifact
+import Arr.BucketsArtifact
 
 open Adder
 
@@ -187,5 +190,21 @@ theorem oddTotals_bytecode (cd : Call) :
 /-- info: 'Arr.oddTotals_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms oddTotals_bytecode
+
+theorem scaled_bytecode (cd : Call) :
+    Runs cd ScaledArtifact.code (.of (scaled cd (cd 4))) :=
+  scaled.outcome cd ▸ ScaledArtifact.runs cd
+
+/-- info: 'Arr.scaled_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms scaled_bytecode
+
+theorem buckets_bytecode (cd : Call) :
+    Runs cd BucketsArtifact.code (.of (buckets cd (cd 4))) :=
+  buckets.outcome cd ▸ BucketsArtifact.runs cd
+
+/-- info: 'Arr.buckets_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms buckets_bytecode
 
 end Arr

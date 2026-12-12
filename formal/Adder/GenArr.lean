@@ -1020,10 +1020,15 @@ def lengthCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
         if let some x := c.outs[off/32]? then
           if off % 32 == 0 && lengthSlot μ c (.is x) (.len a) then
             return (i,{ s with tags := .lit off :: .is x :: ts })
-      if let (.shl, .lit 5 :: .lit k :: ts, a :: _) := (op,s.tags,w) then
+      if let (.shl, .lit 5 :: tag :: ts, a :: _) := (op,s.tags,w) then
         if let some (.anew x _) := c.node (aroot c (a+1) a) then
-          if !lenIs μ c (.lit k) a && lengthSlot μ c (.is x) (.lit k) then
+          if !lenIs μ c tag a && lengthSlot μ c (.is x) tag then
             return (i,{ s with tags := .lit 5 :: .is x :: ts })
+      if let (.cdcopy, dst :: _ :: .size a :: _) := (op,s.tags) then
+        if let some j := baseOf s.mem dst then
+          if let some (_, .arr b) := regionAt j s.mem 0 then
+            if !sameLen c a b && lengthSlot μ c (.size b) (.size a) then
+              return (i,{ s with tags := s.tags.set 2 (.size b) })
       if op == .add then
         for q in [0,1] do
           let some (Tag.size a) := s.tags[q]? | continue
@@ -1111,6 +1116,16 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         addTook (rulesIn j.μ v.c m s w)
         copyMutants j.μ v m s w
         addCheck s!"seg{i}" s!"asegOk μ {v.name} {m} {name} {name'} {← addWitness used}"
+        -- A zeroing write is observable at the next turn even if this
+        -- turn has no more loads. Try retaining its pre-store image.
+        for (g,q) in indexed s'.mem do
+          let .arr x := g.tag | continue
+          let some (.aset a _ z) := v.c.node x | continue
+          unless v.c.node z == some (.num 0) do continue
+          let stale := { s' with mem := s'.mem.set q { g with tag := .arr a } }
+          addMutant "clearStore" "a buffer before the clearing store"
+            (fun _ => s!"asegOk μ {v.name} {m} {name} {stateText stale} {numbers used}")
+            (fun _ => asegOk j.μ v.c m s stale used)
         mutateWitness "asegOk" used l (fun u => asegOk j.μ v.c m s s' u) fun u => s!"asegOk μ {v.name} {m} {name} {name'} {u}"
         mutate "asegOk" s' (fun t => asegOk j.μ v.c m s t used) fun t => s!"asegOk μ {v.name} {m} {name} {t} {numbers used}"
         walk j v facts fuel (n - m) wn (l.drop (w.length - wn.length)) sn nn hn (pre ++ s!"aseg_to {v.ok} {qT} seg{i} {h} fun _ h{i} =>\n  ")
@@ -1399,6 +1414,26 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
                 else none
               | _ => none)
           | _ => none
+    -- A live view of an array whose original capacity was checked.
+    let bound := bound.orElse fun _ => do
+      let some (.alen a) := j.top.c.node n | none
+      guard (a < n)
+      for ((_,p),k) in indexed (anews.take made) do
+        unless holdsLen j.top.c s.mem k a do continue
+        for (x,nz,fact) in facts do
+          let some (.op .lt [p',y]) := j.top.c.node x | continue
+          let some (.num limit) := j.top.c.node y | continue
+          if nz && p == p' && limit ≤ 2^32 && p < x && y < x then
+            return do
+              addClaim s!"new{i}x" s!"nodeAt lowNodes {x} = some (.op .lt [{p}, {y}])"
+              addClaim s!"new{i}c" s!"nodeAt lowNodes {y} = some (.num {hex limit})"
+              let claim := fun z => s!"(decide (ctx.node {n} = some (.alen {z}) ∧ {z} < {n}) && holdsLen ctx {name}.mem {k} {z})"
+              addCheck s!"inherit{i}" (claim a)
+              addMutant "inheritedSize" "length inherited from a different array"
+                (fun _ => claim n) (fun _ =>
+                  decide (j.top.c.node n = some (.alen n) ∧ n < n) && holdsLen j.top.c s.mem k n)
+              return s!"(inheritedSize_ok ctx_ok inherit{i} (cap{k} cd) (lt_bound new{i}x (by decide) new{i}c (by decide) {fact}) {h})"
+      none
     let bound := bound.orElse fun _ => do
       let (atSize,sn,sh) ← match j.top.c.node n with
         | some (.loop ..) => if s.tags.contains (.is n) then before else none
@@ -1560,7 +1595,24 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let restTerm ← follow j v facts' e rest sT nameT s!"h{i}"
       return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
         s!"  (fun f{i} _ h{i} => revert_in (fail{lv.i} _ {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
-    let fails ← lift (refused j v facts cond data s!"f{i}")
+    -- A conditional check may test only the selected operand. Recover
+    -- the actual source requirement including the surrounding tests.
+    let bad ← learn v facts cond false s!"f{i}"
+    let mut rejection := refused j v facts cond data s!"f{i}"
+    if !rejection.isOk then
+      for q in j.k.requires do
+        let .nonzero x _ _ := q | continue
+        let fuel := v.nodes.length + 1
+        unless knowsOk v.c bad.pairs fuel x false do continue
+        let chk := refused j v facts x data s!"(knows_sound {v.ok} denied{i} {bad.proof})"
+        if chk.isOk then
+          rejection := chk
+          addCheck s!"denied{i}" s!"knowsOk {v.name} {bad.text} {fuel} {x} false"
+          addMutant "guarded failure" "failure on the passing path"
+            (fun _ => s!"knowsOk {v.name} {facts'.text} {fuel} {x} false")
+            (fun _ => knowsOk v.c facts'.pairs fuel x false)
+          break
+    let fails ← lift rejection
     let (s', name', h', made) ← news j facts' none 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
@@ -1620,7 +1672,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let mut passed := facts
     let mut passT := ""
     let mut passE := ""
-    for (x, _) in (e.turn.map (·.reqs)).getD [] do
+    for (x, _) in (e.turn.map (·.reqs)).getD (j.k.requires.filterMap fun q => match q with | .nonzero x d _ => some (x,d) | _ => none) do
       if !knowsOk v.c passed.pairs fuel x true && knowsOk v.c KT fuel x true && knowsOk v.c KE fuel x true then
         let n ← fresh
         let side (tag proof : String) (K : List (Nat × Bool)) : GenM String := do

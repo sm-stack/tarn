@@ -520,7 +520,7 @@ theorem acomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : AOp) (top : Bool) (B 
     have hv := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz v _ _ ctx ci hl1 (ht.ev _) (by rw [evalFrom_len]; exact hok.2)
     rw [evalFrom_len] at hv
     have hlt : m.den μ cd ctx r < W := by
-      have hbel := hok.1.1.2
+      have hbel := hok.1.1
       unfold hiBelow at hbel
       cases hh : m.hi B with
       | none => simp [hh] at hbel

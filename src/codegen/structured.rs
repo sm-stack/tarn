@@ -1528,7 +1528,20 @@ impl<'a> Emitter<'a> {
             top.iter().for_each(|&v| alive[v as usize] += 1);
             let under = at.stack.len();
             let with: Vec<u32> = at.stack.iter().chain(&top).copied().collect();
-            let at = self.settle(At { stack: with, cost: at.cost }, &alive, |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]), None)?;
+            let ready = |stack: &[u32]| stack.len() == under + top.len() && stack[under..] == top[..] && ordered(&stack[..under]);
+            let at = match self.settle(At { stack: with.clone(), cost: at.cost }, &alive, ready, None) {
+                Ok(at) => at,
+                Err(e) => {
+                    // A wide frame can exceed the search budget even when
+                    // all the slots fit SWAP16. Partition just the prefix.
+                    let mut target = with.clone();
+                    target[..under].sort_by_key(|&v| kept(v));
+                    let (stack, cost, bytes) = restore_order(&with, &target).ok_or(e)?;
+                    self.steps += instructions(&bytes);
+                    self.code.extend(bytes);
+                    At { stack, cost: at.cost + cost }
+                }
+            };
             At { stack: at.stack[..under].to_vec(), cost: at.cost }
         };
         if let (LOp::Word(offset), true) = (self.low.ops[count as usize], on_top) {

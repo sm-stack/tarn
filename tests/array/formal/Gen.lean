@@ -4,6 +4,7 @@ import Arr.Rom
 import Arr.Nested
 import Arr.Slices
 import Arr.Workspace
+import Arr.Scoped
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -23,6 +24,8 @@ def main (args : List String) : IO UInt32 :=
   | "tagged" :: rest => Adder.Kernel.GenArr.main Arr.tagged.kernel "Arr.tagged.kernel" ["Arr.Slices"] rest
   | "odd-totals" :: rest => Adder.Kernel.GenArr.main Arr.oddTotals.kernel "Arr.oddTotals.kernel" ["Arr.Workspace"] rest
   | "filter-pair" :: rest => Adder.Kernel.GenArr.main Arr.filterPair.kernel "Arr.filterPair.kernel" ["Arr.Workspace"] rest
+  | "scaled" :: rest => Adder.Kernel.GenArr.main Arr.scaled.kernel "Arr.scaled.kernel" ["Arr.Scoped"] rest
+  | "buckets" :: rest => Adder.Kernel.GenArr.main Arr.buckets.kernel "Arr.buckets.kernel" ["Arr.Scoped"] rest
   | _ => do
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals, then the generator's arguments"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets, then the generator's arguments"
     return 1

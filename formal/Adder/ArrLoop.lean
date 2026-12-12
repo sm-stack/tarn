@@ -817,6 +817,16 @@ All arithmetic below is on denotations, independently of the layout. -/
 def regionSizeOk (c : Ctx) (s : CState) (n a r p k : Nat) : Bool :=
   decide (c.node n = some (.alen a) ∧ a < n) && holdsLen c s.mem r a && isNum c p k
 
+theorem inheritedSize_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    {s : CState} {m : Machine} {n a r p : Nat} (hc : CtxOk g c)
+    (h : (decide (c.node n = some (.alen a) ∧ a < n) && holdsLen c s.mem r a) = true)
+    (hp : env.cap r = den μ cd L env g p) (hb : den μ cd L env g p < 2^32)
+    (hm : AState μ cd L env g s m) : den μ cd L env g n < 2^32 := by
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  rw [den_alen μ cd L env g (ctx_node hc h.1.1) h.1.2,
+    (holdsLen_sound hc hm.2 h.2).1, hp]
+  exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hb
+
 theorem regionSize_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     {s : CState} {m : Machine} {n a r p k : Nat} (hc : CtxOk g c)
     (h : regionSizeOk c s n a r p k = true) (hp : env.cap r = den μ cd L env g p)
