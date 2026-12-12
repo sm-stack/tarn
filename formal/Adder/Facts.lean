@@ -930,3 +930,41 @@ theorem within_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
   · rename_i known ho
     exact within_all (owes_sound hc hK hctr whys hyps known hH ho) F uses h
   · cases h
+
+/-- A single inequality paid for by the same reasons and sum as an
+    index bound. In particular the coefficients are natural numbers. -/
+def owesLe (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (hyps : List Bound) (whys : List Why)
+    (uses : List (Nat × Nat)) (l r : Side) : Bool :=
+  match owes c K ctr hyps whys with
+  | some known => follows known uses l r
+  | none => false
+
+theorem owesLe_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {K : List (Nat × Bool)} {ctr : Option Nat} {ρ : Nat → Nat} {hyps : List Bound} {whys : List Why}
+    {uses : List (Nat × Nat)} {l r : Side} (h : owesLe c K ctr hyps whys uses l r = true)
+    (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
+    (hH : BoundsHold μ cd L env g ρ hyps) :
+    l.val (Qty.val μ cd L env g ρ) ≤ r.val (Qty.val μ cd L env g ρ) := by
+  unfold owesLe at h
+  split at h
+  · rename_i known ho
+    exact follows_le _ known (BoundsHold.le (owes_sound hc hK hctr whys hyps known hH ho)) h
+  · cases h
+
+/-- The comparison at the head of a loop without a counter. -/
+def guardOk (c : Ctx) (lt x y : Nat) : Bool :=
+  match c.node lt with
+  | some (.op .lt [a, b]) => decide (a = x ∧ b = y ∧ a < lt ∧ b < lt)
+  | _ => false
+
+theorem guard_closed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {lt x y : Nat} (h : guardOk c lt x y = true) (hle : den μ cd L env g y ≤ den μ cd L env g x + 0)
+    (ht : Chosen (den μ cd L env g lt) true) : False := by
+  unfold guardOk at h
+  split at h
+  · rename_i a b hn
+    obtain ⟨rfl, rfl, ha, hb⟩ := of_decide_eq_true h
+    have e := den_op μ cd L env g (ctx_node hc hn) (⟨ha, hb, trivial⟩ : allBelow lt [a, b])
+    simp only [List.map, Op.eval] at e
+    exact ht (e.trans (if_neg (Nat.not_lt.mpr hle)))
+  · cases h

@@ -4365,7 +4365,7 @@ mod tests {
     /// A kernel's text lowered and laid out as `adder lean` does its shared
     /// copy: what was lowered, the kernel of words and the code.
     fn laid(text: &str) -> (Lowered, crate::words::Words, Structured) {
-        laid_with_stops(text, false)
+        laid_with_stops(text, true)
     }
 
     fn laid_with_stops(text: &str, stops: bool) -> (Lowered, crate::words::Words, Structured) {
@@ -4570,7 +4570,7 @@ mod tests {
         let text = SHIFT;
 
         // Act
-        let (_, _, built) = laid(text);
+        let (_, _, built) = laid_with_stops(text, false);
 
         // Assert: two ways out; before the first only the test of j is
         // made, its LT and ISZERO, and the read comes after it.
@@ -4585,8 +4585,8 @@ mod tests {
     #[test]
     fn the_first_stop_replaces_the_counter_and_the_other_still_leaves() {
         // Arrange, Act
-        let (_, _, counted) = laid(SHIFT);
-        let (_, words, guarded) = laid_with_stops(SHIFT, true);
+        let (_, _, counted) = laid_with_stops(SHIFT, false);
+        let (_, words, guarded) = laid(SHIFT);
 
         // Assert: one fewer conditional jump, an LT at the head instead
         // of the DUP, the other exit still inside the turn.
@@ -4603,11 +4603,11 @@ mod tests {
         // changes the key even when j is zero.
         for text in [SHIFT.replace("XL 0 0 a", "XL 0 3 a"), SHIFT.replace("N 16 1", "N 16 3")] {
             // Act
-            let (_, _, guarded) = laid_with_stops(&text, true);
+            let (_, _, guarded) = laid(&text);
 
             // Assert
             assert!(!guarded.plan.iter().any(|line| line.starts_with("GUARD ")));
-            assert_eq!(guarded.linked(), laid(&text).2.linked());
+            assert_eq!(guarded.linked(), laid_with_stops(&text, false).2.linked());
         }
     }
 
@@ -4618,8 +4618,8 @@ mod tests {
         let text = "B\nWV 0\nWV 1\nAV 0\nU 1\nS 0 1\nZ 4\naget 2 0\nwadd 0 3\nT 5 0 7\nT 5 3 6\nU 0\nT 5 3 10\nQ 9:01\nstop 11\nAN 2\nN 8 1\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 0 3 0 | 4\nO 5\nQ 2 ran:5\n";
 
         // Act
-        let (_, _, guarded) = laid_with_stops(text, true);
-        let (_, _, counted) = laid_with_stops(&text.replace("T 5 3 6", "T 5 0 6"), true);
+        let (_, _, guarded) = laid(text);
+        let (_, _, counted) = laid(&text.replace("T 5 3 6", "T 5 0 6"));
 
         // Assert
         assert!(guarded.plan.iter().any(|line| line.starts_with("GUARD ")));

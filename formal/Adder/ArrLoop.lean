@@ -1979,4 +1979,202 @@ theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : 
       (BoundsHold.le hkn) outs vias uses h)
   · cases h
 
+/-! ### A loop whose first test suffices to bound its turns -/
+
+/-- A loop decreasing y can use a literal zero for x. No node for
+    that zero need exist in the caller's view. -/
+def guardQty (c : Ctx) (x : Nat) : Qty :=
+  match c.node x with
+  | some (.num 0) => .lit 0
+  | _ => .node x
+
+theorem guardQty_val {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
+    {ρ : Nat → Nat} (x : Nat) :
+    Qty.val μ cd L env g ρ (guardQty c x) = den μ cd L env g x := by
+  unfold guardQty
+  split
+  · rename_i hn
+    exact (den_num μ cd L env g (ctx_node hc hn)).symm
+  · rfl
+
+def gapSide (a x : Qty) (k : Nat) : Side :=
+  match x with
+  | .lit 0 => ⟨[(a, 1)], k⟩
+  | _ => ⟨[(a, 1), (x, 1)], k⟩
+
+theorem gapSide_val {cd : Call} {L : Loops} {env : Env} {g : List Node} {ρ : Nat → Nat}
+    (a x : Qty) (k : Nat) :
+    (gapSide a x k).val (Qty.val μ cd L env g ρ) =
+      a.val μ cd L env g ρ + x.val μ cd L env g ρ + k := by
+  unfold gapSide
+  split <;> simp [Side.val, sumVal, Qty.val]
+
+/-- BZ. Establish y ≤ x + count in the view entering the loop. -/
+def gapEntry (cg : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (hyps : List Bound) (whys : List Why)
+    (c : Ctx) (init ainit : List Nat) (size count x y : Nat) (uses : List (Nat × Nat)) : Bool :=
+  match qtyEntry c init ainit size (some count) [] (guardQty c x), qtyEntry c init ainit size (some count) [] (.node y) with
+  | some a, some b => owesLe cg K ctr hyps whys uses (.one b) (gapSide (.node count) a 0)
+  | _, _ => false
+
+theorem gapEntry_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx} (hg : CtxOk g cg)
+    (hc : CtxOk body c) {K : List (Nat × Bool)} {ctr : Option Nat} {hyps : List Bound} {whys : List Why}
+    {init ainit : List Nat} {size count x y : Nat} {uses : List (Nat × Nat)} {ρ : Nat → Nat}
+    (h : gapEntry cg K ctr hyps whys c init ainit size count x y uses = true)
+    (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
+    (hH : BoundsHold μ cd L env g ρ hyps) (E : Env) :
+    let e := aenv E size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)
+    den μ cd Lb e body y ≤ den μ cd Lb e body x + den μ cd L env g count := by
+  intro e
+  unfold gapEntry at h
+  split at h
+  · rename_i a b ha hb
+    have hle := owesLe_sound hg h hK hctr hH
+    rw [Side.one_val, gapSide_val] at hle
+    have val := qtyEntry_val (μ := μ) (Lb := Lb) (ρ := ρ) (e := e) (init := init) (ainit := ainit)
+      (count := some count) (ghosts := []) (size := size) (cd := cd) (L := L) (env := env) (g := g)
+      hc (fun j hj => by unfold e; rw [aenv_apply, if_neg (by omega)]) rfl
+      (fun cn he => by cases he; unfold e; rw [aenv_apply, if_pos rfl])
+    rw [← val _ _ ha, ← val _ _ hb, guardQty_val hc] at hle
+    simp only [Qty.val] at hle
+    omega
+  · cases h
+
+/-- BP. On a continuing turn the gap decreases by at least one,
+    expressed without subtraction or word arithmetic. -/
+def gapStep (c : Ctx) (K : List (Nat × Bool)) (next anext : List Nat) (size : Nat)
+    (hyps : List Bound) (whys : List Why) (x y : Nat) (uses : List (Nat × Nat)) : Bool :=
+  match qtyTurn c next anext size (guardQty c x), qtyTurn c next anext size (.node y) with
+  | some a, some b => owesLe c K (some size) hyps whys uses (gapSide b (guardQty c x) 1) (gapSide (.node y) a 0)
+  | _, _ => false
+
+theorem gapStep_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c) {E : Env} {size r : Nat} {σ : St}
+    {ρ : Nat → Nat} {K : List (Nat × Bool)} {hyps : List Bound} {whys : List Why}
+    {x y : Nat} {uses : List (Nat × Nat)} (h : gapStep c K B.next B.anext size hyps whys x y uses = true)
+    (hK : Known μ cd Lb (aenv E size σ (r + 1)) B.nodes K)
+    (hH : BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ hyps)
+    (hgap : den μ cd Lb (aenv E size σ (r + 1)) B.nodes y ≤ den μ cd Lb (aenv E size σ (r + 1)) B.nodes x + (r + 1)) :
+    let e := aenv E size (aturn μ cd Lb B size (r + 1) σ) r
+    den μ cd Lb e B.nodes y ≤ den μ cd Lb e B.nodes x + r := by
+  unfold gapStep at h
+  split at h
+  · rename_i a b ha hb
+    have hle := owesLe_sound hc h hK (aenv_turns E size σ r) hH
+    rw [gapSide_val, gapSide_val, ← qtyTurn_val hc ha, ← qtyTurn_val hc hb,
+      guardQty_val hc, guardQty_val hc] at hle
+    simp only [Qty.val] at hle
+    dsimp only
+    omega
+  · cases h
+
+/-- On a failed guard check every output, even one the caller drops.
+    The turn must stop without changing any word or array. -/
+def firstExitOk (c : Ctx) (lt fuel : Nat) (next anext : List Nat) (stop : Option Nat) : Bool :=
+  let K := [(lt, false)]
+  next.zipIdx.all (fun (o, j) => decide (c.node (under c K fuel o) = some (.wvar j))) &&
+    anext.zipIdx.all (fun (o, j) => decide (c.node (aunder c K fuel o) = some (.avar j))) &&
+    (match stop with
+      | some s => signOf c K fuel s == some true
+      | none => false)
+
+private theorem nth_word : ∀ (l : List Nat) (i : Nat) (h : i < l.length), nth l i = l[i]
+  | _ :: _, 0, _ => rfl
+  | _ :: l, i + 1, h => nth_word l i (by simpa using h)
+
+private theorem nth_array : ∀ (l : List (List Nat)) (i : Nat) (h : i < l.length), anth l i = l[i]
+  | _ :: _, 0, _ => rfl
+  | _ :: l, i + 1, h => nth_array l i (by simpa using h)
+
+theorem firstExit_sound {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {E : Env} {r lt fuel : Nat} {σ : St} {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs)
+    (h : firstExitOk c lt fuel B.next B.anext B.stop = true)
+    (hlen : σ.words.length = B.next.length ∧ σ.arrs.length = B.anext.length)
+    (hf : Chosen (den μ cd Lb (aenv E B.next.length σ r) B.nodes lt) false)
+    (hh : Held μ cd Lb (aenv E B.next.length σ r) B.nodes reqs) :
+    turn μ cd Lb B r σ = .stop σ := by
+  have hK : Known μ cd Lb (aenv E B.next.length σ r) B.nodes [(lt, false)] := ⟨hf, trivial⟩
+  simp only [firstExitOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hw, ha⟩, hs⟩ := h
+  have stop : Stops μ cd Lb (aenv E B.next.length σ r) B.nodes B.stop true := by
+    split at hs
+    · rename_i s hst
+      rw [hst]
+      exact signOf_sound hc hK fuel s (by simpa using hs)
+    · cases hs
+  rw [aturn_stops hreq hh stop]
+  suffices aturn μ cd Lb B B.next.length r σ = σ by rw [this]
+  have words : B.next.map (den μ cd Lb (loopEnv B.next.length σ r) B.nodes) = σ.words := by
+    apply List.ext_getElem (by rw [List.length_map, hlen.1])
+    intro j hj hj'
+    have hjn : j < B.next.length := by simpa using hj
+    have hn := hw (B.next[j], j) (List.mk_mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem hjn))
+    rw [List.getElem_map, ← den_regs μ cd Lb E]
+    change den μ cd Lb (aenv E B.next.length σ r) B.nodes B.next[j] = _
+    rw [← under_sound hc hK fuel,
+      den_wvar μ cd Lb _ _ (ctx_node hc hn), aenv_apply, if_neg (Nat.ne_of_lt hjn), nth_word _ _ hj']
+  have arrays : B.anext.map (aden μ cd Lb (loopEnv B.next.length σ r) B.nodes) = σ.arrs := by
+    apply List.ext_getElem (by rw [List.length_map, hlen.2])
+    intro j hj hj'
+    have hjn : j < B.anext.length := by simpa using hj
+    have hn := ha (B.anext[j], j) (List.mk_mem_zipIdx_iff_getElem?.mpr (List.getElem?_eq_getElem hjn))
+    rw [List.getElem_map, ← aden_regs μ cd Lb E]
+    change aden μ cd Lb (aenv E B.next.length σ r) B.nodes B.anext[j] = _
+    rw [← aunder_sound hc hK fuel,
+      aden_avar μ cd Lb _ _ (ctx_node hc hn), aenv_arr, nth_array _ _ hj']
+  unfold aturn
+  rw [words, arrays]
+
+/-- The natural counter occurs only in the source and the invariant.
+    At zero the head must fall through. With turns left that same edge
+    must implement a full stopping turn, including its requirements. -/
+theorem floop_stop_only [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk B.nodes c)
+    {Q : Machine → Prop} (hQ : Back cd c.code Q) {X : List Nat → Prop} {E : Env}
+    {reqs : List (Nat × List Nat)} (hreq : B.requires = upReqs reqs) {size nF : Nat}
+    {head taken exit back : CState} {lt x y fuel : Nat} {inv : List Bound} {ρ : Nat → Nat}
+    (hsize : B.next.length = size)
+    (hguard : guardOk c lt x y = true)
+    (hfork : aforkValOk μ c nF head lt taken exit [lt] = true)
+    (hfirst : firstExitOk c lt fuel B.next B.anext B.stop = true)
+    (hheld : ∀ (r : Nat) (σ : St), Chosen (den μ cd Lb (aenv E size σ (r + 1)) B.nodes lt) false →
+      Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs)
+    (hbody : ∀ (r : Nat) (σ : St) (m : Machine),
+      Chosen (den μ cd Lb (aenv E size σ (r + 1)) B.nodes lt) true →
+      den μ cd Lb (aenv E size σ (r + 1)) B.nodes y ≤ den μ cd Lb (aenv E size σ (r + 1)) B.nodes x + (r + 1) →
+      AState μ cd Lb (aenv E size σ (r + 1)) B.nodes taken m →
+      BoundsHold μ cd Lb (aenv E size σ (r + 1)) B.nodes ρ inv →
+      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop false →
+        AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv ∧
+          (let e := aenv E size (aturn μ cd Lb B size (r + 1) σ) r
+           den μ cd Lb e B.nodes y ≤ den μ cd Lb e B.nodes x + r) → Q m') →
+      (∀ m', Held μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs →
+        Stops μ cd Lb (aenv E size σ (r + 1)) B.nodes B.stop true →
+        AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes ρ inv → Q m') →
+      (∀ data, FailsAt μ cd Lb (aenv E size σ (r + 1)) B.nodes reqs data → X data) → Q m)
+    (hstep : astepOk μ c B.next B.anext size head back = true) :
+    ∀ (r : Nat) (σ : St) (m : Machine),
+      AState μ cd Lb (aenv E size σ r) B.nodes head m →
+      BoundsHold μ cd Lb (aenv E size σ r) B.nodes ρ inv →
+      den μ cd Lb (aenv E size σ r) B.nodes y ≤ den μ cd Lb (aenv E size σ r) B.nodes x + r →
+      σ.words.length = B.next.length ∧ σ.arrs.length = B.anext.length →
+      (∀ σ' r' m', turns μ cd Lb B r σ = .done σ' → AState μ cd Lb (aenv E size σ' r') B.nodes exit m' →
+        BoundsHold μ cd Lb (aenv E size σ' r') B.nodes ρ inv → Q m') →
+      (∀ data, turns μ cd Lb B r σ = .failed data → X data) →
+      Q m
+  | 0, σ, m, hm, hI, gap, _, k, _ => by
+      refine aforkVal_to hc hQ hfork hm (fun ht => False.elim (guard_closed hc hguard gap ht)) (fun _ m' hm' => k σ 0 m' rfl hm' hI)
+  | r + 1, σ, m, hm, hI, gap, hlen, k, kf => by
+      subst hsize
+      refine aforkVal_to hc hQ hfork hm (fun ht m' hm' => ?_) (fun hf m' hm' => ?_)
+      · refine hbody r σ m' ht gap hm' hI (fun m'' hh hs hm'' hI' => ?_) (fun m'' hh hs hm'' hI' => ?_) (fun data hf => ?_)
+        · have ht := turns_go μ cd Lb _ r _ _ (aturn_goes hreq hh hs)
+          exact floop_stop_only hc hQ hreq rfl hguard hfork hfirst hheld hbody hstep r _ m'' (astep_transfer hc hstep hm'') hI'.1 hI'.2
+            (by simp [aturn])
+            (fun σ' r' m' hd => k σ' r' m' (by rw [ht]; exact hd)) (fun data hd => kf data (by rw [ht]; exact hd))
+        · exact k _ r m'' (turns_stop μ cd Lb _ r _ _ (aturn_stops hreq hh hs)) hm'' hI'
+        · exact kf data (turns_fail μ cd Lb _ r _ data (aturn_fails hreq hf))
+      · exact k σ (r + 1) m' (turns_stop μ cd Lb _ r _ _
+          (firstExit_sound hc hreq hfirst hlen hf (hheld r σ hf))) hm' hI
+
 end Adder.Kernel

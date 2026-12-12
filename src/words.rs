@@ -92,10 +92,10 @@ impl Shared {
     /// keeps arrays is made ready for them (`arrays::tidy`) and then has
     /// them as memory; an error where that is not laid out.
     pub fn of(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce) -> Result<Shared, String> {
-        Self::with_stops(source, outputs, bodies, requires, share, fold, false)
+        Self::with_stops(source, outputs, bodies, requires, share, fold, true)
     }
 
-    /// Try the experimental stop-only layout when requested.
+    /// Try the stop-only layout when enabled.
     pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
         let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
         // The shared copy is put in order from what the kernel needs of

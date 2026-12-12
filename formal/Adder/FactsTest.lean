@@ -357,4 +357,31 @@ example : flipOk flips 2 0 = false := by decide +kernel
 
 end
 
+/-! A loop testing 0 < j, setting j to zero when it runs. -/
+
+def guardNodes : List Node :=
+  [.wvar 0, .num 0, .op .lt [1, 0], .op .iszero [2], .avar 0, .avar 1]
+
+abbrev guardCtx : Ctx := ⟨Gen.ofList guardNodes, 6, (Gen.tableOf bytes).1, bytes.length, bytes, []⟩
+
+example : guardOk guardCtx 2 1 0 = true := by decide +kernel
+example : guardOk guardCtx 2 0 1 = false := by decide +kernel
+example : guardOk guardCtx 3 1 0 = false := by decide +kernel
+
+/-- Enough turns for the initial j, then an unrelated count. -/
+example : gapEntry ctx [] none [] [] guardCtx [0] [] 1 0 1 0 [] = true := by decide +kernel
+example : gapEntry ctx [] none [] [] guardCtx [0] [] 1 3 1 0 [] = false := by decide +kernel
+
+/-- The comparison pays for progress on the taken side. It cannot
+    pay for a turn that leaves j unchanged, or on the other side. -/
+example : gapStep guardCtx [(2, true)] [1] [] 1 [] [.known 2 6, .below 0] 1 0 [(1, 1)] = true := by decide +kernel
+example : gapStep guardCtx [(2, true)] [0] [] 1 [] [.known 2 6, .below 0] 1 0 [(1, 1)] = false := by decide +kernel
+example : gapStep guardCtx [(2, false)] [1] [] 1 [] [.known 2 6, .below 0] 1 0 [(1, 1)] = false := by decide +kernel
+
+/-- On fallthrough every component is still its input and the turn stops. -/
+example : firstExitOk guardCtx 2 6 [0] [4] (some 3) = true := by decide +kernel
+example : firstExitOk guardCtx 2 6 [1] [4] (some 3) = false := by decide +kernel
+example : firstExitOk guardCtx 2 6 [0] [5] (some 3) = false := by decide +kernel
+example : firstExitOk guardCtx 2 6 [0] [4] (some 2) = false := by decide +kernel
+
 end Adder.Kernel.FactsTest

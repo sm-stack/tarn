@@ -683,7 +683,7 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with_stops(graph, bodies, requires, false)
+    flatten_with_stops(graph, bodies, requires, true)
 }
 
 pub(crate) fn flatten_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Result<Flat, String> {

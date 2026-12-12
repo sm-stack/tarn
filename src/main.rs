@@ -56,8 +56,8 @@
 //! and --again N: a build is made once more with no copy of a value read
 //! for the last time where its search looked at no more than N million
 //! layouts (20 unless given, 0 for never).
-//! and --stop-only 1: experimental array loops whose first stop test
-//! replaces the counter. The Lean generator does not read these plans yet.
+//! and --stop-only 0: keep the counter even where the first stop test
+//! and a bound on the turns suffice.
 //! and --shapes 0: one layout of each loop, its state in the source's
 //! order, and no other tried: a build of bounded time.
 //! and --runs N, the calls the contract is expected to get (500 unless
@@ -926,7 +926,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { stops: args.chunks(2).any(|pair| pair[0] == "--stop-only" && pair[1] == "1"), share: !off("--share"), fold: !off("--fold") }
+    Copies { stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -994,4 +994,11 @@ fn main() {
         Some("pack") => pack_code(&args[2], &args[3], &args[4], &args[5], &args[6], &args[7], &args[8..]),
         _ => eprintln!("usage: adder lean|evm|fragment|mutants|inject|inline|yul|pack|opcodes ...; see the top of src/main.rs"),
     }
+}
+
+#[test]
+fn stop_only_is_on_unless_explicitly_disabled() {
+    assert!(sharing(&[]).stops);
+    assert!(sharing(&["--stop-only".into(), "1".into()]).stops);
+    assert!(!sharing(&["--share".into(), "1".into(), "--stop-only".into(), "0".into()]).stops);
 }

@@ -37,7 +37,10 @@ PACK    := f9032d85
 KERNELS := sort-unique layer batch-inv run-max pack-runs
 BASE    := baseline/out-r500/Array.sol
 # The rules every kernel takes, each with a mutant refused.
-EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk aforkOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
+EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
+# A head with a counter, and a head bounded by its first test.
+COUNTED := aforkOk
+GUARD   := BZ BP GUARD firstExitOk
 # An entry read or written with no test, and the bounds that pay for it,
 # through a loop: every kernel.
 BOUNDS  := fsegOk withinOk entryOwes roundOwes exitOwes
@@ -93,13 +96,13 @@ lean:
 # refuses each again.
 tamper-run: lean
 	$(MAKE) -C $(ROOT) lean
-	$(call TAMPERED,sort-unique) reqsOkA $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) $(COPY) rootOf swapOk areadOk
-	$(call TAMPERED,layer) reqsOkA $(BOUNDS) $(SECOND) $(COPY) $(SIZED)
-	$(call TAMPERED,batch-inv) reqsOkA $(BOUNDS) $(CALL) achooseOk
-	$(call TAMPERED,run-max) reqsOkA $(BOUNDS) $(CHOICE) $(COPY) mergeOk readOk
+	$(call TAMPERED,sort-unique) $(COUNTED) $(GUARD) reqsOkA $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) $(COPY) rootOf swapOk areadOk
+	$(call TAMPERED,layer) $(COUNTED) reqsOkA $(BOUNDS) $(SECOND) $(COPY) $(SIZED)
+	$(call TAMPERED,batch-inv) $(COUNTED) reqsOkA $(BOUNDS) $(CALL) achooseOk
+	$(call TAMPERED,run-max) $(COUNTED) reqsOkA $(BOUNDS) $(CHOICE) $(COPY) mergeOk readOk
 	grep -qx INTO artifacts/pack-runs.plan
 	grep -qx BLOCK artifacts/pack-runs.plan
-	$(call TAMPERED,pack-runs) $(FAILING) $(BOUNDS) $(SECOND) $(COPY) $(SIZED) aleaveOk flipOk
+	$(call TAMPERED,pack-runs) $(GUARD) firstHeld $(FAILING) $(BOUNDS) $(SECOND) $(COPY) $(SIZED) flipOk
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said

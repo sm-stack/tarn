@@ -370,6 +370,9 @@ def mergeCerts (fuel : Nat) (P : List Bound) (cs : List Cert) : Except String (L
     its body and the nodes it starts from. -/
 structure BoundLines where
   inv : List (Nat × List Bound) := []
+  /-- BZ names the guard. Each BP pays for progress on a continuing path. -/
+  zero : List (Nat × Nat × Cert) := []
+  progress : List (Nat × Option (Nat × Bool) × Cert) := []
   given : List (Nat × Nat × Nat × Cert) := []
   entry : List (String × List Qty × Cert) := []
   /-- A turn's bounds: the body, the way it ends, and where they are
@@ -389,7 +392,21 @@ def parseBounds (text : String) : Except String BoundLines := do
       match l.mapM parseBound with
       | some bs => .ok bs
       | none => .error s!"the facts have bounds that are not read: {line}"
+    let sideOf : List String → Except String (Option (Nat × Bool))
+      | [] => .ok none
+      | [s] => do
+        let [t, value] := s.splitOn ":" | throw s!"no side of a test: {line}"
+        let some t := t.toNat? | throw s!"no test: {line}"
+        unless value == "0" || value == "1" do throw s!"no sign: {line}"
+        return some (t, value == "1")
+      | _ => .error s!"too many sides of a test: {line}"
     match parts with
+    | ["BP" :: b :: side, h, w, us] =>
+      let some b := b.toNat? | throw s!"no body: {line}"
+      out := { out with progress := out.progress ++ [(b, ← sideOf side, ← cert h w us)] }
+    | [["BZ", b, lt], h, w, us] =>
+      let (some b, some lt) := (b.toNat?, lt.toNat?) | throw s!"no comparison: {line}"
+      out := { out with zero := out.zero ++ [(b, lt, ← cert h w us)] }
     | [["BI", b], inv] =>
       let some b := b.toNat? | throw s!"no body: {line}"
       out := { out with inv := out.inv ++ [(b, ← bounds inv)] }
@@ -399,15 +416,9 @@ def parseBounds (text : String) : Except String BoundLines := do
     | [["BE", u, b, init, ainit], ghosts, h, w, us] =>
       let some ghosts := ghosts.mapM parseQty | throw s!"no quantities: {line}"
       out := { out with entry := out.entry ++ [(s!"{u} {b} {init} {ainit}", ghosts, ← cert h w us)] }
-    | [["BR", b, way], h, w, us] =>
+    | ["BR" :: b :: way :: side, h, w, us] =>
       let some b := b.toNat? | throw s!"no body: {line}"
-      out := { out with round := out.round ++ [(b, way, none, ← cert h w us)] }
-    | [["BR", b, way, side], h, w, us] =>
-      let some b := b.toNat? | throw s!"no body: {line}"
-      let some side := (match side.splitOn ":" with
-        | [t, s] => t.toNat?.map fun t => (t, s == "1")
-        | _ => none) | throw s!"no side of a test: {line}"
-      out := { out with round := out.round ++ [(b, way, some side, ← cert h w us)] }
+      out := { out with round := out.round ++ [(b, way, ← sideOf side, ← cert h w us)] }
     | [["BX", u, b, init, ainit], outs, vias, h, w, us] | [["BK", u, b, init, ainit], outs, vias, h, w, us] =>
       out := { out with out := out.out ++ [(s!"{u} {b} {init} {ainit}", ← bounds outs, ← bounds vias, ← cert h w us)] }
     | _ => pure ()
@@ -1062,6 +1073,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     return pre ++ (← follow j v facts e rest s' name' h')
   | .loop b count size steps wit head order turn turnWit rest, s, name, h =>
     follow j v facts e (.turns b count size steps wit head order (.back turn turnWit) rest) s name h
+  | .guard .., _, _, _ => throw "GUARD outside an array loop's head"
   | .leaves turn, s, name, h => follow j v facts e turn s name h
   | .back steps wit, s, name, h => do
     let some back := e.back | throw "BODY outside a turn of a loop"
@@ -1305,7 +1317,15 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let arrays := B.anext.length
     let fsize := words + 2 * arrays
     if size != fsize then throw s!"the plan's loop on body {b} has a state of {size} words, the kernel's of {fsize}"
-    let order := if order.isEmpty then fsize :: List.range fsize else order
+    let (guardTest, turn) ← match turn with
+      | .guard p turn => do
+        let lt ← lift (j.node inner p)
+        let some (.op .lt [x, y]) := inner.c.node lt | throw s!"GUARD of body {b} is not a comparison"
+        unless invOf.isSome && order.length == fsize && order.eraseDups.length == fsize && order.all (· < fsize) && guardOk inner.c lt x y do
+          throw s!"invalid GUARD or state slots for body {b}"
+        pure (some (lt, x, y), turn)
+      | _ => pure (none, turn)
+    let order := if order.isEmpty && guardTest.isNone then fsize :: List.range fsize else order
     let cands := v.nodes.filterMap fun
       | .loop b' c' init ainit _ => if b' == b && c' == count then some (init, ainit) else none
       | _ => none
@@ -1313,7 +1333,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let top ← (indexed order).mapM fun (f, q) =>
         if f == fsize then pure (Tag.exact words)
         else paramTag B words arrays arrive.mem q f (arrive.tags.getD q .any)
-      let under := (indexed (arrive.tags.drop (fsize + 1))).map fun (t, q) => underTag (q + fsize + 1) t
+      let under := (indexed (arrive.tags.drop order.length)).map fun (t, q) => underTag (q + order.length) t
       pure ⟨arrive.pc, top ++ under, viewMem j.lo arrive.mem (arrIn B ainit)⟩
     let some (init, ainit, hd) := cands.findSome? fun (init, ainit) =>
         match headOf ainit with
@@ -1369,6 +1389,21 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           (fun _ => text facts.text init [] uses)
           (fun _ => entryOwes v.c K v.ctr v.bounds whys inner.c init ainit words (some count) [] inv uses)
         pure (some (inv, ghosts))
+    if let some (lt, x, y) := guardTest then
+      let some (_, _, cert) := j.bnd.zero.find? fun (b', lt', _) => b == b' && lt == lt'
+        | throw s!"no BZ for GUARD {lt} of body {b}"
+      let (whys, [u]) ← lift (cert.over (v.nodes.length + 1) v.bounds 0)
+        | throw s!"expected one BZ inequality in body {b}"
+      let check (n : Nat) := gapEntry v.c facts.pairs v.ctr v.bounds whys inner.c init ainit words n x y u
+      let text (n : Nat) :=
+        s!"gapEntry {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} {inner.name} {nums init} {nums ainit} {words} {n} {x} {y} {usesText u}"
+      unless check count do throw s!"the first gap of body {b} is not bounded by its count"
+      addCheck s!"bz{i}" (text count)
+      addMutant "BZ" "the first gap bounded by another count"
+        (fun _ => text (count + 1)) (fun _ => check (count + 1))
+      addCheck s!"guard{i}" s!"guardOk {inner.name} {lt} {x} {y}"
+      addMutant "GUARD" "the comparison with its arguments exchanged"
+        (fun _ => s!"guardOk {inner.name} {lt} {y} {x}") (fun _ => guardOk inner.c lt y x)
     let innerT : View := match bnds with
       | some (inv, _) =>
         { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
@@ -1409,7 +1444,26 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       mutateNats "roundOwes" "a bound kept by a turn said to leave another array" B.anext
         (fun l => roundOwes inner.c K B.next l words vB.bounds whys inv uses) fun l =>
         s!"roundOwes {inner.name} {fs.text} {nums B.next} {l} {words} {vB.bname} {whysText whys} inv{b} {usesList uses}"
-      pure s!" (round_sound {inner.ok} round{n} {fs.proof} {vB.hb})"
+      let term := s!" (round_sound {inner.ok} round{n} {fs.proof} {vB.hb})"
+      let (some (_, x, y), true) := (guardTest, way == "go") | return term
+      let some (_, side, bp) := j.bnd.progress.find? fun (b', side, _) => b' == b && settled fs side
+        | throw s!"missing progress bound for body {b}"
+      let (pw, [u]) ← lift (bp.over (B.nodes.length + 1) vB.bounds 0)
+        | throw s!"expected one BP inequality in body {b}"
+      let check (next : List Nat) (u : List (Nat × Nat)) := gapStep inner.c K next B.anext words vB.bounds pw x y u
+      let text (next : List Nat) (u : List (Nat × Nat)) :=
+        s!"gapStep {inner.name} {fs.text} {nums next} {nums B.anext} {words} {vB.bname} {whysText pw} {x} {y} {usesText u}"
+      unless check B.next u do throw s!"a turn of body {b} does not reduce the gap"
+      addCheck s!"bp{n}" (text B.next u)
+      addMutant "BP" "progress with no supporting bounds" (fun _ => text B.next []) (fun _ => check B.next [])
+      let stalled := [x, y].foldl (fun next v => match inner.c.node v with
+        | some (.wvar j) => next.set j v
+        | _ => next) B.next
+      let which := match side with
+        | some (_, nz) => if nz then " on the nonzero side" else " on the zero side"
+        | none => ""
+      addMutant "BP" ("an unchanged gap" ++ which) (fun _ => text stalled u) (fun _ => check stalled u)
+      pure s!" (And.intro{term} (gapStep_sound (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} bp{n} {fs.proof} {vB.hb} gap{i}))"
     let roundOf (vB : View) (fs : Facts) (way : String) (n : Nat) : GenM String := do
       if bnds.isNone then return ""
       if let (some name, true) := (vB.round, way == "go") then return s!" {name}"
@@ -1429,17 +1483,26 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let term := (← roundBy vB fs "go" cert n true).replace "(round_sound "
           s!"(round_sound (B := lowB{b}) (r := r{i}) (σ := σ{i}) "
         pure (some (s!"have rd{i} :={term};\n  ", s!"rd{i}"))
-    let (atJ, _) ← lift (run j.μ inner.c head hd [])
-    let some (taken, exit) := cfork inner.c words atJ
-      | throw s!"no branch on the turns left at code offset {atJ.pc}: {state atJ}"
+    let witH := guardTest.toList.map (·.1)
+    let (atJ, _) ← lift (run j.μ inner.c head hd witH)
+    let some (taken, exit) := (match guardTest with
+      | some (lt, _, _) => cforkVal j.μ inner.c lt atJ
+      | none => cfork inner.c words atJ)
+      | throw s!"no loop head branch at code offset {atJ.pc}: {state atJ}"
     let nameT ← addState taken
     let nameX ← addState exit
-    addCheck s!"fork{i}" s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameT} {nameX} []"
-    mutate "aforkOk" exit (fun t => aforkOk j.μ inner.c head hd words taken t []) fun t =>
-      s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameT} {t} []"
-    addMutant "aforkOk" "the two sides of a loop's head exchanged"
-      (fun _ => s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameX} {nameT} []")
-      (fun _ => aforkOk j.μ inner.c head hd words exit taken [])
+    if let some (lt, _, _) := guardTest then
+      addCheck s!"fork{i}" s!"aforkValOk μ {inner.name} {head} {nameH} {lt} {nameT} {nameX} [{lt}]"
+      addMutant "GUARD" "the head branching on another node"
+        (fun _ => s!"aforkValOk μ {inner.name} {head} {nameH} {lt + 1} {nameT} {nameX} [{lt}]")
+        (fun _ => aforkValOk j.μ inner.c head hd (lt + 1) taken exit [lt])
+    else
+      addCheck s!"fork{i}" s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameT} {nameX} []"
+      mutate "aforkOk" exit (fun t => aforkOk j.μ inner.c head hd words taken t []) fun t =>
+        s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameT} {t} []"
+      addMutant "aforkOk" "the two sides of a loop's head exchanged"
+        (fun _ => s!"aforkOk μ {inner.name} {head} {nameH} {words} {nameX} {nameT} []")
+        (fun _ => aforkOk j.μ inner.c head hd words exit taken [])
     let fuel := B.nodes.length + 1
     let stopText := match B.stop with
       | some st => s!"(some {st})"
@@ -1528,7 +1591,25 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         (fun l => aleaveOk j.μ inner.c l B.anext words B.stop fs.pairs fuel exit sL) fun l =>
         s!"aleaveOk μ {inner.name} {l} {nums B.anext} {words} {stopText} {fs.text} {fuel} {nameX} {nameL}"
       pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ {← held fs n} l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
-    let turnTerm ← follow j innerT [] { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
+    let first ← match guardTest with
+      | none => pure ""
+      | some (lt, _, _) => do
+        let fs : Facts := [(lt, false, s!"g{i}")]
+        let check (w a : List Nat) := firstExitOk inner.c lt fuel w a B.stop
+        let text (w a : String) := s!"firstExitOk {inner.name} {lt} {fuel} {w} {a} {stopText}"
+        unless check B.next B.anext do throw s!"body {b} does not stop with its inputs on the first exit"
+        addCheck s!"first{i}" (text (nums B.next) (nums B.anext))
+        mutateNats "firstExitOk" "a word changed on the first exit" B.next (fun w => check w B.anext)
+          (fun w => text w (nums B.anext))
+        mutateNats "firstExitOk" "an array changed on the first exit" B.anext (check B.next)
+          (fun a => text (nums B.next) a)
+        for (x, _) in reqs do
+          addMutant "firstHeld" "a requirement said to hold on the other side of the guard"
+            (fun _ => s!"knowsOk {inner.name} [({lt}, true)] {fuel} {x} true")
+            (fun _ => knowsOk inner.c [(lt, true)] fuel x true)
+        pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held fs i})\n"
+    let start := guardTest.toList.map fun (lt, _, _) => (lt, true, s!"g{i}")
+    let turnTerm ← follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -1619,11 +1700,15 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n  (fun _ _ _ d{i} x{i} =>\n" ++
         s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {restTerm})\n" ++
         s!"  ({onFail})"
+    let (rule, guardProof, args, bz) := match guardTest with
+      | none => ("floop_leaves", "", "", "")
+      | some _ => ("floop_stop_only", s!"guard{i} ", s!"g{i} gap{i} ",
+          s!"  (gapEntry_sound {v.ok} {inner.ok} bz{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (by simp only [List.length_map]; exact ⟨rfl, rfl⟩)\n")
     return pre ++
-      s!"floop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
-      s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
+      s!"{rule} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
+      s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  (fun r{i} σ{i} _ {args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n" ++
-      s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
+      s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
       s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {exitT}{restTerm})\n" ++
       s!"  ({onFail})"
   | .call f steps wit lands rest, s, name, h => do

@@ -1130,7 +1130,7 @@ impl<'a> Finder<'a> {
 /// The bounds of a kernel and its bodies; nothing where a body is named
 /// in two places that do not owe the same.
 pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Found {
-    find_with_stops(graph, bodies, requires, false)
+    find_with_stops(graph, bodies, requires, true)
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
@@ -1306,17 +1306,12 @@ mod tests {
         assert!(found.free[1].is_empty());
     }
 
-    fn with_stops(text: &str) -> Found {
-        let parsed = parse(text);
-        find_with_stops(&parsed.graph, &parsed.bodies, &parsed.requires, true)
-    }
-
     #[test]
     fn a_stop_covers_zero_turns_only_with_entry_and_progress_on_every_side() {
         // Arrange, Act: i starts at zero and advances one or two. The
         // other loop counts j down, with a second way out after j > 0.
-        let pack = with_stops(PACK);
-        let shift = with_stops(SHIFT);
+        let pack = found(PACK);
+        let shift = found(SHIFT);
 
         // Assert
         assert_eq!(pack.guards.get(&0), Some(&5));
@@ -1325,7 +1320,8 @@ mod tests {
             assert!(pack.lines.iter().any(|line| line.starts_with(prefix)));
         }
         assert!(shift.lines.iter().any(|line| line.starts_with("BP 0 ;") && line.contains("subUp:")));
-        assert!(found(PACK).guards.is_empty());
+        let parsed = parse(PACK);
+        assert!(find_with_stops(&parsed.graph, &parsed.bodies, &parsed.requires, false).guards.is_empty());
     }
 
     #[test]
@@ -1341,7 +1337,7 @@ mod tests {
             SHIFT.replace("T 11 0 5", "T 11 0 0"),
         ] {
             // Act, Assert
-            assert!(with_stops(&text).guards.is_empty(), "{text}");
+            assert!(found(&text).guards.is_empty(), "{text}");
         }
     }
 

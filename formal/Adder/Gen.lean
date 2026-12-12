@@ -1279,10 +1279,11 @@ The optimizer writes a plan of the pieces its code falls into:
     REVERT <steps>                       from the JUMPI not taken to the REVERT
     LOOP <body> <count> <size> <steps> : <witness>
                                          steps up to the head of a loop
-    HEAD <steps> : <slots>               from the head to the JUMPI on its counter;
+    HEAD <steps> : <slots>               from the head to its JUMPI;
                                          what each stack slot there holds, from
                                          the top: a component of the state, or
                                          with the number <size> the counter
+    GUARD <test>                         instead of a counter, branch on this LT
     BODY <steps> : <witness>             one turn, back to the head
     CALL <f> <steps> : <witness> ; <results>
                                          steps up to the JUMP of a call of function
@@ -1321,6 +1322,7 @@ inductive Plan where
   /-- A turn of a loop whose body asks or stops: it may leave the loop by
       itself, and may revert. -/
   | leaves (turn : Plan)
+  | guard (test : Nat) (turn : Plan)
   /-- In such a turn, a JUMPI on node `cond` one side of which leaves the
       loop, the side taken if `taken`: that side's plan, ending in `out`,
       and the rest of the turn. -/
@@ -1481,6 +1483,10 @@ partial def parsePlan (μ : Nat) : List String → Except String (Plan × List S
       return (.call (head.getD 0 0) (head.getD 1 0) wit res rest, after)
     else if line.startsWith "BODY" then
       return (.back (head.getD 0 0) wit, lines)
+    else if line.startsWith "GUARD" then do
+      let [test] := head | throw "GUARD needs a test"
+      let (turn, after) ← parsePlan μ lines
+      return (.guard test turn, after)
     else if line.startsWith "LEAVES" then do
       let (turn, after) ← parsePlan μ lines
       return (.leaves turn, after)
@@ -2177,6 +2183,7 @@ partial def follow (μ : Nat) (c : Ctx) (r : Reading) (facts : List Fact)
           s!"        (read_under {r.ctx}_ok read{i} {lv.proof} h{i}))"
     | .done n => throw s!"the code returns {n} steps into a turn of a loop"
     | .fail n bad => throw s!"the checker refuses step {n} of a turn, at code offset {bad.pc}"
+  | .guard .., _, _, _ => throw "GUARD outside an array loop's head"
   | .leaves .., _, _, _ => throw "LEAVES outside a loop's turn"
   | .leave cond steps wit taken out rest, s, name, h => do
     let some lv := r.leave | throw "LEAVE outside a turn that leaves its loop by itself"
