@@ -396,14 +396,21 @@ def hi1 : Op → Option Nat
   | .iszero => some 1
   | _ => none
 
+def hiMin (hx hy : Option Nat) : Option Nat :=
+  match hx, hy with
+  | some x, some y => some (min x y)
+  | some x, none => some x
+  | none, y => y
+
 def hi2 (o : Op) (hx hy : Option Nat) : Option Nat :=
   match o with
   | .lt | .eq => some 1
   | .add => some (match hx, hy with | some x, some y => min (x + y) (W - 1) | _, _ => W - 1)
   | .mul => some (match hx, hy with | some x, some y => min (x * y) (W - 1) | _, _ => W - 1)
   | .sub => some (W - 1)
-  | .and => (match hx, hy with | some x, some y => some (min x y) | some x, none => some x | none, y => y)
+  | .and => hiMin hx hy
   | .div => hx
+  | .shl => some (W - 1)
   | .shr => hy
   | _ => none
 
@@ -415,6 +422,7 @@ def E.hi (B : Trie Nat) : E → Option Nat
   | .arg _ | .read _ | .size | .value => some (W - 1)
   | .op1 o _ => hi1 o
   | .op2 o a b => hi2 o (a.hi B) (b.hi B)
+  | .op3 _ _ _ m => m.hi B
   | .ite _ x y =>
     match x.hi B, y.hi B with
     | some p, some q => some (max p q)
@@ -715,6 +723,13 @@ theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
       | some q =>
         have := Option.some.inj hh; subst this
         exact Nat.le_min.mpr ⟨Nat.le_trans Nat.and_le_left (sx p rfl), Nat.le_trans Nat.and_le_right (sy q rfl)⟩
+  · -- shl
+    have := Option.some.inj hh; subst this
+    show wshl x y ≤ _
+    unfold wshl
+    split
+    · exact mod_W_le _
+    · exact Nat.zero_le _
   · -- shr
     show wshr x y ≤ h
     have hyq : y ≤ h := sy h hh
@@ -722,6 +737,17 @@ theorem hi2_sound (o : Op) (x y : Nat) (hx hy : Option Nat) (h : Nat)
     split
     · exact Nat.le_trans (Nat.div_le_self _ _) hyq
     · exact Nat.zero_le _
+
+theorem ter_le (o : Op) (a b m : Nat) : ter o a b m ≤ m := by
+  cases o <;> first | exact Nat.zero_le _ | skip
+  · show waddmod a b m ≤ m; unfold waddmod
+    split
+    · exact Nat.zero_le _
+    · exact Nat.le_of_lt (Nat.mod_lt _ (Nat.pos_of_ne_zero ‹_›))
+  · show wmulmod a b m ≤ m; unfold wmulmod
+    split
+    · exact Nat.zero_le _
+    · exact Nat.le_of_lt (Nat.mod_lt _ (Nat.pos_of_ne_zero ‹_›))
 
 theorem hi_sound (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {d : Nat} {ctx : Trie Nat} (hi : Inv B d ctx) :
     ∀ (e : E) (h : Nat), e.hi B = some h → e.den μ cd ctx r ≤ h := by
@@ -735,6 +761,10 @@ theorem hi_sound (μ : Nat) (cd : Call) (r : Nat) {B : Trie Nat} {d : Nat} {ctx 
   | size => intro h hh; have := Option.some.inj hh; subst this; simp only [E.den]; exact mod_W_le _
   | value => intro h hh; have := Option.some.inj hh; subst this; simp only [E.den]; exact mod_W_le _
   | op1 o a _ => intro h hh; simp only [E.den]; exact hi1_sound o _ h hh
+  | op3 o a b m _ _ ihm =>
+    intro h hh
+    simp only [E.den]
+    exact Nat.le_trans (ter_le _ _ _ _) (ihm h hh)
   | op2 o a b iha ihb => intro h hh; simp only [E.den]; exact hi2_sound o _ _ _ _ h iha ihb hh
   | ite c x y _ ihx ihy =>
     intro h hh

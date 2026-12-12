@@ -112,6 +112,7 @@ struct Site {
     call: bool,
     words: usize,
     lens: Vec<u32>,
+    scratch: Option<u32>,
 }
 
 /// What a body does with its arrays: which it may write, and for each
@@ -554,6 +555,27 @@ impl Unit<'_> {
         self.flat.node(node)
     }
 
+    /// Scratch begins after *all* allocations, including future ones
+    /// which must still read as zero. Counts are separately checked at
+    /// ANew. Never use a not-yet-available value to form this address.
+    fn scratch(&mut self, saved: &mut Option<u32>) -> Result<u32, String> {
+        if let Some(base) = *saved { return Ok(base); }
+        let mut base = self.word(FNode::Base(None));
+        for node in &self.g.nodes {
+            if let FNode::ANew(n, _) = *node {
+                let count = match self.g.nodes[n as usize] {
+                    FNode::Num(x) => self.word(FNode::Num(x)),
+                    _ if self.to[n as usize] != u32::MAX => self.to[n as usize],
+                    _ => return Err("a calldata hash precedes a dynamic array length it needs for scratch".into()),
+                };
+                let bytes = self.times32(count, Why::Plain);
+                base = self.word(FNode::WAdd(base, bytes));
+            }
+        }
+        *saved = Some(base);
+        Ok(base)
+    }
+
     /// A node made here, with what it is to the checker.
     fn made(&mut self, node: FNode, why: Why) -> u32 {
         let id = self.word(node);
@@ -708,6 +730,13 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     for body in bodies {
         uses.push(used(body, &uses));
     }
+    // Only bodies that use the tail of memory (directly or through a
+    // callee) need another invariant argument after the array lengths.
+    let mut needs: Vec<bool> = Vec::new();
+    for b in bodies {
+        needs.push(b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..)))
+            || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
+    }
     let found = crate::bounds::find_options(graph, bodies, requires, options);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
     let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
@@ -729,14 +758,16 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
             }
             // Each place that names it gives the lengths.
             for site in mine {
-                flats[site.unit].as_mut().expect("a unit that names it is flattened before it").0.loops[site.at].init.extend(&site.lens);
+                flats[site.unit].as_mut().expect("a unit that names it is flattened before it").0.loops[site.at].init.extend(site.lens.iter().copied().chain(site.scratch));
             }
         }
-        let extras = arrays;
+        let carries = body.is_some() && needs[unit - 1];
+        let extras = arrays + u32::from(carries);
         let n = g.nodes.len();
         let mut flat = FGraph::over(g.modulus);
         flat.tables = g.tables.clone();
         let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
+        let mut scratch = carries.then(|| u.word(FNode::WVar(words as u32 + 2 * arrays)));
         // An entry set only for a choice of arrays to take or leave is
         // stored by the choice, under its test.
         let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -907,6 +938,21 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     };
                     u.made(FNode::CdCopy(u.to[off as usize], bytes, u.to[a as usize]), Why::Copy(id as u32))
                 }
+                FNode::HashData(off, len, pref) => {
+                    // The extra word must not wrap the length passed to SHA3.
+                    let fits = |x: u32| matches!(g.nodes[x as usize], FNode::Num(n) if n <= U256::MAX - U256::from(32));
+                    let bounded = fits(len) || match g.nodes[len as usize] {
+                        FNode::And(x, y) => fits(x) || fits(y),
+                        FNode::Shr(k, _) => k > 0,
+                        _ => false,
+                    } || body.is_none() && requires.iter().any(|&(r, _)| matches!(g.nodes[r as usize], FNode::Lt(x, y) if x == len && fits(y)));
+                    if pref.is_some() && !bounded {
+                        return Err("a prefixed calldata hash needs a length bounded below word overflow".into());
+                    }
+                    let base = u.scratch(&mut scratch)?;
+                    let op = FNode::Slice(base, u.to[off as usize], u.to[len as usize], pref.map(|p| u.to[p as usize]));
+                    u.made(op, Why::Hash(id as u32))
+                }
                 FNode::HashArr(a, start, count, width) => {
                     u.live(a, "a hash")?;
                     let whole = g.nodes[start as usize] == FNode::Num(U256::ZERO) && u.to[count as usize] == u.len[a as usize];
@@ -930,7 +976,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         init.extend(spec.ainit.iter().map(|&a| u.to[a as usize]));
                         u.flat.loops.push(LoopSpec { body: spec.body, count: spec.count.map(|c| u.to[c as usize]), init, ainit: Vec::new() });
                         u.loops.insert(l, u.flat.loops.len() as u32 - 1);
-                        sites[spec.body as usize].push(Site { unit, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
+                        let tail = if needs[spec.body as usize] { Some(u.scratch(&mut scratch)?) } else { None };
+                        sites[spec.body as usize].push(Site { unit, scratch: tail, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
                     }
                     let at = u.loops[&l];
                     match *node {
@@ -992,6 +1039,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 let left = body.anext.iter().find(|&&a| u.root[a as usize] == Some(k));
                 left.map_or(given[(arrays + k) as usize], |&a| u.len[a as usize])
             }));
+            if carries && !call { next.push(scratch.expect("a carried scratch address")); }
             asked = body.requires.iter().map(|(r, _)| u.to[*r as usize]).collect();
             stop = body.stop.map(|s| u.to[s as usize]);
         }
@@ -1020,6 +1068,30 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn a_prefix_must_fit_beside_the_copied_bytes() {
+        let unbounded = "W 4\nW 36\nhdata 0 1 0\nO 2\n";
+        assert!(matches!(flat(unbounded), Err(s) if s.contains("overflow")));
+        assert!(flat(&format!("{unbounded}U 100\nS 1 3\nQ 4\n")).is_ok());
+        assert!(flat("W 4\nW 36\nhdata 0 1\nO 2\n").is_ok());
+        for n in [0, 48, 192] {
+            assert!(flat(&format!("W 4\nU {n:x}\nhdata 0 1 0\nO 2\n")).is_ok());
+        }
+    }
+
+    #[test]
+    fn scratch_skips_even_later_arrays_and_rejects_a_circular_size() {
+        let f = flat("U 0\nU 30\nhdata 0 1\nU 2\nanew 3 0\naget 4 0\nO 2 5\n").unwrap();
+        let g = &f.graph.nodes;
+        let base = g.iter().find_map(|n| if let FNode::Slice(b, ..) = n { Some(*b) } else { None }).unwrap();
+        let FNode::WAdd(first, size) = g[base as usize] else { panic!("missing tail") };
+        assert_eq!(g[first as usize], FNode::Base(None));
+        let FNode::ShlBy(_, count) = g[size as usize] else { panic!("missing size") };
+        assert_eq!(g[count as usize], FNode::Num(U256::from(2)));
+        let circular = "U 0\nU 30\nhdata 0 1\nD 2 1\nanew 3 0\naget 4 0\nS 3 1\nO 5\nQ 6\n";
+        assert!(matches!(flat(circular), Err(s) if s.contains("precedes")));
     }
 
     #[test]

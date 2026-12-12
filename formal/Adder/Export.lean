@@ -170,6 +170,8 @@ def exportArrayNode : Kernel.Node → Except String String
   | .avar j => pure s!"AV {j}"
   | .aget a i => pure s!"aget {a} {i}"
   | .alen a => pure s!"alen {a}"
+  | .hashOf [.data o n] => pure s!"hdata {o} {n}"
+  | .hashOf [.word x 0 32, .data o n] => pure s!"hdata {o} {n} {x}"
   | .hashOf [.arr a start count width] => pure s!"harr {a} {start} {count} {width}"
   | n => exportKernelNode n
 

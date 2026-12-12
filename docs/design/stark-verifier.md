@@ -4389,6 +4389,142 @@ overhead. The plain row in The bar has its own corpus.
 | same | sphincs-plain | **1.180–1.726** |
 | `make check` | sphincs callers, known through changed | **1.025–1.466** (changed 85,192 / 59,570) |
 
+## Calldata slices and loop bounds (e-5b-1, 2026-12-12)
+
+The Reader proves the source outcome through the exported kernel.
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` are unchanged.
+A `keccakBytes` of `dataBytes cd off len` or `bytesAt cd.data off len`
+has one `Part.data`. It may be preceded by `wordBytes x`. The Reader
+requires the same call and proves that normalizing each byte modulo
+256 preserves the list, including its word prefix. The array graph
+line is `hdata off len [x]`, with node indices throughout.
+
+### Which bounds hold
+
+`hiBelow` tests a strict bound of **2^256**. This matters for
+`Array.size`, since the kernel's `alen` takes the length modulo that
+number, and for the subtraction that computes a loop index.
+`ATied` gives this size bound even for array parameters. A separate
+layout check in `src/arrays.rs` requires **2^32** for allocated
+lengths. A word bound alone cannot discharge that check. In
+particular, `wsub 0 1` is the largest word. No smaller bound on
+the left operand survives arbitrary subtraction.
+
+* Both arms of an array join inherit the incoming bounds. Only
+  unconditional requirements can strengthen them. A mask and
+  ordinary Nat minimum take the tighter of their known bounds.
+  The Reader keeps the special minimum of the remaining turns and
+  the count. Other minima use a comparison and choice. Left shifts
+  have a word bound, and ternary modular operations are bounded by
+  their modulus, including zero.
+* `fitLoop` checks every initial word and `Ap.fits` checks the
+  transfer from word-sized state through a full turn. It checks
+  both branches at a join, ignores fresh results of nested loops
+  and calls, and keeps earlier bindings. If the check fails, no
+  extra bound is assumed. `fits_ok` proves the transfer for a
+  successful continuation. `loop_runs` carries the invariant through
+  zero turns, iteration and break. The outer continuation learns
+  the same bounds. No new requirement is imposed on an input.
+* `cd formal && lake build Adder.ReadTest` checks `sizes`,
+  `countedSize`, `halves` and `blocks` with axiom reports
+  `[propext, Quot.sound]`. These exercise allocation by size, a
+  masked wrapped subtraction under a minimum, a conditional loop
+  result, a changing inner count, and both spellings of the slice.
+
+### Execution checkpoint
+
+The optimizer reserves the tail after all array allocations, even
+ones that must still read as zero later. A future variable size must
+already be available. A body that uses this tail passes its address
+as one invariant argument after the array lengths, including through
+nested bodies. The stack scheduler sees a single operation. Within it,
+a prefix uses MSTORE, CALLDATACOPY writes exactly the requested bytes,
+and KECCAK256 consumes the same interval with the prefix included.
+The gas file marks both copy and hash for per-word charges and tracks
+memory growth. For a prefix, the length must leave space to add 32
+without wrapping. The layout recognizes literals, constant masks,
+positive fixed right shifts and direct main-body upper requirements.
+
+Run `make -C tests/array slices` under the watcher. This target builds
+the two sources and guarded axiom reports, exports the graphs, runs
+`adder lean` into ignored `out/`, then compares against solc and the
+cost model. Its two `evmrun diff` and two `evmrun cost` commands
+each use 3,000 generated inputs and 1,152 fixed cases. The latter
+cross lengths 0 through 127 with nine offsets including the largest
+word, testing unaligned windows, zero padding and a wrapping second
+offset. `tagged` retains the first digest in a live array across the
+second hash.
+
+| Kernel | Matching calls | Adder / solc B | Mean execution gas, Adder / solc | Ratio | Model |
+|---|---:|---:|---:|---:|---|
+| digest | 4,152 | 22 / 190 | 105 / 508 | 0.207 | exact |
+| tagged | 4,152 | 134 / 319 | 509 / 1,401 | 0.364 | exact, 8,304 turns |
+
+Neither corpus reverts. The gas and bytecode rows are measurements.
+There is no new `Runs` theorem or slice tamper suite at this checkpoint.
+The region checker for an array copy currently expects whole entries
+in an array region. The slice needs a separate proof of a temporary
+byte interval beyond the regions, the prefix and length arithmetic,
+and preservation of that address across body boundaries. The existing
+`check` and `rerun` targets still cover the earlier artifact set.
+
+### 128-bit probes
+
+In `.context/heldout/stark128/e5b`, use the following local commands
+under the watcher with `Adder.Read` built on `b5c3ba1` for `before`
+and on this revision for `after`. The script copies each available
+wrapper, sets a four-second per-equation deadline, prints the outcome
+axioms and runs Lean's export. A batch continues after individual errors.
+
+```sh
+names="mixK baseTreeK extTreeK friK sortK selectorsK oodsK deepK batchInvK batchFixedK cosetsK foldK tablesK verifyK entry"
+sh batch.sh before $names >before.txt
+sh batch.sh after $names >after.txt
+awk '$3=="OK" {print $1,$2,$4-1}' after.txt
+grep -lF 'depends on axioms: [propext, Quot.sound]' after/*.log | wc -l
+sh eight.sh eight batchFixedK oodsK tablesK >eight.txt
+sh trees.sh
+```
+
+The 27 available probes went from zero exports to 11, each with
+`[propext, Quot.sound]`. Numbers are exported graph lines excluding
+the axiom line. A dash means no such wrapper. The before column gives
+Fr255 / Goldilocks3 where they differ. “Check” means `Ap.checked`.
+
+| Probe | Before | Fr255 v2 | Goldilocks3 |
+|---|---|---:|---:|
+| mixK | dataBytes | 5 | 5 |
+| baseTreeK | — / dataBytes | — | 218 |
+| extTreeK | — / dataBytes | — | 236 |
+| friK | loop allocation / dataBytes | loop allocation | loop allocation |
+| sortK | check | 140 | 140 |
+| selectorsK | check / — | check | — |
+| oodsK | check | check | timeout |
+| deepK | closed evaluation / check | closed evaluation | loopId link |
+| batchInvK | check | check | 458 |
+| batchFixedK | check | check | timeout |
+| cosetsK | check | 94 | 94 |
+| foldK | check | 171 | 356 |
+| tablesK | check | loop link | timeout |
+| verifyK | dataBytes | closed evaluation | loop allocation |
+| entry | dataBytes | loop allocation | loop allocation |
+
+All three timeouts also exceeded eight seconds per equation in
+`eight.sh`. The Fr255 closed term is `omegaForLogSize.counted 21`.
+The four remaining Fr255 check failures share the batch inversion
+branch. Inspection of the reified bodies (`sh why.sh` and
+`view-fr-batchInvK.lean`) shows a new allocation and a loop that
+can raise inside the nonempty side of an early return. Branch-local
+allocation and guarded `ran` remain unsupported. The two link errors
+compare different pure loops. No full verifier has been built.
+
+As an additional layout diagnostic, `trees.sh` uses
+`adder lean out/$id.graph out $id --shapes 0 --beam 3 --again 0`.
+The two Goldilocks3 trees stop at the separate allocation check
+for derived lengths (`alen` and six times `alen`). The standalone
+Fr255 `mixK` exposes an unrestricted length, so its prefixed addition
+is refused. These are export successes only.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this

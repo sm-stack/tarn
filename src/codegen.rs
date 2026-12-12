@@ -1104,6 +1104,20 @@ impl<'a> Builder<'a> {
             }
             // The offset on top of the length. Its gas grows with the
             // length, 6 a word, which the model leaves to the run.
+            LOp::Slice(base, off, len, prefix) => {
+                // Keep [len, base] below the three copy arguments. No
+                // scheduling point can clobber the bytes before the hash.
+                let args: Vec<_> = [len, base, off].into_iter().chain(prefix).collect();
+                let mut tail = Vec::new();
+                if prefix.is_some() { tail.extend([0x82, 0x52]); } // DUP3 MSTORE
+                tail.extend([0x82, 0x90, 0x82]); // DUP3 SWAP1 DUP3
+                if prefix.is_some() { tail.extend([0x60, 32, 0x01]); }
+                tail.push(0x37);
+                if prefix.is_some() { tail.extend([0x90, 0x60, 32, 0x01, 0x90]); }
+                tail.push(0x20);
+                self.emit(ops, &args, false, false, r, 0, crate::lower::slice_cost(prefix), None);
+                ops.last_mut().expect("just pushed").tail = tail;
+            }
             LOp::HashMem(a, len) => self.emit(ops, &[len, a], false, false, r, 0x20, 30, None),
             // The place on top of the offset on top of the length; then
             // the base under its new name, as after a store. Its gas
@@ -1125,7 +1139,7 @@ impl<'a> Builder<'a> {
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
-            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::HashMem(..) => true,
+            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::Slice(..) | LOp::HashMem(..) => true,
             _ => false,
         };
         if asks && ops.len() > before {

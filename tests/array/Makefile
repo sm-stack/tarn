@@ -198,3 +198,17 @@ nested: tools
 	$(EVMRUN) cost artifacts/distribute.hex artifacts/distribute.gas 2 0 7625391a in:out/payments.txt
 	$(EVMRUN) diff baseline/out-r500/Nested.sol/ScanRows.json artifacts/scan-rows.hex 2 3000 006f1b78 in:out/rows.txt
 	$(EVMRUN) cost artifacts/scan-rows.hex artifacts/scan-rows.gas 2 3000 006f1b78 in:out/rows.txt
+
+# Reader proofs and differential execution while the region proof is pending.
+.PHONY: slices
+slices: tools
+	mkdir -p out
+	cd formal && lake build Arr.Slices Adder.Export
+	cd formal && for k in digest tagged; do lake env lean --run Slices.lean $$k > ../out/$$k.graph || exit 1; done
+	for k in digest tagged; do $(ADDER) lean out/$$k.graph out $$k || exit 1; done
+	perl -e 'for my $$o (0, 4, 35, 67, 68, 99, 100, 101) { for (0..127) { printf "%064x%064x\n", $$o, $$_ } } for (0..127) { print "f"x64, sprintf("%064x\n", $$_) }' >out/slices.txt
+	perl -MDigest::SHA=sha256_hex -ne 'print sha256_hex($$.), $$_' out/slices.txt >out/tags.txt
+	$(EVMRUN) diff baseline/out-r500/Slices.sol/Digest.json out/digest.hex 2 3000 2d17d96c in:out/slices.txt
+	$(EVMRUN) cost out/digest.hex out/digest.gas 2 3000 2d17d96c in:out/slices.txt
+	$(EVMRUN) diff baseline/out-r500/Slices.sol/Tagged.json out/tagged.hex 3 3000 35896b06 in:out/tags.txt
+	$(EVMRUN) cost out/tagged.hex out/tagged.gas 3 3000 35896b06 in:out/tags.txt

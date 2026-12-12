@@ -711,7 +711,7 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       -- A loop, unless the number of turns is known: then it is written out.
       if name == ``iterate && args.size == 4 && !known (args[1]!.instantiateRev env) then return ← loop env args
       -- The turns left as `counted` writes them: no more than the count.
-      if name == ``Min.min && args.size == 4 && (← get).counts.isSome then return e.instantiateRev env
+      if name == ``Min.min && args.size == 4 && ((← get).counts.isSome || (← get).arr) then return e.instantiateRev env
       -- A `for` over a range, which `counted` wrote as `loopExc`.
       if name == ``loopId && args.size == 4 && (← get).arr then
         return (← aloop env #[args[0]!, args[2]!, args[3]!, args[1]!] (mkApp (mkConst ``List [0]) (mkConst ``Nat))).appArg!
@@ -1203,7 +1203,7 @@ partial def bind (env : Array Expr) (type : Expr) (e : Expr) : ReadM Expr := do
   -- here would expand the division in wordBytes or project Call.data.
   if (← get).arr && type.isAppOf ``List then
     let bytes := e.instantiateRev env
-    if bytes.isAppOf ``lowBytes || bytes.isAppOf ``dataBytes then return bytes
+    if bytes.isAppOf ``lowBytes || bytes.isAppOf ``dataBytes || bytes.isAppOf ``bytesAt then return bytes
   if known e then return e
   if type.isForall || type.isConstOf ``Outcome then return ← keep env type e
   if type.isConstOf ``Bool then return e.instantiateRev env
@@ -1297,7 +1297,20 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     if v.isAppOfArity ``keccakBytes 2 then
       unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"
       let raw := v.appArg!
-      if raw.isAppOfArity ``HAppend.hAppend 6 && (raw.getArg! 4).isAppOfArity ``wordBytes 1 then
+      let pref := raw.isAppOfArity ``HAppend.hAppend 6 && (raw.getArg! 4).isAppOfArity ``wordBytes 1
+      let slice := if pref then raw.appArg! else raw
+      if slice.isAppOfArity ``dataBytes 3 || slice.isAppOfArity ``bytesAt 3 then
+        let src := slice.getArg! 0
+        let expected := if slice.isAppOf ``dataBytes then v.getArg! 0 else mkApp (mkConst ``Call.data) (v.getArg! 0)
+        unless src == expected do refuse slice "it is not the data of the call the function is given"
+        let x ← if pref then do
+            let x := (← nat #[] (raw.getArg! 4).appArg!).1
+            pure (mkApp2 (mkConst ``Option.some [0]) (mkConst ``E) x)
+          else pure (mkApp (mkConst ``Option.none [0]) (mkConst ``E))
+        let o := (← nat #[] (slice.getArg! 1)).1
+        let n := (← nat #[] slice.appArg!).1
+        return (← wbind (mkApp3 (mkConst ``WOp.dhash) o n x), false)
+      if pref then
         let tail := raw.appArg!
         unless tail.isAppOfArity ``lowBytes 2 && known (tail.getArg! 0) do
           refuse tail "a word prefix can be followed by a fixed lowBytes slice"
@@ -1327,9 +1340,12 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
       match ← head #[] e with
       | .mvar m => return st.atoms[m]?.map (·.1)
       | h => return (h.rawNatLit?.orElse fun _ => h.nat?).map fun c => mkApp (mkConst ``E.num) (mkRawNatLit c)
-    unless (← standsFor (v.getArg! 2)) == some turnsLeft && st.counts.isSome && (← standsFor (v.getArg! 3)) == st.counts do
-      refuse v "`min` is read of the turns a `for` has left and its count"
-    return (turnsLeft, false)
+    if st.counts.isSome && (← standsFor (v.getArg! 2)) == some turnsLeft && (← standsFor (v.getArg! 3)) == st.counts then
+      return (turnsLeft, false)
+    unless st.arr do refuse v "`min` is read of the turns a `for` has left and its count"
+    let a := (← nat #[] (v.getArg! 2)).1
+    let b := (← nat #[] (v.getArg! 3)).1
+    return (← wbind (mkApp2 (mkConst ``WOp.least) a b), false)
   -- What is read of the call the function is given.
   if v.isAppOfArity ``Call.word 2 then
     unless some v.appFn!.appArg! == (← get).call do refuse v "it is not the call the function is given"

@@ -152,7 +152,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::HashMem(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Slice(..) | LOp::HashMem(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -173,8 +173,7 @@ fn array_hashes(code: &[u8]) -> Vec<usize> {
 
 /// The places in `code` of each CALLDATACOPY: in a code that keeps
 /// arrays, the copy of an array's entries from the call's data, whose
-/// gas grows with the array. (No other copy is laid out beside arrays:
-/// `emit_structured`.)
+/// gas grows with the array. Also counts the copy in each calldata hash.
 fn array_copies(code: &[u8]) -> Vec<usize> {
     let (mut at, mut found) = (0, Vec::new());
     while at < code.len() {

@@ -34,6 +34,8 @@ inductive WOp where
   | of (e : E)
   | aget (a : Nat) (i : E)
   | alen (a : Nat)
+  | least (a b : E)
+  | dhash (off len : E) (pref : Option E)
   | ahash (a : Nat) (s c : E) (w : Nat)
   | idx (x : Nat)
   | nat (o : NOp) (a b : E)
@@ -89,6 +91,10 @@ def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → N
   | .of e, c, _, r => e.den μ cd c r
   | .aget a i, c, ac, r => (aval ac a)[i.den μ cd c r]!
   | .alen a, _, ac, _ => (aval ac a).size
+  | .least a b, c, _, r => min (a.den μ cd c r) (b.den μ cd c r)
+  | .dhash o n none, c, _, r => keccakBytes cd (dataBytes cd (o.den μ cd c r) (n.den μ cd c r))
+  | .dhash o n (some x), c, _, r =>
+    keccakBytes cd (wordBytes (x.den μ cd c r) ++ dataBytes cd (o.den μ cd c r) (n.den μ cd c r))
   | .ahash a s n w, c, ac, r => keccakBytes cd (arrBytes (aval ac a) (s.den μ cd c r) (n.den μ cd c r) w)
   | .nat o a b, c, _, r => o.den (a.den μ cd c r) (b.den μ cd c r)
   | .idx x, c, _, r => val c x - r
@@ -353,6 +359,18 @@ def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WO
     match ai.get a with
     | some x => ⟨true, n, [.alen x]⟩
     | none => ⟨false, n, []⟩
+  | .least a b => ecomp (.ite (.op2 .lt a b) a b) ci sz n
+  | .dhash a b none =>
+    let ra := ecomp a ci sz n
+    let rb := ecomp b ci sz (n + ra.nodes.length)
+    ⟨ra.ok && rb.ok, n + ra.nodes.length + rb.nodes.length,
+      ra.nodes ++ (rb.nodes ++ [.hashOf [.data ra.at_ rb.at_]])⟩
+  | .dhash b c (some a) =>
+    let ra := ecomp a ci sz n
+    let rb := ecomp b ci sz (n + ra.nodes.length)
+    let rc := ecomp c ci sz (n + ra.nodes.length + rb.nodes.length)
+    ⟨ra.ok && rb.ok && rc.ok, n + ra.nodes.length + rb.nodes.length + rc.nodes.length,
+      ra.nodes ++ (rb.nodes ++ (rc.nodes ++ [.hashOf [.word ra.at_ 0 32, .data rb.at_ rc.at_]]))⟩
   | .ahash a s c w =>
     let rs := ecomp s ci sz n
     let rc := ecomp c ci sz (n + rs.nodes.length)
@@ -394,9 +412,42 @@ def acomp (top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp → 
 
 def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .of e => e.hi B
+  | .least a b => hiMin (a.hi B) (b.hi B)
   | .nat o a b => some (natHi o a b B)
   | .alen _ | .idx _ => some (W - 1)
   | _ => none
+
+/-- Word-sized components of a tuple. Arrays have a separate size invariant. -/
+def fitVals (B : Trie Nat) : List Val → Bool
+  | [] => true
+  | .a _ :: vs => fitVals B vs
+  | .w e :: vs => hiBelow B e && fitVals B vs
+
+def fitBind : List Bool → Nat → Trie Nat → Trie Nat
+  | [], _, B => B
+  | true :: ks, d, B => fitBind ks (d + 1) B
+  | false :: ks, d, B => fitBind ks (d + 1) (bput B d (some (W - 1)))
+
+/-- A conservative transfer independent of compilation. At joins check
+    both exits. Ignore the results of calls and nested loops, retaining
+    older bindings. Check freshness even on paths compilation may reject. -/
+def Ap.fits : Ap → List Bool → Trie Nat → Nat → Bool
+  | .ret vs, ks, B, _ => decide (kinds vs = ks) && fitVals B vs
+  | .word d o rest, ks, B, tp =>
+    decide (tp ≤ d) && rest.fits ks (bput B d (match o with | .of e => e.hi B | _ => none)) (d + 1)
+  | .arr _ _ rest, ks, B, tp | .req _ _ _ rest, ks, B, tp => rest.fits ks B tp
+  | .join _ a b js d rest, ks, B, tp =>
+    decide (tp ≤ d) && a.fits js B tp && b.fits js B tp && rest.fits ks (fitBind js d B) (d + js.length)
+  | .loop _ js _ _ _ _ _ d rest, ks, B, tp | .call _ _ js d rest, ks, B, tp =>
+    decide (tp ≤ d) && rest.fits ks B (d + js.length)
+
+/-- Propose the invariant only when initialization and a whole turn
+    (including early exits) independently establish it. -/
+def fitLoop (ks : List Bool) (init : List Val) (body : Ap) (B : Trie Nat) : Bool :=
+  ks.contains false && fitVals B init && body.fits (false :: ks) (fitBind ks 0 .nil) ks.length
+
+def withFit (on : Bool) (ks : List Bool) (d : Nat) (B : Trie Nat) : Trie Nat :=
+  cond on (fitBind ks d B) B
 
 /-- How many words kinds name, and how many arrays. -/
 def nF : List Bool → Nat
@@ -532,8 +583,8 @@ def Ap.comp (fm : FnTable) :
       rc.nodes ++ (gc.1 ++ f.nodes), f.bodies, ⟨gc.2, data, none⟩ :: f.reqs, f.ws, f.as⟩
   | .join t a b ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let rc := ecomp t.word ci sz n
-    let fa := a.comp fm ((rc.at_, true) :: gd) false cnt .nil tp nb ci ai sz (n + rc.nodes.length)
-    let fb := b.comp fm ((rc.at_, false) :: gd) false cnt .nil tp (nb + fa.bodies.length) ci ai sz
+    let fa := a.comp fm ((rc.at_, true) :: gd) false cnt B tp nb ci ai sz (n + rc.nodes.length)
+    let fb := b.comp fm ((rc.at_, false) :: gd) false cnt B tp (nb + fa.bodies.length) ci ai sz
       (n + rc.nodes.length + fa.nodes.length)
     let n3 := n + rc.nodes.length + fa.nodes.length + fb.nodes.length
     let p := bindI ks at_ (List.range' n3 (nF ks)) (List.range' (n3 + nF ks) (nT ks)) (ci, ai)
@@ -554,7 +605,7 @@ def Ap.comp (fm : FnTable) :
     let pb := bindI ks 0 (List.range' 0 (nF ks)) (List.range' nW (nT ks))
       (puts .nil ks.length (List.range' (nF ks) cws.length),
         puts .nil (ks.length + cws.length) (List.range' (nW + nT ks) ca.length))
-    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) .nil
+    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) (withFit (fitLoop ks init body B) ks 0 .nil)
       (ks.length + cws.length + ca.length) nb pb.1 pb.2 nW (nW + nA)
     let bd : Kernel.Body :=
       ⟨prelude nW nA ++ fb.nodes, fb.ws.tail ++ List.range' (nF ks) cws.length,
@@ -564,7 +615,7 @@ def Ap.comp (fm : FnTable) :
     let n4 := n + rc.nodes.length + ri.nodes.length + rw.nodes.length
     let p := bindI ks at_ (List.range' n4 (nF ks)) (List.range' (n4 + nF ks) (nT ks)) (ci, ai)
     let extra := loopWitness ks (Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as))
-    let f := rest.comp fm gd top cnt B (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
+    let f := rest.comp fm gd top cnt (withFit (fitLoop ks init body B) ks at_ B) (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
     let ask : List AReq :=
       cond fb.reqs.isEmpty [] [⟨n4, [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
     ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&

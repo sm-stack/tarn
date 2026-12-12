@@ -120,6 +120,8 @@ pub enum LOp {
     /// The hash of as many bytes of memory as (second) says from an
     /// address (first): of an array's entries.
     HashMem(u32, u32),
+    /// A single scratch lifetime, from the first write through KECCAK256.
+    Slice(u32, u32, u32, Option<u32>),
     /// As many bytes (second) of the call's data from an offset (first)
     /// copied to an address (third), an array's base; its value is that
     /// base, under a new name.
@@ -166,6 +168,7 @@ impl LOp {
             LOp::Rom(_, a, ..) | LOp::MLoad(a) => vec![(a, true)],
             LOp::MStore(a, v, base) => vec![(a, true), (v, true), (base, true)],
             LOp::Base(end) => end.map(|end| (end, true)).into_iter().collect(),
+            LOp::Slice(b, o, n, p) => [b, o, n].into_iter().chain(p).map(|x| (x, true)).collect(),
             LOp::HashMem(a, len) => vec![(a, true), (len, true)],
             LOp::CdCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
@@ -228,6 +231,7 @@ impl LOp {
             LOp::MLoad(_) => LOp::MLoad(to[0]),
             LOp::MStore(..) => LOp::MStore(to[0], to[1], to[2]),
             LOp::Base(Some(_)) => LOp::Base(Some(to[0])),
+            LOp::Slice(_, _, _, p) => LOp::Slice(to[0], to[1], to[2], p.map(|_| to[3])),
             LOp::HashMem(..) => LOp::HashMem(to[0], to[1]),
             LOp::CdCopy(..) => LOp::CdCopy(to[0], to[1], to[2]),
             LOp::HashAt(_) => {
@@ -296,6 +300,10 @@ pub struct Lowered {
     pub held: HashMap<u32, Vec<(u32, bool)>>,
 }
 
+pub(crate) fn slice_cost(prefix: Option<u32>) -> u32 {
+    if prefix.is_some() { 66 } else { 42 }
+}
+
 fn model_cost(op: &LOp) -> u64 {
     match op {
         LOp::Input(_) => 6,
@@ -341,7 +349,8 @@ fn model_cost(op: &LOp) -> u64 {
         // And 3 a word, which the call gives.
         LOp::CdCopy(..) => 3,
         LOp::Base(Some(_)) => 0,
-        // And 6 a word, which the call gives.
+        // The model adds 3 per copied word and 6 per hashed word at run time.
+        LOp::Slice(_, _, _, p) => u64::from(slice_cost(*p)),
         LOp::HashMem(..) => 30,
     }
 }
@@ -603,9 +612,10 @@ fn lower_graph(
             FNode::MLoad(a) => (LOp::MLoad(a), U256::MAX, true),
             FNode::MStore(a, v, base) => (LOp::MStore(a, v, base), U256::MAX, true),
             FNode::Base(end) => (LOp::Base(end), U256::MAX, true),
+            FNode::Slice(b, o, n, p) => (LOp::Slice(b, o, n, p), U256::MAX, true),
             FNode::HashMem(a, len) => (LOp::HashMem(a, len), U256::MAX, true),
             FNode::CdCopy(off, len, base) => (LOp::CdCopy(off, len, base), U256::MAX, true),
-            FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..) => {
+            FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..) => {
                 panic!("an array is memory before it is lowered (`arrays::flatten`)")
             }
             FNode::Add(a, b) => {

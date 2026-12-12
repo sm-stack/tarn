@@ -1524,4 +1524,51 @@ plain_kernel searchWord
 #guard_msgs in
 #print axioms searchWord.outcome
 
+def sizes (n : Nat) : May (List Nat) := do
+  let a := Array.replicate (wand n 63) 0
+  let m := min (wsub a.size 1) (wand n 31)
+  let mut b := Array.replicate a.size 0
+  for i in [0:m] do b := b.set! i i
+  return [b.size, b[0]!]
+
+plain_kernel sizes
+/-- info: 'Adder.ReadTest.sizes.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sizes.outcome
+
+def countedSize (n : Nat) : May (List Nat) := do
+  let mut count := 0
+  for i in [0:wand n 31] do
+    if i < 6 then count := wadd count 1
+  let a := Array.replicate count 0
+  return [a.size]
+
+plain_kernel countedSize
+/-- info: 'Adder.ReadTest.countedSize.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms countedSize.outcome
+
+def halves (n : Nat) : May (List Nat) := do
+  let mut a := Array.replicate (wand n 31) 0
+  let mut size := a.size
+  for _ in [0:3] do
+    size := wshr 1 size
+    for j in [0:size] do a := a.set! j size
+  return [a[0]!]
+
+plain_kernel halves
+/-- info: 'Adder.ReadTest.halves.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms halves.outcome
+
+def blocks (cd : Call) (x o n : Nat) : May (List Nat) := do
+  let bytes := dataBytes cd o n
+  return [keccakBytes cd bytes, keccakBytes cd (bytesAt cd.data o 48),
+    keccakBytes cd (wordBytes x ++ dataBytes cd o n)]
+
+plain_kernel blocks
+/-- info: 'Adder.ReadTest.blocks.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms blocks.outcome
+
 end Adder.ReadTest

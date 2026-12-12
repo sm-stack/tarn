@@ -314,6 +314,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::MLoad(a) => ("mload", vec![a]),
         LOp::MStore(a, v, base) => ("mstore", vec![a, v, base]),
         LOp::Base(end) => ("base", end.into_iter().collect()),
+        LOp::Slice(b, o, n, p) => ("slice", [b, o, n].into_iter().chain(p).collect()),
         LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
         LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
         _ => return None,
@@ -610,7 +611,7 @@ impl Side<'_> {
             let Some(ops) = ops_of.get(&self.to[s as usize]) else { continue };
             for &i in ops {
                 let (w, bound) = (self.node[i as usize], low.bound[i as usize]);
-                let array = matches!(source, FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
+                let array = matches!(source, FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
                 let entry = if array {
                     cert.emit(format!("{w} arr {s} |"))
                 } else if let Some((kept, gone)) = self.folded_into(s) {
