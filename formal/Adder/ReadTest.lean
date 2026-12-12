@@ -1591,4 +1591,52 @@ plain_kernel blocks
 #guard_msgs in
 #print axioms blocks.outcome
 
+-- A captured length crosses two turn frames. The unbounded accumulator
+-- is deliberately stored alongside the bounded length.
+def capturedLength (n x : Nat) : May (List Nat) := do
+  let a := Array.replicate (wand 31 n) x
+  let width := a.size
+  let mut size := width
+  let mut acc := a[0]!
+  for _ in [0:4] do
+    size := wshr 1 size
+    for _ in [0:2] do
+      for i in [0:width] do acc := wadd acc a[i]!
+  let b := Array.replicate size 0
+  return [acc,b.size]
+
+plain_kernel capturedLength
+/-- info: 'Adder.ReadTest.capturedLength.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms capturedLength.outcome
+
+def backwards (x y n : Nat) : May (List Nat) := do
+  let a := #[x,y]
+  let p := roll a[0]! n
+  let q := roll a[1]! n
+  return [wsub q p, p]
+
+plain_kernel backwards
+/-- info: 'Adder.ReadTest.backwards.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms backwards.outcome
+
+def rounds (a : Array Nat) (x : Nat) : Nat := Id.run do
+  let mut s := x
+  for i in [0:255] do
+    s := wmulmod (wadd a[wand 1 i]! s) s 65537
+  return s
+
+def pipeline (x y : Nat) : May (List Nat) := do
+  let a := #[x,y]
+  let p := rounds a x
+  let q := rounds a p
+  let r := rounds a q
+  return [rounds a r, r, q, p]
+
+plain_kernel pipeline
+/-- info: 'Adder.ReadTest.pipeline.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms pipeline.outcome
+
 end Adder.ReadTest

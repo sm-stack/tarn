@@ -430,7 +430,7 @@ theorem nodes1 : nodesOkA passed1 src ctx mapT 3 0 17 = true := by decide +kerne
 theorem asks1 : reqsRanOkA passed1 src ctx mapT 3 17 [] [] = true := by decide +kernel
 
 theorem staged (cd : Call) : outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs = outcomeOf μ cd (sem cd) noEnv srcNodes src.outs srcReqs := by
-  have pass0 : askedAt μ cd (sem cd) noEnv lowNodes [] = askedAt μ cd (sem cd) noEnv srcNodes [] := rfl
+  have pass0 : askedAt μ cd (sem cd) noEnv lowNodes [] = askedAt μ cd (sem cd) noEnv srcNodes [] := Eq.refl none
   have pass1 := prefix_agree src_ok ctx_ok pass0 (roots_ok (μ := μ) (bs := lowBodies) (K := keeps) ctx_ok (loops_same cd).2 roots0) (covA_of nodes0) asks0
   have pass2 := prefix_agree src_ok ctx_ok pass1 (roots_ok (μ := μ) (bs := lowBodies) (K := keeps) ctx_ok (loops_same cd).2 roots1) (covA_of nodes1) asks1
   exact outputs_agree src_ok ctx_ok pass2 (fun h => roots_ok (μ := μ) (bs := lowBodies) (K := keeps) ctx_ok (loops_same cd).2 roots1 (askedAt_prefix (qs := [.nonzero 3 [] [], .ran 7]) (rs := []) h)) (covA_of nodes1) outs_up

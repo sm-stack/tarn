@@ -876,6 +876,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         let by_choice: std::collections::HashSet<u32> = found.stores[unit].values().map(|(set, _)| *set).collect();
         let mut stored = vec![false; n];
         // The array made last, and the node each array of the kernel is now.
+        let mut next_base = None;
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
         for (id, node) in g.nodes.iter().enumerate() {
             let at = match *node {
@@ -900,6 +901,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         return Err("an array is as long as a node says that no requirement of the kernel holds below 2^32".into());
                     }
                     let end = match last {
+                        Some(_) if next_base.is_some() => next_base.take(),
                         None => None,
                         Some(before) => {
                             let held = now[&before];
@@ -1056,6 +1058,20 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     let spec = &g.loops[l as usize];
                     let inner = &uses[spec.body as usize];
                     if !u.loops.contains_key(&l) {
+                        // Once a frame drops the last region its length tag is
+                        // no longer available to justify the next allocation.
+                        // Compute the boundary while that region is live.
+                        if let Some(before) = last {
+                            let held = now[&before];
+                            let returns = spec.ainit.iter().position(|&a| a == held)
+                                .is_some_and(|p| g.nodes[id..].contains(&FNode::ALoop(l, p as u32)));
+                            if next_base.is_none() && !returns
+                                && g.nodes[id..].iter().any(|n| matches!(n, FNode::ANew(..))) {
+                                u.live(held, "a pending allocation")?;
+                                let bytes = u.sized(held);
+                                next_base = Some(u.made(FNode::WAdd(u.to[held as usize], bytes), Why::Plain));
+                            }
+                        }
                         let mut init: Vec<u32> = spec.init.iter().map(|&x| u.to[x as usize]).collect();
                         let mut lens = Vec::new();
                         // Lengths survive every in-place update. A duplicate

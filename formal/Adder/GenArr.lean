@@ -1022,7 +1022,7 @@ def lengthCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
             return (i,{ s with tags := .lit off :: .is x :: ts })
       if let (.shl, .lit 5 :: tag :: ts, a :: _) := (op,s.tags,w) then
         if let some (.anew x _) := c.node (aroot c (a+1) a) then
-          if !lenIs μ c tag a && lengthSlot μ c (.is x) tag then
+          if (carr μ c op pc s w).isNone && lengthSlot μ c (.is x) tag then
             return (i,{ s with tags := .lit 5 :: .is x :: ts })
       if let (.cdcopy, dst :: _ :: .size a :: _) := (op,s.tags) then
         if let some j := baseOf s.mem dst then
@@ -1289,6 +1289,9 @@ structure Ends where
 def laterOf (nodes : List Node) (t r : Nat) : Bool :=
   (indexed nodes).any fun (n, x) => t < x && x < r && (match n with
     | .aset a _ _ => a == t
+    | .acopy a _ => a == t && (nodes.take r).any (fun n => match n with
+      | .loop _ _ _ init _ => init.contains x
+      | _ => false)
     | .aite _ a b => a == t || b == t
     | .loop _ _ _ ainit _ => ainit.contains t
     | .call _ _ aargs _ => aargs.contains t
@@ -1774,6 +1777,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       if made != "" then
         return made ++ (← follow j v facts e (.turns b countP size steps wit head order turn rest) s' name' h')
     let (arrive, nameA, hA, _, pre) ← j.walk v facts steps wit s name h
+    let inputs := v.nodes.flatMap fun
+      | .loop b' _ _ ainit _ => if b' == b then ainit else []
+      | _ => []
+    let needed := ((indexed j.k.nodes).filter fun (n,k) => (n matches .anew ..) && k ≤ inputs.foldl max 0).length
+    let (arrive,nameA,hA,more) ← if v.body.isNone then news j facts none (needed - (regions arrive.mem).length) arrive nameA hA "" else pure (arrive,nameA,hA,"")
+    let pre := pre ++ more
     let count ← lift (j.node v countP)
     let (inner, B) ← lift (j.inside b)
     let invOf := (j.bnd.inv.find? (·.1 == b)).map (·.2)
@@ -2592,7 +2601,7 @@ def Job.staged (j : Job) (top : Side) : Bool :=
     successful projections. No later alias can justify an earlier test. -/
 def stages (j : Job) (top : Side) : Except String String := do
   let mut out := ""
-  let mut steps := "  have pass0 : askedAt μ cd (sem cd) noEnv lowNodes [] = askedAt μ cd (sem cd) noEnv srcNodes [] := rfl\n"
+  let mut steps := "  have pass0 : askedAt μ cd (sem cd) noEnv lowNodes [] = askedAt μ cd (sem cd) noEnv srcNodes [] := Eq.refl none\n"
   let mut lo := 0
   let mut i := 0
   for hi in (indexed j.src.requires).filterMap (fun (q,x) => if q matches .ran _ then some (x+1) else none) ++

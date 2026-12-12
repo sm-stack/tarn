@@ -922,7 +922,7 @@ struct Came {
 
 /// After reloading live slots in a turn, its permutation can exceed
 /// the bounded search. Put each slot in place via the top of the stack.
-fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+pub(super) fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
     if stack.len() != target.len() { return None; }
     let mut stack = stack.to_vec();
     let mut bytes = vec![];
@@ -1169,7 +1169,10 @@ impl<'a> Emitter<'a> {
         let opt = &Options { places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
         // The outer frame below p has no operands in this turn. Leave
         // it in place, even across the entry of an inner loop.
-        let under = if self.local && !self.in_body {
+        let under = if self.in_body && opt.places > 0 && stack.len() > 16 {
+            let n = stack.iter().take_while(|&&v| need[v as usize] == 1 && !ops.iter().any(|o| o.values().any(|x| x == v))).count();
+            stack.drain(..n).collect::<Vec<_>>()
+        } else if self.local && !self.in_body {
             stack.drain(..self.under).collect::<Vec<_>>()
         } else { Vec::new() };
         let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top };
@@ -1506,6 +1509,29 @@ impl<'a> Emitter<'a> {
         }
         entering.extend(self.stored_before(l));
         entering.push(self.enter(l));
+        let mut at = at;
+        if !self.in_body && self.opt.places > 0 && self.mem.is_empty() && at.stack.len() > 17 {
+            // An operand buried beyond SWAP16 before the entry can
+            // be brought back by parking the suffix in scratch, then
+            // reloading the operands last. Nothing survives in memory.
+            let req = &entering.last().unwrap().req;
+            if let Some(i) = at.stack.iter().position(|v| req.contains(v)) {
+                let width = at.stack.len() - i;
+                if width > 17 && width <= u16::MAX as usize {
+                    let mut order: Vec<_> = (i..at.stack.len()).collect();
+                    order.sort_by_key(|&j| req.contains(&at.stack[j]));
+                    for (step,j) in (i..at.stack.len()).rev().chain(order.iter().copied()).enumerate() {
+                        self.code.extend(push_bytes(U256::from(self.opt.kept_from + (j-i)*32)));
+                        self.code.push(if step < width { 0x52 } else { 0x51 });
+                        self.steps += 2;
+                        at.cost += 6;
+                    }
+                    self.mem_top = self.mem_top.max(width as u16);
+                    let tail: Vec<_> = order.iter().map(|&j| at.stack[j]).collect();
+                    at.stack[i..].copy_from_slice(&tail);
+                }
+            }
+        }
         let at = self.run_with(&entering, at, need, true)?;
         // Under the state the loop's code sees p, constants and calldata
         // words. What else is still read after the loop, and in a function
@@ -1536,7 +1562,13 @@ impl<'a> Emitter<'a> {
                     // all the slots fit SWAP16. Partition just the prefix.
                     let mut target = with.clone();
                     target[..under].sort_by_key(|&v| kept(v));
-                    let (stack, cost, bytes) = restore_order(&with, &target).ok_or(e)?;
+                    // Below SWAP16 the prefix stays in its actual order.
+                    // The checker carries these slots by position.
+                    let (stack, cost, bytes) = match restore_order(&with, &target) {
+                        Some(plan) => plan,
+                        None if with.len() > 17 => (with, 0, vec![]),
+                        None => return Err(e),
+                    };
                     self.steps += instructions(&bytes);
                     self.code.extend(bytes);
                     At { stack, cost: at.cost + cost }

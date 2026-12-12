@@ -1297,6 +1297,24 @@ thread_local! {
 /// Every way found to arrange the operands of `op` within the move budget:
 /// (stack before the operation executes, cost of the moves, their bytes).
 fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+    if deep && op.call.is_none() && start.len() > 17 && op.req.len() >= 6 {
+        // Bring last uses into the accessible suffix before pushing
+        // literals and duplicates, which may bury them below SWAP16.
+        let mut target = start.to_vec();
+        let first = start.len() - 17;
+        target[first..].sort_by_key(|v| op.req.contains(v));
+        if let Some((stack, spent, mut code)) = structured::restore_order(start, &target) {
+            if let Some((end, more, bytes)) = swapped_up(&stack, op, need, opt, mem) {
+                code.extend(bytes);
+                return vec![(end, spent + more, code)];
+            }
+        }
+    }
+    if deep && op.call.is_none() && op.req.len() > 10 {
+        if let Some(plan) = swapped_up(start, op, need, opt, mem) {
+            return vec![plan];
+        }
+    }
     if !deep || op.call.is_some() {
         return arrangements_new(start, op, need, dup_ok, opt, deep, mem);
     }
@@ -1497,7 +1515,8 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
         }
     }
     let len = stack.len();
-    if len < k || len > 17 {
+    // A parked prefix below the accessible suffix needs no swaps.
+    if len < k || k > 17 {
         return None;
     }
     for (at, &v) in (len - k..len).zip(&op.req) {
@@ -1506,6 +1525,9 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
         }
         // The copy nearest the top that is in no place already filled.
         let from = (0..len).rev().find(|&i| stack[i] == v && !(len - k..at).contains(&i))?;
+        if len - from > 17 {
+            return None;
+        }
         for other in [from, at] {
             if other != len - 1 {
                 stack.swap(len - 1, other);
@@ -2193,6 +2215,17 @@ mod tests {
 
         // Assert
         assert_eq!(aimed, cleared(&start, &need));
+    }
+
+    #[test]
+    fn swaps_only_need_the_accessible_suffix() {
+        let start: Vec<u32> = (0..23).collect();
+        let need = vec![1; 23];
+        let plan = |v| swapped_up(&start, &reads(vec![v], vec![]), &need, &Options::default(), &[]);
+        let (end, _, bytes) = plan(6).unwrap();
+        assert_eq!(bytes, [0x9f]);
+        assert_eq!(end[..6], start[..6]);
+        assert!(plan(5).is_none());
     }
 
     #[test]

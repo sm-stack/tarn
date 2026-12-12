@@ -416,37 +416,52 @@ def WOp.hi (B : Trie Nat) : WOp → Option Nat
   | .alen _ | .idx _ => some (W - 1)
   | _ => none
 
-/-- Word-sized components of a tuple. Arrays have a separate size invariant. -/
-def fitVals (B : Trie Nat) : List Val → Bool
-  | [] => true
-  | .a _ :: vs => fitVals B vs
-  | .w e :: vs => hiBelow B e && fitVals B vs
+/-- One bit per *word*. Unknown siblings need not invalidate a length. -/
+def fitMask (B : Trie Nat) : List Val → List Bool
+  | [] => []
+  | .a _ :: vs => fitMask B vs
+  | .w e :: vs => hiBelow B e :: fitMask B vs
 
-def fitBind : List Bool → Nat → Trie Nat → Trie Nat
-  | [], _, B => B
-  | true :: ks, d, B => fitBind ks (d + 1) B
-  | false :: ks, d, B => fitBind ks (d + 1) (bput B d (some (W - 1)))
+def fitVals (B : Trie Nat) : List Val → List Bool → Bool
+  | [], _ => true
+  | .a _ :: vs, m => fitVals B vs m
+  | .w e :: vs, m => (!m.headD false || hiBelow B e) && fitVals B vs m.tail
+
+def fitBind : List Bool → Nat → Trie Nat → List Bool → Trie Nat
+  | [], _, B, _ => B
+  | true :: ks, d, B, m => fitBind ks (d + 1) B m
+  | false :: ks, d, B, m =>
+    fitBind ks (d + 1) (bput B d (if m.headD false then some (W - 1) else none)) m.tail
+
+/-- Read each capture in the enclosing environment, never in the frame
+    being built. -/
+def captureB (B : Trie Nat) : List E → Nat → Trie Nat → Trie Nat
+  | [], _, C => C
+  | e :: es, d, C => captureB B es (d+1) (bput C d (e.hi B))
 
 /-- A conservative transfer independent of compilation. At joins check
     both exits. Ignore the results of calls and nested loops, retaining
     older bindings. Check freshness even on paths compilation may reject. -/
-def Ap.fits : Ap → List Bool → Trie Nat → Nat → Bool
-  | .ret vs, ks, B, _ => decide (kinds vs = ks) && fitVals B vs
-  | .word d o rest, ks, B, tp =>
-    decide (tp ≤ d) && rest.fits ks (bput B d (match o with | .of e => e.hi B | _ => none)) (d + 1)
-  | .arr _ _ rest, ks, B, tp | .req _ _ _ rest, ks, B, tp => rest.fits ks B tp
-  | .join _ a b js d rest, ks, B, tp =>
-    decide (tp ≤ d) && a.fits js B tp && b.fits js B tp && rest.fits ks (fitBind js d B) (d + js.length)
-  | .loop _ js _ _ _ _ _ d rest, ks, B, tp | .call _ _ js d rest, ks, B, tp =>
-    decide (tp ≤ d) && rest.fits ks B (d + js.length)
+def Ap.fits : Ap → List Bool → Trie Nat → Nat → List Bool → Bool
+  | .ret vs, ks, B, _, m => decide (kinds vs = ks) && fitVals B vs m
+  | .word d o rest, ks, B, tp, m =>
+    decide (tp ≤ d) && rest.fits ks (bput B d (match o with | .of e => e.hi B | _ => none)) (d + 1) m
+  | .arr _ _ rest, ks, B, tp, m | .req _ _ _ rest, ks, B, tp, m => rest.fits ks B tp m
+  | .join _ a b js d rest, ks, B, tp, m =>
+    let all := List.replicate js.length true
+    decide (tp ≤ d) && a.fits js B tp all && b.fits js B tp all && rest.fits ks (fitBind js d B all) (d + js.length) m
+  | .loop _ js _ _ _ _ _ d rest, ks, B, tp, m | .call _ _ js d rest, ks, B, tp, m =>
+    decide (tp ≤ d) && rest.fits ks B (d + js.length) m
 
-/-- Propose the invariant only when initialization and a whole turn
-    (including early exits) independently establish it. -/
-def fitLoop (ks : List Bool) (init : List Val) (body : Ap) (B : Trie Nat) : Bool :=
-  ks.contains false && fitVals B init && body.fits (false :: ks) (fitBind ks 0 .nil) ks.length
+def preservesFit (ks : List Bool) (body : Ap) (m : List Bool) : Bool :=
+  body.fits (false :: ks) (fitBind ks 0 .nil m) ks.length (false :: m)
 
-def withFit (on : Bool) (ks : List Bool) (d : Nat) (B : Trie Nat) : Trie Nat :=
-  cond on (fitBind ks d B) B
+def fitLoop (ks : List Bool) (init : List Val) (body : Ap) (B : Trie Nat) : List Bool :=
+  let m := fitMask B init
+  if m.contains true && preservesFit ks body m then m else []
+
+def withFit (on : List Bool) (ks : List Bool) (d : Nat) (B : Trie Nat) : Trie Nat :=
+  if on = [] then B else fitBind ks d B on
 
 /-- How many words kinds name, and how many arrays. -/
 def nF : List Bool → Nat
@@ -604,7 +619,7 @@ def Ap.comp (fm : FnTable) :
     let pb := bindI ks 0 (List.range' 0 (nF ks)) (List.range' nW (nT ks))
       (puts .nil ks.length (List.range' (nF ks) cws.length),
         puts .nil (ks.length + cws.length) (List.range' (nW + nT ks) ca.length))
-    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) (withFit (fitLoop ks init body B) ks 0 .nil)
+    let fb := body.comp fm [] true (cond wc (some (ks.length + cw.length)) none) (captureB B cws ks.length (withFit (fitLoop ks init body B) ks 0 .nil))
       (ks.length + cws.length + ca.length) nb pb.1 pb.2 nW (nW + nA)
     let bd : Kernel.Body :=
       ⟨prelude nW nA ++ fb.nodes, fb.ws.tail ++ List.range' (nF ks) cws.length,
