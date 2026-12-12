@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | **333.2 measured**, proof pending (`--stop-only 1`, d-6a, 2026-12-12). The proved source with its `throw` still costs 364.2 and **loses** (d-4b). Without the `throw` 348.2, proved in d-3. The project spends 437, its loop alone 434.1 | 338 or less, the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | **333.2 measured, source proved, passed** (d-6b, 2026-12-12). The default build includes the short-witness throw. The counted loop cost 364.2. The project spends 437, its loop alone 434.1 | 338 or less, the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -3299,6 +3299,193 @@ including the development probes were 1,482 / 1,482 / 2,585 MiB.
 | Array tests, new `diff` and `cost` | 0 | 8.6 | 11 | 16 | 1863 |
 | Held-out arrays, stored `diff` and `cost` | 0 | 7.1 | 11 | 16 | 1952 |
 | Held-out arrays, new `diff` and `cost` | 0 | 6.7 | 11 | 16 | 994 |
+
+## Proving the loop without its counter (d-6b), 2026-12-12
+
+The third bar passes on the unchanged source, including its `throw`.
+The **353-byte** runtime measures **333.2 gas per turn** on the mix.
+`Merkle.layer_bytecode` proves the outcome of that runtime on every
+call. Gas is measured separately. The optimizer now uses the first
+stop test by default when the bounds and layout allow it. A build
+with `--stop-only 0` keeps the counter.
+
+### Why the shorter head suffices
+
+* `guardOk` checks the operands and order of the LT node named by
+  `GUARD`. The generator resolves the plan's word position to this
+  low node. The very same node is the witness of the head's actual
+  JUMPI (`aforkValOk`) and supplies the operands for both inequalities.
+  The slot list on `HEAD` is a permutation of just the state slots.
+* `owesLe_sound` in `Facts.lean` checks one inequality using the
+  existing reasons and nonnegative sum. `gapEntry_sound` translates
+  the operands to the caller and proves `y₀ ≤ x₀ + count` from BZ.
+  `gapStep_sound` translates them to the next state and proves
+  `y' + x + 1 ≤ y + x'` from BP. Thus `y ≤ x + (r + 1)` gives
+  `y' ≤ x' + r`. All three inequalities are over natural numbers.
+  In particular, progress by addition needs a no-wrap proof.
+  Where the paths meet before the turn ends, the generator pairs the
+  progress proof with the ordinary round proof on each side.
+* `floop_stop_only` in `ArrLoop.lean` inducts on the source's remaining
+  count. At zero, `guard_closed` rules out the taken edge. With turns
+  left, the same fallthrough must implement a source turn. Lean's kernel
+  checks `firstExitOk` on every word and array, even unused results,
+  and checks each requirement under the failed comparison.
+  `firstExit_sound` proves that the source stops with the input state.
+  This lets the exit use the current invariant directly. The taken
+  edge still admits a later LEAVE (`shift`) and a failing turn
+  (`aturn_fails` in the layer and packed runs).
+* The counted rule still handles a body that reads the count, including
+  `runMax`. The optimizer can decline a loop. None of these decisions
+  is trusted. `Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean`
+  have no changes.
+
+### Rebuilding and checking the statements
+
+Use the paths M, A, T and the binaries defined in d-6a. Logs for this
+round are under `D=.context/heldout/track-a/d6b`. The source check
+`head -1 .context/heldout/track-a/original.sum | shasum -a 256 -c -`
+passed. No source function changed. No artifact of a held-out package
+is in the repository.
+
+* `make -C "$M" layer turn tamper` exports the layer, builds the code,
+  runs both comparisons and cost checks, generates the proofs, builds
+  `Merkle.Statements` and checks both sets of mutants. For the probe,
+  first run `lake env lean --run Export.lean no-throw` in its formal
+  package to produce `out/no-throw.graph` in M, then
+  `adder lean out/no-throw.graph artifacts no-throw` in M.
+  Its `evmrun diff` on rand agreed on 3,000 calls (326 B, 9,402 gas,
+  0.903 of solc). Its mix measures 317.2. It omits the witness check.
+* `make -C "$T" regen` and `make -C "$T" tamper diff cost` checked all
+  five functions. Only the sort and packed runs changed. With
+  `adder lean tests/array/out/pack-runs.graph "$D/off" pack-runs --stop-only 0`,
+  all six files matched `git show e28be91:tests/array/artifacts/<file>`
+  by `cmp`.
+* In A, for each of `sort queries m31 cm31`, run
+  `(cd formal && lake env lean --run Export.lean "$k" > ../out/"$k".graph)`
+  and `adder lean out/"$k".graph artifacts "$k"`, then `make proofs`.
+  The root `make heldout LEAN_NUM_THREADS=3` checks the comparisons and costs.
+* `cmp` against d-6a matched all six files of each of the ten builds
+  in that measurement and the layer graph. The d-6a tables above
+  therefore also identify these bytes. The `#guard_msgs` checks of
+  `#print axioms` in all three packages give exactly
+  `[propext, Quot.sound]` for the source statements.
+
+`lake build Adder.FactsTest` checks the small handwritten examples.
+The generated refusals below are the counts of `decide +kernel` in
+the respective `*Tamper.lean` files after the two tamper targets.
+They include an unrelated initial count, an unsupported progress
+claim, a stalled turn on each applicable side, reversed operands,
+another branch node and a word or array changed on the first exit.
+For a turn that can fail they also try to discharge a requirement
+on the wrong side. `packRuns` has no counted head or secondary LEAVE.
+The sort still exercises both.
+
+| Source | BZ / BP / GUARD lines in facts and plan | Mutants refused |
+|---|---|---:|
+| Merkle layer | 1 / 2 / 1 | 137 |
+| Probe without throw | 1 / 2 / 1 | 131 |
+| sortUnique | 1 / 1 / 1 | 175 |
+| packRuns | 1 / 2 / 1 | 124 |
+| Other array tests, layer / batchInv / runMax | counted | 106 / 111 / 122 |
+
+### Gas, including the losses
+
+`make -C "$M" turn one` measures the intervals in revm. Only the hand
+mix is estimated, with the weights in d-6a. The 2,619 intervals in
+three mixed calls are measured directly for the source and solc.
+
+| Turn | solc | Hand jump | Proved source | Against hand |
+|---|---:|---:|---:|---|
+| even | 446.9 | 348.1 | 332.9 | wins |
+| odd | 431.9 | 335.1 | 339.9 | **loses by 4.8** |
+| pairs | 363.0 | 291.0 | 286.0 | wins |
+| mix | 434.1 | ~337.4 | **333.2** | below 338 |
+
+Whole-call means come from the `evmrun diff` commands above. Their
+`evmrun cost` checks passed. Gas excludes transaction intrinsic cost.
+
+| Source and input | Runtime bytes | solc gas | Gas | Ratio |
+|---|---:|---:|---:|---:|
+| Merkle layer, rand (3,000) | 353 | 10,418 | 9,771 | 0.938 |
+| Merkle layer, short (300, 296 reverts) | 353 | 10,096 | 9,174 | 0.909 |
+| sortUnique, sort | 433 | 34,744 | 11,280 | 0.325 |
+| packRuns, sort | 192 | 9,245 | 2,270 | 0.246 |
+| sortQueries, sort | 433 | 32,541 | 11,280 | 0.347 |
+| queries, q19 / q22 / q31 / qany | 717 | 59,436 / 75,142 / 131,166 / 76,662 | 22,257 / 27,180 / 44,351 / 26,768 | 0.374 / 0.362 / 0.338 / 0.349 |
+| m31BatchInv, m31 | 583 | 3,704 | 2,778 | 0.750 |
+| cm31BatchInv, cm31 | 943 | 5,952 | 6,082 | **1.022 loses** |
+
+Repeating the d-6a `evmrun stretches` command with
+`tests/array/artifacts/sort-unique.hex` on the 200 calls of 19 words
+gave **19,310** for the middle stretch (bar 21,546), 19,502 for the
+whole call. The last `turn` in `sort-unique.gas` costs 96, down from
+121. The model was checked against execution by `make -C "$T" cost`.
+
+The theorems cover the source outcomes in the EVM model, including
+the bytes of a revert. The hash is a parameter of `Chain`. The theorems
+do not establish Keccak-256, Solidity equivalence, gas, real resource
+limits or the correctness of a complete verifier.
+
+### Final checks and RSS
+
+No run was stopped or killed. Four development builds exited with
+Lean elaboration errors while proving the comparison, the initial
+bound and the identity exit. All were corrected. The first four rows
+record those attempts. The watch in `$D/watch.pl` samples RSS at
+250 ms intervals, so shorter peaks can escape it. `$D/runs.txt`
+records the largest process, the simultaneous group sum including
+descendants and the sum with concurrent builds, in MiB. The maxima
+over this round were 2,632 / 5,243 / 5,561 MiB. All runs used
+`LEAN_NUM_THREADS=3`.
+
+`make test` passed 116 tests. `make check` passed all 18 directories.
+After artifact commit `cd58a32`, `make rerun` reproduced every tracked
+artifact byte for byte. `make heldout` passed. Summing the
+`inputs agree` lines from `merkle-final.log`, `array-check.log` and
+`heldout.log` gives 3,300, 40,008 and 60,826 comparisons respectively.
+This counts repeated inputs in distinct comparisons. The other
+held-out results from the same `evmrun diff` lines are below.
+
+| Package | Gas relative to its baseline |
+|---|---:|
+| draw | 0.843 |
+| imt-do | 0.477 |
+| rpow | **1.086 loses** |
+| sphincs-plain-row1 | **1.193 to 1.744 loses** |
+| sphincs-plain | **1.180 to 1.726 loses** |
+
+| Run | Exit | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|---:|
+| First `lake build Adder.Facts` | 1 | 3.1 | 546 | 604 | 604 |
+| First `lake build Adder.ArrLoop` | 1 | 2.2 | 559 | 620 | 620 |
+| First identity proof | 1 | 2.0 | 563 | 620 | 620 |
+| First identity proof, index membership | 1 | 1.1 | 566 | 623 | 623 |
+| `lake build Adder.ArrLoop` | 0 | 3.1 | 606 | 664 | 664 |
+| `lake build Adder.Gen` | 0 | 8.9 | 881 | 931 | 1428 |
+| `cargo build --release --offline` | 0 | 8.9 | 740 | 777 | 1491 |
+| `lake build Adder.GenArr` | 0 | 5.4 | 711 | 769 | 1839 |
+| Generate and build the d-6a pack | 0 | 7.9 | 1749 | 1808 | 3984 |
+| Generate and build the d-6a layer | 0 | 9.3 | 2081 | 2140 | 4060 |
+| Generate and build the d-6a sort | 0 | 4.2 | 1988 | 2047 | 2920 |
+| Export, build and compare the probe | 0 | 13.0 | 1098 | 1154 | 2959 |
+| Export and build sort and queries in A | 0 | 106.1 | 1277 | 1333 | 4058 |
+| `lake build Adder.GenArr` with identity proof | 0 | 5.3 | 739 | 802 | 802 |
+| `lake build Adder.FactsTest` | 0 | 1.7 | 777 | 835 | 1122 |
+| `make layer` in M | 0 | 31.4 | 1983 | 3901 | 4503 |
+| `make turn one` in M | 0 | 2.0 | 33 | 43 | 2646 |
+| `make tamper` in M before stalled-turn mutants | 0 | 7.0 | 1348 | 1407 | 2337 |
+| `make proofs` in A | 0 | 12.7 | 1990 | 5243 | 5450 |
+| `make test` | 0 | 12.5 | 702 | 1428 | 1683 |
+| `lake build Adder.GenArr` with stalled-turn mutants | 0 | 6.2 | 743 | 801 | 1163 |
+| `evmrun stretches` on 19 words | 0 | 0.8 | 2 | 7 | 446 |
+| `make regen` in T | 0 | 136.8 | 1335 | 1394 | 5456 |
+| `make layer turn tamper` in M | 0 | 29.2 | 1348 | 1405 | 2827 |
+| Build M31 and CM31 in A, then `make proofs` | 0 | 70.5 | 1306 | 1364 | 5549 |
+| `make tamper diff cost` in T | 0 | 27.2 | 1989 | 4876 | 5561 |
+| `adder lean` with `--stop-only 0` and `cmp` | 0 | 91.6 | 1004 | 1007 | 5446 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 0 | 212.3 | 2632 | 3376 | 3376 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 446.9 | 1345 | 1946 | 1946 |
+| `make heldout LEAN_NUM_THREADS=3` | 0 | 33.6 | 115 | 124 | 124 |
 
 ## The first design, as it was written
 
