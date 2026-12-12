@@ -3114,15 +3114,20 @@ def linkId (lhs rhs : Expr) : MetaM Expr := do
     count before ever reaching the first mismatched projection. Other
     source links keep their cheap reflexivity fast path. -/
 elab "kernel_rfl " n:ident " : " t:term : command => do
-  let (type, value, array, supported) ← liftTermElabM do
+  let (type, value, array, kept, supported) ← liftTermElabM do
     let type ← instantiateMVars (← elabType t)
     forallTelescope type fun xs body => do
       let some (α, lhs, _) := body.eq? | throwError "not an equation: {body}"
       let array := lhs.isAppOf ``Ap.run
+      -- A retained helper (Ap.call) still has its source bind outside
+      -- the call. Try conversion before distributing it into the callee.
+      let kept ← if array && (lhs.getArg! 2).isAppOfArity ``afnsOf 5 then
+        pure ((← whnf ((lhs.getArg! 2).getArg! 2)).isAppOf ``List.cons)
+      else pure false
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs),
-        array, lhs.isAppOf ``Dp.run || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out)
+        array, kept, array || lhs.isAppOf ``Dp.run || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out)
   let name := (← getCurrNamespace) ++ n.getId
-  unless array do
+  if !array || kept then
     let saved ← get
     let some ex ← liftCoreM <| addWithin (.thmDecl { name, levelParams := [], type, value }) | return
     unless supported do throw ex
