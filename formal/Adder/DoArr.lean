@@ -13,7 +13,7 @@ both. Each variable is named by the number the reader gave it.
 What it does not do: field arithmetic and a hash of bytes of words are
 not read here (`ecomp` refuses them); a function a body calls asks
 nothing; a `for` whose turn asks stands outside every `if`, `for` and
-function, has a state, and its turn asks only of nodes; a new array
+function, and its turn asks only of nodes; a new array
 stands outside every `if`, `for` and function, and its length must have
 a bound below 2^256 by a requirement before it; a `for` that reads its
 `i` has a count with such a bound.
@@ -486,6 +486,11 @@ structure AFlat where
   ws : List Nat
   as : List Nat
 
+/-- A check-only loop has no state to project. Give `ran` a node of
+    its own, projecting the first carried word. Nothing reads its value. -/
+def loopWitness (ks : List Bool) (node : Kernel.Out → Kernel.Node) : List Kernel.Node :=
+  if ks.isEmpty then [node (.word 0)] else []
+
 /-- `gd`: the tests of the `if`s around, the innermost first, each with
     the side this is on. `top`: outside every `if`, `for` and function.
     `cnt`: the variable that holds the count of the `for` this is a turn
@@ -552,16 +557,17 @@ def Ap.comp (fm : FnTable) :
     let b := nb + fb.bodies.length
     let n4 := n + rc.nodes.length + ri.nodes.length + rw.nodes.length
     let p := bindI ks at_ (List.range' n4 (nF ks)) (List.range' (n4 + nF ks) (nT ks)) (ci, ai)
-    let f := rest.comp fm gd top cnt B (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks)
+    let extra := loopWitness ks (Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as))
+    let f := rest.comp fm gd top cnt B (at_ + ks.length) (b + 1) p.1 p.2 sz (n4 + nF ks + nT ks + extra.length)
     let ask : List AReq :=
       cond fb.reqs.isEmpty [] [⟨n4, [], some (b, rc.at_, ri.ws ++ rw.ws, ri.as ++ ra.as)⟩]
     ⟨decide (tp ≤ at_) && rc.ok && ri.ok && rw.ok && ra.ok && fb.ok &&
-        (allNz fb.reqs && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks)))) &&
+        (allNz fb.reqs && (fb.reqs.isEmpty || (top && gd.isEmpty && decide (0 < nF ks + nT ks + cws.length)))) &&
         decide (kinds init = ks) && decide (kinds body.rets = false :: ks) && (!wc || hiBelow B count) && f.ok,
       rc.nodes ++ (ri.nodes ++ (rw.nodes ++
         (((List.range' 0 (nF ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.word j)) ++
           (List.range' 0 (nT ks)).map (fun j => Kernel.Node.loop b rc.at_ (ri.ws ++ rw.ws) (ri.as ++ ra.as) (.arr j))) ++
-            f.nodes))),
+            (extra ++ f.nodes)))),
       fb.bodies ++ (bd :: f.bodies), ask ++ f.reqs, f.ws, f.as⟩
   | .call g args ks at_ rest, gd, top, cnt, B, tp, nb, ci, ai, sz, n =>
     let ra := vcomp args ci ai sz n

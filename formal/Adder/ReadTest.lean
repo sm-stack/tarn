@@ -996,11 +996,12 @@ def twoLengths (x : Nat) : May (List Nat) := do
 #guard_msgs in
 plain_kernel twoLengths
 
+/-- Boolean equality is read. Nat’s own remainder still needs a match on x. -/
 def boolTest (x : Nat) : May (List Nat) := do
   if x % 2 == 0 then throw []
   return [x]
 
-/-- error: the reader cannot read (_ % 2 == 0) = true: a `do` function tests two numbers with `<`, `≤`, `>`, `≥`, `=` or `≠`, and such tests with `¬`, `∨` or `∧` -/
+/-- error: the reader cannot read _: which arm of a match it takes is not known as the function is read -/
 #guard_msgs (whitespace := lax) in
 plain_kernel boolTest
 
@@ -1245,7 +1246,7 @@ def filledIf (cd : Call) (_ n lim : Nat) : May (List Nat) := do
 that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
 outside every `if`, `for` and function, its length below 2^256 by a requirement before it
 (`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for`
-only where the `for` is outside every `if` and has a state; and a `for` that reads its `i`
+only where the `for` is outside every `if`; and a `for` that reads its `i`
 has a count so bounded -/
 #guard_msgs (whitespace := lax) in
 plain_kernel filledIf
@@ -1261,9 +1262,98 @@ def madeIn (_ : Call) (_ n : Nat) : May (List Nat) := do
 that keeps arrays has no field arithmetic; makes an array (`Array.replicate`)
 outside every `if`, `for` and function, its length below 2^256 by a requirement before it
 (`if n ≥ 2 ^ 32 then throw ...`); raises outside every function, and in a turn of a `for`
-only where the `for` is outside every `if` and has a state; and a `for` that reads its `i`
+only where the `for` is outside every `if`; and a `for` that reads its `i`
 has a count so bounded -/
 #guard_msgs (whitespace := lax) in
 plain_kernel madeIn
+
+/-- A dynamic loop is behind a bind in the caller. Its result cannot be
+    computed while the caller is read. -/
+def squareArray (n : Nat) : May (Array Nat) := do
+  let mut a := Array.replicate n 0
+  for i in [0:n] do a := a.set! i (wmul i i)
+  return a
+
+def squareCount (n : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  return [(← squareArray n).size]
+
+plain_kernel squareCount
+example (cd : Call) : squareCount.kernel.outcome cd = .of (squareCount (cd 4)) := squareCount.outcome cd
+/-- info: 'Adder.ReadTest.squareCount.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms squareCount.outcome
+
+/-- The continuation consumes a single word, then a pair. -/
+def price (x : Nat) : May Nat := do
+  if x < 10 then return x else return 10
+
+def bounds (x y : Nat) : May (Nat × Nat) := do
+  if x < y then return (x, y) else return (y, x)
+
+def priceSpread (x y : Nat) : May (List Nat) := do
+  let (lo, hi) ← bounds (← price x) y
+  return [wsub hi lo]
+
+plain_kernel priceSpread
+example (cd : Call) : priceSpread.kernel.outcome cd = .of (priceSpread (cd 4) (cd 36)) := priceSpread.outcome cd
+/-- info: 'Adder.ReadTest.priceSpread.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms priceSpread.outcome
+
+@[plain_fn] def endpoints (x : Nat) : Nat × Nat := (x, wadd x 1)
+
+def bucket (a : Array Nat) (x : Nat) : May (Nat × Nat) := do
+  if x = 0 then return (0, a.size) else return (a[0]!, x)
+
+def sample (x : Nat) : May (List Nat) := do
+  let a := Array.replicate 2 x
+  let (i, j) ← bucket a x
+  let (l, h) := endpoints i
+  return [if j = 1 then l else h, if j = 0 then h else l]
+
+plain_kernel sample
+example (cd : Call) : sample.kernel.outcome cd = .of (sample (cd 4)) := sample.outcome cd
+/-- info: 'Adder.ReadTest.sample.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sample.outcome
+
+/-- No mutable state. Failure in the loop precedes the caller's check. -/
+def validate (a : Array Nat) (n : Nat) : May PUnit := do
+  for i in [0:n] do
+    if a[i]! ≥ 100 then throw [7]
+
+def validated (n x : Nat) : May (List Nat) := do
+  if n ≥ 2 ^ 32 then throw []
+  let a := Array.replicate n x
+  validate a n
+  if x = 101 then throw [8]
+  return [a.size]
+
+plain_kernel validated
+example (cd : Call) : validated.kernel.outcome cd = .of (validated (cd 4) (cd 36)) := validated.outcome cd
+/-- info: 'Adder.ReadTest.validated.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms validated.outcome
+
+/-- Neither an index nor a word is used by the turn. Its empty state still
+    has a break flag, and the kernel must still ask that it ran. -/
+def scan (a : Array Nat) : May PUnit := do
+  for _ in [0:4] do
+    if Nat.beq a[0]! 0 then throw [2]
+    if a[0]! = 1 then break
+
+def scanned (x : Nat) : May (List Nat) := do
+  let a := Array.replicate 1 x
+  scan a
+  return [if x == 1 then 7 else a.size]
+
+plain_kernel scanned
+example (cd : Call) : scanned.kernel.outcome cd = .of (scanned (cd 4)) := scanned.outcome cd
+/-- info: 'Adder.ReadTest.scanned.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms scanned.outcome
+
+example : scanned.kernel.requires = [.ran 5] := by decide +kernel
 
 end Adder.ReadTest

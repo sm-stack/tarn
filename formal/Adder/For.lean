@@ -29,7 +29,7 @@ elab "unfold_range_loop" : tactic => do
   let g' ← g.replaceTargetEq r.eNew r.eqProof
   replaceMainGoal (g' :: r.mvarIds)
 
-theorem range_loop {ε σ : Type} (n : Nat) (f : Nat → σ → Except ε (ForInStep σ)) :
+theorem range_loop {ε : Type} {σ : Type u} (n : Nat) (f : Nat → σ → Except ε (ForInStep σ)) :
     ∀ (k i : Nat) (s : σ) (_ : i + k = n) (w₁) (w₂),
       range_loop% (m := Except ε) [0:n] (fun a _ b => f a b) s i w₁ w₂ =
         loopExc (fun r s => f (n - r) s) k s
@@ -53,7 +53,7 @@ theorem range_loop {ε σ : Type} (n : Nat) (f : Nat → σ → Except ε (ForIn
 
 /-- `for i in [0:n]` runs its body with `n`, `n - 1`, ... 1 turns left,
     and `i` is `n` less the turns left. -/
-theorem forIn_range {ε σ : Type} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
+theorem forIn_range {ε : Type} {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
     forIn (m := Except ε) [0:n] s f = loopExc (fun r s => f (n - r) s) n s :=
   range_loop n f n 0 s (by omega) _ _
 
@@ -64,7 +64,7 @@ theorem forIn_range {ε σ : Type} (n : Nat) (s : σ) (f : Nat → σ → Except
 /-- The same with each turn told no more than `n` turns are left, which is
     so: a body may then take `n - i` for the turns left (`sub_turn`), and
     its `i` does not pass `n`. This is the form the reader reads. -/
-theorem forIn_turns {ε σ : Type} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
+theorem forIn_turns {ε : Type} {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
     forIn (m := Except ε) [0:n] s f = loopExc (fun r s => f (n - min r n) s) n s :=
   (forIn_range n s f).trans (loopExc_min (fun r s => f (n - r) s) n n s (Nat.le_refl n)).symm
 

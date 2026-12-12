@@ -165,7 +165,7 @@ as `iterate`'s is. -/
 
 /-- A `for`'s turns: `f` on the turns left and the state, until none is
     left, the body breaks or it raises. -/
-def loopExc {ε σ : Type} (f : Nat → σ → Except ε (ForInStep σ)) : Nat → σ → Except ε σ
+def loopExc {ε : Type} {σ : Type u} (f : Nat → σ → Except ε (ForInStep σ)) : Nat → σ → Except ε σ
   | 0, s => .ok s
   | r + 1, s =>
     match f (r + 1) s with
@@ -1645,7 +1645,7 @@ theorem turn_good (μ : Nat) (cd : Call) (count : E) (cw cr : List E) (k : Nat) 
         cases hn'
 
 /-- The turns of `loopExc` are told no more than the count. -/
-theorem loopExc_min {ε σ : Type} (g : Nat → σ → Except ε (ForInStep σ)) (n : Nat) :
+theorem loopExc_min {ε : Type} {σ : Type u} (g : Nat → σ → Except ε (ForInStep σ)) (n : Nat) :
     ∀ (k : Nat) (s : σ), k ≤ n → loopExc (fun t s => g (min t n) s) k s = loopExc g k s
   | 0, _, _ => rfl
   | k + 1, s, h => by

@@ -528,17 +528,16 @@ raises with `throw`, assigns under `if`, and counts with Nat's `+`.
   holds to a word, with the operation as the function wrote it (`size *
   x`) and what to do; the compiled term has no line of the source, so
   the expression is what is named. Nat's arithmetic in a function that
-  does not return `May`, or in a loop's body; a test that is none of
-  those above (`x % 2 == 0`, a `Bool`); sides that return lists of
-  different lengths.
+  does not return `May`, or in a loop's body. In `x % 2 == 0` the
+  remainder still fails after e-1. Sides that return lists of different
+  lengths are also refused.
 - What it does not do. A bound learned on a side of an `if`, from a
   requirement there or from the test, is not used on that side: `if x
   < 100 then r := x * 3` is refused unless `x` is bounded before the
-  `if`. A `May` value that an `if` gives to a bind (a helper that ends
-  in `if … then pure a else throw e`, called in the middle of the
-  function) is not an `ite` at the head once unfolded, and is not read:
-  the `if` is written in the function. A side that returns while the
-  other goes on is refused. `f.link` is one equation still: where the
+  `if`. At this stage a helper ending in `if … then pure a else throw e`
+  was refused when its caller bound the result. See e-1 below for helper
+  results. A side that returns while the other goes on is refused.
+  `f.link` is one equation still: where the
   kernel compares a join's two sides it unfolds the rest once for each,
   as recorded above for `Prog.join`; no function here is long enough
   for it to show.
@@ -669,8 +668,8 @@ do with it is in `control-flow.md` (a loop the code leaves).
 - An `if` whose two sides call a function is two calls and a choice of
   what they give. A turn then runs both: `_verify` below.
 - Refused, each with its reason in the message: a `for` in a `for`'s
-  body (as before); a `for` that may leave and assigns nothing (the
-  state would be the one word). `ReadTest.lean` reads `breaks`,
+  body (as before); a `for` that may leave and assigns nothing in the
+  word-only reader (`Dp`). `ReadTest.lean` reads `breaks`,
   `raisesIn` and `exitsBoth`.
 - The tests (`tests/do/formal/Do/Stop.lean`, each against Solidity
   written here, `baseline/src/Stop.sol`, on 5,000 calls of `do-rs
@@ -691,3 +690,132 @@ the forms. A `throw` on a side of an `if` and in a turn of a `for`
 of such a function (d-4, 2026-12-11): `stark-verifier.md`, "The layer
 as written, built".
 
+## Helper results and check-only array loops (e-1, 2026-12-12)
+
+A helper that builds an array in a loop and returns it leaves two
+binds in the caller. With a dynamic count, the kernel cannot unfold
+the loop to an `Except.ok` or `Except.error`. Thus a bind of the loop
+followed by `pure`, bound again to the caller's continuation, need
+not reduce to the single bind in `Ap.run`. This was the type mismatch
+at `dyn.link` in the nine-line reproducer.
+
+The reader still tries reflexivity first. If the kernel rejects a
+source link, `inlineLink` unfolds source helpers and simplifies that
+side of the equation with associativity of bind, left identity, the
+distribution of bind over a choice and the equations for equality
+tests. The kernel checks the resulting proof against the original
+statement. A timeout ends the check. No extra premise on the call
+is needed.
+
+`sideOf` inspects the payload type of `Except.ok`. Only a list goes
+through the list constructor check. A word or tuple is taken apart
+and rebuilt at the join, so the caller receives the helper's own result
+type. Array functions can also call a pure `plain_fn` returning a tuple.
+The reader recognizes equality of naturals, including `Nat.beq` and
+`==` tested against true, before the decision procedure unfolds. A
+pure choice between words by equality uses `choose` and `weq`.
+
+An array loop whose only effects are checks has zero mutable words and
+zero mutable arrays. Its `PUnit` can be polymorphic, so the range proof
+and `loopExc` keep the state universe of the original `ForIn`. The turn
+still returns a break flag. A failing turn must still be observable
+even when the caller ignores the result. For an empty state,
+`loopWitness` emits a projection of the first carried word, keeping
+the count if the turn uses no word. This gives `ran` an actual loop
+node. The projection binds no source variable. In `ArrPlain.lean`,
+`sound_tail` proves that the extra nodes preserve the earlier bindings.
+Loops with state emit no extra nodes. The restriction to an unguarded
+top-level loop for turn requirements remains.
+
+### Checks
+
+`cd formal && lake build Adder.ReadTest` checks the outcomes of
+`squareCount`, `priceSpread`, `sample`, `validated` and `scanned` on
+every call. Each guards `#print axioms` against `[propext, Quot.sound]`.
+`validated` checks error order against a later throw in the caller.
+`scanned` uses neither index nor word in its turn, can break, and pins
+the only requirement to `.ran 5`.
+
+The held-out comparison used byte-identical copies of the probes in
+`.context/heldout/stwo/port/out` and its `b` subdirectory. With
+`D=.context/heldout/track-a/e1`, `zsh "$D/batch.sh"` runs
+`lean --run` under the memory watch for each copy. `node "$D/compare.cjs"`
+compares the first errors to the two saved `diagnostics.tsv` files,
+ignoring paths, whitespace and the removal of the state restriction
+from the generic diagnostic. An export requires exit zero and a graph
+output line. The separate `lean "$D/Mini.lean"` went from exit 1 to 0.
+
+| Probe set | Total | Exported before and after | New exports | Reached another error | Same error |
+|---|---:|---:|---:|---:|---:|
+| First | 76 | 9 | 4 | 8 | 55 |
+| Second | 54 | 2 | 6 | 21 | 25 |
+| Both | 130 | 11 | 10 | 29 | 80 |
+
+All 11 earlier graphs matched the saved logs by `cmp`. The new graphs
+have these line counts by `wc -l` on each export log.
+
+| Probe | Lines per graph |
+|---|---:|
+| `packedLeaves` | 77 |
+| `fixedLeavesK` | 72 |
+| `dynamicLoadK` | 27 |
+| `validateK` (includes `Q ran:8`) | 42 |
+| `domainArrayC`, `domainArrayM`, `domainArrayW` | 55 |
+| `domainIdxC`, `domainIdxM`, `domainIdxW` | 32 |
+
+Of the 29 changed errors in `results.tsv`, 17 now reach nested loops
+(including `friTree` and the M variants of positions, single, fold,
+both fold steps, foldFirstGeneral and evalLine), 11 reach Nat range
+arithmetic under `Id.run` (including `checkOods` and `keptPoint`), and
+`traceTree` reaches `bytesAt`. These are still refusals. Among the
+unchanged cases, `arrayResult` returns a list made by `Array.toList`.
+Its list constructors are unknown at read time. This case still
+fails the list check.
+
+On separate copies, `#print axioms` for the reproducer and all ten
+new outcomes gave only `[propext, Quot.sound]`. These proofs relate
+the kernel outcome to the Lean function. They do not establish agreement
+with Solidity, correctness of a cryptographic primitive, or a bytecode
+or gas result for the new probes. No whole verifier was built here.
+
+### Verification and memory
+
+Both stage commands passed once with `LEAN_NUM_THREADS=3`. The 18
+directories in `make check` passed. Summing the first field of the
+`inputs agree` lines in `stageHeldout.log` gives 60,826 comparisons,
+including repeated inputs across comparisons. The held-out gas ratios
+below are from those same `evmrun diff` lines on existing artifacts.
+They compare mean execution gas per input set.
+
+| Function or package | Gas relative to its baseline |
+|---|---:|
+| sort | 0.347 |
+| M31 batch inversion | 0.438–0.750 |
+| CM31 batch inversion | 0.609–0.812 on error and mixed sets, **1.022 on valid inputs** |
+| queries | 0.338–0.374 |
+| draw | 0.843 |
+| imt-do | 0.477 |
+| rpow | **1.086** |
+| sphincs-plain-row1 | **1.193–1.744** |
+| sphincs-plain | **1.180–1.726** |
+
+The watch sampled RSS every 250 ms, including child processes.
+No run was killed or stopped. The two concurrent directory checks
+can run more than two Lean child processes as Lake builds independent
+modules. The probe batch ran at most two Lean processes at once.
+The group column gives the largest simultaneous sum for one invocation
+of the watch. Combined also counts concurrent jobs. All peaks are in MiB,
+from `$D/runs.txt`.
+
+| Command | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|
+| `lean "$D/Mini.lean"` after the fix | 1.1 | 1368 | 1368 | 2867 |
+| `lake build Adder.ReadTest` in formal | 11.3 | 2154 | 2213 | 3574 |
+| `zsh "$D/batch.sh"` (maxima across probes) | — | 2665 | 2665 | 4064 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 559.4 | 3046 | 8775 | 8775 |
+| `make heldout LEAN_NUM_THREADS=3` | 162.6 | 3002 | 4967 | 4967 |
+
+The optimizer, exporter, trusted files and checker were unchanged.
+The hashes from `git hash-object --stdin-paths` matched the index for
+all 449 files from `git ls-files '*/artifacts/*'`. No optimizer rerun
+was performed.
