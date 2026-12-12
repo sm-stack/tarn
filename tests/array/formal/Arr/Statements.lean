@@ -5,7 +5,7 @@ What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
 `score`, `Arr/Nested.lean` for `distribute` and `scanRows`, and `Arr/Slices.lean`
-for `digest` and `tagged`), what they are
+for `digest` and `tagged`, and `Arr/Workspace.lean` for `filterPair`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -45,6 +45,7 @@ import Arr.DistributeArtifact
 import Arr.ScanRowsArtifact
 import Arr.DigestArtifact
 import Arr.TaggedArtifact
+import Arr.FilterPairArtifact
 
 open Adder
 
@@ -169,5 +170,13 @@ theorem tagged_bytecode (cd : Call) :
 /-- info: 'Arr.tagged_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms tagged_bytecode
+
+theorem filterPair_bytecode (cd : Call) :
+    Runs cd FilterPairArtifact.code (.of (filterPair cd (cd 4))) :=
+  filterPair.outcome cd ▸ FilterPairArtifact.runs cd
+
+/-- info: 'Arr.filterPair_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms filterPair_bytecode
 
 end Arr

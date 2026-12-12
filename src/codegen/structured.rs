@@ -762,9 +762,15 @@ struct Emitter<'a> {
     scores: Vec<Option<u32>>,
     /// What the scheduler has sent to memory where the code now stands,
     /// each value with its place, and the most places in use at once
-    /// (`Options::places`): of a kernel in a straight line alone.
+    /// (relative to Options::kept_from).
     mem: Vec<(u32, u16)>,
     mem_top: u16,
+    /// Absolute high-water mark of all nested scratch slots.
+    inner_end: usize,
+    /// Spill within each segment and reload at its outgoing edge.
+    local: bool,
+    /// Outer frame words never read by this turn.
+    under: usize,
 }
 
 /// A stretch of code with the places in it that hold or are an address.
@@ -830,6 +836,7 @@ struct TurnFrame {
 /// still its own, the plan's lines of all but its last piece, that piece's
 /// steps and witness, and the gas of its costlier way.
 struct Piece {
+    scratch_end: usize,
     /// Nested tests, relative to the first byte of this turn.
     loops_at: Vec<(usize, u32)>,
     code: Vec<u8>,
@@ -1059,6 +1066,7 @@ impl<'a> Emitter<'a> {
     fn take(&mut self, piece: Piece, exit: usize) {
         let from = self.code.len();
         let labels: Vec<usize> = (0..piece.labels).map(|label| if piece.exit == Some(label) { exit } else { self.label() }).collect();
+        self.inner_end = self.inner_end.max(piece.scratch_end);
         self.code.extend(piece.code);
         self.loops_at.extend(piece.loops_at.into_iter().map(|(at, gas)| (from + at, gas)));
         for (label, at) in piece.placed {
@@ -1148,28 +1156,43 @@ impl<'a> Emitter<'a> {
     /// A spill in a straight stretch of a counted loop is local to
     /// that stretch. Bring every surviving word back before the next
     /// edge, including the back edge. No memory fact crosses a join.
-    fn segment(&mut self, ops: &[Op], stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool) -> Result<Vec<State>, String> {
+    fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool) -> Result<Vec<State>, String> {
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         // At loop entry the last op renames its operands in place.
         // They are physically still above the scheduler's visible stack.
         let opt = &Options { places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
+        // The outer frame below p has no operands in this turn. Leave
+        // it in place, even across the entry of an inner loop.
+        let under = if self.local && !self.in_body {
+            stack.drain(..self.under).collect::<Vec<_>>()
+        } else { Vec::new() };
         let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top };
         let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
-        if opt.places > 0 && !self.low.loops.is_empty() {
+        if opt.places > 0 && (self.local || !self.low.loops.is_empty()) {
+            // A branch's last pseudo-op consumes its test in the model.
+            // JUMPI has yet to consume it on the machine. Keep that word
+            // on top, above every reload.
+            let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && op.req.len() == 1);
             for state in &mut beam {
-                let (mut stack, cost, mut bytes) = cleared(&state.stack, need);
+                let (mut stack, cost, mut bytes) = if branch {
+                    (state.stack.clone(), 0, Vec::new())
+                } else { cleared(&state.stack, need) };
                 state.cost += cost;
                 for (v, slot) in state.mem.drain(..) {
                     if !stack.contains(&v) {
                         bytes.extend(push_bytes(U256::from(opt.kept_from + 32 * slot as usize)));
                         bytes.push(0x51);
                         state.cost += 6;
+                        if branch { bytes.push(0x90); state.cost += 3; }
                         stack.push(v);
                     }
                 }
                 state.stack = stack;
                 state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
             }
+        }
+        if !under.is_empty() {
+            for state in &mut beam { state.stack.splice(..0, under.iter().copied()); }
         }
         Ok(beam)
     }
@@ -1241,6 +1264,14 @@ impl<'a> Emitter<'a> {
     /// dropped toward it (`cleared_toward`), and the cheaper of the two
     /// is kept.
     fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+        if self.local {
+            let (clean, spent, mut code) = cleared(start, need);
+            if done(&clean) { return Some((clean, spent, code)); }
+            if let Some((stack, cost, bytes)) = toward.and_then(|t| restore_order(&clean, t)).filter(|(s, ..)| done(s)) {
+                code.extend(bytes);
+                return Some((stack, spent + cost, code));
+            }
+        }
         let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
         if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
             let then = |(stack, cost, mut bytes): (Vec<u32>, u32, Vec<u8>)| {
@@ -2016,6 +2047,19 @@ impl<'a> Emitter<'a> {
     /// its side.
     fn settled(&self, known: &HashMap<u32, bool>, made: &HashSet<usize>, v: u32) -> u32 {
         match self.low.ops[v as usize] {
+            // A conditional store with both operands masked off writes
+            // zero to word zero. On an early exit before that store the
+            // array is still available under its incoming name.
+            LOp::MStore(a, w, base) if self.local => {
+                let off = |id: u32| match self.low.ops[id as usize] {
+                    LOp::WMul(test, _) => match self.low.ops[test as usize] {
+                        LOp::And(x, y) => [x, y].iter().any(|&x| self.sign(known, x) == Some(false)),
+                        _ => self.sign(known, test) == Some(false),
+                    },
+                    _ => false,
+                };
+                if off(a) && off(w) { self.settled(known, made, base) } else { v }
+            }
             LOp::Ite(c, x, y) if !made.contains(&(v as usize)) => match self.sign(known, c) {
                 Some(nonzero) => self.settled(known, made, if nonzero { x } else { y }),
                 None => v,
@@ -2263,6 +2307,9 @@ impl<'a> Emitter<'a> {
         }
         let start = self.code.len();
         let opt = if self.in_body { &self.body_opt } else { self.opt };
+        // The switch consumes an implicit destination above the
+        // visible stack. Its jump sequence must not leave any spills.
+        let opt = &Options { places: 0, ..*opt };
         let cheapest = |ops: &[Op], need: &mut Vec<u32>| -> Result<State, String> {
             let beam = run_with(ops, vec![State { stack: at.stack.clone(), cost: 0, code: None, mem: vec![], top: 0 }], need, self.p, opt, false)?;
             Ok(beam.into_iter().min_by_key(|s| s.cost).expect("beam is never empty here"))
@@ -2477,6 +2524,21 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
+    let build = |low: &Lowered, opt: &Options| {
+        emit_arrays(low, places, opt, base).or_else(|why| {
+            if opt.places != 0 || !(why.contains("no stack arrangement") || why.contains("no swaps and pops")) {
+                return Err(why);
+            }
+            // Prefer retaining every word a DUP reaches. Leave headroom
+            // for operands if even that fails. Keep the ROM retry stable.
+            let retry = |n| emit_arrays(low, places, &Options {
+                places: n, beam: opt.beam.min(3), shapes: false, ..*opt
+            }, base);
+            let mut built = if opt.rom_scratch == 0 { retry(16).or_else(|_| retry(13))? } else { retry(13)? };
+            built.notes.push(format!("local memory after {why}"));
+            Ok(built)
+        })
+    };
     if any_op(low, &|op| matches!(op, LOp::Rom(..))) {
         let mut placed = low.clone();
         let mut data = Vec::new();
@@ -2486,19 +2548,11 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             return Err("literal array scratch is beyond PUSH2".into());
         }
         let opt = &Options { rom_scratch: scratch, ..*opt };
-        let mut built = emit_arrays(&placed, places, opt, base).or_else(|why| {
-            if opt.places != 0 || !why.contains("no stack arrangement") { return Err(why); }
-            // Retry a deep turn with local slots, leaving room for the
-            // next instruction's operands and using just one layout.
-            let local = Options { places: 13, beam: opt.beam.min(3), shapes: false, ..*opt };
-            let mut built = emit_arrays(&placed, places, &local, base)?;
-            built.notes.push(format!("local memory after {why}"));
-            Ok(built)
-        })?;
+        let mut built = build(&placed, opt)?;
         link_rom(&mut built, data, base)?;
         return Ok(built);
     }
-    emit_arrays(low, places, opt, base)
+    build(low, opt)
 }
 
 /// Assign temporary table numbers only to reads that survive lowering. The
@@ -3800,13 +3854,15 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         b.spilled.insert(id, 32 * (kept_from + i));
     }
     // And what the scheduler sends there as it goes, after those.
-    // Keep slots across instructions in a straight line only. A simple
-    // counted turn can also use local slots: segment restores them.
+    // Only a straight line keeps slots across segments. In a loop or
+    // branch each segment restores them before control can transfer.
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
     let counted = opt.array_base > 0 && functions.is_empty() && !low.loops.is_empty() && function.is_none() && turn.is_none() && low.requires.is_empty()
         && !any_op(low, &|op| matches!(op, LOp::Ite(..) | LOp::Pick(..)))
         && low.loops.iter().all(|lp| lp.count.is_some() && lp.body.loops.is_empty() && lp.body.requires.is_empty() && lp.body.stop_at.is_none());
-    let opt = &Options { kept_from: 32 * (kept_from + spill.len()), places: if straight || counted { opt.places } else { 0 }, ..*opt };
+    let local = opt.places > 0 && opt.array_base > 0 && function.is_none() && functions.is_empty()
+        && !any_op(low, &|op| matches!(op, LOp::Pick(..))) && !straight && !counted;
+    let opt = &Options { kept_from: 32 * (kept_from + spill.len()), places: if straight || counted || local { opt.places } else { 0 }, ..*opt };
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
     // or of every `Ite` laid out as one branch with it (`grouped`). A node
@@ -4343,6 +4399,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         scores: Vec::new(),
         mem: Vec::new(),
         mem_top: 0,
+        inner_end: 0,
+        local,
+        under: turn.map_or(0, |t| t.p.unwrap_or(t.rest)),
     };
     let prologue = if e.switches.is_empty() { prologue } else { e.lead = prologue; Vec::new() };
     let mut need = vec![0u32; values as usize];
@@ -4394,7 +4453,8 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
         let wit = e.wit.iter().flat_map(|id| [Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
-        return Ok(Laid::Turn(Piece { loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
+        let scratch_end = e.inner_end.max(if e.mem_top > 0 { opt.kept_from + 32 * e.mem_top as usize } else { 0 });
+        return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
     let gas = match &frame {
         None => {
@@ -4411,7 +4471,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             let kept = if spill.is_empty() && e.mem_top == 0 { 0 } else { 32 * (kept_from + spill.len() + e.mem_top as usize) };
             let fed_end = if fed.is_empty() { 0 } else { fed_top };
             let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
-            let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(fed_end).max(tables)
+            let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(e.inner_end).max(fed_end).max(tables)
                 .max(if opt.rom_scratch == 0 { 0 } else { opt.rom_scratch + 32 });
             // The length and the offset pushed, the first a PUSH0 where
             // nothing is returned.

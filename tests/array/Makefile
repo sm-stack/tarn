@@ -40,7 +40,7 @@ PACK    := f9032d85
 WINDOW  := d37837b6
 SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged
 NESTED  := distribute scan-rows
-KERNELS := $(SINGLE) $(NESTED)
+KERNELS := $(SINGLE) $(NESTED) filter-pair
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -85,13 +85,14 @@ distribute   := Distribute
 scan-rows    := ScanRows
 digest       := Digest
 tagged       := Tagged
+filter-pair  := FilterPair
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested slices
+check: lean tamper diff cost rom nested slices workspace
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -128,6 +129,8 @@ tamper-run: lean
 	cd formal && $(GEN) scan-rows tamper Arr.ScanRowsTamper Arr.ScanRowsArtifact $(call FILES,scan-rows) ScanRowsTamper.lean $(GUARD) nested reqsRanOkA "arevertOk in a turn" aturn_fails aleaveOk
 	cd formal && $(GEN) digest tamper Arr.DigestTamper Arr.DigestArtifact $(call FILES,digest) DigestTamper.lean sliceOffset sliceLength sliceScratch
 	cd formal && $(GEN) tagged tamper Arr.TaggedTamper Arr.TaggedArtifact $(call FILES,tagged) TaggedTamper.lean sliceOffset sliceLength sliceScratch sliceRegion slicePrefix
+	cd formal && $(GEN) filter-pair tamper Arr.FilterPairTamper Arr.FilterPairArtifact $(call FILES,filter-pair) FilterPairTamper.lean aleaveOk aentryOk astepOk aexitOk
+	grep -q "a saved entry at the next scratch word" formal/FilterPairTamper.lean
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
@@ -161,15 +164,16 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
+	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 3 --again 0 --swap 6
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.
@@ -214,3 +218,17 @@ slices: tools
 	$(EVMRUN) cost artifacts/digest.hex artifacts/digest.gas 2 3000 2d17d96c in:out/slices.txt
 	$(EVMRUN) diff baseline/out-r500/Slices.sol/Tagged.json artifacts/tagged.hex 3 3000 35896b06 in:out/tags.txt
 	$(EVMRUN) cost artifacts/tagged.hex artifacts/tagged.gas 3 3000 35896b06 in:out/tags.txt
+
+# The filter spills in the inner loop. The prefix totals exercise a
+# length-only alias and a derived allocation, still at graph proof only.
+.PHONY: workspace
+workspace: tools
+	mkdir -p out
+	cd formal && lake build Arr.Workspace
+	cd formal && $(EXPORT) odd-totals > ../out/odd-totals.graph
+	$(ADDER) lean out/odd-totals.graph out odd-totals --shapes 0 --beam 3 --again 0 --swap 6
+	$(EVMRUN) diff baseline/out-r500/Workspace.sol/OddTotals.json out/odd-totals.hex 8 1000 3e09a0d0
+	$(EVMRUN) cost out/odd-totals.hex out/odd-totals.gas 8 1000 3e09a0d0 path:any
+	perl -e 'for my $$i (1..8) { for my $$s (0..7) { print join("", map { sprintf("%064x", $$_ == $$i ? 0 : $$_+1+$$s) } 0..16),"\n" } }' > out/stop.txt
+	$(EVMRUN) diff baseline/out-r500/Workspace.sol/FilterPair.json artifacts/filter-pair.hex 17 1000 072310f6 in:out/stop.txt
+	$(EVMRUN) cost artifacts/filter-pair.hex artifacts/filter-pair.gas 17 1000 072310f6 in:out/stop.txt path:any

@@ -1,0 +1,108 @@
+B
+WV 0
+WV 1
+AV 0
+AV 1
+wsub 0 1
+U 20
+wmul 5 4
+U 24
+wadd 7 6
+read 8
+aset 2 4 9
+U 124
+wadd 11 6
+read 12
+aset 3 4 13
+U 0
+AN 10 14
+N 0
+B
+WV 0
+WV 1
+WV 2
+WV 3
+WV 4
+U 0
+U 1
+AV 0
+AV 1
+aget 7 4
+aget 8 4
+Z 9
+wadd 4 6
+U 7
+D 12 13
+aget 7 14
+wmul 0 9
+wadd 1 15
+wadd 16 17
+aget 8 14
+wmul 1 10
+wadd 2 19
+wadd 20 21
+S 18 22
+T 23 18 22
+T 23 22 18
+D 9 6
+E 26 5
+keccak 24 25
+keccak 25 24
+T 27 28 29
+wadd 30 9
+aset 7 4 31
+Z 11
+aite 33 32 7
+wadd 24 10
+aset 8 4 35
+aite 33 36 8
+wadd 0 30
+wadd 1 24
+wmul 18 18
+wadd 3 40
+S 2 25
+T 42 25 2
+T 11 6 5
+T 11 0 38
+T 11 1 39
+T 11 2 43
+T 11 3 41
+T 11 4 12
+stop 44
+AN 34 37
+N 45 46 47 48 49
+B
+WV 0
+WV 1
+WV 2
+WV 3
+AV 0
+AV 1
+U 0
+U 8
+XL 1 7 w 0 0 1 2 3 6 | 4 5
+XL 1 7 w 1 0 1 2 3 6 | 4 5
+XL 1 7 w 2 0 1 2 3 6 | 4 5
+XL 1 7 w 3 0 1 2 3 6 | 4 5
+XL 1 7 w 4 0 1 2 3 6 | 4 5
+XL 1 7 a 0 0 1 2 3 6 | 4 5
+XL 1 7 a 1 0 1 2 3 6 | 4 5
+AN 13 14
+N 8 9 10 11
+U 0
+U 8
+anew 1 0
+anew 1 0
+XL 0 1 a 0 1 | 2 3
+XL 0 1 a 1 1 | 2 3
+W 4
+U 3
+XL 2 7 w 0 6 0 0 0 | 4 5
+XL 2 7 w 1 6 0 0 0 | 4 5
+XL 2 7 w 2 6 0 0 0 | 4 5
+XL 2 7 w 3 6 0 0 0 | 4 5
+XL 2 7 a 0 6 0 0 0 | 4 5
+XL 2 7 a 1 6 0 0 0 | 4 5
+aget 12 0
+aget 13 0
+O 8 9 10 11 14 15

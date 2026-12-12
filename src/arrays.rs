@@ -115,11 +115,13 @@ struct Site {
     scratch: Option<u32>,
 }
 
-/// What a body does with its arrays: which it may write, and for each
+/// What a body does with its arrays: which it may write or inspect
+/// beyond their lengths, and for each
 /// array it leaves the parameter whose place it has.
 #[derive(Clone, Default)]
 struct Use {
     writes: Vec<bool>,
+    reads: Vec<bool>,
     roots: Vec<Option<u32>>,
 }
 
@@ -139,6 +141,7 @@ fn used(body: &Body, below: &[Use]) -> Use {
     let g = &body.graph;
     let mut root: Vec<Option<u32>> = vec![None; g.nodes.len()];
     let mut writes = vec![false; taken(body)];
+    let mut reads = vec![false; taken(body)];
     for (id, node) in g.nodes.iter().enumerate() {
         match *node {
             FNode::AVar(j) => root[id] = Some(j),
@@ -148,7 +151,15 @@ fn used(body: &Body, below: &[Use]) -> Use {
                     writes[j as usize] = true;
                 }
             }
-            FNode::AIte(_, x, _) => root[id] = root[x as usize],
+            FNode::AGet(a, _) | FNode::HashArr(a, ..) => {
+                if let Some(j) = root[a as usize] { reads[j as usize] = true; }
+            }
+            FNode::AIte(_, x, y) => {
+                root[id] = root[x as usize];
+                for a in [x, y] {
+                    if let Some(j) = root[a as usize] { reads[j as usize] = true; }
+                }
+            }
             FNode::ACopy(a, _) => {
                 root[id] = root[a as usize];
                 if let Some(j) = root[id] {
@@ -159,6 +170,12 @@ fn used(body: &Body, below: &[Use]) -> Use {
                 let spec = &g.loops[l as usize];
                 let inner = &below[spec.body as usize];
                 for (k, &a) in spec.ainit.iter().enumerate() {
+                    if let Some(j) = root[a as usize] {
+                        // Calls can return a different arrangement of parameters.
+                        if spec.count.is_none() || inner.reads.get(k) == Some(&true) {
+                            reads[j as usize] = true;
+                        }
+                    }
                     if let (Some(j), Some(true)) = (root[a as usize], inner.writes.get(k)) {
                         writes[j as usize] = true;
                     }
@@ -171,7 +188,76 @@ fn used(body: &Body, below: &[Use]) -> Use {
             _ => {}
         }
     }
-    Use { writes, roots: body.anext.iter().map(|&a| root[a as usize]).collect() }
+    Use { writes, reads, roots: body.anext.iter().map(|&a| root[a as usize]).collect() }
+}
+
+/// Inclusive upper bounds, for a word or the length of an array. Keep
+/// arithmetic in u32 so a bound that could cross the limit is discarded.
+fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Vec<Option<u32>> {
+    use FNode::*;
+    let small = |n: U256| (n <= U256::from(u32::MAX)).then(|| n.to::<u32>());
+    let mut bounds = vec![None; g.nodes.len()];
+    for &(r, _) in requires {
+        if let Lt(x, y) = g.nodes[r as usize] {
+            if let Num(n) = g.nodes[y as usize] {
+                if let Some(cap) = n.checked_sub(U256::from(1)).and_then(small) {
+                    let bound = &mut bounds[x as usize];
+                    *bound = Some(cap.min(bound.unwrap_or(cap)));
+                }
+            }
+        }
+    }
+    // A counted accumulator may increase by at most d per turn on
+    // either side of a choice. An early exit only reduces the count.
+    let growth = |b: &Body, j: u32| {
+        let mut delta = Vec::<Option<u32>>::new();
+        for &op in &b.graph.nodes {
+            let step = |x: u32| delta[x as usize];
+            let add = |x, y: u32| match b.graph.nodes[y as usize] {
+                Num(n) => step(x)?.checked_add(small(n)?),
+                _ => None,
+            };
+            delta.push(match op {
+                WVar(i) if i == j => Some(0),
+                WAdd(x, y) => add(x, y).or_else(|| add(y, x)),
+                Ite(_, x, y) => step(x).zip(step(y)).map(|(a, b)| a.max(b)),
+                _ => None,
+            });
+        }
+        delta[*b.next.get(j as usize)? as usize]
+    };
+    for (id, &op) in g.nodes.iter().enumerate() {
+        let at = |x: u32| bounds[x as usize];
+        let infer = || match op {
+            Num(n) => small(n),
+            ALen(x) | ANew(x, _) | ASet(x, ..) | ACopy(x, _) => at(x),
+            ALit(t) => u32::try_from(g.tables[t as usize].len()).ok(),
+            ALoop(l, j) if g.loops[l as usize].count.is_some() => at(*g.loops[l as usize].ainit.get(j as usize)?),
+            WLoop(l, j) => {
+                let lp = &g.loops[l as usize];
+                let count = at(lp.count?)?;
+                let step = growth(&bodies[lp.body as usize], j)?;
+                at(*lp.init.get(j as usize)?)?.checked_add(count.checked_mul(step)?)
+            }
+            // [a:b] takes zero turns when b < a, else b - a.
+            Ite(c, x, y) => {
+                let other = match (g.nodes[c as usize], g.nodes[y as usize]) {
+                    (Lt(b, a), WSub(u, v)) if (b, a) == (u, v) => at(b),
+                    _ => at(y),
+                };
+                Some(at(x)?.max(other?))
+            }
+            AIte(_, x, y) => Some(at(x)?.max(at(y)?)),
+            WMul(x, y) => at(x)?.checked_mul(at(y)?),
+            WAdd(x, y) => at(x)?.checked_add(at(y)?),
+            And(x, y) => at(x).or(at(y)),
+            _ => None,
+        };
+        if let Some(cap) = infer() {
+            bounds[id] = Some(cap.min(bounds[id].unwrap_or(cap)));
+        }
+    }
+    bounds
 }
 
 /// Whether a node is 0 or 1 whatever it is computed from.
@@ -739,6 +825,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         needs.push(b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
     }
+    let sizes = allocation_bounds(graph, bodies, requires);
     let found = crate::bounds::find_options(graph, bodies, requires, options);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
     let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
@@ -809,8 +896,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     if g.nodes[value as usize] != FNode::Num(U256::ZERO) {
                         return Err("a new array of entries that are not the number 0 is not laid out".into());
                     }
-                    let bounded = requires.iter().any(|&(r, _)| matches!(g.nodes[r as usize], FNode::Lt(x, most) if x == count && matches!(g.nodes[most as usize], FNode::Num(most) if most <= U256::from(1u64 << 32))));
-                    if !bounded && !matches!(g.nodes[count as usize], FNode::Num(most) if most < U256::from(1u64 << 32)) {
+                    if sizes[count as usize].is_none() {
                         return Err("an array is as long as a node says that no requirement of the kernel holds below 2^32".into());
                     }
                     let end = match last {
@@ -869,6 +955,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         _ => None,
                     };
                     if x == y {
+                        u.gone[id] = u.gone[x as usize];
                         u.to[x as usize]
                     } else if let Some((set, tests)) = found.stores[unit].get(&(id as u32)) {
                         // The store its side alone makes, with no test:
@@ -971,10 +1058,21 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     if !u.loops.contains_key(&l) {
                         let mut init: Vec<u32> = spec.init.iter().map(|&x| u.to[x as usize]).collect();
                         let mut lens = Vec::new();
+                        // Lengths survive every in-place update. A duplicate
+                        // parameter that only carries a length cannot observe
+                        // the write, even through another counted loop.
+                        let writes = |k: usize| inner.writes.get(k) == Some(&true);
                         for (k, &a) in spec.ainit.iter().enumerate() {
-                            u.live(a, "a loop or a call")?;
+                            if spec.count.is_none() || writes(k) || inner.reads.get(k) == Some(&true) {
+                                u.live(a, "a loop or a call")?;
+                                if spec.ainit.iter().enumerate().any(|(i, &b)| i != k && b == a && writes(i)) {
+                                    return Err("a loop observes another parameter written in place".into());
+                                }
+                            }
                             lens.push(u.len[a as usize]);
-                            u.gone[a as usize] = inner.writes.get(k) == Some(&true);
+                        }
+                        for (k, &a) in spec.ainit.iter().enumerate() {
+                            u.gone[a as usize] |= writes(k);
                         }
                         init.extend(spec.ainit.iter().map(|&a| u.to[a as usize]));
                         u.flat.loops.push(LoopSpec { body: spec.body, count: spec.count.map(|c| u.to[c as usize]), init, ainit: Vec::new() });
@@ -997,6 +1095,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                             // function leaves for it, after the bases.
                             let inside = &bodies[spec.body as usize];
                             let place = inner.roots[j as usize].expect("an array it was given");
+                            // An unchanged alias may leave as a length, never as fresh elements.
+                            u.gone[id] = u.gone[from as usize] && !inner.writes[place as usize];
                             u.root[id] = u.root[from as usize];
                             u.len[id] = u.word(FNode::WLoop(at, (inside.next.len() + inside.anext.len()) as u32 + place));
                             u.word(FNode::WLoop(at, inside.next.len() as u32 + j))
@@ -1016,7 +1116,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 }
             };
             u.to[id] = at;
-            if let Some(root) = u.root[id].filter(|_| body.is_none()) {
+            if let Some(root) = u.root[id].filter(|_| body.is_none() && !u.gone[id]) {
                 now.insert(root, id as u32);
             }
         }
@@ -1350,6 +1450,31 @@ mod tests {
 
         // Assert
         assert!(refused.contains("written in place"), "{refused}");
+    }
+
+    #[test]
+    fn a_second_parameter_can_observe_length_but_not_overwritten_elements() {
+        let a = "B\nAV 0\nAV 1\nU 0\nalen 1\naset 0 2 3\nAN 4 1\nN\nU 8\nU 0\nanew 0 1\nXL 0 0 a 0 | 2 2\nXL 0 0 a 1 | 2 2\nalen 4\naget 3 1\nO 5 6\n";
+        assert!(flat(a).is_ok());
+        for text in [
+            a.replace("alen 1", "aget 1 2"),
+            a.replace("alen 4", "aget 4 1"),
+            a.replace("alen 1", "aget 0 2").replace("aset 0", "aset 1").replace("AN 4 1", "AN 0 4"),
+        ] {
+            assert!(matches!(flat(&text), Err(s) if s.contains("written in place")));
+        }
+    }
+
+    #[test]
+    fn an_allocation_must_fit_after_scaling_or_counting() {
+        let a = "U 7fffffff\nU 0\nanew 0 1\nalen 2\nU 2\nwmul 3 4\nanew 5 1\nalen 6\nO 7\n";
+        assert!(flat(a).is_ok());
+        assert!(flat(&a.replace("7fffffff", "80000000")).is_err());
+
+        let b = "B\nWV 0\nU 2\nwadd 0 1\nN 2\nU 7fffffff\nU 0\nXL 0 0 w 0 1 |\nanew 2 1\nalen 3\nO 4\n";
+        assert!(flat(b).is_ok());
+        assert!(flat(&b.replace("7fffffff", "80000000")).is_err());
+        assert!(flat(&b.replace("wadd", "wsub")).is_err());
     }
 
     #[test]

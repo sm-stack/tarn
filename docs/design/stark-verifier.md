@@ -4701,6 +4701,139 @@ Its measured ratios reproduced the e-5b-1 table, including losses
 on rpow (1.086), SPHINCS row 1 (1.193–1.744) and plain SPHINCS
 (1.180–1.726).
 
+## Length aliases, derived sizes and local spills (e-5c-1)
+
+The unmodified Fr255 v2 Merkle graph now builds. Its standalone
+execution costs more than the Solidity tree. A smaller unrelated
+nested loop has a checked bytecode theorem. The original tree still
+stops in proof generation before the nested loop.
+
+### Layout
+
+* `used` in `src/arrays.rs` records inspection of elements separately
+  from writes. The summary follows counted loops. A second parameter
+  may carry an old length through an update because every turn
+  preserves the length. A second writer or a read of the old elements
+  still fails. A returned alias does not renew permission to read
+  those elements. Calls and choices remain conservative.
+* `allocation_bounds` keeps an inclusive upper bound in a checked
+  `u32`. It follows lengths across updates and counted loops, constant
+  masks, choices, guarded range differences, sums and products. For
+  a word that starts at most at b and grows by at most d on either
+  side of a turn, at most n turns give b + n*d. Unknown or overflowing
+  bounds cannot justify an allocation. These are optimizer decisions.
+  The generator still needs an independent proof for each region.
+* The array scheduler retries after a stack reach or rearrangement
+  failure. It first tries a 16-word window, then 13 for more operand
+  space. ROM keeps its 13-word retry. A nested turn leaves the
+  unreferenced prefix of the outer frame alone. Each straight segment
+  reloads its survivors before a control transfer. Under a pending
+  branch test the reload is `MLOAD SWAP1`, so `JUMPI` sees the test.
+  Loop entry with hidden operands and switch dispatch disable spills.
+  A stop can keep the incoming array when both address and value of
+  a masked store are known zero. Nested pieces report the greatest
+  scratch end to `emit_arrays`, which checks the first array starts
+  beyond it. No spill has to remain valid across a join. The retry
+  excludes separate functions and `Pick`.
+
+### Measurements
+
+The first two rows come from `make -C tests/array workspace` inside
+`make check`. In local `.context/heldout/stark128/e5c`, `bash verify.sh`
+runs `bash direct.sh v2-merkleK goldilocks3-baseTreeK v2-sortK v2-cosetsK
+goldilocks3-extTreeK goldilocks3-batchInvK`. Each export from the
+original probe must compare byte for byte with its e-5a or e-5b graph.
+It uses `adder lean out/$id.graph out $id --shapes 0 --beam 3 --again 0
+--swap 6` and tries `GenArr` for each layout. The script checks the
+number built and preserves the refusal messages in `out/direct.log`.
+It then runs `node trees.mjs`, `node cases.mjs`, `bash measure.sh
+v2-merkleK goldilocks3-baseTreeK goldilocks3-extTreeK` and
+`bash measure2.sh`. Both measurement scripts run `evmrun diff` and
+`evmrun cost ... path:any`. Gas is mean execution gas in revm. No
+extrapolation to the verifier or to its aggregate Merkle profile
+is warranted.
+
+| Kernel | Calls | Adder / solc B | Adder / solc gas | Ratio |
+|---|---:|---:|---:|---:|
+| oddTotals | 1,000 | 335 / 545 | 3,032 / 5,821 | 0.521 |
+| filterPair | 1,064 | 879 / 684 | 25,951 / 26,031 | 0.997 |
+| Fr255 merkleK | 24 | 701 / 814 | 77,428 / 40,550 | **1.909** |
+| same, revert | 96 | 701 / 814 | 76,507 / 40,045 | **1.911** |
+| Goldilocks3 baseTreeK | 24 | 1,165 / 1,118 | 149,077 / 66,449 | **2.243** |
+| same, revert | 144 | 1,165 / 1,118 | 77,503 / 38,061 | **2.036** |
+| Goldilocks3 extTreeK | 24 | 1,222 / 1,163 | 164,545 / 78,476 | **2.097** |
+| same, revert | 144 | 1,222 / 1,163 | 87,728 / 48,023 | **1.827** |
+| Fr255 sortK | 3,100 | 510 / 460 | 22,971 / 36,827 | 0.624 |
+| Fr255 cosetsK | 3,600 | 287 / 164 | 6,895 / 1,861 | **3.705** |
+| Goldilocks3 batchInvK | no layout | — | — | — |
+
+The comparisons agree on all 9,220 calls including the bytes of 384
+reverts. The gas model matched every call. The trees use solc 0.8.36
+via IR, 500 runs, Cancun. A fallback copies the same 17 inputs and
+calls `verifyBatchFromHashes` or the base or extension tree function.
+Only the in-memory Solidity input changes the latter functions from
+private to internal. The generated cases mix consecutive, strided
+and seeded queries with matching witnesses at heights 5, 12, 21 and
+27 for Fr255 and 21 for Goldilocks3. The negative cases change the
+root or witness count, truncate the stream or damage a Goldilocks3
+row. The other baselines use solc 0.8.34. Sort and cosets reuse the
+Solidity controls and inputs from e-5b-2. Both direct layouts cost
+more than those specialized Lean layouts.
+
+A larger check, `bash /tmp/adder-dx/e5c/more.sh` with `T` set to
+the absolute tests/array directory, `ROOT` to the checkout and `D` to
+the script directory, repeats the two comparisons with 5,000 random
+inputs each plus 64 directed inner stops for the filter. It also
+compares a Solidity fallback forwarding by STATICCALL to the direct
+Solidity baseline. All calls agree. These sets overlap the first two
+rows and are counted separately.
+
+| Kernel | Calls | Direct / forwarded / solc gas | Direct ratio | Forwarded ratio |
+|---|---:|---:|---:|---:|
+| oddTotals | 5,000 | 3,032 / 5,771 / 5,818 | 0.521 | 0.992 |
+| filterPair | 5,064 | 26,537 / 29,342 / 26,702 | 0.994 | **1.099** |
+
+### Proof boundary
+
+`lake build Arr.Statements` in `tests/array/formal` checks the
+unconditional `Arr.filterPair_bytecode` against the source with
+`[propext, Quot.sound]`. The first attempt at operation 18 needs a
+word 18 deep among 21. The successful plan has `REGIONS 512`. Its
+proof uses ordinary saved words through nested forks and the inner
+break. The generator moves a saved entry to the next scratch word in
+the mutants of `fsegOk`, `aforkValOk` and `asegOk`. The array check
+refuses 126 filter mutants including those three, 1,163 in all
+(`grep -c '^/-! Refused:' formal/FilterPairTamper.lean` and
+`grep -h '^/-! Refused:' formal/*Tamper.lean | wc -l` in tests/array).
+The theorem uses the modeled EVM and parameterized hash. It does
+not prove the Solidity baseline, gas, real memory limits or the
+verifier protocol. The four files Lang, Plain, Evm and Check are
+unchanged.
+
+The other new test and all six original probes have
+`outcome` with the same axioms. Only the filter adds a checked
+artifact. `oddTotals` stays under `out/` and is built by the
+`workspace` check. The original graph probes have no new bytecode
+theorem or tamper result. The e-5b-2 sort and cosets proofs still
+refer to their own bytes. First refusals from `bash direct.sh` and
+the corresponding `GenArr.main` on `Arr.oddTotals.kernel` follow.
+
+| Graph | First refusal |
+|---|---|
+| merkleK | At PC 93, ISZERO sees `.len 8` for `alen 8` where node 9 must be identified. Layout previously needed depth 17 of 20. |
+| baseTreeK, extTreeK | At PC 16, MUL sees literals 48 or 192 and 17 instead of a named length. The nested layout needed depth 18 of 22. |
+| sortK, oddTotals | At PC 17 the branch expects node 7 and the folded comparison is literal zero. |
+| cosetsK | At PC 118 the loop on body 1 has no matching entry with the named count. The count is 17. |
+| batchInvK | Layout reaches a choice between distinct arrays, `aite 9 8 93` in the source graph. |
+
+The first four rows stop before a proof of the deep spill itself
+is needed. A general proof must transport the equality of a literal
+or length with the named graph value, retain length evidence for an
+alias after mutation and bound the result of a counted loop.
+`GenArr.news` currently accepts a small literal or a direct comparison
+already established on the path. It cannot take Rust's inferred bound
+on trust.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this

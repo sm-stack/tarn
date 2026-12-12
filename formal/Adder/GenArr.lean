@@ -581,6 +581,10 @@ def wrongStates (s : CState) : List (String × CState) :=
     slot "the start of a region read as the start of the next" (fun | .addr r => some (.addr (r + 1)) | _ => none) ++
     slot "a slot kept from below read as the one under it" (fun | .kept q => some (.kept (q + 1)) | _ => none) ++
     slot "a slot nothing is known of read as a node" (fun | .any => some (.is 0) | _ => none) ++
+    held "a saved entry at the next scratch word" (fun g =>
+      match g.place, g.tag with
+      | .lit off, .entry _ _ => some { g with place := .lit (off + 32) }
+      | _, _ => none) ++
     held "a region said to hold another array" (fun g =>
       match g.tag with
       | .arr x => some { g with tag := .arr (x + 1) }
