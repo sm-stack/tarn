@@ -3696,6 +3696,173 @@ the graph builds `release1` and `release2`, the opcode counts
 | `release2` | 0 | 98.1 | 1066 | 1071 | 4109 |
 | `measured` | 0 | 32.7 | 31 | 42 | 42 |
 
+## Checked rewrites and literal copies (e-2b), 2026-12-12
+
+One exploratory run stopped. Forcing the e-2a rewrite on
+`examples/sphincs/out/verify.graph` failed to lay out function 3 in
+both initial orders. The remaining search was stopped with SIGTERM
+250.2 s into the group, before five minutes (2,488 MiB process,
+2,490 group, 3,897 combined). The script's final echo returned zero.
+That trial produced no code. Forcing it on `tests/do/out/pow.graph`
+also failed to lay out (exit 1, 712/714 MiB). Neither was a memory
+kill. Both were before the default selection policy below.
+
+### What Lean checks
+
+`Simplify.lean` bounds the one bits of a value. A slice can pass an
+OR only if the other operand contributes zero in the requested bits.
+The mask follows both shifts, including the high bits truncated by a
+left shift. A reduction can disappear inside ADDMOD or MULMOD only
+under the same modulus. The proof handles zero modulus separately.
+An identity that drops a word truncation needs a word bound.
+
+`Rewrite.lean` compares corresponding nodes before the usual lowering.
+A correspondence preserves the word, array and failure at a node.
+It also preserves the first failed requirement, its data, both lists
+of next values and the stop. Induction over bodies and turns then
+gives equality of outcomes and outputs. A body using the extra
+counter bound must get a word-sized count at every loop entry and
+cannot be entered as a function. The generator rebuilds the ends
+from the source, reads the proposed intermediate nodes and map from
+`.rewrite` and checks at most 100 correspondences per theorem.
+`Gen` and `GenArr` first prove the emitted code against that
+intermediate kernel and transport the result by `Simplify.sound`.
+
+The only addition to `Check.lean` is the literal byte count case of
+`carr` for CALLDATACOPY. It checks the offset, current array, exact
+multiple of 32 and length against the region. `Region.lean` applies
+`ccopy_ok`. A shift of two literals already evaluates to a literal.
+At a segment boundary two proved rules let the checker read that
+literal as an index times 32 or an array size in bytes. The existing
+instruction rules and `Lang.lean`, `Plain.lean`, `Evm.lean` are unchanged.
+
+`--simplify 0` disables the default. Only single graphs without
+placement, hints or alternative forms qualify. The word rewrite
+skips residue and unsupported static operations. For words alone
+it skips calls and units with over 16 choices. Where it tries a
+second word layout, it keeps it only if the price improves and
+neither the gas nor any corresponding path or turn rises. This
+keeps both GF128 layouts, whose forced rewrites cost more. Array
+graphs use the candidate directly. No general improvement in price
+or layout feasibility is proved.
+
+### Measurements
+
+Use the e-2a paths, selectors and `evmrun` commands above with
+`D=/tmp/adder-dx/e2b`, `NEW=$D/work/$K` and
+`adder lean "$GRAPH" "$D/work" "$K"` without flags. GRAPH is the
+matching `out` graph, including `$M/out/layer.graph` for merkle.
+The port inputs and graphs were read in place. The old columns are
+from before replacing the artifacts. Each new hex here except wide
+and window also passed `cmp` against the e-2a candidate. Gas is
+mean execution gas in revm, without transaction intrinsic gas.
+
+| Kernel and main input | Calls | Bytes before → default | Gas before → default | solc | Default / solc |
+|---|---:|---:|---:|---:|---:|
+| boxes | 128 | 1,986 → 1,863 | 70,017 → 57,486 | 63,639 | 0.903 |
+| internalLinearK | 128 | 873 → 628 | 15,301 → 10,270 | 7,336 | **1.400 loses** |
+| foldPair | 128 | 610 → 398 | 1,241 → 848 | 715 | **1.186 loses** |
+| cm31BatchInv, cm31 | 5,000 | 943 → 899 | 6,082 → 5,905 | 5,952 | 0.992 |
+| m31BatchInv, m31 | 5,000 | 583 → 580 | 2,778 → 2,706 | 3,704 | 0.731 |
+| batchInv, words | 5,001 | 495 → 492 | 28,984 → 28,894 | 45,591 | 0.634 |
+| Merkle.layer, rand | 3,000 | 353 → 353 | 9,771 → 9,771 | 10,418 | 0.938 |
+| sortUnique, sort | 5,001 | 433 → 433 | 11,280 → 11,280 | 34,744 | 0.325 |
+| wide | 5,000 | 778 → 781 | 2,074 → 2,064 | 29,628 | 0.070 |
+| window, new | 5,000 | 73 | 242 | 1,167 | 0.207 |
+
+For the first eight rows, include the two extra files per inversion
+in A, short in M and words for sortUnique. All 38,929 cases agreed
+including 6,959 reverts. `evmrun diff ... each` gave 21,536 cheaper
+and none dearer. All 18 `evmrun cost` checks agreed. For the last two
+rows use `evmrun diff` on Wide.json with `2 5000 0c992426` and
+Window.json with `4 5000 d37837b6`, and `evmrun cost` with 1,000
+instead of 5,000, as in the two test Makefiles. Wide costs three
+more bytes. All calls agreed. For the two unchanged rows, `cmp`
+also matched the gas, IR, low, plan and facts files. Repeating
+`perl "$M/tools/turn.pl" "$NEW.hex" baabd1ec "$M/out/mix.txt"`
+gave 333.2 over 2,619 turns. Repeating d-6a's `evmrun stretches`
+on 200 calls of 19 words gave 19,310 for the sort and 19,502 total.
+
+### Proofs and negative tests
+
+`make -C "$A" proofs`, `make -C tests/array proofs` and the wide
+line of `make -C tests/straight proofs` regenerated the proofs.
+The statements for both held-out inversions, batchInv, window and
+wide have axiom guards for `[propext, Quot.sound]`. In D, Lean
+4.33.0 imported Probes from `$P/out`. The three `SourceK.lean`
+modules apply `plain_kernel` to Probe.boxes, Probe.internalLinearK
+and Stwo.foldPair. `lean --run GenK.lean structured` takes the same
+files as the array and straight tests. After building ArtK,
+`lean CheckK.lean` checked the same guarded axioms for all three
+source theorems. The first two state `Runs` with `Outcome.of` and
+the pure foldPair states `Returns`. The port directory was read only.
+
+`lake build Adder.RegionTest Adder.RefineArrTest` checks hand cases.
+The new independent window fixture copies four words, hashes them,
+packs two endpoints and computes a checksum from a lane. Its tamper
+target requires the wrong mask, overlapping OR, wrong modulus,
+literal offset and size, and both unaligned and whole-word length
+errors. Counts of `Refused:` in files checked by `decide +kernel`:
+
+| Command | Mutants refused |
+|---|---|
+| `make -C tests/array tamper` | sort 175, layer 106, batch 112, max 122, pack 124, window 41 |
+| `make -C tests/straight tamper`, wide | 5 code and 2 facts |
+| `make -C "$M" tamper` | layer 137, no-throw 131 |
+| `lean --run GenK.lean tamper ... fixedCopy literalOffOk`, then `lean BadK.lean` in D | boxes 78, internalLinearK 98 |
+
+The source theorems concern the EVM model for every call. They do
+not prove Solidity equivalence, gas, real resource limits, the hash
+implementation supplied by Chain, the cryptography or a whole
+verifier. No whole-verifier savings are inferred.
+
+### Stage checks and memory
+
+All four stage commands passed. `make test` ran 126 Rust tests,
+`make check` passed all 18 directories and `make rerun`, after the
+artifact commit `012de4f`, reported every artifact rebuilt byte for
+byte. There were no untracked or changed artifacts afterward.
+`make heldout` includes A. M and the port were checked separately.
+`make -C .context/heldout/sphincs-plain gas` gave 88,565 on known
+answer 1, still above 58,850. The six-answer mean of 88,520 in
+`make heldout` is a different statistic. The hash2 number in The bar
+is the earlier measurement in `layout.md`. No whole verifier was built.
+
+Sampled RSS in MiB at 0.1 s intervals, including descendants. The
+combined column adds concurrent jobs. LEAN_NUM_THREADS was 3.
+No process reached 8 GiB and no group reached 12 GiB. The two
+exploratory optimizer failures are reported above. Earlier diagnostics
+include proof development errors and the initial rejection of the
+literal offset in window. The first row sums those runs' elapsed
+times and takes the maximum in each memory column.
+
+| Run | Exit | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|---:|
+| Earlier proof and layout trials, including diagnostics | 18 of 41 failed | 265.8 | 2686 | 3574 | 5005 |
+| Plain sphincs gas | 0 | 0.3 | 2 | 7 | 7 |
+| Hand cases | 0 | 1.4 | 690 | 1132 | 2524 |
+| Default builds of the three port and three inversion kernels | 0 | 159.4 | 1883 | 1885 | 4064 |
+| Merkle and sortUnique builds | 0 | 55.3 | 1067 | 1069 | 4009 |
+| Eight-kernel comparisons and costs | 0 | 22.2 | 32 | 42 | 42 |
+| Sort stretches | 0 | 0.7 | 3 | 5 | 2877 |
+| Wide comparisons and costs | 0 | 0.5 | 3 | 6 | 3571 |
+| Final generator build and window proof and tamper | 0 | 17.5 | 1333 | 1392 | 3437 |
+| Final port, CM31 and M31 builds | 0 | 120.6 | 1881 | 1883 | 5423 |
+| Final wide and batchInv builds | 0 | 190.0 | 2214 | 2215 | 5005 |
+| Port artifacts | 0 | 30.5 | 1917 | 1919 | 4826 |
+| Port source statements | 0 | 3.4 | 1292 | 1294 | 3968 |
+| Port tamper | 0 | 7.1 | 1507 | 1509 | 2846 |
+| Wide proof | 0 | 6.9 | 1628 | 1685 | 4657 |
+| Array proofs in T | 0 | 5.1 | 1349 | 1408 | 2093 |
+| Array proofs in A | 0 | 17.8 | 2017 | 4937 | 6547 |
+| Tamper in T | 0 | 21.6 | 1992 | 4867 | 6210 |
+| Tamper in tests/straight | 0 | 32.3 | 1679 | 4780 | 6548 |
+| Merkle proofs and tamper | 0 | 14.4 | 2066 | 4095 | 5407 |
+| `make test` | 0 | 18.8 | 768 | 1415 | 4909 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 0 | 576.3 | 3050 | 7345 | 7345 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 489.3 | 2226 | 3979 | 3979 |
+| `make heldout LEAN_NUM_THREADS=3` | 0 | 164.4 | 3028 | 3106 | 3106 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
