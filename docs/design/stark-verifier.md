@@ -3971,6 +3971,30 @@ It also needs to validate local stores and reloaded values, connect
 both refinements to the source and reject tampered certificates.
 Gas and agreement with Solidity are measurements.
 
+### Regression checks and memory
+
+`make test` passed 133 tests. All 18 directories passed `make check`.
+After commit `20b0c7c`, `make rerun` reproduced the tracked artifacts
+byte for byte. `make heldout` covered the six top-level held-out
+Makefiles. The three probes above ran separately. The bar is unchanged.
+
+Sampled RSS in MiB every 0.1 s by `/tmp/adder-dx/e3/watch.pl`,
+with three Lean threads. Group includes descendants and combined
+includes other concurrent jobs. No kill, interruption or memory retry.
+The first row takes column maxima over the ten exploratory runs.
+The five nonzero exits were two reader builds, one Rust build and two
+failed layouts (depth 17 and then back-edge order). One short probe
+finished between samples and was measured again with the full harness.
+
+| Run | Exit | Process | Group | Combined |
+|---|---:|---:|---:|---:|
+| Earlier builds and diagnostics | 5 of 10 failed | 3,451 | 3,455 | 3,455 |
+| Final ROM build, export, diff and cost above | 0 | 3,572 | 3,577 | 3,577 |
+| `make test` | 0 | 794 | 1,403 | 1,894 |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | 0 | 3,004 | 9,111 | 9,111 |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 2,217 | 3,454 | 3,454 |
+| `make heldout LEAN_NUM_THREADS=3` | 0 | 3,031 | 4,896 | 4,896 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
