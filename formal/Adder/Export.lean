@@ -163,6 +163,7 @@ def exportArrayNode : Kernel.Node → Except String String
   | .call f args [] (.word j) => pure s!"wcall {f} {j} {" ".intercalate (args.map toString)}"
   | .call f args aargs out =>
     pure s!"xcall {f} {outText out} {" ".intercalate (args.map toString)} | {" ".intercalate (aargs.map toString)}"
+  | .alit table => pure (" ".intercalate ("alit" :: table.map hexDigits))
   | .anew n v => pure s!"anew {n} {v}"
   | .aset a i v => pure s!"aset {a} {i} {v}"
   | .aite c x y => pure s!"aite {c} {x} {y}"

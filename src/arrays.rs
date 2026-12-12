@@ -1,7 +1,8 @@
 //! Arrays out of a kernel: each array is a stretch of memory, and what
 //! reads and writes one becomes words and the four nodes that touch memory
 //! (`FNode::MLoad`, `MStore`, `Base`, `HashMem`). The rest of the optimizer
-//! sees words alone.
+//! sees words alone. A read-only literal instead becomes a packed code
+//! lookup (`Rom`) with no allocation or loop state.
 //!
 //! An array is its base, a word: the address of its entry 0. Each array of
 //! the kernel lies after the one made before it, the first where the
@@ -758,6 +759,16 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
         for (id, node) in g.nodes.iter().enumerate() {
             let at = match *node {
+                FNode::ALit(t) => {
+                    if left(id) || readers[id].iter().any(|&r| !matches!(g.nodes[r],
+                        FNode::ALen(a) | FNode::AGet(a, _) if a == id as u32)) {
+                        return Err("a literal array is read-only and supports only aget and alen".into());
+                    }
+                    // No region or allocation. The length is also the only
+                    // word needed by an unfurled alen.
+                    u.len[id] = u.word(FNode::Num(U256::from(g.tables[t as usize].len())));
+                    u.len[id]
+                }
                 FNode::ANew(count, value) => {
                     if body.is_some() {
                         return Err("an array made in a turn of a loop or in a function is not laid out".into());
@@ -854,6 +865,15 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         u.store(a, i, v, Some(test), id as u32)
                     } else {
                         return Err("a choice of arrays that is not an array with an entry set or as it was is not laid out".into());
+                    }
+                }
+                FNode::AGet(a, i) if matches!(g.nodes[a as usize], FNode::ALit(_)) => {
+                    let FNode::ALit(t) = g.nodes[a as usize] else { unreachable!() };
+                    if g.tables[t as usize].is_empty() {
+                        u.len[a as usize]
+                    } else {
+                        let test = !found.free[unit].contains(&(id as u32));
+                        u.made(FNode::Rom(t, u.to[i as usize], test), Why::Read(id as u32))
                     }
                 }
                 FNode::AGet(a, i) => {
@@ -999,6 +1019,14 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn a_literal_cannot_be_written_even_by_a_bulk_copy() {
+        for write in ["aset 0 1 1", "acopy 0 1"] {
+            let text = format!("alit 1 2\nU 0\n{write}\naget 2 1\nO 3\n");
+            assert!(matches!(flat(&text), Err(s) if s.contains("read-only")));
+        }
     }
 
     /// n words of the call into an array, and its entry 1 returned.

@@ -88,6 +88,8 @@ pub enum Why {
     MulUp(u32),
     ShrUp(u32),
     Made(u32, bool),
+    Literal(u32),
+    Mask(u32, u32),
     Long(u32, u32),
     Pick(usize, u32, bool),
 }
@@ -286,6 +288,10 @@ impl<'a> Ctx<'a> {
                         self.add(Bound::Le(Side::one(q), Side::num(k)), Why::Num(x, true), vec![]);
                         self.add(Bound::Le(Side::num(k), Side::one(q)), Why::Num(x, false), vec![]);
                     }
+                }
+                FNode::ALit(t) if once(&mut self.tried, 10) => {
+                    let n = self.g.tables[t as usize].len() as u128;
+                    self.add(Bound::Le(Side::num(n), Side::one(Qty::Len(x))), Why::Literal(x), vec![]);
                 }
                 FNode::WVar(j) if Some(j) == self.ctr => {
                     if once(&mut self.tried, 1) {
@@ -613,6 +619,8 @@ fn why_text(why: &Why) -> String {
         Why::AddDown(x, word) => format!("addDown:{x}:{}", uses_text(word)),
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::ShrUp(x) => format!("shrUp:{x}"),
+        Why::Literal(a) => format!("literal:{a}"),
+        Why::Mask(x, m) => format!("mask:{x}:{m}"),
         Why::Made(a, up) => format!("made:{a}:{}", *up as u8),
         Why::Long(a, b) => format!("long:{a}:{b}"),
         Why::Pick(i, x, up) => format!("pick:{i}:{x}:{}", *up as u8),
@@ -820,6 +828,17 @@ impl<'a> Finder<'a> {
             }
             match *node {
                 FNode::AGet(a, x) | FNode::ASet(a, x, _) => {
+                    // Learn masks at the access. Arithmetic far from
+                    // an index need not enter the linear search.
+                    if let FNode::And(p, q) = g.nodes[x as usize] {
+                        for mask in [p, q] {
+                            if let FNode::Num(m) = g.nodes[mask as usize] {
+                                if let Some(k) = small(m) {
+                                    ctx.add(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)), Why::Mask(x, mask), vec![]);
+                                }
+                            }
+                        }
+                    }
                     ctx.refresh();
                     let proof = || ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a)));
                     if let Some(uses) = (if self.fixed { ctx.fixed_index(x, a) } else { None }).or_else(proof) {
@@ -1298,6 +1317,15 @@ mod tests {
     fn found(text: &str) -> Found {
         let parsed = parse(text);
         find(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn a_mask_proves_an_index_only_below_the_literal_length() {
+        for args in ["1 2", "2 1"] {
+            let text = format!("alit 4 3 2 1\nW 4\nU 3\nD {args}\naget 0 3\nO 4\n");
+            assert!(found(&text).free[0].contains(&4));
+            assert!(!found(&text.replace("U 3", "U 4")).free[0].contains(&4));
+        }
     }
 
     /// n words of the call into an array of n entries, entry n less the

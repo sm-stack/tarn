@@ -95,6 +95,10 @@ pub enum FNode {
     AIte(u32, u32, u32),
     /// Array parameter `j` of the body this graph is.
     AVar(u32),
+    /// Immutable words in this graph's table pool.
+    ALit(u32),
+    /// Read table t at i, with a range test unless proved in bounds.
+    Rom(u32, u32, bool),
     /// Entry (second) of the array (first); 0 past its end.
     AGet(u32, u32),
     /// The number of entries of an array.
@@ -193,10 +197,11 @@ impl FNode {
         use FNode::*;
         match *self {
             Input(_) | Const(_) | Var(_) | Loop(..) | Word(_) | Num(_) | Pick(..) => *self,
-            AVar(_) | ALoop(..) | Base(None) => *self,
+            ALit(_) | AVar(_) | ALoop(..) | Base(None) => *self,
             ANew(n, v) => ANew(to(n), to(v)),
             ASet(a, i, v) => ASet(to(a), to(i), to(v)),
             AIte(c, x, y) => AIte(to(c), to(x), to(y)),
+            Rom(t, i, test) => Rom(t, to(i), test),
             AGet(a, i) => AGet(to(a), to(i)),
             ALen(a) => ALen(to(a)),
             ACopy(a, off) => ACopy(to(a), to(off)),
@@ -319,7 +324,7 @@ pub struct FGraph {
     faithful: bool,
     /// The loops `Loop` nodes name.
     pub loops: Vec<LoopSpec>,
-    /// The tables of constants `Pick` nodes name.
+    /// The tables of constants named by Pick and ALit.
     pub tables: Vec<Vec<U256>>,
     /// What `Add`, `Mul`, `Neg` and `OfWord` reduce by: one number for the
     /// kernel and its loop bodies. Nothing here needs it to be prime.
@@ -462,7 +467,7 @@ impl FGraph {
     /// Whether some node is an array, or reads one.
     pub fn has_arrays(&self) -> bool {
         use FNode::*;
-        self.nodes.iter().any(|node| matches!(node, ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | HashArr(..) | ALoop(..) | ACopy(..)))
+        self.nodes.iter().any(|node| matches!(node, ALit(_) | ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | HashArr(..) | ALoop(..) | ACopy(..)))
     }
 
     /// The same graph with equal nodes shared and constants folded, and
@@ -538,8 +543,8 @@ impl FGraph {
                     }
                 }
                 FNode::AVar(_) | FNode::Base(None) => out.node(*node),
-                array @ (FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
-                memory @ (FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
+                array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
+                memory @ (FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
@@ -745,7 +750,7 @@ impl FGraph {
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
                 FNode::Hash(..) | FNode::HashOf(..) | FNode::HashArr(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
-                FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
+                FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
                 FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
                     Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
@@ -973,6 +978,15 @@ pub fn parse(text: &str) -> Parsed {
             "anew" => graph.node(FNode::ANew(at(0), at(1))),
             "aset" => graph.node(FNode::ASet(at(0), at(1), at(2))),
             "aite" => graph.node(FNode::AIte(at(0), at(1), at(2))),
+            "alit" => {
+                assert!(u32::try_from(args.len()).is_ok(), "literal array length");
+                let words = args.iter().map(|x| crate::field::hex(x)).collect();
+                let t = graph.tables.iter().position(|xs| xs == &words).unwrap_or_else(|| {
+                    graph.tables.push(words);
+                    graph.tables.len() - 1
+                });
+                graph.node(FNode::ALit(t as u32))
+            }
             "aget" => graph.node(FNode::AGet(at(0), at(1))),
             "alen" => graph.node(FNode::ALen(at(0))),
             "acopy" => graph.node(FNode::ACopy(at(0), at(1))),
@@ -1108,6 +1122,11 @@ impl FGraph {
                 FNode::ANew(n, v) => format!("anew {n} {v}\n"),
                 FNode::ASet(a, i, v) => format!("aset {a} {i} {v}\n"),
                 FNode::AIte(c, x, y) => format!("aite {c} {x} {y}\n"),
+                FNode::ALit(t) => {
+                    let words = self.tables[t as usize].iter().map(|x| format!(" {x:x}")).collect::<String>();
+                    format!("alit{words}\n")
+                }
+                FNode::Rom(t, i, test) => format!("rom {t} {i} {}\n", test as u8),
                 FNode::AGet(a, i) => format!("aget {a} {i}\n"),
                 FNode::ALen(a) => format!("alen {a}\n"),
                 FNode::ACopy(a, off) => format!("acopy {a} {off}\n"),

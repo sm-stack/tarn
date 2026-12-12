@@ -102,6 +102,16 @@ impl Shared {
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
         let arrays = source.has_arrays() || bodies.iter().any(|body| body.graph.has_arrays());
+        // Reject writes before tidy can eliminate an unused version.
+        for g in std::iter::once(source).chain(bodies.iter().map(|b| &b.graph)) {
+            for node in &g.nodes {
+                if let FNode::ASet(a, ..) | FNode::ACopy(a, _) = *node {
+                    if matches!(g.nodes[a as usize], FNode::ALit(_)) {
+                        return Err("a literal array is read-only".into());
+                    }
+                }
+            }
+        }
         // The shared copy is put in order from what the kernel needs of
         // it: where each node went, and where `roots` went, the first
         // `asked` of them a turn's requirements.
@@ -378,6 +388,7 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
                 node.push(results[&l] + j);
                 continue;
             }
+            LOp::Rom(t, i, test, _) => format!("rom {t} {} {}", n(i), test as u8),
             // The table is read by the turns left, the parameter after the state.
             LOp::Pick(t, mask) => {
                 let table: Vec<String> = low.tables[t as usize].iter().map(|entry| format!("{entry:x}")).collect();
@@ -589,7 +600,7 @@ impl Side<'_> {
             let Some(ops) = ops_of.get(&self.to[s as usize]) else { continue };
             for &i in ops {
                 let (w, bound) = (self.node[i as usize], low.bound[i as usize]);
-                let array = matches!(source, FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
+                let array = matches!(source, FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
                 let entry = if array {
                     cert.emit(format!("{w} arr {s} |"))
                 } else if let Some((kept, gone)) = self.folded_into(s) {

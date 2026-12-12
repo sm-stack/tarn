@@ -71,6 +71,8 @@ pub enum LOp {
     /// The entry of this table (first) of the body at the turns left, within
     /// the mask (second): read from memory, where the table is copied.
     Pick(u32, u32),
+    /// Table, index, range check and relocation number at layout.
+    Rom(u32, u32, bool, usize),
     /// The calldata word at the offset this word is.
     Read(u32),
     /// The length of the call's data, and the value sent with it.
@@ -161,7 +163,7 @@ impl LOp {
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
             LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
             LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
-            LOp::MLoad(a) => vec![(a, true)],
+            LOp::Rom(_, a, ..) | LOp::MLoad(a) => vec![(a, true)],
             LOp::MStore(a, v, base) => vec![(a, true), (v, true), (base, true)],
             LOp::Base(end) => end.map(|end| (end, true)).into_iter().collect(),
             LOp::HashMem(a, len) => vec![(a, true), (len, true)],
@@ -222,6 +224,7 @@ impl LOp {
                 LOp::Hash(count, words)
             }
             LOp::Sel(..) => LOp::Sel(to[0], to[1], to[2]),
+            LOp::Rom(t, _, test, off) => LOp::Rom(t, to[0], test, off),
             LOp::MLoad(_) => LOp::MLoad(to[0]),
             LOp::MStore(..) => LOp::MStore(to[0], to[1], to[2]),
             LOp::Base(Some(_)) => LOp::Base(Some(to[0])),
@@ -333,6 +336,7 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::WExp(..) => 60,
         // DUP, mask, AND, shift, SHL, base, ADD, MLOAD.
         LOp::Pick(..) => 24,
+        LOp::Rom(_, _, test, _) => 39 + if *test { 25 } else { 0 },
         LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
         // And 3 a word, which the call gives.
         LOp::CdCopy(..) => 3,
@@ -595,12 +599,13 @@ fn lower_graph(
             FNode::SMod(a, b) => (LOp::SMod(a, b), U256::MAX, true),
             FNode::SLt(a, b) => (LOp::SLt(a, b), U256::MAX, true),
             FNode::WExp(a, b) => (LOp::WExp(a, b), U256::MAX, true),
+            FNode::Rom(t, i, test) => (LOp::Rom(t, i, test, 0), U256::MAX, true),
             FNode::MLoad(a) => (LOp::MLoad(a), U256::MAX, true),
             FNode::MStore(a, v, base) => (LOp::MStore(a, v, base), U256::MAX, true),
             FNode::Base(end) => (LOp::Base(end), U256::MAX, true),
             FNode::HashMem(a, len) => (LOp::HashMem(a, len), U256::MAX, true),
             FNode::CdCopy(off, len, base) => (LOp::CdCopy(off, len, base), U256::MAX, true),
-            FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..) => {
+            FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..) => {
                 panic!("an array is memory before it is lowered (`arrays::flatten`)")
             }
             FNode::Add(a, b) => {

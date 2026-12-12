@@ -3863,6 +3863,114 @@ times and takes the maximum in each memory column.
 | `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 489.3 | 2226 | 3979 | 3979 |
 | `make heldout LEAN_NUM_THREADS=3` | 0 | 164.4 | 3028 | 3106 | 3106 |
 
+## Literal arrays through execution (e-3a), 2026-12-12
+
+This checkpoint proves the source-to-kernel step for five functions.
+All five `outcome` theorems report `[propext, Quot.sound]`. The code
+after export is experimental. There is no `Runs` theorem or ROM tamper
+suite for these builds. The four files `Lang.lean`, `Plain.lean`,
+`Evm.lean` and `Check.lean` are unchanged.
+
+### Representation and layout
+
+A closed `Array Nat` such as a literal or a named definition has an
+`AOp.alit` binding. The reader checks that the length fits in 32 bits
+and each element fits in a word. The proof of `acomp_ok` relates the
+array to the list in the existing `Kernel.Node.alit`. Bindings with
+the same contents in scope share a variable. A turn rebinds an outer
+literal by value, without a mutable region or another state slot.
+Writes are rejected. The supported operations on these bindings are
+`aget` and `alen`. An exported `alit` line holds hex words in order.
+
+The default simplifier folds lengths and reads at literal indices.
+An index too large even for the host's usize gives zero. In the
+flattened graph `rom t i test` reads an immutable table. The search
+uses the table length and, at an access, an upper bound from either
+literal operand of AND. It also uses existing bounds on loop indices.
+A test flag of zero records that the optimizer found a bound.
+The flag is a proposal pending proof.
+
+The linker packs each entry big-endian in the smallest power of two
+bytes that fits every entry. It shares packed bytes across bodies and
+entry points. CODECOPY reads one entry into a dedicated word after
+word zero and hash scratch. MLOAD and, for narrow entries, SHR discard
+any old low bytes. With a guard, LT gives a bit that multiplies the
+index **before** the shift and addition and the answer **after** the
+read. Even an index near the word modulus cannot wrap into the code.
+An empty table needs no read. As for Pick, a zero suffix can be left
+to CODECOPY's padding.
+
+The first layout of the large turn failed at depth 17. On a ROM
+layout failure of this kind the scheduler retries with local slots
+and one layout. Simple counted turns may evict words to memory within
+a straight stretch, reloading live values before its edge. A permutation
+of reachable SWAPs restores the back edge. No spill is kept across a
+turn. The final layout checks for overlap with the first array.
+
+### Measurements
+
+Mean execution gas from revm, excluding intrinsic gas. Both diff and
+cost agreed on every call below. These are isolated functions. The
+last row loses in both size and gas. No whole-verifier estimate
+follows from these numbers.
+
+| Function | Calls | Bytes Adder / solc | Gas Adder / solc | Ratio | Packed bytes before zero trimming |
+|---|---:|---:|---:|---:|---:|
+| tariff | 5,000 | 52 / 223 | 93 / 438 | 0.212 | 8 |
+| score | 5,144 | 140 / 301 | 507 / 704 | 0.720 | 12 |
+| tableMay | 256 | 1,083 / 1,204 | 121 / 541 | 0.224 | 1,024 |
+| rcTable | 256 | 601 / 862 | 67 / 545 | 0.123 | 568 |
+| linearPart | 130 | 4,638 / 2,635 | 99,748 / 83,181 | 1.199 | 568 |
+
+`make -C tests/array rom`, also run by `check`, builds the first two
+from `formal/Rom.lean` under that directory. It checks the axiom
+lists, runs the default optimizer, inspects the IR and runs
+`evmrun diff` and `evmrun cost` against the local baselines (solc
+0.8.34, via IR, 500 runs, Osaka). Score adds 144 edge cases to the
+5,000 random calls, including a window wrapping back to zero. Only
+the rates of tariff appear in the code. Its fixed fees include an
+out-of-bounds read. Score uses the same table in and outside the
+loop with and without a range check. Outputs stay in `out/`.
+
+For the last three rows the local harness lives beside the read-only
+port. From the repository root with the release tools built:
+
+```sh
+export ROOT=$PWD H=$PWD/.context/heldout/stwo/e3 P=$PWD/.context/heldout/stwo/port
+export LEAN_NUM_THREADS=3
+sh "$H/prepare.sh"
+sh "$H/probe.sh" tableMay rcTable linearPart
+for k in tableMay rcTable linearPart; do
+  target/release/adder lean "$H/$k.graph" "$H" "$k"
+  grep '^rom ' "$H/$k.ir"
+done
+sh "$H/measure.sh" tableMay rcTable linearPart
+perl "$H/packed.pl" tests/array/out/tariff tests/array/out/score "$H/tableMay" "$H/rcTable" "$H/linearPart"
+```
+
+The harness imports the port's built Probes, prints axioms and
+exports 8, 6 and 1,382 lines respectively (`wc -l`). Solidity
+adapters use the project's generator table, round constant loader
+and transition evaluator (solc 0.8.36, via IR, 500 runs, Cancun).
+Each accepts the same raw input as its kernel without selector
+dispatch. The runner uses `diff K.base.hex K.hex 0 0 00000000 in:FILE`
+and `cost K.hex K.gas 0 0 00000000 in:FILE`. The masked file exercises
+every seven-bit index with all higher bits clear and set. The other
+file has zero, all maximum canonical lanes and 128 deterministic
+samples with separately generated words. The last kernel has seven
+unchecked reads of one 142-entry literal. The packed byte check
+allows for the final zero byte omitted from tableMay.
+
+### Remaining proof work
+
+The reader theorem does not verify constant folding, the new
+`literal` and `mask` reasons, the layout or the emitted instructions.
+The next step needs to check packed bytes once per table and refer
+to that evidence at each lookup, including the out-of-range case.
+It also needs to validate local stores and reloaded values, connect
+both refinements to the source and reject tampered certificates.
+Gas and agreement with Solidity are measurements.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this

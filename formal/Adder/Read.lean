@@ -81,13 +81,14 @@ is made by `Array.replicate n 0`, which the code's checker follows only
 after `if n ≥ 2 ^ 32 then throw []`, read by `a[i]!` and `a.size`,
 written by `a := a.set! i v`, and hashed by
 `keccakBytes cd (arrBytes a 0 a.size 32)`; it may be a state of a `for`,
-and an argument and a result of a `@[plain_fn]` function. Every
-array that stands is carried by each loop and through each call, since
+and an argument and a result of a `@[plain_fn]` function. A closed
+literal array is read by value and shared within its scope. It has
+no mutable state to carry. Every other array that stands is carried by each loop and through each call, since
 the checker of the code forgets one that a loop or a call does not take.
 A `for` over `[0:8]`, its count written out, is read like one over
 `[0:n]`, and `keccakOf` like anywhere.
 Not read of such a function: field arithmetic,
-Nat's arithmetic but the `i` of a `for`, a new array in a loop or a
+Nat's arithmetic but the `i` of a `for`, a new mutable array in a loop or a
 function, a `throw` in a function another calls, in a `for` on a side
 of an `if`, or as all a side of an `if` does after it binds, a call in
 a side of an `if`, an array a function takes and does not return, and
@@ -358,6 +359,10 @@ structure Reading where
       by a loop and through a function that is not given it, so that
       what follows finds it where it lies. -/
   live : Array Nat := #[]
+  -- Literal bindings are local to a unit. An outer alias can be read
+  -- again in a turn without carrying a mutable region through the loop.
+  tables : Array (List Nat × Expr) := #[]
+  literals : Std.HashMap MVarId (List Nat) := {}
   /-- The turn being read reads its `for`'s `i`. -/
   indexed : Bool := false
   /-- The functions kept, of a function that keeps arrays, in the order
@@ -909,7 +914,7 @@ partial def sideOf (env : Array Expr) (e : Expr) (through : Bool := false) :
       outs := outs.push atom
   else refuse v "a side of an `if` of a `do` function raises, returns, or goes on with the rest of the function"
   let inner ← get
-  set { inner with items := outer.items, stops := outer.stops }
+  set { inner with items := outer.items, stops := outer.stops, tables := outer.tables }
   return (inner.items, raised, rest, outs, turn)
 
 /-- An `if` of a `do` function by a test not known, `args` being those of
@@ -1302,11 +1307,22 @@ partial def wbind (o : Expr) : ReadM Expr := do
 
 /-- An array the function keeps, as what stands for it: one bound before,
     a new one (`Array.replicate`), or one with an entry set (`set!`),
-    under a new binding. In a loop's body, one from outside is taken
-    along. -/
+    under a new binding. A loop takes an outer array along, except
+    for a literal, which gets a local binding by value. -/
 partial def arrv (env : Array Expr) (e : Expr) : ReadM Expr := do
   let v ← head env e
+  let literal (xs : List Nat) : ReadM Expr := do
+    if let some (_, a) := (← get).tables.find? (fun t => t.1 == xs) then return a
+    unless xs.length < 2^32 && xs.all (· < 2^256) do
+      refuse v "a literal array has fewer than 2^32 entries, each below 2^256"
+    let o := mkApp (mkConst ``AOp.alit) (← mkListLit (mkConst ``Nat) (xs.map mkRawNatLit))
+    let d := (← get).depth
+    let a ← newArr d
+    modify fun s => { s with items := s.items.push (.aop o), depth := d + 1,
+                             live := s.live.erase d, tables := s.tables.push (xs, a), literals := s.literals.insert a.mvarId! xs }
+    return a
   if let .mvar m := v then
+    if let some xs := (← get).literals[m]? then return ← literal xs
     let some (j, level) := (← get).aatoms[m]? | refuse v "it is not an array the function keeps"
     if level == (← get).level then return v
     let at_ ← match (← get).acarried.idxOf? j with
@@ -1322,12 +1338,20 @@ partial def arrv (env : Array Expr) (e : Expr) : ReadM Expr := do
     let x := (← nat #[] (v.getArg! 2)).1
     return ← bound (mkApp2 (mkConst ``AOp.anew) n x)
   if v.isAppOfArity ``Array.set! 4 then
-    let a ← arrNo #[] (v.getArg! 1)
+    let base ← arrv #[] (v.getArg! 1)
+    if base.isMVar && (← get).literals.contains base.mvarId! then
+      refuse v "a literal array is read-only"
+    let a ← arrNo #[] base
     let i := (← nat #[] (v.getArg! 2)).1
     let x := (← nat #[] (v.getArg! 3)).1
     modify fun s => { s with live := s.live.filter fun j => some j != varNo? a }
     return ← bound (mkApp3 (mkConst ``AOp.aset) a i x)
-  refuse v "an array is `Array.replicate n v`, `a.set! i v`, or one bound before"
+  if known v then
+    let xs ←
+      try unsafe evalExpr (Array Nat) (mkApp (mkConst ``Array [0]) (mkConst ``Nat)) v
+      catch _ => refuse v "it is not a constant array of words"
+    return ← literal xs.toList
+  refuse v "an array is a literal, `Array.replicate n v`, `a.set! i v`, or one bound before"
 
 /-- The variable an array is, marked. -/
 partial def arrNo (env : Array Expr) (e : Expr) : ReadM Expr := do
@@ -1366,7 +1390,7 @@ partial def aloop (env : Array Expr) (args : Array Expr) (raised : Expr) : ReadM
   -- the code keeps what it knows of a region through a loop only so.
   let kept := outer.live.filter fun j => !starts.any fun v => v.isAppOf ``Val.a && varNo? v.appArg! == some j
   set { outer with items := #[], depth := k, level := 1, side := false, carried := #[], acarried := kept, chosen := #[],
-                   stops := none, counts := some count, exits := true, indexed := false, live := #[] }
+                   stops := none, counts := some count, exits := true, indexed := false, live := #[], tables := #[] }
   let mut state := #[]
   for i in [:k] do
     state := state.push (← if ks[i]! then newArr i else newAtom (mkApp (mkConst ``E.var) (mkRawNatLit i)) false)
@@ -1518,7 +1542,7 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
     | none =>
       let outer ← get
       set { outer with items := #[], depth := pks.size, level := 0, side := false, carried := #[], acarried := #[],
-                       chosen := #[], stops := none, counts := none, exits := false, indexed := false, live := #[] }
+                       chosen := #[], stops := none, counts := none, exits := false, indexed := false, live := #[], tables := #[] }
       let mut params := #[]
       let mut j := 0
       for i in [:takes.size] do
@@ -2239,7 +2263,8 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
     let some (.defnInfo info) := env.find? c | return (false, met)
     let mut met := met
     for used in info.value.getUsedConstants do
-      if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes then
+      if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
+          used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
       if met.contains used || !ours used then continue
       met := met.push used

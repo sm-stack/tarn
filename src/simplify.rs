@@ -107,6 +107,16 @@ fn unreduced(g: &FGraph, x: u32, m: u32) -> u32 {
 fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool) -> Option<u32> {
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
     match node {
+        ALen(a) => {
+            let ALit(t) = g.nodes[a as usize] else { return None };
+            Some(g.node(Num(U256::from(g.tables[t as usize].len()))))
+        }
+        AGet(a, i) => {
+            let ALit(t) = g.nodes[a as usize] else { return None };
+            let k = literal(g, i)?;
+            let value = usize::try_from(k).ok().and_then(|k| g.tables[t as usize].get(k)).copied().unwrap_or_default();
+            Some(g.node(Num(value)))
+        }
         // copyBodyOk expects an explicit base even at calldata offset zero.
         WAdd(a, b) if index && is(a, 0) && matches!(g.nodes[b as usize], WMul(c, _) if is(c, 32)) => None,
         WAdd(a, b) if is(a, 0) => Some(b),
@@ -179,6 +189,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
         }
     }
     let mut g = FGraph::over(source.modulus);
+    g.tables = source.tables.clone();
     let mut to = Vec::new();
     let mut seen = Vec::new();
     let mut changed = false;
@@ -201,7 +212,6 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
     if unpack && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
         return unit(source, roots, false);
     }
-    g.tables = std::mem::take(&mut source.tables);
     *source = g;
     to
 }
@@ -257,6 +267,15 @@ pub fn rewrite(source: &mut Parsed) -> String {
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn literal_size_and_reads_fold_without_truncating_large_indices() {
+        let mut p = parse(&format!("alit b c\nalen 0\nU 1\naget 0 2\nU 2\naget 0 4\nU {:x}\naget 0 6\nO 1 3 5 7\n", U256::MAX));
+        assert!(!rewrite(&mut p).is_empty());
+        for (&x, n) in p.outputs.iter().zip([2, 12, 0, 0]) {
+            assert_eq!(p.graph.nodes[x as usize], Num(U256::from(n)));
+        }
+    }
 
     // Compare every intermediate, including nodes no end still reads.
     fn checked(text: &str) -> (FGraph, Vec<u32>) {

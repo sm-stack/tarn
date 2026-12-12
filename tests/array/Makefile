@@ -80,7 +80,7 @@ TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost
+check: lean tamper diff cost rom
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -151,3 +151,22 @@ proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Arr.Functions
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
+
+# Literal arrays, through the reader proof and differential execution.
+# Keep these builds outside artifacts until the ROM rule is proved.
+.PHONY: rom
+rom: tools
+	cd $(ROOT)/formal && lake build Adder.Read Adder.Export
+	mkdir -p out
+	cd formal && for k in tariff score; do lake env lean --run Rom.lean $$k > ../out/$$k.graph || { cat ../out/$$k.graph; exit 1; }; done
+	for k in tariff score; do $(ADDER) lean out/$$k.graph out $$k || exit 1; done
+	grep -q 'mask:.*literal:\|literal:.*mask:' out/tariff.facts
+	test "$$(grep -c '^rom ' out/tariff.ir)" = 1
+	test -s out/tariff.rewrite
+	grep -q '^rom .* 0$$' out/score.ir
+	grep -q '^rom .* 1$$' out/score.ir
+	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json out/tariff.hex 1 5000 16b51928
+	$(EVMRUN) cost out/tariff.hex out/tariff.gas 1 5000 16b51928
+	perl -e 'for my $$i (0..8) { for (0..7) { printf "%064x%064x\n", $$i, $$_; print "f"x62, sprintf("%02x%064x\n", 255-$$i, $$_) } }' > out/windows.txt
+	$(EVMRUN) diff baseline/out-r500/Rom.sol/Score.json out/score.hex 2 5000 b445e7a1 in:out/windows.txt
+	$(EVMRUN) cost out/score.hex out/score.gas 2 5000 b445e7a1 in:out/windows.txt

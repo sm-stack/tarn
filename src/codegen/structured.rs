@@ -101,6 +101,9 @@ pub struct Structured {
     /// Places in `code` holding a two-byte code offset of a table, and the
     /// table's offset in `data`.
     pub refs: Vec<(usize, usize)>,
+    /// Packed literals and the PUSH2 sites referring to each. Deduplicate
+    /// once more across the entry points of a contract at link time.
+    rom: Vec<(Vec<u8>, Vec<usize>)>,
     /// Modelled gas of one turn of each loop, its test included; and for each
     /// operation of a turn that may be moved, the first and the last place
     /// it may take.
@@ -149,7 +152,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::HashMem(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::HashMem(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -467,6 +470,20 @@ pub fn link(mut code: Vec<u8>, parts: &[(usize, &Structured)]) -> Vec<u8> {
         }
         data_at += part.data.len();
         data.extend(&part.data);
+    }
+    let mut packed = HashMap::new();
+    for &(start, part) in parts {
+        for (bytes, sites) in &part.rom {
+            if sites.is_empty() { continue; }
+            let target = packed.entry(bytes).or_insert_with(|| {
+                let target = u16::try_from(code.len() + data.len()).expect("literal array offset exceeds PUSH2");
+                data.extend(bytes);
+                target.to_be_bytes()
+            });
+            for &at in sites {
+                code[start + at..start + at + 2].copy_from_slice(target);
+            }
+        }
     }
     while data.last() == Some(&0) {
         data.pop();
@@ -888,6 +905,27 @@ struct Came {
     apart: (usize, usize),
 }
 
+/// After reloading live slots in a turn, its permutation can exceed
+/// the bounded search. Put each slot in place via the top of the stack.
+fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    if stack.len() != target.len() { return None; }
+    let mut stack = stack.to_vec();
+    let mut bytes = vec![];
+    for (i, &v) in target.iter().enumerate() {
+        if stack[i] == v { continue; }
+        let top = stack.len() - 1;
+        if top - i > 16 { return None; }
+        let j = i + stack[i..].iter().rposition(|&x| x == v)?;
+        for at in [j, i] {
+            if at != top {
+                bytes.push(0x8f + (top - at) as u8);
+                stack.swap(top, at);
+            }
+        }
+    }
+    Some((stack, 3 * bytes.len() as u32, bytes))
+}
+
 fn instructions(bytes: &[u8]) -> usize {
     let (mut at, mut count) = (0, 0);
     while at < bytes.len() {
@@ -1102,6 +1140,35 @@ impl<'a> Emitter<'a> {
         self.steps = 0;
     }
 
+    /// A spill in a straight stretch of a counted loop is local to
+    /// that stretch. Bring every surviving word back before the next
+    /// edge, including the back edge. No memory fact crosses a join.
+    fn segment(&mut self, ops: &[Op], stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool) -> Result<Vec<State>, String> {
+        let opt = if self.in_body { &self.body_opt } else { self.opt };
+        // At loop entry the last op renames its operands in place.
+        // They are physically still above the scheduler's visible stack.
+        let opt = &Options { places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
+        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top };
+        let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
+        if opt.places > 0 && !self.low.loops.is_empty() {
+            for state in &mut beam {
+                let (mut stack, cost, mut bytes) = cleared(&state.stack, need);
+                state.cost += cost;
+                for (v, slot) in state.mem.drain(..) {
+                    if !stack.contains(&v) {
+                        bytes.extend(push_bytes(U256::from(opt.kept_from + 32 * slot as usize)));
+                        bytes.push(0x51);
+                        state.cost += 6;
+                        stack.push(v);
+                    }
+                }
+                state.stack = stack;
+                state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
+            }
+        }
+        Ok(beam)
+    }
+
     /// Schedule `ops` from `at` and append the cheapest result.
     fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, String> {
         self.run_with(ops, at, need, false)
@@ -1112,8 +1179,7 @@ impl<'a> Emitter<'a> {
         if ops.is_empty() {
             return Ok(at);
         }
-        let opt = if self.in_body { &self.body_opt } else { self.opt };
-        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top }], need, self.p, opt, tidy)?;
+        let beam = self.segment(ops, at.stack, need, tidy)?;
         let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         (self.mem, self.mem_top) = (best.mem.clone(), best.top);
         self.append(best);
@@ -1127,13 +1193,17 @@ impl<'a> Emitter<'a> {
         if ops.is_empty() {
             return self.settle(at, need, done, toward);
         }
-        let opt = if self.in_body { &self.body_opt } else { self.opt };
-        let beam = run_with(ops, vec![State { stack: at.stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top }], need, self.p, opt, false)?;
+        let beam = self.segment(ops, at.stack, need, false)?;
         // The cheapest before goes first and stays unless another is cheaper there.
         let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
         for state in std::iter::once(first).chain(&beam) {
-            let Some((stack, cost, bytes)) = self.dropping_first(&state.stack, need, &done, toward) else { continue };
+            let route = if self.in_body && self.body_opt.places > 0 {
+                toward.and_then(|target| restore_order(&state.stack, target)).filter(|(stack, ..)| done(stack))
+            } else {
+                self.dropping_first(&state.stack, need, &done, toward)
+            };
+            let Some((stack, cost, bytes)) = route else { continue };
             if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
                 best = Some((state.cost + cost, state, stack, bytes));
             }
@@ -1366,6 +1436,7 @@ impl<'a> Emitter<'a> {
         // Each table of the body into memory: its words up to the mask, entry 0 first.
         let mut copied = 0;
         for (t, &(place, words)) in self.tables[l].clone().iter().enumerate() {
+            if words == 0 { continue; }
             let table = &self.low.loops[l].body.tables[t];
             self.code.extend(push2(32 * words));
             self.code.push(0x61);
@@ -1508,7 +1579,10 @@ impl<'a> Emitter<'a> {
             }
             self.in_body = true;
             let back = layout(&ids.out, ids.ctr2);
-            let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), None);
+            let before_names = (self.body_opt.places > 0).then(|| back.iter().map(|v|
+                named.iter().find_map(|(x, y)| (y == v).then_some(*x)).unwrap_or(*v)).collect::<Vec<_>>());
+            let toward = before_names.as_deref();
+            let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
             let turned = turned?;
             self.cut("BODY");
@@ -2389,17 +2463,94 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
         return Err("a kernel that keeps arrays and hashes two words a bit puts in order is not laid out: they would be stored where a read past an array's end finds zero".into());
     }
+    if any_op(low, &|op| matches!(op, LOp::Rom(..))) {
+        let mut placed = low.clone();
+        let mut data = Vec::new();
+        place_rom(&mut placed, &mut HashMap::new(), &mut data)?;
+        let scratch = 32 * (1 + low.scratch());
+        if scratch > u16::MAX as usize {
+            return Err("literal array scratch is beyond PUSH2".into());
+        }
+        let opt = &Options { rom_scratch: scratch, ..*opt };
+        let mut built = emit_arrays(&placed, places, opt, base).or_else(|why| {
+            if opt.places != 0 || !why.contains("no stack arrangement") { return Err(why); }
+            // Retry a deep turn with local slots, leaving room for the
+            // next instruction's operands and using just one layout.
+            let local = Options { places: 13, beam: opt.beam.min(3), shapes: false, ..*opt };
+            let mut built = emit_arrays(&placed, places, &local, base)?;
+            built.notes.push(format!("local memory after {why}"));
+            Ok(built)
+        })?;
+        link_rom(&mut built, data, base)?;
+        return Ok(built);
+    }
+    emit_arrays(low, places, opt, base)
+}
+
+/// Assign temporary table numbers only to reads that survive lowering. The
+/// same table in two functions or turns shares one packed byte string.
+fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usize>, data: &mut Vec<Vec<u8>>) -> Result<(), String> {
+    for op in &mut low.ops {
+        if let LOp::Rom(t, _, _, off) = op {
+            let table = &low.tables[*t as usize];
+            if let Some(&at) = offsets.get(table) {
+                *off = at;
+                continue;
+            }
+            let width = rom_width(table);
+            if table.len() > 65536 / width || data.len() > u16::MAX as usize {
+                return Err("literal array data is beyond PUSH2".into());
+            }
+            *off = data.len();
+            offsets.insert(table.clone(), *off);
+            let mut bytes = Vec::with_capacity(width * table.len());
+            for word in table {
+                bytes.extend_from_slice(&word.to_be_bytes::<32>()[32 - width..]);
+            }
+            data.push(bytes);
+        }
+    }
+    for lp in &mut low.loops {
+        place_rom(&mut lp.body, offsets, data)?;
+    }
+    Ok(())
+}
+
+/// Recover relocation sites after scheduling, at instruction boundaries
+/// only. The other CODECOPY (Pick) takes three consecutive PUSH2s.
+fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(), String> {
+    let code = &built.code;
+    if base + code.len() + built.data.len() + data.iter().map(Vec::len).sum::<usize>() > 65536 {
+        return Err("literal array layout is beyond PUSH2".into());
+    }
+    built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect();
+    let mut at = 0;
+    while at < code.len() {
+        if let [0x61, hi, lo, 0x01, 0x60, _, 0x90, 0x61, _, _, 0x39, ..] = code[at..] {
+            let off = u16::from_be_bytes([hi, lo]) as usize;
+            let (_, sites) = built.rom.get_mut(off).ok_or("invalid literal array relocation")?;
+            sites.push(at + 1);
+        }
+        at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
+    }
+    Ok(())
+}
+
+fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
     // Where its own memory ends is asked of a build with one layout of
     // each loop: a layout moves the stack and no word of memory. Where
     // the build with every layout does end elsewhere, it is asked again
     // of that one.
-    let ends = |built: &Structured| built.top.max(built.memory_end).max(32).div_ceil(32) * 32;
+    let ends = |built: &Structured| built.top.max(built.memory_end).max(opt.rom_scratch + 32).div_ceil(32) * 32;
     let whole = |from: usize| emit_whole(low, places, &Options { array_base: from, ..*opt }, base);
     let mut from = ends(&emit_whole(low, places, &Options { array_base: 1 << 15, shapes: false, ..*opt }, base)?);
     let mut built = whole(from)?;
     if opt.shapes && ends(&built) != from {
         from = ends(&whole(1 << 15)?);
         built = whole(from)?;
+    }
+    if ends(&built) > from {
+        return Err("scratch memory overlaps the first array".into());
     }
     built.grows = true;
     // Where the first array lies: the checker lays its regions from there.
@@ -2466,7 +2617,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
     // what the function writes, and the checker holds it to that.
     let mut memory = 32 * low.outputs.len().max(low.scratch_without(&fed));
     if opt.array_base > 0 {
-        memory = memory.max(32 * (low.scratch_without(&fed) + 1));
+        memory = memory.max(opt.rom_scratch + 32).max(32 * (low.scratch_without(&fed) + 1));
     }
     let mut notes: Vec<String> = Vec::new();
     for (&number, &(body, inside, args)) in &found {
@@ -2474,6 +2625,7 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         let built = emit_unit(body, inside, opt, 0, Some((args, &lens)), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
         // What it may write: where it and what it calls hash, and its tables.
         let mut writes = vec![(0, 32 * body.scratch()), (memory, built.memory_end)];
+        if opt.rom_scratch != 0 { writes.push((opt.rom_scratch, opt.rom_scratch + 32)); }
         writes.extend(body.loops.iter().zip(&inside.number).filter(|(lp, _)| lp.count.is_none()).flat_map(|(_, n)| functions.get(n).map(|f| f.writes.clone()).unwrap_or_default()));
         memory = built.memory_end;
         notes.extend(built.notes.iter().map(|note| format!("function {number} {note}")));
@@ -3623,7 +3775,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     }
     // What is kept in memory starts after the words returned, and after
     // those a hash is taken from.
-    let kept_from = low.outputs.len().max(low.scratch_without(&fed) + usize::from(opt.array_base > 0));
+    let kept_from = low.outputs.len().max(if opt.rom_scratch == 0 { 0 } else { opt.rom_scratch / 32 + 1 }).max(low.scratch_without(&fed) + usize::from(opt.array_base > 0));
     // The hashes calls write into come first in this code's own memory.
     let fed_top = b.feed(feeds, memory.max(32 * kept_from));
     // A kernel with a table has no such value.
@@ -3631,10 +3783,13 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         b.spilled.insert(id, 32 * (kept_from + i));
     }
     // And what the scheduler sends there as it goes, after those.
-    // Only in a straight line: nothing says yet that such a value is
-    // still there after a branch, a loop or a call.
+    // Keep slots across instructions in a straight line only. A simple
+    // counted turn can also use local slots: segment restores them.
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
-    let opt = &Options { kept_from: 32 * (kept_from + spill.len()), places: if straight { opt.places } else { 0 }, ..*opt };
+    let counted = opt.array_base > 0 && functions.is_empty() && !low.loops.is_empty() && function.is_none() && turn.is_none() && low.requires.is_empty()
+        && !any_op(low, &|op| matches!(op, LOp::Ite(..) | LOp::Pick(..)))
+        && low.loops.iter().all(|lp| lp.count.is_some() && lp.body.loops.is_empty() && lp.body.requires.is_empty() && lp.body.stop_at.is_none());
+    let opt = &Options { kept_from: 32 * (kept_from + spill.len()), places: if straight || counted { opt.places } else { 0 }, ..*opt };
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
     // or of every `Ite` laid out as one branch with it (`grouped`). A node
@@ -4239,7 +4394,8 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             let kept = if spill.is_empty() && e.mem_top == 0 { 0 } else { 32 * (kept_from + spill.len() + e.mem_top as usize) };
             let fed_end = if fed.is_empty() { 0 } else { fed_top };
             let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
-            let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(fed_end).max(tables);
+            let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(fed_end).max(tables)
+                .max(if opt.rom_scratch == 0 { 0 } else { opt.rom_scratch + 32 });
             // The length and the offset pushed, the first a PUSH0 where
             // nothing is returned.
             let end = if low.outputs.is_empty() { 4 } else { 5 };
@@ -4305,7 +4461,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             mark => (at, mark),
         })
         .collect();
-    Ok(Laid::Whole(Structured { notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
+    Ok(Laid::Whole(Structured { rom: Vec::new(), notes: Vec::new(), gas_at, code: e.code, gas, plan: e.plan, data: e.data, refs: e.refs, turns: e.turns, places: e.loops.iter().map(|ids| ids.ranges()).collect(), paths: e.paths, jumps, calls: e.calls, memory_end: memory_top, table_end, loops_at: e.loops_at, marks, memory, trace: e.trace.pop().expect("the kernel's steps"), top: highest, grows: false, scores: e.scores }))
 }
 
 #[cfg(test)]
@@ -4494,6 +4650,57 @@ mod tests {
             at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
         }
         count
+    }
+
+    #[test]
+    fn literal_reads_copy_one_big_endian_entry_at_each_width() {
+        for width in [1usize, 2, 4, 8, 16, 32] {
+            // One byte more than the preceding width forces rounding up.
+            let last = (U256::ONE << (4 * width)) | U256::ONE;
+            let (_, _, built) = laid(&format!("W 4\nalit 1 {last:x}\naget 1 0\nO 2\n"));
+            let code = built.linked();
+            let data = &code[built.code.len()..];
+            assert_eq!(data.len(), 2 * width);
+            assert_eq!(&data[..width], &U256::ONE.to_be_bytes::<32>()[32 - width..]);
+            assert_eq!(&data[width..], &last.to_be_bytes::<32>()[32 - width..]);
+            assert_eq!(count_of(&built.code, 0x39), 1);
+            assert_eq!(count_of(&built.code, 0x10), 1);
+            assert_eq!(count_of(&built.code, 0x1c), usize::from(width != 32));
+        }
+    }
+
+    #[test]
+    fn selector_entries_share_a_literal_and_both_read_from_after_the_code() {
+        let (_, _, part) = laid("W 4\nalit 1 2\nU 1\nD 2 0\naget 1 3\nO 4\n");
+        assert_eq!(count_of(&part.code, 0x10), 0);
+        let n = part.code.len();
+        let both = link(part.code.repeat(2), &[(0, &part), (n, &part)]);
+        assert_eq!(&both[2*n..], &[1, 2]);
+        let at = part.rom[0].1[0];
+        for i in [at, n + at] {
+            assert_eq!(u16::from_be_bytes([both[i], both[i+1]]) as usize, 2*n);
+        }
+    }
+
+    #[test]
+    fn an_empty_table_needs_no_codecopy_even_with_a_variable_index() {
+        let (_, _, built) = laid("W 4\nalit\naget 1 0\nO 2\n");
+        assert_eq!(count_of(&built.code, 0x39), 0);
+        assert_eq!(built.code, built.linked());
+    }
+
+    #[test]
+    fn reloaded_turn_words_can_be_reordered_only_with_reachable_swaps() {
+        let start: Vec<_> = (0..17).collect();
+        let goal: Vec<_> = start.iter().rev().copied().collect();
+        let (stack, gas, moves) = restore_order(&start, &goal).unwrap();
+        assert_eq!(stack, goal);
+        assert_eq!(gas, moves.len() as u32 * 3);
+        let mut copy = start;
+        for op in moves { copy.swap(16, 16 - (op - 0x8f) as usize); }
+        assert_eq!(copy, goal);
+        copy.push(17);
+        assert!(restore_order(&copy, &(0..18).collect::<Vec<_>>()).is_none());
     }
 
     /// n words of the call into an array, and its entry 1 returned.

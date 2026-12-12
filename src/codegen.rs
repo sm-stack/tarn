@@ -89,11 +89,13 @@ pub struct Options {
     /// lies: past the code's own memory, which `emit_structured` finds by
     /// laying the kernel out once before. 0 where it keeps none.
     pub array_base: usize,
+    /// Dedicated word above hash scratch for a single packed read.
+    pub rom_scratch: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0 }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0 }
     }
 }
 
@@ -471,6 +473,10 @@ fn push_bytes(value: U256) -> Vec<u8> {
     out
 }
 
+fn rom_width(table: &[U256]) -> usize {
+    table.iter().map(|x| x.byte_len()).max().unwrap_or(0).next_power_of_two()
+}
+
 fn push2(value: usize) -> Vec<u8> {
     vec![0x61, (value >> 8) as u8, value as u8]
 }
@@ -541,6 +547,7 @@ struct Builder<'a> {
     runs: u64,
     /// See `Options::array_base`.
     array_base: usize,
+    rom_scratch: usize,
 }
 
 impl<'a> Builder<'a> {
@@ -591,6 +598,7 @@ impl<'a> Builder<'a> {
             stores: HashMap::new(),
             runs: opt.runs,
             array_base: opt.array_base,
+            rom_scratch: opt.rom_scratch,
         }
     }
 
@@ -1044,6 +1052,38 @@ impl<'a> Builder<'a> {
             LOp::Shl(k, a) => self.emit(ops, &[a], false, false, r, 0x1b, 3, Some(U256::from(k))),
             LOp::Mod(a) => self.emit(ops, &[a], true, false, r, 0x06, 5, None),
             // An entry of an array, at its address.
+            LOp::Rom(t, i, test, off) => {
+                let table = &self.low.tables[t as usize];
+                let width = rom_width(table);
+                let mut tail = Vec::new();
+                let mut gas = 27;
+                if test {
+                    // Keep the flag under the index and zero the index
+                    // before scaling. Even MAX cannot wrap into the code.
+                    tail.extend(push_bytes(U256::from(table.len())));
+                    tail.extend([0x81, 0x10, 0x80, 0x91, 0x02]);
+                    gas += 25;
+                }
+                if width > 1 {
+                    tail.extend([0x60, width.ilog2() as u8, 0x1b]);
+                    gas += 6;
+                }
+                // The linker's PUSH2 relocation, then a single entry
+                // into the high bytes of a word. Discard its stale tail.
+                tail.extend(push2(off));
+                tail.extend([0x01, 0x60, width as u8, 0x90]);
+                tail.extend(push2(self.rom_scratch));
+                tail.push(0x39);
+                tail.extend(push2(self.rom_scratch));
+                tail.push(0x51);
+                if width < 32 {
+                    tail.extend([0x60, (256 - width * 8) as u8, 0x1c]);
+                    gas += 6;
+                }
+                if test { tail.push(0x02); }
+                self.emit(ops, &[i], false, false, r, 0, gas, None);
+                ops.last_mut().expect("just pushed").tail = tail;
+            }
             LOp::MLoad(a) => self.emit(ops, &[a], false, false, r, 0x51, 3, None),
             // The address on top of the word; then the array's base under
             // the name that what reads the array from here on knows it
@@ -1085,7 +1125,7 @@ impl<'a> Builder<'a> {
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
-            LOp::Mod(_) | LOp::Byte(..) | LOp::MLoad(_) | LOp::HashMem(..) => true,
+            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::HashMem(..) => true,
             _ => false,
         };
         if asks && ops.len() > before {

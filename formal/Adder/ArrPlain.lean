@@ -436,6 +436,15 @@ theorem acomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : AOp) (top : Bool) (B 
       Kernel.anth (ev (acomp top B ci ai sz V.length o).nodes V A).2 (acomp top B ci ai sz V.length o).at_ =
         (o.den μ cd ctx ac r).toList ∧ (o.den μ cd ctx ac r).size < W := by
   cases o with
+  | alit table =>
+    simp only [acomp, Bool.and_eq_true, decide_eq_true_eq] at hok ⊢
+    have h := alast_ok (μ := μ) (cd := cd) (L := L) (env := env)
+      [] (.alit table) hl (at_ := V.length) rfl
+    rw [List.nil_append] at h
+    refine ⟨h.1, ?_, ?_⟩
+    · rw [h.2]
+      simp [Kernel.evalNode, AOp.den]
+    · simpa [AOp.den] using Nat.lt_trans hok.1 (show 2^32 < W from by decide)
   | anew m v =>
     simp only [acomp, Bool.and_eq_true] at hok ⊢
     have hm := ecomp_ok (μ := μ) (cd := cd) (L := L) hsz m V A ctx ci hl ht hok.1.2

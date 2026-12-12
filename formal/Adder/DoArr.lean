@@ -39,6 +39,7 @@ inductive WOp where
 
 /-- What an array is bound to. -/
 inductive AOp where
+  | alit (table : List Nat)
   | anew (n v : E)
   | aset (a : Nat) (i v : E)
 
@@ -91,6 +92,7 @@ def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → N
   | .idx x, c, _, r => val c x - r
 
 def AOp.den (μ : Nat) (cd : Call) : AOp → Trie Nat → Trie (Array Nat) → Nat → Array Nat
+  | .alit table, _, _, _ => table.toArray
   | .anew n v, c, _, r => Array.replicate (n.den μ cd c r) (v.den μ cd c r)
   | .aset a i v, c, ac, r => (aval ac a).set! (i.den μ cd c r) (v.den μ cd c r)
 
@@ -370,6 +372,8 @@ def hiBelow (B : Trie Nat) (e : E) : Bool :=
 /-- An array's binding as nodes. A new array stands where `top`, and its
     length has a bound. -/
 def acomp (top : Bool) (B : Trie Nat) (ci ai : Trie Nat) (sz n : Nat) : AOp → EC
+  | .alit table =>
+    ⟨decide (table.length < 2^32) && table.all (fun x => decide (x < W)), n, [.alit table]⟩
   | .anew m v =>
     let rm := ecomp m ci sz n
     let rv := ecomp v ci sz (n + rm.nodes.length)
