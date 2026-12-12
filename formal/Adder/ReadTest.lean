@@ -1401,4 +1401,127 @@ example (cd : Call) : scanned.kernel.outcome cd = .of (scanned (cd 4)) := scanne
 
 example : scanned.kernel.requires = [.ran 5] := by decide +kernel
 
+/-- A return exits the search with a pair. The exhausted loop raises. -/
+def findPair (x n : Nat) : May (Nat × Nat) := do
+  let mut a := x
+  for i in [0:n] do
+    a := wadd a 3
+    if a < 10 then return (i, a)
+  throw [9]
+
+def searchPair (x n : Nat) : May (List Nat) := do
+  if n > 100 then throw [8]
+  let (i, a) ← findPair x n
+  return [i, a]
+
+plain_kernel searchPair
+/-- info: 'Adder.ReadTest.searchPair.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms searchPair.outcome
+
+def requireSmall (x : Nat) : May Unit := do
+  if x ≥ 100 then throw [7]
+  if x = 0 then return ()
+
+def unitResult (x : Nat) : May (List Nat) := do
+  requireSmall x
+  return [x]
+
+plain_kernel unitResult
+/-- info: 'Adder.ReadTest.unitResult.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms unitResult.outcome
+
+/-- Includes reversed and empty intervals, and a second, constant range. -/
+def windowSum (lo hi : Nat) : May (List Nat) := do
+  let mut a := 0
+  for i in [lo:hi] do
+    a := wadd a i
+  for j in [4:11] do
+    a := wadd a j
+  return [a]
+
+plain_kernel windowSum
+/-- info: 'Adder.ReadTest.windowSum.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms windowSum.outcome
+
+def smallerOf (x y : Nat) := if x < y then x else y
+
+def boundedSum (x y : Nat) : May (List Nat) := do
+  if x ≥ 15 then throw [1]
+  let z := Id.run do
+    let mut n := 0
+    for _ in [0:x] do
+      n := wadd n (smallerOf x y)
+    return n
+  return [z, if x ≤ y then y else x]
+
+plain_kernel boundedSum
+/-- info: 'Adder.ReadTest.boundedSum.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms boundedSum.outcome
+
+def checkChoice (x : Nat) : May Nat := do
+  if !(decide (x < 8 ∧ x ≠ 0)) then throw []
+  return x
+
+def accepted (x : Nat) : May (List Nat) := do
+  let v ← checkChoice x
+  return [v]
+
+plain_kernel accepted
+/-- info: 'Adder.ReadTest.accepted.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms accepted.outcome
+
+def runtimeTable (x i : Nat) : May (List Nat) := do
+  let a := #[x, wadd x 3, 4]
+  return [a[i]!, a.size]
+
+plain_kernel runtimeTable
+/-- info: 'Adder.ReadTest.runtimeTable.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms runtimeTable.outcome
+
+def cleared (n : Nat) : Array Nat := Array.replicate n 0
+
+def updateZero (x i : Nat) : May (List Nat) := do
+  let a := (cleared 5).set! i x
+  return [a[i]!]
+
+plain_kernel updateZero
+/-- info: 'Adder.ReadTest.updateZero.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms updateZero.outcome
+
+def prefixed (cd : Call) (x y : Nat) : May (List Nat) := do
+  return [keccakBytes cd (wordBytes x ++ lowBytes 6 y)]
+
+plain_kernel prefixed
+/-- info: 'Adder.ReadTest.prefixed.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms prefixed.outcome
+
+def roll (a times : Nat) : Nat := Id.run do
+  let mut v := a
+  for _ in [1:times] do v := wadd v v
+  return v
+
+def firstMatch (x n : Nat) : May Nat := do
+  for i in [0:n] do
+    if i = 0 then continue
+    if roll i 8 < x then continue
+    if roll x n = i then return i
+  return 0
+
+def searchWord (x n : Nat) : May (List Nat) := do
+  let w ← firstMatch x n
+  return [w]
+
+plain_kernel searchWord
+/-- info: 'Adder.ReadTest.searchWord.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms searchWord.outcome
+
 end Adder.ReadTest

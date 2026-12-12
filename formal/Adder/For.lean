@@ -29,18 +29,18 @@ elab "unfold_range_loop" : tactic => do
   let g' ← g.replaceTargetEq r.eNew r.eqProof
   replaceMainGoal (g' :: r.mvarIds)
 
-theorem range_loop {ε : Type} {σ : Type u} (n : Nat) (f : Nat → σ → Except ε (ForInStep σ)) :
-    ∀ (k i : Nat) (s : σ) (_ : i + k = n) (w₁) (w₂),
-      range_loop% (m := Except ε) [0:n] (fun a _ b => f a b) s i w₁ w₂ =
-        loopExc (fun r s => f (n - r) s) k s
-  | 0, i, s, h, w₁, w₂ => by
+theorem range_loop_from {ε : Type} {σ : Type u} (a n : Nat) (f : Nat → σ → Except ε (ForInStep σ)) :
+    ∀ (k i : Nat) (s : σ) (_ : a ≤ i) (_ : i + k = max a n) (w₁) (w₂),
+      range_loop% (m := Except ε) [a:n] (fun a _ b => f a b) s i w₁ w₂ =
+        loopExc (fun r s => f (n - min r (n - a)) s) k s
+  | 0, i, s, ha, h, w₁, w₂ => by
       unfold_range_loop
       have : ¬ i < n := by omega
       simp only [this, dite_false]; rfl
-  | k + 1, i, s, h, w₁, w₂ => by
+  | k + 1, i, s, ha, h, w₁, w₂ => by
       unfold_range_loop
       have hi : i < n := by omega
-      have hn : n - (k + 1) = i := by omega
+      have hn : n - min (k + 1) (n - a) = i := by omega
       simp only [hi, dite_true, loopExc, hn]
       cases hf : f i s with
       | error e => rfl
@@ -49,13 +49,14 @@ theorem range_loop {ε : Type} {σ : Type u} (n : Nat) (f : Nat → σ → Excep
         | done s' => rfl
         | yield s' =>
           simp only [bind, Except.bind]
-          exact range_loop n f k (i + 1) s' (by omega) _ _
+          exact range_loop_from a n f k (i + 1) s' (by omega) (by omega) _ _
 
 /-- `for i in [0:n]` runs its body with `n`, `n - 1`, ... 1 turns left,
     and `i` is `n` less the turns left. -/
 theorem forIn_range {ε : Type} {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
     forIn (m := Except ε) [0:n] s f = loopExc (fun r s => f (n - r) s) n s :=
-  range_loop n f n 0 s (by omega) _ _
+  (range_loop_from 0 n f n 0 s (by omega) (by omega) _ _).trans
+    (loopExc_min (fun r s => f (n - r) s) n n s (Nat.le_refl n))
 
 /-- info: 'Adder.forIn_range' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
@@ -88,26 +89,36 @@ def loopId {σ : Type u} (f : Nat → σ → ForInStep σ) : Nat → σ → σ
     | .done s' => s'
     | .yield s' => loopId f k s'
 
-theorem range_loop_id {σ : Type u} (n : Nat) (f : Nat → σ → Id (ForInStep σ)) :
-    ∀ (k i : Nat) (s : σ) (_ : i + k = n) (w₁) (w₂),
-      range_loop% (m := Id) [0:n] (fun a _ b => f a b) s i w₁ w₂ =
-        loopId (fun r s => f (n - min r n) s) k s
-  | 0, i, s, h, w₁, w₂ => by
+theorem range_loop_id_from {σ : Type u} (a n : Nat) (f : Nat → σ → Id (ForInStep σ)) :
+    ∀ (k i : Nat) (s : σ) (_ : a ≤ i) (_ : i + k = max a n) (w₁) (w₂),
+      range_loop% (m := Id) [a:n] (fun a _ b => f a b) s i w₁ w₂ =
+        loopId (fun r s => f (n - min r (n - a)) s) k s
+  | 0, i, s, ha, h, w₁, w₂ => by
       unfold_range_loop
       have : ¬ i < n := by omega
       simp only [this, dite_false]; rfl
-  | k+1, i, s, h, w₁, w₂ => by
+  | k+1, i, s, ha, h, w₁, w₂ => by
       unfold_range_loop
       have hi : i < n := by omega
-      have hn : n - min (k+1) n = i := by omega
+      have hn : n - min (k + 1) (n - a) = i := by omega
       simp only [hi, dite_true, loopId, hn]
       cases f i s with
       | done s' => rfl
-      | yield s' => exact range_loop_id n f k (i+1) s' (by omega) _ _
+      | yield s' => exact range_loop_id_from a n f k (i+1) s' (by omega) (by omega) _ _
 
 theorem forIn_id_turns {σ : Type u} (n : Nat) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
     forIn (m := Id) [0:n] s f = loopId (fun r s => f (n - min r n) s) n s :=
-  range_loop_id n f n 0 s (by omega) _ _
+  range_loop_id_from 0 n f n 0 s (by omega) (by omega) _ _
+
+/-- A descending or empty interval has zero turns. On every actual
+    turn the stop less the remaining count is the source index. -/
+theorem forIn_from {ε : Type} {σ : Type u} (a n : Nat) (s : σ) (f : Nat → σ → Except ε (ForInStep σ)) :
+    forIn (m := Except ε) [a:n] s f = loopExc (fun r s => f (n - min r (n - a)) s) (n - a) s :=
+  range_loop_from a n f (n-a) a s (by omega) (by omega) _ _
+
+theorem forIn_id_from {σ : Type u} (a n : Nat) (s : σ) (f : Nat → σ → Id (ForInStep σ)) :
+    forIn (m := Id) [a:n] s f = loopId (fun r s => f (n - min r (n - a)) s) (n - a) s :=
+  range_loop_id_from a n f (n-a) a s (by omega) (by omega) _ _
 
 def encStep {σ τ : Type} (enc : σ → τ) : ForInStep σ → Except (List Nat) (ForInStep τ)
   | .done s => .ok (.done (enc s))
@@ -123,5 +134,27 @@ theorem loopId_link {σ τ : Type} (enc : σ → τ) (f : Nat → σ → ForInSt
     cases f (n+1) s with
     | done _ => rfl
     | yield s' => exact loopId_link enc f g h n s'
+
+/-- Map a successful turn, leaving exceptions and the break bit unchanged. -/
+def encTurn {σ τ : Type} (enc : σ → τ) : May (ForInStep σ) → May (ForInStep τ)
+  | .ok step => encStep enc step
+  | .error e => .error e
+
+/-- Relate the encoded loop and its continuation at the source state.
+    No inverse on arbitrary machine states is required. -/
+theorem loopExc_link {σ τ β : Type} (enc : σ → τ) (f : Nat → σ → May (ForInStep σ))
+    (g : Nat → τ → May (ForInStep τ))
+    (h : ∀ r s, g r (enc s) = encTurn enc (f r s))
+    (k : τ → May β) (l : σ → May β) (rest : ∀ s, k (enc s) = l s) :
+    ∀ n s, Except.bind (loopExc g n (enc s)) k = Except.bind (loopExc f n s) l
+  | 0, s => rest s
+  | n+1, s => by
+    rw [loopExc, loopExc, h]
+    cases f (n+1) s with
+    | error _ => rfl
+    | ok step =>
+      cases step with
+      | done s' => exact rest s'
+      | yield s' => exact loopExc_link enc f g h k l rest n s'
 
 end Adder

@@ -1000,3 +1000,57 @@ held-out target separately compared its own corpora. Its losing
 rows remain `rpow` (1.086), `sphincs-plain-row1` (1.193–1.744)
 and `sphincs-plain` (1.180–1.726), measured by that target's
 `evmrun diff` calls.
+
+## Early returns, intervals and array construction (e-5a, 2026-12-12)
+
+Lean elaborates a return from a loop as an optional result carried
+beside the mutable state. The reader now flattens both children of
+each product in projection order. Unit takes no space. An option
+takes one word for presence followed by the payload fields, zero
+when absent. The reader rebuilds the original product at a loop,
+join or call boundary. At a match on a symbolic option it reads the
+two constructor cases and selects by the tag. This supports fixed
+products of numbers, Booleans, unit and options. An array can still
+be carried beside an optional result. An optional array would need
+ownership rules for the absent case and is refused, as are
+variable-length list payloads.
+
+`loopExc_link` in `For.lean` proves by induction that encoding the
+state commutes with a turn and the continuation after the loop.
+It preserves both early exits and exceptions. The link proof splits
+the source state on product, option and Boolean constructors. For
+an inner `Id.run`, the continuation is checked at a fresh loop
+result. Rebuilding the test's decision instance there keeps it in
+sync with the abstracted expression. Using the equations of
+`Ap.run` at joins avoids reducing a preceding pure loop just to
+expose the next branch. A source comparison is still visible at
+this point. The reader takes a numeric choice to `choose` with
+`wlt` or `weq` before a decision can unfold to `Nat.succ` or
+`Decidable.rec`. This adds no rule for unrestricted successor
+arithmetic.
+
+For a unit-step range `[a:n]`, the count is the truncated natural
+difference `n - a`. The induction for both monads keeps `a ≤ i`
+and `i + r = max a n`. Thus reversed intervals take no turns, and
+the index on an actual turn is `n - min r (n - a)`. The reader
+binds this index in its own frame before reading any nested turn.
+In a subtraction, a captured entry argument can be read again as
+a calldata word with its original bound. Kept functions start with
+an empty map of such arguments. Computed expressions still have to
+pass the existing natural arithmetic bounds checks.
+
+A literal with runtime fields becomes an allocation followed by
+one write per field. Closed expressions are unfolded up to array
+operations before testing for a constant table, so that even a
+closed call through a helper to `Array.replicate` allocates mutable
+storage. Closed literal tables still use ROM. The allocation must
+be legal at that point in the program. The reader can also lower
+a word followed by a fixed low-byte slice to two existing hash
+parts by `hashSuffix`. This does not include a calldata slice.
+
+`cd formal && lake build Adder.ReadTest` checks the axiom lists
+of `searchPair`, `unitResult`, `windowSum`, `boundedSum`,
+`accepted`, `runtimeTable`, `updateZero`, `prefixed` and
+`searchWord`. Each `outcome` uses only `propext` and `Quot.sound`.
+These are equalities with the exported kernel. They do not depend
+on a successful EVM layout.

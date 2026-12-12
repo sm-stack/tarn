@@ -1,6 +1,7 @@
 # STARK verifiers
 
-The targets at `b297a16` are the three 128-bit verifiers below.
+The targets are the three 128-bit verifiers below, with Fr255 Tornado
+updated to proof v2 at `e58fb11` and the others at `b297a16`.
 The project archived the M31 verifiers in `experimental/stwo-m31/`.
 Their kernels remain regression cases. The historical profiles and
 stage plans below describe that earlier target.
@@ -15,7 +16,7 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | not built | 1,203,363 or less |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | not built | ≤ 1,076,939 |
 | `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | not built | 2,289,962 or less |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
@@ -26,8 +27,14 @@ on `hash2-canon.txt` and `hash2-edge.txt` in [layout.md](layout.md).
 For Merkle, see `make -C .context/heldout/stwo/merkle turn`, the
 `layer` row on `mix.txt` in d-6b.
 
-The last three limits are the approved targets, pending independent
-measurement here.
+The last three limits are the approved targets. The Fr255 Tornado
+limit is the Foundry external-call measurement in the v2 README
+(`sed -n '17,25p' README.md` at `e58fb11`). Track B's
+`make -C .context/heldout/stark128 gas` reports 1,057,449 execution
+gas inside the direct revm frame for a 41,975 B proof. The EIP-7623
+floor is 1,701,130 for withdraw and 1,702,310 for direct verify.
+These measures have different scopes. None measures a compiled Adder
+verifier.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
 Poseidon2TornadoVerifier.verify 2,330,568
@@ -4256,6 +4263,75 @@ The first row gives column maxima over the first 20 runs.
 | `make check CHECK_JOBS=1 LEAN_NUM_THREADS=3` | 442.9 | 2,864 | 4,853 | 4,853 |
 | `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=3` | 902.0 | 2,205 | 2,952 | 4,460 |
 | `make heldout LEAN_NUM_THREADS=3` with the list above | 52.0 | 1,993 | 5,149 | 5,149 |
+
+## First 128-bit Reader comparison (e-5a, 2026-12-12)
+
+The [Reader changes](reader.md#early-returns-intervals-and-array-construction-e-5a-2026-12-12)
+are independent of the verifier. The following local comparison uses
+the v2 Fr255 and Goldilocks3 ports without editing them. From
+`.context/heldout/stark128/e5a`, under the watcher, run the same
+selection on `14a7f6b` and this revision after building `Adder.Read`.
+
+```sh
+names="drawK drawNonZeroK drawOodsK verifyK entry powK minK maxK constructorK sortK literalK queriesK selectorsK deepK oodsK canonicalK checkedK poseidonK merkleK"
+sh batch.sh after $names >after.txt
+awk '$3=="OK" {print $1,$2,$4-1}' after.txt
+grep -lF 'depends on axioms: [propext, Quot.sound]' after/*.log | wc -l
+```
+
+The local script takes the available probe wrappers from each
+`out/probes`, adds `#print axioms` for the outcome and runs
+`lean --run` on each copy. The baseline used `before` and the
+default equation deadline of 120 s. The final run sets
+`adder.kernelSeconds` to 4 per equation after an intermediate
+memory stop. A timeout is inconclusive. Each number in the last
+two columns is a graph line count excluding the axiom report.
+Every exported outcome has exactly the two axioms above. The batch
+continues on individual errors. Across the 36 cases, 2 exported
+before and 22 after. Of the 14 remaining, 13 reached a different
+diagnostic. A dash means no wrapper in that suite.
+
+| Probe | First result on 14a7f6b (Fr / G3 where different) | Fr255 v2 | Goldilocks3 |
+|---|---|---:|---:|
+| drawK | Option | 56 | 74 |
+| drawNonZeroK | Option | 56 | 74 |
+| drawOodsK | Option | 100 | equation timeout |
+| verifyK | Option | dataBytes | dataBytes |
+| entry | Nat.succ | dataBytes | dataBytes |
+| powK | PUnit.unit | 17 | 17 |
+| minK | Nat.succ | 5 | 5 |
+| maxK | Nat.succ | 41 | 42 |
+| constructorK | Nat.succ | 120 | 121 |
+| sortK | Nat.rec | Ap.checked | Ap.checked |
+| literalK | runtime literal | 27 | 83 |
+| queriesK | Decidable.rec | 67 | 67 |
+| selectorsK | read-only / — | Ap.checked | — |
+| deepK | closed evaluation / read-only | closed evaluation | Ap.checked |
+| oodsK | read-only / runtime literal | Ap.checked | Ap.checked |
+| canonicalK | — / Nat.succ | — | 23 |
+| checkedK | link mismatch / Nat.succ | 6 | 26 |
+| poseidonK | nested product / link mismatch | equation timeout | equation timeout |
+| merkleK | 161 / 156 | 161 | 161 |
+
+The remaining closed term is `omegaForLogSize.counted 21`.
+An `Ap.checked` refusal means reification succeeded but the existing
+array compiler did not accept the result. Both entry points and both
+verify wrappers hit a word prefix followed by a calldata slice.
+The G3 Merkle graph now allocates two fresh zero arrays in place
+of one shared literal. The Fr255 Merkle graph is byte-identical
+(`cmp initial.graph merkle.graph`).
+
+`sh merkle.sh` checks `Probe.merkleK.outcome`, exports the graph
+and runs `adder lean merkle.graph . merkle --shapes 0 --beam 3 --again 0`.
+The optimizer reports 46 nodes and 48 in the lowered copy. Operation
+25 needs a value 17 deep on a stack of 20. The alternate arrangement
+exceeds its work limit. On the same graph, adding `--swap 16` with
+or without `--stop-only 0` exposes another refusal, a turn exit
+needs a value before it is computed. No bytecode, `Runs` theorem,
+tamper result or `evmrun diff` or `cost` measurement followed.
+The 332,836 gas attributed to Merkle32 by Track B is a segment of
+the v2 Solidity run (`make -C .context/heldout/stark128 gas`),
+31.5% of 1,057,449 rounded. It gives no estimate of Adder gas.
 
 ## The first design, as it was written
 
