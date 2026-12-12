@@ -4509,6 +4509,35 @@ mod tests {
     }
 
     #[test]
+    fn a_held_read_stays_on_its_side_past_a_read_but_not_a_store() {
+        // Arrange: only the taken side reads the first entry. The second
+        // read, also an output, occurs between that read and the branch.
+        use crate::graph::{FGraph, FNode};
+        let mut graph = FGraph::default();
+        let a = graph.node(FNode::Word(0));
+        let b = graph.node(FNode::Word(32));
+        let first = graph.node(FNode::MLoad(a));
+        let second = graph.node(FNode::MLoad(b));
+        let choice = graph.node(FNode::Ite(b, first, second));
+        graph.held.insert(first, vec![(b, true)]);
+        let mut low = crate::lower::lower_structured(&graph, &[choice, second], &[], &[]);
+        let side = |low: &Lowered| {
+            let all = reach(low, &[]);
+            let (regions, arms) = sides(low, &all, &[vec![low.outputs[0] as usize]], &[]);
+            settled(low, &all, regions, &arms, false)[low.at(first).unwrap() as usize]
+        };
+
+        // Act
+        let across_read = side(&low);
+        low.ops[low.outputs[1] as usize] = LOp::MStore(b, a, a);
+        let across_store = side(&low);
+
+        // Assert
+        assert_eq!(across_read, 1);
+        assert_eq!(across_store, 0);
+    }
+
+    #[test]
     fn a_held_read_is_not_laid_where_its_test_is_not_known() {
         // Arrange: the same kernel, lowered, and its one held read said
         // to wait on a test no branch of the code is on.

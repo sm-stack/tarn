@@ -23,7 +23,10 @@ own: its body is checked as one that copies the call's data, with the
 offset this file reads in it (`copyOkB`), and the CALLDATACOPY is a step
 of the stretch it lies in, its witness the `acopy` (`copy` in the facts).
 
-What it does not do: a requirement inside a body, a jump by a table, a
+A turn may ask on a side. At a join we keep the requirements proved on
+both ways. A failed turn proves the first failure of the enclosing loop.
+
+What it does not do: a requirement in a called function, a jump by a table, a
 function that writes at an address it is given, an access with no test
 in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
@@ -180,22 +183,19 @@ def parseLow (μ : Nat) (text : String) : Except String Kernel.Compiled := do
   let mut bodies : List Body := []
   let mut anext : List Nat := []
   let mut stop : Option Nat := none
-  let mut inBody := false
   for line in (text.splitOn "\n").filter (· ≠ "") do
     if line = "B" then
       if !nodes.isEmpty then throw "a loop body after the copy's nodes"
-      inBody := true
     else if line.startsWith "P " then pure ()
     else if line.startsWith "AN" then anext := (words line).filterMap String.toNat?
     else if line.startsWith "N" then
-      bodies := bodies ++ [⟨nodes, (words line).filterMap String.toNat?, anext, [], stop⟩]
+      bodies := bodies ++ [⟨nodes, (words line).filterMap String.toNat?, anext, asks, stop⟩]
+      asks := []
       nodes := []
       anext := []
       stop := none
-      inBody := false
     else if line.startsWith "O" then outs := (words line).filterMap String.toNat?
     else if line.startsWith "Q" then
-      if inBody then throw "a body of the copy asks: a requirement inside a body"
       asks := ((words line).drop 1).filterMap parseAsk
     else if line.startsWith "stop" then stop := ((words line).drop 1).head?.bind String.toNat?
     else match parseArrNode line with
@@ -435,6 +435,8 @@ structure View where
       term that the next turn has them, once the path has passed a test
       that settles the side. -/
   round : Option String := none
+  /-- Loop nodes known to have finished without a failure. -/
+  ran : List (Nat × String) := []
 
 def View.ok (v : View) : String := s!"{v.name}_ok"
 
@@ -928,6 +930,7 @@ def arrIn (B : Body) (ainit : List Nat) (b : Nat) : Option Nat :=
     a branch go on: each from the facts, the state, its name and the term
     that it holds. -/
 structure Ends where
+  turn : Option Leaving := none
   back : Option (View → Facts → CState → String → String → GenM String) := none
   out : Option (View → Facts → CState → String → String → GenM String) := none
   ret : Option (View → Facts → CState → String → String → GenM String) := none
@@ -1001,28 +1004,38 @@ def news (j : Job) (facts : Facts) : Nat → CState → String → String → St
       (pre ++ s!"have n{i} := new_ok ctx_ok new{i} rfl (fun _ => rfl) (cap{made} cd) {hn} {h};\n  ")
 
 /-- The requirements passed, for the last piece. -/
-def asked (j : Job) (facts : Facts) : Except String String :=
+def asked (j : Job) (v : View) (facts : Facts) : Except String String :=
   j.k.requires.foldrM (fun req rest =>
     match req with
     | .nonzero r _ _ =>
       match facts.find? fun (x, nz, _) => x == r && nz with
       | some (_, _, fact) => .ok s!"(Asked.cons {fact} {rest})"
       | none => .error s!"the code returns on a path that has not tested the requirement on node {r}"
-    | _ => .error "the kernel asks of a loop or a call that it did not fail") "Asked.nil"
+    | .ran r =>
+      match v.ran.lookup r with
+      | some proof => .ok s!"(Asked.ran {proof} {rest})"
+      | none => .error s!"the code returns before loop {r} ran"
+    | .ranIf .. => .error "a conditional loop requirement") "Asked.nil"
 
 /-- The requirement on node `cond` fails with `data`, those before it passed. -/
-def refused (j : Job) (facts : Facts) (cond : Nat) (data : List Nat) (fails : String) : Except String String :=
+def refused (j : Job) (v : View) (facts : Facts) (cond : Nat) (data : List Nat) (fails : String)
+    (loop := false) : Except String String :=
   let rec go : List Req → Except String String
     | [] => .error s!"the kernel does not require node {cond}"
     | .nonzero r d args :: rest =>
-      if r == cond then
+      if !loop && r == cond then
         if d == data && args.isEmpty then .ok s!"(Refused.here {fails})"
         else .error s!"the requirement on node {cond} reverts with other bytes than the code's"
       else
         match facts.find? fun (x, nz, _) => x == r && nz with
         | some (_, _, fact) => do return s!"(Refused.skip {fact} {← go rest})"
         | none => .error s!"the requirement on node {cond} is tested before the one on node {r}"
-    | _ :: _ => .error "the kernel asks of a loop or a call that it did not fail"
+    | .ran r :: rest =>
+      if loop && r == cond then .ok s!"(Refused.failed {fails})"
+      else match v.ran.lookup r with
+        | some proof => do return s!"(Refused.ran {proof} {← go rest})"
+        | none => .error s!"a failure before loop {r} ran"
+    | .ranIf .. :: _ => .error "a conditional loop requirement"
   go j.k.requires
 
 /-- The facts of a path with a test that came out, and with what the test
@@ -1087,11 +1100,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     mutate "alastOk" s' (fun t => alastOk j.μ v.c n t w') fun t => s!"alastOk μ {v.name} {n} {t} {numbers w'}"
     addMutant "alastOk" "a RETURN said to be a step sooner"
       (fun _ => s!"alastOk μ {v.name} {n - 1} {name'} {numbers w'}") (fun _ => alastOk j.μ v.c (n - 1) s' w')
-    return pre ++ s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j facts)}"
+    return pre ++ s!"alast_asked {v.ok} last{i} {h'} {← lift (asked j v facts)}"
   | .require condP steps wit revert rest, s, name, h => do
-    if v.body.isSome then throw "a requirement inside a body"
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
-    let cond ← lift (j.node v condP)
+    let test ← lift (j.node v condP)
+    let cond := if (cforkVal j.μ v.c test atJ).isSome then test else under v.c facts.pairs (v.nodes.length + 1) test
     let some (sT, sE) := cforkVal j.μ v.c cond atJ
       | throw s!"no branch on node {cond} at code offset {atJ.pc}: {state atJ}"
     let i ← fresh
@@ -1102,13 +1115,28 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let (atR, _) ← lift (run j.μ v.c revert sE [])
     let some data := crevert v.c atR | throw s!"no REVERT the checker can read at code offset {atR.pc}"
     addCheck s!"revert{i}" s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes data}"
-    addMutant "arevertOk" "a REVERT said to carry other bytes"
+    let rule := if e.turn.isSome then "arevertOk in a turn" else "arevertOk"
+    addMutant rule "a REVERT said to carry other bytes"
       (fun _ => s!"arevertOk μ {v.name} {revert} {nameE} [] {bytes (0 :: data)}")
       (fun _ => arevertOk j.μ v.c revert sE [] (0 :: data))
-    addMutant "arevertOk" "a REVERT on the path where its requirement holds"
+    addMutant rule "a REVERT on the path where its requirement holds"
       (fun _ => s!"arevertOk μ {v.name} {revert} {nameT} [] {bytes data}") (fun _ => arevertOk j.μ v.c revert sT [] data)
-    let fails ← lift (refused j facts cond data s!"f{i}")
     let facts' ← learn v facts cond true s!"c{i}"
+    if let some lv := e.turn then
+      let bad ← learn v facts cond false s!"f{i}"
+      let fails ← ({ lv with known := bad } : Leaving).failsAt v.c v.name s!"{i}" data
+      -- The premise of aturn_fails is FailsAt. Flip the test that
+      -- established the first failing requirement.
+      for (x, _) in lv.reqs do
+        if knowsOk v.c bad.pairs lv.fuel x false then
+          addMutant "aturn_fails" "the first failure claimed on the passing path"
+            (fun _ => s!"knowsOk {v.name} {facts'.text} {lv.fuel} {x} false")
+            (fun _ => knowsOk v.c facts'.pairs lv.fuel x false)
+          break
+      let restTerm ← follow j v facts' e rest sT nameT s!"h{i}"
+      return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {restTerm})\n" ++
+        s!"  (fun f{i} _ h{i} => revert_in (fail{lv.i} _ {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
+    let fails ← lift (refused j v facts cond data s!"f{i}")
     let (s', name', h', made) ← news j facts' 64 sT nameT s!"h{i}" ""
     let restTerm ← follow j v facts' e rest s' name' h'
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
@@ -1163,6 +1191,21 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- holding what a choice of arrays is there, and of the bytes below
     -- the regions nothing where the sides wrote differently.
     let fuel := v.nodes.length + 1
+    -- A guarded requirement can be true for different reasons on the
+    -- two paths. Name the two proofs alike for the shared continuation.
+    let mut passed := facts
+    let mut passT := ""
+    let mut passE := ""
+    for (x, _) in (e.turn.map (·.reqs)).getD [] do
+      if !knowsOk v.c passed.pairs fuel x true && knowsOk v.c KT fuel x true && knowsOk v.c KE fuel x true then
+        let n ← fresh
+        let side (tag proof : String) (K : List (Nat × Bool)) : GenM String := do
+          let tests := list (K.map fun (y, b) => s!"({y}, {boolText b})")
+          addCheck s!"pass{tag}{n}" s!"knowsOk {v.name} {tests} {fuel} {x} true"
+          return s!"have ok{n} := knows_sound {v.ok} pass{tag}{n} {proof};\n  "
+        passT := passT ++ (← side "T" pT KT)
+        passE := passE ++ (← side "E" pE KE)
+        passed := passed ++ [(x, true, s!"ok{n}")]
     let plain : CState := ⟨endT.pc, (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
       else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
@@ -1203,11 +1246,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         (fun _ => text KE nT nameJ') (fun _ => areadOk j.μ v.c KE fuel endT joined)
       addMutant "areadOk where sides meet" "a side of a branch met without how its tests came out"
         (fun _ => text [] nT nameJ') (fun _ => areadOk j.μ v.c [] fuel endT joined)
-      let restTerm ← follow j v facts e rest joined nameJ' s!"j{i}"
+      let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
       let after (hEnd chk proof : String) : String :=
         s!"(have j{i} := aread_regions {v.ok} {chk}{i} {proof} {hEnd};\n  {restTerm})"
-      let termT := termT.replace s!"@@T{i}@@" (after hT "chT" pT)
-      let termE := termE.replace s!"@@E{i}@@" (after hE "chE" pE)
+      let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT" pT)
+      let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE" pE)
       return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let tags := (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
@@ -1224,11 +1267,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       s!"achooseOk μ {v.name} {cond} true {nT} {t}"
     addMutant "achooseOk" "a side joined as the other side of its test"
       (fun _ => s!"achooseOk μ {v.name} {cond} false {nT} {nameJ'}") (fun _ => achooseOk j.μ v.c cond false endT joined)
-    let restTerm ← follow j v facts e rest joined nameJ' s!"j{i}"
+    let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
     let after (hEnd chk : String) : String :=
       s!"(have j{i} := achoose_to {v.ok} c{i} {chk}{i} {hEnd};\n  {restTerm})"
-    let termT := termT.replace s!"@@T{i}@@" (after hT "chT")
-    let termE := termE.replace s!"@@E{i}@@" (after hE "chE")
+    let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT")
+    let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE")
     return pre ++ s!"aforkVal_to {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .leave condP steps wit taken out rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
@@ -1335,19 +1378,29 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let settled (fs : Facts) : Option (Nat × Bool) → Bool
       | none => true
       | some (t, s) => signOf inner.c fs.pairs (B.nodes.length + 1) t == some s
-    let roundBy (vB : View) (fs : Facts) (way : String) (cert : Cert) (n : Nat) : GenM String := do
+    let roundBy (vB : View) (fs : Facts) (way : String) (cert : Cert) (n : Nat) (bySide := false) : GenM String := do
       let some (inv, _) := bnds | pure ""
       let (whys, uses) ← lift (cert.over (B.nodes.length + 1) vB.bounds 0)
       let K := fs.pairs
       unless roundOwes inner.c K B.next B.anext words vB.bounds whys inv uses do
         throw s!"a turn of body {b} does not keep its bounds where it {way}s"
-      let text (K : String) (next : String) (uses : List (List (Nat × Nat))) : String :=
-        s!"roundOwes {inner.name} {K} {next} {nums B.anext} {words} {vB.bname} {whysText whys} inv{b} {usesList uses}"
+      let text (K : String) (next : String) (uses : List (List (Nat × Nat))) (why := whys) : String :=
+        s!"roundOwes {inner.name} {K} {next} {nums B.anext} {words} {vB.bname} {whysText why} inv{b} {usesList uses}"
       addCheck s!"round{n}" (text fs.text (nums B.next) uses)
       if let some u := noUses uses then
         addMutant "roundOwes" "a bound said kept by a turn, owed from nothing"
           (fun _ => text fs.text (nums B.next) u)
           (fun _ => roundOwes inner.c K B.next B.anext words vB.bounds whys inv u)
+      if bySide then
+        addMutant "roundOwes by side" "a side's bounds without the tests that settle it"
+          (fun _ => text "[]" (nums B.next) uses)
+          (fun _ => roundOwes inner.c [] B.next B.anext words vB.bounds whys inv uses)
+        for (w, ix) in indexed whys do
+          if let .addDown x _ := w then
+            let wrong := whys.set ix (.addDown x [])
+            addMutant "addDown" "a sum without the proof that it fits a word"
+              (fun _ => text fs.text (nums B.next) uses wrong)
+              (fun _ => roundOwes inner.c K B.next B.anext words vB.bounds wrong inv uses)
       addMutant "roundOwes" "a bound kept by a turn on the path its tests came out the other way"
         (fun _ => text (turnedText fs) (nums B.next) uses)
         (fun _ => roundOwes inner.c (turned fs) B.next B.anext words vB.bounds whys inv uses)
@@ -1373,7 +1426,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | some (_, _, _, cert) => do
         let n ← fresh
         -- Stated with its body and its turn, which nothing here gives.
-        let term := (← roundBy vB fs "go" cert n).replace "(round_sound "
+        let term := (← roundBy vB fs "go" cert n true).replace "(round_sound "
           s!"(round_sound (B := lowB{b}) (r := r{i}) (σ := σ{i}) "
         pure (some (s!"have rd{i} :={term};\n  ", s!"rd{i}"))
     let (atJ, _) ← lift (run j.μ inner.c head hd [])
@@ -1391,6 +1444,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let stopText := match B.stop with
       | some st => s!"(some {st})"
       | none => "none"
+    unless plainAsks B.requires do throw s!"a nested loop requirement in body {b}"
+    let reqs := downReqs B.requires
+    let lv : Leaving := ⟨i, B.next, words, reqs, B.stop, hd, exit, nameX, fuel, []⟩
+    let held (fs : Facts) (n : Nat) := ({ lv with known := fs } : Leaving).held inner.c inner.name s!"{n}"
     let back : View → Facts → CState → String → String → GenM String := fun vB fs sB nameB hB => do
       let n ← fresh
       -- The end of the turn read as what the body's `next` names, on the
@@ -1442,7 +1499,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             (fun _ => s!"(signOf {inner.name} {turnedText fs} {fuel} {st} == some false)")
             (fun _ => signOf inner.c (turned fs) fuel st == some false)
           pure s!"(signOf_sound {inner.ok} {fs.proof} {fuel} {st} goes{n})"
-      pure s!"go{i} _ Held.nil {goes} {hR}{← roundOf vB fs "go" n}"
+      pure s!"go{i} _ {← held fs n} {goes} {hR}{← roundOf vB fs "go" n}"
     let out : View → Facts → CState → String → String → GenM String := fun vL fs sL nameL hL => do
       let n ← fresh
       -- A region the way out left as it was, read as what the turn
@@ -1470,9 +1527,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       mutateNats "aleaveOk" "a way out said to leave another word" B.next
         (fun l => aleaveOk j.μ inner.c l B.anext words B.stop fs.pairs fuel exit sL) fun l =>
         s!"aleaveOk μ {inner.name} {l} {nums B.anext} {words} {stopText} {fs.text} {fuel} {nameX} {nameL}"
-      pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ Held.nil l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
-    unless B.requires.isEmpty do throw s!"body {b} asks: a requirement inside a body"
-    let turnTerm ← follow j innerT [] { back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
+      pure s!"(have l{n} := aleave_transfer (B := lowB{b}) (r := r{i}) (σ := σ{i}) {inner.ok} leave{n} {fs.proof} {hL};\n  stop{i} _ {← held fs n} l{n}.1 l{n}.2{← roundOf vL fs "stop" n})"
+    let turnTerm ← follow j innerT [] { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -1541,21 +1597,35 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           modify fun w => { w with defs := w.defs ++ s!"abbrev bnd{i} : List Bound := {v.bname} ++ {boundsText outs}\n\n" }
           pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
             s!"have b{i} := bounds_append {v.hb} (exit_bounds {v.ok} {inner.ok} ({turned}.trans d{i}) exitB{i} xI{i});\n  ")
+    let (v', X, failName, onFail) ← if reqs.isEmpty then pure (v', "fun _ => True", "_", "fun _ _ => trivial")
+      else do
+        let some x := j.k.requires.findSome? (fun
+          | .ran x => if let some (.loop b' c' ws as_ _) := v.c.node x then
+              if b == b' && count == c' && init == ws && ainit == as_ then some x else none
+            else none
+          | _ => none) | throw s!"no requirement for the loop on body {b}"
+        let some node := v.c.node x | throw "missing loop node"
+        addClaim s!"asked{i}" s!"{v.name}.node {x} = some ({anode node})"
+        let ran := s!"(aran_done {v.ok} asked{i} ({turned}.trans d{i}))"
+        let failed := s!"(afailed_with {v.ok} asked{i} ({turned}.trans f{i}))"
+        let proof ← lift (refused j v facts x [] failed true)
+        pure ({ v' with ran := (x, ran) :: v'.ran }, "fun data => goal cd = .reverts data", s!"fail{i}",
+          s!"fun _ f{i} => outcomeOf_refused {proof}")
     let restTerm ← follow j v' facts e rest after nameF s!"a{i}"
     if bnds.isNone then
       return pre ++
-        s!"aloop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := fun _ => True) {inner.ok} {qT}\n" ++
-        s!"  (reqs := []) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} go{i} stop{i} _ =>\n  {turnTerm})\n" ++
+        s!"aloop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
+        s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
         s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n  (fun _ _ _ d{i} x{i} =>\n" ++
         s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {restTerm})\n" ++
-        "  (fun _ _ => trivial)"
+        s!"  ({onFail})"
     return pre ++
-      s!"floop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := fun _ => True) {inner.ok} {qT}\n" ++
-      s!"  (reqs := []) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} i{i} go{i} stop{i} _ =>\n  {turnTerm})\n" ++
+      s!"floop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
+      s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n" ++
       s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
       s!"  have a{i} := aexit_at {v.ok} {inner.ok} ({turned}.trans d{i}) exit{i} {hA} x{i};\n  {exitT}{restTerm})\n" ++
-      "  (fun _ _ => trivial)"
+      s!"  ({onFail})"
   | .call f steps wit lands rest, s, name, h => do
     if v.body.isNone then
       let (s', name', h', made) ← news j facts 64 s name h ""
@@ -1566,7 +1636,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     if before.pc != fn.entry then throw s!"the call of function {f} is at code offset {before.pc}, not at its entry"
     let (inner, B) ← lift (j.inside f)
     let invOf := (j.bnd.inv.find? (·.1 == f)).map (·.2)
-    unless B.requires.isEmpty do throw s!"body {f} asks: a requirement inside a body"
+    unless B.requires.isEmpty do throw s!"called function {f} has requirements"
     let cands := (v.nodes.filterMap fun
       | .call f' args aargs _ => if f' == f then some (args, aargs) else none
       | _ => none).eraseDups
@@ -1705,10 +1775,6 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
 
 /-! ### The file -/
 
-def reqText : Req → Except String String
-  | .nonzero r data args => .ok s!".nonzero {r} {bytes data} {nums args}"
-  | _ => .error "the kernel asks of a loop or a call that it did not fail"
-
 /-- The definitions of the check: the bytes, the kernel's nodes and
     bodies written out, the tries and the contexts. -/
 def defs (j : Job) (codeHex : String) : Except String String := do
@@ -1721,12 +1787,11 @@ def defs (j : Job) (codeHex : String) : Except String String := do
     "/-! The kernel's nodes and bodies, written out: the checks run against these. -/\n\n" ++
     s!"def lowNodes : List Node := {nodesText k.nodes}\n\n"
   for (B, b) in indexed k.bodies do
-    unless B.requires.isEmpty do throw s!"body {b} asks: a requirement inside a body"
     let stop := match B.stop with
       | some st => s!"(some {st})"
       | none => "none"
     out := out ++ s!"def lowBody{b} : List Node := {nodesText B.nodes}\n\n" ++
-      s!"def lowB{b} : Body := ⟨lowBody{b}, {nums B.next}, {nums B.anext}, [], {stop}⟩\n\n"
+      s!"def lowB{b} : Body := ⟨lowBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stop}⟩\n\n"
   out := out ++ s!"def lowBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"lowB{b}")}\n\n"
   out := out ++ s!"def graphT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
   for (B, b) in indexed k.bodies do
@@ -1758,14 +1823,27 @@ def defs (j : Job) (codeHex : String) : Except String String := do
   for (n, r) in indexed lens do
     out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {r} = den μ cd (sem cd) (env cd) lowNodes {n} := by\n" ++
       s!"  rw [den_laid]\n  show capOf{r} cd = _\n  unfold capOf{r}\n  rfl\n\n"
-  let reqs ← k.requires.mapM reqText
-  out := out ++ s!"/-- What the kernel asks. -/\nabbrev reqs : List Req := {list reqs}\n\n" ++
+  out := out ++ s!"/-- What the kernel asks. -/\nabbrev reqs : List Req := {asksText k.requires}\n\n" ++
     "/-- What the kernel does, with its regions laid. -/\n" ++
     "abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs\n\n"
   return out
 
+/-- The copy's Q line lists only nonzero tests. Insert each loop
+    requirement at its source position using the proposed map. The upper
+    check verifies the loop, its arguments and the order of all tests. -/
+def withRuns (M : Trie Nat) : List Req → List Req → Except String (List Req)
+  | [], [] => pure []
+  | .ran r :: rs, ws => do
+    let some w := M.get r | throw s!"no copy of the required loop node {r}"
+    return .ran w :: (← withRuns M rs ws)
+  | .nonzero .. :: rs, w :: ws => do return w :: (← withRuns M rs ws)
+  | _, _ => throw "the requirements of the source and copy do not match"
+
 def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) : Except String (Job × Plan) := do
   let k ← parseLow src.modulus lowText
+  let maps := parseMaps factsText
+  let some (_, m) := maps.find? (·.1 == 0) | throw "no map of the kernel"
+  let k := { k with requires := ← withRuns (mapTrie m) src.requires k.requires }
   let code := fromHex codeHex
   let (table, stop) := tableOf code
   let (lo, lines) ← match planText.splitOn "\n" with
@@ -1779,14 +1857,14 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   let fuel := (k.nodes :: k.bodies.map (·.nodes)).foldl (fun m ns => max m (loops ns)) 0 + 1
   let inside (B : Body) : Ctx := ⟨ofList B.nodes, B.nodes.length, table, stop, code, []⟩
   let kept := k.bodies.foldl (fun (K : List (List Nat)) B =>
-    K ++ [(List.range B.anext.length).filter fun a => keepOkA ⟨K, [], 0⟩ (inside B) fuel B.anext [a]]) []
+    K ++ [if !B.requires.isEmpty then [] else (List.range B.anext.length).filter fun a => keepOkA ⟨K, [], 0⟩ (inside B) fuel B.anext [a]]) []
   -- A body that copies does from an offset that is a number of its own.
   let copies := (indexed k.bodies).filterMap fun (B, b) =>
     (B.nodes.findSome? fun
       | .num o => if copyBodyOk (inside B) B o then some o else none
       | _ => none).map fun o => (b, o)
   let keeps : Keeps := ⟨kept, copies, k.bodies.length⟩
-  return (⟨k.modulus, k, src, parseMaps factsText, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
+  return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
@@ -1866,9 +1944,8 @@ def upperDefs (j : Job) : Except String String := do
     "the copy the checks above ran against. -/\n\n" ++
     s!"def srcNodes : List Node := {nodesText k.nodes}\n\n"
   for (B, b) in indexed k.bodies do
-    unless B.requires.isEmpty do throw s!"body {b} of the kernel asks: a requirement inside a body"
     out := out ++ s!"def srcBody{b} : List Node := {nodesText B.nodes}\n\n" ++
-      s!"def srcB{b} : Body := ⟨srcBody{b}, {nums B.next}, {nums B.anext}, [], {stopText B.stop}⟩\n\n"
+      s!"def srcB{b} : Body := ⟨srcBody{b}, {nums B.next}, {nums B.anext}, {asksText B.requires}, {stopText B.stop}⟩\n\n"
   out := out ++ s!"def srcBodies : List Body := {list ((List.range k.bodies.length).map fun b => s!"srcB{b}")}\n\n"
   out := out ++ s!"def srcT : Trie Node :=\n  {trie anode (ofList k.nodes)}\n\n"
   for (B, b) in indexed k.bodies do
@@ -1880,8 +1957,7 @@ def upperDefs (j : Job) : Except String String := do
   for (_, b) in indexed k.bodies do
     out := out ++ s!"theorem src{b}_ok : CtxOk srcBody{b} src{b} := ⟨by decide +kernel, table_ok⟩\n\n" ++
       s!"theorem srcAt{b} : bodyAt srcBodies {b} = some srcB{b} := rfl\n\n"
-  let reqs ← k.requires.mapM reqText
-  out := out ++ s!"/-- What the kernel asks. -/\nabbrev srcReqs : List Req := {list reqs}\n\n"
+  out := out ++ s!"/-- What the kernel asks. -/\nabbrev srcReqs : List Req := {asksText k.requires}\n\n"
   out := out ++ s!"def mapT : Trie Nat :=\n  {trie toString (← j.mapOf 0)}\n\n"
   for (_, b) in indexed k.bodies do
     out := out ++ s!"def mapT{b} : Trie Nat :=\n  {trie toString (← j.mapOf (b + 1))}\n\n"
@@ -1938,10 +2014,13 @@ def upper (j : Job) (sides : List Side) : Except String String := do
   let some top := sides.head? | throw "no unit"
   unless wordsOkA top.map n j.src.outs j.k.outs do
     throw s!"the upper check refuses the copy's outputs: {nums j.k.outs} for the kernel's {nums j.src.outs}"
-  unless reqsOkA top.map n j.src.requires j.k.requires do
+  let plain := plainAsks j.src.requires
+  let check := if plain then "reqsOkA mapT" else s!"reqsRanOkA keeps src ctx mapT {j.fuel}"
+  let ok := if plain then reqsOkA top.map n else reqsRanOkA j.keeps top.src top.low top.map j.fuel n
+  unless ok j.src.requires j.k.requires do
     throw "the upper check refuses what the copy asks"
   out := out ++ s!"theorem outs_up : wordsOkA mapT {n} src.outs ctx.outs = true := by decide +kernel\n\n" ++
-    s!"theorem reqs_up : reqsOkA mapT {n} srcReqs reqs = true := by decide +kernel\n\n"
+    s!"theorem reqs_up : {check} {n} srcReqs reqs = true := by decide +kernel\n\n"
   return out
 
 /-- The mutants of the upper check: a map, the arrays kept, an output,
@@ -2022,10 +2101,15 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
     match copyOf j.keeps.copies b with
     | some o => said "a body that copies said to copy from an offset 32 past the one it reads at" (o + 32)
     | none => said "a body that does not copy the call's data said to" 68
+    if let .nonzero x d [] :: rest := B'.requires then
+      let asks := Req.nonzero x (0 :: d) [] :: rest
+      addMutant "endsOkA" "a turn asked to fail with other bytes"
+        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums B'.next}, {nums B'.anext}, {asksText asks}, {stopText B'.stop}⟩")
+        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B { B' with requires := asks })
     let left (what : String) (next anext : List Nat) (stop : Option Nat) : GenM Unit :=
       addMutant "endsOkA" what
-        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, [], {stopText stop}⟩")
-        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B ⟨B'.nodes, next, anext, [], stop⟩)
+        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, {asksText B'.requires}, {stopText stop}⟩")
+        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B ⟨B'.nodes, next, anext, B'.requires, stop⟩)
     for next in wrongNats B'.next do
       left "a word a turn leaves said to be another node" next B'.anext B'.stop
     for anext in wrongNats B'.anext do
@@ -2037,11 +2121,22 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
   for outs in wrongNats j.k.outs do
     addMutant "wordsOkA" "an output said to be another node of the copy"
       (fun _ => s!"wordsOkA mapT {n} src.outs {nums outs}") (fun _ => wordsOkA top.map n j.src.outs outs)
-  if let .nonzero r d args :: rest := j.k.requires then
-    let asks : List Req := .nonzero (r + 1) d args :: rest
-    if let .ok texts := asks.mapM reqText then
-      addMutant "reqsOkA" "what is asked said to be asked of another node"
-        (fun _ => s!"reqsOkA mapT {n} srcReqs {list texts}") (fun _ => reqsOkA top.map n j.src.requires asks)
+  let wrong (what : String) (asks : List Req) : GenM Unit :=
+    if plainAsks j.src.requires then
+      addMutant "reqsOkA" what
+        (fun _ => s!"reqsOkA mapT {n} srcReqs {asksText asks}") (fun _ => reqsOkA top.map n j.src.requires asks)
+    else
+      addMutant "reqsRanOkA" what
+        (fun _ => s!"reqsRanOkA keeps src ctx mapT {F} {n} srcReqs {asksText asks}")
+        (fun _ => reqsRanOkA j.keeps top.src top.low top.map F n j.src.requires asks)
+  for (q, i) in indexed j.k.requires do
+    match q with
+    | .nonzero r d args =>
+      wrong "what is asked said to be asked of another node" (j.k.requires.set i (.nonzero (r + 1) d args))
+    | .ran _ =>
+      wrong "a required loop left out" (j.k.requires.eraseIdx i)
+      wrong "a requirement moved off its loop" (j.k.requires.set i (.ran 0))
+    | .ranIf .. => pure ()
 
 /-- The artifact file of a kernel that keeps arrays. -/
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String) :
@@ -2074,8 +2169,9 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   out := out ++ "  have h := run cd\n"
   out := out ++ "  rw [show goal cd = outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from\n"
   out := out ++ s!"    outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes ctx.outs reqs] at h\n"
-  out := out ++ "  have e := arr_refine (μ := μ) (cd := cd) (L := sem cd) (env := noEnv) src_ok ctx_ok (loops_same cd).2\n"
-  out := out ++ "    covK outs_up srcReqs reqs reqs_up\n"
+  let refineRule := if plainAsks k.requires then "arr_refine" else "arr_refine_ran"
+  out := out ++ s!"  have e := {refineRule} (μ := μ) (cd := cd) (L := sem cd) (env := noEnv) src_ok ctx_ok (loops_same cd).2\n"
+  out := out ++ (if plainAsks k.requires then "    covK outs_up srcReqs reqs reqs_up\n" else "    covK outs_up reqs_up\n")
   out := out ++ "  rw [← (loops_same cd).1, ← e]\n"
   out := out ++ "  exact h\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"

@@ -832,3 +832,25 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
     Ok(out)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_that_keeps_an_array_does_not_move_its_test_ahead_of_a_read() {
+        // Arrange: a turn reads entry zero before testing two parameters.
+        let body = "B\nWV 0\nWV 1\nAV 0\nU 0\naget 2 3\nS 0 1\nQ 5:01\nAN 2\nN 4 1\n";
+        let top = "U 1\nU 0\nanew 0 1\nW 4\nXL 0 0 w 0 1 3 | 2\nO 4\nQ ran:4\n";
+        let source = crate::graph::parse(&format!("{body}{top}"));
+
+        // Act
+        let shared = Shared::of(&source.graph, &source.outputs, &source.bodies, &source.requires, true, AtOnce::Nowhere).unwrap();
+        let copy = shared.low.unwrap();
+
+        // Assert: the read still precedes the comparison, still required.
+        let to = &copy.body_to[0];
+        assert!(to[4] < to[5]);
+        assert_eq!(copy.bodies[0].requires, [(to[5], vec![1])]);
+    }
+}
