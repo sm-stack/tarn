@@ -30,7 +30,7 @@ table and today's value of each row.
 |---|---|---|
 | `sphincs` written plainly (`.context/heldout/sphincs-plain`, the source as it is), with its theorem | 88,565, with its theorem (100,428 until the reader took a chain by cases of its steps, 102,959 and none until rows 0 and 2, all 2026-12-09). Built no further: what the transformations that have a design would reach is 68,550 to 69,550, an estimate | 58,850 or less: the code assembled by hand, as published |
 | `hash2` | 19,217, held out and proved (36,000 until the layout of 2026-12-09): **passed** | 19,898 or less: the layout written by a fixed rule (`tools/lay.pl`) |
-| one turn of the held-out verifier's Merkle layer | the source as written 364.2, built and agreeing with the baseline in revm, **not proved** (d-4, 2026-12-11; the reader refused it until then): loses; without its `throw` 348.2, built by the default search (d-2 to d-2d; 536.3 in d-1) and proved (d-3); 437 the project's own, 434.1 its loop alone | 338 or less: the jump written by hand |
+| one turn of the held-out verifier's Merkle layer | the source as written 364.2, proved including its `throw` (d-4b, 2026-12-12), **loses**. Without the `throw` 348.2, proved in d-3. The project spends 437, its loop alone 434.1 | 338 or less: the jump written by hand |
 | `Poseidon2TornadoVerifier.verify`, the whole call | not built | 2,330,568 or less, the project's own; and by stretch: quotients 955,027, the evaluator's body 519,163, FRI 440,074, the trace's Merkle paths 278,780 |
 | `TinyVmPoseidon2TornadoVerifier.verify` | not built | 3,224,526 or less |
 | `TinyVmBlake2bTornadoVerifier.verify` | not built | 5,270,963 or less |
@@ -2939,6 +2939,168 @@ gone.
 | `make rerun`, four at a time, after the commits | 0 | 482 | 2,109 | 2,628 |
 | `make heldout` | 0 | 194 | 2,685 | 4,911 |
 
+
+## The layer proved and a second user (d-4b and d-5), 2026-12-12
+
+The 410 bytes of d-4 now have a theorem. `Merkle.layer_bytecode` says
+that on every `Call` those bytes give the outcome of the ordinary Lean
+function, including the bytes of a revert on a short witness.
+`Arr.packRuns_bytecode` says the same of the new test and its 247 bytes.
+In both packages `lake build` checks a `#guard_msgs` around
+`#print axioms` for exactly `[propext, Quot.sound]`.
+
+The statements are about `Runs` in our EVM. The hash is a parameter
+of `Chain`. Neither statement identifies it with Keccak-256, accounts
+for gas or a real call's memory limit, or proves an equivalence to
+Solidity. The first covers one layer, leaving the rest of the verifier
+open. The gas goal also remains open.
+
+### From a test in the turn to the outcome
+
+Only `GenArr.lean` changed in the library. `Lang.lean`, `Plain.lean`,
+`Evm.lean` and `Check.lean` are unchanged. The optimizer has two new
+unit tests and no change to the code it runs.
+
+- The generator reads each body's `Q` up to its `N` and writes the
+  requirements of both bodies, source and copy. The top-level `Q` in
+  the copy lists only the nonzero tests. `withRuns` uses map 0 in the
+  facts to put each `.ran` at the corresponding source position.
+  `reqsRanOkA` checks the resulting list in order, including the loop
+  and its inputs. `endsOkA` checks the body's tests and revert bytes.
+  A body that can fail claims no preserved array. `arr_refine_ran`
+  transfers the outcome to the source. Kernels with only nonzero tests
+  at the top still use `arr_refine`.
+- The branch can test just the part of a guarded requirement selected
+  by the path so far. At a join the generator proves a requirement
+  on each incoming side with `knowsOk` before carrying it forward.
+  A turn that continues or stops supplies `Held`. On normal exit
+  `aran_done` supplies the proof of `Asked.ran` for `alast_asked`.
+- A failing turn supplies `FailsAt` for the first failed requirement
+  and `arevertOk` for the bytes on that path. The failure continuation
+  of `floop_leaves` or `aloop_leaves` uses `aturn_fails`.
+  `afailed_with` and `Refused.failed` identify the failure of the
+  enclosing loop in the kernel's ordered requirements.
+
+This covers a guarded test in a turn. Requirements of a called function,
+a nested loop requirement in a body and `.ranIf` remain outside the
+generator.
+
+### A second user under `tests/array`
+
+`packRuns` packs equal neighbours in pairs. It writes the hash of
+each pair or singleton back into the sample array and its width into
+a second array, rejects an unpaired zero, and returns the count and
+the hashes of both buffers. Testing that a neighbour exists before
+reading it gives the two ways into the singleton block. The two hashes
+leave different scratch words. The next index advances by one or two.
+
+`make -C tests/array check` requires `INTO` and `BLOCK` in the plan and
+mutants of the `areadOk` join, `roundOwes` on a side and `addDown`.
+The latter two lose the tests selecting the side and the proof that
+a sum fits a word, respectively. Both packages also change the revert
+bytes, put the revert on the passing path, claim the first failure on
+that path (the `knowsOk` premise of `FailsAt` for `aturn_fails`), and
+drop or move the required loop in `reqsRanOkA`.
+
+| Function | Artifact checks | Mutants refused by the kernel | Command |
+|---|---:|---:|---|
+| Layer as written | 120 | 135 | `make -C .context/heldout/stwo/merkle layer tamper` |
+| Probe without the throw | 105 | 130 | same |
+| Packed runs | 89 | 129 | `make check`, in `tests/array` |
+
+Counts by `rg -c 'decide \+kernel'` on each generated artifact and
+tamper file, checked against `rg -c '^/-! Refused:'` for the mutants.
+`make test` passes all 110 Rust tests. The new tests check that a
+read held on its side can pass another load but stops at a store,
+and that `Shared::of` preserves the order of an array read and an
+independent test in the turn.
+
+### Measured in revm
+
+`make -C .context/heldout/stwo/merkle turn` gives execution gas per
+turn. The hand mix weights the measured columns by 401, 401 and 72
+over 874. The other mixes are measured on `mix.txt`.
+
+| Code | Even | Odd | Pairs | Mix |
+|---|---:|---:|---:|---:|
+| Solidity loop alone | 446.9 | 431.9 | 363.0 | 434.1 |
+| Hand jump | 348.1 | 335.1 | 291.0 | 337.4 |
+| Probe | 351.9 | 347.9 | 317.0 | 348.2 |
+| Layer as written | 363.9 | 370.9 | 317.0 | **364.2** |
+
+The layer saves 16.1% against the Solidity loop and loses 26.8 gas
+to the hand mix. Pairs cost the same as in the probe. A SHA-256
+comparison before and after `make layer` found `Layer.lean` and all
+six of d-4's `layer.*` artifacts unchanged.
+
+Whole calls, mean execution gas from `evmrun diff` in `make layer`
+and the array tests' `make check`. All outcomes agree.
+
+| Input | Calls | Reverts | Solidity | Generated | Result |
+|---|---:|---:|---:|---:|---|
+| Layer, `rand.txt` | 3,000 | 0 | 10,418 | 10,483 | **loses** |
+| Layer, `short.txt` | 300 | 296 | 10,096 | 9,838 | wins |
+| Packed runs, `sort.txt` | 5,001 | 2,143 | 9,245 | 2,521 | wins |
+| Packed runs, `words.txt` | 5,001 | 3,020 | 6,397 | 1,737 | wins |
+
+`evmrun cost` agrees on both layer files (136,001 and 13,428 turns)
+and on `sort.txt` for packed runs (37,285 turns, all six paths taken).
+The costlier paths in the models cost 844 and 520 respectively.
+The two array files each include the same overlong input.
+
+### Regression checks and runs
+
+`make check` passed in all 18 directories. After the artifact commit
+`cae2879`, `make rerun` rebuilt the optimizer's outputs byte for byte,
+including `pack-runs`. The generated `.ir` and `.plan` keep the writer's
+trailing spaces on empty lists.
+
+`make heldout` checked the six packages with a top-level Makefile
+under `.context/heldout/`, using their existing artifacts. The layer
+is a separate run. The ranges below are ratios of mean execution gas
+to baseline across the input files from the same `evmrun diff` calls.
+
+| Package or kernel | Ratio |
+|---|---:|
+| `sort` | 0.387 to 0.389 |
+| `m31` | 0.438 to 0.750 |
+| `cm31` | 0.609 to **1.022**, loses on `cm31.txt` |
+| `queries` | 0.387 to 0.417 |
+| `draw` | 0.843 |
+| `imt-do` | 0.477 |
+| `rpow` | **1.086**, loses |
+| `sphincs-plain-row1` | **1.193 to 1.744**, loses |
+| `sphincs-plain` | **1.180 to 1.726**, loses |
+
+No run was killed or stopped. The first packed runs layout needed
+the array's own size for a full-buffer hash. The second needed a
+live first loop output for the `.ran` node, so the count returned is
+the first state word. The first generator build had an indentation
+error in the mutants. All three were corrected before `make check`.
+
+Every run used `LEAN_NUM_THREADS=2` under the watch in
+`.context/heldout/track-a/`. RSS in MiB was sampled with `ps` about
+every 250 ms. The process peak includes children individually. Group
+is the peak sum for the command. Combined includes other concurrent
+build and verifier processes visible to the watch at each sample.
+These are sampled maxima, so a shorter spike could be missed.
+
+| Run | Exit | Seconds | Process | Group | Combined |
+|---|---:|---:|---:|---:|---:|
+| First packed runs export and layout | 1 | 9.8 | 1659 | 1708 | 1708 |
+| Second packed runs layout | 1 | 3.1 | 1657 | 1718 | 1718 |
+| First `lake build Adder.GenArr` | 1 | 4.5 | 651 | 709 | 1127 |
+| `lake build Adder.GenArr`, layer proof generation and `lake build Merkle.Statements` | 0 | 16.8 | 2036 | 3961 | 4397 |
+| `lake build Arr.Functions`, export and `adder lean out/pack-runs.graph artifacts pack-runs` | 0 | 95.4 | 1688 | 1749 | 4358 |
+| `make test` | 0 | 13.6 | 735 | 1298 | 1714 |
+| Packed runs proof generation and `lake build Arr.PackArtifact` | 0 | 12.3 | 1762 | 1820 | 1820 |
+| `forge build`, both packed runs `evmrun diff`s and `evmrun cost` | 0 | 1.1 | 28 | 50 | 1922 |
+| `lake build Arr.Statements`, packed runs tamper generation and `lake env lean PackTamper.lean` | 0 | 8.8 | 2003 | 3350 | 5430 |
+| `make layer`, SHA-256 check and `make turn` in the held-out package | 0 | 87.3 | 1374 | 1439 | 5421 |
+| `make tamper` in the same package | 0 | 10.8 | 1340 | 1398 | 2629 |
+| `make check CHECK_JOBS=1 LEAN_NUM_THREADS=2` | 0 | 398.2 | 2744 | 2796 | 3943 |
+| `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2` | 0 | 842.6 | 1495 | 1667 | 2151 |
+| `make heldout LEAN_NUM_THREADS=2` | 0 | 33.9 | 115 | 124 | 124 |
 
 ## The first design, as it was written
 
