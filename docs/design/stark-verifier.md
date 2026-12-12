@@ -3995,6 +3995,95 @@ finished between samples and was measured again with the full harness.
 | `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | 0 | 2,217 | 3,454 | 3,454 |
 | `make heldout LEAN_NUM_THREADS=3` | 0 | 3,031 | 4,896 | 4,896 |
 
+## Packed literal arrays proved (e-3b), 2026-12-12
+
+All five runtimes of e-3a now have source theorems. Each states
+`Runs cd code (.of (f ...))` for every call, with the exact inputs
+of the function. Each pins `[propext, Quot.sound]` with
+`#guard_msgs`. The six targets in “The bar” are unchanged.
+
+### What is checked
+
+* `Rewrite.lean` checks the mapped array node and the index before
+  accepting a folded entry. It compares the proposed word with
+  `nth` (zero past the end), or the length modulo the word modulus
+  for a size. An empty literal gives zero at any index. The default
+  simplifier now records that case too, so no read from an empty
+  table needs an address.
+* `Facts.lean` derives a lower bound on length from `aden_alit`, and
+  bounds an AND by either literal operand. `within_sound` turns
+  the certificate at an unchecked access into a strict bound.
+* `Rom.lean` checks the image separately from the instruction stream.
+  `imageOk` checks the width exponent, the end address and the number
+  of entries. It advances through the code one big-endian entry at
+  a time with CODECOPY's zero padding. `GenArr` emits one image theorem
+  per base and links each graph node to it by equality. The same
+  image serves both views of score and all seven sites in linearPart.
+  `lookupOk` reads the decoded instructions and the small metadata
+  record. It never traverses the image.
+* `lookup_to` proves a block between two region states by `execI`.
+  For a guarded access the first multiplication forces a bad index
+  to zero before scaling and adding. The last multiplication clears
+  the word read in that case. Otherwise the index is in range, so
+  neither the scale nor the addition wraps. Only the copied bytes
+  of scratch become unknown. The proof of the high bits of MLOAD
+  is independent of the old bytes below them. At width 32 the shift
+  is absent. Existing rules handle local word spills, reloads and
+  disjointness with the arrays. No change to `Check.lean`, `Lang.lean`,
+  `Plain.lean` or `Evm.lean`.
+
+### Reproduction and results
+
+The first two rows use `make -C tests/array regen KERNELS="tariff score"`,
+then the directory's `lean`, `tamper` and `rom` targets in `make check`.
+The definitions now live in `tests/array/formal/Arr/Rom.lean`. The local
+harness for the other three rows runs from the repository root using
+the same inputs and Solidity adapters as e-3a. The port stays read-only.
+
+```sh
+export ROOT=$PWD H=$PWD/.context/heldout/stwo/e3 P=$PWD/.context/heldout/stwo/port
+export LEAN_NUM_THREADS=3
+for k in tableMay rcTable linearPart; do
+  sh "$H/probe.sh" "$k"
+  target/release/adder lean "$H/$k.graph" "$H" "$k"
+done
+sh "$H/measure.sh" tableMay rcTable linearPart
+for action in gen proof statement tamper; do
+  sh "$H/prove.sh" "$action" tableMay rcTable linearPart
+done
+```
+
+Measured runtime bytes and mean execution gas from the two harnesses'
+`evmrun diff` and `cost`. All 10,786 calls agreed, including the model
+price. The proof columns count `grep -c '^theorem image'`, `grep -c
+'^theorem lookup'` and `grep -o 'decide +kernel' | wc -l` on each
+artifact. The last column counts `grep -c '^example'` on each tamper
+file. All 196 checks of rejection passed.
+
+| Kernel | Calls | Bytes Adder / solc | Gas Adder / solc | Ratio | Images / reads | Kernel decisions | Refused |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| tariff | 5,000 | 52 / 223 | 93 / 438 | 0.212 | 1 / 1 | 25 | 20 |
+| score | 5,144 | 140 / 301 | 507 / 704 | 0.720 | 1 / 2 | 37 | 36 |
+| tableMay | 256 | 1,083 / 1,204 | 121 / 541 | 0.224 | 2 / 2 | 24 | 18 |
+| rcTable | 256 | 601 / 862 | 67 / 545 | 0.123 | 1 / 1 | 19 | 17 |
+| linearPart | 130 | 4,638 / 2,635 | 99,748 / 83,181 | **1.199** | 1 / 7 | 187 | 105 |
+
+The 187 decisions in linearPart occupy 173 lines. Measured separately
+with `sh "$H/prove.sh" ACTION linearPart`, `proof` compiled the artifact
+in 28.5 s, `statement` checked the final source theorem in 0.8 s, and
+`tamper` generated and checked the mutants in 3.2 s. The tableMay
+mutants include restoring a nonzero byte at the trimmed end. Other
+changes include a wrong image byte, width, scratch location or memory
+claim, swapped guard mode, missing bound, false mask, false literal
+and wrong folded entry and length. `FactsTest.lean` also checks the two
+operand orders, a short table, empty reads, address overflow and
+a full-width entry with omitted low bytes.
+
+The theorems cover the modeled EVM and these Lean functions. They say
+nothing about equivalence to Solidity, the correctness of the protocol,
+gas, deployment limits or a complete verifier. linearPart remains larger
+and more expensive than its baseline.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this

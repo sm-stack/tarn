@@ -4,7 +4,8 @@
 # at a time into a new one), `batchInv` (the inverses of an array's words
 # by one power, the power a function), `runMax` (a loop that stops, a
 # store under a choice), `packRuns` (equal neighbours packed in place,
-# a singleton zero rejected) and `window` (a fixed frame). Each uses Lean's
+# a singleton zero rejected), `window` (a fixed frame), `tariff` and `score`
+# (constant tables with and without an index test). Each uses Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
 # a choice of arrays over a choice, and an array read by its old name
@@ -35,7 +36,7 @@ BATCH   := b9e82f1c
 MAX     := 001b1f1c
 PACK    := f9032d85
 WINDOW  := d37837b6
-KERNELS := sort-unique layer batch-inv run-max pack-runs window
+KERNELS := sort-unique layer batch-inv run-max pack-runs window tariff score
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -74,6 +75,8 @@ batch-inv    := Batch
 run-max      := Max
 pack-runs    := Pack
 window       := Window
+tariff       := Tariff
+score        := Score
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
@@ -109,6 +112,10 @@ tamper-run: lean
 	grep -q "rewrite with a wrong mask" formal/WindowTamper.lean
 	grep -q "rewrite dropping an overlapping OR operand" formal/WindowTamper.lean
 	grep -q "rewrite across different moduli" formal/WindowTamper.lean
+	cd formal && $(GEN) tariff tamper Arr.TariffTamper Arr.TariffArtifact $(call FILES,tariff) TariffTamper.lean imageOk lookupOk unchecked literal mask
+	grep -q "wrong folded entry" formal/TariffTamper.lean
+	grep -q "wrong folded length" formal/TariffTamper.lean
+	cd formal && $(GEN) score tamper Arr.ScoreTamper Arr.ScoreArtifact $(call FILES,score) ScoreTamper.lean imageOk lookupOk unchecked guarded literal mask
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
 # Calls laid out as the ABI lays out one array, and one whose array is said
@@ -142,31 +149,28 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions
+	cd formal && lake build Arr.Functions Arr.Rom
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(KERNELS); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions
+	cd formal && lake build Arr.Functions Arr.Rom
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
-# Literal arrays, through the reader proof and differential execution.
-# Keep these builds outside artifacts until the ROM rule is proved.
+# Both ROM paths and the table used only by the constant folder.
 .PHONY: rom
 rom: tools
-	cd $(ROOT)/formal && lake build Adder.Read Adder.Export
 	mkdir -p out
-	cd formal && for k in tariff score; do lake env lean --run Rom.lean $$k > ../out/$$k.graph || { cat ../out/$$k.graph; exit 1; }; done
-	for k in tariff score; do $(ADDER) lean out/$$k.graph out $$k || exit 1; done
-	grep -q 'mask:.*literal:\|literal:.*mask:' out/tariff.facts
-	test "$$(grep -c '^rom ' out/tariff.ir)" = 1
-	test -s out/tariff.rewrite
-	grep -q '^rom .* 0$$' out/score.ir
-	grep -q '^rom .* 1$$' out/score.ir
-	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json out/tariff.hex 1 5000 16b51928
-	$(EVMRUN) cost out/tariff.hex out/tariff.gas 1 5000 16b51928
+	grep -Eq 'mask:.*literal:|literal:.*mask:' artifacts/tariff.facts
+	test "$$(grep -c '^rom ' artifacts/tariff.ir)" = 1
+	test -s artifacts/tariff.rewrite
+	grep -q '^rom .* 0$$' artifacts/score.ir
+	grep -q '^rom .* 1$$' artifacts/score.ir
+	test "$$(grep -c '^theorem image' formal/Arr/ScoreArtifact.lean)" = 1
+	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json artifacts/tariff.hex 1 5000 16b51928
+	$(EVMRUN) cost artifacts/tariff.hex artifacts/tariff.gas 1 5000 16b51928
 	perl -e 'for my $$i (0..8) { for (0..7) { printf "%064x%064x\n", $$i, $$_; print "f"x62, sprintf("%02x%064x\n", 255-$$i, $$_) } }' > out/windows.txt
-	$(EVMRUN) diff baseline/out-r500/Rom.sol/Score.json out/score.hex 2 5000 b445e7a1 in:out/windows.txt
-	$(EVMRUN) cost out/score.hex out/score.gas 2 5000 b445e7a1 in:out/windows.txt
+	$(EVMRUN) diff baseline/out-r500/Rom.sol/Score.json artifacts/score.hex 2 5000 b445e7a1 in:out/windows.txt
+	$(EVMRUN) cost artifacts/score.hex artifacts/score.gas 2 5000 b445e7a1 in:out/windows.txt

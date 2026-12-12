@@ -689,6 +689,10 @@ def rewriteMutants (u : Nat) (a : Body) (t : Simplify.Cert) (ls : List Nat)
       out := emit "to a missing node" s!"⟨{cert}.src, {cert}.dst, Adder.Kernel.Gen.set 64 {cert}.map {i} {j}⟩"
     let mut edits : List (String × Nat × Node) := []
     match n with
+    | .aget .. | .alen .. =>
+      if let some (.num k) := t.dst.node w then
+        let why := if n matches .aget .. then "with a wrong folded entry" else "with a wrong folded length"
+        edits := [(why,w,.num (k+1))]
     | .op .and [_,m] =>
       if let .op .and [p,_] := x then
         if let some k := Simplify.lit t.dst m then
@@ -1702,6 +1706,8 @@ partial def parseFns (μ : Nat) : List String → Except String (List FnPlan)
 
 /-- What the generator has written so far. -/
 structure Written where
+  images : List Nat := []
+  links : List String := []
   next : Nat := 0
   /-- States and witnesses. -/
   defs : String := ""

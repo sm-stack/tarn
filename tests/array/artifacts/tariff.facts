@@ -1,0 +1,9 @@
+A 0 1 is 1
+A 0 2 is 2
+A 0 3 is 3
+A 0 4 read 4
+A 0 5 is 5
+A 0 6 is 6
+A 0 7 is 7
+M 0 1 0 8 2 3 4 9 5 10 6 7
+BG 0 3 0 ;  ; mask:3:2 literal:0 ; 1*1.0*1

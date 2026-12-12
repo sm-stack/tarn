@@ -355,6 +355,10 @@ theorem aden_avar (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node)
     (h : nodeAt g r = some (.avar j)) : aden μ cd L env g r = env.arr j := by
   rw [aden_eq μ cd L env g r _ h trivial]; rfl
 
+theorem aden_alit (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {a : Nat} {xs : List Nat}
+    (h : nodeAt g a = some (.alit xs)) : aden μ cd L env g a = xs := by
+  rw [aden_eq μ cd L env g a _ h trivial]; rfl
+
 theorem den_aget (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) {r a i : Nat}
     (h : nodeAt g r = some (.aget a i)) (ha : a < r) (hi : i < r) :
     den μ cd L env g r = nth (aden μ cd L env g a) (den μ cd L env g i) := by

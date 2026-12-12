@@ -1,5 +1,6 @@
 import Adder.GenArr
 import Arr.Functions
+import Arr.Rom
 
 /-- `lake env lean --run Gen.lean <kernel> <generator arguments>`. -/
 def main (args : List String) : IO UInt32 :=
@@ -11,6 +12,8 @@ def main (args : List String) : IO UInt32 :=
   | "run-max" :: rest => Adder.Kernel.GenArr.main Arr.runMax.kernel "Arr.runMax.kernel" imports rest
   | "pack-runs" :: rest => Adder.Kernel.GenArr.main Arr.packRuns.kernel "Arr.packRuns.kernel" imports rest
   | "window" :: rest => Adder.Kernel.GenArr.main Arr.window.kernel "Arr.window.kernel" imports rest
+  | "tariff" :: rest => Adder.Kernel.GenArr.main Arr.tariff.kernel "Arr.tariff.kernel" ["Arr.Rom"] rest
+  | "score" :: rest => Adder.Kernel.GenArr.main Arr.score.kernel "Arr.score.kernel" ["Arr.Rom"] rest
   | _ => do
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window, then the generator's arguments"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score, then the generator's arguments"
     return 1

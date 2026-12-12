@@ -113,6 +113,10 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool) -
         }
         AGet(a, i) => {
             let ALit(t) = g.nodes[a as usize] else { return None };
+            // Even a dynamic index can only read zero from an empty table.
+            if g.tables[t as usize].is_empty() {
+                return Some(g.node(Num(U256::ZERO)));
+            }
             let k = literal(g, i)?;
             let value = usize::try_from(k).ok().and_then(|k| g.tables[t as usize].get(k)).copied().unwrap_or_default();
             Some(g.node(Num(value)))
@@ -275,6 +279,13 @@ mod tests {
         for (&x, n) in p.outputs.iter().zip([2, 12, 0, 0]) {
             assert_eq!(p.graph.nodes[x as usize], Num(U256::from(n)));
         }
+    }
+
+    #[test]
+    fn dynamic_empty_lookup_folds_to_zero() {
+        let mut p = parse("alit\nW 4\naget 0 1\nO 2\n");
+        assert!(!rewrite(&mut p).is_empty());
+        assert_eq!(p.graph.nodes[p.outputs[0] as usize], Num(U256::ZERO));
     }
 
     // Compare every intermediate, including nodes no end still reads.

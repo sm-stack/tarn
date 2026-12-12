@@ -1,0 +1,13 @@
+MAP 0 0 1 2 3 4 5 6 7 8 9 10
+W 4
+alit 9 e 16 26 2d 51 7f a0
+alit 14 c 7
+U 7
+D 0 3
+aget 1 4
+U 1
+U c
+U 5
+U 0
+U 3
+O

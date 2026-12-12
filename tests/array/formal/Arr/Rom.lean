@@ -1,6 +1,5 @@
 /- Read-only tables. The two outcome theorems cover the reader. -/
 import Adder.Read
-import Adder.Export
 
 namespace Arr
 open Adder
@@ -34,9 +33,3 @@ plain_kernel score
 #print axioms score.outcome
 
 end Arr
-
-def main (args : List String) : IO Unit := do
-  match args with
-  | ["tariff"] => Adder.exportArrays Arr.tariff.kernel
-  | ["score"] => Adder.exportArrays Arr.score.kernel
-  | _ => throw (IO.userError "usage: tariff | score")

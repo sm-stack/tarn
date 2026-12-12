@@ -3,7 +3,8 @@ STATEMENTS for functions that keep arrays.
 
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
-`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`), what they are
+`shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
+`score`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -15,7 +16,7 @@ with `Call`, `W`, `P` and `Outcome` from `Lang.lean`. Nothing of the
 kernel language, of `DoArr.lean` or of the reader: an array of a function
 is Lean's, wherever the code keeps it.
 
-The checkers (`Check.lean`, `Region.lean`, `ArrLoop.lean`,
+The checkers (`Check.lean`, `Region.lean`, `Rom.lean`, `ArrLoop.lean`,
 `RefineArr.lean`), their soundness proofs, `DoArr.lean` and
 `ArrPlain.lean`, the reader and the generated artifact files need no
 review: Lean's kernel checks them. Nor does the copy of each kernel the
@@ -30,12 +31,15 @@ fit a real call's memory is not said.
 -/
 import Adder.Sound
 import Arr.Functions
+import Arr.Rom
 import Arr.SortArtifact
 import Arr.LayerArtifact
 import Arr.BatchArtifact
 import Arr.MaxArtifact
 import Arr.PackArtifact
 import Arr.WindowArtifact
+import Arr.TariffArtifact
+import Arr.ScoreArtifact
 
 open Adder
 
@@ -116,5 +120,19 @@ theorem window_bytecode (cd : Call) : Runs cd WindowArtifact.code (.of (window c
 /-- info: 'Arr.window_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms window_bytecode
+
+theorem tariff_bytecode (cd : Call) : Runs cd TariffArtifact.code (.of (tariff (cd 4))) :=
+  tariff.outcome cd ▸ TariffArtifact.runs cd
+
+/-- info: 'Arr.tariff_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms tariff_bytecode
+
+theorem score_bytecode (cd : Call) : Runs cd ScoreArtifact.code (.of (score (cd 4) (cd 36))) :=
+  score.outcome cd ▸ ScoreArtifact.runs cd
+
+/-- info: 'Arr.score_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms score_bytecode
 
 end Arr

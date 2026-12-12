@@ -32,6 +32,7 @@ in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
 -/
 import Adder.Gen
+import Adder.Rom
 import Adder.ArrLoop
 import Adder.RefineArr
 
@@ -162,6 +163,7 @@ def parseArrNode (line : String) : Option Node :=
   | "xcall" :: f :: kind :: j :: rest => do
     let (args, aargs) ← sides rest
     return .call (← f.toNat?) args aargs (← parseOut kind j)
+  | "alit" :: xs => some (.alit (xs.map hexNat))
   | ["anew", n, v] => do return .anew (← n.toNat?) (← v.toNat?)
   | ["aset", a, i, v] => do return .aset (← a.toNat?) (← i.toNat?) (← v.toNat?)
   | ["aite", c, x, y] => do return .aite (← c.toNat?) (← x.toNat?) (← y.toNat?)
@@ -283,6 +285,8 @@ def parseWhy (t : String) : Option Why :=
   | ["addDown", x, w] => do return .addDown (← x.toNat?) (← parseUses w)
   | ["mulUp", x] => x.toNat?.map .mulUp
   | ["shrUp", x] => x.toNat?.map .shrUp
+  | ["literal", a] => a.toNat?.map .literal
+  | ["mask", x, m] => do return .mask (← x.toNat?) (← m.toNat?)
   | ["made", a, up] => do return .made (← a.toNat?) (up == "1")
   | ["long", a, b] => do return .long (← a.toNat?) (← b.toNat?)
   | ["pick", i, x, up] => do return .pick (← i.toNat?) (← x.toNat?) (up == "1")
@@ -319,6 +323,8 @@ def whyText : Why → String
   | .addDown x w => s!".addDown {x} {usesText w}"
   | .mulUp x => s!".mulUp {x}"
   | .shrUp x => s!".shrUp {x}"
+  | .literal a => s!".literal {a}"
+  | .mask x m => s!".mask {x} {m}"
   | .made a up => s!".made {a} {boolText up}"
   | .long a b => s!".long {a} {b}"
   | .pick i x up => s!".pick {i} {x} {boolText up}"
@@ -793,6 +799,109 @@ def offsetCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String
       | _, _, _ => offsetCut μ c F labels total n (i+1) t u
     | _ => none
 
+/-- At a read witness, recover the two immediates (base and scratch)
+    from the instruction stream. The kernel rechecks the full program. -/
+structure Site where
+  t : Rom.Table
+  xs : List Nat
+  a : Nat
+  r : Nat
+  x : Nat
+  d : Nat
+  guarded : Bool
+  finish : Nat
+
+def site? (c : Ctx) (pc : Nat) (w : List Nat) : Option Site := do
+  let r ← w.head?
+  let .aget a x ← c.node r | none
+  let .alit xs ← c.node a | none
+  [false,true].findSome? fun guarded => do
+    let q ← Rom.trace c (if guarded then Rom.guardCode xs.length else []) pc
+    let (.push k,_) ← c.instr q | none
+    let shift := if k ≤ 5 && (Rom.trace c [.push k,.shl] q).isSome then k else 0
+    let p ← Rom.trace c (Rom.scale shift) q
+    let (.push base, _) ← c.instr p | none
+    let t : Rom.Table := ⟨base,shift,xs.length⟩
+    let q ← Rom.trace c [.push base,.add,.push t.width,.swap 1] p
+    let (.push d, _) ← c.instr q | none
+    let finish ← Rom.trace c (Rom.program t d guarded) pc
+    return ⟨t,xs,a,r,x,d,guarded,finish⟩
+
+def romCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
+    Nat → Nat → CState → List Nat → Option (Nat × Site)
+  | 0, _, _, _ => none
+  | n+1, i, s, w =>
+    match site? c s.pc w with
+    | some z => some (i,z)
+    | none =>
+      match fstep μ c F s w with
+      | .next t u => romCut μ c F n (i+1) t u
+      | _ => none
+
+def View.hasTables (v : View) : Bool := v.nodes.any fun n => n matches .alit _
+
+/-- One image per offset, one link per graph node, one small check per read. -/
+def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : Site) :
+    GenM (CState × String × String × String) := do
+  let b := z.t.base
+  let a := z.a
+  let tab := s!"table{b}"
+  let link := s!"loaded{v.id}_{a}"
+  unless (← get).images.contains b do
+    unless Rom.imageOk j.code z.t z.xs do throw s!"bad packed table at {b}"
+    modify fun w => { w with images := b :: w.images, defs := w.defs ++
+      s!"def {tab} : Rom.Table := ⟨{b}, {z.t.shift}, {z.t.len}⟩\n\ndef entries{b} : List Nat := {list (z.xs.map hex)}\n\n" }
+    addCheck s!"image{b}" s!"Rom.imageOk code {tab} entries{b}"
+    let byte := (j.code.getD b 0 + 1) % 256
+    addMutant "imageOk" "a changed byte in packed code"
+      (fun _ => s!"Rom.imageOk (code.set {b} {byte}) {tab} entries{b}")
+      (fun _ => Rom.imageOk (j.code.set b byte) z.t z.xs)
+    if b + z.t.len * z.t.width > j.code.length then
+      addMutant "imageOk" "a nonzero byte in the omitted suffix"
+        (fun _ => s!"Rom.imageOk (code ++ [1]) {tab} entries{b}")
+        (fun _ => Rom.imageOk (j.code ++ [1]) z.t z.xs)
+    addMutant "imageOk" "the wrong width"
+      (fun _ => s!"Rom.imageOk code ⟨{b}, 6, {z.t.len}⟩ entries{b}")
+      (fun _ => Rom.imageOk j.code { z.t with shift := 6 } z.xs)
+  unless (← get).links.contains link do
+    modify fun w => { w with links := link :: w.links, checks := w.checks ++
+      s!"theorem {link} : Rom.Loaded {v.name} {a} {tab} := Rom.loaded (c := {v.name}) image{b} (by decide +kernel)\n\n" }
+  let i ← fresh
+  let u : CState := ⟨z.finish,.is z.r :: s.tags.tail,Rom.lost z.d z.t.width :: s.mem⟩
+  let nn ← addState u
+  let F := if z.guarded then [] else [(z.x,a)]
+  let mut hf := "within_nil"
+  unless z.guarded do
+    let some (_,cert) := (j.givens v facts.pairs).find? (·.1 == (z.x,a))
+      | throw s!"no bound for the packed read at {s.pc}"
+    let (whys,uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds [cert])
+    let claim := fun ws => s!"withinOk {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText ws} {pairsText F} {usesList uses}"
+    addCheck s!"given{i}" (claim whys)
+    for (why,q) in indexed whys do
+      let (rule,wrong) := match why with
+        | .literal _ => ("literal", Why.literal v.nodes.length)
+        | .mask x _ => ("mask", Why.mask x x)
+        | _ => ("", why)
+      unless rule.isEmpty do
+        let bad := whys.set q wrong
+        addMutant rule "a wrong premise for a packed read" (fun _ => claim bad)
+          (fun _ => withinOk v.c facts.pairs v.ctr v.bounds bad F uses)
+    hf := s!"(within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb})"
+  let claim := fun g d fs => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {d} {boolText g} {pairsText fs} {name} {nn}"
+  let ok := fun g d fs => Rom.lookupOk j.μ v.c z.t a z.r z.x d g fs s u
+  unless ok z.guarded z.d F do throw s!"bad packed read at {s.pc}"
+  addCheck s!"lookup{i}" (claim z.guarded z.d F)
+  addMutant (if z.guarded then "guarded" else "unchecked") "the opposite guard"
+    (fun _ => claim (!z.guarded) z.d [(z.x,a)]) (fun _ => ok (!z.guarded) z.d [(z.x,a)])
+  addMutant "lookupOk" "a different scratch address"
+    (fun _ => claim z.guarded 0 F) (fun _ => ok z.guarded 0 F)
+  addMutant "lookupOk" "scratch said to be unchanged"
+    (fun _ => s!"Rom.lookupOk μ {v.name} {tab} {a} {z.r} {z.x} {z.d} {boolText z.guarded} {pairsText F} {name} {state { u with mem := s.mem }}")
+    (fun _ => Rom.lookupOk j.μ v.c z.t a z.r z.x z.d z.guarded F s { u with mem := s.mem })
+  addMutant "lookupOk" "no proof of the index"
+    (fun _ => claim false z.d []) (fun _ => ok false z.d [])
+  return (u,nn,s!"h{i}",s!"Rom.lookup_to {v.ok} {qT} {link} lookup{i} {hf} {h} fun _ h{i} =>\n  ")
+
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
     far. -/
@@ -802,9 +911,14 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
+      let site := if v.hasTables then romCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,z) := site then
+        let (u,nn,hn,term) ← romStep j v facts s name h z
+        return ← walk j v facts fuel (n - (Rom.program z.t z.d z.guarded).length) w.tail l.tail u nn hn (pre ++ term)
+      let limit := (site.map (·.1)).getD (min n 400)
       let cut := if l.contains "the index an offset is 32 times" || l.contains "the array a size in bytes is of" then
-        offsetCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length (min n 400) 0 s w else none
-      let m := cut.getD (min n 400)
+        offsetCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) l w.length limit 0 s w else none
+      let m := cut.getD limit
       -- A piece the rules before refuse is run given what the facts
       -- say is inside, and then given only what it needs of that.
       let (given, (s', w')) ← match run j.μ v.c m s w with
@@ -1141,7 +1255,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let labels ← lift (j.labels v wit)
     -- A final piece can itself contain reads needing bounds or literal offsets.
     let ahead := if steps ≤ 400 && alastOk j.μ v.c (steps + 1) s w then 0
-      else if labels.contains "the index an offset is 32 times" || labels.contains "the array a size in bytes is of" then steps - 2
+      else if v.hasTables || labels.contains "the index an offset is 32 times" || labels.contains "the array a size in bytes is of" then steps - 2
       else if steps > 400 then steps - 200 else 0
     let (s', name', h', w', pre) ← walk j v facts (ahead + 1) ahead w labels s name h ""
     let left := steps - ahead
@@ -1948,7 +2062,7 @@ def defs (j : Job) (codeHex : String) : Except String String := do
     out := out ++ s!"@[irreducible] def capOf{r} (cd : Call) : Nat := den μ cd (sem cd) noEnv lowNodes {n}\n\n"
   out := out ++
     "/-- How many words each region is: what its array is made with. -/\n" ++
-    s!"def caps (cd : Call) : Nat → Nat := fun r =>\n  nth {list ((indexed lens).map fun (_, r) => s!"capOf{r} cd")} r\n\n" ++
+    s!"def caps ({if lens.isEmpty then "_cd" else "cd"} : Call) : Nat → Nat := fun r =>\n  nth {list ((indexed lens).map fun (_, r) => s!"capOf{r} cd")} r\n\n" ++
     s!"/-- The regions, one after another from offset {j.lo} on. -/\n" ++
     s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n"
   for (n, r) in indexed lens do
@@ -2282,7 +2396,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t ["Adder.ArrLoop", "Adder.RefineArr"] ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"

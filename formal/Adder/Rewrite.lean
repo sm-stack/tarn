@@ -27,6 +27,15 @@ def scalar : Node → Bool
 def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
   decide (n = n') || match n with
   | .op o xs => scalar n' && step c r w o xs
+  | .aget a i =>
+    match c.node a, c.node i with
+    | some (.alit []), _ => decide (n' = .num 0)
+    | some (.alit xs), some (.num k) => decide (n' = .num (nth xs k))
+    | _, _ => false
+  | .alen a =>
+    match c.node a with
+    | some (.alit xs) => decide (n' = .num (xs.length % W))
+    | _ => false
   | _ => false
 
 def check (t : Cert) (ls : List Nat) (r : Option Nat) (i : Nat) : Bool :=
@@ -116,6 +125,30 @@ theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
       rw [eq]
       cases n' <;> first | exact ⟨rfl,rfl⟩ | cases h
     exact Prod.ext (Prod.ext hv tail.1) tail.2
+  · rename_i a i
+    split at e
+    · have he := of_decide_eq_true e
+      subst n'
+      rw [expose hi hd]
+      change ((0, []), none) = ((nth (aden μ cd L' env ir a) (den μ cd L' env ir i), []), none)
+      rw [aden_alit _ _ _ _ _ (xs := []) (ctx_node hi (by assumption))]
+      rfl
+    · rename_i xs k _ ha hk
+      have he := of_decide_eq_true e
+      subst n'
+      rw [expose hi hd]
+      change ((nth xs k, []), none) = ((nth (aden μ cd L' env ir a) (den μ cd L' env ir i), []), none)
+      rw [aden_alit _ _ _ _ _ (ctx_node hi ha), den_num _ _ _ _ _ (ctx_node hi hk)]
+    · cases e
+  · rename_i a
+    split at e
+    · rename_i xs ha
+      have he := of_decide_eq_true e
+      subst n'
+      rw [expose hi hd]
+      change ((xs.length % W, []), none) = (((aden μ cd L' env ir a).length % W, []), none)
+      rw [aden_alit _ _ _ _ _ (ctx_node hi ha)]
+    · cases e
   · cases e
 
 def Agree (μ : Nat) (cd : Call) (L L' : Loops) (env : Env) (g ir : List Node) (t : Cert) (n : Nat) :=

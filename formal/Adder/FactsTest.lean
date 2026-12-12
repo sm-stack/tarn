@@ -21,6 +21,7 @@ Not tested here: bounds into a function and back (`enter_bounds`,
 -/
 import Adder.Gen
 import Adder.ArrLoop
+import Adder.Rom
 
 namespace Adder.Kernel.FactsTest
 
@@ -383,5 +384,35 @@ example : firstExitOk guardCtx 2 6 [0] [4] (some 3) = true := by decide +kernel
 example : firstExitOk guardCtx 2 6 [1] [4] (some 3) = false := by decide +kernel
 example : firstExitOk guardCtx 2 6 [0] [5] (some 3) = false := by decide +kernel
 example : firstExitOk guardCtx 2 6 [0] [4] (some 2) = false := by decide +kernel
+
+def tableNodes : List Node :=
+  [.alit [6,7,8,9], .word 4, .num 3, .op .and [1,2], .op .and [2,1], .num 1,
+   .op .or [1,2], .alit [6,7,8]]
+
+abbrev tableCtx : Ctx := ⟨Gen.ofList tableNodes, 8, .nil, 0, [], []⟩
+
+def masked (x m a : Nat) :=
+  withinOk tableCtx [] none [] [.mask x m, .literal a] [(x,a)] [[(0,1),(1,1)]]
+
+example : masked 3 2 0 = true := by decide +kernel
+example : masked 4 2 0 = true := by decide +kernel
+example : masked 3 5 0 = false := by decide +kernel -- not an operand
+example : masked 3 1 0 = false := by decide +kernel -- not a literal
+example : masked 6 2 0 = false := by decide +kernel -- OR
+example : masked 3 2 7 = false := by decide +kernel -- one entry short
+example : masked 3 2 2 = false := by decide +kernel -- not a table
+
+abbrev emptyCtx : Ctx := ⟨Gen.ofList [.alit [], .word 4], 2, .nil, 0, [], []⟩
+
+example : Simplify.matchesNode emptyCtx none 2 (.aget 0 1) (.num 0) = true := by decide +kernel
+example : Simplify.matchesNode emptyCtx none 2 (.aget 0 1) (.num 1) = false := by decide +kernel
+example : Simplify.matchesNode tableCtx none 2 (.aget 0 1) (.num 0) = false := by decide +kernel
+
+/-- A full word needs no SHR. Missing low bytes must all be zero. -/
+example : Rom.trim 32 = [] := by decide +kernel
+example : Rom.imageOk [0, 128] ⟨1,5,1⟩ [2^255] = true := by decide +kernel
+example : Rom.imageOk [0, 128] ⟨1,5,1⟩ [2^255 + 1] = false := by decide +kernel
+example : Rom.imageOk [0, 128] ⟨0,5,1⟩ [2^255] = false := by decide +kernel
+example : Rom.imageOk [] ⟨W-1,0,2⟩ [0,0] = false := by decide +kernel
 
 end Adder.Kernel.FactsTest

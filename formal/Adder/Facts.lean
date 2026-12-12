@@ -14,8 +14,8 @@ literal, an array's length or a value the view around a body fixes
 what holds where the segment starts (`hyps`), from the tests the path
 passed (`K`), from the counter of the turn (`ctr`) and from what a node
 is (`Why`): a number, a difference or a sum that does not wrap, a
-product by a number, a shift right, a choice whose test a bound settles,
-the length of an array made with a node or as long as another. The
+product by a number, a shift right, an AND with a literal, a choice whose test a bound settles,
+the length of a literal array or one made with a node or as long as another. The
 optimizer (`src/bounds.rs`) names them one by one, and a
 bound owed is then shown as a sum of bounds known, each times a number
 (`follows`): nothing is searched for.
@@ -23,8 +23,7 @@ bound owed is then shown as a sum of bounds known, each times a number
 Not here: bounds through a loop or a function (`ArrLoop.lean`); a
 capacity above an array's length, so a write is owed the same bound as
 a read; a bound of a node that is a choice whose test is not known; a
-bound from below of a product or a shift, one from an EQ, and the
-sides of an AND: reasons no function at hand took, taken out.
+bound from below of a product or a shift, one from an EQ: reasons no function at hand took, taken out.
 -/
 import Adder.Region
 import Adder.Loop
@@ -476,6 +475,10 @@ inductive Why where
   | mulUp (x : Nat)
   /-- `a` shifted right by a number `k`: times `2^k`, at most `a`. -/
   | shrUp (x : Nat)
+  /-- The number of entries present in a literal array. -/
+  | literal (a : Nat)
+  /-- Either constant operand bounds the result of AND. -/
+  | mask (x m : Nat)
   /-- An array made with node `n` entries: its length at most `n`, or at
       least. -/
   | made (a : Nat) (up : Bool)
@@ -565,6 +568,15 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
             if s < x ∧ a < x ∧ k < 256 then some (.le ⟨[(.node x, 2 ^ k)], 0⟩ (.one (.node a))) else none
           | _ => none)
       | _ => none)
+  | .literal a =>
+    match c.node a with
+    | some (.alit xs) => some (.le (.num xs.length) (.one (.len a)))
+    | _ => none
+  | .mask x m =>
+    match c.node x, c.node m with
+    | some (.op .and [a,b]), some (.num k) =>
+      if a < x ∧ b < x ∧ (m = a ∨ m = b) then some (.le (.one (.node x)) (.num k)) else none
+    | _, _ => none
   | .made a up =>
     (match c.node (aroot c (a + 1) a) with
       | some (.anew n v) =>
@@ -822,6 +834,31 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           rw [e]
           exact this
         · cases h
+      · cases h
+    · cases h
+  | literal a =>
+    simp only [derive] at h
+    split at h
+    · rename_i xs hn
+      cases h
+      have he := aden_alit μ cd L env g (ctx_node hc hn)
+      bsimp
+      simp [he]
+    · cases h
+  | mask x m =>
+    simp only [derive] at h
+    split at h
+    · rename_i a b k hn hm
+      split at h
+      · rename_i hh
+        cases h
+        have he := den_op μ cd L env g (ctx_node hc hn) (⟨hh.1, hh.2.1, trivial⟩ : allBelow x [a,b])
+        simp only [List.map, Op.eval] at he
+        bsimp
+        rw [he, ← den_num μ cd L env g (ctx_node hc hm)]
+        rcases hh.2.2 with rfl | rfl
+        · exact Nat.and_le_left
+        · exact Nat.and_le_right
       · cases h
     · cases h
   | made a up =>

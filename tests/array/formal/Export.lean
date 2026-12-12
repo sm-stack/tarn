@@ -1,5 +1,6 @@
 import Adder.Export
 import Arr.Functions
+import Arr.Rom
 
 /-- `lake env lean --run Export.lean <kernel>` prints the kernel's graph. -/
 def main (args : List String) : IO UInt32 := do
@@ -10,7 +11,9 @@ def main (args : List String) : IO UInt32 := do
   | ["run-max"] => Adder.exportArrays Arr.runMax.kernel
   | ["pack-runs"] => Adder.exportArrays Arr.packRuns.kernel
   | ["window"] => Adder.exportArrays Arr.window.kernel
+  | ["tariff"] => Adder.exportArrays Arr.tariff.kernel
+  | ["score"] => Adder.exportArrays Arr.score.kernel
   | _ =>
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score"
     return 1
   return 0
