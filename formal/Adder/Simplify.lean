@@ -483,6 +483,10 @@ def step (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
     | some m, _ => slice c w 16 a 0 m
     | _, some m => slice c w 16 b 0 m
     | _, _ => false
+  | .or, [a,t] =>
+    match get c t, get c w with
+    | some (.op .or [b,d]), some (.op .or [p,q]) => d == q && isOp c p .or [a,b]
+    | _, _ => false
   | .mod, [a,m] => w == a && reduced c a m
   | .mulmod, [x,y,m] => modular c w .mulmod x y m
   | .addmod, [x,y,m] => modular c w .addmod x y m
@@ -524,6 +528,11 @@ theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
       rw [h.litEq hm]; exact slice_ok h w _ _ _ _ e
     · rename_i m hm _
       rw [Nat.and_comm, h.litEq hm]; exact slice_ok h w _ _ _ _ e
+    · cases e
+  · split at e
+    · rename_i b d p q ht hw
+      simp only [Bool.and_eq_true, beq_iff_eq] at e
+      simp [h.op ht, h.op hw, h.eqOp e.2, e.1, Op.eval, Nat.or_assoc]
     · cases e
   · simp only [Bool.and_eq_true, beq_iff_eq] at e
     rw [e.1]; exact (reduced_ok h e.2).symm

@@ -76,6 +76,10 @@ pub enum Why {
     Flip(usize),
     Neither(usize, bool),
     Below(usize),
+    Size(u32),
+    Fixed(u32, bool),
+    Same(usize, bool),
+    Strict(usize, Uses),
     Num(u32, bool),
     Turns(u32),
     SubUp(u32, Uses),
@@ -193,6 +197,22 @@ fn root(g: &FGraph, a: u32) -> u32 {
     }
 }
 
+// Literal sizes remain exact across copies and in-place writes. Keep
+// products small and the depth bounded, as in Facts.fixedValue.
+fn fixed_value(g: &FGraph, x: u32, depth: usize) -> Option<u128> {
+    if depth == 0 { return None; }
+    match g.nodes[x as usize] {
+        FNode::Num(k) => small(k),
+        FNode::ALen(a) => {
+            let FNode::ANew(n, _) = g.nodes[root(g, a) as usize] else { return None };
+            fixed_value(g, n, depth - 1)
+        }
+        FNode::WMul(a, b) => fixed_value(g, a, depth - 1)?.checked_mul(fixed_value(g, b, depth - 1)?)
+            .filter(|&k| k < 1u128 << 64),
+        _ => None,
+    }
+}
+
 fn small(k: U256) -> Option<u128> {
     (k < U256::from(1u128 << 64)).then(|| k.to::<u128>())
 }
@@ -255,6 +275,17 @@ impl<'a> Ctx<'a> {
                     self.down(next);
                 }
             }
+            FNode::Eq(a, b) if self.more => {
+                let (l, r) = (Side::one(Qty::Node(a)), Side::one(Qty::Node(b)));
+                if nz {
+                    self.add(Bound::Le(l.clone(), r.clone()), Why::Same(at, true), vec![at]);
+                    self.add(Bound::Le(r, l), Why::Same(at, false), vec![at]);
+                } else if let Some(uses) = self.prove(&l, &r) {
+                    let mut needs = vec![at];
+                    needs.extend(uses.iter().map(|u| u.0));
+                    self.add(Bound::Le(Side { k: 1, ..l }, r), Why::Strict(at, uses), needs);
+                }
+            }
             FNode::Lt(a, b) => {
                 let (qa, qb) = (Qty::Node(a), Qty::Node(b));
                 let le = if nz { Bound::Le(Side::of(&[(qa, 1)], 1), Side::one(qb)) } else { Bound::Le(Side::one(qb), Side::one(qa)) };
@@ -282,12 +313,21 @@ impl<'a> Ctx<'a> {
     fn refresh(&mut self) {
         for x in 0..self.g.nodes.len() as u32 {
             let (q, once) = (Qty::Node(x), |tried: &mut HashSet<(u8, u32)>, rule: u8| tried.insert((rule, x)));
+            if self.more && matches!(self.g.nodes[x as usize], FNode::ALen(_) | FNode::WMul(..)) && once(&mut self.tried, 12) {
+                if let Some(k) = fixed_value(self.g, x, 4) {
+                    self.add(Bound::Le(Side::one(q), Side::num(k)), Why::Fixed(x, true), vec![]);
+                    self.add(Bound::Le(Side::num(k), Side::one(q)), Why::Fixed(x, false), vec![]);
+                }
+            }
             match self.g.nodes[x as usize] {
                 FNode::Num(k) => {
                     if let (Some(k), true) = (small(k), once(&mut self.tried, 0)) {
                         self.add(Bound::Le(Side::one(q), Side::num(k)), Why::Num(x, true), vec![]);
                         self.add(Bound::Le(Side::num(k), Side::one(q)), Why::Num(x, false), vec![]);
                     }
+                }
+                FNode::ALen(a) if self.more && once(&mut self.tried, 11) => {
+                    self.add(Bound::Le(Side::one(q), Side::one(Qty::Len(a))), Why::Size(x), vec![]);
                 }
                 FNode::ALit(t) if once(&mut self.tried, 10) => {
                     let n = self.g.tables[t as usize].len() as u128;
@@ -382,6 +422,10 @@ impl<'a> Ctx<'a> {
 
     /// `l ≤ r` as known bounds added, each times a number: `follows`.
     fn prove(&self, l: &Side, r: &Side) -> Option<Uses> {
+        self.prove_using(l, r, true)
+    }
+
+    fn prove_using(&self, l: &Side, r: &Side, include_hyps: bool) -> Option<Uses> {
         let mut net = Lin::new();
         lin_add(&mut net, l, 1)?;
         lin_add(&mut net, r, -1)?;
@@ -389,6 +433,7 @@ impl<'a> Ctx<'a> {
             .known
             .iter()
             .enumerate()
+            .filter(|(at, _)| include_hyps || self.from[*at].is_some())
             .filter_map(|(at, b)| match b {
                 Bound::Le(hl, hr) => {
                     let mut d = Lin::new();
@@ -427,6 +472,17 @@ impl<'a> Ctx<'a> {
         if fixed && l.ts.is_empty() && r.k == 0 {
             if let &[(Qty::Len(a), 1)] = r.ts.as_slice() {
                 let len = Side::one(Qty::Len(root(self.g, a)));
+                if let FNode::ANew(n, _) = self.g.nodes[root(self.g, a) as usize] {
+                    let mid = Side::one(Qty::Node(n));
+                    if let (Some(&lo), Some(&hi)) = (self.index.get(&Bound::Le(l.clone(), mid.clone())),
+                        self.index.get(&Bound::Le(mid, len.clone()))) {
+                        let mut uses = vec![(lo, 1), (hi, 1)];
+                        if len != *r {
+                            uses.push((*self.index.get(&Bound::Le(len, r.clone()))?, 1));
+                        }
+                        return Some(uses);
+                    }
+                }
                 if let Some(&at) = self.index.get(&Bound::Le(l.clone(), len.clone())) {
                     let mut uses = vec![(at, 1)];
                     if len != *r {
@@ -443,6 +499,7 @@ impl<'a> Ctx<'a> {
     fn length_floor(&self, a: u32) -> Option<u128> {
         let a = root(self.g, a);
         if let FNode::ANew(n, _) = self.g.nodes[a as usize] {
+            if self.more { return fixed_value(self.g, n, 4); }
             if let FNode::Num(k) = self.g.nodes[n as usize] {
                 return small(k);
             }
@@ -534,6 +591,8 @@ impl<'a> Ctx<'a> {
             .map(|&at| match &self.from[at].as_ref().expect("a bound with a reason").0 {
                 Why::Flip(i) => Why::Flip(name(*i)),
                 Why::Neither(i, first) => Why::Neither(name(*i), *first),
+                Why::Same(i, d) => Why::Same(name(*i), *d),
+                Why::Strict(i, uses) => Why::Strict(name(*i), renamed(uses)),
                 Why::Below(i) => Why::Below(name(*i)),
                 Why::SubUp(x, uses) => Why::SubUp(*x, renamed(uses)),
                 Why::SubDown(x, uses, word) => Why::SubDown(*x, renamed(uses), renamed(word)),
@@ -610,6 +669,10 @@ fn why_text(why: &Why) -> String {
         Why::Known(x) => format!("known:{x}"),
         Why::Flip(i) => format!("flip:{i}"),
         Why::Neither(i, first) => format!("neither:{i}:{}", *first as u8),
+        Why::Fixed(x, up) => format!("fixed:{x}:{}", *up as u8),
+        Why::Size(x) => format!("size:{x}"),
+        Why::Same(i, d) => format!("same:{i}:{}", *d as u8),
+        Why::Strict(i, uses) => format!("strict:{i}:{}", uses_text(uses)),
         Why::Below(i) => format!("below:{i}"),
         Why::Num(x, up) => format!("num:{x}:{}", *up as u8),
         Why::Turns(x) => format!("turns:{x}"),
@@ -680,6 +743,9 @@ fn shapes(p: &Params, more: bool) -> Vec<Bound> {
     for (k, a) in p.arrays.iter().enumerate() {
         let Some(a) = *a else { continue };
         out.push(Bound::Le(Side::one(Qty::Ghost(k as u32)), Side::one(Qty::Len(a))));
+        if more {
+            out.push(Bound::Le(Side::one(Qty::Len(a)), Side::one(Qty::Ghost(k as u32))));
+        }
         for &v in &words {
             for (c, k0) in [(1, 0), (1, 1), (2, 0)] {
                 out.push(Bound::Le(Side::of(&[(v, c)], k0), Side::one(Qty::Len(a))));
@@ -735,10 +801,15 @@ fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<
         _ => test,
     };
     let (lt, flip) = base(g, first);
-    if flip != nz {
-        return None;
-    }
-    let FNode::Lt(x, y) = g.nodes[lt as usize] else { return None };
+    let (x, y) = match g.nodes[lt as usize] {
+        FNode::Lt(x, y) if flip == nz => (x, y),
+        // Stopping at equality is sufficient only if the head cannot
+        // overshoot. The first-exit proof also needs the original NOT.
+        FNode::Eq(x, y) if nz && !flip && first == test && g.nodes.contains(&FNode::IsZero(lt))
+            && end.from.iter().zip(&end.known).any(|(from, c)| from.is_none() &&
+                *c == Bound::Le(Side::one(Qty::Node(x)), Side::one(Qty::Node(y)))) => (x, y),
+        _ => return None,
+    };
     let FNode::WVar(j) = g.nodes[y as usize] else { return None };
     let mut start = Side::one(Qty::Node(count));
     let mut lhs = Side::of(&[(Qty::Node(body.next[j as usize]), 1)], 1);
@@ -759,7 +830,10 @@ fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<
     go.assume(test, !nz);
     go.refresh();
     let prove = |at: &Ctx, side: &str| {
-        let used = at.prove(&lhs, &rhs)?;
+        // If other arrays bound the same word, the search can exhaust
+        // its budget before trying the increment. Retry without hypotheses
+        // as summands. Derived facts still carry all their dependencies.
+        let used = at.prove(&lhs, &rhs).or_else(|| at.prove_using(&lhs, &rhs, false))?;
         Some(format!("BP {b}{side} ; {}", cert_text(&at.cert(&[used]))))
     };
     if let Some(t) = split {
@@ -899,6 +973,16 @@ impl<'a> Finder<'a> {
             };
             for ((&word, &arg), &out) in p.words.iter().zip(&spec.init).zip(&body.next) {
                 if word != Some(out) { continue; }
+                if let Some(x) = word.filter(|_| self.more) {
+                    // A counted index n-r is strictly below n during a turn.
+                    let limit = match g.nodes[arg as usize] {
+                        FNode::WSub(n, _) => ctx.ceiling(n).and_then(|(k, _)| k.checked_sub(1)),
+                        _ => ctx.ceiling(arg).map(|(k, _)| k),
+                    };
+                    if let Some(k) = limit.filter(|&k| k < 1 << 32) {
+                        guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
+                    }
+                }
                 if let (Some(x), FNode::Num(k)) = (word, g.nodes[arg as usize]) {
                     if let Some(k) = small(k) {
                         guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
@@ -1513,6 +1597,16 @@ mod tests {
         assert!(shift.lines.iter().any(|line| line.starts_with("BP 0 ;") && line.contains("subUp:")));
         let parsed = parse(PACK);
         assert!(find_with_stops(&parsed.graph, &parsed.bodies, &parsed.requires, false).guards.is_empty());
+    }
+
+    #[test]
+    fn equality_stops_only_when_the_index_cannot_skip_the_end() {
+        // The loop stops at i == n. A step of two may pass an odd n.
+        let text = "B\nWV 0\nWV 1\nAV 0\nE 0 1\nZ 3\nU 1\nwadd 0 5\naget 2 0\naset 2 0 7\naite 4 8 2\nU 0\nT 3 5 10\nT 3 0 6\nstop 11\nAN 9\nN 12 1\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 w 0 3 0 | 4\nO 5\nQ 2\n";
+        let unit = found(text);
+        assert_eq!(unit.guards.get(&0), Some(&3));
+        assert!(unit.lines.iter().any(|line| line.contains("strict:")));
+        assert!(found(&text.replace("U 1\n", "U 2\n")).guards.is_empty());
     }
 
     #[test]

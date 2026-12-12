@@ -40,7 +40,7 @@ PACK    := f9032d85
 WINDOW  := d37837b6
 SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged
 NESTED  := distribute scan-rows
-KERNELS := $(SINGLE) $(NESTED) filter-pair
+KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
 EACH    := zeroOk newOk asegOk aforkValOk arevertOk aentryOk astepOk aexitOk alastOk "the hash of a region" "size: 32 times a length"
@@ -86,6 +86,7 @@ scan-rows    := ScanRows
 digest       := Digest
 tagged       := Tagged
 filter-pair  := FilterPair
+odd-totals   := OddTotals
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
@@ -130,6 +131,7 @@ tamper-run: lean
 	cd formal && $(GEN) digest tamper Arr.DigestTamper Arr.DigestArtifact $(call FILES,digest) DigestTamper.lean sliceOffset sliceLength sliceScratch
 	cd formal && $(GEN) tagged tamper Arr.TaggedTamper Arr.TaggedArtifact $(call FILES,tagged) TaggedTamper.lean sliceOffset sliceLength sliceScratch sliceRegion slicePrefix
 	cd formal && $(GEN) filter-pair tamper Arr.FilterPairTamper Arr.FilterPairArtifact $(call FILES,filter-pair) FilterPairTamper.lean aleaveOk aentryOk astepOk aexitOk
+	cd formal && $(GEN) odd-totals tamper Arr.OddTotalsTamper Arr.OddTotalsArtifact $(call FILES,odd-totals) OddTotalsTamper.lean lengthViewOk regionSizeOk rangeSizeOk countedSizeOk tallyOk areadOk
 	grep -q "a saved entry at the next scratch word" formal/FilterPairTamper.lean
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
@@ -168,7 +170,8 @@ regen: tools
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
-	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 3 --again 0 --swap 6
+	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 5 --again 1 --swap 6
+	$(ADDER) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
 	$(MAKE) proofs
 
 proofs:
@@ -220,15 +223,12 @@ slices: tools
 	$(EVMRUN) cost artifacts/tagged.hex artifacts/tagged.gas 3 3000 35896b06 in:out/tags.txt
 
 # The filter spills in the inner loop. The prefix totals exercise a
-# length-only alias and a derived allocation, still at graph proof only.
+# length-only alias and a derived allocation.
 .PHONY: workspace
 workspace: tools
 	mkdir -p out
-	cd formal && lake build Arr.Workspace
-	cd formal && $(EXPORT) odd-totals > ../out/odd-totals.graph
-	$(ADDER) lean out/odd-totals.graph out odd-totals --shapes 0 --beam 3 --again 0 --swap 6
-	$(EVMRUN) diff baseline/out-r500/Workspace.sol/OddTotals.json out/odd-totals.hex 8 1000 3e09a0d0
-	$(EVMRUN) cost out/odd-totals.hex out/odd-totals.gas 8 1000 3e09a0d0 path:any
+	$(EVMRUN) diff baseline/out-r500/Workspace.sol/OddTotals.json artifacts/odd-totals.hex 8 1000 3e09a0d0
+	$(EVMRUN) cost artifacts/odd-totals.hex artifacts/odd-totals.gas 8 1000 3e09a0d0 path:any
 	perl -e 'for my $$i (1..8) { for my $$s (0..7) { print join("", map { sprintf("%064x", $$_ == $$i ? 0 : $$_+1+$$s) } 0..16),"\n" } }' > out/stop.txt
 	$(EVMRUN) diff baseline/out-r500/Workspace.sol/FilterPair.json artifacts/filter-pair.hex 17 1000 072310f6 in:out/stop.txt
 	$(EVMRUN) cost artifacts/filter-pair.hex artifacts/filter-pair.gas 17 1000 072310f6 in:out/stop.txt path:any

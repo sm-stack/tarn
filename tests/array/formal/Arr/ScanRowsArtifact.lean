@@ -179,7 +179,7 @@ def w11 : List Nat := [
 
 def s13 : CState := ⟨184, [.exact 4, .is 0, .is 1, .is 2, .is 3, .addr 0, .len 5], [⟨.region 0 128, 0, .arr 5, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-abbrev inv1 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 3, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 4, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 3, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 4, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 4, 1)], 0⟩ ⟨[(.node 3, 1)], 0⟩, .le ⟨[(.node 3, 1)], 0⟩ ⟨[], 4⟩, .le ⟨[], 4⟩ ⟨[(.len 5, 1)], 0⟩] : List Bound)
+abbrev inv1 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.len 5, 1)], 0⟩ ⟨[(.ghost 0, 1)], 0⟩, .le ⟨[(.node 3, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 4, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 3, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 4, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 4, 1)], 0⟩ ⟨[(.node 3, 1)], 0⟩, .le ⟨[(.node 3, 1)], 0⟩ ⟨[], 4⟩, .le ⟨[], 4⟩ ⟨[(.len 5, 1)], 0⟩] : List Bound)
 
 def s14 : CState := ⟨48, [.pos 4, .is 0, .is 1, .is 2, .is 3, .addr 0, .len 5], [⟨.region 0 128, 0, .arr 5, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
@@ -192,7 +192,7 @@ def w18 : List Nat := [
 
 def s20 : CState := ⟨128, [.is 0, .is 1, .is 2, .is 3, .is 4, .addr 0, .len 6, .kept 7, .kept 8, .kept 9, .kept 10, .kept 11], [⟨.region 0 128, 0, .arr 6, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-abbrev inv0 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.node 1, 1)], 0⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.node 1, 1)], 1⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[(.node 2, 1)], 0⟩, .le ⟨[(.node 1, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 2, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 6, 1)], 0⟩] : List Bound)
+abbrev inv0 : List Bound := ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.len 6, 1)], 0⟩ ⟨[(.ghost 0, 1)], 0⟩, .le ⟨[(.node 1, 1)], 0⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.node 1, 1)], 1⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[(.node 2, 1)], 0⟩, .le ⟨[(.node 1, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 2, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[(.node 1, 1)], 0⟩ ⟨[], 3⟩, .le ⟨[], 4⟩ ⟨[(.len 6, 1)], 0⟩] : List Bound)
 
 def s21 : CState := ⟨72, [.is 0, .is 1, .is 2, .is 3, .is 4, .addr 0, .len 6, .kept 7, .kept 8, .kept 9, .kept 10, .kept 11], [⟨.region 0 128, 0, .arr 6, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
@@ -232,7 +232,7 @@ def s48 : CState := ⟨128, [.is 27, .is 1, .is 2, .is 3, .is 4, .addr 0, .len 6
 
 def s49 : CState := ⟨136, [.is 8, .any, .any, .any, .any, .addr 0, .len 9, .is 1, .is 2, .is 3, .is 0, .pos 4], [⟨.region 0 128, 0, .arr 9, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-abbrev bnd19 : List Bound := inv1 ++ ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 9, 1)], 0⟩, .le ⟨[(.node 8, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 9, 1)], 0⟩] : List Bound)
+abbrev bnd19 : List Bound := inv1 ++ ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 9, 1)], 0⟩, .le ⟨[(.len 9, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 8, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 9, 1)], 0⟩] : List Bound)
 
 def s51 : CState := ⟨184, [.pred 4, .is 0, .is 1, .is 2, .is 3, .addr 0, .len 9], [⟨.region 0 128, 0, .arr 9, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
@@ -241,7 +241,7 @@ def w52 : List Nat := [
 
 def s54 : CState := ⟨190, [.lit 0x0, .any, .any, .any, .any, .addr 0, .len 11], [⟨.region 0 128, 0, .arr 11, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
-abbrev bnd12 : List Bound := ([] : List Bound) ++ ([.le ⟨[(.len 9, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[], 4⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound)
+abbrev bnd12 : List Bound := ([] : List Bound) ++ ([.le ⟨[(.len 9, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[(.len 11, 1)], 0⟩ ⟨[(.len 9, 1)], 0⟩, .le ⟨[], 4⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound)
 
 def s56 : CState := ⟨195, [.lit 0x0, .any, .any, .any, .any, .addr 0, .len 11], [⟨.region 0 128, 0, .arr 11, 0⟩, ⟨.gone 32, 96, .lit 0x0, 0⟩, ⟨.lit 0, 32, .lit 0x0, 0⟩]⟩
 
@@ -295,7 +295,7 @@ theorem seg9 : asegOk μ ctx 10 s7 s10 w11 = true := by decide +kernel
 
 theorem entry12 : aentryOk μ ctx inside1 [6, 0, 10, 2] [9] 4 2 s10 s13 = true := by decide +kernel
 
-theorem entryB12 : entryOwes ctx [(8, true)] none ([] : List Bound) ([.known 8 20, .below 0, .num 2 true, .num 2 false, .num 7 true, .made 9 false, .num 13 true, .num 13 false] : List Why) inside1 [6, 0, 10, 2] [9] 4 (some 2) ([.len 9] : List Qty) inv1 ([[], [(2, 1), (7, 1), (3, 1), (5, 1), (6, 1)], [(2, 1), (7, 1), (3, 1), (5, 1), (6, 1)], [(1, 1), (4, 1)], [(2, 1)], [(2, 1)], [], [(2, 1)], [(3, 1), (5, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem entryB12 : entryOwes ctx [(8, true)] none ([] : List Bound) ([.known 8 20, .below 0, .num 2 true, .num 2 false, .num 7 true, .made 9 false, .num 13 true, .num 13 false] : List Why) inside1 [6, 0, 10, 2] [9] 4 (some 2) ([.len 9] : List Qty) inv1 ([[], [], [(2, 1), (7, 1), (3, 1), (5, 1), (6, 1)], [(2, 1), (7, 1), (3, 1), (5, 1), (6, 1)], [(1, 1), (4, 1)], [(2, 1)], [(2, 1)], [], [(2, 1)], [(3, 1), (5, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem fork12 : aforkOk μ inside1 3 s13 4 s14 s15 [] = true := by decide +kernel
 
@@ -303,15 +303,15 @@ theorem seg16 : asegOk μ inside1 22 s14 s17 w18 = true := by decide +kernel
 
 theorem entry19 : aentryOk μ inside1 inside0 [7, 6, 0, 1, 2] [5] 5 0 s17 s20 = true := by decide +kernel
 
-theorem entryB19 : entryOwes inside1 [] (some 4) inv1 ([.turns 4, .subUp 6 [(6, 1)], .num 7 true] : List Why) inside0 [7, 6, 0, 1, 2] [5] 5 (some 0) ([.len 5] : List Qty) inv0 ([[], [(10, 1), (1, 1)], [(8, 1), (10, 1), (7, 1), (9, 1)], [(11, 1)], [(11, 1)], [(10, 1), (4, 1)], [(3, 1)], [(8, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem entryB19 : entryOwes inside1 [] (some 4) inv1 ([.turns 4, .subUp 6 [(7, 1)], .num 7 true] : List Why) inside0 [7, 6, 0, 1, 2] [5] 5 (some 0) ([.len 5] : List Qty) inv0 ([[], [], [(11, 1), (2, 1)], [(9, 1), (11, 1), (8, 1), (10, 1)], [(12, 1)], [(12, 1)], [(11, 1), (5, 1)], [(4, 1)], [(11, 1), (8, 1), (10, 1)], [(9, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem bz19 : gapEntry inside1 [] (some 4) inv1 ([] : List Why) inside0 [7, 6, 0, 1, 2] [5] 5 0 0 2 [] = true := by decide +kernel
 
-theorem guard19 : guardOk inside0 10 0 2 = true := by decide +kernel
+theorem guard19 : headGuardOk inside0 inv0 10 0 2 10 true [10] = true := by decide +kernel
 
 theorem fork19 : aforkValOk μ inside0 5 s20 10 s21 s22 [10] = true := by decide +kernel
 
-theorem first19 : firstExitOk inside0 10 29 [27, 1, 2, 3, 4] [24] (some 26) = true := by decide +kernel
+theorem first19 : firstExitOk inside0 10 29 [27, 1, 2, 3, 4] [24] (some 26) false = true := by decide +kernel
 
 theorem held19x0 : knowsOk inside0 [(10, false)] 29 20 true = true := by decide +kernel
 
@@ -331,7 +331,7 @@ theorem leave34 : aleaveOk μ inside0 [27, 1, 2, 3, 4] [24] 5 (some 26) [(10, tr
 
 theorem held34x0 : knowsOk inside0 [(10, true), (14, true), (13, false)] 29 20 true = true := by decide +kernel
 
-theorem round34 : roundOwes inside0 [(10, true), (14, true), (13, false)] [27, 1, 2, 3, 4] [24] 5 inv0 ([.long 6 24, .known 15 29, .pick 9 27 true] : List Why) inv0 ([[(0, 1), (8, 1)], [(1, 1), (8, 1)], [(2, 1), (8, 1)], [(10, 1), (3, 1)], [(10, 1), (4, 1)], [(5, 1)], [(6, 1)], [(7, 1), (8, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem round34 : roundOwes inside0 [(10, true), (14, true), (13, false)] [27, 1, 2, 3, 4] [24] 5 inv0 ([.long 24 6, .long 6 24, .known 15 29, .pick 12 27 true] : List Why) inv0 ([[(0, 1), (11, 1)], [(10, 1), (1, 1)], [(2, 1), (11, 1)], [(3, 1), (11, 1)], [(13, 1), (4, 1)], [(13, 1), (5, 1)], [(6, 1)], [(7, 1)], [(8, 1)], [(9, 1), (11, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem seg36 : asegOk μ inside0 9 s28 s37 w38 = true := by decide +kernel
 
@@ -347,7 +347,7 @@ theorem fails39 : knowsOk inside0 [(10, true), (14, false), (13, true), (19, fal
 
 theorem seg44 : fsegOk μ inside0 ([(1, 6)] : List (Nat × Nat)) 11 s40 s45 w46 = true := by decide +kernel
 
-theorem given44 : withinOk inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] (some 5) inv0 ([] : List Why) ([(1, 6)] : List (Nat × Nat)) ([[(2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem given44 : withinOk inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] (some 5) inv0 ([] : List Why) ([(1, 6)] : List (Nat × Nat)) ([[(9, 1), (8, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem read47 : areadOk μ inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] 29 s45 s48 = true := by decide +kernel
 
@@ -357,13 +357,13 @@ theorem goes47 : signOf inside0 [(10, true), (14, false), (13, true), (19, true)
 
 theorem held47x0 : knowsOk inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] 29 20 true = true := by decide +kernel
 
-theorem round47 : roundOwes inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] [27, 1, 2, 3, 4] [24] 5 inv0 ([.num 5 true, .addUp 21, .long 6 24, .known 15 29, .neither 11 true, .flip 12, .below 13, .pick 11 27 true] : List Why) inv0 ([[(0, 1), (10, 1)], [(1, 1), (10, 1)], [(2, 1), (10, 1)], [(15, 1), (9, 1), (14, 1), (6, 1), (8, 1)], [(15, 1), (9, 1), (14, 1), (8, 1)], [(5, 1)], [(6, 1)], [(7, 1), (10, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem round47 : roundOwes inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] [27, 1, 2, 3, 4] [24] 5 inv0 ([.num 5 true, .addUp 21, .long 24 6, .long 6 24, .known 15 29, .neither 14 true, .flip 15, .below 16, .pick 14 27 true] : List Why) inv0 ([[(0, 1), (13, 1)], [(12, 1), (1, 1)], [(2, 1), (13, 1)], [(3, 1), (13, 1)], [(18, 1), (11, 1), (17, 1), (7, 1), (10, 1)], [(18, 1), (11, 1), (17, 1), (10, 1)], [(6, 1)], [(7, 1)], [(8, 1)], [(9, 1), (13, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
-theorem bp47 : gapStep inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] [27, 1, 2, 3, 4] [24] 5 inv0 ([.num 5 true, .num 5 false, .addDown 21 [(3, 1), (8, 1)], .known 15 29, .pick 11 27 false] : List Why) 0 2 [(9, 1), (10, 1), (12, 1)] = true := by decide +kernel
+theorem bp47 : gapStep inside0 [(10, true), (14, false), (13, true), (19, true), (18, false)] [27, 1, 2, 3, 4] [24] 5 inv0 ([.num 5 true, .num 5 false, .addDown 21 [(4, 1), (10, 1)], .known 15 29, .pick 13 27 false] : List Why) 0 2 [(11, 1), (12, 1), (14, 1)] = true := by decide +kernel
 
 theorem exit19 : aexitOk inside1 inside0 0 0 [7, 6, 0, 1, 2] [5] 5 s17 s22 s49 = true := by decide +kernel
 
-theorem exitB19 : exitOwes inside1 inside0 0 0 [7, 6, 0, 1, 2] [5] 5 ([.len 5] : List Qty) inv0 ([] : List Why) ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 9, 1)], 0⟩, .le ⟨[(.node 8, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 9, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 6, 1)], 0⟩] : List Bound) ([[(0, 1)], [(3, 1)], [(7, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem exitB19 : exitOwes inside1 inside0 0 0 [7, 6, 0, 1, 2] [5] 5 ([.len 5] : List Qty) inv0 ([] : List Why) ([.le ⟨[(.len 5, 1)], 0⟩ ⟨[(.len 9, 1)], 0⟩, .le ⟨[(.len 9, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.node 8, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 9, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 6, 1)], 0⟩, .le ⟨[(.len 6, 1)], 0⟩ ⟨[(.ghost 0, 1)], 0⟩, .le ⟨[(.node 0, 1)], 0⟩ ⟨[], 4294967296⟩, .le ⟨[], 4⟩ ⟨[(.len 6, 1)], 0⟩] : List Bound) ([[(0, 1)], [(1, 1)], [(4, 1)], [(9, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem asked19 : inside1.node 8 = some (.loop 0 0 [7, 6, 0, 1, 2] [5] (.word 0)) := by decide +kernel
 
@@ -371,11 +371,11 @@ theorem seg50 : asegOk μ inside1 16 s49 s51 w52 = true := by decide +kernel
 
 theorem step12 : astepOk μ inside1 [0, 1, 2, 3] [9] 4 s13 s51 = true := by decide +kernel
 
-theorem round53 : roundOwes inside1 [] [0, 1, 2, 3] [9] 4 bnd19 ([] : List Why) inv1 ([[(0, 1), (9, 1)], [(1, 1), (9, 1)], [(2, 1), (9, 1)], [(3, 1)], [(4, 1)], [(5, 1)], [(6, 1)], [(7, 1)], [(11, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem round53 : roundOwes inside1 [] [0, 1, 2, 3] [9] 4 bnd19 ([] : List Why) inv1 ([[(0, 1), (10, 1)], [(11, 1), (1, 1)], [(2, 1), (10, 1)], [(3, 1), (10, 1)], [(4, 1)], [(5, 1)], [(6, 1)], [(7, 1)], [(8, 1)], [(13, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem exit12 : aexitOk ctx inside1 1 2 [6, 0, 10, 2] [9] 4 s10 s15 s54 = true := by decide +kernel
 
-theorem exitB12 : exitOwes ctx inside1 1 2 [6, 0, 10, 2] [9] 4 ([.len 9] : List Qty) inv1 ([] : List Why) ([.le ⟨[(.len 9, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[], 4⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[], 4⟩ ⟨[(.len 5, 1)], 0⟩] : List Bound) ([[(0, 1)], [(8, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem exitB12 : exitOwes ctx inside1 1 2 [6, 0, 10, 2] [9] 4 ([.len 9] : List Qty) inv1 ([] : List Why) ([.le ⟨[(.len 9, 1)], 0⟩ ⟨[(.len 11, 1)], 0⟩, .le ⟨[(.len 11, 1)], 0⟩ ⟨[(.len 9, 1)], 0⟩, .le ⟨[], 4⟩ ⟨[(.len 11, 1)], 0⟩] : List Bound) ([.le ⟨[(.ghost 0, 1)], 0⟩ ⟨[(.len 5, 1)], 0⟩, .le ⟨[(.len 5, 1)], 0⟩ ⟨[(.ghost 0, 1)], 0⟩, .le ⟨[], 4⟩ ⟨[(.len 5, 1)], 0⟩] : List Bound) ([[(0, 1)], [(1, 1)], [(9, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem asked12 : ctx.node 11 = some (.loop 1 2 [6, 0, 10, 2] [9] (.arr 0)) := by decide +kernel
 
@@ -387,23 +387,23 @@ theorem offset59 : literalOffOk ctx 13 s60 s61 = true := by decide +kernel
 
 theorem seg59 : fsegOk μ ctx ([(1, 11)] : List (Nat × Nat)) 6 s57 s60 w62 = true := by decide +kernel
 
-theorem given59 : withinOk ctx [(8, true)] none bnd12 ([.num 1 true] : List Why) ([(1, 11)] : List (Nat × Nat)) ([[(1, 1), (2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem given59 : withinOk ctx [(8, true)] none bnd12 ([.num 1 true] : List Why) ([(1, 11)] : List (Nat × Nat)) ([[(2, 1), (3, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem offset63 : literalOffOk ctx 15 s64 s65 = true := by decide +kernel
 
 theorem seg63 : fsegOk μ ctx ([(13, 11)] : List (Nat × Nat)) 6 s61 s64 w66 = true := by decide +kernel
 
-theorem given63 : withinOk ctx [(8, true)] none bnd12 ([.num 13 true] : List Why) ([(13, 11)] : List (Nat × Nat)) ([[(1, 1), (2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem given63 : withinOk ctx [(8, true)] none bnd12 ([.num 13 true] : List Why) ([(13, 11)] : List (Nat × Nat)) ([[(2, 1), (3, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem offset67 : literalOffOk ctx 17 s68 s69 = true := by decide +kernel
 
 theorem seg67 : fsegOk μ ctx ([(15, 11)] : List (Nat × Nat)) 6 s65 s68 w70 = true := by decide +kernel
 
-theorem given67 : withinOk ctx [(8, true)] none bnd12 ([.num 15 true] : List Why) ([(15, 11)] : List (Nat × Nat)) ([[(1, 1), (2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem given67 : withinOk ctx [(8, true)] none bnd12 ([.num 15 true] : List Why) ([(15, 11)] : List (Nat × Nat)) ([[(2, 1), (3, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem seg71 : fsegOk μ ctx ([(17, 11)] : List (Nat × Nat)) 17 s69 s72 w73 = true := by decide +kernel
 
-theorem given71 : withinOk ctx [(8, true)] none bnd12 ([.num 17 true] : List Why) ([(17, 11)] : List (Nat × Nat)) ([[(1, 1), (2, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
+theorem given71 : withinOk ctx [(8, true)] none bnd12 ([.num 17 true] : List Why) ([(17, 11)] : List (Nat × Nat)) ([[(2, 1), (3, 1)]] : List (List (Nat × Nat))) = true := by decide +kernel
 
 theorem last74 : alastOk μ ctx 2 s72 w75 = true := by decide +kernel
 
@@ -421,7 +421,7 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   (reqs := []) rfl rfl fork12
   (fun r12 σ12 _ t12 i12 go12 stop12 fail12 =>
   aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg16 t12 fun _ h16 =>
-  floop_stop_only (Lb := loopsBelow μ cd lowBodies 0) (B := lowB0) (X := fun data => goal cd = .reverts data) inside0_ok (back_reaches cd ctx.code (goal cd))
+  floop_stop_head (Lb := loopsBelow μ cd lowBodies 0) (B := lowB0) (X := fun data => goal cd = .reverts data) inside0_ok (back_reaches cd ctx.code (goal cd))
   (reqs := [(20, [0x42])]) rfl rfl guard19 fork19
   first19 (fun r19 σ19 g19 => (Held.cons (knows_sound inside0_ok held19x0 (known_cons g19 known_nil)) Held.nil))
   (fun r19 σ19 _ g19 gap19 t19 i19 go19 stop19 fail19 =>

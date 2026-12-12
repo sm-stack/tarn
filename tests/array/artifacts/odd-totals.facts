@@ -1,0 +1,94 @@
+A 2 0 is 0
+A 2 6 is 1
+A 2 7 is 2
+A 2 3 none
+A 2 1 is 3
+A 2 4 is 5
+A 2 2 is 4
+A 2 8 is 6
+A 2 9 is 7
+A 2 10 is 8
+A 2 11 is 9
+A 2 12 inside 9 3
+A 2 13 none
+A 2 14 off 9
+A 2 15 plain
+A 2 16 plain
+A 2 17 read 10
+A 2 18 is 11
+A 2 19 inside 11 3
+A 2 20 off 11
+A 2 21 plain
+A 2 22 plain
+A 2 23 read 12
+A 2 24 is 13
+A 2 25 mask 13
+A 2 26 store 14
+A 2 27 is 15
+A 2 28 is 16
+A 2 29 is 17
+A 2 30 is 18
+A 3 0 is 0
+A 3 6 is 1
+A 3 7 is 2
+A 3 3 none
+A 3 1 is 3
+A 3 4 is 5
+A 3 2 is 4
+A 3 8 is 6
+A 3 9 is 7
+A 3 10 is 8
+A 3 11 is 9
+A 3 12 inside 9 4
+A 3 13 none
+A 3 14 off 9
+A 3 15 plain
+A 3 16 plain
+A 3 17 read 10
+A 3 18 is 11
+A 3 19 is 12
+A 3 20 inside 0 3
+A 3 21 off 0
+A 3 22 plain
+A 3 23 plain
+A 3 24 plain
+A 3 25 mask 10
+A 3 26 store 16
+A 3 27 is 14
+A 3 28 is 15
+A 0 1 is 0
+A 0 2 is 1
+A 0 3 is 2
+A 0 4 is 3
+A 0 5 is 4
+A 0 6 none
+A 0 7 copy 5
+A 0 8 is 7
+A 0 9 is 8
+A 0 10 is 9
+A 0 11 is 10
+A 0 14 is 13
+A 0 12 is 11
+A 0 16 none
+A 0 17 size 11
+A 0 18 plain
+A 0 19 is 12
+A 0 20 is 14
+A 0 21 is 15
+A 0 22 is 16
+A 0 26 is 19
+A 0 24 is 18
+A 0 28 size 18
+A 0 29 hash 20
+M 0 2 0 3 2 2 5 6 1 7 0 1 8 9 0 10 11 0 12 13 1 14 0 1 15 16 0 17 18 19 0 20
+M 1 0 2 1 3 1 3 6 4 5 7 8 9 10
+M 2 0 3 4 5 1 6 8 1 7 9 10 2 11 12 13 14 2 15 2 16 2 17 8 8 20 18 19 8
+M 3 0 3 4 5 1 6 8 1 7 9 10 2 11 2 12 10 13 2 14 8 8 17 15 16 8
+BI 1 ; 0,1:g0/0,1:l3 0,1:g1/0,1:l4 8/0,1:l3 8/0,1:l4
+BE 0 1 0 5,5 ; l5 l5 ;  ; num:2:0 made:3:0 long:3:5 ; - - 0*1.1*1.2*1 0*1.1*1.2*1
+BR 1 go ; 0,1:g0/0,1:l3 0,1:g1/0,1:l4 8/0,1:l3 8/0,1:l4 ; long:3:19 ; 0*1.4*1 1*1 2*1.4*1 3*1
+BX 0 1 0 5,5 ; 0,1:l5/0,1:l11 8/0,1:l11 ; 0,1:g0/0,1:l3 8/0,1:l3 ; 0,1:g0/0,1:l3 0,1:g1/0,1:l4 8/0,1:l3 8/0,1:l4 ;  ; 0*1 2*1
+BI 2 ; 0,1:g0/0,1:l3 0,1:g1/0,1:l4 8/0,1:l4
+BE 0 2 0 12,11 ; l12 l11 ; 8/0,1:l11 ;  ; - - 0*1
+BR 2 go ; 0,1:g0/0,1:l3 0,1:g1/0,1:l4 8/0,1:l4 ; long:3:16 ; 0*1.3*1 1*1 2*1
+BX 0 2 0 12,11 ; 0,1:l12/0,1:l18 ; 0,1:g0/0,1:l3 ; 0,1:g0/0,1:l3 0,1:g1/0,1:l4 8/0,1:l4 ;  ; 0*1

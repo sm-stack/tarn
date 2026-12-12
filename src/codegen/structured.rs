@@ -799,14 +799,20 @@ impl Head {
             return Ok(Self { test: vec![0x80 + d as u8], guard: None });
         }
         let lt = places.guard.ok_or("missing stop evidence")?;
-        let LOp::Lt(x, y) = body.ops[lt as usize] else { return Err("stop comparison expected".into()) };
+        let (x, y, opcode) = match body.ops[lt as usize] {
+            LOp::Lt(x, y) => (x, y, 0x10),
+            LOp::Eq(x, y) => (x, y, 0x14),
+            _ => return Err("stop comparison expected".into()),
+        };
         let copy = |id: u32, above| match body.ops[id as usize] {
             LOp::Num(k) if k.is_zero() => Ok(0x5f),
             LOp::Var(slot) => depth(slot as usize).map(|d| d + above).filter(|&d| d < 16)
                 .map(|d| 0x80 + d as u8).ok_or("stop operand out of reach"),
             _ => Err("stop operand is not an input"),
         };
-        Ok(Self { test: vec![copy(y, 0)?, copy(x, 1)?, 0x10], guard: Some(lt) })
+        let mut test = vec![copy(y, 0)?, copy(x, 1)?, opcode];
+        if opcode == 0x14 { test.push(0x15); }
+        Ok(Self { test, guard: Some(lt) })
     }
 
     fn gas(&self) -> u32 {
@@ -2120,7 +2126,8 @@ impl<'a> Emitter<'a> {
         let LOp::Ite(c, ..) = self.low.ops[id] else { return Err("no stop branch".into()) };
         let Some((true, values)) = self.leaves.remove(&id) else { return Err("first branch does not leave".into()) };
         let leaving = HashMap::from([(c, true)]);
-        if self.low.ops[c as usize] != LOp::IsZero(lt)
+        let equal = c == lt && matches!(self.low.ops[c as usize], LOp::Eq(..));
+        if (!equal && self.low.ops[c as usize] != LOp::IsZero(lt))
             || values.iter().enumerate().any(|(j, &v)| self.low.ops[v as usize] != LOp::Var(j as u32))
             || self.low.requires.iter().any(|&(r, _)| self.sign(&leaving, r) != Some(true))
         {
@@ -3403,15 +3410,14 @@ fn settled(low: &Lowered, all: &[bool], mut region: Vec<usize>, arms: &HashMap<u
 ///
 /// A group that only requirements read (`asked_only`) waits for a choice
 /// that cannot join it: the later one leads, and the branch is laid where
-/// it is. This is done only where an access is held to a side
-/// (`Lowered::held`): there a requirement's branch before the branch of
-/// the values would put the access before both, on no side.
+/// it is. This also joins an adjacent requirement with the values of
+/// the same test when neither arm has a path-dependent access.
 fn grouped(low: &Lowered, all: &[bool], alone: Vec<Vec<usize>>, outside: bool) -> Option<Vec<Vec<usize>>> {
     let n = low.ops.len();
     // A choice nothing reads but requirements: itself required, or the
     // side of such a choice.
     let mut asked_only = vec![false; n];
-    if !low.held.is_empty() {
+    if !low.requires.is_empty() {
         // From the requirements down: a side is read by the choice above.
         let mut todo: Vec<usize> = low.requires.iter().map(|&(node, _)| node as usize).collect();
         while let Some(id) = todo.pop() {

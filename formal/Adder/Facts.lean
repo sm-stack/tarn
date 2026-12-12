@@ -23,7 +23,7 @@ bound owed is then shown as a sum of bounds known, each times a number
 Not here: bounds through a loop or a function (`ArrLoop.lean`); a
 capacity above an array's length, so a write is owed the same bound as
 a read; a bound of a node that is a choice whose test is not known; a
-bound from below of a product or a shift, one from an EQ: reasons no function at hand took, taken out.
+lower bound on a product with unknown factors or on a shift.
 -/
 import Adder.Region
 import Adder.Loop
@@ -450,6 +450,56 @@ theorem BoundsHold.le {cd : Call} {L : Loops} {env : Env} {g : List Node} {ρ : 
 /-- Where a bound comes from. A number after `known` is the place of a
     bound already there; `uses` are places of bounds with the number
     each is taken times (`follows`). -/
+def fixedValue (c : Ctx) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | d+1, x =>
+    match c.node x with
+    | some (.num k) => some k
+    | some (.alen a) =>
+      match c.node (aroot c (a+1) a) with
+      | some (.anew n z) =>
+        if a < x ∧ n < aroot c (a+1) a ∧ z < aroot c (a+1) a then
+          (fixedValue c d n).map (· % W)
+        else none
+      | _ => none
+    | some (.op .mul [a,b]) =>
+      if a < x ∧ b < x then
+        (fixedValue c d a).bind fun u => (fixedValue c d b).map fun v => u * v % W
+      else none
+    | _ => none
+
+theorem fixedValue_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) (d x : Nat) {k : Nat} (h : fixedValue c d x = some k) :
+    den μ cd L env g x = k := by
+  induction d generalizing x k with
+  | zero => cases h
+  | succ d ih =>
+    rw [fixedValue] at h
+    split at h
+    · rename_i n hn
+      cases h
+      exact den_num μ cd L env g (ctx_node hc hn)
+    · rename_i a ha
+      split at h
+      · rename_i n z hn
+        split at h
+        · rename_i hh
+          obtain ⟨v,hv,rfl⟩ := Option.map_eq_some_iff.mp h
+          have e := aroot_len (μ := μ) (cd := cd) (L := L) (env := env) hc (a+1) a
+          rw [aden_anew μ cd L env g (ctx_node hc hn) hh.2.1 hh.2.2, List.length_replicate, ih n hv] at e
+          rw [den_alen μ cd L env g (ctx_node hc ha) hh.1, e]
+        · cases h
+      · cases h
+    · rename_i a b hn
+      split at h
+      · rename_i hh
+        obtain ⟨u,hu,h⟩ := Option.bind_eq_some_iff.mp h
+        obtain ⟨v,hv,rfl⟩ := Option.map_eq_some_iff.mp h
+        rw [den_op μ cd L env g (ctx_node hc hn) (⟨hh.1,hh.2,trivial⟩ : allBelow x [a,b])]
+        simp only [List.map, Op.eval, ih a hu, ih b hv]
+      · cases h
+    · cases h
+
 inductive Why where
   /-- A node the path's tests settle (`signOf`, with its fuel). -/
   | known (x fuel : Nat)
@@ -459,6 +509,13 @@ inductive Why where
   | neither (i : Nat) (first : Bool)
   /-- An LT: `a + 1 ≤ b` where it is not zero, `b ≤ a` where it is. -/
   | below (i : Nat)
+  /-- A size reduced to a word never exceeds the true length. -/
+  | size (x : Nat)
+  | fixed (x : Nat) (up : Bool)
+  /-- The two directions of a successful EQ. -/
+  | same (i : Nat) (forward : Bool)
+  /-- A failed EQ strengthens a previously proved weak inequality. -/
+  | strict (i : Nat) (uses : List (Nat × Nat))
   /-- A number: at most it, or at least. -/
   | num (x : Nat) (up : Bool)
   /-- The turns left, in a turn: at least 1. -/
@@ -515,6 +572,32 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
           | some (.op .lt [a, b]) =>
             if a < n ∧ b < n then
               some (cond nz (.le ⟨[(.node a, 1)], 1⟩ (.one (.node b))) (.le (.one (.node b)) (.one (.node a))))
+            else none
+          | _ => none)
+      | _ => none)
+  | .fixed x up =>
+    (fixedValue c 4 x).map fun k => cond up (.le (.one (.node x)) (.num k)) (.le (.num k) (.one (.node x)))
+  | .size x =>
+    (match c.node x with
+      | some (.alen a) => if a < x then some (.le (.one (.node x)) (.one (.len a))) else none
+      | _ => none)
+  | .same i forward =>
+    (match nth? known i with
+      | some (.sign n true) =>
+        (match c.node n with
+          | some (.op .eq [a,b]) =>
+            if a < n ∧ b < n then
+              some (cond forward (.le (.one (.node a)) (.one (.node b))) (.le (.one (.node b)) (.one (.node a))))
+            else none
+          | _ => none)
+      | _ => none)
+  | .strict i uses =>
+    (match nth? known i with
+      | some (.sign n false) =>
+        (match c.node n with
+          | some (.op .eq [a,b]) =>
+            if a < n ∧ b < n ∧ follows known uses (.one (.node a)) (.one (.node b)) = true then
+              some (.le ⟨[(.node a, 1)], 1⟩ (.one (.node b)))
             else none
           | _ => none)
       | _ => none)
@@ -701,6 +784,62 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
             · rw [e, if_pos hab] at h1
               cases h1
             · omega
+        · cases h
+      · cases h
+    · cases h
+  | fixed x up =>
+    simp only [derive] at h
+    obtain ⟨k,hk,rfl⟩ := Option.map_eq_some_iff.mp h
+    have := fixedValue_ok (μ := μ) (cd := cd) (L := L) (env := env) hc 4 x hk
+    cases up <;> simp only [cond] <;> bsimp <;> omega
+  | size x =>
+    simp only [derive] at h
+    split at h
+    · rename_i a hn
+      split at h
+      · rename_i ha
+        cases h
+        bsimp
+        rw [den_alen μ cd L env g (ctx_node hc hn) ha]
+        exact Nat.mod_le _ _
+      · cases h
+    · cases h
+  | same i forward =>
+    simp only [derive] at h
+    split at h
+    · rename_i n hn
+      have hs : den μ cd L env g n ≠ 0 := hH _ (nth?_in known i _ hn)
+      split at h
+      · rename_i a b' hnode
+        split at h
+        · rename_i hh
+          cases h
+          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hh.1, hh.2, trivial⟩ : allBelow n [a,b'])
+          simp only [List.map, Op.eval] at e
+          rw [e] at hs
+          split at hs
+          · cases forward <;> simp only [cond] <;> bsimp <;> omega
+          · exact absurd rfl hs
+        · cases h
+      · cases h
+    · cases h
+  | strict i uses =>
+    simp only [derive] at h
+    split at h
+    · rename_i n hn
+      have hs : den μ cd L env g n = 0 := hH _ (nth?_in known i _ hn)
+      split at h
+      · rename_i a b' hnode
+        split at h
+        · rename_i hh
+          cases h
+          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨hh.1, hh.2.1, trivial⟩ : allBelow n [a,b'])
+          simp only [List.map, Op.eval] at e
+          have hab := follows_le _ known hle hh.2.2
+          bsimp_at hab
+          rw [e] at hs
+          bsimp
+          split at hs <;> omega
         · cases h
       · cases h
     · cases h

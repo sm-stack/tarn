@@ -372,6 +372,18 @@ def guardNodes : List Node :=
 
 abbrev guardCtx : Ctx := ⟨Gen.ofList guardNodes, 6, (Gen.tableOf bytes).1, bytes.length, bytes, []⟩
 
+abbrev eqCtx : Ctx := { guardCtx with
+  graph := Gen.ofList [.wvar 0, .wvar 1, .op .eq [0, 1], .op .iszero [2]], nodes := 4 }
+def ordered : List Bound := [.le (.one (.node 0)) (.one (.node 1))]
+example : headGuardOk eqCtx ordered 2 0 1 3 false [2,3] = true := by decide +kernel
+example : headGuardOk eqCtx [] 2 0 1 3 false [2,3] = false := by decide +kernel
+example : headGuardOk eqCtx ordered 2 0 1 2 false [2,2] = false := by decide +kernel
+example : (derive eqCtx [] none [.sign 2 false] (.strict 0 [])).isNone := by decide +kernel
+example : (derive eqCtx [] none (.sign 2 false :: ordered) (.strict 0 [(1,1)])).isSome := by decide +kernel
+example : (derive eqCtx [] none [.sign 2 false] (.same 0 true)).isNone := by decide +kernel
+example : (derive eqCtx [] none [] (.fixed 0 true)).isNone := by decide +kernel
+example : (derive eqCtx [] none [] (.size 0)).isNone := by decide +kernel
+
 example : guardOk guardCtx 2 1 0 = true := by decide +kernel
 example : guardOk guardCtx 2 0 1 = false := by decide +kernel
 example : guardOk guardCtx 3 1 0 = false := by decide +kernel

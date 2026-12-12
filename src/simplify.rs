@@ -107,6 +107,15 @@ fn unreduced(g: &FGraph, x: u32, m: u32) -> u32 {
 fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool) -> Option<u32> {
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
     match node {
+        // Expose a length test before the alternative which needs it.
+        // The bounds pass can split only the outermost disjunction.
+        Or(a, rest) => {
+            let Or(b, c) = g.nodes[rest as usize] else { return None };
+            let IsZero(test) = g.nodes[b as usize] else { return None };
+            if !matches!(g.nodes[test as usize], Lt(..)) { return None; }
+            let first = g.node(Or(a, b));
+            Some(g.node(Or(first, c)))
+        }
         ALen(a) => {
             let ALit(t) = g.nodes[a as usize] else { return None };
             Some(g.node(Num(U256::from(g.tables[t as usize].len()))))
