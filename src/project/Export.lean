@@ -1,19 +1,25 @@
 import Adder.PreludeSpans
 import Adder.Export
+import Adder.Prelude
 @MAIN@
 
+set_option Elab.inServer false
 set_option adder.scalarFrames true
 set_option adder.inlineFrames @PLAN@
 
-open Lean Elab Command Adder.Read in
+open Lean Elab Command Adder.Read Adder.Prelude in
 run_cmd do
   let f := `@ENTRY@
   Adder.Project.writeSpans f @OFFSET@ "@MODULE@.source"
   unless (← getEnv).contains (f ++ `kernel) do
     elabCommand (← `(plain_kernel $(mkIdent f)))
-  if (← liftCoreM <| keepsArrays f) && !(← liftCoreM <| keptBelow f).isEmpty then
+  if !(← liftCoreM <| keptBelow f).isEmpty then
+    let f ← liftTermElabM <| sourceEntry f
     let base := if (← getEnv).contains (countedName f) then countedName f else f
-    elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (frame_names% $(mkIdent base))))
+    if ← liftCoreM <| keepsArrays f then
+      elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (frame_names% $(mkIdent base))))
+    else
+      elabCommand (← `(#eval IO.FS.writeFile "@MODULE@.frames" (scalar_frame_names% $(mkIdent base))))
   else
     IO.FS.writeFile "@MODULE@.frames" ""
 

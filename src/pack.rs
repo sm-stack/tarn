@@ -77,7 +77,7 @@ impl Type {
         }
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         match self {
             Type::Word(name) | Type::Bytes(name) => name.clone(),
             Type::Array(element, None) => format!("{}[]", element.text()),
@@ -87,7 +87,7 @@ impl Type {
 
     /// As Solidity declares a parameter of it: a value type alone, anything
     /// else with where it lies.
-    fn declared(&self, place: &str) -> String {
+    pub fn declared(&self, place: &str) -> String {
         match self {
             Type::Word(name) => name.clone(),
             _ => format!("{} {place}", self.text()),

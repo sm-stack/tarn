@@ -189,9 +189,17 @@ example : edge.kernel.modulus = P := rfl
 /-- p in one operation and another modulus in the next. -/
 def twoModuli (x y : Nat) : Nat := Mod.add gold (fadd x y) y
 
-/-- error: the reader cannot read a function with two moduli, 18446744069414584321 and 21888242871839275222246405745257275088548364400416034343698204186575808495617: a kernel has one, and `waddmod` and `wmulmod` take any -/
-#guard_msgs in
 plain_kernel twoModuli
+example : twoModuli.kernel.modulus = gold := rfl
+
+def mixedResidues (x y : Nat) : Nat :=
+  let a := Mod.mul 17 x y
+  Mod.add 17 a (Mod.neg 19 (Mod.of 19 y))
+
+set_option adder.deferKernel true in
+plain_kernel mixedResidues
+
+example : mixedResidues.kernel.modulus = 17 := rfl
 
 def unknownModulus (x m : Nat) : Nat := Mod.add m x x
 

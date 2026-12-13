@@ -37,7 +37,30 @@ fn words(xs: &[Word]) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
+pub(super) fn cause(out: &evmrun::Outcome, spans: &str) -> String {
+    if !out.reverted || out.output.is_empty() {
+        return String::new();
+    }
+    let code = evmrun::to_hex(&out.output);
+    let prefix = format!("error {code} ");
+    let sites = spans
+        .lines()
+        .filter_map(|s| s.strip_prefix(&prefix))
+        .collect::<Vec<_>>();
+    match sites.as_slice() {
+        [] => format!(" · revert 0x{code}"),
+        [at] => format!(" · revert 0x{code} at {at}"),
+        _ => format!(" · revert 0x{code} at one of {}", sites.join(", ")),
+    }
+}
+
 impl Case {
+    pub(super) fn route(&self) -> Result<(Vec<u8>, usize)> {
+        Ok((
+            bytes(self.selector.as_deref().unwrap_or_default())?,
+            self.args.len(),
+        ))
+    }
     fn input(&self, code: &[u8]) -> Result<(evmrun::World, Vec<u8>)> {
         let mut data = bytes(self.selector.as_deref().unwrap_or_default())?;
         if self.selector.is_some() && data.len() != 4 {
@@ -78,18 +101,34 @@ impl Case {
         Ok(())
     }
 
-    pub(super) fn check(&self, code: &[u8]) -> Result<()> {
+    pub(super) fn measure(&self, code: &[u8], spans: &str) -> Result<evmrun::Outcome> {
         let (world, data) = self.input(code)?;
         let out = world.call(&data);
-        self.expect(&out)?;
-        println!("  PASS  {} ({} gas)", self.name, out.gas);
+        self.expect(&out)
+            .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
+        Ok(out)
+    }
+
+    pub(super) fn check(&self, code: &[u8], spans: &str) -> Result<()> {
+        let out = self.measure(code, spans)?;
+        println!(
+            "  PASS  {} ({} gas){}",
+            self.name,
+            out.gas,
+            cause(&out, spans)
+        );
         Ok(())
     }
 
-    pub(super) fn profile(&self, code: &[u8]) -> Result<(evmrun::Outcome, evmrun::Profile)> {
+    pub(super) fn profile(
+        &self,
+        code: &[u8],
+        spans: &str,
+    ) -> Result<(evmrun::Outcome, evmrun::Profile)> {
         let (world, data) = self.input(code)?;
         let (out, profile) = world.profile(&data);
-        self.expect(&out)?;
+        self.expect(&out)
+            .map_err(|e| format!("{e}{}", cause(&out, spans)))?;
         Ok((out, profile))
     }
 }

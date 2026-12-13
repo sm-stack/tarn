@@ -1,4 +1,6 @@
-# Your first Adder contract
+# From a Lean contract to audited EVM bytecode
+
+## Five-minute quickstart
 
 With Rust, Cargo and [elan](https://github.com/leanprover/elan) installed,
 run these commands from the Adder checkout. Lake uses the Lean version pinned
@@ -8,19 +10,35 @@ can take a few minutes.
 ```sh
 cargo build --release -p adder
 export PATH="$PWD/target/release:$PATH"
+adder doctor
 make lean
 adder init sum
 cd sum
-adder test
+adder test --fuzz 32
 adder build
 adder profile
 adder verify
+adder export --sol
+adder audit .adder/out/sum.hex
 ```
 
 Look for two passing calls with execution gas, a runtime at
 `.adder/out/sum.hex`, and a certificate with the runtime's SHA-256.
-The hex file contains the **runtime**. A deployment transaction also needs
-creation code.
+Use `.adder/out/sum.creation.hex` for a creation transaction. The Solidity
+interface and constructor are in `.adder/out/sum.sol`.
+
+The last command checks a local runtime. After deployment, supply bytes
+from your chain as described in [Audit a deployment](#audit-a-deployment).
+
+## Check your tools
+
+Run `adder doctor` from the checkout or a project directory. It reports
+elan, Lean, Lake, Cargo, optional Forge and the resolved Adder library.
+A missing required tool, mismatched Lean version or unresolved library
+causes a nonzero exit. If Lean differs from the project's pin, run
+`elan toolchain install leanprover/lean4:v4.33.0` for this release, put
+`~/.elan/bin` first on PATH and check for an `ELAN_TOOLCHAIN` override.
+Forge is only needed to run Foundry tests.
 
 ## Edit two files
 
@@ -49,6 +67,7 @@ to a path relative to the project directory, as shown here.
 ```toml
 name = "sum"
 entry = "add"
+signatures = ["add(uint256 a, uint256 b)(uint256 result)"]
 optimizer_runs = 200
 adder_path = ".."
 
@@ -66,7 +85,41 @@ revert = ""
 
 Run commands in the directory containing `Adder.toml`. Adder generates the
 Lake package, `plain_kernel`, graph, proof inputs and statements inside
-`.adder/`. Keep your edits in the two source files.
+`.adder/`. Edit the manifest and Lean files under `src/`.
+
+### Use Adder from another repository
+
+You can run `adder init` anywhere. To make a project portable, replace
+`adder_path` above the first `[[test]]` with these two fields. Substitute
+a published commit that matches your CLI and toolchain.
+
+```toml
+adder_git = "https://github.com/sm-stack/Adder.git"
+adder_rev = "<full commit SHA>"
+```
+
+Run `adder build` once to fetch the dependency, then `adder doctor`.
+Lake uses the repository's `formal` subdirectory and records its revision
+in `.adder/lake-manifest.json`. The CLI bootstraps the download with its
+own Lean pin. With a local checkout, `adder_path` points to the repository
+root and the checkout supplies the pin. Commit `Adder.toml` and `src/`.
+Build output stays under `.adder/`.
+
+### Keep the editor responsive
+
+Ordinary projects can leave `plain_kernel` to the CLI. If you write it
+explicitly, defer it in the Lean language server while editing a large
+function.
+
+```lean
+set_option adder.deferKernel true in
+plain_kernel add
+```
+
+This skips the whole declaration in the editor. References to generated
+names such as `add.kernel` need the option turned off. Command-line builds
+still check the equation. A declaration that fails in Lean cannot acquire
+a proof through this option.
 
 ## Test a boundary
 
@@ -90,6 +143,29 @@ status or payload fails the command.
 under Osaka rules. Each gas figure excludes intrinsic transaction gas.
 Your selected build in `.adder/out/` stays intact.
 
+### Compare Lean and revm
+
+`adder test --fuzz 128` runs your examples first, then compares the status
+and all output bytes of 128 calls against the original Lean definition.
+Inputs use a fixed seed. Adder cycles through ABI signatures, trying all-zero,
+all-one and maximum words, empty, short and wrong-selector calls, then random
+words and small first arguments. Allow at least eight cases per signature to
+reach the random inputs. Without signatures it uses your test selectors and
+argument counts. Calls send zero wei. A mismatch prints replayable calldata.
+The report separates execution gas for returns and reverts.
+
+For `bytes`, `uint256[]` and `bytes32[]`, Adder generates ABI offsets,
+lengths and padded tails. The first seven calls per dynamic signature use
+lengths 0, 1, 31, 32, 33, 64 and 65. The next eight probe bad offsets,
+an oversized length, missing or incorrect selectors and a truncated tail.
+Allow at least 16 calls per dynamic signature to reach random lengths.
+Without signatures only the head words can be inferred.
+
+The Lean evaluator computes Ethereum Keccak-256 locally. Use explicit
+`[[test]]` cases for precompiles, other dynamic types and nonzero call value.
+Bound user-controlled loops and allocations before executing them. A revm
+halt fails the run.
+
 ## Expose two Solidity functions
 
 Keep `entry = "add"` and replace the starter definition with this one.
@@ -98,12 +174,18 @@ The two routes implement `add(uint256,uint256)` and `mul(uint256,uint256)`.
 ```lean
 def add (cd : Call) : Outcome :=
   dispatch! cd [
-    (0x771602f7, 2, [arg0 cd + arg1 cd]),
-    (0xc8a4ac9c, 2, [arg0 cd * arg1 cd])]
+    ("add(uint256 a, uint256 b)(uint256)", [arg0 cd + arg1 cd]),
+    ("mul(uint256,uint256)(uint256)", [arg0 cd * arg1 cd])]
 ```
 
-Each tuple gives a selector, minimum number of argument words and result
-list. Use distinct selectors and the same result length on each route.
+Lean computes each selector from the function name and canonical input
+types during compilation. Parameter names and return types stay in the
+generated ABI. Adder checks the selector and ABI head width independently
+and uses the routes in place of the manifest signatures. The numeric forms
+`(selector, words, result)` and `(selector, words, result, "signature")`
+still work. Include signatures on every route or supply them in the manifest.
+
+Use distinct selectors and the same result length on each route.
 The first match wins. Short calls, unknown selectors and calls carrying
 value revert with empty data. Append a case for the second route and run
 `adder test`, then `adder build` and `adder verify` to check both routes
@@ -117,12 +199,91 @@ args = [2, 3]
 returns = [6]
 ```
 
+### Route a handler that can revert
+
+Use `dispatchMay!` for handlers of type `May (List Word)`. For example,
+replace the starter source with this file and replace the starter test
+cases with the two below. Run `adder test --fuzz 64` to check both routes.
+
+```lean
+import Adder.Prelude
+open Adder.Prelude
+
+def digest (cd : Call) : May (List Word) := do
+  let (off, n) ← abiBytes cd 0
+  requireErr! n <= 256, 0x12345678
+  return [Adder.keccakBytes cd (calldataSlice cd off n)]
+
+def first (cd : Call) : May (List Word) := do
+  let (off, count) ← abiUintArray cd 0
+  require! count != 0
+  return [cd off]
+
+def add (cd : Call) : May (List Word) :=
+  dispatchMay! cd [
+    ("digest(bytes proof)(bytes32)", digest cd),
+    ("items(uint256[] values)(uint256)", first cd)]
+```
+
+```toml
+[[test]]
+name = "empty digest"
+selector = "1b27a36f"
+args = [32, 0]
+returns = ["0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"]
+
+[[test]]
+name = "two items"
+selector = "b0367821"
+args = [32, 2, 9, 7]
+returns = [9]
+```
+
+The first word is a byte offset relative to the end of the selector.
+The second is a length. The decoders return an **absolute calldata offset**
+past that length and either a byte length (`abiBytes`) or an element count
+(`abiUintArray`, `abiBytes32Array`). Pass the zero-based head slot to each
+decoder. Read element `i` at `cd (off + 32 * i)` after checking `i < count`.
+
+Malformed inputs revert with empty data. The decoder requires an aligned
+offset beyond its slot, room for the length word and enough complete words
+for the padded tail. It checks capacity before scaling a count. String
+routes also guard against offsets into later head slots. With manual
+dispatch, check each offset against the full head size yourself. These
+are bounds checks. They allow aliasing, gaps, nonzero padding and extra
+trailing bytes. Use explicit application limits for hashing and loops.
+
+### Call an Osaka precompile
+
+The wrappers return `Option Word`. Match the result in a `May` handler.
+
+```lean
+def power (cd : Call) : May (List Word) := do
+  match modexp cd (arg0 cd) (arg1 cd) (argWord cd 2) with
+  | none => throw []
+  | some v => return [v]
+```
+
+| Call | Input |
+| --- | --- |
+| `sha256 cd (calldataSlice cd off n)` | Calldata bytes, or use `(Adder.wordBytes x)` for one word |
+| `modexp cd base exponent modulus` | Three 32-byte integers |
+| `ecrecover cd digest v r s` | Message digest and Ethereum signature |
+| `p256Verify cd digest r s x y` | Message digest, signature and public key coordinates |
+
+A failed call gives `none`. A successful call with empty output gives
+`some 0` because the output word starts at zero. Check that recovery
+produced a nonzero address or that P-256 returned 1 before accepting a
+signature. A branchless layout can execute precompiles even on other
+routes. Measure the whole workload with `adder profile`.
+
 ## Write a branch or a loop
 
 Opening `Adder.Prelude` scopes the word operators to your code. `Word` and
 `U256` spell Lean's `Nat`. The operators `+`, `-`, `*` wrap at 256 bits.
+Both `/` and `%` give zero for a zero divisor.
 Use `&&&`, `|||`, `^^^`, `<<<` and `>>>` for bit operations. Comparisons
-`<` and `==` work in guards and produce 0 or 1 in word contexts.
+`<`, `<=`, `>`, `>=`, `==` and `!=` work in guards and produce 0 or 1 in word contexts.
 `argWord cd i` reads argument `i` starting at zero. `selector cd` reads
 the selector alone. `calldataSlice cd offset length` uses byte offsets.
 
@@ -169,6 +330,87 @@ def add (cd : Call) : May (List Word) := do
   return [a[1]!]
 ```
 
+### Mix modular arithmetic
+
+Use `Adder.Mod.add`, `mul`, `of` and `neg` with positive, compile-time
+moduli below 2²⁵⁶. For example, the following function reduces both inputs
+in the field of order 19 before adding in the field of order 17.
+
+```lean
+def mix (x y : Word) : Word :=
+  Adder.Mod.add 17 (Adder.Mod.of 19 x) (Adder.Mod.of 19 y)
+```
+
+The first scalar modulus gets field optimizations. Adder lowers other
+moduli to word operations such as ADDMOD, MULMOD and MOD. Array functions
+use word operations throughout. Loop turn tables (`Mod.entry`) still
+require the primary scalar field. For a runtime modulus, use
+`Adder.waddmod`, `Adder.wmulmod` or `Adder.wmod` directly.
+
+## Split a project and carry loop state
+
+Save the following in `src/Field.lean`. Adder flattens nested, nondependent
+records in declaration order. Updating a record creates no additional EVM
+allocation. Internal records can carry arrays alongside words.
+
+```lean
+import Adder.Prelude
+open Adder.Prelude
+
+structure State where
+  sum : Word
+  buf : Array Word
+
+def TooLarge := 0x218e0a07
+
+@[plain_fn] def checkSize (n : Word) : May Word := do
+  requireErr! n < 8, TooLarge
+  return n
+
+@[plain_fn] def step (st : State) (i : Word) : State :=
+  { st with sum := st.sum + 1, buf := st.buf.set! i i }
+```
+
+Replace `src/Main.lean` with this entry. Import `src/Math/Helpers.lean`
+as `import Math.Helpers` in the same way. Lake follows the imports.
+The starter manifest and tests still apply.
+
+```lean
+import Field
+open Adder.Prelude
+
+def add (cd : Call) : May (List Word) := do
+  require! matchSelector cd 0x771602f7 2
+  let n ← checkSize (arg0 cd)
+  let mut st : State := ⟨arg1 cd, Array.replicate n 0⟩
+  for i in [0:n] do
+    st := step st i
+  return [st.sum]
+```
+
+A helper that throws or takes a record is inlined. Scalar helpers can also
+run inside branches and loops with live arrays. Static word records at the
+entry boundary use `entry.asWords`, a generated Lean definition that reads
+arguments starting at byte 4 and flattens returned words. Check the selector
+and length explicitly. Decode dynamic arrays from `Call` inside the entry.
+
+For a Solidity custom error without arguments, use the first four bytes
+of the Keccak hash of its signature. Here `cast sig 'TooLarge()'` gives
+`0x218e0a07`. `throw (customError TooLarge)` sends the same bytes as a
+failed `requireErr!`. To test the example as written, append this case.
+
+```toml
+[[test]]
+name = "too large"
+selector = "771602f7"
+args = [8, 0]
+revert = "218e0a07"
+```
+
+Both test and profile report the payload and matching source location for
+literal selectors and named numeric constants. Reusing a selector at several
+sites lists the possible locations.
+
 ## Find expensive array accesses
 
 Run `adder build` followed by `adder profile`. The profiler executes
@@ -180,8 +422,12 @@ The total includes execution gas for expected reverts. **Copies** counts
 stack moves, pushes, pops and copy instructions. **Control** counts jumps,
 destinations and exits. **Memory**, **Calls** and **Hash** track memory
 operations, EVM calls and Keccak. **Compute** covers the remaining opcodes.
-The five most expensive opcodes are ranked by total gas. For a single
-identifiable loop, the profile also measures completed iterations.
+The five most expensive opcodes are ranked by total gas. Each emitted loop
+has a source line, measured gas and completed iteration count. Outer loops
+include the work of inner loops, so avoid adding these rows together.
+Code size splits the linked runtime at shared frame addresses. Inlined
+helpers share their caller’s budget. Trailing data counts toward the last
+range. Rebuild after changing any module under `src/`.
 
 In the `squarePlus` example, the loop writes only at indices in
 `[0:n]`. Its final read at index 1 needs a guard because `n` could be 0 or 1.
@@ -230,17 +476,27 @@ During development, `adder build --fast` uses a small search and retries
 with more stack moves if needed. Run `adder build` again before release.
 It compares the fast and baseline layouts with several optimization passes.
 For eligible calls it plans which functions to inline, re-exports the graph
-and compares the two forms automatically.
+and compares the two forms automatically. When multiple loops include a
+state of at least five slots, Adder bounds the search by keeping source slot
+order and narrowing the beam.
 
 Adder discards empty runtimes and anything over the EIP-170 limit of 24,576
-bytes. Among successful candidates it minimizes
-`200 × runtime bytes + optimizer_runs × estimated execution gas`, breaking
-ties by size. The cascade pass can share hash prefixes and switch tails.
-It replaces an existing winner only for a strictly lower cost.
-The estimate prices structured loops at eight trips each.
-The summary shows the model for one turn per loop. Actual gas varies by
-input. The default is 200 calls. Use `adder build --runs 1000` for a one-off
-override or `--runs 0` to favor size alone.
+bytes. When `Adder.toml` contains tests, Adder runs each eligible candidate
+in revm. A wrong result, unexpected revert or halt disqualifies that
+candidate. The winner has the **lowest total measured execution gas** over
+all cases, including expected reverts. Smaller runtime size breaks ties.
+Each test counts once, so choose examples representative of your traffic.
+`adder profile` reports the same total for the selected runtime.
+Fast builds skip this competition.
+
+Without tests, the ranking uses
+`200 × runtime bytes + optimizer_runs × estimated execution gas`, with
+eight trips per structured loop. Cascade must strictly improve this cost.
+The summary shows the model for one turn per loop. The default is 200
+runs. `adder build --runs 1000` changes the layout search for one build.
+With no tests, `--runs 0` ranks by size alone. Builds with tests still
+rank the resulting layouts by measured gas. Multiple precompile calls
+use a narrower search to limit memory use.
 
 After changing the source, run `adder test`, `adder build`, then
 `adder verify`. Verification checks the **existing** output against the
@@ -251,8 +507,10 @@ Lake on `.adder/Statements.lean`. The theorem `Verified.bytecode` states
 `[propext, Quot.sound]` and rejects two altered runtimes against the
 instruction table. The printed SHA-256 hashes the decoded runtime bytes.
 
-For array proofs, Adder switches to multiple Lake modules at 24 plan
-segments or 4,096 runtime bytes. To split sooner, set
+If the build reports `Selected cascade`, keep the generated rewrite witness
+with the other proof inputs. The same `adder verify` command handles it.
+Adder splits scalar and array proofs at 24 plan segments or 4,096 runtime
+bytes. To split sooner, set
 `proof_split_segments = 8` above the first `[[test]]` in `Adder.toml`.
 The generator splits at declaration boundaries. The final theorem, axiom
 check and tamper checks stay the same.
@@ -260,6 +518,80 @@ check and tamper checks stay the same.
 The theorem relates the code to your Lean function under Adder's EVM model.
 It does not prove the intended business rules, gas sufficiency or physical
 memory bounds. The model takes hashes and precompiles from the chain.
+
+## Deploy from Foundry
+
+`adder build` writes the runtime, creation code and standard JSON ABI under
+`.adder/out/`. The top-level `signatures` array uses
+`functionName(input types)(output types)`. Parameter names are optional.
+Use canonical types such as `uint256`. Without any signatures the ABI is
+empty. Check the declared types against the Lean logic. The theorem covers
+runtime behavior, while signatures describe how clients encode calls.
+
+`adder export --sol` verifies the current runtime, then writes a standalone
+Solidity file with the Lean entry, theorem and SHA-256. For the starter
+project, copy `sum.sol` into your Foundry source directory. A new build
+removes the old Solidity export, so export again after rebuilding.
+
+```solidity
+pragma solidity ^0.8.20;
+import {Sum, ISum} from "./sum.sol";
+
+contract SumTest {
+    function testAdd() public {
+        ISum instance = ISum(address(new Sum()));
+        require(instance.add(2, 3) == 5);
+    }
+}
+```
+
+The constructor returns the exact verified bytes. For direct deployment,
+send the decoded `sum.creation.hex` as transaction data without a recipient.
+The ten-byte creation prefix uses PUSH0. Select a chain supporting Shanghai
+and every opcode used by the runtime.
+
+## Audit a deployment
+
+Start from reviewed sources, pinned dependencies and a clean build directory.
+Review the project before running it. Lean elaboration and Lake can execute
+project code. The audit trusts your toolchain and the library you select.
+
+```sh
+adder doctor
+adder build
+adder verify
+adder audit
+cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
+adder audit deployed.hex
+adder audit "$(cat deployed.hex)"
+```
+
+Without an argument, Adder reads `.adder/out/<name>.hex`. Supply a file of
+hex digits with an optional `0x` prefix or pass the `0x` string directly.
+Use the runtime at the address of interest. Creation code includes a
+constructor, and a proxy's runtime typically differs from its implementation.
+
+A successful audit compares decoded bytes and SHA-256 with the length and
+literal in `Verified.code`. It regenerates the proof, checks
+`.adder/Statements.lean` again even on a warm build, and replays the
+entry and generated proof modules with Lean's `leanchecker`. The certificate
+shows the `Verified.bytecode` statement, the exact axiom list
+`[propext, Quot.sound]`, both tamper checks, and SHA-256 for each of
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean`. Compare those four
+file hashes against your reviewed checkout. The statement hash covers the
+UTF-8 theorem header from `theorem bytecode` up to, excluding, ` := by`.
+Record the runtime hash too, since the theorem names the code by reference.
+
+The extra source scan checks Lean files under `src/` and the four core
+files for prohibited tokens such as `sorry`, `axiom` and `native_decide`.
+It is a lexical check. The theorem's transitive axiom check runs separately
+inside Lean.
+
+A single differing byte causes a nonzero exit with its zero-based offset,
+both byte values and both digests. Check the address, chain, block, build
+settings and source revision. If you've intentionally rebuilt the project,
+inspect any changed statement and run `adder verify` to refresh it before
+auditing again. The supplied bytes never replace the local runtime.
 
 To exercise the complete project workflow from the Adder checkout, run
 `cargo test --release --test project -- --ignored --nocapture`.

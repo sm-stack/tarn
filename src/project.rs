@@ -1,5 +1,9 @@
 //! The two-file project interface. All relative build paths below are inside .adder.
+mod audit;
 mod cases;
+mod deploy;
+mod doctor;
+mod fuzz;
 mod optimize;
 mod profile;
 mod spans;
@@ -16,10 +20,13 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test | profile | verify
+const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test [--fuzz N] | profile | verify | export --sol | audit [file|0xHEX] | doctor
+  doctor   Check tools, pinned Lean version and Adder library
+  audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases in revm
+  export   Verify and write a standalone Solidity deployment contract with --sol
   profile  Measure the selected runtime across [[test]] cases and show array guards
   verify   Check the current runtime against the Lean entry (build if missing)
 Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack opcodes";
@@ -29,11 +36,36 @@ Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack 
 struct Project {
     name: String,
     entry: String,
-    adder_path: PathBuf,
+    adder_path: Option<PathBuf>,
+    adder_git: Option<String>,
+    adder_rev: Option<String>,
     optimizer_runs: Option<u64>,
     proof_split_segments: Option<usize>,
     #[serde(default)]
     test: Vec<Case>,
+    #[serde(default)]
+    signatures: Vec<String>,
+}
+
+// Lake resolves ordinary module imports directly against the source tree.
+// Include relative names in the fingerprint so moves invalidate old spans.
+fn sources() -> Result<Vec<PathBuf>> {
+    fn visit(dir: &Path, paths: &mut Vec<PathBuf>) -> Result<()> {
+        for item in fs::read_dir(dir)? {
+            let item = item?;
+            let path = item.path();
+            if item.file_type()?.is_dir() {
+                visit(&path, paths)?;
+            } else if path.extension().is_some_and(|ext| ext == "lean") {
+                paths.push(path);
+            }
+        }
+        Ok(())
+    }
+    let mut paths = vec![];
+    visit(Path::new("../src"), &mut paths)?;
+    paths.sort();
+    Ok(paths)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -58,6 +90,7 @@ fn init(dir: &Path) -> Result<()> {
     let config = format!(
         r#"name = "{name}"
 entry = "add"
+signatures = ["add(uint256 a, uint256 b)(uint256 result)"]
 optimizer_runs = 200
 adder_path = {}
 
@@ -130,31 +163,19 @@ impl Project {
         if !Path::new("src/Main.lean").is_file() {
             return Err("missing src/Main.lean".into());
         }
-        let formal = p
-            .adder_path
-            .join("formal")
-            .canonicalize()
-            .map_err(|e| format!("check adder_path in Adder.toml ({e})"))?;
-        let toolchain = fs::read_to_string(formal.join("lean-toolchain"))?;
+        p.formal(Path::new("."))?;
         fs::create_dir_all(".adder")?;
         env::set_current_dir(".adder")?;
         write_changed(".gitignore", "*\n")?;
-        write_changed("lean-toolchain", &toolchain)?;
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
         }
-        if p.configure()? && Path::new("lake-manifest.json").exists() {
-            lake(&["update"])?;
-        }
+        p.configure_library()?;
         Ok(p)
     }
 
-    fn configure(&self) -> Result<bool> {
-        let formal = Path::new("..")
-            .join(&self.adder_path)
-            .join("formal")
-            .canonicalize()?;
-        let path = toml::Value::String(formal.to_str().ok_or("adder_path must be UTF-8")?.into());
+    fn configure(&self) -> Result<()> {
+        let dependency = self.dependency(Path::new(".."))?;
         let parts = fs::read_to_string("Artifact.modules").unwrap_or_default();
         let roots = ["Export", "Artifact", "Statements"]
             .into_iter()
@@ -166,13 +187,28 @@ impl Project {
             .map(|s| toml::Value::String(s.into()))
             .collect();
         let roots = toml::Value::Array(roots);
+        let mut modules = vec![];
+        for file in sources()? {
+            let module = file.strip_prefix("../src")?.with_extension("");
+            let name = module
+                .to_str()
+                .ok_or("source path must be UTF-8")?
+                .replace('/', ".");
+            if name != "Main" {
+                modules.push(toml::Value::String(name));
+            }
+        }
+        let modules = toml::Value::Array(modules);
         let config = format!(
             r#"name = "contract"
 defaultTargets = ["Statements"]
 
-[[require]]
-name = "adder"
-path = {path}
+{dependency}
+
+[[lean_lib]]
+name = "Sources"
+srcDir = "../src"
+roots = {modules}
 
 [[lean_lib]]
 name = "Planned"
@@ -182,7 +218,7 @@ name = "Statements"
 roots = {roots}
 "#
         );
-        write_changed("lakefile.toml", &config)
+        write_changed("lakefile.toml", &config).map(drop)
     }
 
     fn export(&self, plan: &str) -> Result<&'static str> {
@@ -238,6 +274,13 @@ fn execute(args: &[String]) -> Result<()> {
     if cmd == "init" && rest.len() == 1 {
         return init(Path::new(&rest[0]));
     }
+    if cmd == "doctor" && rest.is_empty() {
+        return doctor::run();
+    }
+    if cmd == "audit" && rest.len() <= 1 {
+        let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
+        return Project::open()?.audit(supplied);
+    }
     let (mut fast, mut runs) = (false, None);
     while cmd == "build" && !rest.is_empty() {
         match rest {
@@ -256,6 +299,23 @@ fn execute(args: &[String]) -> Result<()> {
             _ => return Err(HELP.into()),
         }
     }
+    let mut fuzz = None;
+    if cmd == "test" && rest.len() == 2 && rest[0] == "--fuzz" {
+        fuzz = Some(
+            rest[1]
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0)
+                .ok_or("--fuzz expects a positive integer")?,
+        );
+        rest = &[];
+    }
+    if cmd == "export" {
+        if rest != ["--sol"] {
+            return Err(HELP.into());
+        }
+        rest = &[];
+    }
     if cmd == "init" || !rest.is_empty() {
         return Err(HELP.into());
     }
@@ -267,13 +327,14 @@ fn execute(args: &[String]) -> Result<()> {
         }
         "test" => {
             let code = p.build(true, runs, "test")?;
-            if p.test.is_empty() {
+            let spans = fs::read_to_string(format!("test/{}.spans", p.name))?;
+            if p.test.is_empty() && fuzz.is_none() {
                 return Err("add a [[test]] case to Adder.toml".into());
             }
             println!("Running {} tests in revm (execution gas)", p.test.len());
             let mut failed = 0;
             for case in &p.test {
-                if let Err(e) = case.check(&code) {
+                if let Err(e) = case.check(&code, &spans) {
                     failed += 1;
                     eprintln!("  FAIL  {} — {e}", case.name);
                 }
@@ -282,9 +343,15 @@ fn execute(args: &[String]) -> Result<()> {
                 return Err(format!("{failed} failed").into());
             }
             println!("{} passed", p.test.len());
+            if let Some(n) = fuzz {
+                p.fuzz(&code, n, &spans)?;
+            }
         }
         "profile" => p.profile(runs)?,
-        "verify" => p.verify(runs)?,
+        "verify" => {
+            p.verify(runs)?;
+        }
+        "export" => p.solidity(runs)?,
         _ => return Err(HELP.into()),
     }
     Ok(())
