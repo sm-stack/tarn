@@ -456,19 +456,25 @@ pub(crate) fn fed_hashes(low: &Lowered, into: &dyn Fn(u32) -> Option<Vec<u8>>) -
 /// in this code, but for `taken`: each is given memory of its own, as a
 /// hash calls write into is, and its parts are stored there as they are
 /// made (`stores_early`), so the end of one loop does not lie on the stack
-/// over the loops that follow. Each has no call, and stores its parts in
-/// their order; one whose bytes would not come to lie so is left as it
-/// is, and so is every one of a kernel that branches.
-pub(crate) fn apart_hashes(low: &Lowered, taken: &[usize]) -> Vec<Fed> {
-    if low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
+/// over the loops that follow. Cascade also streams wide hashes fed by
+/// branches or other hashes in a call-free, loop-free frame. In either
+/// case check that ordered stores leave all slices intact.
+pub(crate) fn apart_hashes(low: &Lowered, taken: &[usize], cascade: bool) -> Vec<Fed> {
+    let stream = cascade && low.loops.is_empty() && low.requires.is_empty() && low.stop_at.is_none();
+    if !stream && low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
         return Vec::new();
     }
-    let ends = |w: u32| matches!(low.ops[w as usize], LOp::LoopOut(l, _) if low.loops[l as usize].count.is_some());
+    let ends = |w: u32| match low.ops[w as usize] {
+        LOp::Ite(..) | LOp::HashOf(_) => stream,
+        LOp::LoopOut(l, _) => low.loops[l as usize].count.is_some(),
+        _ => false,
+    };
+    let minimum = if stream { 3 } else { 2 };
     let mut feds = Vec::new();
     for (hash, op) in low.ops.iter().enumerate() {
         let LOp::HashOf(parts) = *op else { continue };
         let (words, cuts) = (parts.words(), parts.cuts());
-        if taken.contains(&hash) || (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && ends(words[i])).count() < 2 {
+        if taken.contains(&hash) || (0..cuts.len()).filter(|&i| cuts[i].1 > 0 && ends(words[i])).count() < minimum {
             continue;
         }
         let (start, at) = window(&cuts);
@@ -604,7 +610,7 @@ impl<'a> Builder<'a> {
             ptr: n as u32 + 1,
             ptr_next: n as u32 + 2,
             loaded: vec![false; n],
-            pin: !opt.remat,
+            pin: !opt.remat && !(opt.cascade && low.ops.iter().any(|op| matches!(op, LOp::Ite(..)))),
             columns: HashMap::new(),
             fetched: HashSet::new(),
             table_base: Vec::new(),

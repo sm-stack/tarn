@@ -240,10 +240,14 @@ fn crowded(g: &FGraph, roots: impl Iterator<Item = u32>) -> bool {
 /// eight constant updates, keeping the latest writer for this index.
 /// A write past the end is a no-op, even when it matches the read.
 fn slot(g: &FGraph, node: FNode) -> Option<u32> {
+    slot_up_to(g, node, 8)
+}
+
+fn slot_up_to(g: &FGraph, node: FNode, limit: usize) -> Option<u32> {
     let AGet(mut a, i) = node else { return None };
     let k = literal(g, i)?;
     let mut value = None;
-    for _ in 0..=8 {
+    for _ in 0..=limit {
         match g.nodes[a as usize] {
             ASet(b, j, v) => {
                 if literal(g, j)? == k && value.is_none() { value = Some(v); }
@@ -251,7 +255,7 @@ fn slot(g: &FGraph, node: FNode) -> Option<u32> {
             }
             ANew(n, v) => {
                 let len = literal(g, n)?;
-                if k >= len || len > U256::from(8) { return None; }
+                if k >= len || len > U256::from(limit) { return None; }
                 return Some(value.unwrap_or(v));
             }
             _ => break,
@@ -432,6 +436,12 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
 /// the body is the number of remaining turns, including the current one.
 /// Only use reductions that compute by definition in Kernel.evalNode.
 pub fn unroll(p: &mut Parsed) -> Option<(u32, String)> {
+    unroll_fixed(p, false)
+}
+
+/// Opt-in exploration cap, before layout. The caller must charge the
+/// linked runtime against the deployment and execution budgets.
+pub fn unroll_fixed(p: &mut Parsed, cascade: bool) -> Option<(u32, String)> {
     let [spec] = p.graph.loops.as_slice() else { return None };
     let body = p.bodies.get(spec.body as usize)?;
     if body.ends() || !body.graph.loops.is_empty() || !p.requires.is_empty() || !p.ran.is_empty()
@@ -439,8 +449,8 @@ pub fn unroll(p: &mut Parsed) -> Option<(u32, String)> {
         || !p.graph.tables.is_empty() || !body.graph.tables.is_empty() || !eligible(p) { return None; }
     let n = u32::try_from(literal(&p.graph, spec.count?)?).ok()?;
     let fresh = body.graph.nodes.iter().any(|n| matches!(n, ANew(..)));
-    let limit = if fresh { 192 } else { 64 };
-    if !(2..=4).contains(&n) || p.graph.nodes.len() + body.graph.nodes.len() * n as usize > limit {
+    let (max_turns, limit) = if cascade { (64, 512) } else { (4, if fresh { 192 } else { 64 }) };
+    if !(2..=max_turns).contains(&n) || p.graph.nodes.len() + body.graph.nodes.len() * n as usize > limit {
         return None;
     }
     let mut g = FGraph::over(p.graph.modulus);
@@ -450,7 +460,9 @@ pub fn unroll(p: &mut Parsed) -> Option<(u32, String)> {
                 return g.node(Num(x.wrapping_sub(y)));
             }
         }
-        if fresh { g.node(node) } else { slot(g, node).unwrap_or_else(|| g.node(node)) }
+        if fresh { g.node(node) } else {
+            slot_up_to(g, node, if cascade { 64 } else { 8 }).unwrap_or_else(|| g.node(node))
+        }
     };
     let mut to = Vec::new();
     let mut state = None;
@@ -663,8 +675,13 @@ mod tests {
         for count in [0, 1, 5] {
             assert!(unroll(&mut parse(&graph.replace("U 3", &format!("U {count}")))).is_none());
         }
+        let mut wide = parse(&graph.replace("U 3", "U 10"));
+        assert_eq!(unroll_fixed(&mut wide, true).unwrap().0, 16);
+        assert_eq!(literal(&wide.graph, wide.outputs[0]), Some(U256::from(16)));
+        assert!(unroll_fixed(&mut parse(&graph.replace("U 3", "U 41")), true).is_none());
         let mut p = parse(graph);
         p.bodies[0].stop = Some(2);
+        assert!(unroll_fixed(&mut p, true).is_none());
         assert!(unroll(&mut p).is_none());
     }
 
