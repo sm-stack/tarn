@@ -674,3 +674,261 @@ The stock-first comparisons agreed on 435 raw and 439 zero cases, passed
 804 direct frames, refused 1,608 length changes and passed both Foundry
 fork tests. The proofs cover individual runtimes. Composition and
 equivalence to the upstream verifier remain outside these theorems.
+
+## Stage c-4 (Bet A)
+
+Motion followed by groups of four saved **44,032 gas (1.30%)** across
+the two clean ML-DSA-44 cases relative to c-3 (`cbb23ea`). It added
+1,218 bytes. The two calls cost 1,674,408 and 1,674,731 gas. Tuned v32
+and the six smaller projects kept their c-3 bytecode.
+
+### What the checker sees
+
+For a shared body, the first visit proposes invariants, including a
+ceiling at the largest small literal seen for each unchanged argument.
+Every entry must prove its own substitution, including nonliteral
+arguments. Each turn must preserve it. Failure drops that hypothesis
+and triggers another traversal so earlier callers and their dependents
+get fresh certificates. Each retry strictly decreases the total number
+of retained shared hypotheses. This keeps unrelated access proofs
+intact. Static addressing requires the same fixed location at every
+reachable site. An uncalled copy of the old parent left for proof
+replay no longer prevents using that location.
+
+Grouping requires `count*k = n`. In a live group, `1 ≤ r ≤ count`
+and `k*r ≤ n` give
+`1 ≤ k*r-d ≤ n` for `0 ≤ d < k`. The new Lean rule `mulDown` requires
+a literal factor, earlier operands and a linear proof of
+`k*r + 1 ≤ 2^256` before identifying the lower bound of the EVM
+product. The subtraction proofs exclude underflow. Multiplying the
+positivity evidence by the stride proves the last lane is in range for
+`stride*(n-(k*r-d)) + lane`. The tests cover forward and reverse loads
+and stores, a short array, `d = k`, a shared index equal to the
+length, and missing or overflowing multiplication evidence.
+
+The planner tries at most one composition per graph. Both motion and
+grouping must independently beat the same seed on measured gas.
+It chooses the cheaper grouping and applies motion first. The passes
+share the 768-node allowance and keep the 384-node grouping cap per
+site, with a final limit of 24,064 linked bytes. Lean replays the two
+witnesses on successive kernels and composes the equalities. Once a
+bounded build has a profile, independent base layouts run two at a
+time in separate directories. Selection and tie-breaking retain the
+original order. Trial times therefore overlap.
+
+### Release measurements
+
+Both six-file Lean snapshots matched their c-1 hashes and the archived
+c-3 sources byte for byte. Builds used cached Lean dependencies and
+the c-3 manifests at 200 runs. Gas sums the manifest calls in revm.
+Headroom is relative to EIP-170 (24,576 B).
+`inside` counts static `A` records with that operation in the facts.
+
+| Project | Gas | Bytes | Headroom | inside | Build seconds |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v15 | 3,349,139 | 10,749 | 13,827 | 1 | 490.47 |
+| v32 | 2,276,747 | 17,680 | 6,896 | 0 | 127.74 |
+| mix | 8,840 | 334 | 24,242 | 0 | 58.13 |
+| Arr.window | 195 | 54 | 24,522 | 0 | 4.88 |
+| Merkle.verify | 4,085 | 96 | 24,480 | 0 | 17.25 |
+| Calldata.sum | 694 | 73 | 24,503 | 0 | 2.97 |
+| Math.mulDivPlain | 156 | 147 | 24,429 | 0 | 1.90 |
+| Exp64.pow | 6,487 | 4,701 | 19,875 | 0 | 14.22 |
+
+The serial prototype took 663.60 s on v15, above the c-3 build's
+612.49 s. The paired run took 490.47 s. Control gas fell from
+92,524 to 55,660.
+The NTT and INTT inner loops now cost 597,504 and 560,640 gas across
+512 groups each, down from 616,448 and 585,728
+across 2,048 individual iterations.
+
+### Trial ledger
+
+Each cell gives gas / bytes / inside / seconds for a passing layout.
+The IDs are those printed by `ADDER_BUILD_TRACE=1` for bounded projects.
+The development retry was unnecessary. A dash means no trial ran.
+The planner found no eligible motion on v32 or mix, and no eligible
+grouping or motion on the v15 Export graph.
+
+| ID and trial | v15 Export | v15 Planned | v32 Export | mix Planned |
+| --- | ---: | ---: | ---: | ---: |
+| 0 Development | 5,260,204 / 11,739 / 29 / 9.85 | 5,044,765 / 12,290 / 29 / 4.05 | 2,849,183 / 20,283 / 38 / 8.37 | 15,710 / 215 / 0 / 11.67 |
+| 2 Align + fuse | 4,502,527 / 10,577 / 3 / 41.64 | 4,235,999 / 10,850 / 3 / 29.35 | 2,311,807 / 18,775 / 0 / 7.80 | 13,454 / 189 / 0 / 2.12 |
+| 3 Pinned cascade | 4,502,733 / 10,578 / 3 / 28.12 | 4,236,233 / 10,853 / 3 / 16.52 | 2,312,507 / 18,689 / 0 / 6.02 | 13,454 / 189 / 0 / 1.65 |
+| 4 Combined | 4,192,099 / 9,583 / 3 / 27.28 | 3,919,597 / 10,001 / 3 / 20.46 | 2,285,419 / 17,967 / 0 / 8.36 | 12,750 / 197 / 0 / 1.25 |
+| 5 Combined cascade | 4,192,105 / 9,584 / 3 / 28.24 | 3,919,603 / 10,002 / 3 / 20.94 | 2,285,313 / 17,878 / 0 / 8.80 | 12,750 / 197 / 0 / 1.24 |
+| 6 P1 | 3,795,764 / 9,097 / 1 / 32.17 | 3,487,761 / 9,507 / 1 / 25.68 | 2,276,859 / 17,770 / 0 / 11.30 | 9,736 / 172 / 0 / 1.25 |
+| 7 P1 cascade | 3,795,770 / 9,098 / 1 / 33.60 | 3,487,767 / 9,508 / 1 / 26.42 | **2,276,747 / 17,680 / 0 / 11.90** | 9,736 / 172 / 0 / 1.24 |
+| 8 Full expansion | 3,784,100 / 11,291 / 1 / 38.90 | 3,482,867 / 12,042 / 1 / 31.88 | 2,293,235 / 17,819 / 0 / 19.28 | 9,034 / 357 / 0 / 1.78 |
+| 9 Groups of two | — | 3,468,995 / 9,930 / 1 / 25.90 | 2,277,921 / 19,868 / 0 / 22.98 | 9,160 / 227 / 0 / 4.45 |
+| 10 Invariant motion | — | 3,393,171 / 9,531 / 1 / 24.04 | — | — |
+| 11 Groups of four | — | 3,398,339 / 10,740 / 1 / 29.35 | 2,284,417 / 19,088 / 0 / 19.54 | **8,840 / 334 / 0 / 12.71** |
+| 12 Forwarding | 3,914,290 / 9,437 / 1 / 31.81 | 3,607,363 / 9,856 / 1 / 27.59 | 2,276,813 / 17,687 / 0 / 10.13 | 9,800 / 170 / 0 / 1.23 |
+| 13 Word and ROM | 3,794,406 / 9,093 / 1 / 27.51 | 3,487,427 / 9,503 / 1 / 24.10 | 2,296,705 / 17,824 / 0 / 18.67 | 9,736 / 172 / 0 / 1.18 |
+| 14 Motion then four | — | **3,349,139 / 10,749 / 1 / 29.39** | — | — |
+
+In the full expansion of mix, the four call sites now keep 28
+bounds records including four `BI` records. Lean accepted 36 literal
+entry proofs, up from four when the unreachable parent counted. Gas fell
+from 22,842 to 9,034 and guards from 19 to zero. The same trial before
+frame expansion (mix Export) cost 11,018 gas / 369 B / zero guards
+in 1.02 s. Grouping by four still wins.
+
+Full expansion on v15 Planned retains 572 bounds records, including
+29 `BI` records counted with repetitions. Its guard count fell from 188
+to one. The generator emitted 415 literal entry proofs there
+and 387 in the winning layout. The full trial also passed `adder verify`
+in 362.86 s with 3,055.0 MiB peak RSS across 73 modules.
+
+Both v15 groupings leave only the original guard in unit 21. Neither
+NTT nor INTT adds a guard. The v32 two-way trial includes `dot` (body
+16, witness unit 17). The regular four-way trial groups body 22 alone.
+A separate experiment raised only the per-site cap to 768 so the
+243-node `dot` could spend 740 nodes. It measured 2,290,433 gas /
+19,024 B / zero guards in 20.05 s. It lost by 13,686 gas, so the planner
+keeps the smaller cap.
+
+On v15 Planned, a separate ordering experiment gave byte-identical
+results in both orders for each width. Motion then two and two then
+motion each took 27.78 s at 3,380,883 gas / 9,943 B / one guard.
+Motion then four and four then motion took 32.96 and 32.95 s at the
+winning price and size. Only the selected order and width enter the
+automatic search. Forcing mode 32 in the release compiler reproduced
+the two-way result in 31.54 s. Losing layouts are measurements, with no claim
+that every rejected layout was verified.
+
+### Proof and corpus replay
+
+Both ML-DSA builds and the standalone rounds replacement passed
+`adder verify` and `adder audit` with only `[propext, Quot.sound]`,
+two negative checks and kernel replay. Timings include proof generation
+or audit replay respectively. Peak RSS is the largest individual
+process observed at 350 ms intervals, in MiB. No run needed a retry
+at the higher memory limit. The v15 proof ran on an isolated
+copy of the chosen trial. Both planner outputs matched their audited
+runtimes and all seven associated proof input files.
+
+| Runtime | Modules | Verify s / peak MiB | Audit s / peak MiB | SHA-256 of runtime bytes |
+| --- | ---: | ---: | ---: | --- |
+| v15 | 74 | 278.03 / 1,798.2 | 240.15 / 1,508.9 | `e0aa4c64ba28f746fcb61bc2a560c54af97837436154531e2dc8ff2bec8ea608` |
+| v32 | 45 | 223.09 / 2,191.3 | 166.87 / 1,941.0 | `614bfa1ba40a4fb63866f7b4a675c6ca2394451bcb6aa3358d5492e5ff02d8bb` |
+| rounds | 8 | 59.13 / 1,702.4 | 62.04 / 1,685.0 | `3328a61866e3b9805094df90ff8c274d55d4c700c5e2c33c4403a15f56835821` |
+
+The f-3 `direct adder` driver accepted all 3,163 expected decisions on
+each build. Gas comparisons pair case IDs with the c-3 release TSVs.
+
+| Source | Corpus gas c-3 → c-4 | Cheaper | Tied | Costlier |
+| --- | ---: | ---: | ---: | ---: |
+| v15 | 4,666,772,023 → 4,617,632,311 | 2,232 | 931 | 0 |
+| v32 | 3,118,081,560 → 3,118,081,560 | 0 | 3,163 | 0 |
+
+### CompactShrink spot check
+
+The search took about three minutes within the five-minute limit.
+It used the same two exports and raw frames as the merged experiment
+above. Proof time was measured separately.
+
+No `rounds` loop was eligible for expansion. An alternative hot-body
+layout saved 1,092 gas (1,593,035 → 1,591,943) and two bytes
+(2,215 → 2,213), with zero guards. Layout took approximately 153 s.
+This is a standalone layout gain.
+
+The `binding` baseline stays at 412,246 gas / 5,209 B with simplification
+disabled. Enabling simplification produced the following raw returns.
+All three failed Lean rewrite replay on a shift over a loop result
+(`0/115` or `0/93`), so none qualified for audit or replacement.
+
+| binding trial | Gas | Bytes | inside | Seconds |
+| --- | ---: | ---: | ---: | ---: |
+| Full | 406,226 | 5,424 | 0 | 30.51 |
+| Two | 406,310 | 5,311 | 0 | 30.86 |
+| Four | 405,891 | 5,605 | 0 | 31.63 |
+
+No composite Ziren transaction was rerun.
+
+### Reproduction
+
+Use the c-1 project setup above in separate scratch directories, with
+the corresponding checkout as `adder_path`. The six-file SHA-256 values
+in that section apply unchanged. Use the archived c-3 or f-3 inputs,
+including `calls.bin`, `cases.tsv`, the adapter and the `direct` binary.
+Benchmark projects, vectors and logs stay outside the repository.
+Run the following from the checkout with the prepared projects in
+separate directories under `$D`. The first build warms the exports.
+The tables use the wall time printed by the release build, including
+any export work. Other checks ran concurrently, so these are individual
+observations on this Mac.
+
+```bash
+set -euo pipefail
+D=/tmp/adder-dx/c4
+export LEAN_NUM_THREADS=3 CHECK_JOBS=2 CARGO_BUILD_JOBS=2 TMPDIR="$D"
+export PATH="$PWD/target/release:$PATH"
+cargo build --release --workspace
+for v in v15 v32 mix window verify sum muldiv pow; do
+  (cd "$D/$v"
+   cat src/*.lean | shasum -a 256
+   adder build --fast
+   ADDER_BUILD_TRACE=1 adder build
+   adder profile)
+done
+for v in v15 v32; do
+  p="$D/$v"
+  (cd "$p" && /usr/bin/time -l adder verify &&
+    /usr/bin/time -l adder audit .adder/out/mldsa.hex)
+  xxd -r -p "$p/.adder/out/mldsa.hex" > "$D/vectors/deployed.bin"
+  (cd "$D" && /tmp/adder-dx/f3/direct adder > "$v.tsv")
+  paste "/tmp/adder-dx/c3/release-$v.tsv" "$D/$v.tsv" |
+    awk 'NF!=4 || $1!=NR-1 || $3!=$1 {bad=1}
+         {a+=$2; b+=$4; c+=($4<$2); t+=($4==$2); m+=($4>$2)}
+         END {if (bad || NR!=3163) exit 1; print a,b,c,t,m}'
+done
+make test
+make check
+```
+
+For isolated ML-DSA trials use the c-2 Bash ablation command with all
+five P1 flags. Append `--expand "$mode" --budget "$budget"`, using
+14,557 on v15 Planned and 6,384 on v32 Export. Modes 1, 2, 3, 4, 32 and
+34 mean full, two, motion, four, motion then two and motion then four.
+
+For mix Planned set `graph=Planned`, use
+`opts=(--hot-body 0 --pin 1 --lanes 1 --lazy-mod 1 --cascade 1)`
+and a budget of 23,892.
+Regenerate the static entry counts after verification with
+`grep -h "theorem entry.*litEntryOk" .adder/Artifact*.lean | wc -l`.
+Count guards with `awk '$1=="A" && $4=="inside"{n++} END{print n+0}' "$out/code.facts"`.
+
+To repeat the two exploratory variants, use an isolated source copy.
+For reverse order, swap the two `pass` calls in the 32/34 branch of
+`expand.rs` and emit `{group}THEN\n{motion}`. For wide dot alone change
+`(*left).min(384)` to `(*left).min(768)`, rebuild and use mode 4 on v32.
+
+For the standalone Ziren measurements run these from scratch copies of
+the respective generated projects, with a fresh output directory for
+each trial. Pass the original raw ABI words without a selector to
+`evmrun call` and check the return against the manifest.
+
+```bash
+common=(--runs 200 --turns 8 --shapes 0 --beam 3 --moves 3 --swap 6 --again 0)
+# rounds
+adder __candidate .adder/Export.graph r "${common[@]}" --hot 0 \
+  --hot-body 1 --hot-body 5 --hot-body 7 --expand 0
+evmrun call r/code.hex "$rounds_calldata"
+for e in hex gas ir low plan rewrite facts; do
+  cp "r/code.$e" ".adder/out/rounds.$e"
+done
+: > .adder/out/rounds.frames
+adder verify && adder audit .adder/out/rounds.hex
+# binding
+for mode in 1 2 4; do
+  adder __candidate .adder/Export.graph "b$mode" "${common[@]}" --hot 1 --pin 1 \
+    --hot-body 15 --hot-body 1 --hot-body 5 --expand "$mode"
+  evmrun call "b$mode/code.hex" "$binding_calldata"
+  for e in hex gas ir low plan rewrite facts; do
+    cp "b$mode/code.$e" ".adder/out/binding.$e"
+  done
+  : > .adder/out/binding.frames
+  if adder verify; then adder audit .adder/out/binding.hex; fi
+done
+```

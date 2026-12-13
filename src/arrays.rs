@@ -946,6 +946,11 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     let sizes = allocation_bounds(graph, bodies, requires);
     let found = crate::bounds::find_options(graph, bodies, requires, options);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
+    // Full expansion leaves the old parent in the body table for replay.
+    // Its arguments still need lowering, but it cannot supply a base at
+    // runtime. Propagate reachability in the same caller-first order.
+    let mut reachable = vec![false; bodies.len() + 1];
+    reachable[0] = true;
     let mut flats: Vec<Option<(FGraph, Vec<u32>, Vec<u32>, Vec<u32>, Option<u32>, HashMap<u32, Why>)>> = (0..=bodies.len()).map(|_| None).collect();
     // The kernel, then each body after every unit that may name it.
     for unit in std::iter::once(0).chain((1..=bodies.len()).rev()) {
@@ -986,10 +991,10 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 start = end;
             }
         } else if unit > 0 {
-            let callers = &sites[unit - 1];
+            let callers = sites[unit - 1].iter().filter(|s| reachable[s.unit]);
             for k in 0..arrays as usize {
-                let Some(loc) = callers.first().and_then(|s| s.fixed[k]) else { continue };
-                if callers.iter().all(|s| s.fixed[k] == Some(loc)) {
+                let Some(loc) = callers.clone().next().and_then(|s| s.fixed[k]) else { continue };
+                if callers.clone().all(|s| s.fixed[k] == Some(loc)) {
                     fixed.insert(k as u32, loc);
                 }
             }
@@ -1352,6 +1357,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                             }
                         }
                         let fixed = spec.ainit.iter().map(|&a| u.location(a)).collect();
+                        reachable[spec.body as usize + 1] |= reachable[unit];
                         sites[spec.body as usize].push(Site { unit, fixed, scratch: tail, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
                     }
                     let at = u.loops[&l];

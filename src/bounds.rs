@@ -22,8 +22,8 @@
 //! tests (`FGraph::held`).
 //!
 //! What it does not do: search beyond those shapes; a turn's bounds by
-//! more than one test at a time; a body named in two places with bounds
-//! the second does not owe (nothing is then laid without its test).
+//! more than one test at a time. Shared bodies keep only the invariants
+//! proved at every entry. Losing a fact triggers replay of earlier sites.
 //! Nothing here is trusted: a bound that does not hold is refused by the
 //! checker, and the artifact with it. A turn's bounds a side at a time
 //! (`BR b way t:s`) and the lower bound of a sum (`addDown`) are
@@ -92,6 +92,7 @@ pub enum Why {
     /// asked.
     AddDown(u32, Uses),
     MulUp(u32),
+    MulDown(u32, Uses),
     ShrUp(u32),
     Made(u32, bool),
     Literal(u32),
@@ -290,7 +291,7 @@ impl<'a> Ctx<'a> {
                 Why::SubUp(x, _) | Why::DivUp(x) | Why::AddUp(x) | Why::Num(x, true) | Why::Pick(_, x, true) => {
                     self.reduce.insert(Key::Q(Qty::Node(x)), at);
                 }
-                Why::SubDown(x, ..) | Why::SizeDown(x, _) | Why::AddDown(x, _) |
+                Why::MulDown(x, _) | Why::SubDown(x, ..) | Why::SizeDown(x, _) | Why::AddDown(x, _) |
                 Why::Num(x, false) | Why::Pick(_, x, false) => {
                     self.expand.insert(Key::Q(Qty::Node(x)), at);
                 }
@@ -359,6 +360,60 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    // One live turn supplies k <= k*r. Subtract only a known
+    // literal, using subDown and mulDown for the two no-wrap steps.
+    fn countdown_lower(&self, x: u32, mut min: u128) -> Option<Uses> {
+        let node = |i| Side::one(Qty::Node(i));
+        let fact = |l, r| self.index.get(&Bound::Le(l, r)).copied();
+        let mut uses = Vec::new();
+        let product = match self.g.nodes[x as usize] {
+            FNode::WSub(m, d) => {
+                let FNode::Num(off) = self.g.nodes[d as usize] else { return None };
+                let off = small(off)?;
+                min = min.checked_add(off)?;
+                let sum = Side::of(&[(Qty::Node(x), 1), (Qty::Node(d), 1)], 0);
+                uses.push((fact(node(m), sum)?, 1));
+                uses.push((fact(node(d), Side::num(off))?, 1));
+                m
+            }
+            _ => x,
+        };
+        let FNode::WMul(c, r) = self.g.nodes[product as usize] else { return None };
+        let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
+        let k = u64::try_from(k).ok()?;
+        if min > k.into() { return None; }
+        uses.push((fact(Side::of(&[(Qty::Node(r), k)], 0), node(product))?, 1));
+        uses.push((fact(Side::num(1), node(r))?, k));
+        Some(uses)
+    }
+
+    // Match (k*r-d) <= n directly. The subtraction has already been
+    // checked, d is nonnegative, and the loop supplies k*r <= n.
+    fn countdown_le(&self, x: u32, n: u32) -> Option<Uses> {
+        let node = |i| Side::one(Qty::Node(i));
+        if let FNode::Num(d) = self.g.nodes[x as usize] {
+            let d = small(d)?;
+            let mut uses = self.countdown_lower(n, d)?;
+            uses.push((*self.index.get(&Bound::Le(node(x), Side::num(d)))?, 1));
+            return Some(uses);
+        }
+        let mut uses = Vec::new();
+        let product = match self.g.nodes[x as usize] {
+            FNode::WSub(m, d) => {
+                let sum = Side::of(&[(Qty::Node(x), 1), (Qty::Node(d), 1)], 0);
+                uses.push((*self.index.get(&Bound::Le(sum, node(m)))?, 1));
+                m
+            }
+            _ => x,
+        };
+        let FNode::WMul(c, r) = self.g.nodes[product as usize] else { return None };
+        let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
+        let scaled = Side::of(&[(Qty::Node(r), u64::try_from(k).ok()?)], 0);
+        uses.push((*self.index.get(&Bound::Le(node(product), scaled.clone()))?, 1));
+        uses.push((*self.index.get(&Bound::Le(scaled, node(n)))?, 1));
+        Some(uses)
+    }
+
     /// The bounds each node gives, where what one needs is known by now.
     fn refresh(&mut self) {
         for x in 0..self.g.nodes.len() as u32 {
@@ -406,14 +461,14 @@ impl<'a> Ctx<'a> {
                 FNode::WSub(a, b) => {
                     let (qa, qb) = (Qty::Node(a), Qty::Node(b));
                     if !self.tried.contains(&(2, x)) {
-                        if let Some(uses) = self.prove(&Side::one(qb), &Side::one(qa)) {
+                        if let Some(uses) = self.countdown_le(b, a).or_else(|| self.prove(&Side::one(qb), &Side::one(qa))) {
                             self.tried.insert((2, x));
                             let needs = uses.iter().map(|u| u.0).collect();
                             self.add(Bound::Le(Side::of(&[(q, 1), (qb, 1)], 0), Side::one(qa)), Why::SubUp(x, uses), needs);
                         }
                     }
                     if self.tried.contains(&(2, x)) && !self.tried.contains(&(3, x)) {
-                        let under = self.prove(&Side::one(qb), &Side::one(qa));
+                        let under = self.countdown_le(b, a).or_else(|| self.prove(&Side::one(qb), &Side::one(qa)));
                         let word = self.prove_within(&Side::of(&[(qa, 1)], 1));
                         if let (Some(uses), Some(word)) = (under, word) {
                             self.tried.insert((3, x));
@@ -438,7 +493,15 @@ impl<'a> Ctx<'a> {
                 FNode::WMul(a, b) => {
                     if let FNode::Num(k) = self.g.nodes[a as usize] {
                         if let (Some(k), true) = (small(k).and_then(|k| u64::try_from(k).ok()), once(&mut self.tried, 5)) {
-                            self.add(Bound::Le(Side::one(q), Side::of(&[(Qty::Node(b), k)], 0)), Why::MulUp(x), vec![]);
+                            let product = Side::of(&[(Qty::Node(b), k)], 0);
+                            self.add(Bound::Le(Side::one(q), product.clone()), Why::MulUp(x), vec![]);
+                            // A blocked turn starts at k*r. Its lower bound needs
+                            // a no-wrap witness, even when k is a small constant.
+                            if matches!(k, 2 | 4) && matches!(self.g.nodes[b as usize], FNode::WVar(j) if Some(j) == self.ctr) {
+                                if let Some((_, at)) = self.ceiling(b).filter(|(n, _)| n.checked_mul(k.into()).is_some_and(|v| v < WORD as u128)) {
+                                    self.add(Bound::Le(product, Side::one(q)), Why::MulDown(x, vec![(at, k)]), vec![at]);
+                                }
+                            }
                         }
                     }
                 }
@@ -529,6 +592,13 @@ impl<'a> Ctx<'a> {
     // the search budget on combinations of unrelated literals first.
     fn prove_shape(&self, l: &Side, r: &Side, fixed: bool) -> Option<Uses> {
 
+        // The countdown decreases by one on the back edge. A scaled
+        // hypothesis already suffices with the extra slack on the right.
+        if r.k > 0 && matches!(l.ts.as_slice(), [(_, 2..)]) {
+            if let Some(&at) = self.index.get(&Bound::Le(l.clone(), Side::of(&r.ts, 0))) {
+                return Some(vec![(at, 1)]);
+            }
+        }
         // A store can change the array node at the back edge without
         // changing its length. Reuse a scaled bound on the old length
         // even when general search exhausts its budget on unit bounds.
@@ -596,6 +666,7 @@ impl<'a> Ctx<'a> {
         let mut uses = self.prove_shape(&Side::num(limit), &Side::one(Qty::Len(a)), true)?;
         let mut need = BTreeMap::from([(x, 1u64)]);
         let mut total = 1u128;
+        let mut saved = 0u128;
         while let Some((id, times)) = need.pop_last() {
             let here = Side::one(Qty::Node(id));
             let fact = |l, r| self.index.get(&Bound::Le(l, r)).copied();
@@ -629,14 +700,15 @@ impl<'a> Ctx<'a> {
                     fact(here, Side::of(&[(Qty::Node(i), k)], 0))?
                 }
                 FNode::WSub(n, r) => {
-                    // subUp already proves no underflow. Each such
-                    // difference saves at least one against the bound on n.
+                    // subUp excludes underflow. Save one when r is live,
+                    // then keep walking n (it can itself be k*turns-d).
                     let under = fact(Side::of(&[(Qty::Node(id), 1), (Qty::Node(r), 1)], 0), Side::one(Qty::Node(n)))?;
-                    let turns = fact(Side::num(1), Side::one(Qty::Node(r)))?;
-                    uses.extend([(under, times), (turns, times)]);
-                    let (k, at) = self.ceiling(n)?;
-                    total = total.checked_add(k.checked_sub(1)?.checked_mul(times as u128)?)?;
-                    at
+                    if let Some(proof) = self.positive(r, times) {
+                        uses.extend(proof);
+                        saved = saved.checked_add(times.into())?;
+                    }
+                    add(&mut need, n, 1)?;
+                    under
                 }
                 _ => {
                     let (k, at) = self.ceiling(id)?;
@@ -646,7 +718,7 @@ impl<'a> Ctx<'a> {
             };
             uses.push((at, times));
         }
-        (total <= limit).then_some(uses)
+        (total <= limit.checked_add(saved)?).then_some(uses)
     }
 
     // k*(n-r)+j is in bounds when j<k, the turn is live (r >= 1),
@@ -675,9 +747,20 @@ impl<'a> Ctx<'a> {
         let FNode::WSub(n, r) = self.g.nodes[i as usize] else { return None };
         uses.push((fact(node(mul), scale(i, k))?, 1));
         uses.push((fact(Side::of(&[(Qty::Node(i), 1), (Qty::Node(r), 1)], 0), node(n))?, k));
-        uses.push((fact(Side::num(1), node(r))?, k));
+        uses.extend(self.positive(r, k)?);
         uses.push((fact(scale(n, k), Side::one(Qty::Len(a)))?, 1));
         Some(uses)
+    }
+
+    // In a blocked loop the live turn is a difference k*r-d. Use the
+    // same linear certificate for positivity, scaled by the index stride.
+    fn positive(&self, r: u32, times: u64) -> Option<Uses> {
+        let live = Bound::Le(Side::num(1), Side::one(Qty::Node(r)));
+        if let Some(&at) = self.index.get(&live) {
+            return Some(vec![(at, times)]);
+        }
+        self.countdown_lower(r, 1)?.into_iter()
+            .map(|(at, n)| Some((at, times.checked_mul(n)?))).collect()
     }
 
     fn ceiling(&self, id: u32) -> Option<(u128, usize)> {
@@ -717,6 +800,7 @@ impl<'a> Ctx<'a> {
                 Why::SizeDown(x, uses) => Why::SizeDown(*x, renamed(uses)),
                 Why::SubUp(x, uses) => Why::SubUp(*x, renamed(uses)),
                 Why::SubDown(x, uses, word) => Why::SubDown(*x, renamed(uses), renamed(word)),
+                Why::MulDown(x, word) => Why::MulDown(*x, renamed(word)),
                 Why::AddDown(x, word) => Why::AddDown(*x, renamed(word)),
                 Why::Pick(i, x, up) => Why::Pick(name(*i), *x, *up),
                 other => other.clone(),
@@ -898,6 +982,7 @@ fn why_text(why: &Why) -> String {
         Why::SubDown(x, uses, word) => format!("subDown:{x}:{}:{}", uses_text(uses), uses_text(word)),
         Why::AddUp(x) => format!("addUp:{x}"),
         Why::AddDown(x, word) => format!("addDown:{x}:{}", uses_text(word)),
+        Why::MulDown(x, word) => format!("mulDown:{x}:{}", uses_text(word)),
         Why::MulUp(x) => format!("mulUp:{x}"),
         Why::ShrUp(x) => format!("shrUp:{x}"),
         Why::Literal(a) => format!("literal:{a}"),
@@ -1080,8 +1165,12 @@ struct Finder<'a> {
     graph: &'a FGraph,
     bodies: &'a [Body],
     requires: Vec<u32>,
-    /// Of each body: its bounds at the head and the place that named it.
-    inv: Vec<Option<(Vec<Bound>, (usize, u32))>>,
+    stops: bool,
+    /// Widen literal arguments before testing each site's entry obligations.
+    maxima: HashMap<(usize, usize), u128>,
+    /// Shared invariants can only shrink after the first visit.
+    inv: Vec<Option<Vec<Bound>>>,
+    changed: bool,
     /// Whether the reasons the checker does not read yet are tried: a
     /// word with the turns left at most a length, a turn's bounds a side
     /// at a time, the lower bound of a sum.
@@ -1104,7 +1193,7 @@ impl<'a> Finder<'a> {
 
     /// One unit from the bounds it starts with: its accesses, and the
     /// loops and calls it names. What is known where it ends.
-    fn unit(&mut self, unit: usize, hyps: &[Bound], ctr: Option<u32>) -> Result<Ctx<'a>, String> {
+    fn unit(&mut self, unit: usize, hyps: &[Bound], ctr: Option<u32>) -> Ctx<'a> {
         let g = self.unit_graph(unit);
         let mut ctx = Ctx::new(g, ctr, hyps);
         ctx.more = self.more;
@@ -1158,7 +1247,7 @@ impl<'a> Finder<'a> {
                 }
                 FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) if seen.insert(l) => {
                     ctx.refresh();
-                    self.site(unit, &mut ctx, l)?;
+                    self.site(unit, &mut ctx, l);
                 }
                 _ => {}
             }
@@ -1167,12 +1256,12 @@ impl<'a> Finder<'a> {
         if unit == 0 {
             self.paths(0, &ctx, &at, &self.requires.clone(), &[], None);
         }
-        Ok(ctx)
+        ctx
     }
 
     /// A loop or a call where it is named: the bounds its body starts
     /// with, owed here; the body; and what is known here after it.
-    fn site(&mut self, unit: usize, ctx: &mut Ctx<'a>, l: u32) -> Result<(), String> {
+    fn site(&mut self, unit: usize, ctx: &mut Ctx<'a>, l: u32) {
         let g = self.unit_graph(unit);
         let spec = g.loops[l as usize].clone();
         let (b, body) = (spec.body as usize, &self.bodies[spec.body as usize]);
@@ -1191,10 +1280,11 @@ impl<'a> Finder<'a> {
         };
         let literal = self.fixed;
         let owed = |ctx: &Ctx, b: &Bound| through(b, &enter).and_then(|(l, r)| ctx.prove_shape(&l, &r, literal));
-        let fixed = matches!(&self.inv[b], Some((_, place)) if *place != (unit, l));
+        let shared = self.sites[b] > 1;
+        let fixed = shared && self.inv[b].is_some();
         let mut inv: Vec<Bound> = match &self.inv[b] {
             _ if self.hot && spec.count.is_none() && arrays == 0 => vec![],
-            Some((inv, _)) if fixed => inv.clone(),
+            Some(inv) if shared => inv.iter().filter(|c| owed(ctx, c).is_some()).cloned().collect(),
             _ => shapes(&p, self.more).into_iter().filter(|c| owed(ctx, c).is_some()).collect(),
         };
         // Guess tight bounds on literal arguments and array lengths.
@@ -1205,8 +1295,30 @@ impl<'a> Finder<'a> {
                     inv.push(c);
                 }
             };
-            for ((&word, &arg), &out) in p.words.iter().zip(&spec.init).zip(&body.next) {
+            // Blocking changes r <= n to k*r <= n, with r <= n/k
+            // supplying the no-wrap premise for the multiplication.
+            if let (Some(r), Some(count)) = (p.ctr, spec.count) {
+                for op in &body.graph.nodes {
+                    let FNode::WMul(c, i) = *op else { continue };
+                    if i != r { continue; }
+                    let FNode::Num(k) = body.graph.nodes[c as usize] else { continue };
+                    let Ok(k @ (2 | 4)) = u64::try_from(k) else { continue };
+                    if let Some((n, _)) = ctx.ceiling(count) {
+                        guess(Bound::Le(Side::one(Qty::Node(r)), Side::num(n)));
+                    }
+                    for (&x, &out) in p.words.iter().zip(&body.next) {
+                        if x == Some(out) {
+                            guess(Bound::Le(Side::of(&[(Qty::Node(r), k)], 0), Side::one(Qty::Node(out))));
+                        }
+                    }
+                }
+            }
+            for (j, ((&word, &arg), &out)) in p.words.iter().zip(&spec.init).zip(&body.next).enumerate() {
                 if word != Some(out) { continue; }
+                if let (Some(x), Some(&k)) = (word, self.maxima.get(&(b, j))) {
+                    guess(Bound::Le(Side::one(Qty::Node(x)), Side::num(k)));
+                    continue;
+                }
                 if let Some(x) = word.filter(|_| self.more) {
                     // A counted index n-r is strictly below n during a turn.
                     let limit = match g.nodes[arg as usize] {
@@ -1229,9 +1341,6 @@ impl<'a> Finder<'a> {
                 }
             }
         }
-        if fixed && inv.iter().any(|c| owed(ctx, c).is_none()) {
-            return Err(format!("body {b} is named in two places, and the second does not owe the bounds of the first"));
-        }
         // What a turn leaves of a quantity, and the bounds a turn keeps.
         let turned = |q: Qty| -> Option<Qty> {
             match q {
@@ -1249,7 +1358,7 @@ impl<'a> Finder<'a> {
             tr.k += turns(l);
             Some((tl, tr))
         };
-        if self.hot && spec.count.is_some() {
+        if !fixed && self.hot && spec.count.is_some() {
             for &a in p.arrays.iter().flatten() {
                 let c = Bound::Le(Side::of(&[(Qty::Len(a), 1)], 1), Side::num(WORD as u128));
                 if !inv.contains(&c) && owed(ctx, &c).is_some() { inv.push(c); }
@@ -1266,7 +1375,7 @@ impl<'a> Finder<'a> {
         };
         let (end, rounds, split) = loop {
             let mut split = None;
-            let end = self.unit(b + 1, &inv, spec.count.map(|_| words as u32))?;
+            let end = self.unit(b + 1, &inv, spec.count.map(|_| words as u32));
             let mut rounds = Vec::new();
             let mut kept = vec![true; inv.len()];
             for &(way, stops) in &ways {
@@ -1331,12 +1440,12 @@ impl<'a> Finder<'a> {
             if kept.iter().all(|&k| k) {
                 break (end, rounds, split);
             }
-            if fixed {
-                return Err(format!("body {b} does not keep its bounds"));
-            }
             inv = inv.into_iter().zip(kept).filter(|(_, k)| *k).map(|(c, _)| c).collect();
         };
-        self.inv[b] = Some((inv.clone(), self.inv[b].as_ref().map_or((unit, l), |(_, place)| *place)));
+        if shared {
+            self.changed |= self.inv[b].as_ref().is_some_and(|old| inv.len() < old.len());
+            self.inv[b] = Some(inv.clone());
+        }
         let roots: Vec<u32> = body.next.iter().chain(&body.anext).chain(&body.stop).chain(body.requires.iter().map(|(r, _)| r)).copied().collect();
         let entry: Vec<Uses> = inv.iter().map(|c| owed(ctx, c).expect("a bound owed")).collect();
         let mut lines = vec![
@@ -1346,7 +1455,7 @@ impl<'a> Finder<'a> {
         lines.extend(rounds);
         // A single site fixes the count and the initial values. Revisit
         // its evidence whenever the enclosing invariant is weakened.
-        if self.sites[b] == 1 && body.stop.is_some() && body.ran.is_empty() {
+        if self.stops && !shared && body.stop.is_some() && body.ran.is_empty() {
             self.guards.remove(&b);
             if let Some((lt, evidence)) = progress(&spec, body, ctx, &end, split) {
                 self.guards.insert(b, lt);
@@ -1413,7 +1522,6 @@ impl<'a> Finder<'a> {
         lines.push(format!("{tag} {key} ; {} ; {} ; {}", join(&outs, bound_text), join(&vias, bound_text), cert_text(&cert)));
         self.lines[unit].extend(lines);
         outs.into_iter().for_each(|out| ctx.hyp(out));
-        Ok(())
     }
 }
 
@@ -1611,8 +1719,7 @@ impl<'a> Finder<'a> {
     }
 }
 
-/// The bounds of a kernel and its bodies; nothing where a body is named
-/// in two places that do not owe the same.
+/// The bounds of a kernel and its bodies, common to all callers.
 pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Found {
     find_with_stops(graph, bodies, requires, true)
 }
@@ -1623,10 +1730,8 @@ pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32,
 
 pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
     let mut sites = vec![0; bodies.len()];
-    if options.stops {
-        for spec in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).flat_map(|g| &g.loops) {
-            sites[spec.body as usize] += 1;
-        }
+    for spec in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)).flat_map(|g| &g.loops) {
+        sites[spec.body as usize] += 1;
     }
     // With the reasons the checker reads; and with the others too, kept
     // only where they pay for an access more.
@@ -1639,7 +1744,25 @@ pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
 
 fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more: bool, sites: Vec<usize>, options: crate::arrays::Options) -> Found {
     let units = bodies.len() + 1;
+    let mut maxima = HashMap::new();
+    for g in std::iter::once(graph).chain(bodies.iter().map(|b| &b.graph)) {
+        for spec in &g.loops {
+            let b = spec.body as usize;
+            if sites[b] < 2 { continue; }
+            for (j, &arg) in spec.init.iter().enumerate() {
+                if let FNode::Num(k) = g.nodes[arg as usize] {
+                    if let Some(k) = small(k) {
+                        let max = maxima.entry((b, j)).or_insert(k);
+                        *max = k.max(*max);
+                    }
+                }
+            }
+        }
+    }
     let mut finder = Finder {
+        maxima,
+        stops: options.stops,
+        changed: false,
         hot: options.hot,
         word_bounds: options.word_bounds,
         stride_bounds: options.hot && options.stride_bounds,
@@ -1658,10 +1781,14 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
         cuts: vec![HashMap::new(); units],
         lines: vec![Vec::new(); units],
     };
-    match finder.unit(0, &[], None) {
-        Ok(_) => Found { guards: finder.guards, free: finder.free, held: finder.held, stores: finder.stores, cuts: finder.cuts, lines: finder.lines.into_iter().flatten().collect() },
-        Err(_) => Found { guards: HashMap::new(), free: vec![HashSet::new(); units], held: vec![HashMap::new(); units], stores: vec![HashMap::new(); units], cuts: vec![HashMap::new(); units], lines: Vec::new() },
+    // Rebuild entry, exit and access certificates after any weakening.
+    // Each replay removes at least one shared hypothesis, so this ends.
+    loop {
+        finder.changed = false;
+        finder.unit(0, &[], None);
+        if !finder.changed { break; }
     }
+    Found { guards: finder.guards, free: finder.free, held: finder.held, stores: finder.stores, cuts: finder.cuts, lines: finder.lines.into_iter().flatten().collect() }
 }
 
 #[cfg(test)]
@@ -1673,6 +1800,83 @@ mod tests {
     fn found(text: &str) -> Found {
         let parsed = parse(text);
         find(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    fn optimized(p: &crate::graph::Parsed) -> crate::arrays::Flat {
+        crate::arrays::flatten_with(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
+            stops: true, simplify: true, split_reads: true, word_bounds: true,
+            stride_bounds: true, hot: true, forward: false,
+        }).unwrap()
+    }
+
+    fn inside(f: &crate::arrays::Flat, unit: usize) -> usize {
+        f.why[unit].values().filter(|w| matches!(w, crate::arrays::Why::Inside(..))).count()
+    }
+
+    #[test]
+    fn shared_body_widens_literals_and_keeps_the_common_array_base() {
+        // Each site passes the array returned by the last, with a new
+        // word argument. The literal read should still use address zero,
+        // even with the old (now uncalled) parent left in the body table.
+        let lower = |last| optimized(&parse(&format!(
+            "B\nWV 0\nAV 0\nU 0\naget 1 2\naset 1 0 3\nAN 4\nN 0\n\
+             B\nWV 0\nAV 0\nU 1\nXL 0 2 a 0 0 | 1\nAN 3\nN 0\n\
+             U 4\nU 0\nU 1\nU 2\nU {last}\nanew 0 1\n\
+             XL 0 2 a 0 1 | 5\nXL 0 2 a 0 2 | 6\nXL 0 2 a 0 3 | 7\nXL 0 2 a 0 4 | 8\n\
+             aget 9 1\nO 10\n"
+        )));
+        let f = lower(3);
+        assert_eq!((inside(&f, 0), inside(&f, 1)), (0, 0));
+        assert!(f.why[1].values().any(|w| matches!(w, crate::arrays::Why::Direct(0))));
+        assert!(f.bounds.iter().any(|s| s.starts_with("BI 0 ") && s.contains("0,1:n0/3 ")));
+        assert_eq!(f.bounds.iter().filter(|s| s.starts_with("BE 0 0 ")).count(), 4);
+        let bad = lower(4);
+        assert_eq!((inside(&bad, 0), inside(&bad, 1)), (0, 1));
+        assert!(bad.bounds.iter().any(|s| s.starts_with("BG 0 ")));
+        assert!(bad.bounds.iter().all(|s| !s.starts_with("BI 0 ") || !s.contains("1,1:n0/0,1:l1")));
+    }
+
+    #[test]
+    fn blocked_turns_cover_forward_and_reverse_loads_and_stores() {
+        for k in [2, 4] {
+            for len in [7, 8] {
+                let mut p = parse(&format!(
+                    "B\nWV 0\nWV 1\nAV 0\nU 1\nwsub 0 1\nwsub 1 3\n\
+                     aget 2 4\naget 2 5\naset 2 4 7\naset 8 5 6\nAN 9\nN 0\n\
+                     U 8\nU {len}\nU 0\nanew 1 2\nXL 0 0 a 0 0 | 3\naget 4 2\nO 5\n"
+                ));
+                crate::simplify::expand(&mut p, k, &[0], 4096).unwrap();
+                crate::simplify::rewrite_inner(&mut p, false, false, crate::simplify::Algebra {
+                    reduce: true, ..Default::default()
+                });
+                let f = optimized(&p);
+                assert_eq!(inside(&f, 0), 0);
+                if len == 8 {
+                    assert_eq!(inside(&f, 1), 0, "group of {k}");
+                    assert!(f.bounds.iter().any(|s| s.contains("mulDown:")));
+                    assert_eq!(f.bounds.iter().filter(|s| s.starts_with("BG 1 ")).count(), 4 * k as usize);
+                } else {
+                    assert!(inside(&f, 1) >= 2, "both ends can reach entry 7");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn blocked_last_lane_requires_a_strictly_positive_countdown() {
+        // At r = 1, d = k would index 2 * 8 + 1 in a 16-word array.
+        for k in [2, 4] {
+            let lower = |d| optimized(&parse(&format!(
+                "B\nWV 0\nWV 1\nAV 0\nU {k}\nwmul 3 1\nU {d}\nwsub 4 5\nwsub 0 6\n\
+                 U 2\nwmul 8 7\nU 1\nwadd 9 10\naget 2 11\naset 2 11 12\nAN 13\nN 0\n\
+                 U 8\nU 10\nU 0\nU {}\nanew 1 2\nXL 0 3 a 0 0 | 4\naget 5 2\nO 6\n",
+                8 / k
+            )));
+            assert_eq!(inside(&lower(k - 1), 1), 0);
+            let bad = lower(k);
+            assert!(inside(&bad, 1) > 0);
+            assert!(!bad.bounds.iter().any(|s| s.starts_with("BG 1 ")));
+        }
     }
 
     #[test]

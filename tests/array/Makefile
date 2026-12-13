@@ -132,12 +132,13 @@ variants: tools lean
 	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json out/packed/code.hex 1 5000 16b51928
 	cd formal && lake build Arr.Optimizations Adder.GenArr
 	cd formal && lake env lean --run Optimizations.lean > ../out/updates.graph
-	set -e; for mode in 1 2 3 4 forward reduce-words; do \
+	set -e; for mode in 1 2 3 4 32 34 forward reduce-words; do \
 	  dir=out/updates-$$mode; \
-	  case $$mode in [1-4]) flags="--expand $$mode";; *) flags="--$$mode 1";; esac; \
+	  case $$mode in [1-4]|32|34) flags="--expand $$mode";; *) flags="--$$mode 1";; esac; \
 	  $(ADDER) __candidate out/updates.graph $$dir --runs 200 --turns 8 --hot 1 \
 	    --stride-bounds 1 --hot-body 0 --word-bounds 1 --static-entries 1 $$flags; \
 	  case $$mode in \
+	    32|34) grep -q '^THEN$$' $$dir/code.rewrite && grep -Eq "^SITE [0-9]+ $${mode#3} 4$$" $$dir/code.rewrite;; \
 	    forward) grep -q ' forward ' $$dir/code.facts;; \
 	    reduce-words) grep -q '^U 3722150d$$' $$dir/code.low; if grep -q '^wdiv ' $$dir/code.low; then exit 1; fi;; \
 	    *) grep -Eq "^SITE [0-9]+ $$mode 4$$" $$dir/code.rewrite;; \

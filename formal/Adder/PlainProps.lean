@@ -34,8 +34,8 @@ theorem maskFor.go_spec (n : Nat) : ∀ (fuel m : Nat), n ≤ m + fuel → (∃ 
       · exact ⟨by assumption, k, hk⟩
       · exact maskFor.go_spec n fuel (2 * m + 1) (by omega) ⟨k + 1, by rw [Nat.pow_succ]; omega⟩
 
-/-- A number below 2^k keeps all its bits under the mask 2^k - 1. Core has
-    this with the axiom of choice; here it is without. -/
+/-- A number below 2^k keeps all its bits under the mask 2^k - 1. This
+    proof avoids classical choice. -/
 theorem and_mask : ∀ (k r : Nat), r < 2 ^ k → r &&& (2 ^ k - 1) = r
   | 0, r, h => by
       have : r = 0 := by simpa using h
@@ -56,8 +56,8 @@ theorem and_mask : ∀ (k r : Nat), r < 2 ^ k → r &&& (2 ^ k - 1) = r
           omega
       omega
 
-/-- The low `e` bits of a number are its remainder by 2^e. Core has this
-    with the axiom of choice too. -/
+/-- The low `e` bits of a number are its remainder by 2^e. This proof
+    also avoids classical choice. -/
 theorem and_low : ∀ (e n : Nat), n &&& (2 ^ e - 1) = n % 2 ^ e
   | 0, n => by simp [Nat.mod_one]
   | e + 1, n => by

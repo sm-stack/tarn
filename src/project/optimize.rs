@@ -78,6 +78,12 @@ fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
         .chain(COMBINED.iter().copied())
 }
 
+fn run_layout(mut cmd: Command) -> (std::time::Duration, std::result::Result<Vec<u8>, String>) {
+    let clock = std::time::Instant::now();
+    let result = run_command(&mut cmd).map_err(|e| e.to_string());
+    (clock.elapsed(), result)
+}
+
 struct Candidate {
     path: PathBuf,
     code: Vec<u8>,
@@ -223,10 +229,15 @@ impl Project {
             // edits independently so that a costly layout cannot displace it.
             let scalar = loops.is_empty() && !graph.graph.has_arrays() && names.is_empty();
             let mut seed = (u128::MAX, usize::MAX, COMBINED[2]);
-            let trials = searches(self.bounded_layout)
+            let mut group = (u128::MAX, usize::MAX, 0);
+            let mut motion = u128::MAX;
+            let mut trials = searches(self.bounded_layout)
                 .map(|f| (f, 0))
-                .chain((1..=6).filter(|_| measured).map(|m| ("", m)));
-            for (i, (base, mode)) in trials.enumerate() {
+                .chain((1..=7).filter(|_| measured).map(|m| ("", m)))
+                .enumerate()
+                .peekable();
+            let mut pending = None;
+            while let Some((i, (base, mode))) = trials.next() {
                 let mut flags = base.to_owned();
                 if mode != 0 {
                     if seed.0 == u128::MAX || !adder::simplify::eligible(&graph) {
@@ -239,7 +250,13 @@ impl Project {
                             .flat_map(|g| &g.nodes)
                     };
                     use adder::graph::FNode::*;
-                    match mode {
+                    // At most one extra layout. Only compose edits that
+                    // individually saved gas on this form and seed.
+                    let edit = if mode == 7 {
+                        if motion >= seed.0 || group.0 >= seed.0 { continue; }
+                        30 + group.2
+                    } else { mode };
+                    match edit {
                         5 if nodes().any(|n| matches!(n, ASet(..)))
                             && nodes().any(|n| matches!(n, AGet(..))) =>
                         {
@@ -251,14 +268,14 @@ impl Project {
                         {
                             flags = format!("{} --reduce-words 1", seed.2)
                         }
-                        1..=4 if !loops.is_empty() => {
+                        1..=4 | 32 | 34 if !loops.is_empty() => {
                             let hot = hot_bodies(&graph, sample.as_ref());
-                            if adder::simplify::expand(&mut graph.clone(), mode, &hot, budget)
+                            if adder::simplify::expand(&mut graph.clone(), edit, &hot, budget)
                                 .is_none()
                             {
                                 continue;
                             }
-                            flags = format!("{} --expand {mode} --budget {budget}", seed.2);
+                            flags = format!("{} --expand {edit} --budget {budget}", seed.2);
                         }
                         _ => continue,
                     }
@@ -272,53 +289,77 @@ impl Project {
                 if mode == 0 && combined && scalar {
                     continue;
                 }
-                let clock = std::time::Instant::now();
-                let out = tmp.path().join(format!("{module}-{i}"));
-                let mut cmd = Command::new(env::current_exe()?);
-                cmd.arg("__candidate")
-                    .arg(format!("{module}.graph"))
-                    .arg(&out)
-                    .args([
-                        "--runs",
-                        &runs.to_string(),
-                        "--turns",
-                        &MODEL_TURNS.to_string(),
-                    ])
-                    .args(flags.split_whitespace());
-                if combined {
-                    for body in hot_bodies(&graph, sample.as_ref().filter(|_| measured)) {
-                        cmd.arg("--hot-body").arg(body.to_string());
+                let directory = |index: usize| tmp.path().join(format!("{module}-{index}"));
+                let out = directory(i);
+                let exe = env::current_exe()?;
+                let command = |index, flags: &str| {
+                    let mut cmd = Command::new(&exe);
+                    cmd.arg("__candidate")
+                        .arg(format!("{module}.graph"))
+                        .arg(directory(index))
+                        .args([
+                            "--runs",
+                            &runs.to_string(),
+                            "--turns",
+                            &MODEL_TURNS.to_string(),
+                        ])
+                        .args(flags.split_whitespace());
+                    if combined {
+                        for body in hot_bodies(&graph, sample.as_ref().filter(|_| measured)) {
+                            cmd.arg("--hot-body").arg(body.to_string());
+                        }
                     }
-                }
-                if self.bounded_layout {
-                    // Keep wide joins deterministic and reserve room for deep
-                    // operands in array loops, including during development.
-                    cmd.args([
-                        "--bounded-joins",
-                        "1",
-                        "--places",
-                        "32",
-                        "--deep-operands",
-                        "1",
-                    ]);
-                }
-                if wide || self.bounded_layout {
-                    cmd.args(["--shapes", "0"]);
-                }
-                // On wide graphs this is the wrapper beam. Selected loop
-                // bodies compete with a wider strict search in segment().
-                if (wide || many_calls || self.bounded_layout) && !dev {
-                    cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
-                } else if !dev && flags != "--hot 0" {
-                    cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
-                }
+                    if self.bounded_layout {
+                        // Keep wide joins deterministic and reserve room for deep
+                        // operands in array loops, including during development.
+                        cmd.args([
+                            "--bounded-joins",
+                            "1",
+                            "--places",
+                            "32",
+                            "--deep-operands",
+                            "1",
+                        ]);
+                    }
+                    if wide || self.bounded_layout {
+                        cmd.args(["--shapes", "0"]);
+                    }
+                    // On wide graphs this is the wrapper beam. Selected loop
+                    // bodies compete with a wider strict search in segment().
+                    if (wide || many_calls || self.bounded_layout) && !dev {
+                        cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
+                    } else if !dev && flags != "--hot 0" {
+                        cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
+                    }
+                    cmd
+                };
+                // Once profiling is complete, adjacent bounded layouts of
+                // the same kind share all inputs and write separate files.
+                // Run at most two. Consume results in the original order
+                // so that ties, diagnostics and the seed stay deterministic.
+                let (elapsed, result) = if let Some(done) = pending.take() {
+                    done
+                } else if let Some(&(j, (next, 0))) = trials.peek().filter(|(_, (next, _))| {
+                    self.bounded_layout && measured && sample.is_some() && !scalar
+                        && !dev && mode == 0 && COMBINED.contains(next) == combined
+                }) {
+                    let other = command(j, next);
+                    std::thread::scope(|scope| {
+                        let worker = scope.spawn(move || run_layout(other));
+                        let here = run_layout(command(i, flags));
+                        pending = Some(worker.join().expect("layout worker"));
+                        here
+                    })
+                } else {
+                    run_layout(command(i, flags))
+                };
                 // Straight-line searches may print all refusals to stdout
                 // and exit successfully without emitting a runtime.
-                let log = match run_command(&mut cmd) {
+                let log = match result {
                     Ok(log) => log,
                     Err(e) => {
                         failed_module = module;
-                        failure = e.to_string();
+                        failure = e;
                         continue;
                     }
                 };
@@ -343,12 +384,20 @@ impl Project {
                             if mode == 0 && (combined || (scalar && flags.starts_with("--hot 1"))) {
                                 seed = seed.min((candidate.price, candidate.code.len(), base));
                             }
+                            if matches!(mode, 2 | 4) {
+                                group = group.min((candidate.price, candidate.code.len(), mode));
+                            } else if mode == 3 {
+                                motion = motion.min(candidate.price);
+                            }
                             measured_count += 1;
                         }
                         if trace {
+                            let inside = std::fs::read_to_string(candidate.path.with_extension("facts"))
+                                .map(|facts| facts.lines().filter(|line| line.starts_with("A ") && line.split_whitespace().nth(3) == Some("inside")).count())
+                                .unwrap_or_default();
                             eprintln!(
-                                "{module}-{i} {:?} · {} B · price {} · {flags}",
-                                clock.elapsed(),
+                                "{module}-{i} {:?} · {} B · price {} · inside {inside} · {flags}",
+                                elapsed,
                                 candidate.code.len(),
                                 candidate.price
                             );

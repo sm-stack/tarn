@@ -422,6 +422,17 @@ example : masked 6 2 0 = false := by decide +kernel -- OR
 example : masked 3 2 7 = false := by decide +kernel -- one entry short
 example : masked 3 2 2 = false := by decide +kernel -- not a table
 
+abbrev productCtx : Ctx := ⟨Gen.ofList [.num 4, .word 4, .op .mul [0,1],
+  .op .mul [1,0], .op .mul [0,4]], 5, .nil, 0, [], []⟩
+
+example : derive productCtx [] none [.le (.one (.node 1)) (.num 32)] (.mulDown 2 [(0,4)]) =
+    some (.le ⟨[(.node 1,4)],0⟩ (.one (.node 2))) := by decide +kernel
+example : derive productCtx [] none [] (.mulDown 2 []) = none := by decide +kernel
+example : derive productCtx [] none [.le (.one (.node 1)) (.num (2^254))]
+    (.mulDown 2 [(0,4)]) = none := by decide +kernel
+example : derive productCtx [] none [] (.mulDown 3 []) = none := by decide +kernel
+example : derive productCtx [] none [] (.mulDown 4 []) = none := by decide +kernel
+
 abbrev variableCtx : Ctx := ⟨Gen.ofList [.word 4, .word 36, .op .and [0,1],
   .op .div [0,1], .op .sdiv [0,1], .op .and [0,6], .op .div [6,1]], 7, .nil, 0, [], []⟩
 

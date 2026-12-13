@@ -534,6 +534,8 @@ inductive Why where
   | addDown (x : Nat) (word : List (Nat × Nat))
   /-- A number times `b`, at most that. -/
   | mulUp (x : Nat)
+  /-- A literal product proved to fit in a word also bounds MUL below. -/
+  | mulDown (x : Nat) (word : List (Nat × Nat))
   /-- `a` shifted right by a number `k`: times `2^k`, at most `a`. -/
   | shrUp (x : Nat)
   /-- The number of entries present in a literal array. -/
@@ -662,6 +664,16 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
           | some (.num k) => if a < x ∧ b < x then some (.le (.one (.node x)) ⟨[(.node b, k)], 0⟩) else none
           | _ => none)
       | _ => none)
+  | .mulDown x word =>
+    match c.node x with
+    | some (.op .mul [a, b]) =>
+      match c.node a with
+      | some (.num k) =>
+        if a < x ∧ b < x ∧ follows known word ⟨[(.node b, k)], 1⟩ (.num W) = true then
+          some (.le ⟨[(.node b, k)], 0⟩ (.one (.node x)))
+        else none
+      | _ => none
+    | _ => none
   | .shrUp x =>
     (match c.node x with
       | some (.op .shr [s, a]) =>
@@ -1005,6 +1017,26 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
           simp only [List.map, Op.eval] at e
           rw [den_num μ cd L env g (ctx_node hc hk)] at e
           have := Nat.mod_le (k * den μ cd L env g b') W
+          bsimp
+          omega
+        · cases h
+      · cases h
+    · cases h
+  | mulDown x word =>
+    simp only [derive] at h
+    split at h
+    · rename_i a b' hnode
+      split at h
+      · rename_i k hk
+        split at h
+        · rename_i hh
+          cases h
+          obtain ⟨ha, hb, hw⟩ := hh
+          have e := den_op μ cd L env g (ctx_node hc hnode) (⟨ha, hb, trivial⟩ : allBelow x [a, b'])
+          simp only [List.map, Op.eval, den_num μ cd L env g (ctx_node hc hk)] at e
+          have hW := follows_le _ known hle hw
+          bsimp_at hW
+          rw [Nat.mod_eq_of_lt (by omega)] at e
           bsimp
           omega
         · cases h

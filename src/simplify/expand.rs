@@ -1,4 +1,4 @@
-//! Change one level of the loop forest per trial. A full expansion is
+//! Change one level of the loop forest per pass. A full expansion is
 //! local to a site. Replacing a body (blocking or motion) requires a
 //! unique caller, including dead projections and function references.
 use super::*;
@@ -158,10 +158,24 @@ fn motion(g: &mut FGraph, b: &Body, s: &mut LoopSpec) -> Option<Body> {
 /// Bound the certificate as well as estimated code growth. The project
 /// planner separately checks the actual linked length.
 pub fn expand(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize) -> Option<String> {
-    if !eligible(p) || !(1..=4).contains(&mode) {
-        return None;
-    }
+    if !eligible(p) { return None; }
     let mut left = (budget / 6).min(768);
+    match mode {
+        1..=4 => pass(p, mode, hot, budget, &mut left),
+        // Compose two ordinary witnesses. Share the node allowance
+        // and leave the graph untouched if the second edit cannot fit.
+        32 | 34 => {
+            let mut next = p.clone();
+            let motion = pass(&mut next, 3, hot, budget, &mut left)?;
+            let group = pass(&mut next, mode - 30, hot, budget, &mut left)?;
+            *p = next;
+            Some(format!("{motion}THEN\n{group}"))
+        }
+        _ => None,
+    }
+}
+
+fn pass(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize, left: &mut usize) -> Option<String> {
     // The backend emits a fresh copy of nested code at every site.
     let mut weights: Vec<usize> = Vec::new();
     for b in &p.bodies {
@@ -236,11 +250,11 @@ pub fn expand(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize) -> Option
                     && n <= 8
                     && growth <= bytes
                     && weights[id] <= 128
-                    && b.graph.nodes.len() * n as usize <= left
+                    && b.graph.nodes.len() * n as usize <= *left
                 {
                     bytes -= growth;
                     let cost = b.graph.nodes.len() * n as usize;
-                    left -= cost;
+                    *left -= cost;
                     for r in (1..=n).rev() {
                         let count = g.node(Num(U256::from(r)));
                         turn(&mut g, b, &mut s, count);
@@ -257,21 +271,21 @@ pub fn expand(p: &mut Parsed, mode: u32, hot: &[usize], budget: usize) -> Option
                         b.graph.nodes.len() * (mode as usize - 1) + 2 * mode as usize + 3
                     };
                     let new = if mode == 3
-                        && left >= cost
+                        && *left >= cost
                         && !src
                             .nodes
                             .iter()
                             .any(|x| matches!(*x,WLoop(j,_) if j as usize==l))
                     {
                         motion(&mut g, b, &mut s)
-                    } else if mode != 3 && n % mode == 0 && cost <= left.min(384) {
+                    } else if mode != 3 && n % mode == 0 && cost <= (*left).min(384) {
                         s.count = Some(g.node(Num(U256::from(n / mode))));
                         Some(block(b, mode))
                     } else {
                         None
                     };
                     if let Some(body) = new {
-                        left -= cost;
+                        *left -= cost;
                         busy[id + 1] = true;
                         changed.push((id, body));
                     }
@@ -431,6 +445,21 @@ mod tests {
         assert_eq!(s.init.len(), 2);
         assert!(matches!(p.graph.nodes[s.init[1] as usize], AGet(..)));
         assert!(p.bodies[0].graph.nodes.contains(&WVar(2)));
+        for k in [2, 4] {
+            let mut grouped = parse(text);
+            let witness = expand(&mut grouped, 30 + k, &[0], 1024).unwrap();
+            let (first, second) = witness.split_once("\nTHEN\n").unwrap();
+            assert!(first.contains(" 3 8\n"));
+            assert!(second.contains(&format!(" {k} 8\n")));
+            let site = &grouped.graph.loops[0];
+            assert_eq!(literal(&grouped.graph, site.count.unwrap()), Some(U256::from(8 / k)));
+            assert_eq!(site.init.len(), 2);
+            // Motion alone fits. A failed composition must be atomic.
+            let mut tight = parse(text);
+            assert!(expand(&mut tight, 30 + k, &[0], 66).is_none());
+            assert_eq!(tight.graph.loops[0].init.len(), 1);
+            assert!(expand(&mut tight, 3, &[0], 66).is_some());
+        }
         for change in [
             text.replace("N 0\nU 8", "N 5\nU 8"),
             text.replace("aget 3 0", "aget 3 2"),

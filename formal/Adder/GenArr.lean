@@ -311,6 +311,7 @@ def parseWhy (t : String) : Option Why :=
   | ["subDown", x, u, w] => do return .subDown (← x.toNat?) (← parseUses u) (← parseUses w)
   | ["addUp", x] => x.toNat?.map .addUp
   | ["addDown", x, w] => do return .addDown (← x.toNat?) (← parseUses w)
+  | ["mulDown", x, w] => do return .mulDown (← x.toNat?) (← parseUses w)
   | ["mulUp", x] => x.toNat?.map .mulUp
   | ["shrUp", x] => x.toNat?.map .shrUp
   | ["literal", a] => a.toNat?.map .literal
@@ -357,6 +358,7 @@ def whyText : Why → String
   | .subDown x u w => s!".subDown {x} {usesText u} {usesText w}"
   | .addUp x => s!".addUp {x}"
   | .addDown x w => s!".addDown {x} {usesText w}"
+  | .mulDown x w => s!".mulDown {x} {usesText w}"
   | .mulUp x => s!".mulUp {x}"
   | .shrUp x => s!".shrUp {x}"
   | .literal a => s!".literal {a}"
@@ -403,6 +405,7 @@ def Cert.over (c : Cert) (fuel : Nat) (P : List Bound) (shift : Nat) :
     | .subUp x u => .subUp x (us u)
     | .subDown x u w => .subDown x (us u) (us w)
     | .addDown x w => .addDown x (us w)
+    | .mulDown x w => .mulDown x (us w)
     | .pick i x up => .pick (at_ i) x up
     | y => y
   return (whys, c.uses.map us)
