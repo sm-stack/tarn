@@ -498,6 +498,14 @@ With no tests, `--runs 0` ranks by size alone. Builds with tests still
 rank the resulting layouts by measured gas. Multiple precompile calls
 use a narrower search to limit memory use.
 
+For large nested loops, set `bounded_layout = true` above the first
+`[[test]]` in `Adder.toml`. This fixes the initial loop order, limits
+permutation searches at wide joins and enables spills for deep operands,
+including in fast builds. Release builds group optimizations into two
+trials per graph alongside the development layout. This can reduce build
+time or find a layout where the default fails. It may miss a cheaper
+layout. The same revm ranking and proof checks apply.
+
 After changing the source, run `adder test`, `adder build`, then
 `adder verify`. Verification checks the **existing** output against the
 current source and builds if the hex file is missing. Adder selects the

@@ -40,6 +40,8 @@ struct Project {
     adder_git: Option<String>,
     adder_rev: Option<String>,
     optimizer_runs: Option<u64>,
+    #[serde(default)]
+    bounded_layout: bool,
     proof_split_segments: Option<usize>,
     #[serde(default)]
     test: Vec<Case>,

@@ -2378,7 +2378,7 @@ def turnMem (j : Job) (c : Ctx) (anext : List Nat) (K : List (Nat × Bool)) (fue
     | _ => false
   -- Rebinding a conditional store must retain the spill window and
   -- constant pool of the enclosing frame. areadOk rechecks every slot.
-  let frame := if j.heap then j.poolWords mem ++ j.parked mem (fun _ t => some t) else []
+  let frame := j.poolWords mem ++ (if j.heap then j.parked mem (fun _ t => some t) else [])
   if anew then some (frame ++ viewMemAt j.lo mem fun r b => some (want r b)) else none
 
 /-- A slot under a loop's or a function's own, at place `q`. -/
@@ -3659,10 +3659,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       let params ← (indexed ((before.tags.drop 1).take fn.args)).mapM fun (t, q) =>
         paramTag B wn an before.mem (q + 1) q t
       let under := (indexed (before.tags.drop (fn.args + 1))).map fun (t, q) => underTag (q + fn.args + 1) t
+      -- Both static and dynamic layouts can reserve a constant pool.
       -- The callee gets no permission to read a caller's hidden array.
       -- Reborrow parked scalars at their exact entry offsets.
-      let frame := if j.heap then
-          j.poolWords before.mem ++ j.parked before.mem (fun off t =>
+      let frame := j.poolWords before.mem ++
+        if j.heap then j.parked before.mem (fun off t =>
             if bnd t < W then some (.kept (before.tags.length + off)) else none)
         else []
       pure ⟨before.pc, before.tags.take 1 ++ params ++ under,
@@ -3734,8 +3735,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           (match (indexed B.next).findSome? fun (o, w) => if exactIs j.μ inner.c t o then outNode (.word w) else none with
             | some o => .is o
             | none => .any)
-      let frame := if j.heap then
-          j.poolWords sL.mem ++ j.parked sL.mem (fun off t =>
+      let frame := j.poolWords sL.mem ++
+        if j.heap then j.parked sL.mem (fun off t =>
             if t == .kept (before.tags.length + off) then lookupWord before.mem off else none)
         else []
       let after : CState := ⟨sL.pc, afterTags, frame ++ viewMemAt j.lo sL.mem (fun _ x =>

@@ -15,6 +15,22 @@ const SEARCH: &[&str] = &[
     "--hot 1 --align-turns 1 --fuse-count 1 --deep-operands 1",
 ];
 const CASCADE: &str = "--hot 1 --cascade 1";
+// Large structured kernels can spend most of the build trying the same
+// loop order for each individual optimization. Group those trials when
+// the project asks for a bounded search. Keep the plain layout in DEV.
+const BOUNDED_SEARCH: &[&str] = &[
+    "--hot 1 --align-turns 1 --fuse-count 1",
+    "--hot 1 --pin 1 --stride-bounds 1 --lanes 1 --lazy-mod 1 --cascade 1",
+];
+
+fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
+    let (variants, last) = if bounded {
+        (BOUNDED_SEARCH, None)
+    } else {
+        (SEARCH, Some(CASCADE))
+    };
+    DEV.iter().chain(variants).copied().chain(last)
+}
 
 struct Candidate {
     path: PathBuf,
@@ -165,7 +181,7 @@ impl Project {
                         > 2
                 });
             let mut dev_built = false;
-            for (i, flags) in DEV.iter().chain(SEARCH).chain([&CASCADE]).enumerate() {
+            for (i, flags) in searches(self.bounded_layout).enumerate() {
                 let dev = i < DEV.len();
                 if (dev && dev_built) || (!dev && fast) {
                     continue;
@@ -177,12 +193,24 @@ impl Project {
                     .arg(&out)
                     .args(["--runs", &runs.to_string(), "--turns", "8"])
                     .args(flags.split_whitespace());
-                if wide {
+                if self.bounded_layout {
+                    // Keep wide joins deterministic and reserve room for deep
+                    // operands in array loops, including during development.
+                    cmd.args([
+                        "--bounded-joins",
+                        "1",
+                        "--places",
+                        "32",
+                        "--deep-operands",
+                        "1",
+                    ]);
+                }
+                if wide || self.bounded_layout {
                     cmd.args(["--shapes", "0"]);
                 }
-                if (wide || many_calls) && !dev {
+                if (wide || many_calls || self.bounded_layout) && !dev {
                     cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
-                } else if !dev && *flags != "--hot 0" {
+                } else if !dev && flags != "--hot 0" {
                     cmd.args(["--beam", "6", "--moves", "4", "--swap", "6", "--again", "0"]);
                 }
                 // Straight-line searches may print all refusals to stdout
@@ -215,7 +243,7 @@ impl Project {
                             measured_count += 1;
                         }
                         dev_built |= dev;
-                        if *flags == CASCADE {
+                        if flags.ends_with("--cascade 1") {
                             consider(&mut cascade, candidate);
                         } else {
                             consider(&mut best, candidate);
@@ -294,6 +322,21 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_layout_is_opt_in_and_keeps_the_development_candidates() {
+        let manifest = "name = 'example'\nentry = 'entry'\n";
+        let default: Project = toml::from_str(manifest).unwrap();
+        assert!(!default.bounded_layout);
+        assert!(searches(default.bounded_layout).eq(DEV
+            .iter()
+            .chain(SEARCH)
+            .chain([&CASCADE])
+            .copied()));
+        let bounded: Project = toml::from_str(&format!("{manifest}bounded_layout = true")).unwrap();
+        assert!(bounded.bounded_layout);
+        assert!(searches(bounded.bounded_layout).eq(DEV.iter().chain(BOUNDED_SEARCH).copied()));
+    }
 
     #[test]
     fn revm_beats_the_model_and_ties_favor_smaller_runtimes() {
