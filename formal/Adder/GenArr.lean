@@ -2670,7 +2670,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
 
 /-- The definitions of the check: the bytes, the kernel's nodes and
     bodies written out, the tries and the contexts. -/
-def defs (j : Job) (codeHex : String) : Except String String := do
+def defs (j : Job) (codeHex : String) (splitProof : Bool := false) : Except String String := do
   let k := j.k
   let codeText := String.ofList (codeHex.toList.filter Char.isAlphanum)
   let mut out := s!"/-- Bytecode length in bytes. -/\ndef codeLen : Nat := {j.code.length}\n\n" ++
@@ -2704,18 +2704,31 @@ def defs (j : Job) (codeHex : String) : Except String String := do
     | .anew n _ => some n
     | _ => none)
   out := out ++ "/-- What the bodies compute. -/\nabbrev sem (cd : Call) : Loops := loopsOf μ cd lowBodies\n\n"
-  -- Each length is a definition of its own that nothing unfolds, so that
-  -- the elaborator never evaluates a node to tell which region is which.
-  for (n, r) in indexed lens do
-    out := out ++ s!"@[irreducible] def capOf{r} (cd : Call) : Nat := den μ cd (sem cd) noEnv lowNodes {n}\n\n"
-  out := out ++
-    "/-- How many words each region is: what its array is made with. -/\n" ++
-    s!"def caps ({if lens.isEmpty then "_cd" else "cd"} : Call) : Nat → Nat := fun r =>\n  nth {list ((indexed lens).map fun (_, r) => s!"capOf{r} cd")} r\n\n" ++
-    s!"/-- The regions, one after another from offset {j.lo} on. -/\n" ++
-    s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n"
-  for (n, r) in indexed lens do
-    out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {r} = den μ cd (sem cd) (env cd) lowNodes {n} := by\n" ++
-      s!"  rw [den_laid]\n  show capOf{r} cd = _\n  unfold capOf{r}\n  rfl\n\n"
+  if splitProof && !lens.isEmpty then
+    -- Project the node ID before referring to its denotation. Comparing
+    -- two capacities by reduction can otherwise evaluate the entire graph.
+    out := out ++ s!"def lengths : List Nat := {nums lens}\n\n" ++
+      "def caps (cd : Call) (r : Nat) := nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) r\n\n" ++
+      s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n" ++
+      "theorem cap_at (cd : Call) (i n : Nat) (h : nth? lengths i = some n) :\n" ++
+      "    (env cd).cap i = den μ cd (sem cd) (env cd) lowNodes n :=\n" ++
+      "  (nth_map (den μ cd (sem cd) noEnv lowNodes) lengths i n h).trans\n" ++
+      s!"    (den_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes n).symm\n\n"
+    for (n, r) in indexed lens do
+      out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {r} = den μ cd (sem cd) (env cd) lowNodes {n} := cap_at cd {r} {n} rfl\n\n"
+  else
+    -- Each length is a definition of its own that nothing unfolds, so that
+    -- the elaborator never evaluates a node to tell which region is which.
+    for (n, r) in indexed lens do
+      out := out ++ s!"@[irreducible] def capOf{r} (cd : Call) : Nat := den μ cd (sem cd) noEnv lowNodes {n}\n\n"
+    out := out ++
+      "/-- How many words each region is: what its array is made with. -/\n" ++
+      s!"def caps ({if lens.isEmpty then "_cd" else "cd"} : Call) : Nat → Nat := fun r =>\n  nth {list ((indexed lens).map fun (_, r) => s!"capOf{r} cd")} r\n\n" ++
+      s!"/-- The regions, one after another from offset {j.lo} on. -/\n" ++
+      s!"abbrev env (cd : Call) : Env := laid {j.lo} (caps cd)\n\n"
+    for (n, r) in indexed lens do
+      out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {r} = den μ cd (sem cd) (env cd) lowNodes {n} := by\n" ++
+        s!"  rw [den_laid]\n  show capOf{r} cd = _\n  unfold capOf{r}\n  rfl\n\n"
   out := out ++ s!"/-- What the kernel asks. -/\nabbrev reqs : List Req := {asksText k.requires}\n\n" ++
     "/-- What the kernel does, with its regions laid. -/\n" ++
     "abbrev goal (cd : Call) : Outcome := outcomeOf μ cd (sem cd) (env cd) lowNodes ctx.outs reqs\n\n"
@@ -3142,7 +3155,7 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
 
 /-- The artifact file of a kernel that keeps arrays. -/
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
-    (witness : String := "") : Except String String := do
+    (witness : String := "") (splitProof : Bool := false) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
@@ -3153,7 +3166,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
@@ -3265,7 +3278,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       IO.eprintln "expected a single module name and a positive size"
       return 1
     match structured k ⟨kernel, imports, ns⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-        (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) with
+        (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true with
     | .ok text => writeModules ns text limit; return 0
     | .error why => IO.eprintln why; return 1
   | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>

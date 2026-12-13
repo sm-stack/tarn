@@ -160,4 +160,104 @@ theorem reclaim_state {ids stack : List Nat} {tags : List Tag} {pc : Nat}
     bounded (shape xs env) newValues saved fresh
   exact ⟨⟨rfl,live,mem⟩,regs⟩
 
+/-- The machine keeps pairs of payload addresses and logical lengths
+    above the scalar stack. Headers are not array elements. -/
+def descriptors (stack : List Nat) : Nat → List (List Nat) → List Nat
+  | _, [] => stack
+  | p, a :: xs => (p+32) :: a.length :: descriptors stack (p+width a) xs
+
+def fields (tags : List Tag) : Nat → List Nat → List Tag
+  | _, [] => tags
+  | j, a :: ids => .addr (j+1) :: .len a :: fields tags (j+2) ids
+
+theorem descriptors_ok {stack ids : List Nat} {tags : List Tag} {xs : List (List Nat)}
+    (adj : ∀ i, env.base (i+1) = env.base i + 32 * env.cap i)
+    (fits : env.base j + size xs < W)
+    (sizes : Shape env j xs)
+    (values : ids.map (aden μ cd L env g) = xs)
+    (live : Rel (TagOk μ cd L env g) tags stack) :
+    Rel (TagOk μ cd L env g) (fields tags j ids) (descriptors stack (env.base j) xs) := by
+  induction ids generalizing j xs with
+  | nil =>
+    simp only [List.map] at values
+    subst xs
+    exact live
+  | cons a ids ih =>
+    cases xs with
+    | nil => contradiction
+    | cons x xs =>
+      simp only [List.map, List.cons.injEq] at values
+      obtain ⟨header,len,rest⟩ := sizes
+      have here : env.base (j+1) = env.base j + 32 := by rw [adj, header, Nat.mul_one]
+      have next : env.base (j+2) = env.base j + width x := by
+        rw [adj (j+1),here,len,width]; omega
+      simp only [size,width] at fits
+      refine ⟨⟨here.symm,by omega⟩,⟨values.1.symm ▸ rfl,by omega⟩,?_⟩
+      rw [← next]
+      exact ih (j := j+2) (by rw [next,width]; omega) rest values.2
+
+/-- Check the identities of the next turn's array parameters against the
+    body outputs. The order can change, and an output can occur twice. -/
+def bindArrays (c : Ctx) (outs : List Nat) : List Nat → List Nat → Bool
+  | [], [] => true
+  | a :: as, b :: bs => arrTurn c outs a b && bindArrays c outs as bs
+  | _, _ => false
+
+def handoff (c : Ctx) (outs : List Nat) (ids : List Nat) : Bool :=
+  bindArrays c outs ids outs
+
+theorem handoff_ok {B : Body} {c : Ctx} {ids : List Nat} {n r : Nat} {σ : St}
+    (hc : CtxOk B.nodes c) (h : handoff c B.anext ids = true) :
+    let next := aturn μ cd L B n (r+1) σ
+    ids.map (aden μ cd L (loopEnv n next r) B.nodes) = next.arrs := by
+  intro next
+  suffices ∀ as bs : List Nat, bindArrays c B.anext as bs = true →
+      as.map (aden μ cd L (loopEnv n next r) B.nodes) =
+      bs.map (aden μ cd L (loopEnv n σ (r+1)) B.nodes) from this ids B.anext h
+  intro as
+  induction as with
+  | nil =>
+    intro bs e
+    cases bs with
+    | nil => rfl
+    | cons => cases e
+  | cons a as ih =>
+    intro bs e
+    cases bs with
+    | nil => cases e
+    | cons b bs =>
+      obtain ⟨pair,rest⟩ := Bool.and_eq_true_iff.mp e
+      have eq := arrTurn_sound (μ := μ) (cd := cd) (Lb := L) (size := n) (r := r)
+        (σ := σ) (E := noEnv) hc a b pair
+      simp only [aenv,aden_regs] at eq
+      simp only [List.map, List.cons.injEq]
+      exact ⟨eq, ih bs rest⟩
+
+/-- After the transfers checked by the copy routine, restore a head in
+    the layout indexed by the next logical state. Only the scalar tail
+    is supplied by the caller. -/
+theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
+    {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
+    (reserved : 544 ≤ floor) (base : floor ≤ lo) (down : lo ≤ src)
+    (small : lo < 2^64) (few : 2 * ids.length < 2^64)
+    (tail : ∀ k, 2*W ≤ k → m k = 0) :
+    let next := aturn μ cd L B n (r+1) σ
+    let E := aenv (laid lo (nth (caps next.arrs))) n next r
+    Holds m ps next.arrs → Below floor src ps next.arrs →
+    src + size next.arrs < W →
+    Moves floor m t src ps next.arrs →
+    Moves floor t u lo (pointers src next.arrs) next.arrs →
+    (∀ a ∈ next.arrs, a.length < 2^32) →
+    Rel (TagOk μ cd L E B.nodes) tags stack →
+    AState μ cd L E B.nodes ⟨pc,fields tags 0 ids,segments lo 0 ids⟩
+      ⟨pc,descriptors stack lo next.arrs,u⟩ := by
+  intro next E data safe fits stage pack bounded live
+  have values := handoff_ok (μ := μ) (cd := cd) (L := L) (n := n) (r := r) (σ := σ) hc bind
+  refine reclaim_state data safe reserved base down fits small stage pack few bounded values tail ?_
+  have vals : ids.map (aden μ cd L E B.nodes) = next.arrs := by
+    refine Eq.trans (List.map_congr_left ?_) values
+    exact fun i _ => aden_regs μ cd L _ _ _ i
+  exact descriptors_ok (j := 0) (env := E) (fun _ => rfl)
+    (by change lo + size next.arrs < W; omega) (shape _ _) vals live
+
 end Adder.Kernel.WordCopy

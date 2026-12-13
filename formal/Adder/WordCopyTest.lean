@@ -195,3 +195,21 @@ example (e : Env) (lo a b : Nat) :
 #print axioms reclaim_state
 
 end Adder.Kernel.WordCopy
+
+namespace Adder.Kernel.WordCopy.Test
+
+private def swap : Ctx :=
+  ⟨Gen.ofList [.avar 0, .avar 1, .num 0, .anew 2 2],4,.nil,0,[],[]⟩
+
+example : handoff swap [1,0] [0,1] = true := by decide +kernel
+example : handoff swap [3,3] [0,1] = true := by decide +kernel
+example : handoff swap [1,0] [1,0] = false := by decide +kernel
+example : handoff swap [1,0] [0] = false := by decide +kernel
+example : handoff swap [1,0] [0,3] = false := by decide +kernel
+example : descriptors [77] 544 [[],[3,4],[1]] = [576,0,608,2,704,1,77] := by decide +kernel
+
+/-- info: 'Adder.Kernel.WordCopy.reclaim_turn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms reclaim_turn
+
+end Adder.Kernel.WordCopy.Test
