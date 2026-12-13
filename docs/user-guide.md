@@ -501,10 +501,13 @@ use a narrower search to limit memory use.
 For large nested loops, set `bounded_layout = true` above the first
 `[[test]]` in `Adder.toml`. This fixes the initial loop order, limits
 permutation searches at wide joins and enables spills for deep operands,
-including in fast builds. Release builds group optimizations into two
-trials per graph alongside the development layout. This can reduce build
-time or find a layout where the default fails. It may miss a cheaper
-layout. The same revm ranking and proof checks apply.
+including in fast builds. The scheduler restores loop order by following
+permutation cycles through the top stack slot. On long hot paths it also
+compares two instruction orders and tries spilling at the DUP16 limit.
+Release builds group optimizations into two trials per graph alongside
+the development layout. This can reduce build time or find a layout
+where the default fails. It may miss a cheaper layout. The same revm
+ranking and proof checks apply.
 
 After changing the source, run `adder test`, `adder build`, then
 `adder verify`. Verification checks the **existing** output against the

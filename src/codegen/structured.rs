@@ -1156,6 +1156,27 @@ pub(super) fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, 
     Some((stack, 3 * bytes.len() as u32, bytes))
 }
 
+// Follow the permutation cycles through the top slot. Each SWAP
+// places the top word permanently unless it opens a new cycle.
+fn cycle_order(start: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    if start.len() != target.len() { return None; }
+    let mut stack = start.to_vec();
+    let top = stack.len().checked_sub(1)?;
+    let mut bytes = Vec::new();
+    while let Some(first) = (0..top).find(|&i| stack[i] != target[i]) {
+        if top - first > 16 { return None; }
+        let at = (first..top).find(|&i| stack[i] != target[i] && target[i] == stack[top]);
+        if at.is_none() && stack[top] != target[top] { return None; }
+        let i = at.unwrap_or(first);
+        // A missing value with duplicates could otherwise open the
+        // same cycle indefinitely by swapping two identical words.
+        if stack[i] == stack[top] { return None; }
+        stack.swap(i, top);
+        bytes.push(0x8f + (top - i) as u8);
+    }
+    (stack == target).then_some((stack, 3 * bytes.len() as u32, bytes))
+}
+
 /// Name the largest repeated literal in one straight stretch. The extra
 /// scheduler value has no graph witness: PUSH and DUP both produce the
 /// same literal tag. Keep the ordinary schedule as a fallback, including
@@ -1536,6 +1557,17 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            // On long straight-line turns compare the original order and
+            // the pressure schedule locally. Keep spills within DUP16 as
+            // an alternative to waiting for an operand to become unreachable.
+            if opt.bounded_joins && opt.hot && self.in_body && ops.len() > 48 && opt.places > 16 {
+                for (pressure, places) in [(!opt.pressure, opt.places), (false, 16), (true, 16)] {
+                    let trial = Options { pressure, places, ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                }
+            }
             if opt.cascade && start.mem.is_empty() && ops.iter().any(|o| o.call.is_some()) {
                 let mut counts = need.clone();
                 if let Some(trial) = stage_calls(ops, &mut counts) {
@@ -1633,7 +1665,12 @@ impl<'a> Emitter<'a> {
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
         for state in std::iter::once(first).chain(&beam) {
             let route = if self.in_body && self.body_opt.places > 0 {
-                toward.and_then(|target| restore_order(&state.stack, target)).filter(|(stack, ..)| done(stack))
+                toward.and_then(|target| {
+                    if self.opt.bounded_joins {
+                        if let Some(route) = cycle_order(&state.stack, target) { return Some(route); }
+                    }
+                    restore_order(&state.stack, target)
+                }).filter(|(stack, ..)| done(stack))
             } else {
                 self.dropping_first(&state.stack, need, &done, toward)
             };
@@ -6352,6 +6389,33 @@ mod tests {
         assert_eq!(copy, goal);
         copy.push(17);
         assert!(restore_order(&copy, &(0..18).collect::<Vec<_>>()).is_none());
+    }
+
+    #[test]
+    fn cycles_place_reachable_words_and_refuse_invalid_targets() {
+        let mut start: Vec<_> = (0..6).collect();
+        let mut goals = vec![];
+        permutations(&mut start, 0, &mut goals);
+        for goal in goals {
+            let goal: Vec<u32> = goal.into_iter().map(|v| v as u32).collect();
+            let (stack, gas, moves) = cycle_order(&[0,1,2,3,4,5], &goal).unwrap();
+            assert_eq!(gas, moves.len() as u32 * 3);
+            let mut replay = [0,1,2,3,4,5];
+            for op in moves { replay.swap(5, 5 - (op - 0x8f) as usize); }
+            assert_eq!(stack, goal);
+            assert_eq!(replay.as_slice(), goal);
+        }
+        let mut wide: Vec<_> = (0..18).collect();
+        let goal = wide.clone();
+        wide[1..].rotate_right(1);
+        let (_, gas, _) = cycle_order(&wide, &goal).unwrap();
+        assert_eq!(gas, 16 * 3);
+        assert!(gas < restore_order(&wide, &goal).unwrap().1);
+        wide.swap(0, 1);
+        assert!(cycle_order(&wide, &goal).is_none());
+        assert!(cycle_order(&[1,1], &[2,1]).is_none());
+        assert!(cycle_order(&[1,2], &[1]).is_none());
+        assert!(cycle_order(&[0,1,0], &[1,0,0]).is_some());
     }
 
     /// n words of the call into an array, and its entry 1 returned.
