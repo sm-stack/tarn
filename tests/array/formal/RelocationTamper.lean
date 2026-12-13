@@ -1,3 +1,8 @@
+import Adder.PackLow
+import Adder.Carried
+import Adder.GenHandoff
+import Adder.PrefixHash
+import Adder.Rewrite
 import Adder.Select
 import Adder.HeapRegion
 import Adder.CountedReturn
@@ -117,9 +122,15 @@ example : (linkedSnapshot 305 sourceCtx 5 toCopy).isSome = false := by decide +k
 example : (linkedSnapshot 304 sourceCtx 5 {toCopy with tags := [.size 0,.addr 3,.addr 1]}).isSome = false := by decide +kernel
 private def fromCopy := {toCopy with tags := [.len 4]}
 private def asSource := {toCopy with tags := [.len 0]}
-example : copiedLenOk sourceCtx 3 1 1 4 0 fromCopy asSource = true := by decide +kernel
-example : copiedLenOk sourceCtx 1 3 1 4 0 fromCopy asSource = false := by decide +kernel
-example : copiedLenOk sourceCtx 3 1 2 4 0 fromCopy asSource = false := by decide +kernel
+private def sizeNode (n : Nat) := {fromCopy with tags := [.is n]}
+example : allocationView sourceCtx fromCopy (sizeNode 1) = true := by decide +kernel
+example : allocationView sourceCtx fromCopy (sizeNode 0) = false := by decide +kernel
+example : allocationView sourceCtx asSource (sizeNode 1) = false := by decide +kernel
+example : allocationView sourceCtx fromCopy {(sizeNode 1) with mem := []} = false := by decide +kernel
+#print axioms allocationView_ok
+example : copiedLenOk sourceCtx 3 1 1 4 0 toCopy toCopy fromCopy asSource = true := by decide +kernel
+example : copiedLenOk sourceCtx 1 3 1 4 0 toCopy toCopy fromCopy asSource = false := by decide +kernel
+example : copiedLenOk sourceCtx 3 1 2 4 0 toCopy toCopy fromCopy asSource = false := by decide +kernel
 private def parked (a o : Nat) := { observed 1 with mem := Seg.word o (.len a) :: (observed 1).mem }
 example : rebindOk lengths 1 0 1 (observed 0) (parked 0 64) (parked 1 64) = true := by decide +kernel
 example : rebindOk lengths 1 0 1 (observed 0) (parked 0 64) (parked 1 96) = false := by decide +kernel
@@ -210,3 +221,293 @@ example : prefixOk 2 128 (boundary (.addr 2) (.guarded 3 9 0 none)) = false := b
 example : prefixOk 2 96 (boundary (.addr 2) (.addr 1)) = false := by decide +kernel
 #print axioms extend_ok
 #print axioms open_local
+
+-- A bound on the exponent only certifies the same exponent, with
+-- a one-bit seed. The strict comparison permits 31, never 32.
+private def powerCtx (bound seed index : Nat) : Ctx :=
+  ⟨Gen.ofList [.word 4,.num seed,.num bound,.op .lt [index,2],.op .shl [0,1]],
+    5,.nil,0,[],[]⟩
+example : extentPow (powerCtx 32 1 0) 4 3 = true := by decide +kernel
+example : extentPow (powerCtx 33 1 0) 4 3 = false := by decide +kernel
+example : extentPow (powerCtx 32 2 0) 4 3 = false := by decide +kernel
+example : extentPow (powerCtx 32 1 1) 4 3 = false := by decide +kernel
+#print axioms extentPow_ok
+
+private def storeJoin (flag offset yes no : Nat) : Bool :=
+  let ns : List Adder.Kernel.Node := [.word 4,.num flag,.num 0,.num 3,.anew 3 2,
+    .anew 3 1,.aite 1 4 5,.aset 6 offset 1,.aset 4 2 3,.ite 0 yes no]
+  Simplify.version ⟨Gen.ofList ns,10,.nil,0,[],[]⟩ (.aite 0 7 8) (.aset 4 2 9)
+example : storeJoin 1 2 1 3 = true := by decide +kernel
+example : storeJoin 0 2 1 3 = false := by decide +kernel
+example : storeJoin 1 1 1 3 = false := by decide +kernel
+example : storeJoin 1 2 3 1 = false := by decide +kernel
+#print axioms Simplify.version_ok
+
+-- Seed, stride, destination, return address, and length header.
+private def seeded := bytesOf 21 0x825281602001828260051b610012610130565b9152 ++
+  List.replicate 283 0x5f ++ swapCode.drop 304
+private def seedOk (bs : List Nat) :=
+  fillCheck ⟨.nil,0,(Gen.tableOf bs).1,bs.length,bs,[]⟩ 0 304 21
+example : seedOk seeded = true := by decide +kernel
+example : seedOk (setN seeded 0 0x81) = false := by decide +kernel
+example : seedOk (setN seeded 4 31) = false := by decide +kernel
+example : seedOk (setN seeded 6 0x81) = false := by decide +kernel
+example : seedOk (setN seeded 13 17) = false := by decide +kernel
+example : seedOk (setN seeded 20 0x50) = false := by decide +kernel
+
+-- A prefix hash uses the exact array and clamps the requested count.
+private def prefixBytes := bytesOf 14 0x81811090820302900360051b9020
+private def prefixOkAt (bs : List Nat) (x j : Nat) : Bool :=
+  let g : List Adder.Kernel.Node := [.avar 0,.num 0,.word 4,.hashOf [.arr 0 1 2 32]]
+  let c : Ctx := ⟨Gen.ofList g,4,(Gen.tableOf bs).1,bs.length,bs,[]⟩
+  let s : CState := ⟨0,[.is x,.len 0,.addr j],[⟨.region 1 128,0,.arr 0,0⟩]⟩
+  PrefixHash.check 17 c 3 0 1 2 1 128 s {s with pc := 14, tags := [.is 3]}
+example : prefixOkAt prefixBytes 2 1 = true := by decide +kernel
+example : prefixOkAt prefixBytes 1 1 = false := by decide +kernel
+example : prefixOkAt prefixBytes 2 0 = false := by decide +kernel
+example : prefixOkAt (setN prefixBytes 2 0x11) 2 1 = false := by decide +kernel
+example : prefixOkAt (setN prefixBytes 10 4) 2 1 = false := by decide +kernel
+#print axioms PrefixHash.run_to
+#print axioms history_ok
+
+-- Distinct array names can share a capacity, but the generator must
+-- still supply an equality of the two selected capacities.
+private def twins := {toCopy with mem := [⟨.region 3 96,0,.arr 5,0⟩,⟨.region 1 96,0,.arr 0,0⟩]}
+example : twinCaps sourceCtx twins 3 1 0 = true := by decide +kernel
+example : twinCaps sourceCtx toCopy 3 1 0 = false := by decide +kernel
+example : twinCaps sourceCtx twins 3 2 0 = false := by decide +kernel
+example : twinCaps sourceCtx twins 3 1 4 = false := by decide +kernel
+#print axioms twinCaps_ok
+#print axioms historyAcross_ok
+example : equalCap sourceCtx 3 1 4 0 fromCopy asSource = true := by decide +kernel
+example : equalCap sourceCtx 1 3 4 0 fromCopy asSource = false := by decide +kernel
+example : equalCap sourceCtx 3 1 4 0 fromCopy {asSource with pc := 22} = false := by decide +kernel
+example : snapshotCap sourceCtx toCopy 1 1 0 = true := by decide +kernel
+example : snapshotCap sourceCtx toCopy 3 1 0 = false := by decide +kernel
+example : snapshotCap sourceCtx toCopy 1 2 0 = false := by decide +kernel
+#print axioms equalCap_ok
+#print axioms snapshotCap_ok
+
+private def zeroCtx : Ctx :=
+  ⟨Gen.ofList [.num 0, .num 1, .alit [], .alit [0], .op .shl [1,0]],5,.nil,0,[],[]⟩
+example : allocationAt zeroCtx 2 0 = some (.anew 0 0) := by decide +kernel
+example : allocationAt zeroCtx 2 1 = none := by decide +kernel
+example : allocationAt zeroCtx 3 0 ≠ some (.anew 0 0) := by decide +kernel
+example : shiftedOk zeroCtx 4 0 1 1 = true := by decide +kernel
+example : shiftedOk zeroCtx 4 0 1 2 = false := by decide +kernel
+example : shiftedOk zeroCtx 4 1 0 1 = false := by decide +kernel
+#print axioms shifted_ok
+#print axioms open_checked
+
+-- Both sources are live. A different arm, pointer, destination or
+-- length owner must not pass the descriptor-copy rule.
+private def chooseCtx := {sourceCtx with graph := Gen.ofList [.avar 0,.alen 0,.num 0,.word 4,.anew 1 2,.aite 3 0 4]}
+private def arm (nz : Bool) (src dst len : Nat) :=
+  (materialize chooseCtx [(3,nz)] 304 5 src dst len toCopy).isSome
+example : arm true 1 3 1 = true := by decide +kernel
+example : arm false 1 3 1 = false := by decide +kernel
+example : arm true 3 3 1 = false := by decide +kernel
+example : arm true 1 1 1 = false := by decide +kernel
+example : arm true 1 3 3 = false := by decide +kernel
+example : (materialize chooseCtx [] 304 5 1 3 1 toCopy).isSome = false := by decide +kernel
+example : (materialize chooseCtx [(3,true)] 305 5 1 3 1 toCopy).isSome = false := by decide +kernel
+#print axioms materialize_to
+
+-- An empty allocation advances exactly one descriptor. The semantic
+-- lemma additionally needs the zero capacity and layout adjacency.
+private def cursorState (p r : Nat) : CState := ⟨p,[.addr r,.lit 0],[]⟩
+example : emptyCursor 3 (cursorState 7 3) (cursorState 7 4) = true := by decide +kernel
+example : emptyCursor 3 (cursorState 7 3) (cursorState 7 5) = false := by decide +kernel
+example : emptyCursor 3 (cursorState 7 3) (cursorState 8 4) = false := by decide +kernel
+#print axioms emptyCursor_ok
+#print axioms WordCopy.literalSize_ok
+
+private def clampCtx (k : Nat) (op : Op) : Ctx :=
+  ⟨Gen.ofList [.word 4,.num k,.op op [0,1],.ite 2 0 1,.num 1,.op .shl [3,4]],6,.nil,0,[],[]⟩
+example : cappedPow (clampCtx 31 .lt) 5 3 2 0 1 4 31 = true := by decide +kernel
+example : cappedPow (clampCtx 32 .lt) 5 3 2 0 1 4 32 = false := by decide +kernel
+example : cappedPow (clampCtx 31 .eq) 5 3 2 0 1 4 31 = false := by decide +kernel
+example : cappedPow (clampCtx 31 .lt) 5 3 2 1 0 4 31 = false := by decide +kernel
+example : cappedMin (clampCtx 31 .lt) 3 2 0 1 31 = true := by decide +kernel
+example : cappedMin (clampCtx 31 .lt) 3 2 0 1 32 = false := by decide +kernel
+example : cappedMin (clampCtx 31 .eq) 3 2 0 1 31 = false := by decide +kernel
+example : cappedMin (clampCtx (2^32) .lt) 3 2 0 1 (2^32) = false := by decide +kernel
+#print axioms cappedMin_ok
+#print axioms cappedPow_ok
+
+private def counter : Kernel.Body :=
+  ⟨[.wvar 0,.num 1,.word 4,.op .add [0,1],.ite 2 3 0],[4],[],[],none⟩
+private def countCtx : Ctx :=
+  ⟨Gen.ofList [.num 0,.word 4,.loop 0 1 [0] [] (.word 0)],3,.nil,0,[],[]⟩
+example : countedSizeOk countCtx 2 0 1 0 0 [0] [] = true := by decide +kernel
+example : countedSizeOk countCtx 2 0 0 0 0 [0] [] = false := by decide +kernel
+example : tallyOk counter 0 4 2 3 0 1 = true := by decide +kernel
+example : tallyOk counter 0 4 2 3 0 0 = false := by decide +kernel
+#print axioms tallyBelow
+
+private def predicateCtx := {sourceCtx with graph := Gen.ofList [.avar 0,.alen 0,.word 4,.op .lt [2,1]], nodes := 4}
+private def testGuard := {toCopy with tags := [.inside 2 0 none]}
+private def predicate := {testGuard with tags := [.is 3]}
+example : guardView predicateCtx 1 2 0 1 3 testGuard predicate = true := by decide +kernel
+example : guardView predicateCtx 3 2 0 1 3 testGuard predicate = false := by decide +kernel
+example : guardView predicateCtx 1 2 0 1 2 testGuard predicate = false := by decide +kernel
+example : guardView predicateCtx 1 2 0 1 3 {testGuard with tags := [.inside 2 0 (some 2)]} predicate = false := by decide +kernel
+#print axioms guardView_ok
+
+-- After closing a local payload the entire tail is dirty. The cursor
+-- itself survives, a pointer to the discarded payload cannot.
+private def localState (r : Nat) : CState :=
+  ⟨7,[.addr r],[⟨.region 3 96,0,.arr 4,0⟩,⟨.region 1 96,0,.arr 0,0⟩,Slice.reserve]⟩
+private def outerState (r : Nat) := {(localState r) with mem := (localState r).mem.tail}
+example : retire 2 96 (localState 2) (outerState 2) = true := by decide +kernel
+example : retire 2 96 (localState 3) (outerState 3) = false := by decide +kernel
+example : retire 2 96 (localState 2) (outerState 1) = false := by decide +kernel
+example : retire 2 96 (localState 2) {(outerState 2) with mem := (outerState 2).mem.take 1} = false := by decide +kernel
+example : retire 2 96 (localState 2) (localState 2) = false := by decide +kernel
+#print axioms retire_ok
+
+#print axioms Moves.reopenSuffix
+#print axioms Transfer.withScratch
+#print axioms sizedBack
+
+-- Trace a retained projection through a total loop and a fallible
+-- one. A test on a different invocation cannot justify this read.
+namespace ProjectionChecks
+private def inner : Adder.Kernel.Body :=
+  ⟨[.avar 0,.word 4],[],[0],[.nonzero 1 [] []],none⟩
+private def pass : Adder.Kernel.Body := ⟨[.avar 0],[],[0],[],none⟩
+private def outer : Adder.Kernel.Body :=
+  ⟨[.avar 0,.num 3,.loop 0 1 [] [0] (.arr 0),.loop 1 1 [] [2] (.arr 0)],[],[3],[.ran 2],none⟩
+private def g : List Adder.Kernel.Node :=
+  [.avar 0,.num 2,.num 3,.loop 2 1 [] [0] (.arr 0),.loop 2 2 [] [0] (.word 0)]
+private def c : Ctx := ⟨Gen.ofList g,5,.nil,0,[],[]⟩
+private def accept (b : Adder.Kernel.Body) (qs : List Req) :=
+  rootsOk [inner,pass,b] g c ⟨[],[],3⟩ ⟨[[],[],[0]],[],3⟩ 4 qs
+example : accept outer [.ran 3] = true := by decide +kernel
+example : accept outer [] = false := by decide +kernel
+example : accept outer [.ran 4] = false := by decide +kernel
+example : accept {outer with requires := []} [.ran 3] = false := by decide +kernel
+example : accept {outer with anext := [1]} [.ran 3] = false := by decide +kernel
+/-- info: 'Adder.Kernel.EntryA.after' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Adder.Kernel.EntryA.after
+end ProjectionChecks
+
+-- Only fresh, ordered regions may be used for a downward transfer.
+-- The second payload skips an unrelated temporary.
+namespace SourceChecks
+private def live : List Seg :=
+  [⟨.region 9 96,0,.arr 11,0⟩,⟨.region 7 96,0,.lit 0,0⟩,⟨.region 5 96,0,.arr 10,0⟩]
+example : sources live 96 4 [(4,10),(8,11)] = true := by decide +kernel
+example : sources live 96 5 [(4,10),(8,11)] = false := by decide +kernel
+example : sources live 96 4 [(8,11),(4,10)] = false := by decide +kernel
+example : sources live 96 4 [(4,10),(4,10)] = false := by decide +kernel
+example : sources live 96 4 [(4,10),(6,11)] = false := by decide +kernel
+example : sources live 96 4 [(4,11),(8,10)] = false := by decide +kernel
+example : sources live 128 4 [(4,10),(8,11)] = false := by decide +kernel
+#print axioms Adder.Kernel.WordCopy.sources_ok
+end SourceChecks
+
+-- A capped table stride multiplied by a tally of a shrinking column.
+namespace CarriedChecks
+private def tally : Adder.Kernel.Body :=
+  ⟨[.wvar 0,.num 1,.op .add [0,1],.ite 1 2 0],[3],[],[],none⟩
+private def loop : Adder.Kernel.Body :=
+  ⟨[.num 0,.num 1,.num 3,.avar 0,.alen 3,.loop 0 4 [0] [] (.word 0),
+    .anew 5 0,.wvar 0,.op .lt [7,2],.ite 8 7 2,.op .shl [9,1],.alen 6,
+    .op .mul [10,11]],[7],[6],[],none⟩
+private def c : Ctx := ⟨Gen.ofList loop.nodes,13,.nil,0,[],[]⟩
+private def casesB := [tally,loop]
+example : shrinks casesB 1 loop c 0 = true := by decide +kernel
+example : shrinks casesB 0 loop c 0 = false := by decide +kernel
+example : shrinks casesB 1 loop c 1 = false := by decide +kernel
+example : tableSmall casesB 1 loop.nodes c 12 0 17 3 = true := by decide +kernel
+example : tableSmall casesB 1 loop.nodes c 12 0 17 2 = false := by decide +kernel
+example : tableSmall casesB 1 loop.nodes c 12 0 (2^29) 3 = false := by decide +kernel
+example : tableSmall casesB 1 loop.nodes c 12 1 17 3 = false := by decide +kernel
+example : tableSmall [{tally with next := [2]},loop] 1 loop.nodes c 12 0 17 3 = false := by decide +kernel
+#print axioms startsSmall_ok
+#print axioms shrinks_ok
+#print axioms tableSmall_ok
+#print axioms Adder.Kernel.aloop_preserving
+end CarriedChecks
+
+-- Two payloads after three prefix regions, followed by the new cursor.
+namespace SuffixChecks
+private def slots : CState :=
+  ⟨80,fields [.addr 7] 3 [1,2],segments 128 3 [1,2]⟩
+private def resume : CState :=
+  ⟨80,[.addr 4,.addr 6,.len 1,.len 2,.addr 7],slots.mem⟩
+private def schedule (u : CState) := columnsOk 128 [0,2,1,3,4] [] [] slots u
+example : schedule resume = true := by decide +kernel
+example : schedule {resume with tags := resume.tags.set 0 (.addr 2)} = false := by decide +kernel
+example : schedule {resume with tags := resume.tags.set 4 (.addr 3)} = false := by decide +kernel
+example : schedule {resume with mem := resume.mem.take 2} = false := by decide +kernel
+example : schedule {resume with mem := segments 128 2 [1,2]} = false := by decide +kernel
+#print axioms Adder.Kernel.WordCopy.packedSuffix
+#print axioms Adder.Kernel.WordCopy.cleanTail
+end SuffixChecks
+
+-- Parked pointers into the moved suffix must be discarded. The old
+-- logical column and its physical offset must both survive the move.
+namespace FixedChecks
+private def c : Ctx := ⟨Gen.ofList [.avar 0],1,.nil,0,[],[]⟩
+private def old : List Seg :=
+  [Seg.word 32 (.addr 1),Seg.word 64 (.addr 4),⟨.region 1 128,0,.arr 8,0⟩]
+private def test := fixedOk P c [] [8] 0 128 3 64 old
+example : test [(1,0)] [(32,.addr 1)] = true := by decide +kernel
+example : test [(1,1)] [(32,.addr 1)] = false := by decide +kernel
+example : test [(2,0)] [(32,.addr 1)] = false := by decide +kernel
+example : test [(1,0)] [(32,.addr 2)] = false := by decide +kernel
+example : fixedOk P c [] [8] 0 128 3 63 old [] [(32,.addr 1)] = false := by decide +kernel
+example : fixedOk P c [] [8] 0 128 3 96 old [] [(64,.addr 4)] = false := by decide +kernel
+example : fixedOk P c [] [8] 0 128 1 64 old [(1,0)] [] = false := by decide +kernel
+#print axioms Adder.Kernel.WordCopy.fixedPrefix
+end FixedChecks
+
+#print axioms Adder.Kernel.WordCopy.relocating
+
+-- A packed hash has two independent immediates for the width, plus
+-- two jumps and a final shuffle that positions the length for KECCAK.
+namespace PackChecks
+private def ops : List Nat :=
+  [0x82,0x80,0x91,0x01,0x91,0x90,0x61,0,26,0x56,
+   0x5b,0x81,0x51,0x60,64,0x1b,0x81,0x52,0x60,24,0x01,0x90,0x60,32,0x01,0x90,
+   0x5b,0x82,0x81,0x14,0x15,0x61,0,10,0x57,0x50,0x50,0x50,
+   0x95,0x50,0x90,0x94,0x20]
+private def test (bs : List Nat) : Bool :=
+  let ns := [Kernel.Node.avar 0,.wvar 0,.wvar 1,.hashOf [.arr 0 1 2 24]]
+  let c : Ctx := ⟨Gen.ofList ns,4,(Gen.tableOf bs).1,bs.length,bs,[]⟩
+  PackLow.hashCheck c 0 24 3 0 1 2
+example : test ops = true := by decide +kernel
+example : test (ops.set 8 10) = false := by decide +kernel
+example : test (ops.set 12 0x50) = false := by decide +kernel
+example : test (ops.set 14 56) = false := by decide +kernel
+example : test (ops.set 17 0x53) = false := by decide +kernel
+example : test (ops.set 19 32) = false := by decide +kernel
+example : test (ops.set 23 24) = false := by decide +kernel
+example : test (ops.set 30 0x50) = false := by decide +kernel
+example : test (ops.set 33 26) = false := by decide +kernel
+example : test (ops.set 41 0x93) = false := by decide +kernel
+example : test (ops.set 42 0x01) = false := by decide +kernel
+#print axioms Adder.Kernel.PackLow.hashBack
+end PackChecks
+
+-- The low words are protected up to the spill window. Scratch must
+-- start after the last payload and the dirty tail must survive.
+namespace PackFrame
+private def keep : List Seg := [Seg.word 0 (.lit 0),⟨.region 1 128,0,.arr 4,0⟩,Slice.reserve]
+private def before : CState := ⟨0,[],Seg.word 64 (.is 2) :: keep⟩
+private def after : CState := ⟨1,[],Seg.word 64 (.is 3) :: keep⟩
+private def test := PackLow.frameOk before after keep [(64,.is 3)]
+example : test 64 2 128 = true := by decide +kernel
+example : test 31 2 128 = false := by decide +kernel
+example : test 64 1 128 = false := by decide +kernel
+example : test 64 3 128 = false := by decide +kernel
+example : test 64 2 160 = false := by decide +kernel
+example : PackLow.frameOk before after keep [(64,.is 2)] 64 2 128 = false := by decide +kernel
+example : PackLow.frameOk before after (keep.take 2) [(64,.is 3)] 64 2 128 = false := by decide +kernel
+#print axioms Adder.Kernel.PackLow.reframe
+#print axioms Adder.Kernel.WordCopy.Buffer.stepRow
+#print axioms Adder.Kernel.WordCopy.moving_pack
+end PackFrame

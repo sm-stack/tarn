@@ -16,8 +16,8 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 2,285,394 gas, 23,638 B (over, Runs open) | ≤ 1,076,939 |
-| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 3,593,695 gas, 23,675 B (over, Runs open) | 2,289,962 or less |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 1,933,290 gas, 22,415 B (over, full Runs proved) | ≤ 1,076,939 |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 3,459,225 gas, 23,301 B (over, full Runs proved) | 2,289,962 or less |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
 The first three have source proofs. For plain `sphincs`, see
@@ -35,9 +35,9 @@ gas inside the direct revm frame for a 41,975 B proof. The EIP-7623
 floor is 1,701,130 for withdraw and 1,702,310 for direct verify.
 These measures have different scopes. The Tornado rows report direct
 revm execution of production Rust bytecode for configured entries.
-Both fit EIP-170 and exceed the gas limits. Neither has a full
-bytecode theorem. See [e-6d](#e-6d--production-loop-relocation-and-full-verifier-measurements)
-for the fixture scope, comparison commands and proof failures.
+Both have full source-to-runtime `Runs` proofs, fit EIP-170 and
+exceed the gas limits. See [e-6e](#e-6e--full-source-and-runtime-proofs-for-f27-and-pg28)
+for the exact configurations, fixture scope and proof commands.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
 Poseidon2TornadoVerifier.verify 2,330,568
@@ -7439,6 +7439,250 @@ proof additions for local allocations. Those additions were checked
 by `soloCheck`. The compiler and the checked-in artifacts did not
 change after replay. `git diff 0f28b32 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
 is empty.
+
+## e-6e — Full source and runtime proofs for F27 and PG28
+
+### Resource limits and stopped runs
+
+Nine watchdog stops. The largest sample was 8,105 MiB for one process,
+105 MiB above the requested process cap. Sampling caught that overshoot
+on the first source experiment. The normal watcher stopped at a
+7,700 MiB threshold to allow for growth between samples. No 12,000 MiB
+process retry. Successful jobs peaked at 5,019 MiB per process
+(`AllUpPG28`) and 9,541 MiB per group (`endCheck`). These are sampled
+maxima per watched command. Separate watch logs do not measure the
+simultaneous sum across commands.
+
+| Stopped label in `$D/runs.txt` | Process / group MiB | Reason |
+|---|---:|---|
+| match | 8,105 / 8,105 | source reduction |
+| trace, abs5 | 7,704 / 7,704 and 7,710 / 7,710 | source reduction |
+| compactFrame twice | 3,267 / 3,328 and 7,719 / 7,764 | reduced watch and normal watch |
+| bound three times | 3,299 / 3,299, 3,287 / 3,287, 3,289 / 3,289 | reduced watch, before factoring the bound proof |
+| routeF | 3,715 / 3,715 | reduced watch, before continuation sharing |
+| LeadBase | 5,118 / 5,118 | stopped manually after checking a smaller prefix module |
+| CardF27 | 1,510 / 1,510 | stopped a superseded final rewrite, then separated the source and kernel equations |
+
+A scratch file concatenation was also stopped after a case-insensitive
+filename collision. The corrected hash bridge checked. An unsplit
+`PGLead` exited with elaboration errors at 5,358 MiB. Splitting the
+prefix and fixing the caller environment for the capacity witness
+resolved those errors. The numbers below use successful checks only.
+
+### The two theorems
+
+`CardF27.verified` proves
+`∀ cd, Runs cd CardF27.runtime (Outcome.of (runF27 cd))`.
+`CardPG28.verified` proves
+`∀ cd, Runs cd CardPG28.runtime (Outcome.of (runG28 cd))`.
+Each generated module also proves `runs` with the corresponding
+`kernel.outcome`. All four print only `[propext, Quot.sound]`.
+The theorem includes malformed calls, success and ordered reverts
+for the configured Lean entry. It has no fixture or successful-path
+hypothesis. The proof links the rewritten graph and its ordered
+requirements to the entry, then composes the prefix, loop and exit
+continuations. The last module checks the exact `bytesOf` length
+and numeral against the machine code used by those continuations.
+
+The model abstracts `Chain.hash` and `Chain.precompile`. It does not
+prove the mathematical correctness of those implementations or of the
+STARK protocol, equivalence to Solidity on arbitrary inputs, deployment,
+gas adequacy, the gas figures or the fixture harness. The two theorems
+cover fixed configurations. Other configurations, the general constructor,
+getters and individual units have no new full runtime claim here.
+
+### Compiler and proof changes
+
+* Masking now preserves the branch of a load whose unchecked proof
+  needs a local condition. The structured emitter can still use a
+  checked access where the witness is unavailable.
+* A version snapshot records its length at the copy. The graph rewrite
+  can factor stores to a common array and index through a scalar choice.
+  Checked descriptors, saved capacities and the predicate shared by a
+  scalar and array selection retain their own evidence. The heap proof
+  also handles powers of two with a bounded exponent. The general
+  PG entry probe progressed past allocation 68 to a later instruction
+  at PC 8384 in the unspecialized driver.
+* The compiler emits explicit fill and prefix-hash operations. The
+  proofs check initialized words, truncated prefixes, packed short
+  words, clamping, parked values, scratch separation and dirty tails.
+  The upper refinement accounts for writes after successful nested
+  calls and for the original first failing requirement.
+* With `adder.scalarFrames`, the reader proves each retained scalar
+  implementation against the function table and abstracts it while
+  checking its callers. The source proof reinstantiates the helpers.
+  The new `ReadTest` case exercises repeated scalar frames.
+* `GenArr.main modules` generates the countdown-buffer proof and
+  layout from the kernel, plan and bytes. `make -C tests/array proofs`
+  uses the same generator in `buffer` mode. No handwritten proof remains
+  in either compact artifact. `MovingModules` allows separately checked
+  turn and continuation modules. From the scheduled head, lowered graph
+  and bounds, `movingInvariant` derives the fixed prefix, the logical
+  invariant and its refresh lemma for a packed suffix of arbitrary
+  nonzero arity. F27 uses bounds transported across relocation at slot
+  55. PG28 uses a shrinking column bounded by 17 at slot 66. Entry and
+  preservation remain proof obligations. Both phases check the actual
+  copy instructions, descriptor order, retained memory and failure exits.
+
+**Automation boundary.** The two full proofs use private split drivers
+and checked continuation modules. The drivers supply the cut positions,
+turn modules, packed-hash and copy schedules and the joins for the first
+and recurring turns. These include specialized Lean proofs. The public
+generator emits the invariants and final theorems, and the kernel checks
+every supplied proof. Automatic discovery and synthesis of all these
+continuations for an arbitrary moving loop remains open. Running the
+ordinary driver without these inputs stops at PC 17249 on F27 and
+PC 16751 on PG28. No private source, generated verifier or proof module
+is redistributed in this repository.
+
+### Reproduction and measurements
+
+Run from the workspace root. The drivers and logs are local. Watch
+scripts set the same job counts for every invocation. The reduced
+watcher is `$D/light.pl`. The earlier configured source imports
+`CfgF27` and `SrcPure` come from e-6d.
+
+```sh
+export LEAN_NUM_THREADS=3 CHECK_JOBS=2 RERUN_JOBS=4
+export R=$PWD D=/tmp/adder-dx/e6e S=$PWD/.context/heldout/stark128
+export H=$S/e6e OLD=$S/e6d
+cd "$H"
+. ./env.sh
+bash link.sh MatchPG MatchPGverify MatchPGentry
+bash probe.sh F27
+perl "$D/watch.pl" alt "$R/target/release/adder" lean out/PG28.graph out PG28 --shapes 0 --beam 1 --again 0 --moves 3 --swap 6 --places 10 --turn-jumps 1
+perl "$D/watch.pl" suiteLatest ruby pureSuite.rb
+```
+
+`probe.sh F27` runs `target/release/adder lean out/F27.graph out F27 --shapes 0 --beam 1 --again 0 --moves 3 --swap 2 --places 9`.
+The watched builds took 14.6 s (30 / 30 MiB) and 1.5 s (23 / 23 MiB).
+`pureSuite.rb` calls `target/release/evmrun call` with each production
+hex file and compares both status and bytes with the recorded Solidity
+revm outputs. It took 1.3 s (44 / 47 MiB). Gas is execution gas inside
+that frame. The direct Solidity baselines and prior results are from e-6d.
+
+| Runtime | Bytes | e-6d bytes | Gas | e-6d gas | Direct Solidity gas | Ratio to Solidity |
+|---|---:|---:|---:|---:|---:|---:|
+| F27 | 22,415 | 23,638 | 1,933,290 | 2,285,394 | 1,057,449 | 1.828× |
+| PG28 | 23,301 | 23,675 | 3,459,225 | 3,593,695 | 2,272,979 | 1.522× |
+
+Gas decreased 15.41% and 3.74% respectively. EIP-170 headroom is
+2,161 B and 1,275 B. Companion measurements used the e-6d binaries.
+
+| Suite | Entry | Getter | Constructor | Unit | Total | Other fixture gas and bytes |
+|---|---:|---:|---:|---:|---:|---|
+| Fr255 v2 | 46 | 3 | 11 | 81 | 141/141 | F24 2,412,643 and F24s 2,699,060, both 23,582 B |
+| Goldilocks3 | 60 | 57 | 13 | 161 | 291/291 | G26 3,879,343 and G26s 4,075,864, both 23,705 B |
+
+The totals span configurations and include separate harnesses.
+`ruby audit.rb` compares the proof numeral, site table and production
+hex, then computes SHA-256 on raw bytes.
+
+| Runtime | SHA-256 |
+|---|---|
+| F27 | `14099eebfbd5708d5033971f9e9bf42abbfdc7ca66628a27d7429b93d647d5d9` |
+| PG28 | `ab9b8b3f5686eaef48c70fd8d4fee4610ec50add972ab9e5f5b04241aeaf0194` |
+
+`bash link.sh` includes a separate `bash export.sh` with a byte comparison
+of each graph. Line counts use `wc -l out/PG*.graph`. The source timings
+below use the `source*` watch labels, excluding exports.
+
+| Source | Graph lines | Outcome s | Process / group MiB | Export s |
+|---|---:|---:|---:|---:|
+| PG28 | 5,483 | 45.2 | 2,574 / 2,574 | 0.9 |
+| PGverify | 5,428 | 37.0 | 2,374 / 2,374 | 1.0 |
+| PGentry | 5,639 | 76.6 | 3,444 / 3,444 | 0.9 |
+
+All three printed `[propext, Quot.sound]`. Generic entry missed the
+60 s target. Rechecking with `bash lean.sh MatchPGentry` settings
+and a 98,304 KiB stack took 75.5 s (3,396 MiB). An asynchronous
+elaboration trial took 74.8 s (3,642 MiB).
+
+### Proof modules and negative tests
+
+From `$H`, `bash finalproof.sh` uses the existing checked turn modules,
+runs the following generation command for each `k` in `F27 PG28`, checks
+the resulting manifest in order, then checks `TamperEnd` and `SelectMut`.
+`bash negative.sh` rechecks the individual negative test files.
+`ruby audit.rb` traverses local imports, writes `F27.proofs` and
+`PG28.proofs` and counts literal `decide +kernel` occurrences.
+`bash replay.sh` provides a complete import-order rebuild from those
+private sources. These commands require the local held-out files.
+
+```sh
+perl "$D/watch.pl" "split$k" "$L" -s 65536 --run "Split$k.lean" modules "Card$k" out/$k.{hex,facts,plan,low} 155000
+bash lean.sh $(cat "Card$k.modules")
+bash lean.sh TamperEnd SelectMut
+bash negative.sh
+ruby audit.rb
+perl "$D/watch.pl" suiteReplay ruby pureSuite.rb
+```
+
+Each proof time sums the latest successful watched Lean invocation for
+each file in its local import closure. These are cumulative measured
+times including checks embedded in those files. They exclude proof
+generation, failed attempts, Lake dependencies and previously imported
+e-6d modules. The totals overlap by 19 shared modules, including both
+code tables. PG28 includes `MatchPG`. F27 imports the earlier
+`CfgF27`. The final file time is included in the total.
+
+| Proof | Local modules | Lean s | Process / group MiB | `decide +kernel` | Final file s | Refused |
+|---|---:|---:|---:|---:|---:|---:|
+| F27 | 83 | 639.1 | 2,944 / 2,944 | 3,773 | 1.4 | 700/700 |
+| PG28 | 105 | 985.4 | 5,019 / 5,019 | 5,831 | 1.4 | 735/735 |
+
+Generation of the final split modules took 1.3 s and 1.4 s
+(1,453 and 1,501 MiB). The two `verified` files alone peaked at
+1,451 and 1,449 MiB. The four-file final manifests contain the
+invariant, closure of the loop, exit continuation and final theorem.
+`suiteReplay` took 1.3 s (47 / 50 MiB) and reproduced both suites.
+
+| Negative checks | F27 | PG28 |
+|---|---:|---:|
+| Graph refinement and rewrites | 63 | 76 |
+| Code table, ABI gate, copy edge, descriptor or hash and precompile blocks | 358 | 259 |
+| Local symbolic transitions and branch evidence | 244 | 229 |
+| Restore, phase, carried bound, packed hash and staging | 22 | 165 |
+| Final exits, saved prefix, capacities, copy and return | 11 | 4 |
+| Changed scalar condition and reversed operands | 2 | 2 |
+
+The first four rows took 24.5 s (1,333 MiB) and 27.4 s (1,340 MiB)
+under `negative.sh`. The final two files took 0.8 s (1,506 MiB) and
+0.9 s (1,486 MiB) across both targets. These are rejected local byte,
+instruction-table and certificate mutations. Some are embedded in the
+proof import closure. There is no claim of recompiling the entire
+verifier for every mutation. A trial that increased the final step
+budget by one still permitted the same halt. The negative test instead
+cuts execution short before the halt.
+
+### Regression gate
+
+From the repository root, with the exports above, the full watched pass
+used the default `HELDOUT` glob for arrays, draw, imt-do, rpow,
+sphincs-plain-row1, sphincs-plain and stark128. As in e-6d, the last
+directory lacks a check target. The local makefile supplies only that
+target and runs `cd e6e && ruby pureSuite.rb`.
+
+| Command after `perl "$D/watch.pl" LABEL` | Label | Seconds | Process / group MiB | Result |
+|---|---|---:|---:|---|
+| `make test` | endTest | 14.5 | 893 / 1,564 | 167 passed |
+| `make check CHECK_JOBS=2 LEAN_NUM_THREADS=3` | endCheck | 592.5 | 3,050 / 9,541 | passed |
+| `make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3` | endRerun | 829.6 | 2,207 / 3,525 | byte-identical against staged artifacts |
+| `make heldout LEAN_NUM_THREADS=3` with `MAKEFILES="$H/Heldout.mk"` before `perl` | endHeld | 163.6 | 3,006 / 4,979 | passed |
+
+The full pass preceded the last Lean proof and module assembly edits.
+The Rust compiler and artifacts stayed fixed. After those edits,
+`bash "$D/modulesCheck"` verified the two generated compact modules
+in 1.9 and 2.3 s (peak 1,752 MiB), and `bash "$D/genBuf"` followed
+by `cmp` against both files in `tests/array/formal/Arr` confirmed exact
+regeneration. `perl "$D/watch.pl" arrayFinalCheck make -C tests/array check CHECK_JOBS=2 LEAN_NUM_THREADS=3`
+passed in 69.3 s (1,738 / 1,805 MiB). It checked 158 negative
+examples in `RelocationTamper.lean` and the compact differential
+(`make -C tests/array compact`), 1,000/1,000 calls, 237 vs 424 B,
+5,122 vs 4,848 mean gas, 1.057×. The compact runtime still loses on gas.
+
+`git diff --numstat a8c0c1a HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+is empty. The proofs added no new trusted primitive.
 
 ## The first design, as it was written
 

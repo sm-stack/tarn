@@ -2268,8 +2268,8 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
 
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
-def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
-    MetaM Expr := do
+private def readWithFrames (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
+    MetaM (Expr × Array (Name × Array Bool × Array Bool × Expr)) := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
     modify fun s => { s with placed := placed, place := place, may := kind == .may, arr := arr }
@@ -2305,7 +2305,12 @@ def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #
       unless c < m do
         throwError "the reader cannot read a loop: its state holds the number {c}, which is not below the modulus {m}"
     return mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``Nat) (mkConst ``Prog) (mkRawNatLit m) prog
-  read.run' {}
+  let (prog, st) ← read.run {}
+  return (prog, st.afns)
+
+def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
+    MetaM Expr := do
+  return (← readWithFrames name placed place arr lower).1
 
 elab "reify% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f)
@@ -2448,6 +2453,7 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
       if [`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
+    if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c then continue
     inline := inline.insert c
     todo := todo ++ info.value.getUsedConstants
   let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
@@ -2649,7 +2655,12 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       let eq := mkAppN (mkConst ``constBind) #[src.getArg! 2,src.getArg! 3,src.getArg! 4,a.appArg!,src.appArg!,← mkEqRefl a]
       return ← mkEqTrans (← linkPure lhs (mkApp src.appArg! a.appArg!).headBeta) (← mkEqSymm eq)
   if src.isAppOfArity ``Bind.bind 6 && ((src.getArg! 4).isAppOf ``Pure.pure || (src.getArg! 4).isAppOf ``Except.ok) then
-    return ← linkPure lhs (mkApp src.appArg! (src.getArg! 4).appArg!).headBeta
+    let a := (src.getArg! 4).appArg!
+    let pr ← linkPure lhs (mkApp src.appArg! a).headBeta
+    if adder.scalarFrames.get (← getOptions) then
+      let eq := mkAppN (mkConst ``constBind) #[src.getArg! 2,src.getArg! 3,src.getArg! 4,a,src.appArg!,← mkEqRefl (src.getArg! 4)]
+      return ← mkEqTrans pr (← mkEqSymm eq)
+    return pr
   if src.isAppOfArity ``_root_.ite 5 && !(src.getArg! 1).hasFVar then
     let d ← whnf (src.getArg! 2)
     if d.isAppOf ``isTrue || d.isAppOf ``isFalse then
@@ -2666,7 +2677,12 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
   if a.isAppOfArity ``Ap.run 9 then
     let args := a.getAppArgs
     let op := args[3]!
+    let frames := adder.scalarFrames.get (← getOptions)
     let eqn := match op.getAppFn.constName? with
+      -- A return may immediately enter another frame. Expose the
+      -- continuation before reducing its bind or the kernel can try
+      -- to evaluate the entire suffix while comparing the two sides.
+      | some ``Ap.ret => if frames then some ``Ap.run.eq_1 else none
       | some ``Ap.word => some ``Ap.run.eq_2
       | some ``Ap.arr => some ``Ap.run.eq_3
       | some ``Ap.join => some ``Ap.run.eq_6
@@ -2679,10 +2695,17 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       -- A retained straight-line helper can reduce to ok before the next
       -- source loop. Stop at loopExc so a recursive callee stays symbolic.
       if op.isAppOf ``Ap.call && next.isAppOf ``Except.bind then
-        let call ← withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (whnf next.appFn!.appArg!)
+        let call ← if adder.scalarFrames.get (← getOptions) then do
+          let .ok call := Lean.Kernel.whnf (← getEnv) (← getLCtx) next.appFn!.appArg! | throwError "failed to reduce call"
+          pure call
+        else withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (whnf next.appFn!.appArg!)
         if call.isAppOf ``Except.ok then
           let step := (mkApp next.appArg! call.appArg!).headBeta
-          return ← mkEqTrans h (← linkPure step src)
+          let rest ← linkPure step src
+          if adder.scalarFrames.get (← getOptions) then
+            let bind := mkAppN (mkConst ``constBind) #[next.getArg! 1,next.getArg! 2,next.appFn!.appArg!,call.appArg!,next.appArg!,← mkEqRefl call]
+            return ← mkEqTrans h (← mkEqTrans bind rest)
+          return ← mkEqTrans h rest
       return ← mkEqTrans h (← linkPure next src)
   let b ← view lhs
   if b.isAppOfArity ``_root_.ite 5 && (!src.isAppOfArity ``_root_.ite 5 ||
@@ -2703,6 +2726,11 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
   unless b.isAppOf ``Except.bind do
     return ← mkEqRefl src
   let run := b.appFn!.appArg!
+  if !run.isAppOfArity ``loopExc 5 && adder.scalarFrames.get (← getOptions) then
+    if let .ok res := Lean.Kernel.whnf (← getEnv) (← getLCtx) run then
+      if res.isAppOf ``Except.ok then
+        let bind := mkAppN (mkConst ``constBind) #[b.getArg! 1,b.getArg! 2,run,res.appArg!,b.appArg!,← mkEqRefl res]
+        return ← mkEqTrans bind (← linkPure (mkApp b.appArg! res.appArg!).headBeta src)
   unless run.isAppOfArity ``loopExc 5 do return ← mkEqRefl src
   let matchArgs (n s : Expr) := do
     pure <| mkAppN (mkConst ``loopParams) #[run.getArg! 1,b.getArg! 2,run.getArg! 2,b.appArg!,
@@ -2746,6 +2774,7 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
         return .done (mkApp3 e.appFn!.appFn!.appFn! dec (e.getArg! 3) e.appArg!)
       return .done e)
     let pr ← linkPure rest body
+    let pr ← if adder.scalarFrames.get (← getOptions) then cutLink (← mkEq rest body) pr else pure pr
     return (← mkLambdaFVars #[x] body, ← mkLambdaFVars #[x] pr)
   let h ← matchArgs (loop.getArg! 2) (mkApp enc loop.appArg!)
   let bind := (← inferType h).appArg!
@@ -3154,13 +3183,53 @@ elab "schedule_eq " n:ident " : " t:term : command => do
       return (type,← mkLambdaFVars xs pf)
   if let some ex ← liftCoreM <| addWithin (.thmDecl { name := (← getCurrNamespace) ++ n.getId, levelParams := [], type, value }) then throw ex
 
+/-- Match the word arguments of a retained helper, including the
+    interpreter’s zero default for a missing argument. -/
+def withArg (ws : List Nat) (k : Nat → List Nat → May Nat) : May Nat :=
+  match ws with
+  | [] => k 0 []
+  | x :: xs => k x xs
+
+def frame (F : AFns) (i : Nat) (f : List Nat → May Nat) : AFns :=
+  fun j ks ws as_ =>
+    if Nat.beq j i then
+      match ks with
+      | [false] => f ws
+      | ks => F j ks ws as_
+    else F j ks ws as_
+
+private partial def expandFrame (e : Expr) : MetaM Expr := do
+  if e.isAppOf ``afnsOf then return e
+  let some x ← unfoldDefinition? e | return e
+  unless x.isAppOfArity ``frame 3 do return e
+  return mkApp3 x.getAppFn (← expandFrame (x.getArg! 0)) (x.getArg! 1) x.appArg!
+
+/-- Check the caller with scalar implementations abstracted. Each
+    replacement has its own proof against the actual function table.
+    Reinstantiation happens only after the caller equation checks. -/
+private def abstractFrames (x src : Expr) : MetaM Expr := do
+  if !(adder.scalarFrames.get (← getOptions)) then return ← linkPure x src
+  let fs ← expandFrame (x.getArg! 2)
+  let env ← getEnv
+  let cs := fs.getUsedConstants.filter (plainFn.hasTag env ·)
+  let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
+  withLocalDeclsD params fun xs => do
+    let sub := fun (e : Expr) => e.replace fun t => do
+      let c ← t.constName?
+      xs[cs.idxOf c]?
+    let lhs := mkAppN x.getAppFn (x.getAppArgs.set! 2 (sub fs))
+    let rhs := sub src
+    let pr ← linkPure lhs rhs
+    let th ← cutLink (← mkEq lhs rhs) pr
+    return th.replaceFVars xs (cs.map (mkConst ·))
+
 def linkId (lhs rhs : Expr) : MetaM Expr := do
   let proof ← inlineLink rhs
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
   unless src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option do return proof
   let x := mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 (← whnf (lhs.getArg! 3)))
-  let pr ← linkPure x src
+  let pr ← abstractFrames x src
 
   let eq ← withLocalDeclD `body (mkConst ``Ap) fun p => do
     let f ← mkLambdaFVars #[p] (mkAppN lhs.getAppFn (lhs.getAppArgs.set! 3 p))
@@ -3185,7 +3254,7 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
       return (type, ← mkLambdaFVars xs (mkApp2 (mkConst ``Eq.refl [← getLevel α]) α lhs),
         array, kept, array || lhs.isAppOf ``Dp.run || lhs.isAppOf ``Prog.den || lhs.isAppOf ``Prog.out)
   let name := (← getCurrNamespace) ++ n.getId
-  if !array || kept then
+  if !array || (kept && !adder.scalarFrames.get (← getOptions)) then
     let saved ← get
     let some ex ← liftCoreM <| addWithin (.thmDecl { name, levelParams := [], type, value }) | return
     unless supported do throw ex
@@ -3483,6 +3552,33 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
     return (false, met)
   return (go name #[name]).1
 
+theorem frame_eq (F : AFns) (i : Nat) (f : List Nat → May Nat)
+    (hf : ∀ ws as_, F i [false] ws as_ = f ws) : frame F i f = F := by
+  funext j ks ws as_
+  unfold frame
+  split
+  · rename_i he
+    cases Nat.eq_of_beq_eq_true he
+    cases ks with
+    | nil => rfl
+    | cons k ks =>
+      cases k <;> cases ks <;> first | rfl | exact (hf ws as_).symm
+  · rfl
+
+private def closeFrame (g : MVarId) (ws : FVarId) : Nat → MetaM Unit
+  | 0 => g.withContext do
+    let some (_,_,rhs) := (← g.getType).eq? | throwError "expected frame equation"
+    g.assign (← mkEqRefl rhs)
+  | k+1 => g.withContext do
+    for sub in ← g.cases ws do
+      if sub.fields.isEmpty then closeFrame sub.mvarId ws 0
+      else closeFrame sub.mvarId sub.fields.back!.fvarId! k
+
+elab "frame_refl " arity:num : tactic => do
+  let (xs,g) ← (← Tactic.getMainGoal).introN 2
+  closeFrame g xs[0]! arity.getNat
+  Tactic.replaceMainGoal []
+
 /-- Declares, for a function `name` that keeps arrays, what the module's
     header lists of one, under `as` where given: `read`, `fns`, `body`,
     `link`, `kernel`, `checked` and `outcome`. With `say`, a function
@@ -3522,6 +3618,34 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   let modulus ← liftTermElabM do
     unsafe evalExpr Nat (mkConst ``Nat) (mkProj ``Prod 0 (mkConst (shown ++ `read)))
   let m := Syntax.mkNumLit (toString modulus)
+  let actual ← `((Adder.afnsOf $m $cd $fns 0 Adder.noAFns))
+  let mut impl := actual
+  let mut eqImpl ← `(rfl)
+  if adder.scalarFrames.get (← getOptions) then
+    let (_,frames) ← liftTermElabM <| readWithFrames name (arr := true)
+    for i in [:frames.size] do
+      let (c,pk,rk,_) := frames[i]!
+      if pk.contains true || rk != #[false] then continue
+      let ok ← liftTermElabM <| forallTelescope (← getConstInfo c).type fun xs t =>
+        pure (xs.size == pk.size && t.isConstOf ``Nat)
+      unless ok do continue
+      let helper := mkIdent (`_root_ ++ c)
+      let ws := mkIdent `ws
+      let terms := (Array.range pk.size).map fun k => mkIdent (Name.mkSimple s!"arg{k}")
+      let mut acc ← `((Except.ok ($helper $terms*)))
+      for a in terms.reverse do
+        acc ← `((Adder.Read.withArg $ws (fun $a $ws => $acc)))
+      let v ← `((fun $ws : List Nat => $acc))
+      let index := quote i
+      let sym := part (Name.mkSimple s!"frame{i}")
+      let lemma := part (Name.mkSimple s!"frameEq{i}")
+      elabCommand (← `(def $sym ($cd : Adder.Call) : Adder.AFns := Adder.Read.frame $impl $index $v))
+      let arity := Syntax.mkNumLit (toString pk.size)
+      elabCommand (← `(theorem $lemma ($cd : Adder.Call) : $sym $cd = $actual := by
+        exact (Adder.Read.frame_eq $impl $index $v (by frame_refl $arity)).trans $eqImpl))
+      if (← get).messages.hasErrors then return
+      impl ← `(($sym $cd))
+      eqImpl ← `(($lemma $cd))
   -- What the compiler of `DoArr.lean` refuses, said once.
   let passes ← liftTermElabM do
     unsafe evalExpr Bool (mkConst ``Bool)
@@ -3535,7 +3659,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     set_option maxHeartbeats 5000000 in kernel_rfl $link : ∀ $cd : Adder.Call,
-      Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+      Adder.Ap.run $m $cd $impl $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
         (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0)) = $value))
   if (← get).messages.hasErrors then return
   let eq := part `scheduled
@@ -3547,7 +3671,10 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
         Adder.Ap.run $m $cd (Adder.afnsOf $m $cd $fns 0 Adder.noAFns) $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
           (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))))
   if (← get).messages.hasErrors then return
-  let same ← if changed then `(($eq $cd).trans ($link $cd)) else `($link $cd)
+  let linked ← if impl == actual then `(($link $cd)) else
+    `((Eq.trans (congrArg (fun F => Adder.Ap.run $m $cd F $raw Adder.Trie.nil Adder.Trie.nil 0 (List Nat)
+        (fun vals c _ => Except.ok (Adder.wds $m $cd vals c 0))) (Eq.symm $eqImpl)) ($link $cd)))
+  let same ← if changed then `(($eq $cd).trans $linked) else pure linked
   let tied ← `((Adder.arr_plain $m $cd $fns $body $checked).trans (congrArg Adder.Outcome.of $same))
   let what := part `outcome
   match say with

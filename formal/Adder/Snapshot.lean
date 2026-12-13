@@ -66,7 +66,7 @@ theorem back (hc : CtxOk g c) (hq : Back cd c.code Q) {p : Nat} (ok : check c p 
     rw [Nat.mod_eq_of_lt hs]
     exact WordCopy.back hc hq loop n src dst d _ m hs hd shift endp
 
-private theorem readNth (m : Nat → Nat) (n base i : Nat) (h : i < n) :
+theorem readNth (m : Nat → Nat) (n base i : Nat) (h : i < n) :
     nth (readWords m base n) i = loadWord m (base + 32*i) := by
   induction n generalizing i base with
   | zero => omega

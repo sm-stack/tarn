@@ -1003,14 +1003,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         let base = if g.nodes[value as usize] == FNode::Num(U256::ZERO) {
                             u.made(FNode::Reserve(header, n), Why::Plain)
                         } else {
-                            // Seed the header and copy one word ahead. The
-                            // forward loop reads each word it just stored.
-                            let seed = u.word(FNode::MStore(header, u.to[value as usize], header));
-                            let stride = u.word(FNode::Num(U256::from(32)));
-                            let dest = u.word(FNode::WAdd(seed, stride));
-                            let payload = u.word(FNode::MemCopy(seed, size, dest));
-                            let ready = u.word(FNode::After(header, payload));
-                            u.word(FNode::MStore(ready, n, payload))
+                            u.made(FNode::Fill(header, n, u.to[value as usize]), Why::Plain)
                         };
                         scratch = Some(u.made(FNode::WAdd(base, size), Why::Plain));
                         base
@@ -1214,35 +1207,39 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 FNode::HashArr(a, start, count, width) => {
                     u.live(a, "a hash")?;
                     let whole = g.nodes[start as usize] == FNode::Num(U256::ZERO) && u.to[count as usize] == u.len[a as usize];
-                    let mut base = u.to[a as usize];
-                    let bytes = if whole && width == 32 {
-                        u.sized(a)
+                    if !whole && width == 32 && g.nodes[start as usize] == FNode::Num(U256::ZERO) {
+                        u.made(FNode::HashPrefix(u.to[a as usize], u.len[a as usize], u.to[count as usize]), Why::Hash(id as u32))
                     } else {
-                        // drop(start).take(count) saturates twice. No memory
-                        // is observed past the end even for a huge start.
-                        let len = u.len[a as usize];
-                        let from = u.to[start as usize];
-                        let mut min = |x, y| {
-                            let lt = u.word(FNode::Lt(x, y));
-                            u.word(FNode::Ite(lt, x, y))
+                        let mut base = u.to[a as usize];
+                        let bytes = if whole && width == 32 {
+                            u.sized(a)
+                        } else {
+                            // drop(start).take(count) saturates twice. No memory
+                            // is observed past the end even for a huge start.
+                            let len = u.len[a as usize];
+                            let from = u.to[start as usize];
+                            let mut min = |x, y| {
+                                let lt = u.word(FNode::Lt(x, y));
+                                u.word(FNode::Ite(lt, x, y))
+                            };
+                            let first = min(from, len);
+                            let avail = u.word(FNode::WSub(len, first));
+                            let take = u.to[count as usize];
+                            let lt = u.word(FNode::Lt(take, avail));
+                            let used = u.word(FNode::Ite(lt, take, avail));
+                            let off = u.times32(first, Why::Plain);
+                            base = u.word(FNode::WAdd(base, off));
+                            let w = width.min(32) as u8;
+                            let unit = u.word(FNode::Num(U256::from(w)));
+                            let bytes = u.word(FNode::WMul(unit, used));
+                            if (1..32).contains(&w) {
+                                let dst = u.scratch(&mut scratch)?;
+                                base = u.word(FNode::PackLow(base, bytes, dst, w));
+                            }
+                            bytes
                         };
-                        let first = min(from, len);
-                        let avail = u.word(FNode::WSub(len, first));
-                        let take = u.to[count as usize];
-                        let lt = u.word(FNode::Lt(take, avail));
-                        let used = u.word(FNode::Ite(lt, take, avail));
-                        let off = u.times32(first, Why::Plain);
-                        base = u.word(FNode::WAdd(base, off));
-                        let w = width.min(32) as u8;
-                        let unit = u.word(FNode::Num(U256::from(w)));
-                        let bytes = u.word(FNode::WMul(unit, used));
-                        if (1..32).contains(&w) {
-                            let dst = u.scratch(&mut scratch)?;
-                            base = u.word(FNode::PackLow(base, bytes, dst, w));
-                        }
-                        bytes
-                    };
-                    u.made(FNode::HashMem(base, bytes), Why::Hash(id as u32))
+                        u.made(FNode::HashMem(base, bytes), Why::Hash(id as u32))
+                    }
                 }
                 FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
                     let spec = &g.loops[l as usize];

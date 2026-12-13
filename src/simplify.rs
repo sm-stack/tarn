@@ -240,7 +240,11 @@ fn snapshot(g: &mut FGraph, mut a: u32, detach_param: bool) -> Option<u32> {
             // introduce a heap dependency on the early-exit path.
             AVar(_) if !detach_param => return None,
             ALoop(..) | ASet(..) | ACopy(..) | AVar(..) => {
-                let count = g.node(ALen(original));
+                // Keep this observation at the copy site. An interned length
+                // can precede an intervening pass-through loop, so tidy
+                // would rename only the source of the copy at that loop.
+                let count = g.nodes.len() as u32;
+                g.nodes.push(ALen(original));
                 let zero = g.node(Num(U256::ZERO));
                 let one = g.node(Num(U256::from(1)));
                 let dest = g.node(ANew(count, zero));
@@ -261,6 +265,20 @@ fn fixed_choice(g: &mut FGraph, c: u32, yes: u32, no: u32) -> Option<u32> {
     let ANew(k, _) = g.nodes[a as usize] else { return None };
     let side = if literal(g, k)?.is_zero() { yes } else { no };
     Some(g.node(AIte(c, side, side)))
+}
+
+/// Distribute a choice through two stores at the same index. The
+/// earlier store may have detached a live version with a true AIte.
+/// Only discard that allocation when its source is exactly the other
+/// base. The rewrite certificate checks both stores and the scalar mux.
+fn select_store(g: &mut FGraph, c: u32, x: u32, y: u32) -> Option<u32> {
+    let (ASet(a, i, v), ASet(b, j, w)) = (g.nodes[x as usize], g.nodes[y as usize]) else { return None };
+    if i != j { return None; }
+    let copied = |u: u32, base: u32| matches!(g.nodes[u as usize],
+        AIte(t, src, _) if src == base && literal(g, t) == Some(U256::from(1)));
+    let base = if a == b || copied(b, a) { a } else if copied(a, b) { b } else { return None };
+    let value = g.ite(c, v, w);
+    Some(g.node(ASet(base, i, value)))
 }
 
 fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>]) -> Vec<u32> {
@@ -324,7 +342,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
                 | WAdd(..) | WSub(..) | WMul(..) | And(..) | Or(..) | Xor(..)
                 | WAddMod(..) | WMulMod(..) | WMod(..) | ShlBy(..) | ShrBy(..)));
         let version = match (node, mapped) {
-            (_, AIte(c, x, y)) if x != y => fixed_choice(&mut g, c, x, y),
+            (_, AIte(c, x, y)) if x != y => fixed_choice(&mut g, c, x, y).or_else(|| select_store(&mut g, c, x, y)),
             (ASet(old, ..), ASet(a, i, v)) if last[old as usize] > id => {
                 snapshot(&mut g, a, !writes.is_empty()).map(|b| g.node(ASet(b, i, v)))
             }
@@ -490,6 +508,25 @@ fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool) -> String {
 mod tests {
     use super::*;
     use crate::graph::parse;
+
+    #[test]
+    fn store_choice_only_merges_matching_snapshots() {
+        let mut p = parse("W 4\nU 0\nU 1\nanew 2 1\nW 36\nW 68\naset 3 1 4\naset 3 1 5\nO 0\n");
+        let g = &mut p.graph;
+        let other = g.node(ANew(2, 4));
+        let copy = g.node(AIte(2, 3, other));
+        let maybe = g.node(AIte(0, 3, other));
+        let detached = g.node(ASet(copy, 1, 4));
+        for yes in [6, detached] {
+            let result = select_store(g, 0, yes, 7).unwrap();
+            let ASet(3, 1, choice) = g.nodes[result as usize] else { panic!("wrong store") };
+            assert_eq!(g.nodes[choice as usize], Ite(0, 4, 5));
+        }
+        for store in [ASet(3, 2, 4), ASet(other, 1, 4), ASet(maybe, 1, 4)] {
+            let bad = g.node(store);
+            assert_eq!(select_store(g, 0, bad, 7), None);
+        }
+    }
 
     #[test]
     fn literal_size_and_reads_fold_without_truncating_large_indices() {

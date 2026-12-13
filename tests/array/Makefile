@@ -205,7 +205,7 @@ regen: tools
 proofs:
 	$(MAKE) -C $(ROOT) lean
 	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize
-	cd formal && $(GEN) compact relocation Arr.CompactArtifact ../artifacts/compact.hex Arr/CompactLayout.lean
+	cd formal && $(GEN) compact buffer Arr.CompactArtifact Arr.CompactLayout ../artifacts/compact.hex ../artifacts/compact.plan Arr/CompactLayout.lean Arr/CompactArtifact.lean
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.

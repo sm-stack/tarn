@@ -1,4 +1,4 @@
-MAP 0 0 1 2 3 4 5 6 7 8 9 13 14 9 5 15 16 5 17
+MAP 0 0 1 2 3 4 5 6 7 8 9 14 15 9 5 16 17 5 18
 W 4
 W 36
 W 68
@@ -9,14 +9,15 @@ anew 4 5
 alen 6
 XL 0 7 a 0 0 7 | 6
 alen 8
+alen 8
 U 1
-anew 9 5
-aite 10 8 11
-XL 1 9 a 0 9 | 12
-aset 13 2 1
+anew 10 5
+aite 11 8 12
+XL 1 9 a 0 9 | 13
+aset 14 2 1
 harr 8 5 9 32
-alen 14
-harr 14 5 16 32
+alen 15
+harr 15 5 17 32
 O
 MAP 1 0 1 2 3 4 5 6 7 8 9
 WV 0

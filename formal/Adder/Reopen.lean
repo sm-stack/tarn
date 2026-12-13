@@ -56,7 +56,7 @@ private theorem words (m : Memory) (xs : List Nat) (p : Nat)
 
 /-- The next head uses these exact array node IDs. Its bases are
     supplied by the layout, never inferred from unchecked pointers. -/
-theorem reopen {ids : List Nat} {xs : List (List Nat)}
+theorem reopenPayloads {ids : List Nat} {xs : List (List Nat)}
     (base : env.base 0 = lo) (low : 32 ≤ lo)
     (adj : ∀ i, env.base (i+1) = env.base i + 32 * env.cap i)
     (few : j + 2 * ids.length < 2^64)
@@ -64,7 +64,7 @@ theorem reopen {ids : List Nat} {xs : List (List Nat)}
     (bounded : ∀ a ∈ xs, a.length < 2^32)
     (sizes : Shape env j xs)
     (values : ids.map (aden μ cd L env g) = xs)
-    (data : Holds m (pointers (env.base j) xs) xs)
+    (data : Payloads m (pointers (env.base j) xs) xs)
     (tail : ∀ k, 2*W ≤ k → m k = 0) :
     MemOk μ cd L env g (segments lo j ids) m ∧ RegsOk μ cd L env g (segments lo j ids) m := by
   induction ids generalizing j xs with
@@ -98,7 +98,7 @@ theorem reopen {ids : List Nat} {xs : List (List Nat)}
         rw [adj (j+1),Nat.mul_add _ (j+2) 1]
         have := fit.fits
         omega
-      have rest : Holds m (pointers (env.base (j+2)) xs) xs := by rw [next]; exact data.2
+      have rest : Payloads m (pointers (env.base (j+2)) xs) xs := by rw [next]; exact data.2
       obtain ⟨mem,regs⟩ := ih (j := j+2) (by omega) later
         (fun b h => bounded b (.tail _ h)) more values.2 rest
       refine ⟨memOk_region mem (fun _ _ => rfl),⟨?_,?_,?_⟩⟩
@@ -115,7 +115,7 @@ theorem reopen {ids : List Nat} {xs : List (List Nat)}
           intro cell hc
           cases hc
           have body : readWords m (env.base j + 32) x.length = x :=
-            (List.cons.inj data.1).2
+            data.1
           simp only [Cell.read,values.1,len,here]
           exact ⟨trivial,words m _ _ body⟩
       · intro w k l h p
@@ -123,6 +123,19 @@ theorem reopen {ids : List Nat} {xs : List (List Nat)}
         · cases p; exact fit
         · exact regs.fit _ _ _ hw p
       · exact fun F hF => regs.fresh F (fun w hw => hF w (.tail _ hw))
+
+theorem reopen {ids : List Nat} {xs : List (List Nat)}
+    (base : env.base 0 = lo) (low : 32 ≤ lo)
+    (adj : ∀ i, env.base (i+1) = env.base i + 32 * env.cap i)
+    (few : j + 2 * ids.length < 2^64)
+    (fits : env.base j < 2^64 * (j+1))
+    (bounded : ∀ a ∈ xs, a.length < 2^32)
+    (sizes : Shape env j xs)
+    (values : ids.map (aden μ cd L env g) = xs)
+    (data : Holds m (pointers (env.base j) xs) xs)
+    (tail : ∀ k, 2*W ≤ k → m k = 0) :
+    MemOk μ cd L env g (segments lo j ids) m ∧ RegsOk μ cd L env g (segments lo j ids) m :=
+  reopenPayloads base low adj few fits bounded sizes values data.payloads tail
 
 theorem Moves.suffix {dst : Nat} {xs : List (List Nat)}
     (h : Moves floor m t dst ps xs) (i : Nat) (hi : floor ≤ i) (ge : dst + size xs ≤ i) :
@@ -132,6 +145,93 @@ theorem Moves.suffix {dst : Nat} {xs : List (List Nat)}
   | cons one rest ih =>
     rw [size] at ge
     exact (ih (by omega)).trans (one.frame i hi (.inr (by unfold width at ge; omega)))
+
+/-- Turn-local spill traffic may be interleaved with copies. Relate a
+    concrete copy to the batch while allowing low stores on either side. -/
+theorem Transfer.withScratch {old pre post new : Memory} {p d n : Nat}
+    (dst : floor ≤ d) (down : d ≤ p)
+    (before : ∀ k, floor ≤ k → pre k = old k)
+    (copy : post = move (n+1) p d pre)
+    (after : ∀ k, floor ≤ k → new k = post k) :
+    Transfer floor old new p d n := by
+  subst post
+  refine ⟨?_, fun k hi ho => (after k hi).trans ((outside _ _ _ _ ho).trans (before k hi))⟩
+  refine (unchanged _ _ (fun k hk _ => after k (by omega))).trans ?_
+  exact (copied _ _ _ _ (.inl down)).trans (unchanged _ _ (fun k hk _ => before k (by omega)))
+
+/-- Read a moving suffix out of an ordinary checked frame. Each pair
+    names the header region and the array node in the following region.
+    Skipping dead allocations is safe, reordering live sources is not. -/
+def sources (ws : List Seg) (lo : Nat) : Nat → List (Nat × Nat) → Bool
+  | _, [] => true
+  | j, (k,a)::rest =>
+    decide (j ≤ k ∧ regionAt (k+1) ws 0 = some (lo,.arr a)) && sources ws lo (k+2) rest
+
+/-- A well ordered source list supplies both obligations of a downward
+    pack directly from RegsOk. Header *capacity* comes from the layout,
+    with no assumption about the header's bytes. -/
+theorem sources_ok {ws : List Seg} {xs : List (Nat × Nat)}
+    (ok : sources ws lo j xs = true) (hr : RegsOk μ cd L env g ws m)
+    (headers : ∀ x ∈ xs, env.cap x.1 = 1) {dst : Nat} (start : dst ≤ env.base j) :
+    let ps := xs.map fun x => env.base x.1
+    let ys := xs.map fun x => aden μ cd L env g x.2
+    downward dst ps ys = true ∧ Payloads m ps ys ∧ ∀ a ∈ ys, a.length < 2^32 := by
+  induction xs generalizing j dst with
+  | nil => exact ⟨rfl,trivial,by simp⟩
+  | cons x xs ih =>
+    obtain ⟨k,a⟩ := x
+    simp only [sources,Bool.and_eq_true,decide_eq_true_eq] at ok
+    obtain ⟨⟨le,arr⟩,rest⟩ := ok
+    obtain ⟨w,hw,place,_⟩ := regionAt_mem _ _ _ _ _ arr
+    have fit := hr.fit _ _ _ hw place
+    have head : env.cap k = 1 := headers (k,a) (by simp)
+    have base : env.base (k+1) = env.base k + 32 := by rw [fit.adj,head,Nat.mul_one]
+    obtain ⟨cap,read⟩ := hr.holds _ _ _ arr a rfl
+    let y := aden μ cd L env g a
+    have atEnd : env.base k + width y = env.base (k+2) := by
+      rw [fit.adj (k+1),base,← cap]
+      unfold width y
+      omega
+    have lo' : dst ≤ env.base k := by
+      rcases Nat.eq_or_lt_of_le le with rfl|lt
+      · exact start
+      · have := base_apart fit.adj lt
+        omega
+    have room := fit.fitsW
+    rw [← fit.adj] at room
+    obtain ⟨ord,live,small⟩ := ih rest (fun z hz => headers z (List.mem_cons_of_mem _ hz))
+      (Nat.le_trans (Nat.add_le_add_right lo' (width y)) (Nat.le_of_eq atEnd))
+    dsimp only [List.map]
+    refine ⟨Bool.and_eq_true_iff.mpr ⟨decide_eq_true ⟨lo',atEnd ▸ room⟩,ord⟩,⟨?_,live⟩,?_⟩
+    · apply readWords_eq
+      rw [← base,cap]
+      exact read
+    · intro z hz
+      rcases List.mem_cons.mp hz with rfl|h
+      · exact cap.symm ▸ fit.small
+      · exact small _ h
+
+/-- Recover the live part of a packed suffix at any region index.
+    Return the preserved prefix separately so that a loop can retain
+    immutable inputs and parked columns below its moving suffix. -/
+theorem Moves.reopenSuffix {ids : List Nat} {xs : List (List Nat)}
+    (batch : Moves floor m u (env.base j) ps xs)
+    (ok : downward (env.base j) ps xs = true)
+    (data : Payloads m ps xs) (base : env.base 0 = lo) (low : 32 ≤ lo)
+    (adj : ∀ i, env.base (i+1) = env.base i + 32 * env.cap i)
+    (few : j + 2 * ids.length < 2^64) (fits : env.base j < 2^64 * (j+1))
+    (bounded : ∀ a ∈ xs, a.length < 2^32)
+    (sizes : Shape env j xs) (values : ids.map (aden μ cd L env g) = xs)
+    (reserved : 544 ≤ floor) (start : floor ≤ env.base j)
+    (room : env.base j < W) (tail : ∀ k, 2*W ≤ k → m k = 0) :
+    MemOk μ cd L env g (segments lo j ids) u ∧ RegsOk μ cd L env g (segments lo j ids) u ∧
+    (∀ k, floor ≤ k → k < env.base j → u k = m k) := by
+  have limit := (downward_safe ok (Nat.le_trans reserved start) room).2
+  have clean : ∀ k, 2*W ≤ k → u k = 0 :=
+    fun k h => (batch.suffix k (by omega) (by omega)).trans (tail k h)
+  obtain ⟨mem,regs⟩ := reopenPayloads base low adj few fits bounded sizes values
+    (batch.payloads ok start data) clean
+  exact ⟨mem,regs,batch.prefix⟩
 
 /-- Re-establish the region checker at a loop head after both transfers.
     The stack must already describe the new layout. No stale memory

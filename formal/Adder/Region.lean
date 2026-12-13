@@ -1172,6 +1172,9 @@ def coverOk (head : List Seg) (w : Seg) : Bool :=
     head.any fun h =>
       match h.place with
       | .region j' _ => Nat.beq j' j
+      -- A dirty interval covering all word addresses also accounts
+      -- for the writes of a dead payload, including masked stores.
+      | .gone 0 => decide (W ≤ h.len)
       | _ => false
   | _ => false
 
@@ -1271,7 +1274,7 @@ theorem segView_region {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back
   · cases h
 
 theorem cover_sub {env env' : Env} (hb : env'.base = env.base) (hcp : env'.cap = env.cap) {head : List Seg}
-    {w : Seg} (h : coverOk head w = true) {k : Nat} (hk : w.covers env k) :
+    {w : Seg} (fit : ∀ j lo, w.place = .region j lo → Fit env j lo) (h : coverOk head w = true) {k : Nat} (hk : w.covers env k) :
     ∃ w', w' ∈ head ∧ w'.covers env' k := by
   have lits : ∀ off, head.any (reachOk off w.len) = true → off ≤ k ∧ k < off + w.len →
       ∃ w', w' ∈ head ∧ w'.covers env' k := fun off hany hin => by
@@ -1308,11 +1311,23 @@ theorem cover_sub {env env' : Env} (hb : env'.base = env.base) (hcp : env'.cap =
     simp only [Seg.covers, hp] at hk
     obtain ⟨x, hx, hrx⟩ := List.any_eq_true.mp h
     refine ⟨x, hx, ?_⟩
-    cases hxp : x.place <;> simp only [hxp] at hrx <;> first | cases hrx | skip
-    have e := Nat.eq_of_beq_eq_true hrx
-    subst e
-    simp only [Seg.covers, hxp, hb, hcp]
-    exact hk
+    cases hxp : x.place with
+    | region i l =>
+      simp only [hxp] at hrx
+      have e := Nat.eq_of_beq_eq_true hrx
+      subst e
+      simp only [Seg.covers, hxp, hb, hcp]
+      exact hk
+    | gone off =>
+      cases off with
+      | zero =>
+        simp only [hxp,decide_eq_true_eq] at hrx
+        simp only [Seg.covers, hxp, Nat.zero_add]
+        refine ⟨Nat.zero_le _, Nat.lt_of_lt_of_le ?_ hrx⟩
+        exact hk.elim (fun lt => Nat.lt_trans lt (by decide : 32 < W))
+          (fun h => Nat.lt_trans h.2 (fit j lo hp).fitsW)
+      | succ => simp [hxp] at hrx
+    | _ => simp [hxp] at hrx
   | past n off lo => simp [hp] at h
   | «when» b v off => simp [hp] at h
 
@@ -1362,7 +1377,7 @@ theorem view_ok {frame : RegionFrame} {μ' : Nat} {cd : Call} {L L' : Loops} {en
     obtain ⟨wb, hwb, hwbp, _⟩ := regionAt_mem j back 0 lo tb hrb
     exact (hr.fit wb j lo hwb hwbp).view hb hcp
   · refine hr.fresh F (fun w hw q hq => ?_) k hle
-    obtain ⟨w', hw', hq'⟩ := cover_sub hb hcp (hbk w hw) hq
+    obtain ⟨w', hw', hq'⟩ := cover_sub hb hcp (fun i l => hr.fit w i l hw) (hbk w hw) hq
     exact hF w' hw' q hq'
 
 /-! ### The rules that join pieces, for a state with regions -/

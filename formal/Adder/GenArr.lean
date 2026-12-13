@@ -35,10 +35,15 @@ function that writes at an address it is given, an access with no test
 in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
 -/
+import Adder.Columns
+import Adder.GenHandoff
+import Adder.PackLow
 import Adder.Gen
 import Adder.Precompile
 import Adder.HeapRegion
+import Adder.Carried
 import Adder.Select
+import Adder.PrefixHash
 import Adder.Export
 import Adder.ArrLoop
 import Adder.RefineArr
@@ -480,8 +485,43 @@ structure View where
   ran : List (Nat × String) := []
   /-- Successful inner loops in this scope, before their arrays were renamed. -/
   prior : List (CState × String × String) := []
+  depth : Nat := 0
+  carried : Option (Nat × Nat × String) := none
+  parents : List (Ctx × String × List (CState × String × String)) := []
+  allocation : Option (Ctx × List Nat × List (CState × String × String)) := none
 
 def View.ok (v : View) : String := s!"{v.name}_ok"
+
+/-- A separately proved block can subsume several optimizer branches,
+    e.g. the saturating arithmetic before a packed hash. The cuts only
+    guide generation. The named theorem must take a Back proof and the
+    actual incoming AState and supply the outgoing AState to its
+    continuation, in the same environment, graph and deployed code. -/
+structure ForkBlock where
+  unit : Nat
+  condition : Nat
+  before : Nat
+  beforeWitnesses : Nat
+  moreForks : Nat
+  consumed : Nat
+  witnesses : Nat
+  input : CState
+  output : CState
+  lemmaName : Lean.Name
+
+def ForkBlock.resume (block : ForkBlock) (rest : Plan) : Except String Plan := do
+  let mut next := rest
+  for _ in [:block.moreForks] do
+    let .fork _ _ _ _ _ _ _ tail _ := next | throw "expected another branch in composite block"
+    next := tail
+  let cut (n : Nat) (w : List Nat) : Except String (Nat × List Nat) := do
+    unless block.consumed ≤ n && block.witnesses ≤ w.length do
+      throw "composite block crosses end of segment"
+    return (n - block.consumed, w.drop block.witnesses)
+  match next with
+  | .back n w => do let (m, ws) ← cut n w; return .back m ws
+  | .seg n w tail => do let (m, ws) ← cut n w; return .seg m ws tail
+  | _ => throw "expected a straight segment after composite block"
 
 structure Job where
   μ : Nat
@@ -509,6 +549,8 @@ structure Job where
   seeds : List (Nat × Nat)
   pool : List Nat
   heap : Bool
+  blocks : List ForkBlock := []
+  share : Bool := false
 
 /-- A constant pool is a hint. Every retained word must still have
     the same value in the symbolic memory of each predecessor. -/
@@ -518,11 +560,12 @@ def Job.poolWords (j : Job) (mem : List Seg) : List Seg :=
     | some (.lit x) => some (Seg.word off (.lit x))
     | _ => none
 
-/-- Only the persistent frame follows the interned literals. A local
-    spill above this window can be overwritten by a nested loop. -/
-def Job.inParkingWindow (j : Job) (off : Nat) : Bool :=
+/-- The compiler reserves another window for each nested emitter.
+    This only nominates slots. Each retained assertion is checked on
+    entry and on every incoming edge of the relevant head or join. -/
+def Job.inParkingWindow (j : Job) (depth off : Nat) : Bool :=
   let last := j.pool.foldl max 0
-  !j.pool.isEmpty && off > last && off ≤ last + 128 * 32
+  !j.pool.isEmpty && off > last && off ≤ last + (depth+1) * 128 * 32
 
 /-- Candidate words outside the hash scratch and constant pool. A loop
     may borrow an invariant from the caller's spill area. Check its tag
@@ -537,8 +580,25 @@ def Job.parked (j : Job) (mem : List Seg) (rename : Nat → Tag → Option Tag) 
     if let some t := rename off a then result := Seg.word off t :: result
   return result
 
+/-- In dynamic layouts the compiler also reserves a header for each
+    empty literal. Number those headers in graph order with the others. -/
+def heapAllocations (nodes : List Node) : List (Nat × Nat) :=
+  let zero := nodes.findIdx? (· == .num 0)
+  (indexed nodes).filterMap fun
+    | (.anew n _,r) => some (r,n)
+    | (.alit [],r) => zero.map (r,·)
+    | (.aite _ a b,_) => do
+      -- Reuse the empty branch as the zero initialization witness.
+      let .anew n _ ← nodes[a]? | none
+      let .loop .. ← nodes[b]? | none
+      return (a,n)
+    | _ => none
+
+def heapLengths (nodes : List Node) := (heapAllocations nodes).map Prod.snd
+
 def Job.top (j : Job) : View :=
-  { c := ⟨ofList j.k.nodes, j.k.nodes.length, j.table, j.stop, j.code, j.k.outs⟩, name := "ctx", id := 0,
+  let c : Ctx := ⟨ofList j.k.nodes, j.k.nodes.length, j.table, j.stop, j.code, j.k.outs⟩
+  { c, name := "ctx", id := 0, allocation := if j.heap then some (c,heapLengths j.k.nodes,[]) else none,
     nodes := j.k.nodes, body := none }
 
 def Job.inside (j : Job) (b : Nat) : Except String (View × Body) :=
@@ -1146,8 +1206,25 @@ def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) 
     (fun _ => claim false z.d []) (fun _ => ok false z.d [])
   return (u,nn,s!"h{i}",s!"Rom.lookup_to {v.ok} {qT} {link} lookup{i} {hf} {h} fun _ h{i} =>\n  ")
 
+def sharedGuard? (c : Ctx) (s t : CState) : Option (Nat × Nat × Nat × Nat × Nat) := do
+  let .inside x a none :: _ := s.tags | none
+  let .is p :: _ := t.tags | none
+  let .op .lt [_,n] ← c.node p | none
+  s.mem.findSome? fun seg => do
+    let .region r _ := seg.place | none
+    guard (WordCopy.guardView c r x a n p s t)
+    return (r,x,a,n,p)
+
 def lengthView (j : Job) (v : View) (s t : CState) (name h : String) : GenM (String × String) := do
   if s == t then return (name,h)
+  if let some (r,x,a,n,p) := sharedGuard? v.c s t then
+    let i ← fresh
+    let nn ← addState t
+    let claim := fun z => s!"WordCopy.guardView {v.name} {r} {x} {a} {n} {z} {name} {nn}"
+    addCheck s!"sharedGuard{i}" (claim p)
+    addMutant "sharedGuard" "a different comparison" (fun _ => claim (p+1))
+      (fun _ => WordCopy.guardView v.c r x a n (p+1) s t)
+    return (nn,s!"(WordCopy.guardView_ok {v.ok} sharedGuard{i} {h})")
   if WordCopy.entryOk v.c s t then
     let i ← fresh
     let nn ← addState t
@@ -1155,7 +1232,14 @@ def lengthView (j : Job) (v : View) (s t : CState) (name h : String) : GenM (Str
     mutate "entryOk" t (fun u => WordCopy.entryOk v.c s u) fun u =>
       s!"WordCopy.entryOk {v.name} {name} {u}"
     return (nn,s!"(WordCopy.entry_ok {v.ok} index{i} {h})")
-  unless lengthViewOk j.μ v.c s t do throw s!"unproved length at {s.pc}"
+  if !lengthViewOk j.μ v.c s t && WordCopy.allocationView v.c s t then
+    let i ← fresh
+    let nn ← addState t
+    addCheck s!"allocView{i}" s!"WordCopy.allocationView {v.name} {name} {nn}"
+    mutate "allocationView" t (fun u => WordCopy.allocationView v.c s u) fun u =>
+      s!"WordCopy.allocationView {v.name} {name} {u}"
+    return (nn,s!"(WordCopy.allocationView_ok {v.ok} allocView{i} {h})")
+  unless lengthViewOk j.μ v.c s t do throw s!"unproved length at {s.pc}: {list (s.tags.map tag)} to {list (t.tags.map tag)}"
   let i ← fresh
   let nn ← addState t
   addCheck s!"lens{i}" s!"lengthViewOk μ {v.name} {name} {nn}"
@@ -1168,11 +1252,84 @@ def rebind? (v : View) (s : CState) (x y : Nat) : Option (Nat × CState × Strin
   v.prior.findSome? fun (before,name,h) =>
     s.mem.findSome? fun seg => do
       let .region r _ := seg.place | none
-      guard (holdsLen v.c s.mem r y && holdsLen v.c before.mem r x)
+      guard ((holdsLen v.c s.mem r y && holdsLen v.c before.mem r x) ||
+             (holdsLen v.c s.mem r x && holdsLen v.c before.mem r y))
       return (r,before,name,h)
+
+/-- Both array versions can have gone out of scope by the time a
+    parked length is reloaded. Their capacity observations still hold
+    in the same environment, even if the live contents have changed. -/
+def history? (v : View) (x y : Nat) : Option (Nat × CState × String × String × CState × String × String) := do
+  let (r,b,nb,hb) ← v.prior.findSome? fun (b,nb,hb) =>
+    b.mem.findSome? fun seg => do
+      let .region r _ := seg.place | none
+      guard (holdsLen v.c b.mem r x)
+      return (r,b,nb,hb)
+  let (a,na,ha) ← v.prior.find? fun (a,_,_) => holdsLen v.c a.mem r y
+  return (r,b,nb,hb,a,na,ha)
+
+/-- A scalar can stand for several different lengths within the same
+    fixed layout. Resolve this through the allocating frame's proofs. -/
+def equalOwners? (v : View) (s : CState) (x y : Nat) :
+    Option (Nat × Nat × GenM String) := do
+
+  let owner := fun (a : CState) (ctx : Ctx) z => a.mem.findSome? fun seg => do
+    let .region r _ := seg.place | none
+    guard (holdsLen ctx a.mem r z)
+    return r
+  let r ← owner s v.c x
+  let k ← owner s v.c y
+  for (ctx,view,frames) in v.parents do
+    for (old,nm,h) in frames do
+      let some (_, .arr a) := regionAt r old.mem 0 | continue
+      unless WordCopy.twinCaps ctx old r k a do continue
+      return (r,k,do
+        let i ← fresh
+        let claim := fun slot => s!"WordCopy.twinCaps {view} {nm} {r} {slot} {a}"
+        addCheck s!"twins{i}" (claim k)
+        addMutant "twinCaps" "an unrelated historical region" (fun _ => claim (k+1))
+          (fun _ => WordCopy.twinCaps ctx old r (k+1) a)
+        return s!"(WordCopy.twinCaps_ok {view}_ok twins{i} {h})")
+  let (c,lens,seen) ← v.allocation
+  guard (r%2 == 1 && k%2 == 1)
+  let witness := fun (j l : Nat) => do
+    let n ← lens[j/2]?
+    let .alen a ← c.node n | none
+    let (t,nt,ht) ← seen.find? fun (t,_,_) => WordCopy.snapshotCap c t l n a
+    return (do
+      let i ← fresh
+      let claim := fun b => s!"WordCopy.snapshotCap ctx {nt} {b} {n} {a}"
+      addCheck s!"snapCap{i}" (claim l)
+      addMutant "snapshotCap" "an unobserved payload length"
+        (fun _ => claim (l+1)) (fun _ => WordCopy.snapshotCap c t (l+1) n a)
+      return s!"(WordCopy.snapshotCap_ok (env := env cd) ctx_ok snapCap{i} (cap{j/2} cd) {ht})" : GenM String)
+  if let some proof := witness r k then return (r,k,proof)
+  if let some proof := witness k r then return (r,k,do return s!"(Eq.symm {← proof})")
+  let n ← lens[r/2]?
+  guard (lens[k/2]? == some n)
+  return (r,k,pure s!"((cap{r/2} cd).trans (cap{k/2} cd).symm)")
 
 def rebindLength (v : View) (s t : CState) (name h : String) (x y : Nat) :
     GenM (String × String) := do
+  if let some (r,k,proof) := equalOwners? v s x y then
+    unless WordCopy.equalCap v.c r k x y s t do throw "bad capacity transport"
+    let i ← fresh
+    let nn ← addState t
+    let claim := fun l => s!"WordCopy.equalCap {v.name} {r} {l} {x} {y} {name} {nn}"
+    addCheck s!"sameCap{i}" (claim k)
+    addMutant "equalCap" "another array length in a turn"
+      (fun _ => claim (k+1)) (fun _ => WordCopy.equalCap v.c r (k+1) x y s t)
+    return (nn,s!"(WordCopy.equalCap_ok {v.ok} sameCap{i} (by have witness := {← proof}; exact witness) {h})")
+  if (rebind? v s x y).isNone then
+    let some (r,b,nb,hb,a,na,ha) := history? v x y | throw "no recorded capacity"
+    unless WordCopy.historyOk v.c r x y b a s t do throw "invalid historical capacity"
+    let i ← fresh
+    let nn ← addState t
+    let claim := fun k => s!"WordCopy.historyOk {v.name} {k} {x} {y} {nb} {na} {name} {nn}"
+    addCheck s!"history{i}" (claim r)
+    addMutant "lengthHistory" "another historical slot" (fun _ => claim (r+1))
+      (fun _ => WordCopy.historyOk v.c (r+1) x y b a s t)
+    return (nn,s!"(WordCopy.historyAcross_ok {v.ok} history{i} {hb} {ha} {h} rfl rfl rfl)")
   let some (r,before,nb,hb) := rebind? v s x y | throw s!"no common capacity for {x} and {y}"
   unless WordCopy.rebindOk v.c r x y before s t do throw "invalid length transport"
   let i ← fresh
@@ -1181,7 +1338,7 @@ def rebindLength (v : View) (s t : CState) (name h : String) (x y : Nat) :
   addCheck s!"length{i}" (claim r)
   addMutant "rebindRegion" "a length carried across another region"
     (fun _ => claim (r+1)) (fun _ => WordCopy.rebindOk v.c (r+1) x y before s t)
-  return (nn,s!"(WordCopy.rebind_ok {v.ok} length{i} {hb} {h})")
+  return (nn,s!"(have prev{i} := {h}; WordCopy.historyAcross_ok {v.ok} length{i} {hb} prev{i} prev{i} rfl rfl rfl)")
 
 /-- Give an operand its graph name before literal evaluation can lose
     the witness for an operation on two static lengths. -/
@@ -1190,6 +1347,10 @@ def lengthCut (v : View) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
   | 0, _, _, _ => none
   | n+1, i, s, w => do
     if let some (op,pc) := c.instr s.pc then
+      if let (.iszero, .inside .. :: ts, w0 :: _) := (op,s.tags,w) then
+        if let some (.op .iszero [p]) := c.node w0 then
+          let t := {s with tags := .is p :: ts}
+          if (sharedGuard? c s t).isSome then return (i,t)
       if let (.mul, .entry j x :: .inside y _ _ :: _) := (op,s.tags) then
         let t := {s with tags := s.tags.set 0 (.entry j y)}
         if x != y && WordCopy.entryOk c s t && (carr μ c op pc t w).isSome then return (i,t)
@@ -1198,7 +1359,7 @@ def lengthCut (v : View) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
           let t := {s with tags := .entry j y :: ts}
           if x != y && WordCopy.entryOk c s t && (farr μ c F op pc t w).isSome then return (i,t)
       if let (.lt, idx :: .len x :: ts, _ :: y :: _) := (op,s.tags,w) then
-        if !lenIs μ c (.len x) y && (rebind? v s x y).isSome then
+        if !lenIs μ c (.len x) y && ((rebind? v s x y).isSome || (equalOwners? v s x y).isSome) then
           let t := {s with tags := idx :: .len y :: ts}
           if (carr μ c op pc t w).isSome then return (i,t)
       if let (.mstore, .lit off :: .len a :: ts) := (op,s.tags) then
@@ -1206,7 +1367,15 @@ def lengthCut (v : View) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
           if off % 32 == 0 && lengthSlot μ c (.is x) (.len a) then
             return (i,{ s with tags := .lit off :: .is x :: ts })
       if let (.shl, .lit 5 :: tag :: ts, a :: _) := (op,s.tags,w) then
+        if let .len x := tag then
+          if !sameLen c x a && ((rebind? v s x a).isSome || (history? v x a).isSome) then
+            let t := {s with tags := s.tags.map fun tag => if tag == .len x then .len a else tag}
+            if (carr μ c op pc t w).isSome then return (i,t)
         if let some (.anew x _) := c.node (aroot c (a+1) a) then
+          if let (.len b, some (.alen y)) := (tag,c.node x) then
+            if b != y && !lengthSlot μ c (.is x) tag && (rebind? v s b y).isSome &&
+                (carr μ c op pc s w).isNone then
+              return (i,{s with tags := .lit 5 :: .len y :: ts})
           if (carr μ c op pc s w).isNone && lengthSlot μ c (.is x) tag then
             return (i,{ s with tags := .lit 5 :: .is x :: ts })
       if let (.cdcopy, dst :: _ :: .size a :: _) := (op,s.tags) then
@@ -1232,51 +1401,125 @@ def lengthCut (v : View) (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
               let ts := (indexed xs).foldl (fun ts (x,q) =>
                 if exactIs μ c (ts.getD q .any) x then ts else ts.set q (.is x)) s.tags
               let t := { s with tags := ts }
-              if lengthViewOk μ c s t && (cword μ c op pc t w).isSome then return (i,t)
+              if (cword μ c op pc t w).isSome then
+                if lengthViewOk μ c s t || (v.body.isSome && WordCopy.allocationView c s t) then return (i,t)
+                -- Commutative operations may consume two names for the
+                -- same capacity. Commit to an ordering only if every
+                -- operand can be transported in that ordering.
+                let via : Option (List (Option (Nat × Tag))) := (indexed xs).mapM fun (x,q) => do
+                  let a ← s.tags[q]?
+                  if exactIs μ c a x || lengthSlot μ c (.is x) a then return none
+                  let .len b := a | none
+                  if let some (.alen y) := c.node x then
+                    if (rebind? v s b y).isSome || (history? v b y).isSome || (equalOwners? v s b y).isSome then
+                      return some (q,Tag.len y)
+                  if v.body.isSome then
+                    for (a,n) in heapAllocations v.nodes do
+                      if n == x && a != b && WordCopy.allocationSlot c (.is x) (.len a) &&
+                          ((rebind? v s b a).isSome || (history? v b a).isSome) then
+                        return some (q,Tag.len a)
+                  guard v.body.isNone
+                  let lens := heapLengths v.nodes
+                  let owns := fun (u : CState) => u.mem.any fun seg => match seg.place with
+                    | .region r _ => r%2 == 1 && lens[r/2]? == some x && seg.tag == Tag.arr b
+                    | _ => false
+                  guard (owns s || (match c.node x with
+                    | some (.alen _) => v.prior.any fun (u,_,_) => owns u
+                    | _ => false))
+                  return some (q,Tag.is x)
+                if let some (q,a) := via.bind (·.findSome? id) then
+                  return (i,{s with tags := s.tags.set q a})
     let .next t u := fstep μ c F s w | none
     lengthCut v μ c F n (i+1) t u
 
 def payloadView (j : Job) (v : View) (s : CState) (name h : String)
     (targets : List (Nat × Tag)) : GenM (CState × String × String) := do
   let mut current := (s,name,h)
+  let lens := heapLengths v.nodes
   for (q,f) in targets do
-    let .len y := f | continue
-    let (a,na,ha) := current
+    if let .addr r := f then
+      let (a,na,ha) := current
+      let some (.entry i n) := a.tags[q]? | continue
+      if !j.heap || v.body.isSome || i+1 != r then continue
+      let some k := lens[i/2]? | continue
+      if k == n then continue
+      let some (.alen x) := v.c.node n | continue
+      let some (.alen y) := v.c.node k | continue
+      if (rebind? v a x y).isNone then continue
+      let t := {a with tags := a.tags.set q (.entry i k)}
+      let (nt,ht) ← rebindLength v a t na ha x y
+      current := (t,nt,ht)
+      continue
+    let some y := (match f with
+      | .len y => some y
+      | .is x => match v.c.node x with
+        | some (.alen y) => some y
+        | _ => none
+      | _ => none) | continue
+    let (a,_,_) := current
     let some (.len x) := a.tags[q]? | continue
-    if lenIs j.μ v.c (.len x) y || (rebind? v a x y).isNone then continue
-    let t := {a with tags := a.tags.set q f}
-    let (nt,ht) ← rebindLength v a t na ha x y
-    current := (t,nt,ht)
+    if lenIs j.μ v.c (.len x) y then continue
+    let indirect := match v.c.node (aroot v.c (y+1) y) with
+      | some (.anew len _) => match v.c.node len with
+        | some (.alen z) => [z]
+        | _ => []
+      | _ => []
+    let via := if v.body.isNone then [] else lens.filterMap fun n => do
+      let .alen z ← v.c.node n | none
+      return z
+    -- A snapshot may have passed through several inner loops. Follow
+    -- only decreasing intermediate names and check each equality.
+    for _ in [:via.length+1] do
+      let (a,na,ha) := current
+      let some (.len old) := a.tags[q]? | break
+      if lenIs j.μ v.c (.len old) y then break
+      let some next := (y :: indirect ++ via.filter (· < old)).find? (fun z =>
+        old != z && ((rebind? v a old z).isSome || (history? v old z).isSome)) | break
+      let t := {a with tags := a.tags.set q (.len next)}
+      let (nt,ht) ← rebindLength v a t na ha old next
+      current := (t,nt,ht)
+      if next == y || indirect.contains next then break
   let (s,name,h) := current
   if !j.heap || v.body.isSome then return (s,name,h)
-  let lens := v.nodes.filterMap fun | .anew x _ => some x | _ => none
   -- Walk backwards through allocation sizes when a chain of snapshots
   -- has lost its original array names across loop exits.
   let mut copied := (s,name,h)
   for (q,f) in targets do
-    let .len y := f | continue
+    let some y := (match f with
+      | .len y => some y
+      | .is n => match v.c.node n with
+        | some (.alen y) => some y
+        | _ => none
+      | _ => none) | continue
     for _ in [:lens.length] do
       let (a,na,ha) := copied
       let some (.len x) := a.tags[q]? | break
       if lenIs j.μ v.c (.len x) y then break
-      let owner := fun z => a.mem.findSome? fun w => do
+      if (rebind? v a x y).isSome || (history? v x y).isSome then
+        let t := {a with tags := a.tags.set q (.len y)}
+        let (nt,ht) ← rebindLength v a t na ha x y
+        copied := (t,nt,ht)
+        break
+      let owner := fun (a : CState) z => a.mem.findSome? fun w => do
         let .region r _ := w.place | none
         guard (holdsLen v.c a.mem r z)
         return r
-      let some r := owner x | break
+      let some (src,ns,hs) := (copied :: v.prior).find? (fun (u,_,_) => (owner u x).isSome) | break
+      let some r := owner src x | break
       let some n := lens[r/2]? | break
       let some (.alen b) := v.c.node n | break
-      unless r%2 == 1 && y ≤ b && b < x do break
-      let some k := owner b | break
+      unless r%2 == 1 && b < x do break
+      let some (before,nb,hb) := (copied :: v.prior).find? (fun (u,_,_) => (owner u b).isSome) | break
+      let some k := owner before b | break
       let t := {a with tags := a.tags.set q (.len b)}
-      unless WordCopy.copiedLenOk v.c r k n x b a t do break
+      unless WordCopy.copiedLenOk v.c r k n x b src before a t do break
       let nt ← addState t
       let i ← fresh
-      let claim := fun z => s!"WordCopy.copiedLenOk {v.name} {r} {k} {n} {x} {z} {na} {nt}"
+      let claim := fun z => s!"WordCopy.copiedLenOk {v.name} {r} {k} {n} {x} {z} {ns} {nb} {na} {nt}"
       addCheck s!"copied{i}" (claim b)
       addMutant "snapshotLength" "wrong source for snapshot length" (fun _ => claim (b+1))
-        (fun _ => WordCopy.copiedLenOk v.c r k n x (b+1) a t)
-      copied := (t,nt,s!"(WordCopy.copiedLen_ok {v.ok} copied{i} (cap{r/2} cd) {ha})")
+        (fun _ => WordCopy.copiedLenOk v.c r k n x (b+1) src before a t)
+      copied := (t,nt,s!"(WordCopy.copiedLen_ok {v.ok} copied{i} {hs} {hb} (cap{r/2} cd) {ha})")
   let (s,name,h) := copied
   let ts := targets.foldl (fun tags (q,f) =>
     if lengthSlot j.μ v.c f (tags.getD q .any) then tags.set q f else tags) s.tags
@@ -1312,35 +1555,303 @@ def payloadView (j : Job) (v : View) (s : CState) (name h : String)
     step := (t,nt,s!"(WordCopy.capacity_ok {v.ok} payload{i} (cap{k} cd) {ha})")
   return step
 
-def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) :
+/-- Local arrays can share a size even after earlier results have been
+    renamed by an intervening nested loop. Reserve each node at most
+    once within this turn, including across those renamings. -/
+def pendingAllocations (v : View) (s : CState) :=
+  (heapAllocations v.nodes).filter fun (r,_) =>
+    !(s.mem.any (·.tag == .arr r)) && !(v.prior.any fun (u,_,_) => u.mem.any (·.tag == .arr r))
+
+def heapOpening (j : Job) (v : View) (s : CState) (finish : Nat) (seed : Option Nat) :
     Except String (Nat × Nat × Nat × CState) := do
-  let _ :: _ :: ts := s.tags | throw "missing reserve operands"
+  let _ :: _ :: ts := WordCopy.args s.tags seed | throw "missing reserve operands"
   let cursor := liveCursor s.mem
-  let anews := (indexed v.nodes).filterMap fun
-    | (.anew x _,r) => some (r,x)
-    | _ => none
+  let anews := heapAllocations v.nodes
+  -- A packed suffix can start at an odd region index. Only top-level
+  -- reservations use the static table of header/payload pairs.
   -- Local reservations start after the caller's regions. Identify
   -- them by operand and owner rather than a global allocation number.
-  let some (r,x) := (if v.body.isSome then anews.find? fun (r,x) =>
-      exactIs j.μ v.c (s.tags.headD .any) x && !(s.mem.any (·.tag == .arr r))
-    else anews[cursor/2]?) | throw s!"no allocation at {s.pc}, operands {stateText {s with mem := [], tags := s.tags.take 2}}"
+  let some (r,x) := (if v.body.isSome then (pendingAllocations v s).find? fun (_,x) =>
+      exactIs j.μ v.c ((WordCopy.args s.tags seed).headD .any) x
+    else anews[cursor/2]?) | throw s!"no allocation at {s.pc}, operands {stateText {s with tags := s.tags.take 2}}"
   let u : CState := ⟨finish,.addr (cursor+1) :: ts,⟨.region (cursor+1) j.lo,0,.arr r,0⟩ :: s.mem⟩
-  unless cursor%2 == 0 && WordCopy.openOk j.μ v.c cursor j.lo r x s u do
+  unless (v.body.isSome || cursor%2 == 0) && WordCopy.openOk j.μ v.c cursor j.lo r x s u seed do
     throw s!"cannot bind reserve at {s.pc} to array {r}, cursor {cursor}, operands {stateText {s with mem := [], tags := s.tags.take 2}}"
-  return (r,x,cursor/2,u)
+  return (r,x,cursor,u)
 
-def heapSmall (v : View) (facts : Facts) (s : CState) (name h : String) (n : Nat) : GenM String := do
-  if let some (.alen a) := v.c.node n then
-    for w in s.mem do
-      let .region r _ := w.place | continue
-      unless a < n && holdsLen v.c s.mem r a do continue
+/-- Search for an inclusive bound and the proof that establishes it.
+    Delay emitting declarations until the entire chain fits. -/
+def derivedSize (prior : List (CState × String × String)) (j : Job) (s : CState) (name h : String) (caps : List Nat) :
+    Nat → Nat → Option (Nat × GenM String)
+  | 0, _ => none
+  | fuel+1, n => do
+    let c := j.top.c
+    match c.node n with
+    | some (.num k) =>
+      guard (k < 2^32)
+      return (k,pure s!"(by rw [den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]; decide : den μ cd (sem cd) (env cd) lowNodes {n} ≤ {k})")
+    | some (.alen a) =>
+      if j.heap && a < n then
+        let lengths := heapLengths j.k.nodes
+        for (st,sn,sh) in (s,name,h) :: prior do
+          for word in st.mem do
+            let .region r _ := word.place | continue
+            unless holdsLen c st.mem r a do continue
+            if lengths[r/2]? == some n then continue
+            let tighter := do
+              guard (r % 2 == 1)
+              let p ← lengths[r/2]?
+              guard (p < n)
+              derivedSize prior j s name h caps fuel p
+            return ((tighter.map Prod.fst).getD (2^32-1), do
+              let i ← fresh
+              let claim := fun y => s!"(decide (ctx.node {n} = some (.alen {y}) ∧ {y} < {n}) && holdsLen ctx {sn}.mem {r} {y})"
+              addCheck s!"trip{i}" (claim a)
+              addMutant "tripLength" "an unrelated starting array" (fun _ => claim n) (fun _ =>
+                decide (c.node n = some (.alen n) ∧ n < n) && holdsLen c st.mem r n)
+              if let some (_,pr) := tighter then
+                return s!"(capacityBound_ok ctx_ok trip{i} (cap{r/2} cd) {← pr} {sh})"
+              return s!"(Nat.le_of_lt_succ (liveSize_ok ctx_ok trip{i} {sh}))")
+      for (p,r) in indexed caps do
+        let some (.num k) := c.node p | continue
+        if regionSizeOk c s n a r p k then
+          return (k,do
+            let i ← fresh
+            let claim := fun v => s!"regionSizeOk ctx {name} {n} {a} {r} {p} {v}"
+            addCheck s!"live{i}" (claim k)
+            addMutant "regionSizeOk" "a false capacity of a live region"
+              (fun _ => claim (k+1)) (fun _ => regionSizeOk c s n a r p (k+1))
+            return s!"(regionSize_ok ctx_ok live{i} (cap{r} cd) {h})")
+        if lengthSlot j.μ c (.is n) (.lit k) then
+          return (k,do
+            let i ← fresh
+            let claim := fun v => s!"lengthSlot μ ctx (.is {n}) (.lit {v})"
+            addCheck s!"fixed{i}" (claim k)
+            addMutant "lengthSlot" "a changed allocation length"
+              (fun _ => claim (k+1)) (fun _ => lengthSlot j.μ c (.is n) (.lit (k+1)))
+            return s!"(staticSize_ok (cd := cd) (L := sem cd) (env := env cd) ctx_ok fixed{i})")
+      none
+    | some (.op .and [x,y]) =>
+      for a in [x,y] do
+        let some (.num k) := c.node a | continue
+        if k < 2^32 && maskedSizeOk c n x y k then
+          return (k,do
+            let i ← fresh
+            let claim := fun z => s!"maskedSizeOk ctx {n} {x} {y} {z}"
+            addCheck s!"maskSize{i}" (claim k)
+            addMutant "maskedSizeOk" "a false bound on a masked array length"
+              (fun _ => claim (k+1)) (fun _ => maskedSizeOk c n x y (k+1))
+            return s!"(maskedSize_ok (μ := μ) (cd := cd) (L := sem cd) (env := env cd) ctx_ok maskSize{i})")
+      none
+    | some (.op .shl [y,x]) =>
+      let some (.num d) := c.node y | none
+      guard (shiftedOk c n x y d)
+      let (k,proof) ← derivedSize prior j s name h caps fuel x
+      return (k*2^d,do
+        let hp ← proof
+        let i ← fresh
+        let claim := fun v => s!"shiftedOk ctx {n} {x} {y} {v}"
+        addCheck s!"shl{i}" (claim d)
+        addMutant "shiftedOk" "another shift for the allocation"
+          (fun _ => claim (d+1)) (fun _ => shiftedOk c n x y (d+1))
+        return s!"(shifted_ok ctx_ok shl{i} {hp})")
+    | some (.op .mul [x,y]) =>
+      let some (.num d) := c.node y | none
+      guard (scaledOk c n x y d)
+      let (k,proof) ← derivedSize prior j s name h caps fuel x
+      return (k*d,do
+        let hp ← proof
+        let i ← fresh
+        let claim := fun v => s!"scaledOk ctx {n} {x} {y} {v}"
+        addCheck s!"scale{i}" (claim d)
+        addMutant "scaledOk" "another scale for the allocation"
+          (fun _ => claim (d+1)) (fun _ => scaledOk c n x y (d+1))
+        return s!"(scaled_ok ctx_ok scale{i} {hp})")
+    | some (.ite t z u) =>
+      let some (.op .lt [x,y]) := c.node t | none
+      guard (rangeSizeOk c n x y t z u)
+      let (k,proof) ← derivedSize prior j s name h caps fuel x
+      return (k,do
+        let hp ← proof
+        let i ← fresh
+        let claim := fun v => s!"rangeSizeOk ctx {n} {x} {y} {v} {z} {u}"
+        addCheck s!"range{i}" (claim t)
+        addMutant "rangeSizeOk" "a different test before subtraction"
+          (fun _ => claim (t+1)) (fun _ => rangeSizeOk c n x y (t+1) z u)
+        return s!"(rangeSize_ok ctx_ok range{i} {hp})")
+    | some (.loop b count init ainit (.word q)) =>
+      let B ← bodyAt j.k.bodies b
+      let z ← init[q]?
+      let o ← B.next[q]?
+      let some (.ite t inc x) := nodeAt B.nodes o | none
+      let some (.op .add [_,y]) := nodeAt B.nodes inc | none
+      guard (countedSizeOk c n b count q z init ainit && tallyOk B q o t inc x y)
+      let (k,proof) ← derivedSize prior j s name h caps fuel count
+      return (k,do
+        let hp ← proof
+        let i ← fresh
+        let start := fun v => s!"countedSizeOk ctx {n} {b} {v} {q} {z} {nums init} {nums ainit}"
+        let step := fun v => s!"tallyOk lowB{b} {q} {o} {t} {inc} {x} {v}"
+        addCheck s!"count{i}" (start count)
+        addCheck s!"tally{i}" (step y)
+        addMutant "countedSizeOk" "an allocation justified by a different trip count"
+          (fun _ => start (count+1)) (fun _ => countedSizeOk c n b (count+1) q z init ainit)
+        addMutant "tallyOk" "an increment by the accumulator"
+          (fun _ => step x) (fun _ => tallyOk B q o t inc x x)
+        return s!"(countedSize_ok ctx_ok bodyAt{b} count{i} tally{i} {hp})")
+    | _ => none
+
+/-- Establish a small carried column when an allocation scales a nested tally.
+    The initial bound and preservation checks are independent of the Rust plan. -/
+def carriedColumn (j : Job) (v : View) (B : Body) (b : Nat) (as : List Nat) :
+    Option (Nat × Nat) := do
+  for n in heapLengths B.nodes do
+    let some (.op .mul [_,l]) := v.c.node n | continue
+    let some (.alen a) := v.c.node l | continue
+    let some src := WordCopy.tallySource j.k.bodies b B.nodes v.c a | continue
+    let some (.avar q) := v.c.node src | continue
+    let some x := as[q]? | continue
+    let some start := WordCopy.tallySource j.k.bodies j.k.bodies.length j.k.nodes j.top.c x | continue
+    let some (.anew initial _) := j.top.c.node start | continue
+    let some (.num k) := j.top.c.node initial | continue
+    if WordCopy.startsSmall j.k.bodies j.k.nodes j.top.c as q k &&
+        WordCopy.shrinks j.k.bodies b B v.c q then return (q,k)
+  none
+
+/-- Find the schedule of a loop reached from the caller. A body may
+    occur at multiple call sites, so match the input columns as well. -/
+private def movingOrder (j : Job) (body count width : Nat) : Plan → Option (List Nat)
+  | .seg _ _ t | .call _ _ _ _ t | .require _ _ _ _ t => movingOrder j body count width t
+  | .fork _ _ _ left right _ _ t _ =>
+    movingOrder j body count width left <|> movingOrder j body count width right <|> movingOrder j body count width t
+  | .ways _ _ _ _ _ t => movingOrder j body count width t
+  | .turns b n w _ _ _ order _ t | .loop b n w _ _ _ order _ _ t =>
+    if b == body && (j.node j.top n).toOption == some count && w == width then
+      some (if order.isEmpty then w :: List.range w else order)
+    else movingOrder j body count width t
+  | _ => none
+
+/-- Invariant shared by the two turn modules and the two exit modules.
+    The checked entry supplies the frame address. Derive the logical
+    conjunct from the same facts as the turn proof. The generated
+    refresh lemma requires a new proof of that conjunct for the result
+    of the turn. It never carries a physical region across compaction. -/
+def movingInvariant (j : Job) (plan : Plan) (b : Nat) (head : CState) : Except String String := do
+  let (v,B) ← j.inside b
+  let width := B.next.length + 2*B.anext.length + 2
+  let some (order,arrays) := j.k.nodes.findSome? (fun
+      | .loop i count _ arrays _ => do
+        guard (i == b)
+        let order ← movingOrder j b count width plan
+        guard (order.length == head.tags.length)
+        return (order,arrays)
+      | _ => none) | throw "missing moving-loop input schedule"
+  let some q := order.findIdx? (· == width-1) <|> order.findIdx? (· == width-2)
+    | throw "missing frame and cursor"
+  let some (.addr slot) := head.tags[q]? | throw "missing region address"
+  let bounded := j.bnd.inv.any (·.1 == b)
+  let params := if bounded then " (ρ : Nat → Nat)" else ""
+  let rho := if bounded then " ρ" else ""
+  let envs := if bounded then "A E F" else "A F"
+  let logical := if bounded then
+      s!"BoundsHold μ cd (loopsBelow μ cd lowBodies {b}) (aenv E {B.next.length} σ r) lowBody{b} ρ inv{b}"
+    else match carriedColumn j v B b arrays with
+      | some (i,limit) => s!"WordCopy.sizeInv {i} {limit} σ"
+      | none => "True"
+  let keep := if bounded then "bs.relayout _" else "bs"
+  return s!"def invariant{b} (cd : Call){params} (A : Kernel.Env) (_ : Bool) (E : Kernel.Env) (r : Nat) (σ : St) :=
+  WordCopy.Moving A E {slot} {j.lo} ({logical})
+
+theorem refresh{b} (cd : Call){params} ({envs} : Kernel.Env) (r : Nat) (σ : St)
+    (x : List Nat) (xs : List (List Nat)) (hf : Fit F {slot} {j.lo})
+    (room : F.base {slot} + 32 < 2^64*{slot+1})
+    (kept : F.kept = A.kept) (saved : F.saved = A.saved)
+    (base : ∀ i, i ≤ {slot} → F.base i = A.base i) (cap : ∀ i, i < {slot} → F.cap i = A.cap i)
+    (bs : {logical}) :
+    invariant{b} cd{rho} A true (WordCopy.packedLayout F {j.lo} {slot} (x::xs)) r σ :=
+  WordCopy.moving_pack x xs hf room kept saved base cap ({keep})
+
+"
+
+def heapSmall (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (n : Nat) : GenM String := do
+  if let some parent := v.body then
+    if let some (q,k,prop) := v.carried then
+      if let some (.op .mul [p,_]) := v.c.node n then
+        if let some (.op .shl [e,_]) := v.c.node p then
+          if let some (.ite _ x y) := v.c.node e then
+            for z in [x,y] do
+              let some (.num d) := v.c.node z | continue
+              unless WordCopy.tableSmall j.k.bodies parent v.nodes v.c n q k d do continue
+              let id ← fresh
+              let claim := fun cap => s!"WordCopy.tableSmall lowBodies {parent} lowBody{parent} {v.name} {n} {q} {k} {cap}"
+              addCheck s!"extentTable{id}" (claim d)
+              addMutant "tableSmall" "wrong stride bound" (fun _ => claim (d+1))
+                (fun _ => WordCopy.tableSmall j.k.bodies parent v.nodes v.c n q k (d+1))
+              return s!"(WordCopy.tableSmall_ok {v.ok} extentTable{id} {prop})"
+    if let some (.loop b count init ainit (.word q)) := v.c.node n then
+      if let some B := bodyAt j.k.bodies b then
+        let z := init.getD q 0
+        let o := B.next.getD q 0
+        if let (some (.ite t inc x),some (.alen a)) := (nodeAt B.nodes o,v.c.node count) then
+          if let some (.op .add [_,y]) := nodeAt B.nodes inc then
+            if b < parent && a < count && countedSizeOk v.c n b count q z init ainit && tallyOk B q o t inc x y then
+              for (st,ns,hs) in (s,name,h) :: v.prior do
+                for seg in st.mem do
+                  let .region r _ := seg.place | continue
+                  unless holdsLen v.c st.mem r a do continue
+                  let i ← fresh
+                  addCheck s!"live{i}" s!"(decide ({v.name}.node {count} = some (.alen {a}) ∧ {a} < {count}) && holdsLen {v.name} {ns}.mem {r} {a})"
+                  let start := fun d => s!"countedSizeOk {v.name} {n} {b} {d} {q} {z} {nums init} {nums ainit}"
+                  let step := fun d => s!"tallyOk lowB{b} {q} {o} {t} {inc} {x} {d}"
+                  addCheck s!"count{i}" (start count)
+                  addCheck s!"tally{i}" (step y)
+                  addMutant "nestedCount" "different inner trip count" (fun _ => start (count+1))
+                    (fun _ => countedSizeOk v.c n b (count+1) q z init ainit)
+                  addMutant "nestedStep" "unbounded increment" (fun _ => step x)
+                    (fun _ => tallyOk B q o t inc x x)
+                  return s!"(WordCopy.tallyBelow (parent := {parent}) {v.ok} bodyAt{b} (by decide) count{i} tally{i} (liveSize_ok {v.ok} live{i} {hs}))"
+  if let some (.ite t x y) := v.c.node n then
+    for p in [x,y] do
+      let some (.num k) := v.c.node p | continue
+      unless WordCopy.cappedMin v.c n t x y k do continue
       let i ← fresh
-      addCheck s!"live{i}" s!"(decide ({v.name}.node {n} = some (.alen {a}) ∧ {a} < {n}) && holdsLen {v.name} {name}.mem {r} {a})"
-      return s!"(liveSize_ok {v.ok} live{i} {h})"
+      let claim := fun z => s!"WordCopy.cappedMin {v.name} {n} {t} {x} {y} {z}"
+      addCheck s!"minSize{i}" (claim k)
+      addMutant "minSize" "different literal bound" (fun _ => claim (k+1))
+        (fun _ => WordCopy.cappedMin v.c n t x y (k+1))
+      return s!"(WordCopy.cappedMin_ok {v.ok} minSize{i})"
+  if let some (.op .shl [e,one]) := v.c.node n then
+    if let some (.ite t x y) := v.c.node e then
+      for p in [x,y] do
+        let some (.num k) := v.c.node p | continue
+        unless WordCopy.cappedPow v.c n e t x y one k do continue
+        let i ← fresh
+        let claim := fun z => s!"WordCopy.cappedPow {v.name} {n} {e} {t} {x} {y} {one} {z}"
+        addCheck s!"capped{i}" (claim k)
+        addMutant "cappedPow" "different exponent cap" (fun _ => claim 32)
+          (fun _ => WordCopy.cappedPow v.c n e t x y one 32)
+        return s!"(WordCopy.cappedPow_ok {v.ok} capped{i})"
+  if let some (.alen a) := v.c.node n then
+    for (st,ns,hs) in (s,name,h) :: v.prior do
+      for w in st.mem do
+        let .region r _ := w.place | continue
+        unless a < n && holdsLen v.c st.mem r a do continue
+        let i ← fresh
+        addCheck s!"live{i}" s!"(decide ({v.name}.node {n} = some (.alen {a}) ∧ {a} < {n}) && holdsLen {v.name} {ns}.mem {r} {a})"
+        return s!"(liveSize_ok {v.ok} live{i} {hs})"
   if let some (.num k) := v.c.node n then
     if k < 2^32 then
-      return s!"(by rw [den_num μ cd (sem cd) (env cd) lowNodes (r := {n}) (c := {k}) (by decide +kernel)]; decide)"
+      let i ← fresh
+      addCheck s!"smallLit{i}" s!"decide ({v.name}.node {n} = some (.num {k}) ∧ {k} < 2^32)"
+      return s!"(WordCopy.literalSize_ok {v.ok} smallLit{i})"
   for (x,nz,f) in facts do
+    if nz && WordCopy.extentPow v.c n x then
+      let i ← fresh
+      let claim := fun y => s!"WordCopy.extentPow {v.name} {n} {y}"
+      addCheck s!"shiftBound{i}" (claim x)
+      addMutant "shiftExponent" "a shift without its upper bound"
+        (fun _ => claim n) (fun _ => WordCopy.extentPow v.c n n)
+      return s!"(WordCopy.extentPow_ok {v.ok} shiftBound{i} {f})"
     if let some (.op .lt [a,b]) := v.c.node x then
       if let some (.num k) := v.c.node b then
         if nz && n == a && k ≤ 2^32 && n < x && b < x then
@@ -1354,7 +1865,10 @@ def heapSmall (v : View) (facts : Facts) (s : CState) (name h : String) (n : Nat
     addMutant "extentMask" "truncated heap size mask"
       (fun _ => s!"Simplify.fits {v.name} {n} 0 0") (fun _ => Simplify.fits v.c n 0 0)
     return s!"(WordCopy.fits32 {v.ok} extent{i})"
-  throw s!"missing heap size proof for node {n}"
+  if v.body.isNone then
+    if let some (k,pr) := derivedSize v.prior j s name h [] (n+1) n then
+      if k < 2^32 then return s!"(Nat.lt_of_le_of_lt {← pr} (by decide +kernel))"
+  throw s!"missing heap size proof for node {n} unit {v.id} at {s.pc} with {v.prior.length} previous frames"
 
 /-- `n` steps from a state, in pieces of at most 400: the state reached,
     its name, the term that it holds, the witness left, and the rules so
@@ -1365,6 +1879,31 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
+      let prefixSite := if v.nodes.any (· matches .hashOf [.arr _ _ _ 32]) then
+        pluginCut (fun c pc w => do
+          let r :: _ := w | none
+          let some (.hashOf [.arr a start count 32]) := c.node r | none
+          return (r,a,start,count,← Rom.trace c PrefixHash.program pc))
+          j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,r,a,start,count,finish) := prefixSite then
+        let steps := PrefixHash.program.length
+        if steps > n then throw "prefix hash crosses a plan boundary"
+        let _ :: _ :: base :: ts := s.tags | throw "missing prefix operands"
+        let some idx := baseOf s.mem base | throw "unknown prefix address"
+        let some (lo,_) := regionAt idx s.mem 0 | throw "unknown prefix region"
+        let t := { s with pc := finish, tags := .is r :: ts }
+        let test := fun x y => PrefixHash.check j.μ v.c r a start x y lo s t
+        unless test count idx do throw s!"invalid prefix hash at {s.pc}: {state s}"
+        let i ← fresh
+        let nn ← addState t
+        let claim := fun x y => s!"PrefixHash.check μ {v.name} {r} {a} {start} {x} {y} {lo} {name} {nn}"
+        addCheck s!"prefixHash{i}" (claim count idx)
+        addMutant "prefixCount" "wrong prefix length" (fun _ => claim (count+1) idx)
+          (fun _ => test (count+1) idx)
+        addMutant "prefixBase" "wrong prefix buffer" (fun _ => claim count (idx+1))
+          (fun _ => test count (idx+1))
+        return ← walk j v facts fuel (n-steps) w.tail l.tail t nn s!"h{i}"
+          (pre ++ s!"PrefixHash.run_to {v.ok} {qT} prefixHash{i} {h} fun _ h{i} =>\n  ")
       -- A branchless choice has only one graph witness, for the final
       -- ADD. Keep its transient words local to the straight-line proof.
       let sel := if v.nodes.any (· matches .ite ..) then
@@ -1387,47 +1926,84 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         return ← walk j v facts fuel (n-steps) w.tail l.tail t nn s!"h{i}"
           (pre ++ s!"Select.run_to {v.ok} {qT} select{i} {h} fun _ h{i} =>\n  ")
       let opening := if j.heap then
-        pluginCut (fun c pc _ => Rom.trace c WordCopy.reserveCode pc) j.μ v.c
+        pluginCut (fun c pc _ => do
+          if let some endPc := Rom.trace c WordCopy.reserveCode pc then return (endPc,none)
+          let some (.push entry,3) := c.instr (pc+14) | none
+          guard (WordCopy.fillCheck c pc entry (pc+21))
+          return (pc+21,some entry)) j.μ v.c
           ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
-      if let some (0,finish) := opening then
-        if n < WordCopy.reserveCode.length then throw "reserve spans two plan blocks"
+      if let some (0,finish,seed) := opening then
+        let q := if seed.isSome then 1 else 0
+        let steps := if seed.isSome then 15 else WordCopy.reserveCode.length
+        if n < steps then throw "reserve spans two plan blocks"
         let i ← fresh
         let mut targets : List (Nat × Tag) := []
-        if let some (Tag.entry r _) := s.tags[1]? then targets := [(1,Tag.addr (r+1))]
+        if let some (Tag.entry r _) := s.tags[q+1]? then targets := [(q+1,Tag.addr (r+1))]
         let cnt := s.mem.foldl (fun a w => match w.place with
           | .region r _ => max a ((r+1)/2)
           | _ => a) 0
-        let anews := v.nodes.filterMap fun | .anew x _ => some x | _ => none
+        let anews := heapLengths v.nodes
         if v.body.isSome then
-          if let some x := anews.find? (fun x => lengthSlot j.μ v.c (.is x) (s.tags.headD .any)) then
-            let t := {s with tags := s.tags.set 0 (.is x)}
+          let pending := (pendingAllocations v s).map Prod.snd
+          if let some x := pending.find? (fun x => lengthSlot j.μ v.c (.is x) (s.tags.getD q .any)) then
+            let t := {s with tags := s.tags.set q (.is x)}
             let (nt,ht) ← lengthView j v s t name h
             if s != t then
               return ← walk j v facts fuel n w l t nt ht pre
-        else if let some x := anews[cnt]? then targets := (0,Tag.is x) :: targets
+          if let some (.len old) := s.tags[q]? then
+            for x in pending ++ anews do
+              let some (.alen a) := v.c.node x | continue
+              unless a < x && (pending.contains x || a < old) && a != old && ((rebind? v s old a).isSome || (history? v old a).isSome) do continue
+              let t := {s with tags := s.tags.set q (.len a)}
+              let (nt,ht) ← rebindLength v s t name h old a
+              return ← walk j v facts fuel n w l t nt ht pre
+        else if let some x := anews[cnt]? then targets := (q,Tag.is x) :: targets
         let (s,name,h) ← payloadView j v s name h targets
-        let (r,x,k,t) ← lift (heapOpening j v s finish)
+        let (r,x,cursor,t) ← lift (heapOpening j v s finish seed)
         let nn ← addState t
-        let claim := fun idx out => s!"WordCopy.openOk μ {v.name} {2*k} {j.lo} {r} {idx} {name} {out}"
+        let suffix := (seed.map fun e => s!" (some {e})").getD ""
+        let claim := fun idx out => s!"WordCopy.openOk μ {v.name} {cursor} {j.lo} {r} {idx} {name} {out}{suffix}"
         addCheck s!"open{i}" (claim x nn)
-        mutate "heapPayload" t (fun u => WordCopy.openOk j.μ v.c (2*k) j.lo r x s u)
+        mutate "heapPayload" t (fun u => WordCopy.openOk j.μ v.c cursor j.lo r x s u seed)
           (fun u => claim x u)
         addMutant "heapLength" "another length for a reserved payload" (fun _ => claim (x+1) nn)
-          (fun _ => WordCopy.openOk j.μ v.c (2*k) j.lo r (x+1) s t)
-        let small ← heapSmall v facts s name h x
+          (fun _ => WordCopy.openOk j.μ v.c cursor j.lo r (x+1) s t seed)
+        if let some e := seed then
+          addMutant "seedCopy" "wrong fill routine"
+            (fun _ => s!"WordCopy.fillCheck {v.name} {s.pc} {e+1} {finish}")
+            (fun _ => WordCopy.fillCheck v.c s.pc (e+1) finish)
+          addMutant "seedValue" "unproved replication value"
+            (fun _ => s!"WordCopy.openOk μ {v.name} {cursor} {j.lo} {r} {x} {stateText {s with tags := s.tags.set 0 .any}} {nn}{suffix}")
+            (fun _ => WordCopy.openOk j.μ v.c cursor j.lo r x {s with tags := s.tags.set 0 .any} t seed)
+        let small ← heapSmall j v facts s name h x
         let term ← if v.body.isSome then do
-          unless WordCopy.prefixOk (2*k) j.lo s do throw s!"dangling heap pointer at PC {s.pc}"
+          unless WordCopy.prefixOk cursor j.lo s do throw s!"dangling heap pointer at PC {s.pc}"
           let prefixClaim := fun d => s!"WordCopy.prefixOk {d} {j.lo} {name}"
-          addCheck s!"prefix{i}" (prefixClaim (2*k))
+          addCheck s!"prefix{i}" (prefixClaim cursor)
           addMutant "liveTail" "discard the preceding region"
-            (fun _ => prefixClaim (2*k-1)) (fun _ => WordCopy.prefixOk (2*k-1) j.lo s)
+            (fun _ => prefixClaim (cursor-1)) (fun _ => WordCopy.prefixOk (cursor-1) j.lo s)
           pure s!"WordCopy.open_local {v.ok} {qT} open{i} code_short (by decide) rfl (fun _ => rfl) prefix{i} {small} {h} fun _ h{i} =>\n  "
-        else pure s!"WordCopy.open_checked {v.ok} {qT} open{i} code_short (by decide) rfl (fun _ => rfl) rfl (cap{k} cd) {small} {h} fun _ h{i} =>\n  "
-        return ← walk j v facts fuel (n-WordCopy.reserveCode.length) w l t nn s!"h{i}" (pre ++ term)
+        else pure s!"WordCopy.open_checked {v.ok} {qT} open{i} code_short (by decide) rfl (fun _ => rfl) rfl (cap{cursor/2} cd) {small} {h} fun _ h{i} =>\n  "
+        return ← walk j v facts fuel (n-steps) w l t nn s!"h{i}" (pre ++ term)
       let clone := if v.nodes.any (· matches .aite ..) then
         pluginCut copySite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,r,some entry) := clone then
         if n < 4 then throw s!"shared transfer straddles boundary at {s.pc}"
+        if let (.size x :: ts,some (.aite _ a _)) := (s.tags,v.c.node r) then
+          if !sameLen v.c x a then
+            let t := {s with tags := .size a :: ts}
+            if lengthSlot j.μ v.c (.size a) (.size x) then
+              let (nn,hn) ← lengthView j v s t name h
+              return ← walk j v facts fuel n w l t nn hn pre
+            if (rebind? v s x a).isSome then
+              let (nn,hn) ← rebindLength v s t name h x a
+              return ← walk j v facts fuel n w l t nn hn pre
+            if let some (.anew len _) := v.c.node x then
+              if let some (.alen b) := v.c.node len then
+                if x != b && lengthSlot j.μ v.c (.size b) (.size x) && (rebind? v s b a).isSome then
+                  let u := {s with tags := .size b :: ts}
+                  let (nn,hn) ← lengthView j v s u name h
+                  return ← walk j v facts fuel n w l u nn hn pre
         let some t := WordCopy.linkedSnapshot entry v.c r s
           | throw s!"invalid shared snapshot {r} at {s.pc}: {stateText s}"
         let i ← fresh
@@ -1495,16 +2071,27 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let limit := min ((site.map (·.1)).getD (min n 400)) ((win.map (·.1)).getD 400)
       let limit := min limit ((call.map (·.1)).getD limit)
       let limit := min limit ((clone.map (·.1)).getD limit)
+      let limit := min limit ((prefixSite.map (·.1)).getD limit)
       let limit := min limit ((sel.map (·.1)).getD limit)
       let limit := min limit ((opening.map (·.1)).getD limit)
-      let lens := if !v.prior.isEmpty || v.nodes.any (· matches .alen _ | .anew ..) then
+      let lens := if v.allocation.isSome || !v.prior.isEmpty || v.nodes.any (· matches .alen _ | .anew ..) then
         lengthCut v j.μ v.c ((j.givens v facts.pairs).map (·.1)) limit 0 s w else none
       if let some (0,t) := lens then
-        let (nn,hn) ← match s.tags,t.tags with
-          | _ :: .len x :: _, _ :: .len y :: _ =>
-            if x != y && (rebind? v s x y).isSome then rebindLength v s t name h x y
-            else lengthView j v s t name h
-          | _,_ => lengthView j v s t name h
+        let changed := (s.tags.zip t.tags).findSome? fun (p,q) => do
+          let (.len x,.len y) := (p,q) | none
+          guard (x != y && ((rebind? v s x y).isSome || (history? v x y).isSome || (equalOwners? v s x y).isSome))
+          return (x,y)
+        let (nn,hn) ← match changed with
+          | some (x,y) => rebindLength v s t name h x y
+          | none => do
+            if !j.heap || (sharedGuard? v.c s t).isSome || lengthViewOk j.μ v.c s t || WordCopy.entryOk v.c s t || WordCopy.allocationView v.c s t then
+              lengthView j v s t name h
+            else
+              let targets := (indexed t.tags).filterMap fun (a,q) =>
+                if s.tags[q]? != some a then some (q,a) else none
+              let (result,nn,hn) ← payloadView j v s name h targets
+              unless result == t do throw s!"unproved capacity view at {s.pc}"
+              pure (nn,hn)
         return ← walk j v facts fuel n w l t nn hn pre
       let limit := (lens.map (·.1)).getD limit
       let cut := if l.contains "the index a test of an index is of" || l.contains "the index an offset is 32 times" || l.contains "the array a size in bytes is of" then
@@ -1707,17 +2294,19 @@ def viewMem (lo : Nat) (mem : List Seg) (arr : Nat → Option Nat) : List Seg :=
 /-- An invariant length can live in a spill slot across a chain of loops.
     Use the same evidence as for a stack operand, and check the entire
     new memory view before borrowing it in the next turn. -/
-def parkedLengths (j : Job) (v : View) (init : List Nat) (s : CState) (name h : String) :
+def parkedLengths (j : Job) (v : View) (init loans : List Nat) (s : CState) (name h : String) :
     GenM (CState × String × String) := do
   if !j.heap || v.prior.isEmpty then return (s,name,h)
   let mut step := (s,name,h)
   for seg in j.parked s.mem (fun _ a => some a) do
     let .lit off := seg.place | continue
     let .len x := seg.tag | continue
-    if !j.inParkingWindow off || init.any (lenIs j.μ v.c (.len x)) then continue
+    if !j.inParkingWindow v.depth off then continue
+    if loans.contains x || init.contains x then continue
+    let choices := loans ++ init
     let (a,na,ha) := step
-    let some y := init.find? fun y => (rebind? v a x y).isSome | continue
-    let parked := j.parked a.mem fun _ t => some (if t == .len x then .len y else t)
+    let some y := choices.find? fun y => y != x && (rebind? v a x y).isSome | continue
+    let parked := j.parked a.mem fun p t => some (if p == off && t == .len x then .len y else t)
     let t := { a with mem := j.poolWords a.mem ++ parked ++ viewMem j.lo a.mem some }
     let some (r,before,_,_) := rebind? v a x y | continue
     unless WordCopy.rebindOk v.c r x y before a t do continue
@@ -1805,92 +2394,6 @@ def laterOf (nodes : List Node) (t r : Nat) : Bool :=
     | .call _ _ aargs _ => aargs.contains t
     | _ => false)
 
-/-- Search for an inclusive bound and the proof that establishes it.
-    Delay emitting declarations until the entire chain fits. -/
-def derivedSize (j : Job) (s : CState) (name h : String) (caps : List Nat) :
-    Nat → Nat → Option (Nat × GenM String)
-  | 0, _ => none
-  | fuel+1, n => do
-    let c := j.top.c
-    match c.node n with
-    | some (.alen a) =>
-      for (p,r) in indexed caps do
-        let some (.num k) := c.node p | continue
-        if regionSizeOk c s n a r p k then
-          return (k,do
-            let i ← fresh
-            let claim := fun v => s!"regionSizeOk ctx {name} {n} {a} {r} {p} {v}"
-            addCheck s!"live{i}" (claim k)
-            addMutant "regionSizeOk" "a false capacity of a live region"
-              (fun _ => claim (k+1)) (fun _ => regionSizeOk c s n a r p (k+1))
-            return s!"(regionSize_ok ctx_ok live{i} (cap{r} cd) {h})")
-        if lengthSlot j.μ c (.is n) (.lit k) then
-          return (k,do
-            let i ← fresh
-            let claim := fun v => s!"lengthSlot μ ctx (.is {n}) (.lit {v})"
-            addCheck s!"fixed{i}" (claim k)
-            addMutant "lengthSlot" "a changed allocation length"
-              (fun _ => claim (k+1)) (fun _ => lengthSlot j.μ c (.is n) (.lit (k+1)))
-            return s!"(staticSize_ok (cd := cd) (L := sem cd) (env := env cd) ctx_ok fixed{i})")
-      none
-    | some (.op .and [x,y]) =>
-      for a in [x,y] do
-        let some (.num k) := c.node a | continue
-        if k < 2^32 && maskedSizeOk c n x y k then
-          return (k,do
-            let i ← fresh
-            let claim := fun z => s!"maskedSizeOk ctx {n} {x} {y} {z}"
-            addCheck s!"maskSize{i}" (claim k)
-            addMutant "maskedSizeOk" "a false bound on a masked array length"
-              (fun _ => claim (k+1)) (fun _ => maskedSizeOk c n x y (k+1))
-            return s!"(maskedSize_ok (μ := μ) (cd := cd) (L := sem cd) (env := env cd) ctx_ok maskSize{i})")
-      none
-    | some (.op .mul [x,y]) =>
-      let some (.num d) := c.node y | none
-      guard (scaledOk c n x y d)
-      let (k,proof) ← derivedSize j s name h caps fuel x
-      return (k*d,do
-        let hp ← proof
-        let i ← fresh
-        let claim := fun v => s!"scaledOk ctx {n} {x} {y} {v}"
-        addCheck s!"scale{i}" (claim d)
-        addMutant "scaledOk" "another scale for the allocation"
-          (fun _ => claim (d+1)) (fun _ => scaledOk c n x y (d+1))
-        return s!"(scaled_ok ctx_ok scale{i} {hp})")
-    | some (.ite t z u) =>
-      let some (.op .lt [x,y]) := c.node t | none
-      guard (rangeSizeOk c n x y t z u)
-      let (k,proof) ← derivedSize j s name h caps fuel x
-      return (k,do
-        let hp ← proof
-        let i ← fresh
-        let claim := fun v => s!"rangeSizeOk ctx {n} {x} {y} {v} {z} {u}"
-        addCheck s!"range{i}" (claim t)
-        addMutant "rangeSizeOk" "a different test before subtraction"
-          (fun _ => claim (t+1)) (fun _ => rangeSizeOk c n x y (t+1) z u)
-        return s!"(rangeSize_ok ctx_ok range{i} {hp})")
-    | some (.loop b count init ainit (.word q)) =>
-      let B ← bodyAt j.k.bodies b
-      let z ← init[q]?
-      let o ← B.next[q]?
-      let some (.ite t inc x) := nodeAt B.nodes o | none
-      let some (.op .add [_,y]) := nodeAt B.nodes inc | none
-      guard (countedSizeOk c n b count q z init ainit && tallyOk B q o t inc x y)
-      let (k,proof) ← derivedSize j s name h caps fuel count
-      return (k,do
-        let hp ← proof
-        let i ← fresh
-        let start := fun v => s!"countedSizeOk ctx {n} {b} {v} {q} {z} {nums init} {nums ainit}"
-        let step := fun v => s!"tallyOk lowB{b} {q} {o} {t} {inc} {x} {v}"
-        addCheck s!"count{i}" (start count)
-        addCheck s!"tally{i}" (step y)
-        addMutant "countedSizeOk" "an allocation justified by a different trip count"
-          (fun _ => start (count+1)) (fun _ => countedSizeOk c n b (count+1) q z init ainit)
-        addMutant "tallyOk" "an increment by the accumulator"
-          (fun _ => step x) (fun _ => tallyOk B q o t inc x x)
-        return s!"(countedSize_ok ctx_ok bodyAt{b} count{i} tally{i} {hp})")
-    | _ => none
-
 /-- The regions that can be made new in a state, in order: region `r` is
     the `r`-th `anew` of the kernel, and its length is a literal below
     2^32 or a node the path knows to be below a literal that is at most
@@ -1969,7 +2472,7 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
       let (atSize,sn,sh) ← match j.top.c.node n with
         | some (.loop ..) => if s.tags.contains (.is n) then before else none
         | _ => some (s,name,h)
-      let (k,proof) ← derivedSize j atSize sn sh (anews.take made |>.map Prod.snd) (n+1) n
+      let (k,proof) ← derivedSize [] j atSize sn sh (anews.take made |>.map Prod.snd) (n+1) n
       guard (k < 2^32)
       return do
         let hp ← proof
@@ -2173,6 +2676,16 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {made}{restTerm})\n" ++
       s!"  (fun f{i} _ h{i} => revert_in (outcomeOf_refused {fails}) (arevert_sound {v.ok} revert{i} h{i}))"
   | .fork condP steps wit other taken ites _ rest _, s, name, h => do
+    for block in j.blocks do
+      unless block.unit == v.id && block.condition == condP && block.before ≤ steps &&
+          block.beforeWitnesses ≤ wit.length && s.pc ≤ block.input.pc &&
+          block.input.pc ≤ s.pc + 33 * block.before do continue
+      let (input,_,hi,left,pre) ← j.walk v facts block.before (wit.take block.beforeWitnesses) s name h
+      unless input == block.input && left.isEmpty do continue
+      let i ← fresh
+      let no ← addState block.output
+      let next ← follow j v facts e (← lift (block.resume rest)) block.output no s!"h{i}"
+      return pre ++ s!"{block.lemmaName} cd _ _ _ {qT} _ {hi} fun _ h{i} =>\n  {next}"
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond ← lift (j.node v condP)
     let i ← fresh
@@ -2248,6 +2761,60 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         passT := passT ++ (← side "T" pT KT)
         passE := passE ++ (← side "E" pE KE)
         passed := passed ++ [(x, true, s!"ok{n}")]
+    -- At a plain join the two sides owe the same continuation. Avoid
+    -- duplicating it recursively. Side-local bounds and guarded proofs
+    -- are still scoped inside the arms that supply them.
+    let shared (state term : String) : String × String :=
+      if j.share && passT.isEmpty && passE.isEmpty && rT.isEmpty && rE.isEmpty &&
+          e.join.isNone && term.utf8ByteSize > 4096 then
+        (s!"sharedJoin {hJ} {qT} {state} (fun _ j{i} =>\n  {term}) fun resume{i} =>\n  ",
+          s!"resume{i} _ j{i}")
+      else ("", term)
+    -- A physical pointer choice has no single address tag. Carry each
+    -- arm through the common reserve and copy, then join on the fresh
+    -- destination. Never turn an address into an unconstrained word.
+    if j.heap && v.body.isNone && endT.tags.head? != endE.tags.head? then
+      if let .turns b cnt sz steps (w₁ :: w₂ :: ws) hd ord tr next := rest then
+        if let (.size r, .is y) := (← lift (j.wit v w₁), ← lift (j.wit v w₂)) then
+          if r == y && steps ≥ 25 && (v.c.node r matches some (.aite ..)) then
+            let side (s : CState) (n h : String) (fs : Facts) (known : String) : GenM (CState × String × String) := do
+              let some (Tag.len x) := s.tags[2]? | throw "missing materialization length"
+              let (a,na,ha,_,preCopy) ← walk j v fs 43 21 [x] ["size"] s n h ""
+              let .size z :: src :: dst :: _ := a.tags | throw s!"bad materialization stack at {a.pc}"
+              let some ri := baseOf a.mem src | throw "missing source region"
+              let some rj := baseOf a.mem dst | throw "missing destination region"
+              let some rk := a.mem.findSome? (fun seg => do
+                let .region p _ := seg.place | none
+                guard (holdsLen v.c a.mem p z)
+                return p) | throw "missing size region"
+              let some (.push entry,3) := v.c.instr (a.pc+3) | throw "missing shared copy target"
+              let lens := heapLengths v.nodes
+              unless [ri,rj,rk].all (fun p => p%2 == 1 && lens[p/2]?.isSome && lens[p/2]? == lens[ri/2]?) do
+                throw s!"different materialization capacities {ri} {rj} {rk}"
+              let some t := WordCopy.materialize v.c fs.pairs entry r ri rj rk a
+                | throw s!"invalid descriptor at {a.pc}, regions {ri} {rj} {rk}"
+              let nt ← addState t
+              let d ← fresh
+              let claim := fun p => s!"decide (WordCopy.materialize {v.name} {fs.text} {entry} {r} {p} {rj} {rk} {na} = some {nt})"
+              addCheck s!"descriptor{d}" (claim ri)
+              addMutant "materialize" "copy from destination instead of chosen source" (fun _ => claim rj)
+                (fun _ => WordCopy.materialize v.c fs.pairs entry r rj rj rk a == some t)
+              let eqCap (p q : Nat) := s!"((cap{p/2} cd).trans (cap{q/2} cd).symm)"
+              return (t,nt,preCopy ++ s!"WordCopy.materialize_to {v.ok} {qT} (of_decide_eq_true descriptor{d}) {known} {eqCap ri rj} {eqCap rk ri} {ha} fun _ j{i} =>\n  ")
+            let (t,nt,pt) ← side endT nT hT fT fT.proof
+            let (u,_,pu) ← side endE nE hE fE fE.proof
+            unless t == u do throw "materialization branches retain different state"
+            let some (Tag.len x) := endT.tags[2]? | throw "missing descriptor length"
+            let bound := {t with tags := t.tags.map fun tag => match tag with
+              | .size a => if a == x then .size r else tag
+              | .len a => if a == x then .len r else tag
+              | _ => tag}
+            let (nb,hb) ← rebindLength v t bound nt s!"j{i}" x r
+            let cont ← follow j v passed e (.turns b cnt sz (steps-25) ws hd ord tr next) bound nb hb
+            let (bind,cont) := shared nt cont
+            let termT := termT.replace s!"@@T{i}@@" (passT ++ pt ++ cont)
+            let termE := termE.replace s!"@@E{i}@@" (passE ++ pu ++ cont)
+            return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let plain : CState := ⟨endT.pc, (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
       else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
@@ -2267,7 +2834,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         | .arr a => if r' == r then some a else none
         | _ => none
       let common := j.parked endT.mem fun off t =>
-        if j.inParkingWindow off && lookupWord endE.mem off == some t then some t else none
+        if j.inParkingWindow v.depth off && lookupWord endE.mem off == some t then some t else none
       let mem := if endT.mem == endE.mem then endT.mem else common ++ j.poolWords endT.mem ++ viewMemAt j.lo endT.mem fun r a =>
         match held endE.mem r with
         | some b =>
@@ -2291,11 +2858,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       addMutant "areadOk where sides meet" "a side of a branch met without how its tests came out"
         (fun _ => text [] nT nameJ') (fun _ => areadOk j.μ v.c [] fuel endT joined)
       let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
+      let (bind,restTerm) := shared nameJ' restTerm
       let after (hEnd chk proof : String) : String :=
         s!"(have j{i} := aread_regions {v.ok} {chk}{i} {proof} {hEnd};\n  {restTerm})"
       let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT" pT)
       let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE" pE)
-      return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+      return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
     let tags := (endT.tags.zip endE.tags).map fun (a, b) =>
       if a == b then a
       else match ites.find? fun o => slotChoose j.μ v.c cond true (.is o) a && slotChoose j.μ v.c cond false (.is o) b with
@@ -2312,11 +2880,12 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     addMutant "achooseOk" "a side joined as the other side of its test"
       (fun _ => s!"achooseOk μ {v.name} {cond} false {nT} {nameJ'}") (fun _ => achooseOk j.μ v.c cond false endT joined)
     let restTerm ← follow j v passed e rest joined nameJ' s!"j{i}"
+    let (bind,restTerm) := shared nameJ' restTerm
     let after (hEnd chk : String) : String :=
       s!"(have j{i} := achoose_to {v.ok} c{i} {chk}{i} {hEnd};\n  {restTerm})"
     let termT := termT.replace s!"@@T{i}@@" (passT ++ after hT "chT")
     let termE := termE.replace s!"@@E{i}@@" (passE ++ after hE "chE")
-    return pre ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
+    return pre ++ bind ++ s!"{branch} {v.ok} {qT} fork{i} {hJ}\n  (fun c{i} _ h{i} =>\n  {termT})\n  (fun c{i} _ h{i} =>\n  {termE})"
   | .leave condP steps wit taken out rest, s, name, h => do
     let (atJ, nameJ, hJ, _, pre) ← j.walk v facts steps wit s name h
     let cond0 ← lift (j.node v condP)
@@ -2382,15 +2951,62 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | _ => none
     let (arrive,nameA,hA) ← match cands.head? with
       | none => pure (arrive,nameA,hA)
-      | some (_,_,ainit) =>
+      | some (cnt,init,ainit) =>
         payloadView j v arrive nameA hA ((indexed order).filterMap fun (f,q) => do
+          if f == fsize then return (q,Tag.is cnt)
+          if f < words then return (q,Tag.is (← init[f]?))
           if columns ≤ f && f < fsize then
             let .entry r _ ← arrive.tags[q]? | none
             return (q,Tag.addr (r+1))
           guard (words+arrays ≤ f && f < words+2*arrays)
           let a ← ainit[f-words-arrays]?
           return (q,Tag.len a))
-    let (arrive,nameA,hA) ← parkedLengths j v (cands.head?.map (·.2.2) |>.getD []) arrive nameA hA
+    -- Before entering a moving loop the cursor may coincide with the
+    -- empty last payload. Only transport the cursor column. The frame
+    -- floor and the payload retain their original names.
+    let adjustCursor : GenM (CState × String × String) := do
+      if !j.heap || extra != 2 || v.body.isSome then pure (arrive,nameA,hA)
+      else
+        let some q := order.findIdx? (· == columns) | pure (arrive,nameA,hA)
+        let some (.addr r) := arrive.tags[q]? | pure (arrive,nameA,hA)
+        let some z := (heapLengths v.nodes)[r/2]? | pure (arrive,nameA,hA)
+        unless r%2 == 1 && r+1 == liveCursor arrive.mem && isNum v.c z 0 do
+          return (arrive,nameA,hA)
+        let t := {arrive with tags := arrive.tags.set q (.addr (r+1))}
+        let i ← fresh
+        let nt ← addState t
+        let check := fun x => s!"WordCopy.emptyCursor {x} {nameA} {nt}"
+        addCheck s!"cursor{i}" (check r)
+        addCheck s!"zeroSize{i}" s!"isNum {v.name} {z} 0"
+        addMutant "emptyCursor" "advance a different pointer" (fun _ => check (r+1))
+          (fun _ => WordCopy.emptyCursor (r+1) arrive t)
+        return (t,nt,s!"(WordCopy.emptyCursor_ok cursor{i} ((cap{r/2} cd).trans (isNum_sound {v.ok} zeroSize{i})) rfl {hA})")
+    let (arrive,nameA,hA) ← adjustCursor
+    -- A loop-invariant word may be the length of an older version
+    -- parked in memory. Rebind that observation before entering.
+    let loans := (indexed (cands.head?.map (·.2.1) |>.getD [])).filterMap fun (p,k) => do
+      guard (!order.contains k)
+      let .alen a ← v.c.node p | none
+      return a
+    let lengths := (indexed (cands.head?.map (·.2.2) |>.getD [])).filterMap fun (a,k) => do
+      guard (!order.contains (words+arrays+k))
+      let .anew n _ ← v.c.node (aroot v.c (a+1) a) | none
+      let .alen x ← v.c.node n | none
+      return x
+    let loans := loans ++ lengths
+    let initialArrays := cands.head?.map (·.2.2) |>.getD []
+    let (arrive,nameA,hA) ← parkedLengths j v initialArrays loans arrive nameA hA
+    -- A parked length can belong to both a temporary copy and a
+    -- returning column. Give it the surviving name before entry.
+    -- Otherwise the exit view drops the word with the dead copy.
+    let surviving := (indexed initialArrays).filterMap fun (a,k) => do
+      guard (v.nodes.any fun node => match node with
+        | .loop b' _ _ args (.arr slot) => b' == b && args == initialArrays && slot == k
+        | _ => false)
+      return a
+    let (arrive,nameA,hA) ← if j.heap && v.body.isSome && surviving.length < initialArrays.length then
+        parkedLengths j v surviving loans arrive nameA hA
+      else pure (arrive,nameA,hA)
     let headOf (init ainit : List Nat) : Except String CState := do
       let top ← (indexed order).mapM fun (f, q) =>
         if f == fsize then pure (Tag.exact words)
@@ -2403,20 +3019,40 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           match lookupWord arrive.mem off with
           | some (.lit x) => some (Seg.word off (.lit x))
           | _ => none
+      -- Transient spill slots can overlap the conservative parking
+      -- window. Avoid borrowing a word that the turn overwrites.
+      -- This only prunes candidates. astepOk checks every retained slot.
+      let writes := Id.run do
+        let mut slots := []
+        if !j.heap || guardTest.isSome then return slots
+        let .at branch := arun j.μ inner.c head { arrive with tags := top ++ under } [] | return slots
+        let some (body,_) := cfork inner.c words branch | return slots
+        for pos in [body.pc:arrive.pc] do
+          let some (.push off,len) := inner.c.instr pos | continue
+          if inner.c.instr (pos+len) == some (.mstore,1) then slots := off :: slots
+        return slots
+      -- A scalar turn can carry untouched arrays for which no projection
+      -- exists at the exit. Keep their caller's length tags via kept
+      -- slots. Renaming to the inner AV would lose the only witness.
+      let passive := j.heap && B.nodes.all fun
+        | .avar _ | .wvar _ | .op .. | .num _ | .ite .. => true
+        | _ => false
       let parked := j.parked arrive.mem fun off a => do
+        guard (!writes.contains off)
         let loan := (indexed B.next).findSome? fun (i,k) => do
           if order.contains k || B.nodes[i]? != some (.wvar k) then none
           else if aslotEntry j.μ v.c inner.c init ainit words none (.is i) a then some (Tag.is i)
           else none
         let loan := loan.orElse fun _ => do
-          guard (j.inParkingWindow off)
+          guard (j.inParkingWindow v.depth off)
           if let .addr _ := a then return a
           (indexed ainit).findSome? fun (_,k) => do
             let i ← B.nodes.findIdx? (· == .avar k)
-            guard (lenTurn inner.c B.anext i i && aslotEntry j.μ v.c inner.c init ainit words none (.len i) a)
+            guard (!passive || v.nodes.any (· == .loop b count init ainit (.arr k)))
+            guard ((lenTurn inner.c B.anext i i || !order.contains (words+arrays+k)) && aslotEntry j.μ v.c inner.c init ainit words none (.len i) a)
             return Tag.len i
         if loan.isSome then loan
-        else if j.inParkingWindow off && bnd a < W then
+        else if j.inParkingWindow v.depth off && bnd a < W then
           some (.kept (arrive.tags.length + off))
         else none
       pure ⟨arrive.pc, top ++ under, j.poolWords arrive.mem ++ kept ++ parked ++ viewMemAt j.lo arrive.mem (fun _ => arrIn B ainit) .enter⟩
@@ -2516,11 +3152,35 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       unless go do
         addMutant "noOvershoot" "an equality exit without its upper bound"
           (fun _ => test "[]" x y) (fun _ => headGuardOk inner.c [] lt x y z go witH)
+    let allocation := if j.heap && v.body.isNone then
+        some (v.c,heapLengths v.nodes, (arrive,nameA,hA) :: v.prior)
+      else v.allocation
+    let parents := if j.heap && v.body.isSome then
+        (v.c,v.name,(arrive,nameA,hA) :: v.prior) :: v.parents
+      else v.parents
+    let inner := {inner with allocation, parents, depth := if B.nodes.length > 150 && B.nodes.any (· matches .loop ..) then v.depth+1 else v.depth}
     let innerT : View := match bnds with
       | some (inv, _) =>
         { inner with bounds := inv, bname := s!"inv{b}", hb := s!"i{i}", ctr := some words,
                      ctrH := s!"(aenv_turns _ _ σ{i} r{i})" }
       | none => inner
+    let carried := if j.heap && v.body.isNone && bnds.isNone then carriedColumn j inner B b ainit else none
+    let (ruleA,extraArg,startArg,innerT) ← match carried with
+      | none => pure ("aloop_leaves","","",innerT)
+      | some (q,k) => do
+        let start := fun cap => s!"WordCopy.startsSmall lowBodies lowNodes ctx {nums ainit} {q} {cap}"
+        let keep := fun idx => s!"WordCopy.shrinks lowBodies {b} lowB{b} {inner.name} {idx}"
+        addCheck s!"initialSize{i}" (start k)
+        addCheck s!"nonincrease{i}" (keep q)
+        addMutant "startsSmall" "different initial size" (fun _ => start (k+1))
+          (fun _ => WordCopy.startsSmall j.k.bodies j.k.nodes v.c ainit q (k+1))
+        addMutant "shrinks" "missing array column" (fun _ => keep ainit.length)
+          (fun _ => WordCopy.shrinks j.k.bodies b B inner.c ainit.length)
+        pure ("aloop_preserving",
+          s!"(WordCopy.sizeInv {q} {k}) (WordCopy.shrinks_ok {inner.ok} nonincrease{i}) ",
+          s!" (WordCopy.startsSmall_ok (μ := μ) (cd := cd) ctx_ok initialSize{i} (env cd) _)",
+          {innerT with carried := some (q,k,s!"small{i}")})
+    let extraHyp := if carried.isSome then s!"small{i} " else ""
     -- What a turn keeps of them, on the way it goes on or the way it stops.
     let settled (fs : Facts) : Option (Nat × Bool) → Bool
       | none => true
@@ -2674,6 +3334,29 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         let t := { s with tags := s.tags.set q (.len y) }
         let (nt,ht) ← rebindLength vB s t nm h x y
         stateR := (t,nt,ht)
+      -- Discard only turn-local suffix allocations. Recheck all
+      -- surviving stack and memory tags against the caller's prefix.
+      if j.heap then
+        for _ in [0:(liveCursor sR.mem - liveCursor hd.mem)/2] do
+          let (s,nm,h) := stateR
+          let base := liveCursor s.mem - 2
+          let regs := (viewMem j.lo s.mem some).filter fun word =>
+            match word.place with
+            | .region r _ => r < base
+            | _ => true
+          let parked := j.parked s.mem fun off t => do
+            guard (hd.mem.any (·.place == .lit off))
+            return t
+          let t := {s with mem := j.poolWords s.mem ++ parked ++ regs}
+          unless WordCopy.retire base j.lo s t do
+            throw s!"live pointer or missing reserve at back edge {s.pc}, cursor {base}"
+          let nt ← addState t
+          let q ← fresh
+          let claim := fun b => s!"WordCopy.retire {b} {j.lo} {nm} {nt}"
+          addCheck s!"retire{q}" (claim base)
+          addMutant "retire" "drop a live region" (fun _ => claim (base-1))
+            (fun _ => WordCopy.retire (base-1) j.lo s t)
+          stateR := (t,nt,s!"(WordCopy.retire_ok retire{q} {h} rfl (fun _ => rfl))")
       let (sR,nameR,hR) := stateR
       unless astepOk j.μ inner.c B.next B.anext words hd sR do
         throw s!"a turn of body {b} does not end as its head one turn later: {state sR} against {state hd}"
@@ -2882,9 +3565,9 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let restTerm := made ++ (← follow j v' facts e rest after' nf hf)
     if bnds.isNone then
       return pre ++
-        s!"aloop_leaves (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
-        s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  (fun r{i} σ{i} _ t{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
-        s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA})\n  (fun _ _ _ d{i} x{i} =>\n" ++
+        s!"{ruleA} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
+        s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  {extraArg}(fun r{i} σ{i} _ {extraHyp}t{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
+        s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n  (fun _ _ _ d{i} x{i} =>\n" ++
         s!"  have a{i} := {exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i};\n  {restTerm})\n" ++
         s!"  ({onFail})"
     let (rule, guardProof, args, bz) := match guardTest with
@@ -3090,7 +3773,7 @@ def defs (j : Job) (codeHex : String) (splitProof : Bool := false) : Except Stri
   for (_, b) in indexed k.bodies do
     out := out ++ s!"theorem inside{b}_ok : CtxOk lowBody{b} inside{b} := ⟨by decide +kernel, table_ok⟩\n\n" ++
       s!"theorem bodyAt{b} : bodyAt lowBodies {b} = some lowB{b} := rfl\n\n"
-  let lens := (k.nodes.filterMap fun
+  let lens := if j.heap then heapLengths k.nodes else (k.nodes.filterMap fun
     | .anew n _ => some n
     | _ => none)
   out := out ++ "/-- What the bodies compute. -/\nabbrev sem (cd : Call) : Loops := loopsOf μ cd lowBodies\n\n"
@@ -3103,8 +3786,17 @@ def defs (j : Job) (codeHex : String) (splitProof : Bool := false) : Except Stri
       "    nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) i = den μ cd (sem cd) (env cd) lowNodes n :=\n" ++
       "  (nth_map (den μ cd (sem cd) noEnv lowNodes) lengths i n h).trans\n" ++
       s!"    (den_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes n).symm\n\n"
+    if splitProof then
+      -- Resolve the physical slot before comparing denotations. Reducing
+      -- the graph during unification can dwarf the whole loop proof.
+      out := out ++ "theorem heapLookup (cd : Call) (i : Nat) :\n" ++
+        "    (env cd).cap (2*i+1) = nth (lengths.map (den μ cd (sem cd) noEnv lowNodes)) i := by\n" ++
+        "  change (if (2*i+1)%2 = 0 then 1 else nth _ ((2*i+1)/2)) = _\n" ++
+        "  rw [if_neg (by omega),show (2*i+1)/2 = i by omega]\n\n"
     for (n, r) in indexed lens do
-      out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {2*r+1} = den μ cd (sem cd) (env cd) lowNodes {n} := payloadCap cd {r} {n} rfl\n\n"
+      let proof := s!"payloadCap cd {r} {n} rfl"
+      let rhs := if splitProof then s!"(heapLookup cd {r}).trans ({proof})" else proof
+      out := out ++ s!"theorem cap{r} (cd : Call) : (env cd).cap {2*r+1} = den μ cd (sem cd) (env cd) lowNodes {n} := {rhs}\n\n"
   else if splitProof && !lens.isEmpty then
     -- Project the node ID before referring to its denotation. Comparing
     -- two capacities by reduction can otherwise evaluate the entire graph.
@@ -3201,7 +3893,7 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
     ← parseBounds factsText, seeds, pool,
     (List.range stop).any fun pc => table.get pc == some (.dup 1,1) &&
-      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome⟩, plan)
+      (Rom.trace ⟨.nil,0,table,stop,code,[]⟩ WordCopy.reserveCode pc).isSome, [], false⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -3308,7 +4000,7 @@ def Job.afterRuns (j : Job) (K : Keeps) (ir : List Node) (qs : List Req) : Keeps
   (indexed ir).foldl (fun R (nd,x) =>
     match nd with
     | .loop b _ _ _ (.arr p) =>
-      if retained j.k.bodies K.level K.level ir qs x != x && !keepsAt R b p then
+      if !keepsAt R b p && retained j.k.bodies K.level K.level ir qs x != x then
         { R with kept := R.kept.set b (p :: keptOf R b) }
       else R
     | _ => R) K
@@ -3348,15 +4040,71 @@ def stages (j : Job) (top : Side) : Except String String := do
     lo := hi
   return out ++ "theorem staged (cd : Call) : outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs = outcomeOf μ cd (sem cd) noEnv srcNodes src.outs srcReqs := by\n" ++ steps
 
+/-- A store into a successful projection can follow a failing nested
+    loop. Check each test using only previously successful projections. -/
+def afterEntry (j : Job) (sd : Side) : Option String := do
+  let b ← sd.body
+  let B ← bodyAt j.src.bodies b
+  let C ← bodyAt j.k.bodies b
+  let K := sd.keeps j.keeps
+  let R := j.afterRuns K C.nodes C.requires
+  let n := sd.nodes.length
+  guard (B.next.length == C.next.length && B.requires.length == C.requires.length)
+  guard (rootsOk j.k.bodies C.nodes sd.low K R j.fuel C.requires)
+  guard (nodesOkA R sd.src sd.low sd.map j.fuel 0 n && endsOkA R sd.low sd.map j.fuel n { B with requires := [] } { C with requires := [] } sd.src R)
+  guard (keepOkA K sd.low j.fuel C.anext (keptOf j.keeps b) && copyOkB j.keeps sd.low b C)
+  let both := s!"src{b} inside{b} mapT{b} {j.fuel}"
+  guard (C.requires.isEmpty || (keptOf j.keeps b).isEmpty)
+  let mut out := ""
+  let mut steps := s!"  have pass0 : askedAt μ cd (loopsBelow μ cd lowBodies {b}) e lowBody{b} [] = askedAt μ cd (loopsBelow μ cd lowBodies {b}) e srcBody{b} [] := Eq.refl none\n"
+  let mut lo := 0
+  let mut i := 0
+  for hi in (indexed B.requires).filterMap (fun (q,x) => if q matches .ran _ then some (x+1) else none) ++ [B.requires.length] do
+    if hi == lo then continue
+    let ws := C.requires.take lo
+    let A := j.afterRuns K C.nodes ws
+    let rs := (B.requires.take hi).drop lo
+    let us := (C.requires.take hi).drop lo
+    let cut := rs.foldl (fun a q => match q with
+      | .ran x | .nonzero x .. => max a (x+1)
+      | _ => a) 0
+    guard (rootsOk j.k.bodies C.nodes sd.low K A j.fuel ws &&
+      nodesOkA A sd.src sd.low sd.map j.fuel 0 cut && reqsRanOkA A sd.src sd.low sd.map j.fuel cut rs us)
+    let key := s!"B{b}_{i}"
+    out := out ++ s!"def prior{key} : Keeps := {keepsText A}\n\n" ++
+      s!"theorem root{key} : rootsOk lowBodies lowBody{b} inside{b} {sd.keepsName} prior{key} {j.fuel} {asksText ws} = true := by decide +kernel\n\n" ++
+      s!"theorem pre{key} : nodesOkA prior{key} {both} 0 {cut} = true := by decide +kernel\n\n" ++
+      s!"theorem ask{key} : reqsRanOkA prior{key} {both} {cut} {asksText rs} {asksText us} = true := by decide +kernel\n\n"
+    steps := steps ++ s!"  have pass{i+1} := prefix_agree src{b}_ok inside{b}_ok pass{i} (roots_ok (μ := μ) (bs := lowBodies) (K := keeps.upTo {b}) inside{b}_ok hk root{key}) (covA_of pre{key}) ask{key}\n"
+    lo := hi
+    i := i+1
+  return out ++ s!"theorem passes{b} (cd : Call) (hk : LoopsKeep cd (keeps.upTo {b}) (loopsBelow μ cd lowBodies {b})) (e : Env) :\n" ++
+    s!"    askedAt μ cd (loopsBelow μ cd lowBodies {b}) e lowBody{b} lowB{b}.requires = askedAt μ cd (loopsBelow μ cd lowBodies {b}) e srcBody{b} srcB{b}.requires := by\n" ++
+    steps ++ s!"  exact pass{i}\n\n" ++
+    s!"def after{b} : Keeps := {keepsText R}\n\n" ++
+    s!"theorem postRoot{b} : rootsOk lowBodies lowBody{b} inside{b} {sd.keepsName} after{b} {j.fuel} lowB{b}.requires = true := by decide +kernel\n\n" ++
+    s!"theorem afterRun{b} : nodesOkA after{b} {both} 0 {n} = true := by decide +kernel\n\n" ++
+    s!"theorem upEnds{b} : endsOkA after{b} inside{b} mapT{b} {j.fuel} {n} \{ srcB{b} with requires := [] } \{ lowB{b} with requires := [] } src{b} after{b} = true := by decide +kernel\n\n" ++
+    s!"theorem upKeep{b} : keepOkA {sd.keepsName} inside{b} {j.fuel} lowB{b}.anext (keptOf keeps {b}) = true := by decide +kernel\n\n" ++
+    s!"theorem upCopy{b} : copyOkB keeps inside{b} {b} lowB{b} = true := by decide +kernel\n\n" ++
+    s!"theorem upEntry{b} (cd : Call) : EntryA μ cd keeps srcBodies lowBodies {b} :=\n" ++
+    s!"  EntryA.after srcAt{b} bodyAt{b} src{b}_ok inside{b}_ok rfl rfl (passes{b} cd) postRoot{b} (covA_of afterRun{b}) upEnds{b} rfl rfl upKeep{b} upCopy{b}\n\n"
+
 /-- The checks of the copy against the kernel, and what follows of them:
     the two have the same loops. -/
 def upper (j : Job) (sides : List Side) : Except String String := do
   let mut out := "/-! The upper check: the copy computes the kernel. -/\n\n"
+  let mut stagedBodies : List Nat := []
   for sd in sides do
     let n := sd.nodes.length
     if sd.body.isNone && j.staged sd then continue
     let at_ := s!"{sd.keepsName} {sd.srcName} {sd.lowName} {sd.mapName} {j.fuel}"
     if let some s := (List.range n).find? fun s => !nodeOkA (sd.keeps j.keeps) sd.src sd.low sd.map j.fuel s then
+      if let some b := sd.body then
+        if let some text := afterEntry j sd then
+          out := out ++ text
+          stagedBodies := b :: stagedBodies
+          continue
       let said : String := match sd.map.get s with
         | some w => s!"node {w} of the copy, {(sd.low.node w).map anode}"
         | none => "nothing"
@@ -3372,6 +4120,7 @@ def upper (j : Job) (sides : List Side) : Except String String := do
     out := out ++ s!"theorem cov{sd.tag} : CovA {at_} 0 {n} :=\n  {chain}\n\n"
   for (sd, B, B') in (sides.drop 1).zip (j.src.bodies.zip j.k.bodies) do
     let some b := sd.body | throw "a body without its number"
+    if stagedBodies.contains b then continue
     let n := sd.nodes.length
     let K := sd.keeps j.keeps
     let extra := !endsOkA K sd.low sd.map j.fuel n B B' sd.src
@@ -3579,60 +4328,72 @@ def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Opt
     s!"kernel_rfl flatOutcome : ∀ cd : Call, intermediate.outcome cd = {term}.outcome cd\n\n"
   return some ⟨flat, defs, ""⟩
 
-/-- The artifact file of a kernel that keeps arrays. -/
+/-- Emit either the complete bytecode theorem or the independent
+    graph refinement. The latter checks the full ordered failure
+    semantics without asserting anything about execution of the code. -/
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
-    (witness : String := "") (splitProof : Bool := false) : Except String String := do
+    (witness : String := "") (splitProof : Bool := false) (graphOnly : Bool := false)
+    (blocks : List ForkBlock := []) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
   let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
+  let j := { j with blocks, share := splitProof && j.heap }
   let sides ← j.sides
   let job : GenM String := do
+    if graphOnly then return ""
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof)
-  out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
-  out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
-  out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
-  out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"
-  out := out ++ "  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)\n"
-  out := out ++ s!"  exact (\n  {term})\n\n"
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof)
+  unless graphOnly do
+    out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
+    out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
+    out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
+    out := out ++ "  show Reaches cd ctx.code ⟨0, [], fun _ => 0⟩ (goal cd)\n"
+    out := out ++ "  have h0 := zero_ok zero (astart_ok μ cd (sem cd) (env cd) lowNodes)\n"
+    out := out ++ s!"  exact (\n  {term})\n\n"
   out := out ++ (← upperDefs j) ++ (← upper j sides)
   out := out ++ "/-! The nodes the upper check ran against are the kernel's. -/\n\n"
   out := out ++ s!"theorem nodes_same : {t.kernel}.nodes = srcNodes := by decide +kernel\n\n"
   out := out ++ s!"theorem bodies_same : {t.kernel}.bodies = srcBodies := by decide +kernel\n\n"
   out := out ++ s!"theorem outs_same : {t.kernel}.outs = src.outs := by decide +kernel\n\n"
   out := out ++ s!"theorem reqs_same : {t.kernel}.requires = srcReqs := by decide +kernel\n\n"
-  out := out ++ "/-- On every call the code does what the kernel says: it reverts where a\n"
-  out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
-  out := out ++ "theorem runs (cd : Call) :\n"
-  out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
+  if graphOnly then
+    out := out ++ s!"theorem refinement (cd : Call) :\n    outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs = {original}.outcome cd := by\n"
+  else
+    out := out ++ "/-- On every call the code does what the kernel says: it reverts where a\n"
+    out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
+    out := out ++ "theorem runs (cd : Call) :\n"
+    out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
   if witness.startsWith "UNROLL\n" then out := out ++ "  rw [← flatOutcome cd]\n"
   else if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
   out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"
   out := out ++ "  rw [modulus_ok, nodes_same, bodies_same, outs_same, reqs_same]\n"
-  out := out ++ "  have h := run cd\n"
-  out := out ++ "  rw [show goal cd = outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from\n"
-  out := out ++ s!"    outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes ctx.outs reqs] at h\n"
+  unless graphOnly do
+    out := out ++ "  have h := run cd\n"
+    out := out ++ "  rw [show goal cd = outcomeOf μ cd (sem cd) noEnv lowNodes ctx.outs reqs from\n"
+    out := out ++ s!"    outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd) lowNodes ctx.outs reqs] at h\n"
+  let finish := if graphOnly then "" else "  exact h\n"
   if sides.head?.any j.staged then
-    return out ++ s!"  rw [← (loops_same cd).1, ← staged cd]\n  exact h\n\nend\n\nend {t.namespace_}\n"
+    return out ++ s!"  rw [← (loops_same cd).1, ← staged cd]\n{finish}\nend\n\nend {t.namespace_}\n"
   let refineRule := if plainAsks k.requires then "arr_refine" else "arr_refine_ran"
   out := out ++ s!"  have e := {refineRule} (μ := μ) (cd := cd) (L := sem cd) (env := noEnv) src_ok ctx_ok (loops_same cd).2\n"
   out := out ++ (if plainAsks k.requires then "    covK outs_up srcReqs reqs reqs_up\n" else "    covK outs_up reqs_up\n")
   out := out ++ "  rw [← (loops_same cd).1, ← e]\n"
-  out := out ++ "  exact h\n\n"
+  out := out ++ finish ++ "\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
 /-- The tamper file of a kernel that keeps arrays: every mutant kept as
     the plan was followed, each stated refused. `rules` are those a
     mutant must have been kept of. -/
 def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex factsText planText lowText : String)
-    (rules : List String) (witness : String := "") : Except String String := do
+    (rules : List String) (witness : String := "") (blocks : List ForkBlock := []) : Except String String := do
   let rw? ← arrayRewrite k t.kernel witness
   let k := (rw?.map (·.kernel)).getD k
   let (j, plan) ← jobOf k codeHex factsText planText lowText
+  let j := { j with blocks }
   let sides ← j.sides
   let job : GenM String := do
     let (s, name, h, made) ← start j
@@ -3677,6 +4438,8 @@ def writeModules (ns text : String) (limit : Nat) : IO Unit := do
       pieces := 0
       current := header ⟨"", [name],ns⟩ [] ++ options
     if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 1
+    -- Each prefix can reduce the full graph, even in a short declaration.
+    if decl.startsWith "theorem asks" && decl.contains "reqsRanOkA passed" then pieces := pieces + 2
     current := current ++ decl ++ "\n\n"
   IO.FS.writeFile (ns ++ ".lean") current
   IO.FS.writeFile (ns ++ ".modules") (String.join ((modules.push ns).toList.map (· ++ "\n")))
@@ -3710,11 +4473,590 @@ def relocationBlocks (ns codeHex : String) : Except String String := do
   unless found do throw "no transfer in this layout"
   return out ++ s!"\nend {ns}\n"
 
+/-- Expose a total one-buffer transition as a pure function. Each local
+    uses the denotation equation at its actual graph index. Preserve
+    sharing with lets so the printed term stays linear in graph size. -/
+def bufferStep (B : Body) (modulus : String) : Option String := do
+  let [w] := B.next | none
+  let [a] := B.anext | none
+  guard (B.requires.isEmpty && B.stop.isNone && B.nodes.length ≤ 64)
+  guard (nodeAt B.nodes w == some (.wvar 0) && a < B.nodes.length)
+  let mut used := [a]
+  for (node,i) in (indexed B.nodes).reverse do
+    unless used.contains i do continue
+    let deps := match node with
+      | .op _ xs => xs
+      | .anew x y | .aget x y => [x,y]
+      | .aset x y z => [x,y,z]
+      | .alen x => [x]
+      | _ => []
+    used := deps ++ used
+  let mut defs := ""
+  let mut eqs := []
+  for (node,i) in indexed B.nodes do
+    unless used.contains i || i == w do continue
+    let args := s!" {modulus} cd noLoops e body.nodes (r := {i})"
+    let (val,lemma) ← match node with
+      | .wvar j => do
+        guard (j ≤ 1)
+        pure (if j == 0 then "n" else "r",s!"Kernel.den_wvar{args} (j := {j}) rfl")
+      | .avar 0 => pure ("a",s!"aden_avar{args} (j := 0) rfl")
+      | .num c => pure (toString c,s!"Kernel.den_num{args} (c := {c}) rfl")
+      | .op o xs => do
+        guard (xs.all (· < i))
+        let below := xs.foldr (fun _ h => "⟨by decide," ++ h ++ "⟩") "trivial"
+        pure (s!"Op{op o}.eval {list (xs.map fun j => s!"v{j}")}",
+          s!"Kernel.den_op{args} (o := {op o}) (args := {nums xs}) rfl {below}")
+      | .anew n v => do
+        guard (n < i && v < i)
+        pure (s!"List.replicate v{n} v{v}",s!"aden_anew{args} (n := {n}) (v := {v}) rfl (by decide) (by decide)")
+      | .aset p j v => do
+        guard (p < i && j < i && v < i)
+        pure (s!"Kernel.setAt v{p} v{j} v{v}",s!"aden_aset{args} (a := {p}) (i := {j}) (v := {v}) rfl (by decide) (by decide) (by decide)")
+      | .aget p j => do
+        guard (p < i && j < i)
+        pure (s!"nth v{p} v{j}",s!"den_aget{args} (a := {p}) (i := {j}) rfl (by decide) (by decide)")
+      | .alen p => do
+        guard (p < i)
+        pure (s!"v{p}.length % W",s!"den_alen{args} (a := {p}) rfl (by decide)")
+      | _ => none
+    if used.contains i then defs := defs ++ s!"  let v{i} := {val}\n"
+    eqs := lemma :: eqs
+  let shape := s!"⟨g,[{w}],[{a}],[],none⟩"
+  let val := "⟨[nth σ.words 0],[row (nth σ.words 0) r (anth σ.arrs 0)]⟩"
+  return s!"
+@[irreducible] def row (n r : Nat) (a : List Nat) : List Nat :=
+{defs}  v{a}
+
+theorem turnAny (cd : Call) (r : Nat) (σ : St) :
+    Kernel.turn {modulus} cd noLoops body r σ = .go {val} := by
+  have step (g : List Kernel.Node) :
+      Kernel.turn {modulus} cd noLoops {shape} r σ =
+        let e := Kernel.loopEnv 1 σ r
+        Kernel.Step.go ⟨[Kernel.den {modulus} cd noLoops e g {w}],[aden {modulus} cd noLoops e g {a}]⟩ := rfl
+  rw [show body = ⟨body.nodes,[{w}],[{a}],[],none⟩ from rfl,step]
+  generalize he : Kernel.loopEnv 1 σ r = e
+  simp only [{String.intercalate ",\n    " eqs},
+    List.map, show e 0 = nth σ.words 0 by rw [← he]; rfl, show e 1 = r by rw [← he]; rfl,
+    show e.arr 0 = anth σ.arrs 0 by rw [← he]; rfl, row]
+
+theorem nextAny (cd : Call) (r : Nat) (σ : St) :
+    aturn {modulus} cd noLoops body 1 r σ = {val} := by
+  have eq (g : List Kernel.Node) :
+      Kernel.turn {modulus} cd noLoops {shape} r σ =
+      Kernel.Step.go (aturn {modulus} cd noLoops {shape} 1 r σ) := rfl
+  have step := turnAny cd r σ
+  rw [show body = ⟨body.nodes,[{w}],[{a}],[],none⟩ from rfl,eq] at step
+  exact Kernel.Step.go.inj step
+"
+
+/-- Derive the recurring head for a counted loop entered with empty
+    payloads. Descriptors are interleaved in physical order, but the
+    plan numbers all pointers before all lengths. The initial headers
+    remain below the frame. This does not assert the first handoff. -/
+def relocationFrame (k : Kernel.Compiled) (kernel ns codeHex plan : String) : Except String String := do
+  let header :: lines := plan.splitOn "\n" | throw "missing region floor"
+  let ["REGIONS",lo] := words header | throw "missing region floor"
+  let some lo := lo.toNat? | throw "bad region floor"
+  let (p,_) ← parsePlan k.modulus lines
+  let (b,size,steps,order) ← match p with
+    | .loop b _ size _ _ steps order .. | .turns b _ size _ _ steps order .. =>
+      pure (b,size,steps,order)
+    | _ => throw "expected a leading counted loop"
+  let some B := bodyAt k.bodies b | throw "unknown loop body"
+  let w := B.next.length
+  let a := B.anext.length
+  unless size == w+2*a+2 && a > 0 do throw "expected two heap columns"
+  let some (cnt,init,arrays) := (k.nodes.findSome? fun
+      | .loop i n xs ys _ => if i == b then some (n,xs,ys) else none
+      | _ => none) | throw "no source loop"
+  unless arrays.length == a && init.length == w do throw "source arity mismatch"
+  for r in arrays do
+    let some (.anew n _) := nodeAt k.nodes r | throw "expected fresh inputs"
+    unless nodeAt k.nodes n == some (.num 0) do throw "nonempty input"
+  let ids ← (List.range a).mapM fun i => do
+    let some r := B.nodes.findIdx? (· == .avar i) | throw "missing array column"
+    pure r
+  let floor := lo + a*32
+  let bytes := fromHex codeHex
+  let (table,stop) := tableOf bytes
+  let c : Ctx := ⟨ofList B.nodes,B.nodes.length,table,stop,bytes,[]⟩
+  let some pc := ((List.range stop).findSome? fun i => do
+    let (.push p,n) ← c.instr i | none
+    guard (c.instr (i+n) == some (.jump,1) && c.dest p)
+    return p)
+    | throw "missing jump to loop head"
+  let order := if order.isEmpty then size :: List.range size else order
+  let base := (List.range w).map Tag.exact ++ [Tag.addr (2*a),.lit floor,.lit 0]
+  let physical := WordCopy.fields (.exact w :: base) 0 ids
+  let perm := order.map fun i =>
+    if i == size then 2*a
+    else if i < w then 2*a+i+1
+    else if i < w+a then 2*(i-w)
+    else if i < w+2*a then 2*(i-w-a)+1
+    else i+1
+  let tags := perm.map (physical.getD · .any)
+  let hd : CState := ⟨pc,tags,Seg.word 0 (.lit 0) :: WordCopy.segments floor 0 ids⟩
+  let .at s := arun k.modulus c steps hd [] | throw "invalid header"
+  let some (turn,exit) := cfork c w s | throw "missing counter fork"
+  let slots := tags.map fun t => if t == .exact w then "t" else tag t
+  let modulus := if k.modulus == P then "Adder.P" else toString k.modulus
+  let mut out := (← relocationBlocks ns codeHex).replace "import Adder.Reserve" "import Adder.Columns\nimport Adder.Reserve"
+  out := out.replace s!"end {ns}\n" ""
+  out := out ++ s!"def body : Adder.Kernel.Body := ⟨{nodesText B.nodes},{nums B.next},{nums B.anext},{asksText B.requires},{stopText B.stop}⟩\n" ++
+    s!"def top : List Adder.Kernel.Node := {nodesText k.nodes}\n" ++
+    s!"theorem graph : {kernel}.nodes = top := by decide +kernel\n" ++
+    s!"theorem bs : {kernel}.bodies = [body] := by decide +kernel\n" ++
+    "def bodyCtx : Ctx := {ctx with graph := Gen.ofList body.nodes, nodes := " ++ toString B.nodes.length ++ "}\n" ++
+    "theorem bodyOk : CtxOk body.nodes bodyCtx := ⟨by decide +kernel,checked.table⟩\n" ++
+    s!"def view (pc : Nat) (t : Tag) : CState := ⟨pc,{list slots},Seg.word 0 (.lit 0) :: segments {floor} 0 {nums ids}⟩\n" ++
+    s!"def headView := view {pc} (.exact {w})\ndef turnView := view {turn.pc} (.pos {w})\ndef exitView := view {exit.pc} (.lit 0)\n" ++
+    s!"theorem fork : aforkOk {modulus} bodyCtx {steps} headView {w} turnView exitView [] = true := by decide +kernel\n" ++
+    s!"def physical := CState.mk {pc} (fields {list ((Tag.exact w :: base).map tag)} 0 {nums ids}) (segments {floor} 0 {nums ids})\n" ++
+    s!"theorem schedule : columnsOk {floor} {nums perm} [{size+1}] [(0,.lit 0)] physical headView = true := by decide +kernel\n" ++
+    s!"theorem binding : bindArrays bodyCtx body.anext {nums ids} {nums B.anext} = true := by decide +kernel\n"
+  -- A count kept as a scalar gives the head two useful bounds, the
+  -- remaining count below the initial count and the initial count
+  -- below its mask. Each returned column needs its own preservation
+  -- proof. These are obligations, not facts about arbitrary arrays.
+  let some slot := init.findIdx? (· == cnt) | throw "no carried trip count"
+  let some (.op .and [x,y]) := nodeAt k.nodes cnt | throw "trip count has no mask"
+  let some limit := ([x,y].findSome? fun i => do
+    let .num n ← nodeAt k.nodes i | none
+    guard (n < 2^32)
+    return n) | throw "no small mask"
+  let some n := B.nodes.findIdx? (· == .wvar slot) | throw "missing count input"
+  let some r := B.nodes.findIdx? (· == .wvar w) | throw "missing counter"
+  let lhs := s!"nth σ.words {slot}"
+  let mut clauses := [s!"r ≤ {lhs}", s!"{lhs} ≤ {limit}"]
+  let mut inv := [s!".le (.one (.node {r})) (.one (.node {n}))",
+    s!".le (.one (.node {n})) (.one (.lit {limit}))"]
+  let mut args := ["x","y"]
+  let mut proof := s!"  have x : Kernel.den {modulus} cd noLoops e body.nodes {r} = r := Kernel.den_wvar _ _ _ _ _ (j := {w}) rfl\n" ++
+    s!"  have y : Kernel.den {modulus} cd noLoops e body.nodes {n} = {lhs} := Kernel.den_wvar _ _ _ _ _ (j := {slot}) rfl\n"
+  for (id,i) in indexed ids do
+    clauses := clauses ++ [s!"(anth σ.arrs {i}).length ≤ {limit}"]
+    inv := inv ++ [s!".le (.one (.len {id})) (.one (.lit {limit}))"]
+    args := args ++ [s!"a{i}"]
+    proof := proof ++ s!"  have a{i} : aden {modulus} cd noLoops e body.nodes {id} = anth σ.arrs {i} := aden_avar _ _ _ _ _ (j := {i}) rfl\n"
+  let inputs := list ((List.range a).map fun i => s!"anth σ.arrs {i}")
+  out := out ++ s!"def layoutFor (σ : St) (_ : Nat) := laid {floor} (nth (caps {inputs}))\n" ++
+    s!"def inv : List Bound := {list inv}\n" ++
+    s!"def valid (cd : Call) (E : Kernel.Env) (r : Nat) (σ : St) := BoundsHold {modulus} cd noLoops (aenv E {w} σ r) body.nodes (fun _ => 0) inv\n" ++
+    s!"theorem valid_iff (cd : Call) (E : Kernel.Env) (r : Nat) (σ : St) :\n    valid cd E r σ ↔ {String.intercalate " ∧ " clauses} := by\n" ++
+    s!"  let e := aenv E {w} σ r\n" ++ proof ++
+    s!"  change BoundsHold {modulus} cd noLoops e body.nodes (fun _ => 0) inv ↔ _\n" ++
+    s!"  simp [BoundsHold, inv, Bound.Holds, Side.one, Side.val, sumVal, Qty.val, {String.intercalate ", " args}]\n"
+  unless k.bodies.length == 1 && b == 0 && B.requires.isEmpty && B.stop.isNone do
+    throw "the counted frame requires one total body"
+  let tailTags := list ((Tag.exact w :: base).map tag)
+  out := out ++ s!"
+set_option linter.defProp false in
+def reopen (cd : Call) (r : Nat) (σ next : St) (ps stack vs : List Nat) (m u : Memory) :=
+  placed_head (μ := {modulus}) (cd := cd) (L := noLoops) (B := body)
+    (pc := {pc}) (n := {w}) (r := r) (σ := σ) (next := next)
+    (ps := ps) (m := m) (u := u) (tags := {tailTags}) (stack := stack) (vs := vs)
+    (lo := {floor}) (ids := {nums ids}) bodyOk binding (by decide) (by decide) (by decide) schedule
+
+set_option linter.defProp false in
+def iterate [Modulus {modulus}] (cd : Call) (out : Outcome)
+    (step : ∀ i σ m,
+      let next := aturn {modulus} cd noLoops body {w} (i+1) σ
+      AState {modulus} cd noLoops (aenv (layoutFor σ (i+1)) {w} σ (i+1)) body.nodes turnView m →
+      valid cd (layoutFor σ (i+1)) (i+1) σ →
+      (∀ u, AState {modulus} cd noLoops (aenv (layoutFor next i) {w} next i) body.nodes headView u →
+        valid cd (layoutFor σ (i+1)) i next → Reaches cd code u out) → Reaches cd code m out) :=
+  floop_layout (μ := {modulus}) (Lb := noLoops) (X := fun _ => False)
+    (B := body) (reqs := []) (size := {w}) (ρ := fun _ => 0) (inv := inv)
+    bodyOk (back_reaches cd code out) layoutFor rfl rfl fork
+    (fun i σ m ht bounds go _ _ => step i σ m ht bounds (fun u => go u Held.nil rfl))
+"
+  -- Specialize the common one-buffer frame to its actual permutation.
+  -- Input and output lengths may differ, and the transfer may be empty.
+  if w == 1 && a == 1 && order.length == 6 && order.eraseDups.length == 6 &&
+      order.all (· ≤ size) then
+    if let some step := bufferStep B modulus then out := out ++ step
+    let values := ["p","l","r","n","p+32*l",toString floor]
+    let vs := perm.map (values.getD · "0")
+    let arrayId := ids.headD 0
+    let viewValues := [toString (floor+32),"l","k","nth σ.words 0",s!"{floor+32}+32*l",toString floor]
+    let stackValues := perm.map (viewValues.getD · "0")
+    let stackVars := perm.map (["a","b","k'","n","c","d"].getD · "_")
+    let hyps := perm.zip ["h1","h2","h3","h4","h5","h6"]
+    let known := hyps.filterMap fun (col,h) => if col == 2 then none else some h
+    let rewrites := hyps.map fun (col,h) =>
+      if col == 2 then "ht _ " ++ h else if col == 5 then h else h ++ ".1"
+    out := out ++ s!"
+def headState (m : Memory) (n r p l : Nat) : Machine :=
+  ⟨{pc},{list vs},m⟩
+def Clean (m : Memory) := ∀ k, 2*W ≤ k → m k = 0
+def Ready (cd : Call) (n r : Nat) (a : List Nat) (m : Memory) :=
+  AState {modulus} cd noLoops (aenv (layoutFor ⟨[n],[a]⟩ r) 1 ⟨[n],[a]⟩ r)
+    body.nodes headView (headState m n r {floor+32} a.length)
+
+theorem hand (cd : Call) (n r : Nat) (a : List Nat) (h : Nat) (b : List Nat) (l : Nat)
+    (step : aturn {modulus} cd noLoops body 1 (r+1) ⟨[n],[a]⟩ = ⟨[n],[b]⟩) (len : b.length = l)
+    (le : r ≤ n) (small : n ≤ {limit}) (short : l ≤ {limit})
+    (low : {floor} ≤ h) (room : h + 32*(l+1) < W)
+    (m t : Memory) (tail : Clean m) (move : Transfer 0 m t h {floor} l)
+    (zero : loadWord t 0 = 0) (data : readWords m h (l+1) = l::b) :
+    Ready cd n r b t := by
+  have big : 2^64 < W := by decide
+  refine reopen cd r ⟨[n],[a]⟩ ⟨[n],[b]⟩ [h] [r,n,{floor+32}+32*b.length,{floor},0]
+    (headState t n r {floor+32} b.length).stack m t step tail ?_ ?_ ?_ ?_ ?_ ?_
+  · exact ⟨by rw [len]; exact data,trivial⟩
+  · refine .slide ?_ (.cons (by rw [len]; exact move) (.nil _ _))
+    simp only [downward,width,Bool.and_true,decide_eq_true_eq,len]
+    exact ⟨low,room⟩
+  · change ∀ v ∈ [b], v.length < 2^32
+    simp only [List.mem_singleton]; rintro _ rfl; omega
+  · exact ⟨⟨rfl,by omega⟩,⟨rfl,by omega⟩,⟨rfl,by omega⟩,rfl,rfl,trivial⟩
+  · simp [headState,selects,all2,descriptors,nth?]
+  · simp [selects,all2,descriptors,nth?,zero]
+
+theorem resume (cd : Call) (out : Outcome) (E : Kernel.Env) (x i : Nat) (a : List Nat)
+    (hi : i ≤ x) (hn : x ≤ {limit}) (short : a.length ≤ {limit}) (next : St)
+    (eq : next = ⟨[x],[a]⟩) (t : Memory) (h : Ready cd x i a t)
+    (go : ∀ u, AState {modulus} cd noLoops (aenv (layoutFor next i) 1 next i) body.nodes headView u →
+      valid cd E i next → Reaches cd code u out) :
+    Reaches cd code (headState t x i {floor+32} a.length) out := by
+  subst next
+  exact go _ h ((valid_iff cd _ _ _).mpr ⟨hi,hn,short⟩)
+
+theorem readView (cd : Call) (σ : St) (r k pc : Nat) (m : Machine) (t : Tag)
+    (ht : ∀ v, TagOk {modulus} cd noLoops (aenv (layoutFor σ r) 1 σ r) body.nodes t v → v = k)
+    (short : (anth σ.arrs 0).length ≤ {limit})
+    (hm : AState {modulus} cd noLoops (aenv (layoutFor σ r) 1 σ r) body.nodes (view pc t) m) :
+    let l := (anth σ.arrs 0).length
+    m = ⟨pc,{list stackValues},m.mem⟩ ∧
+    readWords m.mem {floor+32} l = anth σ.arrs 0 ∧ loadWord m.mem 0 = 0 ∧ Clean m.mem := by
+  intro l
+  let E := aenv (layoutFor σ r) 1 σ r
+  have val : aden {modulus} cd noLoops E body.nodes {arrayId} = anth σ.arrs 0 := aden_avar _ _ _ _ _ (j := 0) rfl
+  have base : E.base 1 = {floor+32} := rfl
+  have cap : E.cap 1 = l := rfl
+  have last : E.base 2 = {floor+32}+32*l := rfl
+  have first : E 0 = nth σ.words 0 := rfl
+  obtain ⟨⟨p,hs,hw⟩,hr⟩ := hm
+  have words := hr.holds 1 {floor} (.arr {arrayId}) rfl {arrayId} rfl
+  have hz := mem_lookup (μ := {modulus}) _ _ 0 (.lit 0) hw rfl
+  refine ⟨?_,?_,hz,?_⟩
+  · rcases m with ⟨p',st,u⟩
+    change Rel (TagOk {modulus} cd noLoops E body.nodes) {list slots} st at hs
+    rcases st with _|⟨{String.intercalate ",_|⟨" stackVars},_|⟨_,_⟩⟩⟩⟩⟩⟩⟩ <;> simp only [Rel,and_false] at hs
+    obtain ⟨h1,h2,h3,h4,h5,h6,_⟩ := hs
+    simp only [TagOk,first,base,val,last] at {String.intercalate " " known}
+    change p' = pc at p
+    rw [p,{String.intercalate ", " rewrites}]
+  · apply readWords_eq
+    change ∀ i, i < l → loadWord m.mem ({floor+32}+32*i) = nth (anth σ.arrs 0) i
+    have h := words.2
+    change ∀ i, i < l → loadWord m.mem ({floor+32}+32*i) = nth (aden {modulus} cd noLoops E body.nodes {arrayId}) i at h
+    rw [val] at h
+    exact h
+  · refine hr.fresh (2*W) ?_
+    intro w h k cov
+    have big : 2^64 < W := by decide
+    simp only [view,segments,List.mem_cons,List.not_mem_nil,or_false] at h
+    rcases h with rfl | rfl | rfl
+    · change 0 ≤ k ∧ k < 0+32 at cov; omega
+    · change k < 32 ∨ {floor+32} ≤ k ∧ k < {floor+32} + 32*(anth σ.arrs 0).length at cov; omega
+    · exact cov.2
+"
+    if (bufferStep B modulus).isSome then
+      -- The turn implementation only owes a single execution and a
+      -- length bound for its result. It need not know the loop invariant.
+      let atPC := fun (p : Nat) (k n l : String) =>
+        let vals := [toString (floor+32),l,k,n,s!"{floor+32}+32*{l}",toString floor]
+        s!"⟨{p},{list (perm.map (vals.getD · "0"))},m⟩"
+      let take := atPC turn.pc "(i+1)" "x" "b.length"
+      let leave := atPC exit.pc "0" "x" "b.length"
+      out := out ++ s!"
+def rows (f : Nat → List Nat → List Nat) : Nat → List Nat → List Nat
+  | 0, a => a
+  | r+1, a => rows f r (f (r+1) a)
+
+theorem meaning (cd : Call) (n r : Nat) (a : List Nat) :
+    Kernel.turns {modulus} cd noLoops body r ⟨[n],[a]⟩ = .done ⟨[n],[rows (row n) r a]⟩ := by
+  induction r generalizing a with
+  | zero => rfl
+  | succ r ih =>
+    have h : Kernel.turn {modulus} cd noLoops body (r+1) ⟨[n],[a]⟩ =
+      .go ⟨[n],[row n (r+1) a]⟩ := turnAny cd _ _
+    rw [Kernel.turns,h,rows]
+    exact ih _
+
+theorem runBuffer [Modulus {modulus}] (cd : Call) (n r : Nat) (a : List Nat) (m : Memory)
+    (small : n ≤ {limit}) (le : r ≤ n) (short : a.length ≤ {limit}) (ready : Ready cd n r a m)
+    (answer : List Nat → Outcome)
+    (advance : ∀ (m : Memory) (x i : Nat) (b : List Nat) (out : Outcome),
+      readWords m {floor+32} b.length = b → b.length ≤ {limit} → loadWord m 0 = 0 →
+      i+1 ≤ x → x ≤ {limit} → Clean m →
+      (let y := row x (i+1) b
+       ∀ t, Ready cd x i y t → y.length ≤ {limit} →
+         Reaches cd code (headState t x i {floor+32} y.length) out) →
+      Reaches cd code {take} out)
+    (finish : ∀ (m : Memory) (x : Nat) (b : List Nat),
+      readWords m {floor+32} b.length = b → b.length ≤ {limit} →
+      Reaches cd code {leave} (answer b)) :
+    Reaches cd code (headState m n r {floor+32} a.length) (answer (rows (row n) r a)) := by
+  let out := answer (rows (row n) r a)
+  have eq := meaning cd n r a
+  refine iterate cd out ?_ r ⟨[n],[a]⟩ _ ready
+    ((valid_iff cd _ _ _).mpr ⟨le,small,short⟩) ?_ (by intro d h; rw [eq] at h; cases h)
+  · intro i σ u next ht bounds go
+    obtain ⟨hi,hn,ha⟩ := (valid_iff cd _ _ _).mp bounds
+    obtain ⟨e,read,zero,clean⟩ := readView cd σ (i+1) (i+1) {turn.pc} u (.pos 1) (fun _ h => h.1) ha ht
+    rw [e]
+    let x := nth σ.words 0
+    let b := anth σ.arrs 0
+    refine advance u.mem x i b out read ha zero hi hn clean ?_
+    intro y t h bound
+    exact resume cd out (layoutFor σ (i+1)) x i y (Nat.le_of_succ_le hi) hn bound next (nextAny cd _ _) t h go
+  · intro σ j u done' hx hi
+    rw [eq] at done'
+    cases Ended.done.inj done'
+    have ha := ((valid_iff cd _ _ _).mp hi).2.2
+    obtain ⟨e,read,_,_⟩ := readView cd _ j 0 {exit.pc} u (.lit 0) (fun _ h => h) ha hx
+    rw [e]
+    exact finish u.mem n _ read ha
+"
+  return out ++ s!"\nend {ns}\n"
+
+/-- Specialize a countdown buffer to its decoded instruction spans.
+    A failed shape match falls back to structured checking. For a
+    matching shape, every segment still needs a kernel equality on
+    arbitrary inputs, including all memory not owned by the frame. -/
+def countdown (k : Kernel.Compiled) (kernel ns codeHex plan : String) : Option String := do
+  let h :: lines := plan.splitOn "\n" | none
+  let ["REGIONS",lo] := words h | none
+  let low ← lo.toNat?
+  let floor := low+32
+  let (p,_) ← (parsePlan k.modulus lines).toOption
+  let .loop 0 _ 5 introSteps _ steps order _ _ (.last ..) := p | none
+  guard (order == [5,0,1,2,3,4] || order.isEmpty)
+  let [B] := k.bodies | none
+  guard (k.requires.isEmpty && (bufferStep B "μ").isSome)
+  let [a] := B.anext | none
+  let .aset fresh idx value ← nodeAt B.nodes a | none
+  let .anew len seed ← nodeAt B.nodes fresh | none
+  let .op .sub [n,d] ← nodeAt B.nodes len | none
+  let .op .sub [n',r] ← nodeAt B.nodes d | none
+  guard (n == n' && nodeAt B.nodes n == some (.wvar 0) && nodeAt B.nodes r == some (.wvar 1))
+  let .op op [prev,lit] ← nodeAt B.nodes value | none
+  let .num delta ← nodeAt B.nodes lit | none
+  let .aget old i ← nodeAt B.nodes prev | none
+  guard (nodeAt B.nodes old == some (.avar 0) && [idx,seed,i].all (fun j => nodeAt B.nodes j == some (.num 0)))
+  let (sym,oper,comm) ← match op with
+    | .add => some ("+","add","Nat.add_comm")
+    | .mul => some ("*","mul","Nat.mul_comm")
+    | _ => none
+  let [size,hash] := k.outs | none
+  let .alen loop ← nodeAt k.nodes size | none
+  let .hashOf [.arr target z l 32] ← nodeAt k.nodes hash | none
+  guard (target == loop && nodeAt k.nodes z == some (.num 0) && nodeAt k.nodes l == some (.alen loop))
+  let .loop 0 cnt [input] [_] (.arr 0) ← nodeAt k.nodes loop | none
+  guard (input == cnt)
+  let .op .and [word,mask] ← nodeAt k.nodes cnt | none
+  let .word offset ← nodeAt k.nodes word | none
+  let .num limit ← nodeAt k.nodes mask | none
+  guard (limit < 2^32)
+  let bs := fromHex codeHex
+  let (table,stop) := tableOf bs
+  let c : Ctx := ⟨.nil,0,table,stop,bs,[]⟩
+  let pcs := (List.range stop).filter fun pc => (c.instr pc).isSome
+  let head ← pcs.findSome? fun pc => do
+    let (.push dest,len) ← c.instr pc | none
+    guard (c.instr (pc+len) == some (.jump,1))
+    return dest
+  let (turn,exit) ← pcs.findSome? fun pc => do
+    guard (pc ≥ head)
+    let (.push dest,len) ← c.instr pc | none
+    guard (c.instr (pc+len) == some (.jumpi,1))
+    return (dest,pc+len+1)
+  let (alloc,write) ← pcs.findSome? fun pc => do
+    guard (pc ≥ turn)
+    let endPc ← Rom.trace c WordCopy.reserveCode pc
+    return (pc,endPc)
+  let copy ← pcs.find? fun pc => pc ≥ write && Snapshot.check c pc
+  let spill ← pcs.findSome? fun pc => do
+    guard (write ≤ pc && pc < copy)
+    let (.push off,len) ← c.instr pc | none
+    guard (c.instr (pc+len) == some (.mstore,1))
+    return off
+  let count := fun a b => (pcs.filter fun pc => a ≤ pc && pc < b).length
+  let ret := stop-1
+  let modulus := if k.modulus == P then "Adder.P" else toString k.modulus
+  return s!"
+open Adder.Kernel.WordCopy.Buffer
+namespace {ns}
+set_option maxRecDepth 8192
+set_option maxHeartbeats 500000
+set_option adder.kernelSeconds 3
+local instance : Modulus {modulus} := ⟨by decide, by decide⟩
+def count (cd : Call) := Nat.land (cd {offset}) {limit}
+def sched : Buffer.Schedule := ⟨{head},{turn},{exit},{alloc},{write},{copy},{ret},
+  {count write copy},{count (copy+41) head},{count exit ret},{floor},{spill},{limit}⟩
+def update (x : Nat) := ({delta}{sym}x)%W
+theorem traceOk : Buffer.Trace ctx sched update := by
+  refine ⟨checked, by decide +kernel, by decide +kernel, reserveAt{alloc}, transferAt{copy},
+    ?_,?_,?_,?_,?_,?_,?_,?_,fun _ => Nat.mod_lt _ (by decide)⟩ <;> intros <;> rfl
+
+kernel_rfl source' : ∀ (cd : Call) (L : Kernel.Loops), Kernel.outcomeOf {modulus} cd L Kernel.noEnv top {nums k.outs} [] =
+  answer cd (Kernel.anth (L.turned 0 (count cd) ⟨[count cd],[[]]⟩).arrs 0)
+kernel_rfl start : ∀ (cd : Call), Buffer.walk code cd {introSteps} ⟨0,[],fun _ => 0⟩ =
+    some ⟨{head},[Nat.land {limit} (cd {offset}),Nat.land {limit} (cd {offset}),{floor},0,{floor},{floor}],reserve code (fun _ => 0) {low} 0⟩
+kernel_rfl firstRow : ∀ (cd : Call) (m : Memory) (r n p l e : Nat),
+    Buffer.walk code cd {steps+1} ⟨{head},[r+1,n,p,l,e,{floor}],m⟩ =
+    some ⟨{turn},[r+1,n,p,l,e,{floor}],m⟩
+kernel_rfl noRows : ∀ (cd : Call) (m : Memory),
+    Buffer.walk code cd {steps+1} (headState m 0 0 {floor} 0) = some ⟨{exit},[0,0,{floor},0,{floor},{floor}],m⟩
+
+theorem spec (cd : Call) : {kernel}.outcome cd = answer cd (rows (row (count cd)) (count cd) []) := by
+  unfold Kernel.Compiled.outcome
+  rw [graph,bs,show {kernel}.outs = {nums k.outs} by decide +kernel,
+    show {kernel}.requires = [] by decide +kernel,
+    show {kernel}.modulus = {modulus} by decide +kernel,source']
+  let n := count cd
+  have h : (Kernel.loopsOf {modulus} cd [body]).turned 0 n ⟨[n],[[]]⟩ = .done ⟨[n],[rows (row n) n []]⟩ :=
+    meaning cd n n []
+  rw [h]
+  rfl
+
+theorem nextRow (n r : Nat) (a : List Nat) (le : r+1 ≤ n) (small : n ≤ {limit}) :
+    row n (r+1) a = update (nth a 0)::List.replicate r 0 := by
+  have s : Op.sub.eval [n,Op.sub.eval [n,r+1]] = r+1 := Buffer.restore n (r+1) le (by omega)
+  unfold row
+  dsimp only
+  rw [s,List.replicate_succ,Kernel.setAt]
+  rw [show Op.{oper}.eval [nth a 0,{delta}] = (nth a 0{sym}{delta})%W from rfl,{comm} (nth a 0)]
+  rfl
+
+theorem advance (cd : Call) (m : Memory) (n r p l : Nat) (a : List Nat)
+    (hr : readWords m p l = a) (hl : l ≤ {limit}) (hp : {floor} ≤ p) (hp' : p ≤ {floor+32})
+    (hz : loadWord m 0 = 0) (le : r+1 ≤ n) (small : n ≤ {limit})
+    (tail : Clean m) (out : Outcome)
+    (cont : ∀ u : Memory, Ready cd n r (row n (r+1) a) u →
+      Reaches cd code (headState u n r {floor+32} (r+1)) out) :
+    Reaches cd code ⟨{turn},[r+1,n,p,l,p+32*l,{floor}],m⟩ out := by
+  refine Buffer.stepRow traceOk cd m n r p l a hr hl hp hp' hz le small tail out ?_
+  intro h dst u low room clean move zero data
+  have eq := nextRow n r a le small
+  refine cont u (hand cd n r a h (row n (r+1) a) (r+1) (nextAny cd _ ⟨[n],[a]⟩) (by rw [eq]; simp)
+    (Nat.le_of_succ_le le) small (Nat.le_trans le small) low room dst u clean move zero ?_)
+  rw [eq]
+  exact data
+
+theorem runLoop (cd : Call) (n r : Nat) (a : List Nat) (m : Memory)
+    (small : n ≤ {limit}) (le : r ≤ n) (short : a.length ≤ {limit}) (ready : Ready cd n r a m) :
+    Reaches cd code (headState m n r {floor+32} a.length) (answer cd (rows (row n) r a)) := by
+  refine runBuffer cd n r a m small le short ready (answer cd) ?_ ?_
+  · intro u x i b out read ha zero hi hn clean k
+    refine advance cd u x i {floor+32} b.length b read ha (by decide) (by decide) zero hi hn clean out ?_
+    intro t h
+    have len : (row x (i+1) b).length = i+1 := by rw [nextRow x i b hi hn]; simp
+    have next := k t h (by rw [len]; omega)
+    rw [len] at next
+    exact next
+  · intro u x b read ha
+    exact Buffer.finish traceOk cd u x {floor+32} _ b read rfl ha
+
+theorem startLoop (cd : Call) (r : Nat) (a : List Nat) (m : Memory)
+    (small : r+1 ≤ {limit}) (len : a.length = r+1) (h : Ready cd (r+1) r a m) :
+    Reaches cd code (headState m (r+1) r {floor+32} (r+1)) (answer cd (rows (row (r+1)) r a)) := by
+  have next := runLoop cd (r+1) r a m small (by omega) (by rw [len]; exact small) h
+  rw [len] at next
+  exact next
+
+theorem enter (cd : Call) (n : Nat) (small : n ≤ {limit}) (m : Memory)
+    (zero : loadWord m 0 = 0) (tail : Clean m) :
+    Reaches cd code (headState m n n {floor} 0) (answer cd (rows (row n) n [])) := by
+  cases n with
+  | zero => exact Buffer.back {steps+1} _ (noRows cd m) (Buffer.finish traceOk cd m 0 {floor} 0 [] rfl rfl (by decide))
+  | succ r =>
+    rw [rows]
+    refine Buffer.back {steps+1} _ (firstRow cd m r (r+1) {floor} 0 {floor}) (advance cd m (r+1) r {floor} 0 [] rfl (by decide)
+      (by decide) (by decide) zero (Nat.le_refl _) small tail _ ?_)
+    intro u h
+    have len : (row (r+1) (r+1) []).length = r+1 := by rw [nextRow _ _ _ (Nat.le_refl _) small]; simp
+    exact startLoop cd r _ u small len h
+
+theorem runs (cd : Call) : Runs cd code ({kernel}.outcome cd) := by
+  rw [spec]
+  have init := start cd
+  rw [show Nat.land {limit} (cd {offset}) = count cd from Nat.and_comm _ _] at init
+  refine Buffer.back {introSteps} _ init (enter cd (count cd) Nat.and_le_right _ ?_ ?_)
+  · apply loadWord_zero
+    intro i hi
+    exact reserveOutside _ _ _ _ _ (.inl (by omega))
+  · intro k hk
+    have big : 2^64 < W := by decide
+    exact reserveOutside _ _ _ _ _ (.inr (by omega))
+
+#print axioms runs
+end {ns}
+"
+
+def bufferFiles (k : Kernel.Compiled) (kernel ns layout : String) (imports : List String)
+    (hex plan : String) : Option (String × String) := do
+  guard (k.bodies.length == 1)
+  let text ← countdown k kernel ns hex plan
+  let frame ← (relocationFrame k kernel ns hex plan).toOption
+  let banner := "-- Generated by Adder.GenArr. Regenerate both modules together.\n"
+  return (banner ++ String.join (imports.map fun i => s!"import {i}\n") ++ frame,
+    banner ++ s!"import {layout}\nimport Adder.Buffer\nopen Adder Adder.Kernel Adder.Kernel.WordCopy\n" ++ text)
+
+/-- Separately checked continuation modules for a moving loop. The
+    turn modules expose the checked heads. The joins import the emitted
+    invariant module and supply `lead` and `resumeAll` in the target
+    namespace. The graph proof supplies `source`. None of the supplied
+    modules can choose the bytes or the kernel in the final statement. -/
+structure MovingModules where
+  /-- Lean function with a checked plain_kernel outcome equation. -/
+  source : String
+  table : String
+  graph : String
+  turns : List String
+  heads : List (Nat × CState)
+  joins : List String
+
+def movingModules (src : Kernel.Compiled) (t : Target) (split : MovingModules)
+    (hex facts plan low witness : String) : Except String (String × String) := do
+  let rw? ← arrayRewrite src t.kernel witness
+  let k := (rw?.map (·.kernel)).getD src
+  let (j,p) ← jobOf k hex facts plan low
+  unless j.heap && !split.heads.isEmpty do throw "missing moving-loop head"
+  let ns := t.namespace_
+  let scope := s!"open {split.graph}\nset_option maxRecDepth 65536\nset_option maxHeartbeats 4000000\n"
+  let finish := s!"end\nend {ns}\n"
+  let mut frames := header t (split.turns ++ ["Adder.Columns", "Adder.Carried"]) ++ scope
+  for (b,head) in split.heads do
+    frames := frames ++ (← movingInvariant j p b head)
+  let codeText := toHex j.code
+  let out := header t (split.joins ++ [ns ++ "Invariant"]) ++ scope ++
+    s!"def runtime := bytesOf {j.code.length} 0x{codeText}\n\n" ++
+    s!"theorem verified (cd : Call) : Runs cd runtime (Outcome.of ({split.source} cd)) := by
+  have bytes : runtime = ctx.code := by
+    change runtime = {split.table}.code
+    unfold runtime {split.table}.code {split.table}.codeNat
+    rfl
+  rw [bytes, ← {split.graph}.source cd, ← outcomeOf_laid μ cd (sem cd) {j.lo} (caps cd)]
+  exact lead cd (resumeAll cd)
+
+theorem runs (cd : Call) : Runs cd runtime ({t.kernel}.outcome cd) := by
+  rw [{split.source}.outcome cd]
+  exact verified cd
+#print axioms verified
+#print axioms runs
+"
+  return (frames ++ finish, out ++ finish)
+
 /-- From a file that names the kernel, `lake env lean --run <file>` and
     `structured <namespace> <code.hex> <code.facts> <code.plan> <code.low>
     <out.lean>`, or `tamper <namespace> <artifact module> <code.hex>
     <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]`. -/
-def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args : List String) : IO UInt32 := do
+def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args : List String)
+    (blocks : List ForkBlock := []) (moving : Option MovingModules := none) : IO UInt32 := do
   if let .error why := modulusOk k.modulus kernel then
     IO.eprintln why
     return 1
@@ -3727,25 +5069,63 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       IO.eprintln why
       return 1
   match args with
+  | ["edge", ns, hexFile, start, stop, depth, outFile] => do
+    let some p := start.toNat? | IO.eprintln "expected start PC"; return 1
+    let some q := stop.toNat? | IO.eprintln "expected end PC"; return 1
+    let some n := depth.toNat? | IO.eprintln "expected stack depth"; return 1
+    finish outFile (edgeProof ns (← IO.FS.readFile hexFile) p q n)
+  | ["buffer", ns, layout, hexFile, planFile, frameFile, outFile] => do
+    let some (frame,text) := bufferFiles k kernel ns layout imports (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile)
+      | IO.eprintln "unsupported countdown buffer"; return 1
+    IO.FS.writeFile frameFile frame
+    IO.FS.writeFile outFile text
+    return 0
+  | ["frame", ns, hexFile, planFile, outFile] => do
+    let result := relocationFrame k kernel ns (← IO.FS.readFile hexFile) (← IO.FS.readFile planFile)
+    finish outFile (result.map fun text => String.join (imports.map fun i => s!"import {i}\n") ++ text)
   | ["relocation", ns, hexFile, outFile] =>
     finish outFile (relocationBlocks ns (← IO.FS.readFile hexFile))
-  | ["modules", ns, hexFile, factsFile, planFile, lowFile, size] => do
+  | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>
+    finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) false false blocks)
+  | [mode, ns, hexFile, factsFile, planFile, lowFile, size] => do
+    unless mode == "modules" || mode == "refinement" do
+      IO.eprintln "expected modules or refinement"
+      return 1
     let some limit := size.toNat? | IO.eprintln "expected a module size in bytes"; return 1
     unless !ns.isEmpty && ns.toList.all Char.isAlphanum && limit > 0 do
       IO.eprintln "expected a single module name and a positive size"
       return 1
-    match structured k ⟨kernel, imports, ns⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-        (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true with
+    let hex ← IO.FS.readFile hexFile
+    let plan ← IO.FS.readFile planFile
+    if mode == "modules" then
+      if let some split := moving then
+        let result := movingModules k ⟨kernel,imports,ns⟩ split hex (← IO.FS.readFile factsFile)
+          plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile)
+        match result with
+        | .error why => IO.eprintln why; return 1
+        | .ok (frames,proof) =>
+          let frame := ns ++ "Invariant"
+          IO.FS.writeFile (frame ++ ".lean") frames
+          IO.FS.writeFile (ns ++ ".lean") proof
+          let names := [frame] ++ split.joins ++ [ns]
+          IO.FS.writeFile (ns ++ ".modules") (String.join (names.map (· ++ "\n")))
+          return 0
+      let layout := ns ++ "Layout"
+      if let some (frame,text) := bufferFiles k kernel ns layout imports hex plan then
+        IO.FS.writeFile (layout ++ ".lean") frame
+        IO.FS.writeFile (ns ++ ".lean") text
+        IO.FS.writeFile (ns ++ ".modules") s!"{layout}\n{ns}\n"
+        return 0
+    match structured k ⟨kernel, imports, ns⟩ hex (← IO.FS.readFile factsFile)
+        plan (← IO.FS.readFile lowFile) (← rewriteFile hexFile) true (mode == "refinement") blocks with
     | .ok text => writeModules ns text limit; return 0
     | .error why => IO.eprintln why; return 1
-  | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>
-    finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile))
   | "tamper" :: namespace_ :: module :: hexFile :: factsFile :: planFile :: lowFile :: outFile :: rules =>
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
-      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile))
+      (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile) blocks)
   | _ =>
-    IO.eprintln "usage: relocation <namespace> <code.hex> <out.lean> | modules <name> <code.hex> <code.facts> <code.plan> <code.low> <bytes> | structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
+    IO.eprintln "usage: buffer <namespace> <layout module> <hex> <plan> <layout.lean> <out.lean> | refinement <namespace> <hex> <facts> <plan> <low> <size> | edge <table module> <code.hex> <start> <stop> <depth> <out.lean> | frame <namespace> <code.hex> <plan> <out.lean> | relocation <namespace> <code.hex> <out.lean> | modules <name> <code.hex> <code.facts> <code.plan> <code.low> <bytes> | structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
     return 1
 
 end Adder.Kernel.GenArr

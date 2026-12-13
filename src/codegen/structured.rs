@@ -152,7 +152,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashMem(..) | LOp::Reserve(..) | LOp::After(..) | LOp::MemCopy(..) | LOp::PackLow(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::MemCopy(..) | LOp::PackLow(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -1837,10 +1837,15 @@ impl<'a> Emitter<'a> {
         // recycle it until control returns, including on zero trips.
         let lp = &self.low.loops[l];
         if self.nested[l].is_some() && self.inner[l].guard.is_none() && !self.parked.is_empty() && self.scout.is_none() {
+            // A memory slot carries one assertion at a loop head. If
+            // two columns enter with the same word (e.g. a count and
+            // a length), keep a distinct stack witness for the other.
+            let mut borrowed = std::collections::BTreeSet::new();
             self.shapes[l].order.retain(|&j| {
                 if j != size && self.parked.contains_key(&lp.init[j])
                     && lp.body.ops[lp.body.outputs[j] as usize] == LOp::Var(j as u32)
                     && (need[ids.after[j] as usize] == 0 || spine)
+                    && borrowed.insert(self.parked[&lp.init[j]])
                 {
                     if need[ids.after[j] as usize] > 0 {
                         self.parked.insert(ids.after[j], self.parked[&lp.init[j]]);
@@ -3135,7 +3140,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             (_, old) => old,
         }
     };
-    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::MemCopy(..) | LOp::PackLow(..))) {
+    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::MemCopy(..) | LOp::Fill(..) | LOp::PackLow(..))) {
         let mut placed = low.clone();
         let mut data = Vec::new();
         place_rom(&mut placed, &mut HashMap::new(), &mut data)?;

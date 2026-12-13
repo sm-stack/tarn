@@ -1655,4 +1655,21 @@ example : sharedTurn.fns.map Prod.fst = [[false, false]] := by decide +kernel
 #guard_msgs in
 #print axioms sharedTurn.outcome
 
+-- A retained scalar call consumes an expression that itself combines
+-- two independently bound values. Reducing the list lookup after the
+-- bit operation can expand the implementation of Nat.lor.
+def sharedPacked (x y : Nat) : May (List Nat) := do
+  let mut a := #[x,y]
+  for i in [0:2] do
+    let hi := wshl 128 (wmod a[i]! 65537)
+    let lo := wmod (wadd y i) 65537
+    a := a.set! i (mixScalar y (mixScalar (wor hi lo) x))
+  return [a[0]!, a[1]!]
+
+set_option adder.scalarFrames true in
+plain_kernel sharedPacked
+/-- info: 'Adder.ReadTest.sharedPacked.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sharedPacked.outcome
+
 end Adder.ReadTest

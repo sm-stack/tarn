@@ -250,4 +250,47 @@ theorem Moves.downward_ok (h : Moves floor m m' dst ps xs)
         exact (unchanged _ _ (fun i hi _ => one.frame i (by omega)
           (.inr (by unfold width at hb; omega)))).trans old.1
 
+/-- A live array carries its logical length in a descriptor. The header
+    moves with the payload but need not contain a readable length. -/
+def Payloads (m : Memory) : List Nat → List (List Nat) → Prop
+  | [], [] => True
+  | p :: ps, a :: xs => readWords m (p+32) a.length = a ∧ Payloads m ps xs
+  | _, _ => False
+
+theorem Holds.payloads (data : Holds m ps xs) : Payloads m ps xs := by
+  induction xs generalizing ps with
+  | nil => cases ps <;> first | contradiction | trivial
+  | cons a xs ih =>
+    cases ps with
+    | nil => contradiction
+    | cons p ps => exact ⟨(List.cons.inj data.1).2, ih data.2⟩
+
+private theorem Payloads.above (data : Payloads m ps xs) (ok : downward dst ps xs = true)
+    (same : ∀ i, dst ≤ i → m' i = m i) : Payloads m' ps xs := by
+  induction xs generalizing dst ps with
+  | nil => cases ps <;> first | contradiction | trivial
+  | cons a xs ih =>
+    cases ps with
+    | nil => contradiction
+    | cons p ps =>
+      simp only [downward,Bool.and_eq_true,decide_eq_true_eq] at ok
+      exact ⟨(unchanged _ _ (fun i hi _ => same i (by omega))).trans data.1,
+        ih data.2 ok.2 (fun i hi => same i (by omega))⟩
+
+/-- The current turn may only expose payload reads through RegsOk.
+    Include the header in the copy length and discard its value. -/
+theorem Moves.payloads (h : Moves floor m m' dst ps xs)
+    (ok : downward dst ps xs = true) (base : floor ≤ dst) (data : Payloads m ps xs) :
+    Payloads m' (pointers dst xs) xs := by
+  induction h with
+  | nil => trivial
+  | @cons m t u p d qs a ys one rest ih =>
+    simp only [downward,Bool.and_eq_true,decide_eq_true_eq] at ok
+    have moved : readWords t (d+32) a.length = readWords m (p+32) a.length :=
+      (List.cons.inj one.words).2
+    refine ⟨(unchanged _ _ (fun i hi hj => rest.prefix i (by omega)
+      (by unfold width; omega))).trans (moved.trans data.1), ih ok.2 (by omega) ?_⟩
+    exact Payloads.above data.2 ok.2 fun i hi =>
+      one.frame i (by omega) (.inr hi)
+
 end Adder.Kernel.WordCopy

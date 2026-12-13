@@ -1181,6 +1181,11 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &args, false, false, r, 0, crate::lower::slice_cost(prefix), None);
                 ops.last_mut().expect("just pushed").tail = tail;
             }
+            LOp::HashPrefix(a, len, count) => {
+                // PrefixHash.program clamps count before scaling it to bytes.
+                self.emit(ops, &[a, len, count], false, false, r, 0, 70, None);
+                ops.last_mut().unwrap().tail = vec![0x81, 0x81, 0x10, 0x90, 0x82, 0x03, 0x02, 0x90, 0x03, 0x60, 5, 0x1b, 0x90, 0x20];
+            }
             LOp::HashMem(a, len) => self.emit(ops, &[len, a], false, false, r, 0x20, 30, None),
             // The place on top of the offset on top of the length; then
             // the base under its new name, as after a store. Its gas
@@ -1189,6 +1194,15 @@ impl<'a> Builder<'a> {
             LOp::PackLow(src, bytes, dst, w) => {
                 self.emit(ops, &[dst, src, bytes], false, false, r, 0, 124, None);
                 ops.last_mut().unwrap().tail = pack_low(w).to_vec();
+            }
+            LOp::Fill(cursor, count, value) => {
+                // Seed the header, propagate it by copying one word forward,
+                // then install the length. CALL_COPY skips zero-length inputs.
+                self.emit(ops, &[cursor, count, value], false, false, r, 0, 213, None);
+                let tail = &mut ops.last_mut().unwrap().tail;
+                *tail = vec![0x82, 0x52, 0x81, 0x60, 32, 0x01, 0x82, 0x82, 0x60, 5, 0x1b];
+                tail.extend(CALL_COPY);
+                tail.extend([0x91, 0x52]);
             }
             LOp::Reserve(cursor, count) => {
                 // n :: header. Write the length, then clear the payload
@@ -1227,7 +1241,7 @@ impl<'a> Builder<'a> {
             LOp::WAdd(..) | LOp::WSub(..) | LOp::WMul(..) | LOp::WDiv(..) | LOp::WMod(..) => true,
             LOp::Or(..) | LOp::Xor(..) | LOp::Not(_) | LOp::WShl(..) | LOp::WAddMod(..) | LOp::WMulMod(..) => true,
             LOp::ShlBy(..) | LOp::ShrBy(..) | LOp::Sar(..) | LOp::SDiv(..) | LOp::SMod(..) | LOp::SLt(..) | LOp::WExp(..) => true,
-            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::MemCopy(..) | LOp::Slice(..) | LOp::HashMem(..) => true,
+            LOp::Mod(_) | LOp::Byte(..) | LOp::Rom(..) | LOp::MLoad(_) | LOp::MemCopy(..) | LOp::Slice(..) | LOp::HashPrefix(..) | LOp::HashMem(..) => true,
             _ => false,
         };
         if asks && ops.len() > before {

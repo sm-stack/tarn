@@ -88,6 +88,40 @@ theorem stageTransfer (code : List Nat) (m : Memory) (src dst n : Nat)
   · intro i _ hi
     exact (outside _ _ _ _ (by omega)).trans (reserveOutside _ _ _ _ _ hi)
 
+/-- Staging from a descriptor uses the logical length, even when the
+    incoming header no longer contains that length. -/
+def stagePayload (code : List Nat) (m : Memory) (src dst n : Nat) :=
+  move n src (dst+32) (reserve code m dst n)
+
+theorem stageBelow {code : List Nat} {m : Memory} {src dst n k : Nat} (h : k < dst) :
+    stagePayload code m src dst n k = m k :=
+  (outside _ _ _ _ (.inl (by omega : k < dst+32))).trans (reserveOutside _ _ _ _ _ (.inl h))
+
+theorem stageAbove {code : List Nat} {m : Memory} {src dst n k : Nat}
+    (h : dst + 32*(n+1) ≤ k) : stagePayload code m src dst n k = m k :=
+  (outside _ _ _ _ (.inr (by omega : dst+32+32*n ≤ k))).trans (reserveOutside _ _ _ _ _ (.inr h))
+
+theorem stageWords (code : List Nat) (m : Memory) (src dst n : Nat)
+    (h : src + 32*n ≤ dst) :
+    readWords (stagePayload code m src dst n) (dst+32) n = readWords m src n := by
+  rw [stagePayload, copied _ _ _ _ (.inr (by omega))]
+  exact unchanged _ _ fun _ _ hi => reserveOutside _ _ _ _ _ (.inl (Nat.lt_of_lt_of_le hi h))
+
+theorem stagePair (code : List Nat) (m : Memory) (p q dst : Nat) (a b : List Nat)
+    (hp : p + 32*a.length ≤ dst) (hq : q + 32*b.length ≤ dst)
+    (ha : readWords m p a.length = a) (hb : readWords m q b.length = b) :
+    let u := stagePayload code m p dst a.length
+    let v := stagePayload code u q (dst+width a) b.length
+    Payloads v (pointers dst [a,b]) [a,b] ∧ ∀ k, k < dst → v k = m k := by
+  intro u v
+  refine ⟨⟨?_, ?_, trivial⟩, fun k hk => (stageBelow (by omega : k < dst + width a)).trans (stageBelow hk)⟩
+  · refine Eq.trans (unchanged _ _ (m := u) (fun k _ hi => stageBelow ?_)) ?_
+    · unfold width; omega
+    · exact (stageWords _ _ _ _ _ hp).trans ha
+  · rw [show v = stagePayload code u q (dst+width a) b.length from rfl,
+        stageWords _ _ _ _ _ (by omega)]
+    exact (unchanged b.length q (m := m) (m' := u) (fun k _ hi => stageBelow (Nat.lt_of_lt_of_le hi hq))).trans hb
+
 /-- An inline forward copy provides exactly the same transfer as a
     shared routine. No caller scratch words are clobbered. -/
 theorem transferInline (hc : CtxOk g c) (hq : Back cd c.code Q) {pc floor : Nat}

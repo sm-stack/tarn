@@ -189,6 +189,12 @@ def version (c : Ctx) : Node → Node → Bool
     | some b => decide (p = q ∧ l = (if b then x else y) ∧ r = l)
     | none => false
   | .aset a i v, .aset b j w => decide (i = j ∧ v = w) && replay c 33 a b
+  | .aite p x y, .aset a i v =>
+    match get c x, get c y, get c v with
+    | some (.aset b j l), some (.aset d k r), some (.ite t u w) =>
+      decide (j = i ∧ k = i ∧ p = t ∧ l = u ∧ r = w) &&
+        (decide (a = b) || replay c 33 a b) && (decide (a = d) || replay c 33 a d)
+    | _,_,_ => false
   | .aget a i, .ite t l r =>
     match get c a with
     | some (.aite p x y) => decide (p = t ∧ get c l = some (.aget x i) ∧ get c r = some (.aget y i))
@@ -335,6 +341,31 @@ theorem version_ok (hi : CtxOk ir t.dst) {n n' : Node} (h : version t.dst n n' =
     have e := replay_ok (μ := μ) (cd := cd) (L := L') (env := env) hi 33 a b h
     unfold aden at e
     simp only [result, evalNode, failureAt, e]
+  · rename_i p x y a i v
+    split at h
+    · rename_i b j l d k r test u w hx hy hv
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨⟨rfl,rfl,rfl,rfl,rfl⟩,eb⟩,ed⟩ := h
+      have same : ∀ z, a = z ∨ replay t.dst 33 a z = true →
+          aden μ cd L' env ir a = aden μ cd L' env ir z := by
+        intro z hz
+        rcases hz with rfl | e
+        · rfl
+        · exact replay_ok hi 33 a z e
+      have fx := readsB_sound _ (lookup hx).2
+      have fy := readsB_sound _ (lookup hy).2
+      have fv := readsB_sound _ (lookup hv).2
+      let val := den μ cd L' env ir
+      let arr := aden μ cd L' env ir
+      change ((0,setAt (arr a) (val k) (val v)), none) =
+        ((0,if val p = 0 then arr y else arr x), none)
+      unfold val arr
+      rw [den_ite _ _ _ _ _ (ctx_node hi (lookup hv).1) fv.1 fv.2.1 fv.2.2,
+          aden_aset _ _ _ _ _ (ctx_node hi (lookup hx).1) fx.1 fx.2.1 fx.2.2,
+          aden_aset _ _ _ _ _ (ctx_node hi (lookup hy).1) fy.1 fy.2.1 fy.2.2,
+          ← same b eb, ← same d ed]
+      split <;> rfl
+    · cases h
   · rename_i a i t' l r
     split at h
     · rename_i p x y ha

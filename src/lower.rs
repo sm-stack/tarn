@@ -120,6 +120,7 @@ pub enum LOp {
     /// The hash of as many bytes of memory as (second) says from an
     /// address (first): of an array's entries.
     HashMem(u32, u32),
+    HashPrefix(u32, u32, u32),
     /// A single scratch lifetime, from the first write through KECCAK256.
     Slice(u32, u32, u32, Option<u32>),
     Pre(u32, bool, bool, Parts, (u32, bool)),
@@ -130,6 +131,7 @@ pub enum LOp {
     /// Bytes from one array region to a disjoint destination, leaving its base.
     MemCopy(u32, u32, u32),
     Reserve(u32, u32),
+    Fill(u32, u32, u32),
     PackLow(u32, u32, u32, u8),
     After(u32, u32),
 }
@@ -176,9 +178,10 @@ impl LOp {
             LOp::Base(end) => end.map(|end| (end, true)).into_iter().collect(),
             LOp::Pre(_, _, _, xs, (b, _)) => xs.words().into_iter().chain([b]).map(|x| (x, true)).collect(),
             LOp::Slice(b, o, n, p) => [b, o, n].into_iter().chain(p).map(|x| (x, true)).collect(),
+            LOp::HashPrefix(a, l, n) => vec![(a, true), (l, true), (n, true)],
             LOp::HashMem(a, len) => vec![(a, true), (len, true)],
             LOp::Reserve(a, b) | LOp::After(a, b) => vec![(a, true), (b, true)],
-            LOp::PackLow(off, len, base, _) | LOp::MemCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
+            LOp::Fill(off, len, base) | LOp::PackLow(off, len, base, _) | LOp::MemCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
             LOp::CdCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
             LOp::Size | LOp::Value | LOp::Turns => vec![],
@@ -242,9 +245,11 @@ impl LOp {
             LOp::Base(Some(_)) => LOp::Base(Some(to[0])),
             LOp::Pre(a, ok, data, xs, (_, clear)) => LOp::Pre(a, ok, data, xs.of(&to[..to.len()-1]), (to[to.len()-1], clear)),
             LOp::Slice(_, _, _, p) => LOp::Slice(to[0], to[1], to[2], p.map(|_| to[3])),
+            LOp::HashPrefix(..) => LOp::HashPrefix(to[0], to[1], to[2]),
             LOp::HashMem(..) => LOp::HashMem(to[0], to[1]),
             LOp::PackLow(_, _, _, w) => LOp::PackLow(to[0], to[1], to[2], w),
             LOp::Reserve(..) => LOp::Reserve(to[0], to[1]),
+            LOp::Fill(..) => LOp::Fill(to[0], to[1], to[2]),
             LOp::After(..) => LOp::After(to[0], to[1]),
             LOp::MemCopy(..) => LOp::MemCopy(to[0], to[1], to[2]),
             LOp::CdCopy(..) => LOp::CdCopy(to[0], to[1], to[2]),
@@ -375,12 +380,13 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Rom(_, _, test, _) => 39 + if *test { 25 } else { 0 },
         LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
         // And 3 a word, which the call gives.
-        LOp::PackLow(..) | LOp::Reserve(..) | LOp::After(..) | LOp::MemCopy(..) => 3,
+        LOp::PackLow(..) | LOp::Reserve(..) | LOp::Fill(..) | LOp::After(..) | LOp::MemCopy(..) => 3,
         LOp::CdCopy(..) => 3,
         LOp::Base(Some(_)) => 0,
         LOp::Pre(_, _, data, xs, (_, clear)) => u64::from(pre_cost(*data, xs.words().len() as u32, *clear)),
         // The model adds 3 per copied word and 6 per hashed word at run time.
         LOp::Slice(_, _, _, p) => u64::from(slice_cost(*p)),
+        LOp::HashPrefix(..) => 70,
         LOp::HashMem(..) => 30,
     }
 }
@@ -651,9 +657,11 @@ fn lower_graph(
             FNode::Base(end) => (LOp::Base(end), U256::MAX, true),
             FNode::Pre(a, ok, data, xs, b) => (LOp::Pre(a, ok, data, xs, b.expect("precompile scratch")), U256::MAX, true),
             FNode::Slice(b, o, n, p) => (LOp::Slice(b, o, n, p), U256::MAX, true),
+            FNode::HashPrefix(a, l, n) => (LOp::HashPrefix(a, l, n), U256::MAX, true),
             FNode::HashMem(a, len) => (LOp::HashMem(a, len), U256::MAX, true),
             FNode::PackLow(a,b,c,w) => (LOp::PackLow(a,b,c,w), U256::MAX, true),
             FNode::Reserve(a, b) => (LOp::Reserve(a, b), U256::MAX, true),
+            FNode::Fill(a, b, v) => (LOp::Fill(a, b, v), U256::MAX, true),
             FNode::After(a, b) => (LOp::After(a, b), U256::MAX, true),
             FNode::MemCopy(off, len, base) => (LOp::MemCopy(off, len, base), U256::MAX, true),
             FNode::CdCopy(off, len, base) => (LOp::CdCopy(off, len, base), U256::MAX, true),
@@ -836,6 +844,9 @@ fn lower_graph(
             }
         }
     }
+    // A held access needs a path witness. Masking evaluates both arms,
+    // and a completely straight turn skips structured layout's held_here.
+    let masks = masks && g.held.is_empty();
     let masked: HashSet<usize> = (0..n)
         .filter(|&id| masks && !TURN_JUMPS.with(|kept| kept.get()) && live[id] && word[id] && matches!(ops[id], LOp::Ite(..)) && !chosen.contains(&id))
         .collect();
@@ -1293,5 +1304,24 @@ impl Lowered {
             .collect();
         let carried = period::check(&shapes, start, len, p.reps)?;
         Some(Period { start, len, reps: p.reps, carried })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_load_keeps_its_turn_branch() {
+        let mut graph = FGraph::over(U256::from(17));
+        let input = graph.node(FNode::WVar(0));
+        let zero = graph.node(FNode::Num(U256::ZERO));
+        let load = graph.node(FNode::MLoad(input));
+        let answer = graph.node(FNode::Ite(input, load, zero));
+        let lower = |g: &FGraph| lower_graph(g, &[answer], &HashSet::new(), false, &[U256::MAX], false, &[], &[], &[true], true);
+        let branches = |low: Lowered| low.ops.iter().any(|op| matches!(op, LOp::Ite(..)));
+        assert!(!branches(lower(&graph)));
+        graph.held.insert(load, vec![(input, true)]);
+        assert!(branches(lower(&graph)));
     }
 }

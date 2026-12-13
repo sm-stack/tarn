@@ -75,16 +75,22 @@ theorem location {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
       exact base_apart hf.adj (hh v hv i l' hv').1
     · cases hp
 
-theorem memory {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
+/-- A packing loop can write both its high scratch and a contiguous
+    spill window below the array heap. Forget the overwritten slots
+    first, then recover the new ones from actual loads. -/
+theorem memoryGap {cut : Nat} {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
     (hm : MemOk μ cd L env g ws mem)
     (ht : TagOk μ cd L env g t d) (h : scratch ws t j lo = true)
-    {m : Nat → Nat} (same : ∀ k, k < d ∨ 2*W ≤ k → m k = mem k) :
+    (low : ws.all (fun w => match w.place with
+      | .lit o => decide (o+32 ≤ cut ∧ o+w.len ≤ cut)
+      | _ => true) = true)
+    {m : Nat → Nat} (same : ∀ k, k < cut ∨ (lo ≤ k ∧ k < d) ∨ 2*W ≤ k → m k = mem k) :
     MemOk μ cd L env g ws m ∧ RegsOk μ cd L env g ws m := by
   obtain ⟨hd,_,ha⟩ := location hr ht h
   simp only [scratch, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  have hl : ∀ w ∈ ws, ∀ k, w.place = .lit k → k + 32 ≤ lo ∧ k + w.len ≤ lo := by
+  have hl : ∀ w ∈ ws, ∀ k, w.place = .lit k → k + 32 ≤ cut ∧ k + w.len ≤ cut := by
     intro w hw k e
-    simpa [before,e] using h.1.2 w hw
+    simpa [e] using List.all_eq_true.mp low w hw
   constructor
   · intro asm _
     obtain ⟨ew, eb⟩ := tags_flat asm ws (fun w hw => by
@@ -105,13 +111,28 @@ theorem memory {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
   · refine ⟨fun i l a hi b he => ?_,hr.fit,fun F hF k hk => ?_⟩
     · obtain ⟨w,hw,hp,_⟩ := regionAt_mem i ws 0 l a hi
       have := ha i l ⟨w,hw,hp⟩
+      have hbase := (hr.fit w i l hw hp).lo_le
+      have eq : l = lo := (show i < j ∧ l = lo by simpa [before,hp] using h.1.2 w hw).2
       obtain ⟨hl',hv⟩ := hr.content i l a hi b he
       refine ⟨hl',fun x hx => ?_⟩
-      rw [loadWord_congr (g := mem) (fun q hq => same _ (.inl (by omega)))]
+      rw [loadWord_congr (g := mem) (fun q hq => same _ (.inr (.inl ⟨by omega, by omega⟩)))]
       exact hv x hx
     · have := hF reserve h.1.1.2.2 (2*W-1) (by change 0 ≤ 2*W-1 ∧ 2*W-1 < 0+2*W; decide)
-      rw [same k (.inr (by omega))]
+      rw [same k (.inr (.inr (by omega)))]
       exact hr.fresh F hF k hk
+
+theorem memory {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
+    (hm : MemOk μ cd L env g ws mem)
+    (ht : TagOk μ cd L env g t d) (h : scratch ws t j lo = true)
+    {m : Nat → Nat} (same : ∀ k, k < d ∨ 2*W ≤ k → m k = mem k) :
+    MemOk μ cd L env g ws m ∧ RegsOk μ cd L env g ws m := by
+  have hd := (location hr ht h).1
+  refine memoryGap (cut := lo) hr hm ht h ?_ (fun k hk => same k (by omega))
+  simp only [scratch, Bool.and_eq_true, List.all_eq_true] at h
+  rw [List.all_eq_true]
+  intro w hw
+  cases e : w.place <;> try rfl
+  simpa only [before,e] using h.1.2 w hw
 
 def bare : List Instr := [.dup 3,.swap 1,.dup 3,.cdcopy,.keccak]
 def tagged : List Instr := [.dup 3,.mstore,.dup 3,.swap 1,.dup 3,.push 32,.add,.cdcopy,

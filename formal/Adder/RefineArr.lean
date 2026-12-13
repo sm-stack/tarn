@@ -537,17 +537,161 @@ theorem retain_turns (μ : Nat) (cd : Call) (L : Loops) (B : Body) {j o : Nat}
         exact (retain_turns μ cd L B ho he r st hf).trans eq
       · rw [ht]; exact eq
 
+/-- Carry a bound through any number of turns. Only successful turns
+    owe preservation. A failed loop has no array results. -/
+theorem turns_length_le (μ : Nat) (cd : Call) (L : Loops) {B : Body}
+    {j o : Nat} (idx : nth? B.anext j = some o)
+    (preserve : ∀ e, askedAt μ cd L e B.nodes B.requires = none →
+      (aden μ cd L e B.nodes o).length ≤ (e.arr j).length) (r : Nat) (σ : St) :
+    (anth (turns μ cd L B r σ).arrs j).length ≤ (anth σ.arrs j).length := by
+  induction r generalizing σ with
+  | zero => exact Nat.le_refl _
+  | succ r ih =>
+    let e := loopEnv B.next.length σ (r+1)
+    let next : St := ⟨B.next.map (den μ cd L e B.nodes), B.anext.map (aden μ cd L e B.nodes)⟩
+    rw [turns]
+    cases hf : askedAt μ cd L e B.nodes B.requires with
+    | some d =>
+      have h : turn μ cd L B (r+1) σ = .fail d := by
+        unfold askedAt at hf
+        unfold turn
+        dsimp only
+        unfold e at hf
+        rw [hf]
+      rw [h]
+      cases j <;> exact Nat.zero_le _
+    | none =>
+      have len : (anth next.arrs j).length ≤ (anth σ.arrs j).length := by
+        dsimp only [next]
+        rw [anth_map_at _ _ _ idx]
+        exact preserve e hf
+      have h : turn μ cd L B (r+1) σ = .go next ∨ turn μ cd L B (r+1) σ = .stop next := by
+        unfold turn
+        dsimp only
+        unfold askedAt e at hf
+        rw [hf]
+        dsimp only
+        split
+        · exact .inl rfl
+        · split
+          · exact .inl rfl
+          · exact .inr rfl
+      rcases h with h|h
+      · rw [h]; exact Nat.le_trans (ih next) len
+      · rw [h]; exact len
+
+theorem total_turns (μ : Nat) (cd : Call) (L : Loops) (B : Body) (h : B.requires = []) :
+    ∀ r σ, (turns μ cd L B r σ).failure = none
+  | 0, _ => rfl
+  | r+1, σ => by
+    rw [turns]
+    cases t : turn μ cd L B (r+1) σ with
+    | go u => exact total_turns μ cd L B h r u
+    | stop => rfl
+    | fail =>
+      simp only [turn,h,firstFailure] at t
+      split at t <;> first | cases t | split at t <;> cases t
+
+/-- Chase a non-increasing length to its input array. Both arms of a join
+    must lead to the same bound. A loop may discard its output on failure. -/
+def lengthSource (bs : List Body) : Nat → Nat → List Node → Nat → Nat
+  | 0, _, _, x => x
+  | fuel+1, level, g, x =>
+    match nodeAt g x with
+    | some (.aset a i v) =>
+      if a < x ∧ i < x ∧ v < x then lengthSource bs fuel level g a else x
+    | some (.anew n v) =>
+      match nodeAt g n with
+      | some (.alen a) =>
+        if a < n ∧ n < x ∧ v < x then lengthSource bs fuel level g a else x
+      | _ => x
+    | some (.aite t a b) =>
+      if t < x ∧ a < x ∧ b < x ∧ lengthSource bs fuel level g a = lengthSource bs fuel level g b
+      then lengthSource bs fuel level g a else x
+    | some (.loop b k ws as (.arr j)) =>
+      if b < level ∧ (Node.loop b k ws as (.arr j)).readsB x = true then
+        match bodyAt bs b, nth? as j with
+        | some B, some a =>
+          match nth? B.anext j with
+          | some o => if nodeAt B.nodes (lengthSource bs fuel b B.nodes o) = some (.avar j) then
+              lengthSource bs fuel level g a else x
+          | _ => x
+        | _, _ => x
+      else x
+    | _ => x
+
+theorem lengthSource_ok (μ : Nat) (cd : Call) (bs : List Body) :
+    ∀ fuel level g x e,
+    (aden μ cd (loopsBelow μ cd bs level) e g x).length ≤
+    (aden μ cd (loopsBelow μ cd bs level) e g (lengthSource bs fuel level g x)).length
+  | 0, _, _, _, _ => Nat.le_refl _
+  | fuel+1, level, g, x, e => by
+    unfold lengthSource
+    split
+    · rename_i a i v hn
+      split
+      · rename_i h
+        rw [aden_aset _ _ _ _ _ hn h.1 h.2.1 h.2.2, setAt_length]
+        exact lengthSource_ok μ cd bs fuel level g a e
+      · exact Nat.le_refl _
+    · rename_i n v hn
+      split
+      · rename_i a ha
+        split
+        · rename_i h
+          rw [aden_anew _ _ _ _ _ hn h.2.1 h.2.2, List.length_replicate, den_alen _ _ _ _ _ ha h.1]
+          exact Nat.le_trans (Nat.mod_le _ _) (lengthSource_ok μ cd bs fuel level g a e)
+        · exact Nat.le_refl _
+      · exact Nat.le_refl _
+    · rename_i t a b hn
+      split
+      · rename_i h
+        rw [aden_aite _ _ _ _ _ hn h.1 h.2.1 h.2.2.1]
+        split
+        · rw [h.2.2.2]
+          exact lengthSource_ok μ cd bs fuel level g b e
+        · exact lengthSource_ok μ cd bs fuel level g a e
+      · exact Nat.le_refl _
+    · rename_i b k ws as j hn
+      split
+      · rename_i h
+        split
+        · rename_i B a hb ha
+          split
+          · rename_i o ho
+            split
+            · rename_i hv
+              have he : ∀ e', askedAt μ cd (loopsBelow μ cd bs b) e' B.nodes B.requires = none →
+                  (aden μ cd (loopsBelow μ cd bs b) e' B.nodes o).length ≤ (e'.arr j).length := by
+                intro e' _
+                have hh := lengthSource_ok μ cd bs fuel b B.nodes o e'
+                rwa [aden_avar _ _ _ _ _ hv] at hh
+              let v := eval μ cd (loopsBelow μ cd bs level) e g
+              rw [aden_eq μ cd _ e g x _ hn (readsB_sound _ h.2)]
+              change (anth ((loopsBelow μ cd bs level).turned b (nth v.1 k) (stOf v.1 v.2 ws as)).arrs j).length ≤ _
+              rw [turnedBelow_at μ cd hb level h.1]
+              refine Nat.le_trans (turns_length_le μ cd _ ho he _ _) ?_
+              exact Nat.le_trans (Nat.le_of_eq (congrArg List.length (anth_map_at (f := anth v.2) as j a ha)))
+                (lengthSource_ok μ cd bs fuel level g a e)
+            · exact Nat.le_refl _
+          · exact Nat.le_refl _
+        · exact Nat.le_refl _
+      · exact Nat.le_refl _
+    · exact Nat.le_refl _
+
 /-- Trace a projection through checked, possibly nested, loops. -/
 def retained (bs : List Body) : Nat → Nat → List Node → List Req → Nat → Nat
   | 0, _, _, _, x => x
   | fuel+1, level, g, qs, x =>
     match nodeAt g x with
     | some (.loop b k ws as (.arr j)) =>
-      if b < level ∧ (Node.loop b k ws as (.arr j)).readsB x = true ∧ testedRun g b k ws as qs = true then
+      if b < level ∧ (Node.loop b k ws as (.arr j)).readsB x = true then
         match bodyAt bs b, nth? as j with
         | some B, some a =>
           match nth? B.anext j with
-          | some o => if nodeAt B.nodes (retained bs fuel b B.nodes B.requires o) = some (.avar j) then a else x
+          | some o => if (B.requires = [] ∨ testedRun g b k ws as qs = true) ∧
+              nodeAt B.nodes (retained bs fuel b B.nodes B.requires o) = some (.avar j) then
+                retained bs fuel level g qs a else x
           | _ => x
         | _, _ => x
       else x
@@ -573,12 +717,17 @@ theorem retained_ok (μ : Nat) (cd : Call) (bs : List Body) :
               have he : ∀ e', askedAt μ cd (loopsBelow μ cd bs b) e' B.nodes B.requires = none →
                   aden μ cd (loopsBelow μ cd bs b) e' B.nodes o = e'.arr j := by
                 intro e' hf'
-                rw [← retained_ok μ cd bs fuel b B.nodes B.requires o e' hf', aden_avar _ _ _ _ _ hv]
+                rw [← retained_ok μ cd bs fuel b B.nodes B.requires o e' hf', aden_avar _ _ _ _ _ hv.2]
               let v := eval μ cd (loopsBelow μ cd bs level) e g
-              have ht := testedRun_ok (L := loopsBelow μ cd bs level) (v := v.1) (a := v.2) qs h.2.2 hf
-              rw [aden_eq μ cd _ e g x _ hn (readsB_sound _ h.2.1)]
+              have ht : (turns μ cd (loopsBelow μ cd bs b) B (nth v.1 k) (stOf v.1 v.2 ws as)).failure = none := by
+                rcases hv.1 with emp | test
+                · exact total_turns μ cd _ B emp _ _
+                · rw [← turnedBelow_at μ cd hb level h.1]
+                  exact testedRun_ok qs test hf
+              rw [retained_ok μ cd bs fuel level g qs a e hf]
+              rw [aden_eq μ cd _ e g x _ hn (readsB_sound _ h.2)]
               change _ = anth ((loopsBelow μ cd bs level).turned b (nth v.1 k) (stOf v.1 v.2 ws as)).arrs j
-              rw [turnedBelow_at μ cd hb level h.1] at ht ⊢
+              rw [turnedBelow_at μ cd hb level h.1]
               rw [retain_turns μ cd _ B ho he _ _ ht]
               exact (anth_map_at as j a ha).symm
             · rfl
@@ -602,7 +751,7 @@ def rootsOk (bs : List Body) (ir : List Node) (ic : Ctx) (K R : Keeps) (fuel : N
   decide (K.copies = R.copies ∧ K.level = R.level) &&
   (List.range ic.nodes).all fun x =>
     rootOf R ic fuel x == rootOf K ic fuel x ||
-      rootOf R ic fuel x == rootOf K ic fuel (retained bs K.level K.level ir qs (rootOf K ic fuel x))
+      retained bs K.level K.level ir qs (rootOf R ic fuel x) == retained bs K.level K.level ir qs x
 
 theorem roots_ok {cd : Call} {bs : List Body} {env : Env} {ir : List Node} {ic : Ctx}
     {K R : Keeps} {fuel : Nat} {qs : List Req} (hi : CtxOk ir ic)
@@ -616,7 +765,8 @@ theorem roots_ok {cd : Call} {bs : List Body} {env : Env} {ir : List Node} {ic :
     by_cases hx : x < ic.nodes
     · rcases h.2 x hx with he | he
       · rw [he, rootOf_sound hi hK]
-      · rw [he, rootOf_sound hi hK, retained_ok μ cd bs _ _ _ _ _ _ hf, rootOf_sound hi hK]
+      · rw [← retained_ok μ cd bs K.level K.level ir qs (rootOf R ic fuel x) env hf,
+          he, retained_ok μ cd bs _ _ _ _ _ _ hf]
     · cases fuel <;> simp [rootOf, Ctx.node, hx]
   · intro b o ho
     apply hK.2 b o
@@ -1618,6 +1768,68 @@ theorem EntryA.ofRoots {cd : Call} {K : Keeps} {Bs Ba : List Body} {b : Nat} {B 
       simp only [endsOkA, Bool.and_eq_true] at he
       exact he.1.1.1.2
     exact turn_keeps hi hK hB' hq hk (K := K.upTo b) hj r σ
+  · intro o ho m A hm hA
+    unfold copyOkB at hcp
+    rw [ho] at hcp
+    subst hB'
+    exact copy_all hi hcp hm A hA
+
+/-- The ordered tests have been checked prefix by prefix. Only on
+    success may the final state use all their retained projections. -/
+theorem EntryA.after {cd : Call} {K R : Keeps} {Bs Ba : List Body} {b : Nat} {B B' : Body}
+    {sb ib : List Node} {src ic : Ctx} {M : Trie Nat} {fuel n : Nat}
+    (hBs : bodyAt Bs b = some B) (hBa : bodyAt Ba b = some B') (hg : CtxOk sb src) (hi : CtxOk ib ic)
+    (hB : B.nodes = sb) (hB' : B'.nodes = ib)
+    (asks : LoopsKeep cd (K.upTo b) (loopsBelow μ cd Ba b) → ∀ e,
+      askedAt μ cd (loopsBelow μ cd Ba b) e ib B'.requires = askedAt μ cd (loopsBelow μ cd Ba b) e sb B.requires)
+    (roots : rootsOk Ba ib ic (K.upTo b) R fuel B'.requires = true)
+    (post : CovA R src ic M fuel 0 n)
+    (he : endsOkA R ic M fuel n {B with requires := []} {B' with requires := []} src R = true)
+    (empty : (B'.requires.isEmpty || (keptOf K b).isEmpty) = true)
+    (hlen : B'.next.length = B.next.length)
+    (hk : keepOkA (K.upTo b) ic fuel B'.anext (keptOf K b) = true) (hcp : copyOkB K ic b B' = true) :
+    EntryA μ cd K Bs Ba b := by
+  refine ⟨B,B',hBs,hBa,?_⟩
+  intro L hL hK
+  subst L
+  let L := loopsBelow μ cd Ba b
+  have fail := asks hK
+  have good (e : Env) (h : askedAt μ cd L e ib B'.requires = none) :
+      Rooted μ cd L e ib ic R fuel := roots_ok (K := K.upTo b) hi hK roots h
+  simp only [endsOkA,Bool.and_eq_true] at he
+  obtain ⟨⟨⟨⟨_,_⟩,nw⟩,na⟩,stop⟩ := he
+  refine ⟨?_,?_,fun j hj => turn_keeps hi hK hB' empty hk (K := K.upTo b) hj,?_⟩
+  · intro r σ
+    let e := loopEnv B.next.length σ r
+    have hf := fail e
+    simp only [askedAt,e] at hf
+    simp only [turn,hB,hB',hlen,← hf]
+    cases passed : firstFailure L ib (eval μ cd L e ib).1 (eval μ cd L e ib).2 B'.requires with
+    | some => rfl
+    | none =>
+      have root := good e passed
+      have same := nodes_same hg hi root post
+      rw [(words_same same _ _ nw).1,arrs_same hi root same _ _ na]
+      cases hb : B.stop <;> cases hc : B'.stop <;> simp only [hb,hc] at stop ⊢
+      · rfl
+      · cases stop
+      · cases stop
+      · rename_i s t
+        simp only [Bool.and_eq_true,decide_eq_true_eq] at stop
+        have eq : nth (eval μ cd L e ib).1 t = nth (eval μ cd L e sb).1 s :=
+          (same s stop.1 t stop.2).1
+        simp only [L,e] at eq
+        simp only [eq,L,e]
+  · intro σ
+    have hf := fail (callEnv σ)
+    simp only [askedAt] at hf
+    simp only [applied,hB,hB',← hf]
+    split
+    · rfl
+    · rename_i passed
+      have root := good _ passed
+      have same := nodes_same hg hi root post
+      rw [(words_same same _ _ nw).1,arrs_same hi root same _ _ na]
   · intro o ho m A hm hA
     unfold copyOkB at hcp
     rw [ho] at hcp

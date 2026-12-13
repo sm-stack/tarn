@@ -29,14 +29,15 @@ anew 3 1
 alen 4
 XL 0 5 a 0 0 5 | 4
 alen 6
-anew 7 1
+alen 6
+anew 8 1
 U 1
-aite 9 6 8
-XL 1 7 a 0 7 | 10
+aite 10 6 9
+XL 1 7 a 0 7 | 11
 W 68
 W 36
-aset 11 12 13
+aset 12 13 14
 harr 6 1 7 32
-alen 14
-harr 14 1 16 32
-O 15 17
+alen 15
+harr 15 1 17 32
+O 16 18
