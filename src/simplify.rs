@@ -218,7 +218,7 @@ fn slot(g: &FGraph, node: FNode) -> Option<u32> {
 /// For a computed buffer, request a full copy into a region of the
 /// same length. The true choice preserves the source denotation and
 /// supplies a distinct allocation to the layout pass.
-fn snapshot(g: &mut FGraph, mut a: u32) -> Option<u32> {
+fn snapshot(g: &mut FGraph, mut a: u32, detach_param: bool) -> Option<u32> {
     let original = a;
     let mut writes = Vec::new();
     loop {
@@ -235,7 +235,11 @@ fn snapshot(g: &mut FGraph, mut a: u32) -> Option<u32> {
             // Once the sparse replay certificate would exceed its fuel,
             // copy the entire current value, including the stores already
             // visited. The same rule applies after a bulk calldata copy.
-            ALoop(..) | ASet(..) | ACopy(..) => {
+            // Keep a conditional update of a parameter linear until layout
+            // actually reports an alias. A speculative clone here would
+            // introduce a heap dependency on the early-exit path.
+            AVar(_) if !detach_param => return None,
+            ALoop(..) | ASet(..) | ACopy(..) | AVar(..) => {
                 let count = g.node(ALen(original));
                 let zero = g.node(Num(U256::ZERO));
                 let one = g.node(Num(U256::from(1)));
@@ -302,7 +306,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
                     for (k, &a) in spec.ainit.iter().enumerate() {
                         let shared = last[a as usize] > id || spec.ainit.iter().filter(|&&x| x == a).count() > 1;
                         if shared && mutates.get(k) == Some(&true) {
-                            if let Some(copy) = snapshot(&mut g, to[a as usize]) {
+                            if let Some(copy) = snapshot(&mut g, to[a as usize], true) {
                                 detached.push((l as usize, k, copy));
                                 changed = true;
                             }
@@ -322,7 +326,7 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes:
         let version = match (node, mapped) {
             (_, AIte(c, x, y)) if x != y => fixed_choice(&mut g, c, x, y),
             (ASet(old, ..), ASet(a, i, v)) if last[old as usize] > id => {
-                snapshot(&mut g, a).map(|b| g.node(ASet(b, i, v)))
+                snapshot(&mut g, a, !writes.is_empty()).map(|b| g.node(ASet(b, i, v)))
             }
             (_, AGet(a, _) | ALen(a)) => match g.nodes[a as usize] {
                 AIte(c, x, y) if x != y && !matches!(g.nodes[x as usize], ASet(b, ..) if b == y)
@@ -456,7 +460,7 @@ fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool) -> String {
     let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let to = unit(g, &roots, true, forward, if id == 0 { &writes } else { &[] });
+        let to = unit(g, &roots, true, forward, &writes);
         changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());

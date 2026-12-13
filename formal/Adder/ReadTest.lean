@@ -1639,4 +1639,20 @@ plain_kernel pipeline
 #guard_msgs in
 #print axioms pipeline.outcome
 
+@[plain_fn] def mixScalar (x y : Nat) := wadd (wmul x x) y
+
+def sharedTurn (x y : Nat) : May (List Nat) := do
+  let a := #[x,y]
+  let mut acc := y
+  for i in [0:4] do
+    acc := mixScalar acc a[wand 1 i]!
+  return [acc, a[0]!]
+
+set_option adder.scalarFrames true in
+plain_kernel sharedTurn
+example : sharedTurn.fns.map Prod.fst = [[false, false]] := by decide +kernel
+/-- info: 'Adder.ReadTest.sharedTurn.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sharedTurn.outcome
+
 end Adder.ReadTest

@@ -896,7 +896,7 @@ impl<'a> Finder<'a> {
         // A wide caller can ask for thousands of speculative invariants
         // at every loop. Bound the search for each independently. Failure
         // to prove an index always falls back to a guarded access.
-        if self.graph.nodes.len() > 768 {
+        if self.graph.nodes.len() > 768 || self.bodies.len() > 12 {
             ctx.budget = if g.nodes.len() > 256 { 8 } else { 256 };
         }
         self.free[unit].clear();

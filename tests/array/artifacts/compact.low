@@ -1,0 +1,23 @@
+B
+WV 0
+WV 1
+U 0
+AV 0
+wsub 0 1
+wsub 0 4
+anew 5 2
+aget 3 2
+U 1
+wadd 7 8
+aset 6 2 9
+AN 10
+N 0
+U 0
+W 4
+U f
+D 1 2
+anew 0 0
+XL 0 3 a 0 3 | 4
+alen 5
+harr 5 0 6 32
+O 6 7

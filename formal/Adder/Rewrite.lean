@@ -16,8 +16,17 @@ structure Cert where
 
 def Cert.atN (t : Cert) := mw t.map
 
+/-- A clamped trip count can be used for the counter proof in an inner
+    loop. For a minimum, either operand bounds the result. -/
+def countWord (c : Ctx) (x : Nat) : Bool :=
+  small c none x || match get c x with
+  | some (.ite t a b) =>
+    (small c none a && small c none b) ||
+    (decide (get c t = some (.op .lt [a,b])) && (small c none a || small c none b))
+  | _ => false
+
 def allowed (c : Ctx) (ls : List Nat) : Node → Bool
-  | .loop b x .. => !(ls.contains b) || isWordNode c x
+  | .loop b x .. => !(ls.contains b) || countWord c x
   | .call b .. => !(ls.contains b)
   | _ => true
 
@@ -247,6 +256,25 @@ theorem values (hi : CtxOk ir t.dst) (hb : Bound r env) :
   word e := isWordNode_sound hi e
   counter e h := by rw [den_wvar _ _ _ _ _ (ctx_node hi e)]; exact hb _ h
 
+theorem countWord_ok (hi : CtxOk ir t.dst) {x : Nat} (h : countWord t.dst x = true) :
+    den μ cd L env ir x < W := by
+  have hs : Values t.dst none (den μ cd L env ir) :=
+    values hi (fun _ e => nomatch e)
+  simp only [countWord, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact small_ok hs h
+  split at h
+  · rename_i c a b e
+    have lt := readsB_sound _ (lookup e).2
+    rw [den_ite μ cd L env ir (ctx_node hi (lookup e).1) lt.1 lt.2.1 lt.2.2]
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases h with both | ⟨test, either⟩
+    · split <;> first | exact small_ok hs both.1 | exact small_ok hs both.2
+    rw [hs.op test]
+    simp only [List.map_cons, List.map_nil, Op.eval]
+    rcases either with h | h <;> have := small_ok hs h <;> (by_cases he : den μ cd L env ir a < den μ cd L env ir b <;> simp [he] <;> omega)
+  · contradiction
+
 def result (μ : Nat) (cd : Call) (L : Loops) (env : Env) (v : List Nat) (a : List (List Nat)) (n : Node) :=
   (evalNode μ cd L env v a n, failureAt L v a n)
 
@@ -257,7 +285,7 @@ theorem related (hl : Rel ls L L') (hi : CtxOk ir t.dst) (n : Node) (e : allowed
   | loop b x init ainit out =>
     have h : ls.contains b = true → den μ cd L' env ir x < W := by
       intro h
-      exact isWordNode_sound hi (by simpa only [allowed,h,Bool.not_true,Bool.false_or] using e)
+      exact countWord_ok hi (by simpa only [allowed,h,Bool.not_true,Bool.false_or] using e)
     unfold den at h
     simp only [result, evalNode, failureAt, hl.loop b _ _ h]
   | call b args aargs out =>

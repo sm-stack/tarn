@@ -1117,19 +1117,32 @@ theorem arun_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
 
 A loop's head, the state before a loop and after it, and a function's
 view of its arguments name different nodes for the same memory. What one
-view remembers, `back`, gives what another may, `head`: a literal word
-that `back` finds, a stretch no longer known, and a region that `back`
+view remembers, `back`, gives what another may, `head`: a word justified
+by a tag relation at the same literal offset, a stretch no longer known, and a region that `back`
 finds too, holding an array that is the same in both views (`arrs`).
 Nothing `back` reaches is left out of what `head` reaches, so memory past
 both is still zero. -/
 
+def literalView : Tag → Tag → Bool
+  | .lit x, .lit y => x == y
+  | _, _ => false
+
+theorem literalView_sound {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
+    (f a : Tag) (v : Nat) (h : literalView f a = true) (hv : TagOk μ cd L env g a v) :
+    TagOk μ' cd L' env' g' f v := by
+  unfold literalView at h
+  split at h
+  · rw [beq_iff_eq.mp h]; exact hv
+  · contradiction
+
 /-- A write of `head` against the writes `back`. -/
-def segView (frame : RegionFrame) (arrs : Nat → Nat → Bool) (back : List Seg) (w : Seg) : Bool :=
+def segView (frame : RegionFrame) (rel : Nat → Tag → Tag → Bool) (arrs : Nat → Nat → Bool) (back : List Seg) (w : Seg) : Bool :=
   match w.place with
   | .lit off =>
-    (match w.tag with
-      | .lit c => decide (w.len = 32 ∧ w.start = 0) && decide (lookupWord back off = some (.lit c))
-      | _ => false)
+    decide (w.len = 32 ∧ w.start = 0) &&
+      (match lookupWord back off with
+        | some a => rel off w.tag a
+        | none => false)
   | .gone _ => true
   | .region j lo =>
     (match regionAt j back 0 with
@@ -1162,8 +1175,9 @@ def coverOk (head : List Seg) (w : Seg) : Bool :=
       | _ => false
   | _ => false
 
-def viewOk (arrs : Nat → Nat → Bool) (head back : List Seg) (frame : RegionFrame := .same) : Bool :=
-  head.all (segView frame arrs back) && back.all (coverOk head)
+def viewOk (arrs : Nat → Nat → Bool) (head back : List Seg) (frame : RegionFrame := .same)
+    (rel : Nat → Tag → Tag → Bool := fun _ => literalView) : Bool :=
+  head.all (segView frame rel arrs back) && back.all (coverOk head)
 
 /-- A write at a literal offset, one no longer known, or a region's:
     where it lies is the same whatever is given. -/
@@ -1224,24 +1238,22 @@ theorem byteTag_at : ∀ (ws : List Seg) (k : Nat) (t : Tag) (i : Nat), byteTag 
         simp only [byteTag, hp, Place.reach] at h
         split at h <;> first | exact next h | cases h
 
-theorem segView_flat {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView frame arrs back w = true) :
+theorem segView_flat {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} {rel : Nat → Tag → Tag → Bool} (h : segView frame rel arrs back w = true) :
     w.Flat := by
   unfold segView at h
   unfold Seg.Flat
   cases hp : w.place <;> simp only [hp] at h ⊢ <;> cases h
 
-theorem segView_lit {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView frame arrs back w = true)
+theorem segView_lit {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} {rel : Nat → Tag → Tag → Bool} (h : segView frame rel arrs back w = true)
     {off : Nat} (hp : w.place = .lit off) :
-    ∃ c, w.tag = .lit c ∧ w.len = 32 ∧ w.start = 0 ∧ lookupWord back off = some (.lit c) := by
-  unfold segView at h
-  simp only [hp] at h
-  split at h
-  · rename_i c htag
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    exact ⟨c, htag, h.1.1, h.1.2, h.2⟩
-  · cases h
+    ∃ a, rel off w.tag a = true ∧ w.len = 32 ∧ w.start = 0 ∧ lookupWord back off = some a := by
+  simp only [segView, hp, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hl, hs⟩, hv⟩ := h
+  split at hv
+  · exact ⟨_, hv, hl, hs, by assumption⟩
+  · contradiction
 
-theorem segView_region {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView frame arrs back w = true)
+theorem segView_region {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} {rel : Nat → Tag → Tag → Bool} (h : segView frame rel arrs back w = true)
     {j lo : Nat} (hp : w.place = .region j lo) :
     ∃ tb, regionAt j back 0 = some (lo, tb) ∧ ∀ a, cell w.tag = some a → ∃ b, cell tb = some b ∧ relateCell frame arrs a b = true := by
   unfold segView at h
@@ -1315,7 +1327,11 @@ theorem view_ok {frame : RegionFrame} {μ' : Nat} {cd : Call} {L L' : Loops} {en
     (hb : env'.base = env.base) (hcp : env'.cap = env.cap)
     (harr : ∀ a b, arrs a b = true → aden μ' cd L' env' g' a = aden μ cd L env g b)
     (hf : frame.valid (aden μ cd L env g) env.saved (aden μ' cd L' env' g') env'.saved)
-    (h : viewOk arrs head back frame = true) (hm : MemOk μ cd L env g back mem)
+    {rel : Nat → Tag → Tag → Bool}
+    (h : viewOk arrs head back frame rel = true)
+    (hword : ∀ off f a, rel off f a = true → TagOk μ cd L env g a (loadWord mem off) →
+      TagOk μ' cd L' env' g' f (loadWord mem off))
+    (hm : MemOk μ cd L env g back mem)
     (hr : RegsOk μ cd L env g back mem) :
     MemOk μ' cd L' env' g' head mem ∧ RegsOk μ' cd L' env' g' head mem := by
   simp only [viewOk, Bool.and_eq_true, List.all_eq_true] at h
@@ -1327,16 +1343,14 @@ theorem view_ok {frame : RegionFrame} {μ' : Nat} {cd : Call} {L L' : Loops} {en
     · rw [ew] at ht
       obtain ⟨w, hw, hp, htag⟩ := wordTag_mem head o t ht
       obtain ⟨c, hc, _, _, hlk⟩ := segView_lit (hh w hw) hp
-      have hv : loadWord mem o = c := hW o _ hlk
-      rw [← htag, hc]
-      exact hv
+      rw [← htag]
+      exact hword _ _ _ hc (hW o _ hlk)
     · rw [eb] at hbt
       obtain ⟨w, hw, off, hp, h1, h2, htag, hi⟩ := byteTag_at head k t i hbt
       obtain ⟨c, hc, hlen, hstart, hlk⟩ := segView_lit (hh w hw) hp
-      have hv : loadWord mem off = c := hW off _ hlk
-      refine ⟨c, by rw [htag, hc]; rfl, ?_⟩
+      refine ⟨loadWord mem off, by rw [htag]; exact hword _ _ _ hc (hW off _ hlk), ?_⟩
       have := getD_loadWord mem off (j := k - off) (by omega)
-      rw [hv, show off + (k - off) = k by omega] at this
+      rw [show off + (k - off) = k by omega] at this
       rw [hi, hstart, Nat.zero_add, this]
   · obtain ⟨w, hw, hp, htag⟩ := regionAt_mem j head 0 lo t hra
     obtain ⟨tb, hrb, hrel⟩ := segView_region (hh w hw) hp

@@ -21,6 +21,9 @@ pub use structured::{emit_structured, link, Structured};
 
 #[derive(Clone, Copy)]
 pub struct Options {
+    /// Output word zero counts the payload words to return, excluding itself.
+    /// An out-of-capacity count returns no data. Structured kernels only.
+    pub counted_return: bool,
     pub beam: usize,
     /// Longest operand arrangement tried before one operation.
     pub max_moves: usize,
@@ -104,7 +107,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -1183,9 +1186,30 @@ impl<'a> Builder<'a> {
             // the base under its new name, as after a store. Its gas
             // grows with the length, 3 a word, which the model leaves
             // to the run.
+            LOp::PackLow(src, bytes, dst, w) => {
+                self.emit(ops, &[dst, src, bytes], false, false, r, 0, 124, None);
+                ops.last_mut().unwrap().tail = pack_low(w).to_vec();
+            }
+            LOp::Reserve(cursor, count) => {
+                // n :: header. Write the length, then clear the payload
+                // from beyond the code, even on a reused, dirty back edge.
+                self.emit(ops, &[cursor, count], false, false, r, 0, 38, None);
+                ops.last_mut().unwrap().tail = vec![
+                    0x80, 0x82, 0x52, 0x60, 5, 0x1b, 0x90, 0x60, 32, 0x01,
+                    0x90, 0x5f, 0x19, 0x82, 0x39,
+                ];
+            }
+            LOp::After(value, effect) => {
+                self.emit(ops, &[value, effect], false, false, r, 0x50, 2, None);
+            }
             LOp::MemCopy(src, bytes, dst) => {
-                self.emit(ops, &[dst, src, bytes], false, false, r, 0, 145, None);
-                ops.last_mut().unwrap().tail = COPY_WORDS.to_vec();
+                // Share a transfer across multiple moves in a relocating
+                // frame. Leave single sites inline, including snapshots.
+                let share = self.low.ops.iter().any(|op| matches!(op, LOp::After(..)))
+                    && self.low.ops.iter().filter(|op| matches!(op, LOp::MemCopy(..))).nth(1).is_some();
+                let (code, cost) = if share { (&CALL_COPY[..], 181) } else { (&COPY_WORDS[..], 145) };
+                self.emit(ops, &[dst, src, bytes], false, false, r, 0, cost, None);
+                ops.last_mut().unwrap().tail = code.to_vec();
             }
             LOp::CdCopy(off, len, base) => {
                 self.emit(ops, &[len, off, base], false, false, None, 0x37, 3, None);
@@ -1361,6 +1385,9 @@ thread_local! {
 /// Every way found to arrange the operands of `op` within the move budget:
 /// (stack before the operation executes, cost of the moves, their bytes).
 fn arrangements(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: &Options, deep: bool, mem: &[(u32, u16)]) -> Vec<(Vec<u32>, u32, Vec<u8>)> {
+    if deep && opt.max_moves < 4 && opt.array_base > 0 {
+        return swapped_up(start, op, need, opt, mem).into_iter().collect();
+    }
     if deep && op.call.is_none() && start.len() > 17 && op.req.len() >= 6 {
         // Bring last uses into the accessible suffix before pushing
         // literals and duplicates, which may bury them below SWAP16.
@@ -1532,7 +1559,7 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
     if !deep {
         WORK.with(|work| work.set(work.get() + nodes.len() as u64));
     }
-    if deep && goals.is_empty() {
+    if (deep || opt.array_base > 0 && opt.max_moves < 4) && goals.is_empty() {
         return swapped_up(start, op, need, opt, mem).into_iter().collect();
     }
     goals.into_iter().map(|at| (nodes[at].stack.clone(), nodes[at].cost, path(&nodes, at))).collect()
@@ -1569,7 +1596,16 @@ fn swapped_up(start: &[u32], op: &Op, need: &[u32], opt: &Options, mem: &[(u32, 
         let kept = mem.iter().any(|&(held, _)| held == v);
         let wanted = read + usize::from(need[v as usize] as usize > read && !kept);
         while stack.iter().filter(|&&s| s == v).count() < wanted {
-            let depth = stack.len() - stack.iter().rposition(|&s| s == v)?;
+            let Some(pos) = stack.iter().rposition(|&s| s == v) else {
+                let place = mem.iter().find(|e| e.0 == v)?.1;
+                let addr = opt.kept_from + 32 * place as usize;
+                bytes.extend(push_bytes(U256::from(addr)));
+                bytes.push(0x51);
+                stack.push(v);
+                cost += if addr == 0 { 5 } else { 6 };
+                continue;
+            };
+            let depth = stack.len() - pos;
             if depth > 16 {
                 return None;
             }
@@ -1930,7 +1966,8 @@ fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: 
                 None => format!("it reads a value that is not among the {} on the stack", stack.len()),
                 Some(depths) => format!("what it reads lies up to {} deep among the {} values on the stack", depths.iter().max().unwrap_or(&0), stack.len()),
             };
-            return Err(format!("operation {i}: no stack arrangement within reach: {reads}"));
+            let missing: Vec<_> = op.values().filter(|v| !stack.contains(v) && !beam[0].mem.iter().any(|x| x.0 == *v)).collect();
+            return Err(format!("operation {i}: no stack arrangement within reach: {reads} (arity {}, tidy {tidy}, slots {}, missing {missing:?})", op.req.len(), opt.places));
         }
         for v in op.values() {
             need[v as usize] -= 1;
@@ -1959,6 +1996,21 @@ fn count_reads(lists: &[&[Op]], values: usize) -> Vec<u32> {
 fn memory_gas(words: u64) -> u64 {
     3 * words + words * words / 512
 }
+
+// Pack the low w bytes of each word. The next store covers the
+// preceding store’s padding. The hash excludes the final padding.
+fn pack_low(w: u8) -> [u8; 38] {
+    [
+        0x82,0x80,0x91,0x01,0x91,0x90,0x61,0,0,0x56,
+        0x5b,0x81,0x51,0x60,(32-w)*8,0x1b,0x81,0x52,
+        0x60,w,0x01,0x90,0x60,32,0x01,0x90,
+        0x5b,0x82,0x81,0x14,0x15,0x61,0,0,0x57,0x50,0x50,0x50,
+    ]
+}
+
+// The invalid opcode marks an unresolved call. link_rom replaces it
+// with JUMP after the final placement of nested arms and the routine.
+const CALL_COPY: [u8; 8] = [0x61,0,0,0x61,0,0,0xfe,0x5b];
 
 // bytes :: source :: destination. Skip an empty range, otherwise set
 // up source :: displacement :: limit for WordCopy.back. Leave destination.

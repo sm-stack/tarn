@@ -318,6 +318,9 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::Pre(_, _, _, xs, (b, _)) => ("static", xs.words().into_iter().chain([b]).collect()),
         LOp::Slice(b, o, n, p) => ("slice", [b, o, n].into_iter().chain(p).collect()),
         LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
+        LOp::PackLow(a, b, c, _) => ("packlow", vec![a, b, c]),
+        LOp::Reserve(a, b) => ("reserve", vec![a, b]),
+        LOp::After(a, b) => ("after", vec![a, b]),
         LOp::MemCopy(off, len, base) => ("memcopy", vec![off, len, base]),
         LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
         _ => return None,
@@ -780,10 +783,19 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         // asked under with what that node stands for.
         for &(place, of, under) in ran.iter().rev() {
             let lowered = |s: u32| low.at(shared.to[s as usize]);
-            let Some((op, LOp::LoopOut(_, j))) = lowered(of).map(|op| (op, low.ops[op as usize])) else {
-                return Err("a loop that may fail and that nothing reads is not laid out".into());
+            // A requirement observes the application, independently of
+            // which projection survived dead-result elimination.
+            let site = |n| match n {
+                FNode::Loop(l, _) | FNode::WLoop(l, _) | FNode::ALoop(l, _) => Some(l),
+                _ => None,
             };
-            let first = node[op as usize] - j;
+            let l = site(source.nodes[of as usize]).ok_or("expected a loop for ran")?;
+            let first = source.nodes.iter().enumerate().find_map(|(s, &n)| {
+                if site(n) != Some(l) { return None; }
+                let op = lowered(s as u32)? as usize;
+                let LOp::LoopOut(_, j) = low.ops[op] else { return None };
+                Some(node[op] - j)
+            }).ok_or_else(|| format!("failure at {of} of body {} has no live projection (nothing reads its result)", source.loops[l as usize].body))?;
             let (line, fact) = match under {
                 None => (format!("ran:{first}"), "ran".to_string()),
                 Some(c) => {

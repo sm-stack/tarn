@@ -138,6 +138,12 @@ pub enum FNode {
     CdCopy(u32, u32, u32),
     /// Bytes from one array region to a disjoint destination, leaving its base.
     MemCopy(u32, u32, u32),
+    /// Initialize a packed object at a cursor, leaving the payload address.
+    Reserve(u32, u32),
+    /// Source, packed byte length, destination, bytes per entry.
+    PackLow(u32, u32, u32, u8),
+    /// Return the first word only after consuming the second.
+    After(u32, u32),
 }
 
 /// The words a hash takes.
@@ -213,6 +219,9 @@ impl FNode {
             AGet(a, i) => AGet(to(a), to(i)),
             ALen(a) => ALen(to(a)),
             ACopy(a, off) => ACopy(to(a), to(off)),
+            PackLow(a, b, c, w) => PackLow(to(a), to(b), to(c), w),
+            Reserve(base, n) => Reserve(to(base), to(n)),
+            After(a, b) => After(to(a), to(b)),
             MemCopy(off, len, base) => MemCopy(to(off), to(len), to(base)),
             CdCopy(off, len, base) => CdCopy(to(off), to(len), to(base)),
             Pre(a, ok, data, xs, b) => Pre(a, ok, data, xs.of(&xs.words().into_iter().map(&mut to).collect::<Vec<_>>()), b.map(|(x, clear)| (to(x), clear))),
@@ -558,7 +567,7 @@ impl FGraph {
                 }
                 FNode::AVar(_) | FNode::Base(None) => out.node(*node),
                 array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
-                memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
+                memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::After(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
@@ -765,7 +774,7 @@ impl FGraph {
                 FNode::Value => U256::ZERO,
                 FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
                 FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
-                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
+                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::After(..) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
                     Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
                     _ => U256::ZERO,
@@ -1155,6 +1164,9 @@ impl FGraph {
                 FNode::AGet(a, i) => format!("aget {a} {i}\n"),
                 FNode::ALen(a) => format!("alen {a}\n"),
                 FNode::ACopy(a, off) => format!("acopy {a} {off}\n"),
+                FNode::PackLow(a,b,c,w) => format!("packlow {a} {b} {c} {w}\n"),
+                FNode::Reserve(b, n) => format!("reserve {b} {n}\n"),
+                FNode::After(a, b) => format!("after {a} {b}\n"),
                 FNode::MemCopy(off, len, base) => format!("memcopy {off} {len} {base}\n"),
                 FNode::CdCopy(off, len, base) => format!("cdcopy {off} {len} {base}\n"),
                 FNode::Pre(a, ok, data, xs, b) => {

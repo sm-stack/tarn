@@ -152,7 +152,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashMem(..) | LOp::MemCopy(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashMem(..) | LOp::Reserve(..) | LOp::After(..) | LOp::MemCopy(..) | LOp::PackLow(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -177,7 +177,7 @@ fn array_hashes(code: &[u8]) -> Vec<usize> {
 fn array_copies(code: &[u8]) -> Vec<usize> {
     let (mut at, mut found) = (0, Vec::new());
     while at < code.len() {
-        if code[at] == 0x37 {
+        if code[at] == 0x37 || (at >= 3 && code[at-3..=at] == [0x5f, 0x19, 0x82, 0x39]) {
             found.push(at);
         }
         at += if (0x60..=0x7f).contains(&code[at]) { code[at] as usize - 0x5e } else { 1 };
@@ -793,6 +793,12 @@ struct Emitter<'a> {
     mem_top: u16,
     /// Absolute high-water mark of all nested scratch slots.
     inner_end: usize,
+    // SSA values parked on the dominating path, outside the transient
+    // spill window used by this frame and its descendants.
+    pool: BTreeMap<U256, usize>,
+    parked: HashMap<u32, usize>,
+    park_from: usize,
+    park_under: usize,
     /// Spill within each segment and reload at its outgoing edge.
     local: bool,
     /// Outer frame words never read by this turn.
@@ -852,6 +858,8 @@ impl Head {
 /// (`emit_laid`): a body with a branch, which the scheduler of a straight
 /// turn does not lay out.
 struct TurnFrame {
+    inherited: HashMap<u32, usize>,
+    pool: BTreeMap<U256, usize>,
     /// The head's cost through JUMPI and the LT it has already tested, if any.
     head_gas: u32,
     guard: Option<u32>,
@@ -1013,6 +1021,11 @@ fn reach(low: &Lowered, skip: &[(usize, bool)]) -> Vec<bool> {
     }
     for &o in low.outputs.iter().chain(low.requires.iter().map(|(node, _)| node)) {
         live[o as usize] = true;
+    }
+    for &(_, l) in &low.ran {
+        if let Some(first) = low.ops.iter().position(|op| matches!(op, LOp::LoopOut(of, _) if *of == l)) {
+            live[first] = true;
+        }
     }
     for id in (0..low.ops.len()).rev() {
         if !live[id] {
@@ -1197,11 +1210,61 @@ impl<'a> Emitter<'a> {
         self.steps = 0;
     }
 
+    /// Save a wide suffix once, before a loop or at a turn's head.
+    /// This is called only on the spine of the region tree, never in an
+    /// arm. Offset reuse is legal after the last read on every path.
+    fn park(&mut self, at: &mut At, need: &[u32]) {
+        if self.park_from == 0 || at.stack.len() <= self.park_under + 14 { return; }
+        self.parked.retain(|&v,_| need[v as usize] != 0);
+        while at.stack.len() > self.park_under {
+            let v = *at.stack.last().unwrap();
+            if v == self.p || v & IMM != 0 { break; }
+            if need[v as usize] == 0 || self.parked.contains_key(&v) {
+                self.code.push(0x50);
+                self.steps += 1;
+                at.cost += 2;
+            } else {
+                let Some(slot) = (self.park_from..self.opt.kept_from).step_by(32)
+                    .find(|p| self.parked.values().all(|q| q != p)) else { break };
+                self.parked.insert(v,slot);
+                self.inner_end = self.inner_end.max(slot + 32);
+                self.code.extend(push_bytes(U256::from(slot)));
+                self.code.push(0x52);
+                self.steps += 2;
+                at.cost += 6;
+            }
+            at.stack.pop();
+        }
+    }
+
     /// A spill in a straight stretch of a counted loop is local to
     /// that stretch. Bring every surviving word back before the next
     /// edge, including the back edge. No memory fact crosses a join.
     fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool) -> Result<Vec<State>, String> {
         let opt = if self.in_body { &self.body_opt } else { self.opt };
+        let mut loaded;
+        let ops = if self.pool.is_empty() && (self.parked.is_empty() || self.in_body) { ops } else {
+            loaded = ops.to_vec();
+            for op in &mut loaded {
+                for (j, c) in op.imms.iter().enumerate() {
+                    if let Some(&addr) = self.pool.get(c) {
+                        op.places.resize(op.imms.len(), None);
+                        op.places[j].get_or_insert(addr);
+                    }
+                }
+                if self.in_body { continue; }
+                for v in &mut op.req {
+                    if let Some(&addr) = self.parked.get(v) {
+                        need[*v as usize] -= 1;
+                        *v = IMM | op.imms.len() as u32;
+                        op.places.resize(op.imms.len(), None);
+                        op.imms.push(U256::ZERO);
+                        op.places.push(Some(addr));
+                    }
+                }
+            }
+            &loaded
+        };
         // At loop entry the last op renames its operands in place.
         // They are physically still above the scheduler's visible stack.
         let opt = &Options { places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
@@ -1211,26 +1274,41 @@ impl<'a> Emitter<'a> {
             let n = stack.iter().take_while(|&&v| need[v as usize] == 1 && !ops.iter().any(|o| o.values().any(|x| x == v))).count();
             stack.drain(..n).collect::<Vec<_>>()
         } else if self.local && !self.in_body {
-            stack.drain(..self.under).collect::<Vec<_>>()
+            // The prefix below every operand is already parked. Evicting
+            // and restoring it on every branch would cost two memory
+            // operations per live slot even for a one-word test.
+            let limit = if opt.max_moves < 4 { stack.len() } else { self.under };
+            let n = stack.iter().take(limit).take_while(|&&v|
+                !ops.iter().any(|op| op.values().any(|x| x == v))).count();
+            stack.drain(..n).collect::<Vec<_>>()
         } else { Vec::new() };
         let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top };
         let mut beam = if tidy && self.local && self.opt.places > 0 && !self.in_body {
             let mut remaining = need.clone();
-            match run_with(ops, vec![start.clone()], &mut remaining, self.p, opt, tidy) {
+            let entry = ops.last().filter(|o| o.tail.is_empty() && o.result.is_none()
+                && o.call.is_none() && o.more.is_empty() && start.mem.is_empty());
+            let attempt = if entry.is_some_and(|o| o.req.len() > 16 || (o.req.len() > 7 && opt.max_moves < 4)) {
+                Err("wide entry requires a spill".to_string())
+            } else {
+                run_with(ops, vec![start.clone()], &mut remaining, self.p, opt, tidy)
+            };
+            match attempt {
                 Ok(beam) => { *need = remaining; beam }
-                Err(e) if ops.len() == 1 && start.mem.is_empty() && ops[0].tail.is_empty()
-                    && ops[0].result.is_none() && ops[0].call.is_none() && ops[0].more.is_empty() => {
-                    // A loop-entry shuffle can require duplicating a value
-                    // below DUP16. Park the live prefix, materialize the
-                    // state in its exact order, and forget every spill.
-                    let op = &ops[0];
+                Err(e) => {
+                    // Preserve seed stores and any loaded counter. Only the
+                    // final pseudo-op renames its operands into the loop frame.
+                    let op = entry.ok_or_else(|| e.clone())?;
+                    let states = run_with(&ops[..ops.len()-1], vec![start], need, self.p, opt, tidy)?;
                     for v in op.values() { need[v as usize] -= 1; }
-                    let stack: Vec<_> = start.stack.iter().copied().filter(|&v| need[v as usize] > 0).collect();
-                    let (cost, bytes) = self.restack(&start.stack, stack.iter().chain(&op.req).copied(), &op.imms).ok_or(e)?;
-                    vec![State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes, wit: None, call: None })),
-                        mem: Vec::new(), top: start.top.max(start.stack.len() as u16) }]
+                    let candidates: Vec<_> = states.into_iter().filter_map(|state| {
+                        let stack: Vec<_> = state.stack.iter().copied().filter(|&v| need[v as usize] > 0).collect();
+                        let (cost, bytes) = self.restack(&state.stack, stack.iter().chain(&op.req).copied(), &op.imms, &op.places)?;
+                        Some(State { stack, cost: state.cost + cost, code: Some(Rc::new(Chunk { prev: state.code, bytes, wit: None, call: None })),
+                            mem: Vec::new(), top: state.top.max(state.stack.len() as u16) })
+                    }).collect();
+                    if candidates.is_empty() { return Err(e); }
+                    candidates
                 }
-                Err(e) => return Err(e),
             }
         } else {
             run_with(ops, vec![start], need, self.p, opt, tidy)?
@@ -1240,7 +1318,8 @@ impl<'a> Emitter<'a> {
             // JUMPI has yet to consume it on the machine. Keep that word
             // on top, above every reload.
             let branch = ops.last().is_some_and(|op| op.result.is_none() && op.tail.is_empty() && (op.req.len() == 1 || (!tidy && !op.req.is_empty())));
-            if branch && ops.last().unwrap().req.len() > 1 {
+            let depth = if branch { ops.last().unwrap().req.len() } else { 0 };
+            if depth > 16 {
                 beam.retain(|s| s.mem.is_empty());
                 if beam.is_empty() { return Err("reload would separate branch operands".into()); }
             }
@@ -1254,7 +1333,13 @@ impl<'a> Emitter<'a> {
                         bytes.extend(push_bytes(U256::from(opt.kept_from + 32 * slot as usize)));
                         bytes.push(0x51);
                         state.cost += 6;
-                        if branch { bytes.push(0x90); state.cost += 3; }
+                        // The pending instruction may be XOR or an
+                        // ordered hash choice. Rotate the reload below
+                        // the entire operand list in its original order.
+                        for d in (1..=depth).rev() {
+                            bytes.push(0x8f + d as u8);
+                            state.cost += 3;
+                        }
                         stack.push(v);
                     }
                 }
@@ -1311,7 +1396,7 @@ impl<'a> Emitter<'a> {
             if let Some(target) = toward.filter(|t| done(t)) {
                 for state in &beam {
                     if !state.mem.is_empty() { continue; }
-                    if let Some((cost, bytes)) = self.restack(&state.stack, target.iter().copied(), &[]) {
+                    if let Some((cost, bytes)) = self.restack(&state.stack, target.iter().copied(), &[], &[]) {
                         if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
                             best = Some((state.cost + cost, state, target.to_vec(), bytes));
                         }
@@ -1330,22 +1415,106 @@ impl<'a> Emitter<'a> {
         Ok(At { stack, cost: at.cost + cost })
     }
 
-    fn restack(&self, start: &[u32], wanted: impl Iterator<Item=u32>, imms: &[U256]) -> Option<(u32, Vec<u8>)> {
+    // Freeze the common prefix and construct a reachable suffix using
+    // only POP, SWAP, DUP and immediate loads. Each settled slot stays
+    // put, so no search over permutations is necessary.
+    fn permute(&self, start: &[u32], wanted: &[u32], keep: usize, imms: &[U256], places: &[Option<usize>]) -> Option<(u32,Vec<u8>)> {
+        if start.len().max(wanted.len()) - keep > 17 { return None; }
+        let mut stack = start.to_vec();
+        let mut bytes = Vec::new();
+        let mut cost = 0;
+        let swap = |stack: &mut [u32], i: usize, bytes: &mut Vec<u8>, cost: &mut u32| {
+            let top = stack.len()-1;
+            if i != top {
+                stack.swap(i,top);
+                bytes.push(0x8f + (top-i) as u8);
+                *cost += 3;
+            }
+        };
+        let mut i = keep;
+        while i < stack.len() {
+            let v = stack[i];
+            if stack[keep..=i].iter().filter(|&&x| x == v).count() > wanted[keep..].iter().filter(|&&x| x == v).count() {
+                swap(&mut stack,i,&mut bytes,&mut cost);
+                stack.pop();
+                bytes.push(0x50);
+                cost += 2;
+            } else { i += 1; }
+        }
+        for (i,&v) in wanted.iter().enumerate().skip(keep) {
+            if stack[keep..].iter().filter(|&&x| x == v).count() >= wanted[keep..=i].iter().filter(|&&x| x == v).count() { continue; }
+            if let Some(d) = stack.iter().rev().take(16).position(|&x| x == v) {
+                bytes.push(0x80 + d as u8);
+                cost += 3;
+            } else if v & IMM != 0 {
+                let j = (v & !IMM) as usize;
+                if let Some(Some(addr)) = places.get(j) {
+                    bytes.extend(push_bytes(U256::from(*addr)));
+                    bytes.push(0x51);
+                    cost += 6;
+                } else {
+                    let (push, gas) = push_const(*imms.get(j)?, self.opt.runs);
+                    bytes.extend(push);
+                    cost += gas;
+                }
+            } else { return None; }
+            stack.push(v);
+        }
+        for (i,&v) in wanted.iter().enumerate().skip(keep) {
+            if stack[i] == v { continue; }
+            let j = stack.iter().rposition(|&x| x == v)?;
+            if j <= i { return None; }
+            swap(&mut stack,j,&mut bytes,&mut cost);
+            swap(&mut stack,i,&mut bytes,&mut cost);
+        }
+        (stack == wanted).then_some((cost,bytes))
+    }
+
+    fn restack(&self, start: &[u32], wanted: impl Iterator<Item=u32>, imms: &[U256], places: &[Option<usize>]) -> Option<(u32, Vec<u8>)> {
         if start.len() > u16::MAX as usize || start.iter().any(|v| v & IMM != 0) { return None; }
         let slot = |i: usize| push_bytes(U256::from(self.opt.kept_from + 32*i));
-        let mut bytes = Vec::new();
-        for i in (0..start.len()).rev() {
-            bytes.extend(slot(i));
-            bytes.push(0x52);
+        let wanted: Vec<_> = wanted.collect();
+        // Leave the common prefix on the stack. Spill just the suffix,
+        // plus prefix values too deep to duplicate after rebuilding.
+        let mut keep = start.iter().zip(&wanted).take_while(|(x,y)| x == y).count();
+        if self.opt.max_moves < 4 {
+            if let Some(path) = self.permute(start, &wanted, keep, imms, places) { return Some(path); }
         }
-        let mut cost = 6*start.len() as u32;
-        for v in wanted {
+        for (j,&v) in wanted.iter().enumerate().skip(keep) {
+            if v & IMM != 0 { continue; }
+            let i = start.iter().rposition(|&x| x == v)?;
+            if i < keep && j - i > 16 { keep = i; }
+        }
+        let mut bytes = Vec::new();
+        let mut cost = 0;
+        for i in (keep..start.len()).rev() {
+            if wanted[keep..].contains(&start[i]) {
+                bytes.extend(slot(i));
+                bytes.push(0x52);
+                cost += 6;
+            } else {
+                bytes.push(0x50);
+                cost += 2;
+            }
+        }
+        for (j,&v) in wanted.iter().enumerate().skip(keep) {
             if v & IMM != 0 {
+                if let Some(Some(addr)) = places.get((v & !IMM) as usize) {
+                    bytes.extend(push_bytes(U256::from(*addr)));
+                    bytes.push(0x51);
+                    cost += 6;
+                    continue;
+                }
                 let n = *imms.get((v & !IMM) as usize)?;
                 cost += if n.is_zero() { 2 } else { 3 };
                 bytes.extend(push_bytes(n));
+            } else if let Some(depth) = wanted[..j].iter().rev().take(16).position(|&x| x == v) {
+                bytes.push(0x80 + depth as u8);
+                cost += 3;
             } else {
-                bytes.extend(slot(start.iter().position(|&x| x == v)?));
+                let i = start.iter().rposition(|&x| x == v)?;
+                if i < keep { return None; }
+                bytes.extend(slot(i));
                 bytes.push(0x51);
                 cost += 6;
             }
@@ -1356,11 +1525,11 @@ impl<'a> Emitter<'a> {
     /// Swaps and pops from `at` to a layout `done` accepts.
     fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
         let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
-            if !self.local || self.in_body || !self.mem.is_empty() || at.stack.len() <= 16 { return None; }
+            if !self.local || self.in_body || !self.mem.is_empty() { return None; }
             let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
                 .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
             if !done(&target) { return None; }
-            let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[])?;
+            let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[], &[])?;
             self.mem_top = self.mem_top.max(at.stack.len() as u16);
             Some((target, cost, bytes))
         }).ok_or_else(|| format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len())))?;
@@ -1388,6 +1557,9 @@ impl<'a> Emitter<'a> {
                 code.extend(bytes);
                 return Some((stack, spent + cost, code));
             }
+            // A long frame can have factorially many permutations.
+            // Use the caller's deterministic restack in bounded mode.
+            if self.opt.max_moves < 4 && start.len() > 7 { return None; }
         }
         let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
         if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
@@ -1454,8 +1626,11 @@ impl<'a> Emitter<'a> {
     }
 
     /// Bring the condition of a branch to the top and take it off.
-    fn branch_ops(&self, c: u32) -> Vec<Op> {
-        vec![Op { req: vec![c], imms: vec![], commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }]
+    fn branch_ops(&self, c: u32, need: &mut [u32]) -> Vec<Op> {
+        let mut ops = self.arm_end(c as usize, c);
+        if ops[0].req == [IMM] { need[c as usize] -= 1; }
+        ops[0].result = None;
+        ops
     }
 
     /// Peel a single-use predicate at the end of this basic block.
@@ -1532,7 +1707,7 @@ impl<'a> Emitter<'a> {
         let (id, data) = self.required[asked].clone();
         let data = &data[..];
         let (test, _, xor) = self.predicate(pending, need, value, false);
-        if !xor { pending.extend(self.branch_ops(test)); }
+        if !xor { pending.extend(self.branch_ops(test, need)); }
         let mut at = self.run(&std::mem::take(pending), at, need)?;
         let holds = self.label();
         self.jump_target(holds, xor, &mut at);
@@ -1619,7 +1794,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Lay out loop `l`: its head, its body, and the way out.
-    fn lay_loop(&mut self, l: usize, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    fn lay_loop(&mut self, l: usize, spine: bool, at: At, need: &mut Vec<u32>) -> Result<At, String> {
         let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
         let ids = self.loops[l].clone();
 
@@ -1657,6 +1832,25 @@ impl<'a> Emitter<'a> {
                 at.stack.iter().position(|&x| x == v && need[v as usize] == 1).unwrap_or(usize::MAX)
             });
         }
+        // If the loop reads an invariant already resident in a parent
+        // slot, borrow that slot for the whole turn. The parent cannot
+        // recycle it until control returns, including on zero trips.
+        let lp = &self.low.loops[l];
+        if self.nested[l].is_some() && self.inner[l].guard.is_none() && !self.parked.is_empty() && self.scout.is_none() {
+            self.shapes[l].order.retain(|&j| {
+                if j != size && self.parked.contains_key(&lp.init[j])
+                    && lp.body.ops[lp.body.outputs[j] as usize] == LOp::Var(j as u32)
+                    && (need[ids.after[j] as usize] == 0 || spine)
+                {
+                    if need[ids.after[j] as usize] > 0 {
+                        self.parked.insert(ids.after[j], self.parked[&lp.init[j]]);
+                    }
+                    need[lp.init[j] as usize] -= 1;
+                    return false;
+                }
+                true
+            });
+        }
         let shape = self.shapes[l].clone();
         let head = Head::of(&self.low.loops[l].body, &self.inner[l], &shape.order, self.opt.reduce)?;
         let on_top = shape.order.last() == Some(&size);
@@ -1676,7 +1870,8 @@ impl<'a> Emitter<'a> {
         }
         entering.push(self.enter(l));
         let mut at = at;
-        if !self.in_body && self.opt.places > 0 && self.mem.is_empty() && at.stack.len() > 17 {
+        if !self.in_body && self.opt.places > 0 && self.mem.is_empty() && at.stack.len() > 17
+            && !(self.local && self.opt.max_moves < 4) {
             // An operand buried beyond SWAP16 before the entry can
             // be brought back by parking the suffix in scratch, then
             // reloading the operands last. Nothing survives in memory.
@@ -1839,7 +2034,7 @@ impl<'a> Emitter<'a> {
             let toward = before_names.as_deref();
             let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
-            let turned = turned?;
+            let turned = turned.map_err(|e| format!("straight turn {}: {e}", self.numbers[l]))?;
             self.cut("BODY");
             turned
         };
@@ -1874,7 +2069,12 @@ impl<'a> Emitter<'a> {
         let p = rest.iter().position(|&v| v == self.p);
         let mut best: Option<(u32, Piece)> = None;
         let mut refused = None;
-        let frame = TurnFrame { head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        let lp = &self.low.loops[l];
+        let inherited = lp.init.iter().enumerate().filter_map(|(j, v)| {
+            if order.contains(&j) || lp.omitted.contains(&j) { return None; }
+            Some((body.outputs[j], *self.parked.get(v)?))
+        }).collect();
+        let frame = TurnFrame { inherited, pool: self.pool.clone(), head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
         // A nested loop uses the same state convention as one in the
         // main graph. Its enclosing turn already supplies the stack prefix.
         let shapes = initial_shapes(body, &self.inner[l]);
@@ -1897,7 +2097,7 @@ impl<'a> Emitter<'a> {
         }
         match best {
             Some((_, piece)) => Ok(Some(piece)),
-            None => Err(refused.expect("no turn was laid out")),
+            None => Err(format!("loop body {}: {}", self.numbers[l], refused.expect("no turn was laid out"))),
         }
     }
 
@@ -1936,6 +2136,8 @@ impl<'a> Emitter<'a> {
     /// Lay out `region`, then `tail`.
     fn region(&mut self, region: usize, at: At, need: &mut Vec<u32>, tail: Vec<Op>, target: Option<&[u32]>) -> Result<At, String> {
         let lead = if region == 0 { std::mem::take(&mut self.lead) } else { Vec::new() };
+        let mut at = at;
+        if region == 0 { self.park(&mut at, need); }
         let (at, mut pending) = self.steps_of(region, at, need, None, lead)?;
         pending.extend(tail);
         match target {
@@ -1943,6 +2145,13 @@ impl<'a> Emitter<'a> {
                 // p was kept for every turn of the loops: now it is read by
                 // what is left, and then dropped.
                 need[self.p as usize] = pending.iter().flat_map(|op| op.values()).filter(|&v| v == self.p).count() as u32 + self.keeps_p as u32;
+                for &v in layout {
+                    if let Some(&slot) = self.parked.get(&v) {
+                        let mut bytes = push_bytes(U256::from(slot));
+                        bytes.push(0x51);
+                        pending.push(Op { req: vec![], imms: vec![], commutes: false, result: Some(v), tail: bytes, gas: 6, wit: None, places: vec![], more: vec![], call: None });
+                    }
+                }
                 self.run_to(&pending, at, need, |stack| stack == layout, Some(layout))
             }
             None => self.run(&pending, at, need),
@@ -1967,7 +2176,9 @@ impl<'a> Emitter<'a> {
             }
             if let Some(&l) = self.first.get(&id) {
                 at = self.run(&std::mem::take(&mut pending), at, need)?;
-                at = self.lay_loop(l, at, need)?;
+                if region == 0 { self.park(&mut at, need); }
+                at = self.lay_loop(l, region == 0, at, need)?;
+                if region == 0 { self.park(&mut at, need); }
             }
             if !matches!(self.low.ops[id], LOp::Ite(..)) {
                 self.held_here(id)?;
@@ -2050,8 +2261,8 @@ impl<'a> Emitter<'a> {
         for v in [a,b,x,y] { need[v as usize] -= 1; }
         pending.extend(self.ops[id].iter().cloned());
         let (test, flip, _) = self.predicate(&mut pending, need, c, true);
-        let mut op = self.branch_ops(test).pop().unwrap();
-        op.req = if flip { vec![a,b,test] } else { vec![b,a,test] };
+        let mut op = self.branch_ops(test, need).pop().unwrap();
+        op.req.splice(0..0, if flip { [a,b] } else { [b,a] });
         pending.push(op);
         let at = self.run(&pending, at, need)?;
         let label = self.label();
@@ -2095,7 +2306,7 @@ impl<'a> Emitter<'a> {
         let (taken, other) = self.arms[&id];
         let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
         let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip);
-        if !xor { pending.extend(self.branch_ops(test)); }
+        if !xor { pending.extend(self.branch_ops(test, need)); }
         let mut at = self.run(&pending, at, need)?;
         let chosen = self.chosen(id);
         // The requirements next in turn that its sides test.
@@ -2368,7 +2579,7 @@ impl<'a> Emitter<'a> {
         let mut leaves = HashMap::new();
         self.leaving_in(0, done, &mut known, &mut made, &mut leaves);
         if leaves.is_empty() || self.sign(&known, done) != Some(false) {
-            return Err("a turn does not leave on each way where its stop is not zero".into());
+            return Err(format!("a turn does not leave on each way where its stop is not zero (stop {done}, {:?}, {} exits)", self.low.ops[done as usize], leaves.len()));
         }
         Ok(leaves)
     }
@@ -2438,7 +2649,7 @@ impl<'a> Emitter<'a> {
         let exit = self.exit.clone().expect("a turn that leaves has an exit");
         let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
         pending.extend(self.ops[id].iter().cloned());
-        pending.extend(self.branch_ops(c));
+        pending.extend(self.branch_ops(c, need));
         let at = self.run(&pending, at, need)?;
         let (taken, other) = self.arms[&id];
         let (gone, stays) = if out { (taken, other) } else { (other, taken) };
@@ -2919,12 +3130,12 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         super::WORK.with(|w| w.set(spent));
         super::UNTRIED.with(|f| f.set(flag));
         match (new, old) {
-            (Ok(new), Ok(old)) if new.improves(&old) => Ok(new),
+            (Ok(new), Ok(old)) if new.improves(&old) || old.code.len() > 24576 && new.code.len() < old.code.len() => Ok(new),
             (Ok(new), Err(_)) => Ok(new),
             (_, old) => old,
         }
     };
-    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::MemCopy(..))) {
+    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::MemCopy(..) | LOp::PackLow(..))) {
         let mut placed = low.clone();
         let mut data = Vec::new();
         place_rom(&mut placed, &mut HashMap::new(), &mut data)?;
@@ -2973,12 +3184,44 @@ fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usize>, data: &
 /// only. The other CODECOPY (Pick) takes three consecutive PUSH2s.
 fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(), String> {
     let code = &mut built.code;
-    if base + code.len() + built.data.len() + data.iter().map(Vec::len).sum::<usize>() > 65536 {
-        return Err("literal array layout is beyond PUSH2".into());
+    let mut pc = 0;
+    let mut copies = Vec::new();
+    while pc < code.len() {
+        if code[pc..].starts_with(&super::CALL_COPY) { copies.push(pc); }
+        pc += 1 + if (0x60..=0x7f).contains(&code[pc]) { (code[pc] - 0x5f) as usize } else { 0 };
+    }
+    if !copies.is_empty() {
+        let entry = code.len();
+        // Move the return address below the three arguments. The inline
+        // body leaves dst above it, even when the byte count is zero.
+        code.extend([0x5b,0x92,0x91,0x90]);
+        code.extend(super::COPY_WORDS);
+        code.extend([0x90,0x56]);
+        for &site in &copies {
+            if let Ok(to) = u16::try_from(base + entry) {
+                code[site+1..site+3].copy_from_slice(&((base + site + 7) as u16).to_be_bytes());
+                code[site+4..site+6].copy_from_slice(&to.to_be_bytes());
+                code[site+6] = 0x56;
+            }
+        }
+        built.plan.push(format!("TRANSFER {} {}", base + entry, copies.len()));
+    }
+    let data_len = built.data.len() + data.iter().map(Vec::len).sum::<usize>();
+    if base + code.len() + data_len > 65536 {
+        return Err(format!("layout beyond PUSH2 at {base} ({} code bytes, {data_len} data bytes)", code.len()));
     }
     built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect();
     let mut at = 0;
     while at < code.len() {
+        if let Some(&w) = code.get(at+19).filter(|&&w| (1..32).contains(&w)) {
+            if code[at..].starts_with(&super::pack_low(w)) {
+                for (site, target) in [(7, 26), (32, 10)] {
+                    let pc = u16::try_from(base + at + target).map_err(|_| "packed hash exceeds PUSH2")?;
+                    code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
+                }
+                built.loops_at.push((at+34, 63));
+            }
+        }
         if code[at..].starts_with(&super::COPY_WORDS) {
             // A turn marker charges taken backedges and credits the
             // final fallthrough. This bottom-tested loop therefore has
@@ -3166,6 +3409,12 @@ fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, functio
         return emit_shaped(low, places, opt, base, function, functions, memory, Variant { together, ..Variant::default() });
     }
     let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
+    // With a small explicit move budget, avoid enumerating combinations
+    // of speculative layouts over a large, deeply nested region graph.
+    if !opt.shapes && opt.max_moves < 4 && low.ops.len() > 512 && opt.array_base > 0 {
+        return as_written.or_else(|_| emit_shaped(low, places, opt, base, function, functions, memory,
+            Variant { together: true, ..Variant::default() }));
+    }
     if !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
         // With no branch the order as written is the only one tried, until
         // no copy of the kernel is laid out (`Options::by_need`): then, where
@@ -3284,6 +3533,8 @@ struct Variant {
     /// or `emit_laid` is still to try both.
     shared: bool,
     settled: bool,
+    // Finish the turn and zero its counter when no single exit arm suffices.
+    late_stop: bool,
 }
 
 /// A chain of tests of one node against numbers below 32, `ite (eq n c0)
@@ -4237,6 +4488,7 @@ fn emit_with(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
 #[allow(clippy::too_many_arguments)]
 fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
     let lay = |shared: bool| emit_laid_as(low, places, opt, base, spill, shapes, function, functions, memory, Variant { shared, settled: true, ..variant }, turn, scout);
+    if !opt.shapes && opt.array_base > 0 && opt.max_moves < 4 { return lay(false); }
     if variant.settled {
         return lay(variant.shared);
     }
@@ -4251,10 +4503,25 @@ fn emit_laid(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: 
     }
 }
 
+fn stack_only_code(mut code: &[u8]) -> bool {
+    while let Some((&op, rest)) = code.split_first() {
+        code = match op {
+            0x01..=0x0b | 0x10..=0x1d | 0x34..=0x36 | 0x50 | 0x56..=0x58 | 0x5b | 0x5f | 0x80..=0x9f => rest,
+            0x60..=0x7f => match rest.get((op - 0x5f) as usize..) {
+                Some(next) => next,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+    true
+}
+
 /// `emit_laid`, with or without a block two tests lead to, as `variant`
 /// says.
 #[allow(clippy::too_many_arguments)]
 fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spill: &[u32], shapes: &[Shape], function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize, variant: Variant, turn: Option<&TurnFrame>, scout: Option<(usize, &[Shape])>) -> Result<Laid, String> {
+    let original = (opt, memory);
     let n = low.ops.len();
     let several = low.loops.iter().filter(|lp| lp.count.is_some()).count() > 1;
     // A loop of a kernel that keeps arrays starts from where each array
@@ -4264,7 +4531,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     // takes (its words are all stored, none chosen) branches on the stop
     // itself: there is no other place to leave from.
     let branched;
-    let low = match stop_alone(low).filter(|_| turn.is_some()) {
+    let low = match stop_alone(low).filter(|_| turn.is_some()).or(variant.late_stop.then_some(())) {
         Some(()) => {
             let mut with_stop = low.clone();
             with_stop.stop_branch = true;
@@ -4333,9 +4600,39 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let counted = opt.array_base > 0 && functions.is_empty() && !low.loops.is_empty() && function.is_none() && turn.is_none() && low.requires.is_empty()
         && !any_op(low, &|op| matches!(op, LOp::Ite(..) | LOp::Pick(..)))
         && low.loops.iter().all(|lp| lp.count.is_some() && lp.body.loops.is_empty() && lp.body.requires.is_empty() && lp.body.stop_at.is_none());
-    let local = opt.places > 0 && opt.array_base > 0 && function.is_none() && functions.is_empty()
+    // Check every callee, including transitive calls. A helper that
+    // touches memory would need a frame disjoint from caller parking.
+    let stack_only = functions.values().all(|f| stack_only_code(&f.built.code));
+    let local = opt.places > 0 && opt.array_base > 0 && function.is_none() && stack_only
         && !any_op(low, &|op| matches!(op, LOp::Pick(..))) && !straight && !counted;
-    let opt = &Options { kept_from: 32 * (kept_from + spill.len()), places: if straight || counted || local { opt.places } else { 0 }, ..*opt };
+    let reserve = local && opt.max_moves < 4 && opt.reduce && n > 150 && !low.loops.is_empty();
+    let transient = (32 * (kept_from + spill.len())).max(opt.kept_from);
+    // Intern large constants shared by many turns. This window is
+    // initialized once, below all local parking and spill slots.
+    let mut pool = turn.map_or_else(BTreeMap::new, |t| t.pool.clone());
+    let mut bottom = transient;
+    if reserve && turn.is_none() {
+        fn counts(g: &Lowered, seen: &mut BTreeMap<U256,usize>) {
+            for op in &g.ops {
+                if let LOp::Num(v) | LOp::Const(v) = op {
+                    if push_const(*v, 500).0.len() > 12 {
+                        *seen.entry(*v).or_default() += 1;
+                    }
+                }
+            }
+            for lp in &g.loops { counts(&lp.body, seen); }
+        }
+        let mut seen = BTreeMap::new();
+        counts(low, &mut seen);
+        for (v, uses) in seen {
+            if uses >= 2 {
+                pool.insert(v, bottom);
+                bottom += 32;
+            }
+        }
+    }
+    let park_from = if reserve { bottom } else { 0 };
+    let opt = &Options { kept_from: bottom + if reserve { 128 * 32 } else { 0 }, places: if straight || counted || local { opt.places } else { 0 }, ..*opt };
 
     // An arm is what the outputs reach only through one edge of an `Ite`,
     // or of every `Ite` laid out as one branch with it (`grouped`). A node
@@ -4474,7 +4771,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             LOp::LoopOut(l, _) => low.loops[l as usize].init.contains(&stop) || low.loops[l as usize].count == Some(stop),
             op => op.reads(false).iter().any(|&(x, _)| x == stop),
         });
-        if !read && !low.outputs.contains(&stop) {
+        if !variant.late_stop && !read && !low.outputs.contains(&stop) {
             ops[stop as usize].clear();
         }
     }
@@ -4581,6 +4878,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         if turn.guard.is_none() {
             tail.push(Op { req: vec![b.ptr, IMM], imms: vec![U256::MAX], commutes: true, result: Some(less), tail: vec![0x01], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         }
+
         let mut next: Vec<u32> = Vec::new();
         for (j, &o) in low.outputs.iter().enumerate() {
             if !turn.order.contains(&j) {
@@ -4604,7 +4902,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         frame = Some((lay(&state, b.ptr), lay(&next, less)));
         // A stop that is the number 0 is no way out: the turn of a loop
         // that only requires, as a reader of a function writes it.
-        if low.stop_at.is_some_and(|stop| !matches!(low.ops[stop as usize], LOp::Num(zero) if zero.is_zero())) {
+        if !variant.late_stop && low.stop_at.is_some_and(|stop| !matches!(low.ops[stop as usize], LOp::Num(zero) if zero.is_zero())) {
             // A counted loop leaves 0 in its counter slot.
             let zero = fresh();
             let names: Vec<u32> = (0..size).map(|_| fresh()).collect();
@@ -4625,7 +4923,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 
     // Each loop body gets its own stretch of value numbers, and so do the
     // names its state takes around a turn.
-    let body_opt = Options { runs: u64::MAX, ..*opt };
+    let body_opt = Options { runs: if opt.max_moves < 4 && local { 500 } else { u64::MAX }, ..*opt };
     let mut position: Vec<u32> = places.node.clone();
     let mut loops = Vec::new();
     let mut pairs = b.pairs.clone();
@@ -4907,6 +5205,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         mem: Vec::new(),
         mem_top: 0,
         inner_end: 0,
+        pool,
+        parked: turn.map_or_else(HashMap::new, |t| t.inherited.clone()),
+        park_from,
+        park_under: turn.map_or(0, |t| t.rest),
         local,
         under: turn.map_or(0, |t| t.p.unwrap_or(t.rest)),
     };
@@ -4936,7 +5238,13 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         if let (Some(done), Some(mut exit)) = (low.stop_at, leaving) {
             exit.label = e.label();
             e.exit = Some(exit);
-            e.leaves = e.leaving(done)?;
+            e.leaves = match e.leaving(done) {
+                Err(_) if turn.guard.is_none() && !e.number(done) => {
+                    return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
+                        Variant { late_stop: true, ..variant }, Some(turn), scout);
+                }
+                result => result?,
+            };
             if let Some(lt) = turn.guard {
                 e.take_guard(lt, &mut need)?;
             }
@@ -4946,7 +5254,42 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
         }
         let at = e.run(&prologue, At { stack: start.clone(), cost: 0 }, &mut need)?;
-        let at = e.region(0, at, &mut need, tail, Some(end))?;
+        let at = if variant.late_stop {
+            // Test the actual stop after computing all projections. The
+            // continuing path has its ordinary predecessor. On the other
+            // path replace it by zero before jumping to the common exit.
+            let stop = low.stop_at.expect("late stop");
+            let size = low.outputs.len();
+            let depth = turn.order.iter().rev().position(|&j| j == size)
+                .filter(|&i| i <= 16).ok_or("counter out of reach at late exit")?;
+            let mut finish = end.clone();
+            finish.push(stop);
+            need[stop as usize] += 1;
+            let mut at = e.region(0, at, &mut need, tail, Some(&finish))?;
+            let label = e.label();
+            let jump = e.label();
+            e.exit = Some(Exit { label, layout: end.clone(), names: Vec::new(), zero: None });
+            e.push_label(jump);
+            e.cut(&format!("LEAVE {} 1", places.node[stop as usize]));
+            let mark = e.marks.len();
+            e.marks.push((e.code.len(), Mark::Side(0,0)));
+            e.code.push(0x57);
+            at.stack.pop();
+            at.cost += 13;
+            e.set_apart();
+            e.place(jump);
+            if depth != 0 { e.code.push(0x8f + depth as u8); }
+            e.code.extend([0x50, 0x5f]);
+            if depth != 0 { e.code.push(0x8f + depth as u8); }
+            e.steps += if depth == 0 { 2 } else { 4 };
+            e.push_label(label);
+            e.code.push(0x56);
+            e.steps += 1;
+            e.cut("OUT");
+            e.left.push((mark, true, at.cost + 16 + if depth == 0 { 0 } else { 6 }));
+            e.rejoin();
+            at
+        } else { e.region(0, at, &mut need, tail, Some(end))? };
         if !(e.ways.is_empty() && e.data.is_empty()) {
             return Err("a turn with a branch has a table of its own".into());
         }
@@ -4955,6 +5298,10 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // a loop's JUMPI taken and never passed again.
         for &(mark, taken, upto) in &e.left {
             let Some(less) = (2 * (at.cost + turn.head_gas) + 1).checked_sub(upto) else {
+                if turn.guard.is_none() && low.stop_at.is_some_and(|s| !e.number(s)) && !variant.late_stop {
+                    return emit_laid_as(low, places, original.0, base, spill, shapes, function, functions, original.1,
+                        Variant { late_stop: true, ..variant }, Some(turn), scout);
+                }
                 return Err("a way out of a turn is dearer than two turns".into());
             };
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
@@ -4965,24 +5312,42 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     }
     let gas = match &frame {
         None => {
-            let at = e.run(&prologue, At { stack: vec![], cost: 0 }, &mut need)?;
+            for (&v, &addr) in &e.pool {
+                e.code.extend(push_bytes(v));
+                e.code.extend(push_bytes(U256::from(addr)));
+                e.code.push(0x52);
+                e.inner_end = e.inner_end.max(addr+32);
+                e.steps += 3;
+            }
+            let init = 9 * e.pool.len() as u32;
+            let at = e.run(&prologue, At { stack: vec![], cost: init }, &mut need)?;
             let at = e.region(0, at, &mut need, tail, None)?;
-            e.code.extend(push_bytes(U256::from(32 * low.outputs.len())));
-            e.code.extend([0x5f, 0xf3]);
-            e.steps += 3;
-            e.cut("END");
+            let end = if opt.counted_return {
+                // [n, payload ...] is a bounded response buffer. Never
+                // let a malformed count return unrelated scratch data.
+                if low.outputs.is_empty() { return Err("counted return requires a count".into()); }
+                e.code.extend([0x5f, 0x51, 0x80]); // n, n
+                e.code.extend(push_bytes(U256::from(low.outputs.len())));
+                e.code.extend([0x90, 0x10, 0x02, 0x60, 5, 0x1b, 0x60, 32, 0xf3]);
+                e.steps += 11;
+                e.cut("COUNTED_RETURN");
+                31
+            } else {
+                e.code.extend(push_bytes(U256::from(32 * low.outputs.len())));
+                e.code.extend([0x5f, 0xf3]);
+                e.steps += 3;
+                e.cut("END");
+                if low.outputs.is_empty() { 4 } else { 5 }
+            };
             // Memory is paid for up to the highest byte the code touches:
             // the words returned, what it hashes, the values kept there,
             // the hashes calls write into, and the tables, the functions'
             // among them.
-            let kept = if spill.is_empty() && e.mem_top == 0 { 0 } else { 32 * (kept_from + spill.len() + e.mem_top as usize) };
+            let kept = if spill.is_empty() && e.mem_top == 0 { 0 } else { opt.kept_from + 32 * e.mem_top as usize };
             let fed_end = if fed.is_empty() { 0 } else { fed_top };
             let tables = functions.values().map(|function| function.built.table_end).max().unwrap_or(0).max(table_end);
             let top = (32 * low.outputs.len()).max(low.reach_without(&fed)).max(kept).max(e.inner_end).max(fed_end).max(tables)
                 .max(if opt.rom_scratch == 0 { 0 } else { opt.rom_scratch + 32 });
-            // The length and the offset pushed, the first a PUSH0 where
-            // nothing is returned.
-            let end = if low.outputs.is_empty() { 4 } else { 5 };
             memory = memory_gas(top.div_ceil(32) as u64);
             highest = top;
             at.cost as u64 + end + memory
@@ -5051,6 +5416,14 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caller_parking_requires_stack_only_callees() {
+        assert!(stack_only_code(&[0x5b, 0x61, 0x51, 0x52, 0x90, 0x01, 0x56]));
+        for op in [0x20, 0x39, 0x51, 0x52, 0x5e, 0xfa, 0xff, 0x61] {
+            assert!(!stack_only_code(&[0x60, 0x42, op, 0x56]));
+        }
+    }
 
     /// The next number below `below` of a fixed sequence.
     fn next(seed: &mut u64, below: u64) -> u32 {

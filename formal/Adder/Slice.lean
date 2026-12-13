@@ -19,7 +19,7 @@ theorem seal_ok {s u m} (h : sealOk s u = true) (hm : AState μ cd L env g s m) 
   simp only [sealOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hp,hs,hw⟩,hr⟩ := hm
   obtain ⟨hw',hr'⟩ := view_ok (frame := .same) (μ' := μ) (L' := L) (env' := env) (g' := g) rfl rfl
-    (fun a b hab => congrArg _ (Nat.eq_of_beq_eq_true hab)) rfl h.2 hw hr
+    (fun a b hab => congrArg _ (Nat.eq_of_beq_eq_true hab)) rfl h.2 (fun _ f a => literalView_sound f a _) hw hr
   rw [h.1.1] at hp
   rw [h.1.2] at hs
   exact ⟨⟨hp,hs,hw'⟩,hr'⟩

@@ -413,15 +413,22 @@ theorem modular_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mul
   · simp only [Op.eval, if_neg hm]
     rw [Nat.mul_mod, raw_ok h m x hm, raw_ok h m y hm, ← Nat.mul_mod]
 
+def wraps (c : Ctx) (x : Nat) : Bool :=
+  match get c x with
+  | some (.op .add [_,_]) | some (.op .sub [_,_]) | some (.op .mul [_,_]) => true
+  | _ => false
+
 def small (c : Ctx) (r : Option Nat) (x : Nat) : Bool :=
-  isWordNode c x || match c.node x with
+  isWordNode c x || wraps c x || match c.node x with
   | some (.wvar j) => r == some j
   | _ => false
 
 theorem small_ok (h : Values c r v) {x} (e : small c r x = true) : v x < W := by
   simp only [small, Bool.or_eq_true] at e
-  rcases e with e | e
+  rcases e with (e | e) | e
   · exact h.word e
+  · unfold wraps at e
+    split at e <;> first | contradiction | (rw [h.op (by assumption)]; exact Nat.mod_lt _ (by decide : 0 < W))
   split at e
   · exact h.counter (by assumption) (eq_of_beq e)
   · cases e

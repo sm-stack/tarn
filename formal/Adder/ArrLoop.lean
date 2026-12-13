@@ -88,7 +88,7 @@ theorem anth_map (f : Nat → List Nat) : ∀ (l : List Nat) (j o : Nat), nth? l
 /-- State `head` is state `back` read in another view: at the same place,
     slot against slot (`rel`), memory against memory (`viewOk`). -/
 def stateView (rel : Tag → Tag → Bool) (arrs : Nat → Nat → Bool) (head back : CState) : Bool :=
-  decide (head.pc = back.pc) && all2 rel head.tags back.tags && viewOk arrs head.mem back.mem
+  decide (head.pc = back.pc) && all2 rel head.tags back.tags && viewOk arrs head.mem back.mem .same (fun _ => rel)
 
 theorem state_view {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
     {rel : Tag → Tag → Bool} {arrs : Nat → Nat → Bool} {head back : CState} {m : Machine}
@@ -101,7 +101,7 @@ theorem state_view {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g'
   simp only [stateView, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, hslots⟩, hview⟩ := h
   obtain ⟨⟨mpc, mst, mmem⟩, hr⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (frame := .same) hb hcp harr hs hview mmem hr
+  obtain ⟨h1, h2⟩ := view_ok (frame := .same) hb hcp harr hs hview (fun _ f a => hrel f a _) mmem hr
   exact ⟨⟨by rw [mpc, hpc], all2_rel hrel _ _ _ hslots mst, h1⟩, h2⟩
 
 /-- Scaling a length by 32 discards a possible word reduction. -/
@@ -590,7 +590,7 @@ theorem enterTags_sound {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} 
     {rel : Tag → Tag → Bool} {ks : Nat → Nat} (hk : env'.kept = ks)
     (hrel : ∀ f a v, rel f a = true → TagOk μ cd L env g a v → TagOk μ' cd L' env' g' f v) :
     ∀ (p : Nat) (fs as : List Tag) (st : List Nat), enterTags rel p fs as = true →
-      Rel (TagOk μ cd L env g) as st → (∀ i, ks (p + i) = nth st i) → Rel (TagOk μ' cd L' env' g') fs st
+      Rel (TagOk μ cd L env g) as st → (∀ i, i < as.length → ks (p + i) = nth st i) → Rel (TagOk μ' cd L' env' g') fs st
   | _, [], [], [], _, _, _ => by simp [Rel]
   | _, [], [], _ :: _, _, h, _ => by simp [Rel] at h
   | _, [], _ :: _, _, h, _, _ => by simp [enterTags] at h
@@ -599,17 +599,17 @@ theorem enterTags_sound {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} 
   | p, f :: fs, a :: as, v :: st, h, hr, hks => by
       simp only [enterTags, Bool.and_eq_true] at h
       obtain ⟨h1, h2⟩ := h
-      refine ⟨?_, enterTags_sound hk hrel (p + 1) fs as st h2 hr.2 (fun i => ?_)⟩
+      refine ⟨?_, enterTags_sound hk hrel (p + 1) fs as st h2 hr.2 (fun i hi => ?_)⟩
       · split at h1
         · rename_i i
           simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
           have e : i = p := Nat.eq_of_beq_eq_true h1.1
           subst e
-          have hv := hks 0
+          have hv := hks 0 (by simp)
           simp only [Nat.add_zero, nth] at hv
           exact ⟨by rw [hk, hv], tagOk_lt hr.1 h1.2⟩
         · exact hrel f a v h1 hr.1
-      · have hv := hks (i + 1)
+      · have hv := hks (i + 1) (by simpa using hi)
         rw [show p + 1 + i = p + (i + 1) by omega, hv]
         rfl
 
@@ -785,19 +785,55 @@ theorem aslotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g bod
     · cases h
   · cases h
 
+/-- Indices below the entry height name stack words. Above it they
+    name words of entry memory, indexed by byte offset. -/
+def savedWords (before : CState) (m : Machine) (i : Nat) : Nat :=
+  if i < before.tags.length then nth m.stack i else loadWord m.mem (i - before.tags.length)
+
+theorem savedStack {before : CState} {m : Machine} {i : Nat} {t : Tag}
+    (h : nth? before.tags i = some t) : savedWords before m i = nth m.stack i := by
+  have bound : ∀ (ts : List Tag) (k : Nat), nth? ts k = some t → k < ts.length := by
+    intro ts
+    induction ts with
+    | nil => intro k; cases k <;> simp [nth?]
+    | cons a ts ih =>
+      intro k
+      cases k with
+      | zero => simp
+      | succ k => exact fun e => Nat.succ_lt_succ (ih k e)
+  exact if_pos (bound _ _ h)
+
+def borrow (before : CState) (rel : Tag → Tag → Bool) (off : Nat) (f a : Tag) : Bool :=
+  match f with
+  | .kept i => decide (i = before.tags.length + off ∧ bnd a < W)
+  | _ => rel f a
+
+theorem borrow_sound {cd : Call} {L : Loops} {env env' : Env} {g body : List Node}
+    {before : CState} {m : Machine} {rel : Tag → Tag → Bool}
+    (he : env'.kept = savedWords before m)
+    (hr : ∀ f a v, rel f a = true → TagOk μ cd L env g a v → TagOk μ cd Lb env' body f v)
+    (off : Nat) (f a : Tag) (h : borrow before rel off f a = true)
+    (hv : TagOk μ cd L env g a (loadWord m.mem off)) :
+    TagOk μ cd Lb env' body f (loadWord m.mem off) := by
+  unfold borrow at h
+  split at h
+  · obtain ⟨rfl, hb⟩ := of_decide_eq_true h
+    exact ⟨by rw [he]; simp [savedWords, Nat.not_lt_of_le (Nat.le_add_right before.tags.length off)], tagOk_lt hv hb⟩
+  · exact hr f a _ h hv
+
 /-- The state before a loop is the loop-head state for what the loop
     starts from, with as many turns left as node `count` says. -/
 def aentryOk (μ : Nat) (cg c : Ctx) (init ainit : List Nat) (size count : Nat) (before head : CState) : Bool :=
   decide (head.pc = before.pc) &&
     enterTags (baseOr before.mem (aslotEntry μ cg c init ainit size (some count))) 0 head.tags before.tags &&
-    viewOk (arrEntry c ainit) head.mem before.mem .enter
+    viewOk (arrEntry c ainit) head.mem before.mem .enter (borrow before (aslotEntry μ cg c init ainit size (some count)))
 
 theorem aentry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {init ainit : List Nat} {size count : Nat} {before head : CState}
     {m : Machine} (h : aentryOk μ cg c init ainit size count before head = true)
     (hm : AState μ cd L env g before m) :
     AState μ cd Lb
-      (aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
+      (aenv { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved } size
         ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) body
       head m := by
   simp only [aentryOk, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -805,21 +841,32 @@ theorem aentry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
   obtain ⟨h1, h2⟩ := view_ok (frame := .enter) (env := env)
-    (env' := aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
+    (env' := aenv { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved } size
       ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) rfl rfl
     (fun a b hab => arrEntry_sound
       (e := loopEnv size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
-      hc rfl a b hab) rfl hview mmem hr
+      hc rfl a b hab) rfl hview (borrow_sound (m := m) rfl (aslotEntry_sound
+      (e := loopEnv size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
+      (E' := { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved }) (count := some count) hg hc
+      (fun j hj => by
+        show (if j = size then _ else _) = _
+        rw [if_neg (by omega)])
+      rfl
+      (fun cn hcn => by
+        cases hcn
+        show (if size = size then _ else _) = _
+        rw [if_pos rfl])
+      rfl)) mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
-  exact enterTags_sound (ks := fun i => nth m.stack i)
-    (env' := aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
+  exact enterTags_sound (ks := savedWords before m)
+    (env' := aenv { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved } size
       ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) rfl
     (baseOr_sound
-      (env' := aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
+      (env' := aenv { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved } size
         ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
       hr rfl (aslotEntry_sound
       (e := loopEnv size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
-      (E' := { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved }) (count := some count) hg hc
+      (E' := { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved }) (count := some count) hg hc
       (fun j hj => by
         show (if j = size then _ else _) = _
         rw [if_neg (by omega)])
@@ -829,7 +876,7 @@ theorem aentry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
         show (if size = size then _ else _) = _
         rw [if_pos rfl])
       rfl))
-    0 _ _ _ htags mst (fun i => by rw [Nat.zero_add])
+    0 _ _ _ htags mst (fun i hi => by rw [Nat.zero_add]; exact if_pos hi)
 
 /-! ### Out of a loop -/
 
@@ -1088,7 +1135,7 @@ theorem aslotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node}
 def aexitOk (cg c : Ctx) (b count : Nat) (init ainit : List Nat) (size : Nat) (before done after : CState) : Bool :=
   decide (after.pc = done.pc) &&
     backTags (aslotExit cg c b count init ainit size) before.tags after.tags done.tags &&
-    viewOk (arrExit cg c b count init ainit) after.mem done.mem .leave
+    viewOk (arrExit cg c b count init ainit) after.mem done.mem .leave (fun _ => aslotExit cg c b count init ainit size)
 
 /-- EXIT, with regions, of a loop that ended in the state `σ'`: what lay
     on the stack in state `before`, where the loop was entered, is as it
@@ -1099,19 +1146,122 @@ theorem aexit_at {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c 
     {before done after : CState} {m0 m : Machine}
     (h : aexitOk cg c b count init ainit size before done after = true)
     (hb : AState μ cd L env g before m0)
-    (hm : AState μ cd Lb (aenv { env with kept := fun i => nth m0.stack i, saved := capture (aden μ cd L env g) env.saved } size σ' r') body done m) :
+    (hm : AState μ cd Lb (aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } size σ' r') body done m) :
     AState μ cd L env g after m := by
   simp only [aexitOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := aenv { env with kept := fun i => nth m0.stack i, saved := capture (aden μ cd L env g) env.saved } size σ' r') (env' := env)
-    rfl rfl (arrExit_sound hg hc hL) rfl hview mmem hr
+  obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } size σ' r') (env' := env)
+    rfl rfl (arrExit_sound hg hc hL) rfl hview (fun _ f a => aslotExit_sound
+      (E' := { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved }) hg hc hL rfl f a _) mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
-  refine backTags_sound (env' := aenv { env with kept := fun i => nth m0.stack i, saved := capture (aden μ cd L env g) env.saved } size σ' r')
+  refine backTags_sound (env' := aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } size σ' r')
     (fun i t ht => ?_) (aslotExit_sound hg hc hL rfl) _ _ _ htags mst
   obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
-  show TagOk μ cd L env g t (nth m0.stack i)
+  show TagOk μ cd L env g t (savedWords before m0 i)
+  rw [savedStack ht]
+  rw [nth_of_nth? _ i v hv]
+  exact hR
+
+/-- A loop can borrow a parked parameter across every turn when its
+    projection is the very same parameter. Only successful exits count. -/
+theorem fixed_turns (μ : Nat) (cd : Call) (L : Loops) {B : Body} {j x : Nat}
+    (hj : j < B.next.length) (ho : nth? B.next j = some x)
+    (hv : nodeAt B.nodes x = some (.wvar j)) (r : Nat) (σ σ' : St)
+    (hd : turns μ cd L B r σ = .done σ') :
+    nth σ'.words j = nth σ.words j := by
+  induction r generalizing σ with
+  | zero => cases Ended.done.inj hd; rfl
+  | succ r ih =>
+    let e := loopEnv B.next.length σ (r+1)
+    have step : nth (B.next.map (den μ cd L e B.nodes)) j = nth σ.words j := by
+      rw [nth_map _ _ j x ho, den_wvar μ cd L e B.nodes hv]
+      exact if_neg (Nat.ne_of_lt hj)
+    let v := eval μ cd L e B.nodes
+    let next : St := ⟨B.next.map (nth v.1), B.anext.map (anth v.2)⟩
+    have hs : nth next.words j = nth σ.words j := step
+    have ways : turn μ cd L B (r+1) σ = .go next ∨ turn μ cd L B (r+1) σ = .stop next ∨
+        ∃ d, turn μ cd L B (r+1) σ = .fail d := by
+      unfold turn
+      dsimp only
+      split
+      · exact .inr (.inr ⟨_, rfl⟩)
+      · split
+        · exact .inl rfl
+        · split
+          · exact .inl rfl
+          · exact .inr (.inl rfl)
+    rcases ways with h | h | ⟨d,h⟩ <;> rw [turns, h] at hd
+    · exact (ih next hd).trans hs
+    · rw [← show next = σ' from Ended.done.inj hd]; exact hs
+    · contradiction
+
+def fixedSlot (c : Ctx) (init next : List Nat) (a e : Tag) : Bool :=
+  match a, e with
+  | .is o, .is x =>
+    match c.node x with
+    | some (.wvar j) => decide (j < next.length ∧ nth? next j = some x ∧ nth? init j = some o)
+    | _ => false
+  | _, _ => false
+
+def aexitParkOk (cg c : Ctx) (b count : Nat) (init ainit next : List Nat) (before done after : CState) : Bool :=
+  decide (after.pc = done.pc) &&
+    backTags (aslotExit cg c b count init ainit next.length) before.tags after.tags done.tags &&
+    viewOk (arrExit cg c b count init ainit) after.mem done.mem .leave
+      (fun off a e => match e with
+        | .kept i => decide (i = before.tags.length + off ∧ lookupWord before.mem off = some a)
+        | _ => fixedSlot c init next a e || aslotExit cg c b count init ainit next.length a e)
+
+theorem aexitPark_at {cd : Call} {L : Loops} {env : Env} {g : List Node} {B : Body} {cg c : Ctx}
+    (hg : CtxOk g cg) (hc : CtxOk B.nodes c) {init ainit : List Nat} {b count r' : Nat} {σ' : St}
+    (hL : L.turned b (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
+    (hd : turns μ cd Lb B (den μ cd L env g count) ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ = .done σ')
+    {before done after : CState} {m0 m : Machine}
+    (h : aexitParkOk cg c b count init ainit B.next before done after = true)
+    (hb : AState μ cd L env g before m0)
+    (hm : AState μ cd Lb (aenv { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved } B.next.length σ' r') B.nodes done m) :
+    AState μ cd L env g after m := by
+  let E := { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved }
+  have restore : ∀ a e v, (fixedSlot c init B.next a e || aslotExit cg c b count init ainit B.next.length a e) = true →
+      TagOk μ cd Lb (aenv E B.next.length σ' r') B.nodes e v → TagOk μ cd L env g a v := by
+    intro a e v hr he
+    rcases Bool.or_eq_true_iff.mp hr with hf | hh
+    · unfold fixedSlot at hf
+      split at hf
+      · rename_i o x
+        split at hf
+        · rename_i j hx
+          obtain ⟨hj,hn,hi⟩ := of_decide_eq_true hf
+          have eq := fixed_turns μ cd Lb hj hn (ctx_node hc hx) _ _ _ hd
+          have ht := he.1
+          rw [den_wvar μ cd Lb _ B.nodes (ctx_node hc hx)] at ht
+          change v = (if j = B.next.length then r' else nth σ'.words j) at ht
+          rw [if_neg (Nat.ne_of_lt hj), eq] at ht
+          exact ⟨ht.trans (nth_map _ init j o hi), he.2⟩
+        · contradiction
+      · contradiction
+    · exact aslotExit_sound (E' := E) hg hc hL rfl a e v hh he
+  simp only [aexitParkOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hpc, htags⟩, hview⟩ := h
+  have hr := hm.2
+  obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
+  obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := aenv E B.next.length σ' r') (env' := env)
+    rfl rfl (arrExit_sound hg hc hL) rfl hview (by
+      intro off a e ht he
+      split at ht
+      · obtain ⟨rfl, hget⟩ := of_decide_eq_true ht
+        have hv : loadWord m.mem off = savedWords before m0 (before.tags.length + off) := he.1
+        simp [savedWords, Nat.not_lt_of_le (Nat.le_add_right before.tags.length off)] at hv
+        rw [hv]
+        exact mem_lookup _ _ _ _ hb.1.2.2 hget
+      · exact restore _ _ _ ht he) mmem hr
+  refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
+  refine backTags_sound (env' := aenv E B.next.length σ' r')
+    (fun i t ht => ?_) (aslotExit_sound hg hc hL rfl) _ _ _ htags mst
+  obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
+  show TagOk μ cd L env g t (savedWords before m0 i)
+  rw [savedStack ht]
   rw [nth_of_nth? _ i v hv]
   exact hR
 
@@ -1147,36 +1297,36 @@ function asks nothing. -/
 
 /-- A function's parameters on arguments `args`, with the regions of `E`
     and the words of `stack` kept: its caller's, where it was entered. -/
-def fenv (E : Env) (args : St) (stack : List Nat) : Env :=
-  withRegs { E with kept := fun i => nth stack i } (callEnv args)
+def fenv (E : Env) (args : St) (stack : (Nat → Nat) × (Nat → List Nat)) : Env :=
+  withRegs { E with kept := stack.1, saved := stack.2 } (callEnv args)
 
 def aenterOk (μ : Nat) (cg c : Ctx) (args aargs : List Nat) (before first : CState) : Bool :=
   decide (first.pc = before.pc) &&
     enterTags (baseOr before.mem (aslotEntry μ cg c args aargs args.length none)) 0 first.tags before.tags &&
-    viewOk (arrEntry c aargs) first.mem before.mem
+    viewOk (arrEntry c aargs) first.mem before.mem .enter (borrow before literalView)
 
 /-- ENTER. The state before a function is its first state, on the
     arguments the call names; what its caller left on the stack is kept. -/
 theorem aenter_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {args aargs : List Nat} {before first : CState} {m : Machine}
     (h : aenterOk μ cg c args aargs before first = true) (hm : AState μ cd L env g before m) :
-    AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m.stack) body first m := by
+    AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m, capture (aden μ cd L env g) env.saved)) body first m := by
   simp only [aenterOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (frame := .same) (env := env) (env' := fenv env _ m.stack) rfl rfl
+  obtain ⟨h1, h2⟩ := view_ok (frame := .enter) (env := env) (env' := fenv env _ (savedWords before m, capture (aden μ cd L env g) env.saved)) rfl rfl
     (fun a b hab => arrEntry_sound (e := callEnv ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
-      hc rfl a b hab) rfl hview mmem hr
+      hc rfl a b hab) rfl hview (borrow_sound (m := m) rfl literalView_sound) mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
-  exact enterTags_sound (ks := fun i => nth m.stack i)
-    (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m.stack) rfl
-    (baseOr_sound (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m.stack)
+  exact enterTags_sound (ks := savedWords before m)
+    (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m, capture (aden μ cd L env g) env.saved)) rfl
+    (baseOr_sound (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m, capture (aden μ cd L env g) env.saved))
       hr rfl (aslotEntry_sound
       (e := callEnv ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
-      (E' := { env with kept := fun i => nth m.stack i }) (count := none) hg hc (fun j _ => rfl) rfl
+      (E' := { env with kept := savedWords before m, saved := capture (aden μ cd L env g) env.saved }) (count := none) hg hc (fun j _ => rfl) rfl
       (fun cn hcn => by cases hcn) rfl))
-    0 _ _ _ htags mst (fun i => by rw [Nat.zero_add])
+    0 _ _ _ htags mst (fun i hi => by rw [Nat.zero_add]; exact if_pos hi)
 
 /-- A call of a body that asks nothing returns what its `next` and
     `anext` name. -/
@@ -1346,7 +1496,10 @@ def abackOk (μ : Nat) (cg c : Ctx) (f : Nat) (args aargs next anext : List Nat)
     Bool :=
   decide (after.pc = last.pc) &&
     backTags (aslotBack μ cg c f args aargs next anext) before.tags after.tags last.tags &&
-    viewOk (arrBack cg f args aargs anext) after.mem last.mem
+    viewOk (arrBack cg f args aargs anext) after.mem last.mem .leave
+      (fun off a e => match e with
+        | .kept i => decide (i = before.tags.length + off ∧ lookupWord before.mem off = some a)
+        | _ => literalView a e)
 
 /-- BACK. The state a function ends in is its caller's state after the
     call: what it returns are the caller's `call` nodes, and what the
@@ -1358,21 +1511,30 @@ theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
     {before last after : CState} {m0 m : Machine}
     (h : abackOk μ cg c f args aargs B.next B.anext before last after = true)
     (hb : AState μ cd L env g before m0)
-    (hm : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m0.stack)
+    (hm : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
       B.nodes last m) :
     AState μ cd L env g after m := by
   simp only [abackOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (frame := .same) (env := fenv env _ m0.stack) (env' := env) rfl rfl
-    (arrBack_sound hg rfl (hL _)) rfl hview mmem hr
+  obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := fenv env _ (savedWords before m0, capture (aden μ cd L env g) env.saved)) (env' := env) rfl rfl
+    (arrBack_sound hg rfl (hL _)) rfl hview (by
+      intro off a e ht he
+      split at ht
+      · obtain ⟨rfl, hget⟩ := of_decide_eq_true ht
+        have hv : loadWord m.mem off = savedWords before m0 (before.tags.length + off) := he.1
+        simp [savedWords, Nat.not_lt_of_le (Nat.le_add_right before.tags.length off)] at hv
+        rw [hv]
+        exact mem_lookup _ _ _ _ hb.1.2.2 hget
+      · exact literalView_sound _ _ _ ht he) mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
-  refine backTags_sound (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m0.stack)
+  refine backTags_sound (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ (savedWords before m0, capture (aden μ cd L env g) env.saved))
     (fun i t ht => ?_)
-    (aslotBack_sound (E' := { env with kept := fun i => nth m0.stack i }) hg hc rfl (hL _) rfl) _ _ _ htags mst
+    (aslotBack_sound (E' := { env with kept := savedWords before m0, saved := capture (aden μ cd L env g) env.saved }) hg hc rfl (hL _) rfl) _ _ _ htags mst
   obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
-  show TagOk μ cd L env g t (nth m0.stack i)
+  show TagOk μ cd L env g t (savedWords before m0 i)
+  rw [savedStack ht]
   rw [nth_of_nth? _ i v hv]
   exact hR
 
@@ -2056,7 +2218,7 @@ theorem enter_bounds {cd : Call} {L : Loops} {env : Env} {g body : List Node} {c
     {args aargs : List Nat} {ghosts : List Qty} {uses : List (List (Nat × Nat))}
     {ρ : Nat → Nat} (h : entryOwes cg K ctr hyps whys c args aargs args.length none ghosts inv uses = true)
     (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
-    (hH : BoundsHold μ cd L env g ρ hyps) (stack : List Nat) :
+    (hH : BoundsHold μ cd L env g ρ hyps) (stack : (Nat → Nat) × (Nat → List Nat)) :
     BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) body
       (ghostVals μ cd L env g ρ ghosts) inv :=
   entry_sound hg hc h hK hctr hH (fun _ _ => rfl) rfl (fun cn hcn => by cases hcn)
@@ -2068,7 +2230,7 @@ theorem enter_bounds_at {cd : Call} {L : Loops} {env : Env} {g body : List Node}
     {args aargs : List Nat} {ghosts : List Qty} {uses : List (List (Nat × Nat))}
     {ρ : Nat → Nat} (h : entryOwes cg K ctr hyps whys c args aargs args.length none ghosts inv uses = true)
     (hK : Known μ cd L env g K) (hctr : ∀ sz, ctr = some sz → 1 ≤ env sz)
-    (hH : BoundsHold μ cd L env g ρ hyps) {stack : List Nat} {first : CState} {m : Machine}
+    (hH : BoundsHold μ cd L env g ρ hyps) {stack : (Nat → Nat) × (Nat → List Nat)} {first : CState} {m : Machine}
     (_ : AState μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) body first m) :
     BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) body
       (ghostVals μ cd L env g ρ ghosts) inv :=
@@ -2309,7 +2471,7 @@ theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : 
     (hL : ∀ st, L.called f st =
       .done ⟨B.next.map (den μ cd Lb (callEnv st) B.nodes), B.anext.map (aden μ cd Lb (callEnv st) B.nodes)⟩)
     {K : List (Nat × Bool)} {ghosts : List Qty} {inv outs vias : List Bound} {whys : List Why}
-    {uses : List (List (Nat × Nat))} {ρ : Nat → Nat} {stack : List Nat}
+    {uses : List (List (Nat × Nat))} {ρ : Nat → Nat} {stack : (Nat → Nat) × (Nat → List Nat)}
     (h : backOwes cg c K f args aargs B.next B.anext ghosts inv whys outs vias uses = true)
     (hK : Known μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack) B.nodes K)
     (hI : BoundsHold μ cd Lb (fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ stack)
@@ -2321,8 +2483,8 @@ theorem back_bounds {cd : Call} {L : Loops} {env : Env} {g : List Node} {cg c : 
   · rename_i known ho
     have hkn := owes_sound hc (ctr := none) hK (fun sz hsz => by cases hsz) whys inv known hI ho
     exact allLe_holds outs hall (outOk_sound
-      (qtyOut_sound (ρ := ρ) (wordBack_sound hg rfl (hL _) (E := { env with kept := fun i => nth stack i }))
-        (arrBack_sound hg rfl (hL _) (E := { env with kept := fun i => nth stack i })))
+      (qtyOut_sound (ρ := ρ) (wordBack_sound hg rfl (hL _) (E := { env with kept := stack.1, saved := stack.2 }))
+        (arrBack_sound hg rfl (hL _) (E := { env with kept := stack.1, saved := stack.2 })))
       (BoundsHold.le hkn) outs vias uses h)
   · cases h
 
@@ -2502,6 +2664,37 @@ theorem headGuard_closed {cd : Call} {L : Loops} {env : Env} {g : List Node} {c 
     simp only [List.map, Op.eval, if_pos (Nat.le_antisymm hxy gap)] at e
     exact Nat.one_ne_zero (e.symm.trans ht)
   · exact guard_closed hc h.1 gap ht
+
+/-- When both operands are literals, the scalar checker folds LT to a
+    literal. A guarded store needs the stronger region interpretation.
+    Invoke the existing region rule on exactly the decoded comparison. -/
+def literalGuard (μ : Nat) (c : Ctx) (s : CState) (x a : Nat) : Option CState := do
+  let some (.lt, d) := c.instr s.pc | none
+  let .lit _ :: .lit _ :: _ := s.tags | none
+  let (t,[]) ← carr μ c .lt (s.pc+d) s [x,a] | none
+  return t
+
+theorem literalGuard_to [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {Q : Machine → Prop} (hQ : Back cd c.code Q)
+    {s t : CState} {x a : Nat} (h : decide (literalGuard μ c s x a = some t) = true)
+    {m : Machine} (hs : AState μ cd L env g s m)
+    (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m := by
+  replace h := of_decide_eq_true h
+  unfold literalGuard at h
+  split at h <;> try contradiction
+  rename_i d hi
+  split at h <;> try contradiction
+  cases he : carr μ c .lt (s.pc+d) s [x,a] with
+  | none => simp [he] at h
+  | some p =>
+    obtain ⟨u,ws⟩ := p
+    cases ws <;> simp [he] at h
+    subst u
+    obtain ⟨m',hm,hu⟩ := carr_next hc hs.1.2.1 hs.1.2.2 hs.2 he
+    refine hQ m m' ?_ (k m' hu)
+    unfold step
+    rw [hs.1.1, instr_decode hc hi]
+    exact hm
 
 /-- Add the byte stride to a previously scaled index. Every operation
     wraps in the word ring, including the source index increment. -/

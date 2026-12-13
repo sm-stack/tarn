@@ -54,6 +54,7 @@ import Arr.ScaledArtifact
 import Arr.BucketsArtifact
 import Arr.PowerArtifact
 import Arr.ShaArtifact
+import Arr.CompactArtifact
 import Arr.ShrinkArtifact
 import Arr.SnapshotArtifact
 import Arr.ForkBufferArtifact
@@ -260,5 +261,13 @@ theorem forkBuffer_bytecode (cd : Call) :
 /-- info: 'Arr.forkBuffer_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms forkBuffer_bytecode
+
+theorem compact_bytecode (cd : Call) :
+    Runs cd CompactArtifact.code (.of (compact cd (cd 4))) :=
+  compact.outcome cd ▸ CompactArtifact.runs cd
+
+/-- info: 'Arr.compact_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms compact_bytecode
 
 end Arr

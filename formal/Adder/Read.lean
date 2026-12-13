@@ -174,6 +174,15 @@ def isOperation (name : Name) : Bool :=
 initialize plainFn : TagAttribute ←
   registerTagAttribute `plain_fn "a function the reader keeps as a function of the kernel"
 
+/-- Keep scalar calls independent of the caller's array environment.
+    The backend separately checks whether it can park live values across
+    the call. Leave the explicit pass-through convention available for
+    existing array function certificates. -/
+register_option adder.scalarFrames : Bool := {
+  defValue := false
+  descr := "omit array pass-through parameters on scalar plain_fn calls"
+}
+
 /-- One step of a body. -/
 inductive Item where
   /-- A binding of this `E`. -/
@@ -1703,7 +1712,9 @@ partial def acall (name : Name) (us : List Level) (args : Array Expr) : ReadM (O
   -- An array that stands and is not given goes through the function all
   -- the same, and comes back as it was: the code keeps what it knows of
   -- a region through a call only so.
-  let through := (← get).live.filter (!handed.contains ·)
+  let live := (← get).live
+  let scalar := !takes.contains (some true) && !rks.contains true
+  let through := if scalar && adder.scalarFrames.get (← getOptions) then #[] else live.filter (!handed.contains ·)
   unless through.isEmpty do
     if (← get).side then
       fail "it is called in a side of an `if` while the function keeps an array it is not given. Call it before the `if`"
@@ -2660,10 +2671,18 @@ partial def linkPure (lhs src : Expr) : MetaM Expr := do
       | some ``Ap.arr => some ``Ap.run.eq_3
       | some ``Ap.join => some ``Ap.run.eq_6
       | some ``Ap.loop => some ``Ap.run.eq_7
+      | some ``Ap.call => some ``Ap.run.eq_8
       | _ => none
     if let some name := eqn then
       let h := mkAppN (mkConst name) (args[:3].toArray ++ args[4:].toArray ++ op.getAppArgs)
       let next := (← inferType h).appArg!
+      -- A retained straight-line helper can reduce to ok before the next
+      -- source loop. Stop at loopExc so a recursive callee stays symbolic.
+      if op.isAppOf ``Ap.call && next.isAppOf ``Except.bind then
+        let call ← withCanUnfoldPred (fun _ c => pure (c.name != ``loopExc)) (whnf next.appFn!.appArg!)
+        if call.isAppOf ``Except.ok then
+          let step := (mkApp next.appArg! call.appArg!).headBeta
+          return ← mkEqTrans h (← linkPure step src)
       return ← mkEqTrans h (← linkPure next src)
   let b ← view lhs
   if b.isAppOfArity ``_root_.ite 5 && (!src.isAppOfArity ``_root_.ite 5 ||

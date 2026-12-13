@@ -260,10 +260,25 @@ private theorem packed_turn {B : Body} {ids stack : List Nat} {tags : List Tag}
   exact ⟨⟨rfl,descriptors_ok (j := 0) (env := E) (fun _ => rfl)
     fits (shape _ _) vals live,mem⟩,regs⟩
 
+/-- The inline and stack-return routines do not reserve the low
+    scratch words of the older memory-return convention. Their transfers
+    establish this bound even with a small heap floor. -/
+theorem downward_fit {dst : Nat} {xs : List (List Nat)}
+    (ok : downward dst ps xs = true) (fit : dst < W) : dst + size xs < W := by
+  induction xs generalizing dst ps with
+  | nil => simpa [size] using fit
+  | cons a xs ih =>
+    cases ps with
+    | nil => contradiction
+    | cons p ps =>
+      simp only [downward, Bool.and_eq_true, decide_eq_true_eq] at ok
+      rw [size, ← Nat.add_assoc]
+      exact ih ok.2 (Nat.lt_of_le_of_lt (Nat.add_le_add_right ok.1.1 _) ok.1.2)
+
 /-- Two passes permit arbitrary permutations and repeated sources. -/
 theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
     {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
-    (reserved : 544 ≤ floor) (base : floor ≤ lo) (down : lo ≤ src)
+    (reserved : 32 ≤ lo) (base : floor ≤ lo) (down : lo ≤ src)
     (small : lo < 2^64) (few : 2 * ids.length < 2^64)
     (tail : ∀ k, 2*W ≤ k → m k = 0) :
     let next := aturn μ cd L B n (r+1) σ
@@ -281,7 +296,7 @@ theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Ta
     intro k hk
     rw [pack.suffix k (by omega) (by omega),stage.suffix k (by omega) (by omega),tail k hk]
   exact packed_turn (B := B) (n := n) (r := r) (σ := σ)
-    (Nat.le_trans (by decide) (Nat.le_trans reserved base))
+    reserved
     small few fresh (handoff_ok hc bind) (reclaim data safe base down stage pack).1
     (Nat.lt_of_le_of_lt (Nat.add_le_add_right down _) fits) bounded live
 
@@ -291,7 +306,7 @@ theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Ta
     Only the parameter IDs actually checked here enter the new state. -/
 theorem slide_turn {B : Body} {c : Ctx} {ids outs stack : List Nat} {tags : List Tag}
     {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : bindArrays c B.anext ids outs = true)
-    (reserved : 544 ≤ floor) (base : floor ≤ lo)
+    (reserved : 32 ≤ lo) (base : floor ≤ lo)
     (small : lo < 2^64) (few : 2 * ids.length < 2^64)
     (tail : ∀ k, 2*W ≤ k → m k = 0) :
     let next := aturn μ cd L B n (r+1) σ
@@ -306,13 +321,13 @@ theorem slide_turn {B : Body} {c : Ctx} {ids outs stack : List Nat} {tags : List
       ⟨pc,descriptors stack lo xs,u⟩ := by
   intro next xs E results data ok move bounded live
   have values : xs = results := bindArrays_ok hc bind
-  have fits := (downward_safe ok (Nat.le_trans reserved base) (Nat.lt_trans small (by decide))).2
+  have fits := downward_fit ok (Nat.lt_trans small (by decide))
   have saved := move.downward_ok ok base data
   have fresh : ∀ k, 2*W ≤ k → u k = 0 := by
     intro k hk
     rw [move.suffix k (by omega) (by omega),tail k hk]
   exact packed_turn (B := B) (n := n) (r := r) (σ := σ) (xs := xs)
-    (Nat.le_trans (by decide) (Nat.le_trans reserved base))
+    reserved
     small few fresh rfl (values.symm ▸ saved) (values.symm ▸ fits) (values.symm ▸ bounded) live
 
 end Adder.Kernel.WordCopy

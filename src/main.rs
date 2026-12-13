@@ -252,9 +252,23 @@ impl Kernel {
     fn try_of(source: Parsed, Copies { share, fold, stops, simplify }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
-        let copy = |share: bool, fold: AtOnce| {
-            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads: false })
+        let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads });
+            let mut shared = build(&source.outputs)?;
+            // Failure is observable even when no return value is used.
+            if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
+                return Err("failure requirement has no node".to_string());
+            }
+            if source.ran.iter().any(|&(_, id, _)| shared.to[id as usize] == u32::MAX) {
+                let mut roots = source.outputs.clone();
+                roots.extend(source.ran.iter().map(|&(_, id, _)| id));
+                shared = build(&roots)?;
+                shared.outputs.truncate(source.outputs.len());
+                if let Some(low) = &mut shared.low { low.outputs.truncate(source.outputs.len()); }
+            }
+            Ok::<_, String>(shared)
         };
+        let copy = |share, fold| copy_with(share, fold, false);
         let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere)? }];
         let differs = |copy: &Shared, nodes: &[adder::graph::FNode], bodies: &[adder::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
@@ -282,8 +296,7 @@ impl Kernel {
         // extra jump may cost more than the work saved.
         let split = if arrays {
             let plain = &copies[0].shared;
-            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, true,
-                AtOnce::Nowhere, adder::arrays::Options { stops, simplify, split_reads: true })
+            copy_with(true, AtOnce::Nowhere, true)
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
         } else { None };
         Ok(Kernel { source, copies, split })
@@ -408,7 +421,24 @@ impl Kernel {
                 continue;
             }
             lower::turn_jumps(jumps);
-            let low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &shared.requires);
+            let mut asks = shared.requires.clone();
+            let mut low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &asks);
+            let mut sites = Vec::new();
+            for &(place, r, under) in &self.source.ran {
+                let p = shared.to[r as usize];
+                if under.is_none() && low.at(p).is_none() {
+                    sites.push(place);
+                    asks.push((p, Vec::new()));
+                }
+            }
+            if !sites.is_empty() {
+                low = lower::lower_structured(&shared.graph, &shared.outputs, &shared.bodies, &asks);
+                for (place, (op, _)) in sites.into_iter().zip(low.requires.drain(shared.requires.len()..)) {
+                    if let lower::LOp::LoopOut(l, _) = low.ops[op as usize] {
+                        low.ran.push((place, l));
+                    }
+                }
+            }
             lower::turn_jumps(false);
             let how = &if jumps { format!("{how}, a turn's choices as branches") } else { how.to_string() };
             let at = lowered.len();
@@ -530,7 +560,11 @@ impl Kernel {
                     }),
                     _ => None,
                 };
-                let take = new.linked().len() <= built.linked().len() && (new.improves(&built)
+                let (size, old_size) = (new.linked().len(), built.linked().len());
+                // A deployable runtime takes precedence over an oversized
+                // one even when their per-path costs are incomparable.
+                let take = size <= old_size && ((size <= 24_576 && old_size > 24_576)
+                    || new.improves(&built)
                     || fixed.is_some_and(|n| new.improves_fixed(&built, n)));
                 println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
                 if take { built = new; }
@@ -821,7 +855,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                     return None;
                 }
                 let proof = adder::simplify::detach(&mut copy);
-                Kernel::try_of(copy, share).ok().map(|k| (k, proof))
+                Kernel::try_of(copy, share).inspect_err(|e| eprintln!("detached layout: {e}")).ok().map(|k| (k, proof))
             };
             if let Some((k, proof)) = retry() {
                 std::fs::write(&sidecar, proof).expect("write");
@@ -842,7 +876,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     // With `--places`, a kernel in a straight line is laid out as one that
     // is more, its values sent to memory past that many on the stack: to
     // measure that layout where the other builds. No Rust check then.
-    let straight_line = kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
+    let straight_line = !opt.counted_return && kernel.source.graph.plain() && kernel.source.requires.is_empty() && opt.places == 0;
     // A hint for a kernel that is more is a hint for one of its functions.
     if let (false, Some(path)) = (straight_line, hint) {
         kernel.hint(path);
@@ -870,7 +904,15 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             let trial = codegen::Options { array_base: 32, ..*opt };
             if let Ok(other) = Kernel::try_of(flat, share) {
                 if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
-                    if new.improves_fixed(&built, n) {
+                    // The relocation routine has a loop and a zero-length
+                    // branch of its own, so improves_fixed cannot charge it
+                    // as one fixed trip. Compare the straight expansion
+                    // against just one turn of the dynamic layout.
+                    let removes_copy = kernel.copies[0].shared.bodies.iter().any(|b|
+                        b.graph.nodes.iter().any(|op| matches!(op, adder::graph::FNode::Reserve(..))))
+                        && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
+                        && new.gas < built.gas;
+                    if removes_copy || new.improves_fixed(&built, n) {
                         (built, lowered) = (new, words);
                         std::fs::write(&sidecar, proof).expect("write");
                     }
@@ -1124,6 +1166,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--spill" => opt.spill = value,
+            "--counted-return" => opt.counted_return = value != 0,
             "--places" => opt.places = value,
             "--turn-jumps" => opt.turn_jumps = value != 0,
             "--reach" => opt.reach = value,
@@ -1168,4 +1211,23 @@ fn rewrites_are_on_unless_disabled() {
     assert!(!sharing(&["--simplify".into(), "0".into()]).simplify);
     let requested = sharing(&["--stop-only".into(), "0".into(), "--simplify".into(), "1".into()]);
     assert!(requested.simplify && !requested.stops);
+}
+
+#[test]
+fn a_required_loop_with_discarded_results_still_executes() {
+    let src = adder::graph::parse("B\nWV 0\nQ 0:01\nN 0\nW 4\nW 36\nWL 0 0 0 1\nO 0\nQ ran:2\n");
+    let k = Kernel::try_of(src, sharing(&[])).unwrap();
+    let (built, _) = k.try_structured(&codegen::Options { shapes: false, ..Default::default() }, 0, "test").unwrap();
+    assert!(built.plan.iter().any(|s| s.starts_with("LOOP ")));
+    assert!(built.code.contains(&0xfd));
+}
+
+#[test]
+fn counted_return_checks_capacity_before_scaling() {
+    let src = adder::graph::parse("W 4\nW 36\nW 68\nO 0 1 2\n");
+    let k = Kernel::try_of(src, sharing(&[])).unwrap();
+    let opts = codegen::Options { counted_return: true, shapes: false, ..Default::default() };
+    let (built, _) = k.try_structured(&opts, 0, "test").unwrap();
+    assert!(built.plan.iter().any(|s| s.starts_with("COUNTED_RETURN ")));
+    assert!(built.linked().ends_with(&[0x5f,0x51,0x80,0x60,3,0x90,0x10,0x02,0x60,5,0x1b,0x60,32,0xf3]));
 }

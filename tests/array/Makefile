@@ -106,7 +106,7 @@ TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested slices workspace scoped precompiles versions
+check: lean tamper diff cost rom nested slices workspace scoped precompiles versions compact
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -123,6 +123,7 @@ lean:
 # refuses, fails where a rule named here has none, and Lean's kernel
 # refuses each again.
 tamper-run: lean
+	cd formal && lake env lean RelocationTamper.lean
 	$(MAKE) -C $(ROOT) lean
 	$(call TAMPERED,sort-unique) $(COUNTED) $(GUARD) reqsOkA $(BOUNDS) $(CHOICE) $(CALL) $(SECOND) $(COPY) rootOf swapOk areadOk
 	$(call TAMPERED,layer) $(COUNTED) reqsOkA $(BOUNDS) $(SECOND) $(COPY) $(SIZED)
@@ -192,17 +193,19 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions
-	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize
+	cd formal && for k in $(KERNELS) compact; do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
 	$(ADDER) lean out/filter-pair.graph artifacts filter-pair --shapes 0 --beam 5 --again 1 --swap 6
 	$(ADDER) lean out/odd-totals.graph artifacts odd-totals --shapes 0 --beam 10 --again 1 --swap 6
+	$(ADDER) lean out/compact.graph artifacts compact --shapes 0 --beam 3 --again 0 --swap 6 --places 9
 	$(MAKE) proofs
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions Arr.Resize
+	cd formal && $(GEN) compact relocation Arr.CompactArtifact ../artifacts/compact.hex Arr/CompactLayout.lean
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.
@@ -289,3 +292,9 @@ versions: tools
 	$(EVMRUN) cost artifacts/snapshot.hex artifacts/snapshot.gas 4 1000 e9edd5ed in:out/versions.txt path:any
 	$(EVMRUN) diff baseline/out-r500/Versions.sol/ForkBuffer.json artifacts/forkBuffer.hex 3 1000 e2756227
 	$(EVMRUN) cost artifacts/forkBuffer.hex artifacts/forkBuffer.gas 3 1000 e2756227 path:any
+
+.PHONY: compact
+compact: tools
+	grep -Fxq "def code := bytesOf 237 0x$$(cat artifacts/compact.hex)" formal/Arr/CompactLayout.lean
+	$(EVMRUN) diff baseline/out-r500/Resize.sol/Compact.json artifacts/compact.hex 1 1000 4d1bade2
+	$(EVMRUN) cost artifacts/compact.hex artifacts/compact.gas 1 1000 4d1bade2

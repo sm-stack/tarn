@@ -65,6 +65,7 @@ pub struct Profile {
 #[derive(Default)]
 struct Tracer {
     gas: Option<GasInspector>,
+    forwarded: Option<u64>,
     opcode: u8,
     pc: usize,
     profile: Profile,
@@ -72,7 +73,23 @@ struct Tracer {
 
 impl<CTX> Inspector<CTX, EthInterpreter> for Tracer {
     fn step(&mut self, interp: &mut Interpreter<EthInterpreter>, _: &mut CTX) {
+        // step_end sees the debit before a precompile refunds unused
+        // forwarded gas. With no intervening EVM frame, the next step
+        // is the caller's continuation. Charge its actual balance delta.
+        if let Some(before) = self.forwarded.take() {
+            if interp.bytecode.pc() == self.pc + 1 {
+                if let Some((_, 0xfa, cost)) = self.profile.steps.last_mut() {
+                    let net = before.saturating_sub(interp.gas.remaining());
+                    let total = &mut self.profile.ops.get_mut("STATICCALL").unwrap().0;
+                    *total = *total - *cost + net;
+                    *cost = net;
+                }
+            }
+        }
         self.opcode = interp.bytecode.opcode();
+        if self.opcode == 0xfa {
+            self.forwarded = Some(interp.gas.remaining());
+        }
         self.pc = interp.bytecode.pc();
         self.gas.get_or_insert_with(GasInspector::new).step(&interp.gas);
     }
@@ -239,6 +256,17 @@ mod tests {
 
     /// PUSH1 42, PUSH0, MSTORE, PUSH1 32, PUSH0, RETURN.
     const RETURN_42: &str = "602a5f5260205ff3";
+
+    #[test]
+    fn profile_excludes_unused_precompile_gas() {
+        // Empty input to SHA-256, twice, with full gas forwarding.
+        let world = World::new(&from_hex("60205f5f5f60025f19fa5060205f5f5f60025f19fa5000"));
+        let (out, trace) = world.profile(&[]);
+        assert!(out.error.is_none());
+        assert_eq!(trace.ops["STATICCALL"], (323, 2));
+        assert_eq!(trace.steps.iter().map(|x| x.2).sum::<u64>(), out.gas);
+        assert_eq!(trace.ops.values().map(|x| x.0).sum::<u64>(), out.gas);
+    }
 
     #[test]
     fn call_reports_output_and_execution_gas() {

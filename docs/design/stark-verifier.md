@@ -16,8 +16,8 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | blocked at FRI array return (body 64) | ≤ 1,076,939 |
-| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | blocked at FRI array return (body 91) | 2,289,962 or less |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | 2,285,394 gas, 23,638 B (over, Runs open) | ≤ 1,076,939 |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | 3,593,695 gas, 23,675 B (over, Runs open) | 2,289,962 or less |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
 The first three have source proofs. For plain `sphincs`, see
@@ -33,10 +33,11 @@ limit is the Foundry external-call measurement in the v2 README
 `make -C .context/heldout/stark128 gas` reports 1,057,449 execution
 gas inside the direct revm frame for a 41,975 B proof. The EIP-7623
 floor is 1,701,130 for withdraw and 1,702,310 for direct verify.
-These measures have different scopes. The e-6b entry measurements use
-an experimental heap layout on the exported graphs. Neither full
-verifier has a bytecode theorem. See the e-6b section for commands,
-comparisons and the status of the production backend.
+These measures have different scopes. The Tornado rows report direct
+revm execution of production Rust bytecode for configured entries.
+Both fit EIP-170 and exceed the gas limits. Neither has a full
+bytecode theorem. See [e-6d](#e-6d--production-loop-relocation-and-full-verifier-measurements)
+for the fixture scope, comparison commands and proof failures.
 
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
 Poseidon2TornadoVerifier.verify 2,330,568
@@ -6991,6 +6992,453 @@ and 75.2 s at 2,881 / 2,881 MiB for oodsK. `bash recheck.sh` replayed
 the two differential suites and both cost checks. Their output matched
 the previous measurements exactly. `bash limits.sh v2verifyK v2entry
 goldilocks3verifyK goldilocks3entry` reproduced the four refusals.
+
+## e-6d — Production loop relocation and full verifier measurements
+
+**Stops and RSS.** Thirteen watchdog terminations, one signal 11 exit and fifteen manually
+stopped processes were logged. The largest sample was 8,257 MiB for
+one process and 8,301 MiB for its group during the compact proof
+prototype. The 100 ms sampling interval allowed overshoot of the 8,000
+MiB kill threshold. No 12,000 MiB retry was used. The group limit
+was 12,000 MiB. A separate queued Gselect attempt was cancelled before
+execution. The Gselect and constructor searches later succeeded.
+An early scratch run briefly overlapped the four-job replay with an
+extra compiler process. The subsequent full replay used four compiler jobs. During overlapping work each of the two watch groups had a
+6,000 MiB ceiling.
+The peaks are maxima per watched group. Separate logs do not
+provide an exact simultaneous aggregate.
+
+| Stopped command labels in `$D/runs.txt` | Cause | Peak process / group MiB |
+|---|---|---:|
+| pa, pb, pd, pe, pg, pj | watchdog during kernel reduction | 8,257 / 8,301 |
+| altGuctor | additional 3,000 MiB concurrent run cap | 3,012 / 3,012 |
+| pm, pn, pr, ps1, ps2, ps3, ps4, ps7 | stopped large proof reductions | 5,368 / 5,422 |
+| probegoldilocks3verifyK | stopped search | 5,229 / 5,229 |
+| probeFu11, probeFu10 | stopped long searches | 29 / 29 |
+| turnA, turnE, turnI, turnJ | stopped large loop proof attempts | 6,807 / 6,861 |
+| skipRflCfg | 6,000 MiB concurrent run cap | 6,060 / 6,060 |
+| deeperCfg | shared source link, 6,000 MiB group cap | 6,012 / 6,012 |
+| sel1, sel2, testSel | literal width reduction, 6,000 MiB group cap | 5,970 / 6,027 |
+| endCheck | retained concurrent group cap during solo check | 1,763 / 6,122 |
+| genPGverify | signal 11, retry reached a checker refusal | 1,485 / 1,485 |
+
+The compact proof splits execution into individual straight
+stretches and isolates the two subtractions in the shrinking count.
+All measurements here use the production Rust compiler. No full
+verifier bytecode theorem was obtained. The gas rows remain outside
+the proved results.
+
+### Layout and proof boundary
+
+`src/arrays.rs` passes the current end and the frame floor as extra
+columns of a dynamic loop. A reserve writes a length header and uses
+CODECOPY beyond the end of code to clear the payload, including when
+that memory was dirty on entry. A zero-length buffer has a header.
+The loop keeps unchanged descriptors in place. For a sequence of
+fresh local allocations in increasing order it slides headers and
+payloads down directly. Other changes, including an unequal-length
+swap, first stage the payloads above the high-water mark. Data
+dependencies fence destructive transfers behind the turn's last
+observations. The next turn reuses the tail. Array elements still use
+inline MLOAD and MSTORE, with bounds checks where necessary.
+
+Large layouts can share the forward copy body. `TRANSFER` names the
+destination and site count. The checked instruction trace includes
+the exact continuation PC. The proof of `stageTransfer` accounts for
+the first pass writing a header and copying only the payload.
+`HeapRegion` proves allocation over a dirty tail and transports checked
+lengths across versions and snapshots. A loop may also borrow
+immutable words parked at known memory offsets. The generator checks
+the offset and the source before accepting the exit view. The
+count-prefixed result option has a separately checked RETURN epilogue.
+No change to `Lang.lean`, `Plain.lean`, `Evm.lean` or `Check.lean` was needed.
+
+`Arr.compact_bytecode` is a full `Runs` theorem about the 237-byte
+production result. The decoder certificate comes from GenArr.
+The countdown and loop invariant are written by hand in
+`Arr/CompactArtifact.lean`, including the empty initial buffer, dirty
+tail, guarded access and downward transfer. After peeling the first turn the proof uses
+`floop_layout`, `WordCopy.slide_turn` and `columns_ok` to reopen the
+scheduled columns. Generating that invariant automatically for
+arbitrary bodies remains open.
+
+For scalar functions, `set_option adder.scalarFrames true` omits the
+array pass-through arguments. The Goldilocks3 copy marks ten scalar
+helpers with `@[plain_fn]`. Nine appear as `FN` in `out/PG28.plan`.
+The allocator can park values across calls when the retained bodies
+pass its instruction filter. The checked call transfers
+`aenter_transfer` and `aback_transfer` track borrowed memory by
+offset and restore hidden caller regions. The layout search can prefer
+a candidate within EIP-170 when the incumbent is too large.
+`literalGuard_to` uses the region rule for a comparison of two
+literals when the resulting bit protects a store.
+
+`Select.run_to` checks arithmetic selection of a scalar. The mask,
+difference and product have local tags which must be consumed before
+the next ordinary segment. Generalizing the modular sum lemma over
+the word width avoided reducing the 256-bit constant in the proof.
+`WordCopy.extend_ok` checks stack and memory tags against the
+retained prefix. It transports the live regions, suspended arrays
+and dirty-tail reservation into the new layout. A pointer to the
+cursor remains valid, a pointer past it is rejected. The generator
+uses `open_local` for a body allocation. Its new capacity is the
+current turn's length denotation. Both the size bound and the live
+prefix are proof obligations.
+
+### Reproduction
+
+Run from the root on the local held-out checkout. The watcher records
+seconds and the process and group RSS in MiB. Command
+labels below identify the corresponding rows in `runs.txt`.
+
+```sh
+export D=/tmp/adder-dx/e6d R=$PWD S=$PWD/.context/heldout/stark128
+export H=$S/e6d LEAN_NUM_THREADS=3 CHECK_JOBS=2 RERUN_JOBS=4
+w() { perl "$D/watch.pl" "$@"; }
+perl "$D/soloB.pl" endTest make test
+perl "$D/soloB.pl" endRerun make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3
+w soloCheck make check CHECK_JOBS=2 LEAN_NUM_THREADS=3
+MAKEFILES="$H/Heldout.mk" w endHeld make heldout LEAN_NUM_THREADS=3
+(cd tests/array/formal && w testLocal3 sh -c 'lake build Arr.Statements Adder.GenArr && lake env lean RelocationTamper.lean')
+(cd tests/array/formal && w layout lake env lean --run Gen.lean compact relocation Arr.CompactArtifact ../artifacts/compact.hex Arr/CompactLayout.lean)
+make -C tests/array compact
+(cd "$D/driver" && w both4 bash test)
+cd "$H"
+. ./env.sh
+bash export.sh F27 F24 F24s G28 G26 G26s
+bash probe.sh v2verifyK v2entry goldilocks3verifyK goldilocks3entry F27 F24 F24s G28 G26 G26s
+bash probe.sh Fu{2,3,4,5,6,7,9,10,11,12} Gu{2,3,4,5,6,7,8,9,10,12,15,20,21}
+bash alt.sh Fuctor Fuget Gu11
+bash mid.sh Gselect Guctor
+bash counted.sh
+bash checkedExport.sh G28 G26 G26s Gentry Gverify
+bash ten.sh PG28 PG26 PG26s PGentry PGverify
+bash replay.sh
+ruby audit.rb
+ruby pureSuite.rb
+bash profile.sh PG28 PG26 PG26s
+ruby footprint.rb PG28
+bash genPure.sh
+w jumpsF27 "$R/target/release/adder" lean out/F27.graph jumps F27 --shapes 0 --beam 1 --again 0 --moves 3 --swap 2 --places 9 --turn-jumps 1
+bash localProbe.sh
+bash profile.sh F27 F24 F24s G28 G26 G26s
+ruby footprint.rb F27 G28
+bash gen.sh F27 G28 v2verifyK v2entry goldilocks3verifyK goldilocks3entry
+w sitesLast "$L" -s 65536 --run Sites.lean F27 G28
+bash sitecheck.sh F27 G28
+ruby mut.rb F27 G28
+w sitesPure "$L" -s 65536 --run Sites.lean PG28
+bash sitecheck.sh PG28
+ruby mut.rb PG28
+for n in F27 G28 PG28; do w "Mut$n" "$L" -s 65536 "Mut$n.lean"; done
+for n in v2verifyK v2entry PGverify PGentry F24 F24s PG26 PG26s; do
+  w "sitesFor$n" "$L" -s 65536 --run Sites.lean "$n"
+  bash sitecheck.sh "$n"
+  ruby mut.rb "$n"
+  w "Mut$n" "$L" -s 65536 "Mut$n.lean"
+done
+```
+
+The private directory contains the configured entry drivers, graph
+exports, unit drivers and reference input files. The Fr255 copy
+uses the checked zero test and the modexp precompile. The originals
+are unchanged. `probe.sh` runs
+`target/release/adder lean out/$n.graph out $n --shapes 0 --beam 1 --again 0 --moves 3 --swap 2 --places 9`.
+`ten.sh` uses the same command with `--swap 6 --places 10` for shared
+Goldilocks3 graphs. For the four variable-response unit drivers `counted.sh` adds
+`--counted-return 1`. The G3 getter and constructor used
+`bash mid.sh Gselect Guctor` with `--moves 6 --swap 4`.
+`gen.sh` invokes Lean with
+`--run Gen$n.lean modules Proof$n out/$n.hex out/$n.facts out/$n.plan out/$n.low 155000`.
+
+### Production results
+
+`wc -l out/*.graph` and half the hexadecimal byte count from
+`wc -c out/*.hex` give the following sizes for the general graphs.
+Elapsed time and RSS are for the Rust layout command.
+
+| Graph | Lines | Runtime B | Seconds | Process / group MiB |
+|---|---:|---:|---:|---:|
+| v2verifyK | 4,099 | 23,242 | 16.0 | 28 / 28 |
+| v2entry | 4,300 | 23,601 | 14.3 | 32 / 32 |
+| goldilocks3verifyK | 13,463 | 48,421 | 34.8 | 44 / 44 |
+| goldilocks3entry | 13,674 | 49,070 | 32.9 | 45 / 45 |
+| PGverify (shared) | 5,428 | 23,283 | 2.8 | 25 / 25 |
+| PGentry (shared) | 5,639 | 24,203 | 3.0 | 27 / 27 |
+
+`bash replay.sh` regenerated the six configured entries and the four
+general builds that fit the size limit. All ten matched the measured
+`.hex`, `.plan`, `.facts` and `.low` files with `cmp`.
+
+`ruby audit.rb` also verifies that the hexadecimal runtimes match
+the code literals in the split decoder modules. There are 86
+`decide +kernel` checks in each Fr255 decoder and site certificate,
+91 in each shared Goldilocks3 certificate except PGentry, which has
+92. These counts exclude the negative tests. The same audit counted
+65 successes and 76 reverts in the Fr255 references and 144 successes
+and 147 reverts in Goldilocks3. The verifier entries account for
+3 successes and 43 reverts, and 3 successes and 57 reverts respectively.
+
+The configured entries fix constructor parameters independently of
+the proof calldata. `pureSuite.rb` calls `target/release/evmrun call` and
+compares status and raw return or revert bytes against the stored
+Solidity revm results in `{v2,goldilocks3}/out/revm.txt`. Each row
+uses its corresponding configuration. Getters, constructors and
+unit cases use separate programs. These are suite totals across
+drivers. They do not represent calls to a single deployed contract.
+
+| Fixture set | Entry | Getter | Constructor | Unit | Exact |
+|---|---:|---:|---:|---:|---:|
+| Fr255 v2 | 46 | 3 | 11 | 81 | 141/141 |
+| Goldilocks3 | 60 | 57 | 13 | 161 | 291/291 |
+
+The direct Solidity gas column is carried from e-6b. Execution gas
+excludes transaction intrinsic gas, the calldata floor and deployment.
+Both general Fr255 runtimes and both shared general Goldilocks3
+runtimes fit the 24,576-byte limit. All six configured entries below
+fit too. No deployment was attempted.
+
+| Fixture | Runtime B | Gas | Solidity | Ratio | Layout s | MiB proc / group | Outcome s | MiB proc / group |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| F27 | 23,638 | 2,285,394 | 1,057,449 | 2.161× | 14.9 | 28 / 28 | 44.1 | 2438 / 2438 |
+| F24 | 23,582 | 2,412,643 | 1,108,831 | 2.176× | 14.9 | 30 / 30 | 44.6 | 2437 / 2437 |
+| F24s | 23,582 | 2,699,060 | 1,309,144 | 2.062× | 15.1 | 30 / 30 | 51.7 | 2429 / 2429 |
+| G28 | 23,675 | 3,593,695 | 2,272,979 | 1.581× | 3.0 | 26 / 26 | open | — |
+| G26 | 23,705 | 3,879,343 | 2,439,632 | 1.590× | 3.0 | 26 / 26 | open | — |
+| G26s | 23,705 | 4,075,864 | 2,482,646 | 1.642× | 3.0 | 25 / 25 | open | — |
+
+Outcome seconds cover the configured Lean source theorem in `Cfg$n.lean`.
+All three Fr255 `#print axioms run$n.outcome` checks reported `[propext, Quot.sound]`.
+
+For G28, G26 and G26s the table measures PG28, PG26 and PG26s.
+`checkedExport.sh` checked `Ap.checked` and compared the resulting
+exports byte for byte against all five shared graphs. The shared
+source link remains open. The inline G28, G26 and G26s source
+theorems checked in 128.5, 133.3 and 132.1 s with 4,485, 4,510 and
+4,695 MiB peak process and group RSS. Their oversized inline runtimes
+used 3,675,737, 3,961,084 and 4,181,952 gas (`ruby suite.rb`).
+
+The following gas tables use `evmrun split`, `prof` and `stretches` from
+`profile.sh`. Each partitions the same total. The tracer accounts for
+unused gas returned to the caller after a precompile.
+
+| Fixture | Compute | Needed copies | Other copies | Branches | Calls |
+|---|---:|---:|---:|---:|---:|
+| F27 | 793,892 | 649,081 | 553,734 | 276,231 | 12,456 |
+| F24 | 839,053 | 686,303 | 576,945 | 296,446 | 13,896 |
+| F24s | 919,054 | 757,983 | 692,651 | 316,748 | 12,624 |
+| G28 | 1,213,883 | 1,035,085 | 951,756 | 275,683 | 117,288 |
+| G26 | 1,311,231 | 1,117,643 | 1,026,161 | 296,916 | 127,392 |
+| G26s | 1,365,261 | 1,165,727 | 1,088,137 | 337,435 | 119,304 |
+
+| Fixture | Stack | Push | Memory | Arithmetic | Control | Other |
+|---|---:|---:|---:|---:|---:|---:|
+| F27 | 837,834 | 426,826 | 346,622 | 241,873 | 226,842 | 205,397 |
+| F24 | 881,336 | 448,392 | 364,695 | 258,907 | 243,862 | 215,451 |
+| F24s | 997,130 | 524,115 | 411,443 | 265,958 | 258,761 | 241,653 |
+| G28 | 1,488,480 | 586,240 | 312,438 | 508,530 | 305,092 | 392,915 |
+| G26 | 1,605,729 | 632,929 | 338,877 | 548,526 | 329,454 | 423,828 |
+| G26s | 1,681,171 | 674,339 | 369,224 | 552,580 | 355,093 | 443,457 |
+
+| KECCAK256 cut | Through 10 | 11–100 | 101–200 | 201–300 | After 300 |
+|---|---:|---:|---:|---:|---:|
+| F27 | 131,759 | 278,280 | 109,888 | 109,922 | 1,655,545 |
+| F24 | 131,472 | 300,988 | 109,701 | 109,667 | 1,760,815 |
+| F24s | 131,469 | 300,666 | 109,743 | 109,737 | 2,047,445 |
+| G28 | 426,166 | 186,833 | 96,163 | 96,101 | 2,788,432 |
+| G26 | 426,235 | 202,705 | 96,035 | 96,017 | 3,058,351 |
+| G26s | 426,235 | 200,003 | 96,083 | 95,933 | 3,257,610 |
+
+The post-300 stretch contains most of the execution gas. In the
+opcode profile the largest single opcode on both main fixtures is
+PUSH2 (325,071 gas on F27 and 325,617 on G28). The two copy categories
+together cost 1,202,815 and 1,986,841 gas, respectively. The cuts count
+hashes in execution order. They do not identify individual source
+functions.
+
+The static footprint is a separate issue. Counting decoded PUSH
+instructions with their immediates up to the end of the shared routine
+(`ruby footprint.rb F27 G28 PG28`) gives 10,097 B of 20,048 B for F27.
+G28 falls from 26,976 B of 47,115 B inline to 10,721 B of 22,011 B
+with shared functions. The remaining 3,590 B in F27 and 1,664 B
+in G28 lie after the routine.
+
+### Runs and rejection checks
+
+| Kernel | Exact revm cases | Adder / Solidity B | Mean gas Adder / Solidity | Ratio | Bytecode proof |
+|---|---:|---:|---:|---:|---|
+| compact | 1,000/1,000 | 237 / 424 | 5,122 / 4,848 | 1.057× | Runs |
+| filterPair (regenerated) | 1,064/1,064 | 761 / 684 | 24,627 / 26,031 | 0.946× | Runs |
+| scratch unequal swap | 256/256 | 351 / 381 | 9,381 / 938 | 10.00× | open |
+| scratch packed hash | 256/256 | 129 / 532 | 396 / 1,058 | 0.374× | open |
+
+The changed filterPair layout and proof were replayed by
+`make rerun`. The array log of `make check` contains the comparison
+from `make -C tests/array workspace` with `17 1000 072310f6 in:out/stop.txt`.
+The compact proof has 14 `decide +kernel` lines
+(`grep -c 'decide +kernel' tests/array/formal/Arr/Compact{Artifact,Layout}.lean`).
+The compact target runs `evmrun diff` against
+`baseline/out-r500/Resize.sol/Compact.json` and `evmrun cost` with
+`1 1000 4d1bade2`. The cost model agreed over 48,915 turns. Scratch
+comparisons use `1 256 b3de648b` in `$D/driver/test`. The command
+`testLocal3` checked the compact statement and relocation tests in 11.6 s
+at 1,496 / 1,552 MiB. All 65 negative examples in
+`tests/array/formal/RelocationTamper.lean` reduced to false, counted
+with `grep -c 'false := by decide'`. They cover byte changes as well as
+wrong array order, bad displacement, overlap, omitted tail reservation,
+snapshot identity, parked offsets, length witnesses and dangling pointers. The source
+theorem, the compact bytecode theorem and the checked plugin lemmas
+use only `[propext, Quot.sound]`.
+
+The split modules below establish the decoded
+instruction table, each reserve block, the copy routine and its
+call/return sites. The mutants change decoded instructions or the
+shared target. Counts come from `wc -l Sites*.modules` and
+`grep -c '^example ' Mut*.lean`. Times sum the per-module watcher rows
+from `sitecheck.sh`. RSS is the maximum of those rows.
+
+| Graph | Modules | Calls / reserves / copy bodies | Site s | Process / group MiB | Mutants rejected | Mutant s | Process / group MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| F27 | 5 | 18 / 46 / 1 | 30.6 | 1131 / 1131 | 187/187 | 1.5 | 474 / 474 |
+| F24 | 5 | 18 / 46 / 1 | 31.9 | 1131 / 1131 | 187/187 | 1.6 | 474 / 474 |
+| F24s | 5 | 18 / 46 / 1 | 31.9 | 1130 / 1130 | 187/187 | 1.6 | 474 / 474 |
+| v2verifyK | 5 | 18 / 46 / 1 | 32.7 | 1111 / 1111 | 187/187 | 1.6 | 474 / 474 |
+| v2entry | 5 | 18 / 46 / 1 | 33.6 | 1126 / 1126 | 187/187 | 1.6 | 474 / 474 |
+| PG28 | 6 | 16 / 50 / 2 | 37.6 | 1190 / 1190 | 190/190 | 1.8 | 475 / 475 |
+| PG26 | 6 | 16 / 50 / 2 | 35.4 | 1212 / 1212 | 190/190 | 1.6 | 474 / 474 |
+| PG26s | 6 | 16 / 50 / 2 | 35.6 | 1156 / 1156 | 190/190 | 1.6 | 474 / 474 |
+| PGverify | 6 | 16 / 50 / 2 | 36.0 | 1176 / 1176 | 190/190 | 1.6 | 474 / 474 |
+| PGentry | 6 | 16 / 50 / 2 | 37.0 | 1214 / 1214 | 190/190 | 1.6 | 475 / 475 |
+| G28 | 11 | 16 / 50 / 2 | 71.9 | 1786 / 1786 | 190/190 | 1.6 | 477 / 477 |
+
+The ten size-fitting builds rejected 1,885/1,885 site mutants.
+`bash semantics.sh F27 F24 F24s v2verifyK v2entry PG28 PG26 PG26s PGverify PGentry G28`
+checks a continuation lemma for every listed allocation and copy
+against the same decoder. All 665 lemmas in the ten builds used
+`[propext, Quot.sound]` (4.1 s summed, 456 / 456 MiB peak).
+Inline G28 added 68 (0.4 s, 457 / 457 MiB). Each proof takes
+non-wrapping offsets and a proof of execution from the following
+instruction. It derives execution from the block's first instruction.
+
+The configured entries have one further proof for arbitrary calls
+that fail an ABI guard. The following commands run in `$H` with
+the environment above.
+
+```sh
+w gatesDef "$L" -s 65536 -o GateProof.olean GateProof.lean
+bash gates.sh F27 F24 F24s PG28 PG26 PG26s
+bash abi.sh F27 F24 F24s PG28 PG26 PG26s
+bash sourceGate.sh F27 F24 F24s PG28 PG26 PG26s
+ruby auditABI.rb
+```
+
+| Build | Guard generation and proofs, s | Process / group MiB |
+|---|---:|---:|
+| F27 | 3.7 | 1402 / 1402 |
+| F24 | 3.6 | 1399 / 1399 |
+| F24s | 3.9 | 1398 / 1398 |
+| PG28 | 5.1 | 1491 / 1491 |
+| PG26 | 5.2 | 1487 / 1487 |
+| PG26s | 5.3 | 1485 / 1485 |
+
+Each `SourceGate*.lean` proves `runsOnAbiFailure` with
+`[propext, Quot.sound]` for the original configured source and
+the full byte array under the hypothesis that one of its first
+five guards fails. The hypothesis concerns call value, selector,
+minimum calldata size, address widths and the offset and length
+of the dynamic argument. The proof derives the empty revert on
+both sides. Five Fr255 and five Goldilocks3 fixtures meet the
+hypothesis. A well-formed ABI call that later fails verification
+lies outside this theorem.
+
+`bash gateMut.sh F27 F24 F24s PG28 PG26 PG26s` rejected 150/150
+more mutants (2.4 s summed, 475 / 475 MiB peak). For each guard,
+the proof rejects a shortened segment, exchanged successors,
+another test, altered revert data and a revert on the passing path.
+
+After the ABI guards, the enclosing proof still needs the actual
+call operands, branch conditions, bounds, loop invariants,
+source-to-layout equivalence and final return or revert path. The fixture results do not certify deployment,
+gas, cryptographic correctness or the chain's hash and precompile
+implementations.
+
+### Where the end-to-end proof stops
+
+The first failures from `GenArr.main modules` depend on the schedule.
+The generator fails closed. The table reports instruction offsets in
+the runtime bytes.
+
+| Input | First missing proof |
+|---|---|
+| F27 and v2verifyK | PC 5104 and 4729 in body 16. The unchecked load of node 34 needs the path fact for test 26. The emitted schedule uses a mask outside that branch. |
+| v2entry | PC 2855. SUB consumes a length tag for array 3 and a positive counter. The graph witness expects node 8. |
+| F27 with turn jumps | PC 7393 in body 23. The reserve at 7262 succeeds. One side returns the pointer to region 23 and the other returns region 21. The join cannot identify a common address before the next copy. |
+| PG28 | PC 8573 in body 48. The reserve at 8493 succeeds. The select for node 40 shares the condition with the following array descriptor selection. |
+| PGverify | PC 8181 in body 48. The same unsupported selection of node 40 as PG28. |
+| PGentry | No heap size certificate for node 68, the shift of 1 by node 1. |
+| Inline G28 | PC 26800. The same unsupported selection of node 40. |
+
+The failed generation attempts used the following resources
+(`bash gen.sh F27 v2verifyK v2entry G28`, `bash genPure.sh` and
+`bash localProbe.sh`). Seconds measure time to refusal.
+
+| Watch label | Seconds | Process / group MiB |
+|---|---:|---:|
+| genF27 | 2.8 | 1410 / 1410 |
+| genv2verifyK | 2.7 | 1409 / 1409 |
+| genv2entry | 2.0 | 1407 / 1407 |
+| localF27 | 4.1 | 1410 / 1410 |
+| genPG28 | 6.0 | 1488 / 1488 |
+| genPGverify | 5.7 | 1492 / 1492 |
+| genPGentry | 6.0 | 1520 / 1520 |
+| genG28 | 8.3 | 1456 / 1456 |
+
+In F27, `grep '^BG 17 ' out/F27.facts` shows `known:26` on the
+index witnesses for arrays 8 and 13. A branch-only bound cannot
+justify a speculative load in the parent state. For a changing
+layout, the continuation also needs a proof that the selected
+descriptor denotes the right array, then a proof of the complete
+state after packing it. Automatic composition of this invariant
+with the enclosing loop is still missing. No unverified Rust fact
+is used as a Lean premise.
+
+The shared Goldilocks3 source link is a separate blocker. With
+`adder.scalarFrames true` on the production reader, the matching
+configuration (`w matchPG "$L" -s 98304 -o MatchPG.olean MatchPG.lean`)
+reached the 5,000,000 heartbeat limit at `whnf` in 253.2 s,
+7,196 / 7,196 MiB. The earlier run without that option,
+`pureCfg` (`lean -s 65536 Pure.lean`) exhausted 5,000,000
+heartbeats in 181.9 s at 6,708 / 6,708 MiB. An alternate reader
+experiment (`inlineLessCfg`, `Alt.lean`) stopped at kernel recursion
+depth in 87.1 s at 4,030 / 4,030 MiB. The ABI rejection theorem uses the configured source directly,
+so it is independent of the full source link.
+
+### Final regression
+
+| Watched label | Result | Seconds | Process / group MiB |
+|---|---|---:|---:|
+| `endTest` | 165 Rust tests passed | 16.0 | 853 / 1562 |
+| `endRerun` | Artifacts identical to the index | 833.0 | 2206 / 3741 |
+| `soloCheck` | Passed | 556.9 | 3031 / 8032 |
+| `endHeld` | Passed with the local check target below | 163.7 | 3094 / 5204 |
+
+The first `make heldout LEAN_NUM_THREADS=3` exited 2 because the
+private stark128 collection has no `check` target. The local
+`MAKEFILES="$H/Heldout.mk"` supplies that target only in this
+directory. It runs the production fixture comparison
+`cd e6d && ruby pureSuite.rb`. All other suites run their own
+checks. This leaves the original private Makefiles unchanged.
+The unmodified command still needs a target in that checkout.
+An earlier check failed on a missing `mergeOk` mutant for
+`run-max`. The final check retains that requirement. There are
+1,816 negative checks in the array files, including the 65
+relocation tests (`grep -h ' = false := by' tests/array/formal/*Tamper.lean | wc -l`).
+
+The replay was compared with the staged versions before the final
+proof additions for local allocations. Those additions were checked
+by `soloCheck`. The compiler and the checked-in artifacts did not
+change after replay. `git diff 0f28b32 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+is empty.
 
 ## The first design, as it was written
 

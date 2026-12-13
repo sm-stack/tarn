@@ -1,6 +1,9 @@
 //! Arrays out of a kernel: each array is a stretch of memory, and what
-//! reads and writes one becomes words and the four nodes that touch memory
-//! (`FNode::MLoad`, `MStore`, `Base`, `HashMem`). The rest of the optimizer
+//! reads and writes one becomes words and explicit memory operations.
+//! Frames with fresh results carry a floor and a cursor. Each allocation
+//! writes a length header and initializes the payload even in reused space.
+//! At the back edge only changed buffers are packed above the floor.
+//! The rest of the optimizer
 //! sees words alone. A read-only literal instead becomes a packed code
 //! lookup (`Rom`) with no allocation or loop state.
 //!
@@ -112,7 +115,7 @@ struct Site {
     call: bool,
     words: usize,
     lens: Vec<u32>,
-    scratch: Option<u32>,
+    scratch: Vec<u32>,
 }
 
 /// What a body does with its arrays: which it may write or inspect
@@ -123,6 +126,7 @@ struct Use {
     writes: Vec<bool>,
     reads: Vec<bool>,
     roots: Vec<Option<u32>>,
+    heap: bool,
 }
 
 /// How many arrays a body takes.
@@ -142,6 +146,7 @@ fn used(body: &Body, below: &[Use]) -> Use {
     let mut root: Vec<Option<u32>> = vec![None; g.nodes.len()];
     let mut writes = vec![false; taken(body)];
     let mut reads = vec![false; taken(body)];
+    let mut choice_allocates = false;
     for (id, node) in g.nodes.iter().enumerate() {
         match *node {
             FNode::AVar(j) => root[id] = Some(j),
@@ -155,7 +160,11 @@ fn used(body: &Body, below: &[Use]) -> Use {
                 if let Some(j) = root[a as usize] { reads[j as usize] = true; }
             }
             FNode::AIte(_, x, y) => {
-                root[id] = root[x as usize];
+                if root[x as usize] == root[y as usize] {
+                    root[id] = root[x as usize];
+                } else {
+                    choice_allocates = true;
+                }
                 for a in [x, y] {
                     if let Some(j) = root[a as usize] { reads[j as usize] = true; }
                 }
@@ -182,13 +191,20 @@ fn used(body: &Body, below: &[Use]) -> Use {
                 }
                 if let FNode::ALoop(_, j) = *node {
                     let from = inner.roots.get(j as usize).copied().flatten();
-                    root[id] = from.and_then(|k| spec.ainit.get(k as usize)).and_then(|&a| root[a as usize]);
+                    // The zero-turn value of a permuted slot is still
+                    // its own input. No fixed root describes every exit.
+                    root[id] = from.filter(|&k| spec.count.is_none() || k == j)
+                        .and_then(|k| spec.ainit.get(k as usize)).and_then(|&a| root[a as usize]);
                 }
             }
             _ => {}
         }
     }
-    Use { writes, reads, roots: body.anext.iter().map(|&a| root[a as usize]).collect() }
+    let roots: Vec<_> = body.anext.iter().map(|&a| root[a as usize]).collect();
+    let heap = choice_allocates || roots.iter().enumerate().any(|(j, &r)| r != Some(j as u32))
+        || g.nodes.iter().any(|n| matches!(n, FNode::ANew(..)))
+        || g.loops.iter().any(|l| below[l.body as usize].heap);
+    Use { writes, reads, roots, heap }
 }
 
 /// Identify arguments that require exclusive ownership at loop or call entry.
@@ -205,6 +221,8 @@ pub(crate) fn writes(bodies: &[Body]) -> Vec<Vec<bool>> {
 fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Vec<Option<u32>> {
     use FNode::*;
     let small = |n: U256| (n <= U256::from(u32::MAX)).then(|| n.to::<u32>());
+    let mut uses = Vec::new();
+    for body in bodies { uses.push(used(body, &uses)); }
     let mut bounds = vec![None; g.nodes.len()];
     for &(r, _) in requires {
         if let Lt(x, y) = g.nodes[r as usize] {
@@ -241,7 +259,12 @@ fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -
             Num(n) => small(n),
             ALen(x) | ANew(x, _) | ASet(x, ..) | ACopy(x, _) => at(x),
             ALit(t) => u32::try_from(g.tables[t as usize].len()).ok(),
-            ALoop(l, j) if g.loops[l as usize].count.is_some() => at(*g.loops[l as usize].ainit.get(j as usize)?),
+            ALoop(l, j) => {
+                let lp = &g.loops[l as usize];
+                let root = (*uses[lp.body as usize].roots.get(j as usize)?)?;
+                if lp.count.is_some() && root != j { return None; }
+                at(*lp.ainit.get(root as usize)?)
+            }
             WLoop(l, j) => {
                 let lp = &g.loops[l as usize];
                 let count = at(lp.count?)?;
@@ -257,6 +280,11 @@ fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -
                 Some(at(x)?.max(other?))
             }
             AIte(_, x, y) => Some(at(x)?.max(at(y)?)),
+            ShlBy(k, x) => small(U256::from(at(x)?).checked_shl(at(k)? as usize)?),
+            ShrBy(k, x) => match g.nodes[k as usize] {
+                Num(n) => small(U256::MAX >> n.saturating_to::<usize>().min(256)),
+                _ => at(x),
+            },
             WMul(x, y) => at(x)?.checked_mul(at(y)?),
             WAdd(x, y) => at(x)?.checked_add(at(y)?),
             And(x, y) => at(x).or(at(y)),
@@ -658,6 +686,48 @@ impl Unit<'_> {
         self.flat.node(node)
     }
 
+    /// Stable slots stay below the frame. Fresh results in increasing
+    /// allocation order can slide directly. Otherwise stage all changed
+    /// payloads above the high water mark before reusing the old frame.
+    fn pack(&mut self, body: &Body, words: usize, arrays: u32, floor: u32, high: u32, next: &mut [u32]) -> Result<u32, String> {
+        let changed: Vec<_> = body.anext.iter().enumerate()
+            .filter(|&(j, &a)| self.root[a as usize] != Some(j as u32))
+            .map(|(j, &a)| (j, a)).collect();
+        if changed.is_empty() { return Ok(floor); }
+        let roots: Vec<_> = changed.iter().map(|&(_, a)| self.root[a as usize]).collect();
+        // A zero-trip nested loop can still point below this frame.
+        // Only local allocations are ordered by their node numbers.
+        let slide = roots.iter().all(|r| r.is_some_and(|k| k >= arrays &&
+            matches!(self.g.nodes[(k - arrays) as usize], FNode::ANew(..) | FNode::ALit(..) | FNode::AIte(..))))
+            && roots.windows(2).all(|pair| pair[0] < pair[1]);
+        let stride = self.word(FNode::Num(U256::from(32)));
+        let mut cursor = if slide { floor } else { high };
+        // No destructive transfer before the final observations of this turn.
+        for &value in next.iter().chain(&[high]) {
+            cursor = self.word(FNode::After(cursor, value));
+        }
+        if !slide {
+            for &(j, a) in &changed {
+                let target = self.word(FNode::Reserve(cursor, self.len[a as usize]));
+                let bytes = self.sized(a);
+                let dst = self.word(FNode::MemCopy(next[words+j], bytes, target));
+                next[words+j] = dst;
+                cursor = self.word(FNode::WAdd(dst, bytes));
+            }
+            cursor = self.word(FNode::After(floor, cursor));
+        }
+        for &(j, a) in &changed {
+            let src = self.word(FNode::WSub(next[words+j], stride));
+            let payload = self.sized(a);
+            let bytes = self.word(FNode::WAdd(payload, stride));
+            let header = self.word(FNode::MemCopy(src, bytes, cursor));
+            let base = self.word(FNode::WAdd(header, stride));
+            next[words+j] = base;
+            cursor = self.word(FNode::WAdd(base, payload));
+        }
+        Ok(cursor)
+    }
+
     /// Scratch begins after *all* allocations, including future ones
     /// which must still read as zero. Counts are separately checked at
     /// ANew. Never use a not-yet-available value to form this address.
@@ -837,17 +907,12 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     }
     // Only bodies that use the tail of memory (directly or through a
     // callee) need another invariant argument after the array lengths.
+    let dynamic = graph.loops.iter().any(|l| uses[l.body as usize].heap)
+        || graph.nodes.iter().any(|node| matches!(*node, FNode::ANew(_, v) if graph.nodes[v as usize] != FNode::Num(U256::ZERO)));
     let mut needs: Vec<bool> = Vec::new();
     for b in bodies {
-        needs.push(b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..)))
+        needs.push(uses[needs.len()].heap || b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
-    }
-    // A carried array must keep its region and length. Diagnose a fresh
-    // root before the search for access bounds on the entire program.
-    for (b, body) in bodies.iter().enumerate() {
-        if let Some((j, a)) = body.anext.iter().enumerate().find(|(j, _)| uses[b].roots[*j].is_none()) {
-            return Err(format!("body {b} returns array {j} at node {a} without an input region"));
-        }
     }
     let sizes = allocation_bounds(graph, bodies, requires);
     let found = crate::bounds::find_options(graph, bodies, requires, options);
@@ -863,24 +928,27 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         let (mut words, mut arrays, mut call) = (0usize, 0u32, false);
         if let Some(body) = body {
             let mine = &sites[unit - 1];
-            arrays = taken(body) as u32;
+            arrays = mine.first().map_or_else(|| taken(body), |site| site.lens.len()) as u32;
             call = mine.iter().any(|site| site.call);
             words = mine.first().map_or(body.next.len(), |site| site.words);
-            if mine.iter().any(|site| site.words != words || site.lens.len() != arrays as usize) {
+            if mine.iter().any(|site| site.call != call || site.words != words || site.lens.len() != arrays as usize) {
                 return Err(format!("body {} is given other numbers of words or of arrays in different places", unit - 1));
             }
             // Each place that names it gives the lengths.
             for site in mine {
-                flats[site.unit].as_mut().expect("a unit that names it is flattened before it").0.loops[site.at].init.extend(site.lens.iter().copied().chain(site.scratch));
+                flats[site.unit].as_mut().expect("a unit that names it is flattened before it").0.loops[site.at].init.extend(site.lens.iter().copied().chain(site.scratch.iter().copied()));
             }
         }
         let carries = body.is_some() && needs[unit - 1];
-        let extras = arrays + u32::from(carries);
+        let heap = body.map_or(dynamic, |_| uses[unit-1].heap);
+        let extras = arrays + u32::from(carries) + u32::from(heap && !call);
         let n = g.nodes.len();
         let mut flat = FGraph::over(g.modulus);
         flat.tables = g.tables.clone();
         let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
         let mut scratch = carries.then(|| u.word(FNode::WVar(words as u32 + 2 * arrays)));
+        if heap && body.is_none() { scratch = Some(u.word(FNode::Base(None))); }
+        let floor = (heap && body.is_some() && !call).then(|| u.word(FNode::WVar(words as u32 + 2 * arrays + 1)));
         // An entry set only for a choice of arrays to take or leave is
         // stored by the choice, under its test.
         let mut readers: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -904,6 +972,14 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         let (mut last, mut now): (Option<u32>, HashMap<u32, u32>) = (None, HashMap::new());
         for (id, node) in g.nodes.iter().enumerate() {
             let at = match *node {
+                FNode::ALit(t) if heap && g.tables[t as usize].is_empty() => {
+                    let zero = u.word(FNode::Num(U256::ZERO));
+                    u.len[id] = zero;
+                    u.root[id] = Some(arrays + id as u32);
+                    let base = u.word(FNode::Reserve(scratch.unwrap(), zero));
+                    scratch = Some(base);
+                    base
+                }
                 FNode::ALit(t) => {
                     if left(id) || readers[id].iter().any(|&r| !matches!(g.nodes[r],
                         FNode::ALen(a) | FNode::AGet(a, _) if a == id as u32)) {
@@ -915,27 +991,46 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     u.len[id]
                 }
                 FNode::ANew(count, value) => {
-                    if body.is_some() {
-                        return Err("an array made in a turn of a loop or in a function is not laid out".into());
-                    }
-                    if g.nodes[value as usize] != FNode::Num(U256::ZERO) {
+                    if !heap && g.nodes[value as usize] != FNode::Num(U256::ZERO) {
                         return Err("a new array of entries that are not the number 0 is not laid out".into());
                     }
-                    if sizes[count as usize].is_none() {
-                        return Err("an array is as long as a node says that no requirement of the kernel holds below 2^32".into());
-                    }
-                    let end = match last {
-                        Some(_) if next_base.is_some() => next_base.take(),
-                        None => None,
-                        Some(before) => {
-                            let held = now[&before];
-                            u.live(held, "a new array, which lies after the one before it,")?;
-                            let size = u.sized(held);
-                            Some(u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain))
+                    if heap {
+                        let n = u.to[count as usize];
+                        u.len[id] = n;
+                        u.root[id] = Some(arrays + id as u32);
+                        let header = scratch.unwrap();
+                        let size = u.sized(id as u32);
+                        let base = if g.nodes[value as usize] == FNode::Num(U256::ZERO) {
+                            u.made(FNode::Reserve(header, n), Why::Plain)
+                        } else {
+                            // Seed the header and copy one word ahead. The
+                            // forward loop reads each word it just stored.
+                            let seed = u.word(FNode::MStore(header, u.to[value as usize], header));
+                            let stride = u.word(FNode::Num(U256::from(32)));
+                            let dest = u.word(FNode::WAdd(seed, stride));
+                            let payload = u.word(FNode::MemCopy(seed, size, dest));
+                            let ready = u.word(FNode::After(header, payload));
+                            u.word(FNode::MStore(ready, n, payload))
+                        };
+                        scratch = Some(u.made(FNode::WAdd(base, size), Why::Plain));
+                        base
+                    } else {
+                        if sizes[count as usize].is_none() {
+                            return Err("an array is as long as a node says that no requirement of the kernel holds below 2^32".into());
                         }
-                    };
-                    (u.len[id], u.root[id], last) = (u.to[count as usize], Some(id as u32), Some(id as u32));
-                    u.word(FNode::Base(end))
+                        let end = match last {
+                            Some(_) if next_base.is_some() => next_base.take(),
+                            None => None,
+                            Some(before) => {
+                                let held = now[&before];
+                                u.live(held, "a new array, which lies after the one before it,")?;
+                                let size = u.sized(held);
+                                Some(u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain))
+                            }
+                        };
+                        (u.len[id], u.root[id], last) = (u.to[count as usize], Some(id as u32), Some(id as u32));
+                        u.word(FNode::Base(end))
+                    }
                 }
                 FNode::AVar(j) => {
                     if j >= arrays {
@@ -1017,6 +1112,18 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         let test = u.word(FNode::IsZero(u.to[c as usize]));
                         u.gone[a as usize] = true;
                         u.store(a, i, v, Some(test), id as u32)
+                    } else if heap {
+                        u.live(x, "a choice")?;
+                        u.live(y, "a choice")?;
+                        let n = u.choice(cuts, c, u.len[x as usize], u.len[y as usize]);
+                        let source = u.choice(cuts, c, u.to[x as usize], u.to[y as usize]);
+                        u.len[id] = n;
+                        u.root[id] = Some(arrays + id as u32);
+                        let target = u.word(FNode::Reserve(scratch.unwrap(), n));
+                        let size = u.sized(id as u32);
+                        let result = u.word(FNode::MemCopy(source, size, target));
+                        scratch = Some(u.word(FNode::WAdd(result, size)));
+                        result
                     } else {
                         return Err("a choice of arrays that is not an array with an entry set or as it was is not laid out".into());
                     }
@@ -1064,7 +1171,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 FNode::Pre(a, ok, data, xs, _) => {
                     // Use the current array name, including its loop result. Rebuilding
                     // all earlier capacities loses the link to their live regions.
-                    let clear = g.nodes[id+1..].iter().any(|n| matches!(n, FNode::ANew(..)));
+                    let clear = !heap && g.nodes[id+1..].iter().any(|n| matches!(n, FNode::ANew(..)));
                     if clear && data {
                         return Err("dynamic precompile scratch before a future allocation".into());
                     }
@@ -1073,6 +1180,14 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         u.live(held, "precompile scratch")?;
                         let size = u.sized(held);
                         u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain)
+                    } else if heap && id > 0 && g.nodes[id-1] == FNode::Pre(a, !ok, data, xs, None) {
+                        // The preceding projection fenced the cursor. Both results
+                        // belong to one call, so use its original base. The fence
+                        // after this node still depends on both projections.
+                        match u.flat.nodes[u.to[id-1] as usize] {
+                            FNode::Pre(_, _, _, _, Some((p, _))) => p,
+                            _ => return Err("missing precompile projection".into()),
+                        }
                     } else {
                         scratch.unwrap_or_else(|| u.word(FNode::Base(None)))
                     };
@@ -1083,7 +1198,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 FNode::HashData(off, len, pref) => {
                     // The extra word must not wrap the length passed to SHA3.
                     let fits = |x: u32| matches!(g.nodes[x as usize], FNode::Num(n) if n <= U256::MAX - U256::from(32));
-                    let bounded = fits(len) || match g.nodes[len as usize] {
+                    let bounded = fits(len) || body.is_none() && sizes[len as usize].is_some() || match g.nodes[len as usize] {
                         FNode::And(x, y) => fits(x) || fits(y),
                         FNode::Shr(k, _) => k > 0,
                         FNode::ShrBy(k, _) => matches!(g.nodes[k as usize], FNode::Num(s) if s != U256::ZERO),
@@ -1099,11 +1214,35 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 FNode::HashArr(a, start, count, width) => {
                     u.live(a, "a hash")?;
                     let whole = g.nodes[start as usize] == FNode::Num(U256::ZERO) && u.to[count as usize] == u.len[a as usize];
-                    if !whole || width != 32 {
-                        return Err("a hash of entries of an array that are not all of it, each a whole word, is not laid out".into());
-                    }
-                    let bytes = u.sized(a);
-                    u.made(FNode::HashMem(u.to[a as usize], bytes), Why::Hash(id as u32))
+                    let mut base = u.to[a as usize];
+                    let bytes = if whole && width == 32 {
+                        u.sized(a)
+                    } else {
+                        // drop(start).take(count) saturates twice. No memory
+                        // is observed past the end even for a huge start.
+                        let len = u.len[a as usize];
+                        let from = u.to[start as usize];
+                        let mut min = |x, y| {
+                            let lt = u.word(FNode::Lt(x, y));
+                            u.word(FNode::Ite(lt, x, y))
+                        };
+                        let first = min(from, len);
+                        let avail = u.word(FNode::WSub(len, first));
+                        let take = u.to[count as usize];
+                        let lt = u.word(FNode::Lt(take, avail));
+                        let used = u.word(FNode::Ite(lt, take, avail));
+                        let off = u.times32(first, Why::Plain);
+                        base = u.word(FNode::WAdd(base, off));
+                        let w = width.min(32) as u8;
+                        let unit = u.word(FNode::Num(U256::from(w)));
+                        let bytes = u.word(FNode::WMul(unit, used));
+                        if (1..32).contains(&w) {
+                            let dst = u.scratch(&mut scratch)?;
+                            base = u.word(FNode::PackLow(base, bytes, dst, w));
+                        }
+                        bytes
+                    };
+                    u.made(FNode::HashMem(base, bytes), Why::Hash(id as u32))
                 }
                 FNode::Loop(l, j) | FNode::WLoop(l, j) | FNode::ALoop(l, j) => {
                     let spec = &g.loops[l as usize];
@@ -1144,13 +1283,45 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         init.extend(spec.ainit.iter().map(|&a| u.to[a as usize]));
                         u.flat.loops.push(LoopSpec { body: spec.body, count: spec.count.map(|c| u.to[c as usize]), init, ainit: Vec::new() });
                         u.loops.insert(l, u.flat.loops.len() as u32 - 1);
-                        let tail = if needs[spec.body as usize] { Some(u.scratch(&mut scratch)?) } else { None };
+                        let mut tail = Vec::new();
+                        if needs[spec.body as usize] {
+                            let here = u.scratch(&mut scratch)?;
+                            tail.push(here);
+                            if inner.heap {
+                                if spec.count.is_some() { tail.push(here); }
+                                let inside = &bodies[spec.body as usize];
+                                let out = inside.next.len() + 2 * inside.anext.len();
+                                scratch = Some(u.word(FNode::WLoop(u.loops[&l], out as u32)));
+                            }
+                        }
                         sites[spec.body as usize].push(Site { unit, scratch: tail, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
                     }
                     let at = u.loops[&l];
                     match *node {
                         FNode::Loop(..) => u.word(FNode::Loop(at, j)),
                         FNode::WLoop(..) => u.word(FNode::WLoop(at, j)),
+                        // A transit-only buffer needs no physical result
+                        // slot. Use the incoming descriptor directly when
+                        // the callee can neither change nor observe it.
+                        _ if dynamic && spec.count.is_some() && inner.roots.get(j as usize) == Some(&Some(j))
+                            && inner.writes.get(j as usize) == Some(&false)
+                            && inner.reads.get(j as usize) == Some(&false)
+                            && !bodies[spec.body as usize].next.is_empty() => {
+                            let a = spec.ainit[j as usize] as usize;
+                            u.len[id] = u.len[a];
+                            u.root[id] = u.root[a];
+                            u.gone[id] = u.gone[a];
+                            u.to[a]
+                        }
+                        _ if inner.heap => {
+                            let inside = &bodies[spec.body as usize];
+                            let base = inside.next.len() as u32;
+                            u.root[id] = if inner.roots.get(j as usize).ok_or("missing array result")? == &Some(j) {
+                                u.root[spec.ainit[j as usize] as usize]
+                            } else { Some(arrays + id as u32) };
+                            u.len[id] = u.word(FNode::WLoop(at, base + inside.anext.len() as u32 + j));
+                            u.word(FNode::WLoop(at, base + j))
+                        }
                         _ => {
                             // The array it leaves has the place of one it took.
                             let from = inner.roots.get(j as usize).copied().flatten().and_then(|k| spec.ainit.get(k as usize).copied());
@@ -1183,6 +1354,9 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 }
             };
             u.to[id] = at;
+            if heap && matches!(node, FNode::HashData(..) | FNode::Pre(..) | FNode::HashArr(_, _, _, 1..=31)) {
+                scratch = Some(u.word(FNode::After(scratch.unwrap(), at)));
+            }
             if let Some(root) = u.root[id].filter(|_| body.is_none() && !u.gone[id]) {
                 now.insert(root, id as u32);
             }
@@ -1197,19 +1371,32 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 u.live(a, "what a turn or a function leaves")?;
                 next.push(u.to[a as usize]);
             }
-            let given: Vec<u32> = (0..arrays + extras).map(|k| u.word(FNode::WVar(words as u32 + k))).collect();
-            if !call {
-                if body.anext.len() != arrays as usize || (0..arrays).any(|j| u.root[body.anext[j as usize] as usize] != Some(j)) {
-                    return Err("a turn leaves an array in the place of another of its state".into());
+            if heap {
+                if !call && body.anext.len() != arrays as usize {
+                    return Err("a loop must return its array arity".into());
                 }
+                let mut end = scratch.unwrap();
+                if let Some(dst) = floor {
+                    end = u.pack(body, words, arrays, dst, end, &mut next)?;
+                }
+                next.extend(body.anext.iter().map(|&a| u.len[a as usize]));
+                next.push(end);
+                next.extend(floor);
+            } else {
+                let given: Vec<u32> = (0..arrays + extras).map(|k| u.word(FNode::WVar(words as u32 + k))).collect();
+                if !call {
+                    if body.anext.len() != arrays as usize || (0..arrays).any(|j| u.root[body.anext[j as usize] as usize] != Some(j)) {
+                        return Err("a turn leaves an array in the place of another of its state".into());
+                    }
+                }
+                // A length it leaves is the length of the array it leaves in
+                // that place: the checker reads it of that array.
+                next.extend((0..arrays).map(|k| {
+                    let left = body.anext.iter().find(|&&a| u.root[a as usize] == Some(k));
+                    left.map_or(given[(arrays + k) as usize], |&a| u.len[a as usize])
+                }));
+                if carries && !call { next.push(scratch.expect("a carried scratch address")); }
             }
-            // A length it leaves is the length of the array it leaves in
-            // that place: the checker reads it of that array.
-            next.extend((0..arrays).map(|k| {
-                let left = body.anext.iter().find(|&&a| u.root[a as usize] == Some(k));
-                left.map_or(given[(arrays + k) as usize], |&a| u.len[a as usize])
-            }));
-            if carries && !call { next.push(scratch.expect("a carried scratch address")); }
             asked = body.requires.iter().map(|(r, _)| u.to[*r as usize]).collect();
             stop = body.stop.map(|s| u.to[s as usize]);
         }
@@ -1238,6 +1425,36 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn swapping_buffers_stages_both_payloads_and_moves_both_headers() {
+        let f = flat("B\nAV 0\nAV 1\nAN 1 0\nN\nW 4\nU 0\nU 2\nanew 1 1\nanew 2 1\nXL 0 0 a 0 | 3 4\nXL 0 0 a 1 | 3 4\nalen 5\nalen 6\nO 7 8\n").unwrap();
+        let b = &f.bodies[0];
+        assert_eq!(b.graph.nodes.iter().filter(|n| matches!(n, FNode::MemCopy(..))).count(), 4);
+        assert_eq!(b.next.len(), 6);
+        assert_eq!(f.graph.loops[0].init.len(), 6);
+        assert_eq!(b.graph.nodes[b.next[2] as usize], FNode::WVar(3));
+        assert_eq!(b.graph.nodes[b.next[3] as usize], FNode::WVar(2));
+    }
+
+    #[test]
+    fn both_projections_of_one_heap_call_use_one_cursor() {
+        let f = flat("B\nAV 0\nAV 1\nAN 1 0\nN\nW 4\nU 0\nU 2\nanew 1 1\nanew 2 1\nXL 0 0 a 0 | 3 4\nXL 0 0 a 1 | 3 4\nalen 5\nalen 6\npre 4 1 0 7\npre 4 0 0 7\nO 7 8 9 10\n").unwrap();
+        let calls: Vec<_> = f.graph.nodes.iter().filter_map(|op| match op {
+            FNode::Pre(_, _, _, _, slot) => *slot,
+            _ => None,
+        }).collect();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], calls[1]);
+    }
+
+    #[test]
+    fn a_function_can_return_more_arrays_than_it_takes() {
+        let f = flat("B\nWV 0\nU 0\nanew 0 1\nAN 2\nN\nU 5\nxcall 0 a 0 0 |\nalen 1\nO 2\n").unwrap();
+        assert_eq!(f.graph.loops[0].init.len(), 2);
+        assert_eq!(f.bodies[0].next.len(), 3);
+        assert_eq!(f.graph.nodes[f.to[2] as usize], FNode::WLoop(0, 1));
     }
 
     #[test]

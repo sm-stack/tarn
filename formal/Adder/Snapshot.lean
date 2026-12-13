@@ -76,28 +76,35 @@ private theorem readNth (m : Nat → Nat) (n base i : Nat) (h : i < n) :
     | succ i =>
       rw [readWords,nth,ih (base+32) i (by omega),show base+32+32*i=base+32*(i+1) by omega]
 
-def run (c : Ctx) (r : Nat) (s : CState) : Option CState :=
+def runWith (trace : Ctx → Nat → Bool) (width : Nat) (c : Ctx) (r : Nat) (s : CState) : Option CState :=
   match s.tags, c.node r with
   | .size x :: ts :: td :: rest, some (.aite p a b) =>
     match baseOf s.mem ts, baseOf s.mem td, c.node b with
     | some i, some j, some (.anew n z) =>
       match regionAt i s.mem 0, regionAt j s.mem 0 with
       | some (_, .arr u), some (lo,.arr v) =>
-        if check c s.pc && isNum c p 1 && decide (i < j ∧ u = a ∧ v = b ∧ sameLen c x a = true ∧
+        if trace c s.pc && isNum c p 1 && decide (i < j ∧ u = a ∧ v = b ∧ sameLen c x a = true ∧
             p < r ∧ a < r ∧ b < r ∧ n < b ∧ z < b ∧ a < n ∧ c.node n = some (.alen a)) then
-          some ⟨s.pc+41,td::rest,⟨.region j lo,0,.arr r,0⟩::s.mem⟩
+          some ⟨s.pc+width,td::rest,⟨.region j lo,0,.arr r,0⟩::s.mem⟩
         else none
       | _, _ => none
     | _, _, _ => none
   | _, _ => none
 
-theorem copy_to {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
-    (hc : CtxOk g c) (hq : Back cd c.code Q) (ok : run c r s = some t)
+def run := runWith check 41
+
+/-- Both encodings have to establish the exact return PC, memory and stack. -/
+theorem copyWith {trace : Ctx → Nat → Bool} {width : Nat}
+    (execute : ∀ {p}, trace c p = true → ∀ (n src dst : Nat) (s : List Nat) (m : Nat → Nat),
+      src + 32*n < W → dst + 32*n < W →
+      Q ⟨p+width,dst::s,WordCopy.move n src dst m⟩ → Q ⟨p,32*n::src::dst::s,m⟩)
+    {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
+    (hc : CtxOk g c) (ok : runWith trace width c r s = some t)
     (st : AState μ cd L env g s m) (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m := by
   rcases s with ⟨pc,tags,ws⟩
   rcases m with ⟨pp,stack,mem⟩
   obtain ⟨⟨rfl,ht,hm⟩,hr⟩ := st
-  simp only [run] at ok
+  simp only [runWith] at ok
   split at ok <;> try contradiction
   rename_i x ts td rest p a b htgs hn
   split at ok <;> try contradiction
@@ -130,7 +137,7 @@ theorem copy_to {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
   have bd := baseOf_sound hr hdst hj
   clear hsize
   subst bytes src dst
-  refine back hc hq program (env.cap i) _ _ _ _ hs (cap.symm ▸ fj.fitsW) ?_
+  refine execute program (env.cap i) _ _ _ _ hs (cap.symm ▸ fj.fitsW) ?_
   let mem' := WordCopy.move (env.cap i) (env.base i) (env.base j) mem
   have hr' := region_stored (mem' := mem') hm hr fj
     (fun a h => congrArg (· % 256) (WordCopy.outside _ _ _ _ (Or.inl (Nat.lt_of_lt_of_le h fj.lo_le))))
@@ -141,6 +148,11 @@ theorem copy_to {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
       rw [result, ← read a h, ← readNth mem' _ _ _ h, ← readNth mem _ _ _ h,
         WordCopy.copied _ _ _ _ (Or.inr (base_apart fi.adj lt))])
   exact k _ ⟨⟨rfl,⟨hdst,hrest⟩,hr'.1⟩,hr'.2⟩
+
+theorem copy_to {L : Loops} {env : Env} {s t : CState} {m : Machine} {r : Nat}
+    (hc : CtxOk g c) (hq : Back cd c.code Q) (ok : run c r s = some t)
+    (st : AState μ cd L env g s m) (k : ∀ m', AState μ cd L env g t m' → Q m') : Q m :=
+  copyWith (trace := check) (width := 41) (back hc hq) hc ok st k
 
 end Adder.Kernel.Snapshot
 /-- info: 'Adder.Kernel.Snapshot.copy_to' depends on axioms: [propext, Quot.sound] -/
