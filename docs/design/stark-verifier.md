@@ -6,7 +6,7 @@ The project archived the M31 verifiers in `experimental/stwo-m31/`.
 Their kernels remain regression cases. The historical profiles and
 stage plans below describe that earlier target.
 
-## The bar (2026-12-12)
+## The bar (2026-12-13)
 
 Each stage reports measured execution gas against these limits. The
 first three values are carried forward from earlier measurements.
@@ -16,8 +16,8 @@ first three values are carried forward from earlier measurements.
 | `sphincs` plain | 88,565 (over) | ≤ 58,850 |
 | `hash2` | 19,217 (passed) | ≤ 19,898 |
 | Held-out Merkle layer, gas per turn | 333.2 (passed) | ≤ 338 |
-| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | production pending | ≤ 1,076,939 |
-| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | production pending | 2,289,962 or less |
+| `Fr255TornadoVerifier.verify` (`p27_b12_q17`) | blocked at FRI array return (body 64) | ≤ 1,076,939 |
+| `Goldilocks3TornadoVerifier.verify` (`p28_b12_q17`) | blocked at FRI array return (body 91) | 2,289,962 or less |
 | `Fr255VmVerifier.verifyVm` (`p27_b12_q17`) | not built | 1,576,362 or less |
 
 The first three have source proofs. For plain `sphincs`, see
@@ -6719,6 +6719,278 @@ selectors and OODS.
 "$A" lean "$H/stwo/out/hash2.graph" "$side" stwo
 "$A" lean "$ROOT/.context/heldout/sphincs-plain/out/verify-upto.graph" "$side" sphincs
 ```
+
+## e-6c — Array versions and production Goldilocks3 components
+
+**Resource record.** Peak process RSS was 7,863 MiB during the
+capacity-proof experiment `tryTable`. Peak single-command group RSS
+was 8,974 MiB in `gateCheck`. The largest sampled combined total was
+10,378 MiB during `gateRerun`. There were no watchdog kills. Three
+development runs were stopped manually.
+The first two production searches were still spending time in bounds
+search. The three-turn proof used a single definitional reduction for
+the entire unrolled outcome. No 12,000 MiB process retry was used.
+
+| Stopped run in `$D/runs.txt` | Seconds | Peak process / group MiB |
+|---|---:|---:|
+| `probegoldilocks3oodsK` | 84.2 | 22 / 22 |
+| `probegoldilocks3constraintsK` | 16.5 | 21 / 21 |
+| `dynPf`, three turns of shrink | 35.8 | 6,947 / 6,997 |
+
+An earlier OODS module reached 7,827 / 7,827 MiB. A different module
+timed out elaborating `run` after 156.2 s at 2,018 / 2,018 MiB.
+Both completed after splitting the proof and restricting elaboration.
+The watchdog samples process trees every 100 ms. Use
+`D=/tmp/adder-dx/e6c`, `LEAN_NUM_THREADS=3 CHECK_JOBS=2 RERUN_JOBS=4`
+and `perl "$D/watch.pl" LABEL COMMAND ...` for the commands below.
+A second lane uses `aux.pl` with a 3,857 MiB group limit. During the
+full replay `lane.pl` also watches the concurrent processes. Each line
+of `$D/runs.txt` gives elapsed time and sampled maxima.
+
+### What the compiler and checker accept
+
+Wave 2 was merged with `git merge --no-ff 32fefd5` in `a2b32ee`.
+`cargo test` and `cd formal && lake build` passed after the merge.
+`git diff --numstat d64e9f1 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+shows no changes to the three core files and +11/−2 for Check.
+`aroot` follows the true arm of an explicitly checked literal one.
+`commonSize` relates two independent allocations whose length is the
+same earlier node. The proofs in Region establish length equality only.
+Ownership and disjointness still have to be established separately.
+`cd formal && lake env lean "$D/Boundary.lean"` printed only
+`[propext, Quot.sound]` for `aroot_len`, `sameLen_sound`,
+`Snapshot.copy_to`, `floop_layout`, `WordCopy.reclaim_turn` and
+`WordCopy.slide_turn`. Both private component mutation suites
+rejected four substituted lengths each (`grep -c 'Refused: commonSize'
+Mutantgoldilocks3*.lean`).
+
+The simplifier projects reads and lengths through choices of distinct
+arrays and can resolve a test of a fixed allocation's emptiness. A store
+whose source still has readers can replay an allocation with up to 32
+writes. For computed loop results, bulk copies and longer chains it
+allocates a second region of the same length and emits an inline
+forward copy. A layout retry detaches
+shared arguments to destructive top-level loops and calls. Read-only
+arguments and last uses need no copy. The rewrite check compares array
+values, all arguments and the failure projection of each application.
+The lower proof checks source before destination, exact byte count, the
+empty branch, displacement, read, write, stride and jump targets against
+the actual code. `Snapshot.copy_to` uses `WordCopy.back`. A ghost
+caller frame preserves unrelated regions across nested loops.
+
+The wide-stack fallback uses temporary spill slots if stack shuffling
+cannot reach a required arrangement. Bounds search indexes premises by
+the coefficients they can cancel. Unsuccessful searches retain guards.
+`--turn-jumps 1` forces branch layout for word choices in a turn.
+`GenArr` mode `modules` cuts at declaration boundaries and limits the
+number of instruction table pieces per module. Local irreducibility
+keeps elaboration from interpreting the whole graph. The kernel checks
+the generated certificates, and the final import exposes `runs`.
+
+### Production executions
+
+In the first three rows run `make -C tests/array versions`. The target
+uses `evmrun diff` and `cost` on the same inputs. For the last two rows
+use the private component commands below. Gas is the measured mean over
+all inputs including reverts. The ratio is Adder divided by Solidity.
+
+| Kernel | Matches | Reverts | Bytes Adder / solc | Gas Adder / solc | Ratio |
+|---|---:|---:|---:|---:|---:|
+| shrink | 1,000 | 0 | 85 / 440 | 279 / 1,717 | 0.163× |
+| snapshot | 1,384 | 0 | 127 / 535 | 343 / 1,722 | 0.200× |
+| forkBuffer | 1,000 | 0 | 237 / 528 | 3,660 / 13,015 | 0.281× |
+| Goldilocks3 constraintsK | 153 | 0 | 18,789 / 6,030 | 189,922 / 185,297 | 1.025× |
+| Goldilocks3 oodsK | 53 | 51 | 30,092 / 9,762 | 409,871 / 360,384 | 1.137× |
+
+All five cost traces agree. The isolated OODS runtime exceeds the
+24,576 B deployment limit by 5,516 B. A revm execution of supplied
+runtime bytes does not demonstrate deployment. The constraints harness
+returns the hash of the Solidity constraint vector. Its inputs include
+53 cases derived from the OODS inputs plus 100 seeded vectors. The
+OODS harness calls the Solidity routine on the 53 unit cases.
+
+The three in-tree theorems are in `Arr.Statements`. Run
+`make -C tests/array check` and count `decide +kernel` in
+`formal/Arr/{Shrink,Snapshot,ForkBuffer}Artifact.lean` and `Refused:`
+in the corresponding generated `formal/*Tamper.lean` under that directory.
+The mutations include a false length bound, a different initializer, exchanged
+alternatives, overlapping copies, bad instructions, and a suspended
+array restored to the wrong slot.
+
+### Private reproduction and limits
+
+Under `.context/heldout/stark128/e6c` with `ROOT` the repository root,
+the Fr255 copy checks zero before calling `modexpWord` and propagates
+failure. The originals were left untouched. The production compiler
+uses the exported graphs directly.
+
+```bash
+bash export.sh Constants Field Oods Fri Verifier Probes v2-verifyK v2-entry \
+  GConstants GField GOods GFri GVerifier GApi GProbes goldilocks3-verifyK \
+  goldilocks3-entry goldilocks3-constraintsK goldilocks3-oodsK
+wc -l out/*.graph
+bash probe.sh v2verifyK v2entry goldilocks3verifyK goldilocks3entry
+bash probe.sh goldilocks3constraintsK
+"$ROOT/target/release/adder" lean out/goldilocks3oodsK.graph out goldilocks3oodsK \
+  --shapes 0 --beam 3 --again 0 --swap 6 --places 9 --turn-jumps 1
+ruby baseline.rb
+for k in constraintsK oodsK; do
+  bash indexed.sh "$k"
+  "$ROOT/target/release/evmrun" diff out/$k.sol.hex out/goldilocks3$k.hex 0 0 00000000 in:out/$k.txt
+  "$ROOT/target/release/evmrun" cost out/goldilocks3$k.hex out/goldilocks3$k.gas 0 0 00000000 in:out/$k.txt path:any
+done
+```
+
+| Source | Graph lines | Outcome s | Process / group MiB | Export s | First layout refusal, body / node |
+|---|---:|---:|---:|---:|---|
+| Fr255 verifyK | 4,099 | 36.8 | 2,332 / 2,332 | 0.9 | 64 / 209 |
+| Fr255 entry | 4,300 | 77.5 | 2,702 / 2,702 | 1.0 | 66 / 209 |
+| Goldilocks3 verifyK | 13,463 | 113.5 | 4,168 / 4,168 | 1.2 | 91 / 326 |
+| Goldilocks3 entry | 13,674 | 218.2 | 5,105 / 5,105 | 1.1 | 93 / 326 |
+| Goldilocks3 constraintsK | 5,082 | 8.0 | 2,117 / 2,117 | 0.9 | built |
+| Goldilocks3 oodsK | 7,178 | 19.7 | 2,535 / 2,535 | 0.9 | built |
+
+All six source `.outcome` theorems and the five completed bytecode
+theorems use only `[propext, Quot.sound]`. The proofs are relative to
+the EVM and abstract chain functions in Lean. They do not prove gas,
+the Solidity implementation, cryptographic correctness or consensus
+deployment limits.
+
+### What a turn can preserve
+
+`floop_layout` in ArrLoop indexes the environment by the logical state
+and remaining count. Bounds survive physical layout changes by
+`BoundsHold.relayout`. A successful continuation must present a valid
+head or exit under the **next** environment. A failed turn must prove
+the revert. The existing constant-layout proof specializes this rule.
+
+In Reopen, `handoff` checks the ordered identities of all the next
+array parameters against the body outputs. A packed object has a
+header followed by exactly its current payload. `reclaim_turn`
+establishes the next `AState` given two checked batches of transfers,
+including reordered or duplicated sources. `slide_turn` takes one batch
+if every destination is at or below its source. Each earlier destination
+ends before the next source. `Moves.stay` discharges a transfer in place
+without a write. Both proofs reconstruct the address and length tags,
+check the array bounds, and reserve dirty memory above the live prefix.
+`cd formal && lake build` checks these theorems, their axiom lists and
+negative cases for swapped identities, missing descriptors, overlap
+and address overflow in WordCopyTest.
+
+These lemmas do not supply the compiler's transfer instructions. The
+current array emitter still gives each carried argument a fixed slot.
+The source output of the first changing slot has no input root in any
+of the four full graphs in the table above. In particular, the FRI turn
+in Fr255 returns three newly allocated arrays, with one initially
+empty, and Goldilocks3 returns two. In the private directory,
+`ruby shape.rb v2verifyK v2entry goldilocks3verifyK goldilocks3entry`
+counts 8 allocations in each Fr255 body with 22 of 25 output slots
+unchanged, and 7 allocations in each Goldilocks3 body with 26 of 28
+unchanged. The packed layout can put the stable slots first. The
+`bindArrays` test checks the correspondence with logical parameters,
+including when the first logical output is last in physical memory.
+`Fit.adj` ties each base to the preceding capacity. Relabeling the
+old regions would leave the wrong lengths and could make two live
+buffers overlap.
+
+`shrink` uses a checked expansion of two turns with runtime lengths.
+`snapshot` selects scalar observations of two arrays. Both work without
+a runtime relocation. General dynamic allocation in a counted body
+requires emitted headers and initialization, a tail pointer available
+to scratch users, and matching transfers for the changing results at
+the back edge. The production `GenArr` path still constructs a fixed
+environment for `astep_transfer`. Arbitrary escaping array choices and
+fresh loop or function returns remain unsupported. No production
+bytecode, `Runs`, size, full fixture comparison, gas or opcode profile
+is available for either full verifier. The e-6b experimental results
+do not enter the bar.
+
+### Proof and replay measurements
+
+| Kernel | Proof modules | Proof s | Process / group MiB | Kernel decisions | Mutants refused |
+|---|---:|---:|---:|---:|---:|
+| shrink | 1 | 1.7 | 1,518 / 1,573 | 28 | 34 |
+| snapshot | 1 | 1.6 | 1,378 / 1,432 | 44 | 55 |
+| forkBuffer | 1 | 2.3 | 1,412 / 1,466 | 63 | 130 |
+| Goldilocks3 constraintsK | 13 | 119.5 | 2,173 / 2,173 | 560 | 196 |
+| Goldilocks3 oodsK | 20 | 196.4 | 2,405 / 2,405 | 821 | 244 |
+
+The first three times are separate `lake env lean Arr/<Name>Artifact.lean`
+runs in `tests/array/formal`. The source statement wrappers are checked
+in `make -C tests/array check`. The last two sum watched Lean module
+times and the source statement check in `bash indexed.sh <name>`.
+The peak is the largest individual module or statement check.
+`indexed.sh` uses a 155,000-byte target and `lean -s 65536`.
+It sets synchronous elaboration and raises the heartbeat and recursion
+limits on the generated mutation tests. Proof
+generation took 3.2 and 5.0 s respectively. Generation and checking
+of the mutants took 3.0 + 8.5 s and 4.9 + 12.4 s. The split generator
+uses a checked node projection to identify a capacity rather than
+reducing the entire graph for each allocation. In OODS, part 12 went
+from 76.8 s and 7,443 MiB to 8.5 s and 1,828 MiB.
+
+In the private directory the counts can be recomputed with
+
+```bash
+for k in constraintsK oodsK; do
+  grep -c 'Refused:' "Mutantgoldilocks3$k.lean"
+  while read m; do cat "$m.lean"; done <"Indexedgoldilocks3$k.modules" | grep -c 'decide +kernel'
+done
+bash split.sh
+```
+
+The split uses successful calls only. Both components lost gas on
+every input. The two successful OODS calls averaged 417,505 versus
+367,188 gas. For OODS the Solidity split reported 9,927,948 computing
+gas, exceeding its measured total, so its attribution is unusable.
+
+| Adder runtime | Calls | Computing | Required copies | SWAP, POP and other copies | Branches and loops |
+|---|---:|---:|---:|---:|---:|
+| constraintsK | 153 | 75,443 | 65,832 | 43,868 | 4,779 |
+| oodsK | 2 | 167,023 | 148,555 | 90,169 | 11,758 |
+
+### Regression record
+
+With the environment above, the watched commands were
+
+```bash
+make test
+make check CHECK_JOBS=2 LEAN_NUM_THREADS=3
+make rerun RERUN_JOBS=4 LEAN_NUM_THREADS=3
+make heldout LEAN_NUM_THREADS=3 HELDOUT="$(echo .context/heldout/{arrays,draw,imt-do,rpow,sphincs-plain-row1,sphincs-plain})"
+```
+
+The last line uses Bash and lists all six directories with a `check`
+target. The separate `stark128` Makefile has no such target.
+The suite passed in 12.9, 619.1, 888.3 and 172.6 s respectively,
+with process / group peaks in MiB of 904 / 990, 3,020 / 8,974,
+2,182 / 3,697 and 3,011 / 4,914. The repository check covered
+18 directories. The held-out suites compared 60,826 calls
+(`awk '/inputs agree/{n+=$1}END{print n}' "$D/gateHeld.log"`).
+
+The full replay initially exposed changes to the metadata of
+`sort-unique` and `odd-totals`. After correcting dead-choice pruning
+and replaying both with their Makefile options, the final diff was
+empty. After the capacity proof, single-pass move and long-chain
+changes the affected checks were repeated separately.
+
+| Command | Result | Seconds | Peak process / group MiB |
+|---|---|---:|---:|
+| `make test` | 158 tests passed | 15.1 | 858 / 1,500 |
+| `cd formal && lake build` | 49 jobs passed | 9.0 | 1,304 / 1,365 |
+| `make -C tests/array check` | 1,750 mutants refused | 72.8 | 1,999 / 5,143 |
+| `make rerun DIRS=tests/array RERUN_JOBS=4 LEAN_NUM_THREADS=3` | byte-identical | 219.0 | 1,091 / 1,102 |
+
+The array count comes from
+`grep -c 'Refused:' tests/array/formal/*Tamper.lean | awk -F: '{s+=$2}END{print s}'`.
+In the private directory `bash again.sh` compares the replay of each
+Goldilocks3 component to the inputs of the proof using `cmp` on
+`.hex .facts .plan .low .gas .rewrite .ir`. All fourteen files were identical.
+The release compiler took 30.4 s at 2,656 / 2,656 MiB for constraintsK
+and 75.2 s at 2,881 / 2,881 MiB for oodsK. `bash recheck.sh` replayed
+the two differential suites and both cost checks. Their output matched
+the previous measurements exactly. `bash limits.sh v2verifyK v2entry
+goldilocks3verifyK goldilocks3entry` reproduced the four refusals.
 
 ## The first design, as it was written
 
