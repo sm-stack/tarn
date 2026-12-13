@@ -325,7 +325,7 @@ def callOf (words : List Nat) : Call where
   data o := ((words.flatMap wordBytes).getD o 0)
   size := 32 * words.length
   value := 0
-  chain := ⟨fun bytes => beNat bytes 7 * 1000003 + bytes.length⟩
+  chain := { hash := fun bytes => beNat bytes 7 * 1000003 + bytes.length }
 
 def same : Outcome → Outcome → Bool
   | .returns a, .returns b => a == b

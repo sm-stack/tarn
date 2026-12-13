@@ -5528,8 +5528,8 @@ is empty.
 
 The call model takes an arbitrary function from a fixed precompile and
 bytes to an optional list of bytes. `Chain.precompile` defaults to
-failure. Existing named records can omit the field. One positional
-constructor in `DoArr.noAFns` now uses a named record.
+failure. Existing named records can omit the field. Positional constructors require all fields, so
+`DoArr.noAFns` and `Meaning.callOf` now use named records.
 
 `git diff --numstat 5ceff29 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
 gives Lang +44, Plain +11, Evm +18 and Check +1, all with zero deletions.
