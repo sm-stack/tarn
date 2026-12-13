@@ -291,9 +291,8 @@ pub struct Body {
     /// The nodes a turn requires to be nonzero, each with the data the call
     /// reverts with from inside the loop where it is the first that is not.
     pub requires: Vec<(u32, Vec<u8>)>,
-    /// Inner loop results whose turns must have succeeded. Layout currently
-    /// accepts one such requirement with no competing failure in this turn.
-    pub ran: Vec<u32>,
+    /// Each required inner loop and how many direct checks precede it.
+    pub ran: Vec<(usize, u32)>,
     /// The node that ends the loop where it is not zero: the state the loop
     /// ends in is then what this turn leaves, and no turn follows.
     pub stop: Option<u32>,
@@ -1047,7 +1046,7 @@ pub fn parse(text: &str) -> Parsed {
                     let place = |node: &str| here[node.parse::<usize>().expect("number")];
                     if let Some(node) = arg.strip_prefix("ran:") {
                         if outer.is_some() {
-                            body_ran.push(place(node));
+                            body_ran.push((asked.len(), place(node)));
                         } else {
                             ran.push((requires.len(), place(node), None));
                         }

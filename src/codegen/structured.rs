@@ -3860,9 +3860,24 @@ impl Asking<'_> {
             let leader = members.iter().find(|(_, group)| group.contains(&(v as usize))).map_or(v as usize, |(&leader, _)| leader);
             (region[v as usize] == which).then(|| place(leader))
         };
+        // A loop can revert as soon as its first projection is emitted.
+        // Only schedule a direct test in the interval between its preceding
+        // and following failing loops. Discard variants that cross a barrier.
+        let mut barriers = Vec::new();
+        if which == 0 {
+            for &(index, l) in &self.low.ran {
+                let first = self.low.ops.iter().position(|op| matches!(op, LOp::LoopOut(of, _) if *of == l)).ok_or("missing required loop")?;
+                let pos = place(first);
+                if region[first] != which || barriers.last().is_some_and(|&(_, prev)| prev > pos) {
+                    return Err("nested loop cannot execute in requirement order".into());
+                }
+                barriers.push((index, pos));
+            }
+        }
+        let ready = |k: usize, upto: Option<usize>| barriers.iter().all(|&(i,p)| k < i || upto.is_some_and(|u| u >= p));
         let (mut out, mut next) = (Vec::new(), 0);
         let here = |next: &mut usize, out: &mut Vec<(usize, u32, Ask)>, upto: Option<usize>| {
-            while *next < queue.len() && made(queue[*next].1).is_none_or(|made| upto.is_some_and(|upto| made <= upto)) {
+            while *next < queue.len() && ready(queue[*next].0, upto) && made(queue[*next].1).is_none_or(|made| upto.is_some_and(|upto| made <= upto)) {
                 out.push((queue[*next].0, queue[*next].1, Ask::Here(upto)));
                 *next += 1;
             }
@@ -3870,6 +3885,9 @@ impl Asking<'_> {
         here(&mut next, &mut out, None);
         let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
         for id in mine {
+            if barriers.iter().any(|&(i,p)| p == place(id) && next < i) {
+                return Err("nested failure precedes an earlier required test".into());
+            }
             if self.led.contains(&id) {
                 continue;
             }
@@ -3878,6 +3896,7 @@ impl Asking<'_> {
                 let (mut in_taken, mut in_other) = (Vec::new(), Vec::new());
                 while next < queue.len() {
                     let (k, v) = queue[next];
+                    if !ready(k, Some(place(id))) { break; }
                     let LOp::Ite(_, x, y) = self.low.ops[v as usize] else { break };
                     let (Some(x), Some(y)) = (self.side_asks(x), self.side_asks(y)) else { break };
                     if !group.contains(&(v as usize)) {
@@ -5261,7 +5280,8 @@ mod tests {
             B\nWV 0\nWL 0 0 0 0\nQ 0:41 ran:1\nN 1\n\
             W 4\nWL 1 0 0 0\nO 1\nQ ran:1\n");
         let copy = Shared::with_stops(&p.graph, &p.outputs, &p.bodies, &p.requires, true, AtOnce::Nowhere, true);
-        assert!(copy.err().unwrap().contains("multiple failure sites"));
+        let copy = copy.unwrap();
+        assert_eq!(copy.bodies[1].ran, [(1, 1)]);
     }
 
     const SHIFT: &str = "B\nWV 0\nWV 1\nU 0\nU 1\nAV 0\nwsub 0 3\naget 4 5\nS 2 0\nZ 7\nS 1 6\nZ 9\nor 8 10\naset 4 0 6\nZ 11\naite 13 12 4\nT 11 3 2\nT 11 0 5\nstop 15\nAN 14\nN 16 1\nW 0\nU 100000000\nS 0 1\nU 0\nU 1\nS 3 0\nwsub 0 4\nanew 0 3\nW 20\nXL 0 0 a 0 6 8 | 7\naget 9 3\nO 10\nQ 2 5\n";

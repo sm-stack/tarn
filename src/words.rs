@@ -142,23 +142,21 @@ impl Shared {
         let (mut copies, mut body_to) = (Vec::new(), Vec::new());
         for body in bodies {
             // What a turn asks and its stop are kept as what it leaves is.
-            let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).collect();
+            let roots: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).chain(body.next.iter().copied()).chain(body.anext.iter().copied()).chain(body.ran.iter().map(|r| r.1)).collect();
             // A turn that keeps arrays asks on a side of a test, where the
             // source asks: its nodes stay in the source's order.
-            let asked = if body.anext.is_empty() { body.requires.len() } else { 0 };
+            let asked = if body.anext.is_empty() && body.ran.is_empty() { body.requires.len() } else { 0 };
             let (graph, to, went) = copy(&body.graph, &roots, asked, fold != AtOnce::Nowhere, &below);
             let mut went = went.into_iter();
             let requires = body.requires.iter().map(|(_, data)| (went.next().expect("a root"), data.clone())).collect();
             let stop = body.stop.map(|_| went.next().expect("a root"));
             let next = body.next.iter().map(|_| went.next().expect("a root")).collect();
-            if body.ran.len() > 1 || (!body.ran.is_empty() && !body.requires.is_empty()) {
-                return Err("multiple failure sites including an inner loop in one turn are not laid out".into());
+            let ran: Vec<_> = body.ran.iter().map(|&(i, r)| (i, to[r as usize])).collect();
+            if ran.iter().any(|&(_, r)| !matches!(graph.nodes.get(r as usize),
+                Some(FNode::Loop(..) | FNode::WLoop(..) | FNode::ALoop(..)))) {
+                return Err("a nested failure must name a loop projection".into());
             }
-            let ran: Vec<_> = body.ran.iter().map(|&r| to[r as usize]).collect();
-            if ran.contains(&u32::MAX) {
-                return Err("a nested loop that may fail and that nothing reads is not laid out".into());
-            }
-            let copied = Body { next, anext: went.collect(), requires, ran, stop, graph };
+            let copied = Body { next, anext: went.take(body.anext.len()).collect(), requires, ran, stop, graph };
             below.push(if arrays { arrays::carried(&copied, &below) } else { Vec::new() });
             copies.push(copied);
             body_to.push(to);
@@ -251,11 +249,12 @@ fn low_text(low: &Low) -> String {
     let mut text = if low.graph.modulus == crate::field::P { String::new() } else { format!("P {:x}\n", low.graph.modulus) };
     for body in &low.bodies {
         text += &format!("B\n{}", nodes(&body.graph));
-        if !body.requires.is_empty() {
-            text += &format!("Q {}\n", body.requires.iter().map(|(r, data)| asked(*r, data)).collect::<Vec<_>>().join(" "));
+        let mut reqs: Vec<_> = body.requires.iter().map(|(r, data)| asked(*r, data)).collect();
+        for &(place, r) in body.ran.iter().rev() {
+            reqs.insert(place, format!("ran:{r}"));
         }
-        for r in &body.ran {
-            text += &format!("Q ran:{r}\n");
+        if !reqs.is_empty() {
+            text += &format!("Q {}\n", reqs.join(" "));
         }
         if let Some(stop) = body.stop {
             text += &format!("stop {stop}\n");
@@ -830,11 +829,8 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             *written += 1;
             // What a turn requires and its stop, before what it leaves.
             let mut ends = String::new();
-            if !lp.body.requires.is_empty() {
-                let reqs: Vec<String> = lp.body.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
-                ends += &format!("Q {}\n", reqs.join(" "));
-            }
-            for &r in &shared.bodies[number].ran {
+            let mut reqs: Vec<_> = lp.body.requires.iter().map(|(r, data)| asked(node[*r as usize], data)).collect();
+            for &(place, r) in shared.bodies[number].ran.iter().rev() {
                 // A requirement can name a dead projection (e.g. the
                 // index) while the array of that same loop is live.
                 let g = &shared.bodies[number].graph;
@@ -849,7 +845,10 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
                     let LOp::LoopOut(_, j) = lp.body.ops[op] else { return None };
                     Some(node[op] - j)
                 }).ok_or("a nested failure must name a live loop")?;
-                ends += &format!("Q ran:{first}\n");
+                reqs.insert(place, format!("ran:{first}"));
+            }
+            if !reqs.is_empty() {
+                ends += &format!("Q {}\n", reqs.join(" "));
             }
             if let Some(stop) = lp.body.stop_at {
                 ends += &format!("stop {}\n", node[stop as usize]);

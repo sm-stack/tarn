@@ -249,23 +249,22 @@ theorem aenv_arr (E : Env) (size : Nat) (σ : St) (r i : Nat) : (aenv E size σ 
 def aturn (μ : Nat) (cd : Call) (inner : Loops) (B : Body) (size r : Nat) (σ : St) : St :=
   ⟨B.next.map (den μ cd inner (loopEnv size σ r) B.nodes), B.anext.map (aden μ cd inner (loopEnv size σ r) B.nodes)⟩
 
-/-- A turn may check its own tests or ask that an inner loop completed.
-    The latter needs the failure of the loop, not its projected value. -/
-abbrev nestedReq : List Req → Option Nat
-  | [.ran x] => some x
-  | _ => none
+/-- Keep the compact direct-test witnesses. Mixed turns
+    use the same ordered failure evidence as the enclosing kernel. -/
+def nestedReq (qs : List Req) : Option (List Req) :=
+  if qs.any (· matches .ran _ | .ranIf ..) then some qs else none
 
-def turnReqs (reqs : List (Nat × List Nat)) : Option Nat → List Req
+def turnReqs (reqs : List (Nat × List Nat)) : Option (List Req) → List Req
   | none => upReqs reqs
-  | some x => [.ran x]
+  | some qs => qs
 
 abbrev TurnResult (μ : Nat) (cd : Call) (L : Loops) (e : Env) (B : Body)
     (reqs : List (Nat × List Nat)) (result : Option (List Nat)) : Prop :=
   match nestedReq B.requires, result with
   | none, none => Held μ cd L e B.nodes reqs
   | none, some d => FailsAt μ cd L e B.nodes reqs d
-  | some x, none => Ran μ cd L e B.nodes x
-  | some x, some d => Failed μ cd L e B.nodes x d
+  | some qs, none => Asked μ cd L e B.nodes qs
+  | some qs, some d => Refused μ cd L e B.nodes qs d
 
 theorem turn_asks {cd : Call} {B : Body} {reqs : List (Nat × List Nat)}
     (hreq : B.requires = turnReqs reqs (nestedReq B.requires))
@@ -290,13 +289,20 @@ theorem turn_asks {cd : Call} {B : Body} {reqs : List (Nat × List Nat)}
       cases result with
       | none => exact wfails_held h
       | some d => exact wfails_failsAt h
-    | some x =>
+    | some qs =>
       rw [hn] at hreq h
-      have hx : (nodeAt B.nodes x).bind (failureAt Lb (eval μ cd Lb (withRegs E e) B.nodes).1
-          (eval μ cd Lb (withRegs E e) B.nodes).2) = result := by cases result <;> exact h
-      simp only [eval, evalFrom_regs] at hx
-      simp only [hreq, turnReqs, firstFailure, eval, hx]
-      cases result <;> rfl
+      rw [hreq, turnReqs]
+      cases result with
+      | none =>
+        have ok := outcomeOf_asked (outs := []) (show Asked μ cd Lb (withRegs E e) B.nodes qs from h)
+        simp only [outcomeOf, eval, evalFrom_regs] at ok
+        unfold eval
+        split at ok <;> first | contradiction | assumption
+      | some d =>
+        have bad := outcomeOf_refused (outs := []) (show Refused μ cd Lb (withRegs E e) B.nodes qs d from h)
+        simp only [outcomeOf, eval, evalFrom_regs] at bad
+        unfold eval
+        split at bad <;> simp_all only [Outcome.reverts.injEq, reduceCtorEq]
   unfold turn
   dsimp only
   rw [eq]

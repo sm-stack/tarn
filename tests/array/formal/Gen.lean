@@ -21,6 +21,7 @@ def main (args : List String) : IO UInt32 :=
   | "score" :: rest => Adder.Kernel.GenArr.main Arr.score.kernel "Arr.score.kernel" ["Arr.Rom"] rest
   | "distribute" :: rest => Adder.Kernel.GenArr.main Arr.distribute.kernel "Arr.distribute.kernel" ["Arr.Nested"] rest
   | "scan-rows" :: rest => Adder.Kernel.GenArr.main Arr.scanRows.kernel "Arr.scanRows.kernel" ["Arr.Nested"] rest
+  | "two-pass" :: rest => Adder.Kernel.GenArr.main Arr.twoPass.kernel "Arr.twoPass.kernel" ["Arr.Nested"] rest
   | "digest" :: rest => Adder.Kernel.GenArr.main Arr.digest.kernel "Arr.digest.kernel" ["Arr.Slices"] rest
   | "tagged" :: rest => Adder.Kernel.GenArr.main Arr.tagged.kernel "Arr.tagged.kernel" ["Arr.Slices"] rest
   | "odd-totals" :: rest => Adder.Kernel.GenArr.main Arr.oddTotals.kernel "Arr.oddTotals.kernel" ["Arr.Workspace"] rest

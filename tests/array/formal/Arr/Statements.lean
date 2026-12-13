@@ -4,7 +4,7 @@ STATEMENTS for functions that keep arrays.
 What to read. Each theorem states an ordinary Lean function that returns
 `May (List Nat)`: the functions (`Arr/Functions.lean`: `sortUnique` with
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
-`score`, `Arr/Nested.lean` for `distribute` and `scanRows`, and `Arr/Slices.lean`
+`score`, `Arr/Nested.lean` for `distribute`, `scanRows` and `twoPass`, and `Arr/Slices.lean`
 for `digest` and `tagged`, `Arr/Workspace.lean` for `filterPair` and `oddTotals`,
 `Arr/Scoped.lean` for `scaled` and `buckets`, and `Arr/Precompiles.lean`
 for `power` and `sha`), what they are
@@ -45,6 +45,7 @@ import Arr.TariffArtifact
 import Arr.ScoreArtifact
 import Arr.DistributeArtifact
 import Arr.ScanRowsArtifact
+import Arr.TwoPassArtifact
 import Arr.DigestArtifact
 import Arr.TaggedArtifact
 import Arr.FilterPairArtifact
@@ -161,6 +162,13 @@ theorem scanRows_bytecode (cd : Call) : Runs cd ScanRowsArtifact.code (.of (scan
 /-- info: 'Arr.scanRows_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms scanRows_bytecode
+
+theorem twoPass_bytecode (cd : Call) : Runs cd TwoPassArtifact.code (.of (twoPass (cd 4))) :=
+  twoPass.outcome cd ▸ TwoPassArtifact.runs cd
+
+/-- info: 'Arr.twoPass_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms twoPass_bytecode
 
 theorem digest_bytecode (cd : Call) :
     Runs cd DigestArtifact.code (.of (digest cd (cd 4) (cd 36))) :=

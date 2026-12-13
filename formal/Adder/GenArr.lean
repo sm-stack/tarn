@@ -1648,6 +1648,32 @@ partial def learn (v : View) (facts : Facts) (x : Nat) (nz : Bool) (proof : Stri
     else pure facts
   | _ => pure facts
 
+/-- Process the source prefix in order, including every completed
+    inner loop. A failure must be the next unchecked requirement. -/
+def orderedTurn (v : View) (fs : Facts) (fuel : Nat) (qs : List Req)
+    (failure : Option (List Nat ⊕ (Nat × String)) := none) : GenM String := do
+  let mut before := []
+  for q in qs do
+    let pass := failure.isNone
+    match q with
+    | .ran r =>
+      if let some (.inr (x,h)) := failure then
+        if r == x then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.failed {h})"
+      let some hr := v.ran.lookup r | throw s!"missing earlier nested loop {r}"
+      before := s!"{if pass then "Asked.ran" else "Refused.ran"} {hr}" :: before
+    | .nonzero r d [] =>
+      let n ← fresh
+      let ok := knowsOk v.c fs.pairs fuel r true
+      unless ok || (failure == some (.inl d) && knowsOk v.c fs.pairs fuel r false) do
+        throw s!"missing ordered turn test {r}"
+      addCheck s!"ordered{n}" s!"knowsOk {v.name} {fs.text} {fuel} {r} {boolText ok}"
+      let h := s!"(knows_sound {v.ok} ordered{n} {fs.proof})"
+      if !ok then return before.foldl (fun a p => s!"({p} {a})") s!"(Refused.here {h})"
+      before := s!"{if pass then "Asked.cons" else "Refused.skip"} {h}" :: before
+    | _ => throw "unsupported turn requirement"
+  if failure.isSome then throw "failure after all turn requirements passed"
+  return before.foldl (fun a p => s!"({p} {a})") "Asked.nil"
+
 /-- The proof that the code from state `s`, named `name` and holding by
     the term `h`, does what the kernel says, written a rule at a time. -/
 partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CState → String → String → GenM String
@@ -1717,7 +1743,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let facts' ← learn v facts cond true s!"c{i}"
     if let some lv := e.turn then
       let bad ← learn v facts cond false s!"f{i}"
-      let fails ← ({ lv with known := bad } : Leaving).failsAt v.c v.name s!"{i}" data
+      let some B := v.body.bind (bodyAt j.k.bodies) | throw "missing enclosing body"
+      let fails ← if let some qs := nestedReq B.requires then
+          orderedTurn v bad lv.fuel qs (some (.inl data))
+        else ({ lv with known := bad } : Leaving).failsAt v.c v.name s!"{i}" data
       -- The premise of aturn_fails is FailsAt. Flip the test that
       -- established the first failing requirement.
       for (x, _) in lv.reqs do
@@ -2144,13 +2173,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | some st => s!"(some {st})"
       | none => "none"
     let nested := nestedReq B.requires
-    unless nested.isSome || plainAsks B.requires do throw s!"unsupported combination of requirements in body {b}"
     let reqs := downReqs B.requires
     let lv : Leaving := ⟨i, B.next, words, reqs, B.stop, hd, exit, nameX, fuel, []⟩
     let held (view : View) (fs : Facts) (n : Nat) : GenM String := do
-      if let some x := nested then
-        let some proof := view.ran.lookup x | throw s!"body {b} left before inner loop {x} completed"
-        return proof
+      if let some qs := nested then return ← orderedTurn view fs fuel qs
       ({ lv with known := fs } : Leaving).held inner.c inner.name s!"{n}"
     let back : View → Facts → CState → String → String → GenM String := fun vB fs sB nameB hB => do
       let n ← fresh
@@ -2343,8 +2369,8 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             let proof ← lift (refused j v facts x [] failed true)
             pure s!"outcomeOf_refused {proof}"
           | some outer => do
-            unless nestedReq parent == some x do throw s!"no single enclosing requirement for loop {x}"
-            pure s!"fail{outer.i} _ {failed}"
+            let h ← orderedTurn v facts outer.fuel parent (some (.inr (x,failed)))
+            pure s!"fail{outer.i} _ {h}"
         pure ({ v' with ran := (x, ran) :: v'.ran }, "fun data => goal cd = .reverts data", s!"fail{i}",
           s!"fun _ f{i} => {propagate}")
     let (after',nf,hf,made) ← if v.body.isNone && j.k.nodes.any (fun
@@ -2915,6 +2941,14 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
     match copyOf j.keeps.copies b with
     | some o => said "a body that copies said to copy from an offset 32 past the one it reads at" (o + 32)
     | none => said "a body that does not copy the call's data said to" 68
+    if (nestedReq B'.requires).isSome && B'.requires.length > 1 then
+      for (q,i) in indexed B'.requires do
+        unless q matches .ran _ do continue
+        let altered := B'.requires.eraseIdx i
+        for (what, asks) in [("removed", altered), ("moved across another check", altered.insertIdx (if i == 0 then 1 else i-1) q)] do
+          addMutant "nestedOrder" s!"a nested failure {what}"
+            (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums B'.next}, {nums B'.anext}, {asksText asks}, {stopText B'.stop}⟩ {sd.srcName}")
+            (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B { B' with requires := asks } sd.src)
     if let [.ran _] := B'.requires then
       for asks in [[], [Req.ran 0]] do
         addMutant "nested" (if asks.isEmpty then "inner failure ignored" else "failure attributed to another node")
@@ -2923,8 +2957,8 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
     if let .nonzero x d [] :: rest := B'.requires then
       let asks := Req.nonzero x (0 :: d) [] :: rest
       addMutant "endsOkA" "a turn asked to fail with other bytes"
-        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums B'.next}, {nums B'.anext}, {asksText asks}, {stopText B'.stop}⟩")
-        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B { B' with requires := asks })
+        (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums B'.next}, {nums B'.anext}, {asksText asks}, {stopText B'.stop}⟩ {sd.srcName}")
+        (fun _ => endsOkA (sd.keeps j.keeps) sd.low sd.map F n B { B' with requires := asks } sd.src)
     let left (what : String) (next anext : List Nat) (stop : Option Nat) : GenM Unit :=
       addMutant "endsOkA" what
         (fun _ => s!"endsOkA {sd.keepsName} {sd.lowName} {sd.mapName} {F} {n} srcB{b} ⟨lowBody{b}, {nums next}, {nums anext}, {asksText B'.requires}, {stopText stop}⟩ {sd.srcName}")

@@ -290,6 +290,9 @@ pub struct Lowered {
     /// The operations whose exact word must be nonzero, each with the data the
     /// kernel reverts with if it is the first that is not.
     pub requires: Vec<(u32, Vec<u8>)>,
+    /// (number of preceding direct tests, required loop). These are
+    /// scheduling barriers, never extra nonzero checks on a projection.
+    pub ran: Vec<(usize, u32)>,
     /// The tables `Pick` operations name.
     pub tables: Vec<Vec<U256>>,
     /// The graph's modulus: p, where a comment here says p.
@@ -452,10 +455,17 @@ fn lower_body(body: &Body, bodies: &[Body], init: &[U256]) -> (Lowered, Vec<U256
     let mut forced = forced;
     let mut head = init.to_vec();
     // What a turn asks and its stop are read as exact words, after what it leaves.
-    let asks: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).collect();
+    let mut asks: Vec<u32> = body.requires.iter().map(|(r, _)| *r).chain(body.stop).collect();
+    // Keep a projection even if the only observable result is failure.
+    asks.extend(body.ran.iter().map(|r| r.1));
     forced.extend(asks.iter().copied().filter(|&r| is_sum_or_product(&body.graph, r)));
     loop {
         let mut low = lower_graph(&body.graph, &body.next, &forced, false, &head, false, bodies, &asks, &words, !body.ends());
+        let direct = body.requires.len() + usize::from(body.stop.is_some());
+        for ((at, _), (projection, _)) in body.ran.iter().zip(low.requires.drain(direct..)) {
+            let LOp::LoopOut(l, _) = low.ops[projection as usize] else { panic!("expected loop projection") };
+            low.ran.push((*at, l));
+        }
         if body.stop.is_some() {
             low.stop_at = low.requires.pop().map(|(at, _)| at);
         }
@@ -934,6 +944,7 @@ fn lower_graph(
         word: dense_word,
         loops,
         requires,
+        ran: Vec::new(),
         tables: g.tables.clone(),
         modulus: p,
         stop_at: None,

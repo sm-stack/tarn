@@ -33,3 +33,21 @@ contract ScanRows {
         }
     }
 }
+
+contract TwoPass {
+    function twoPass(uint256 flags) external pure returns (uint256[2] memory a) {
+        for (uint256 i; i < 2; ++i) {
+            if (flags & 1 != 0) assembly { mstore(0, 1) revert(31, 1) }
+            for (uint256 j; j < 2; ++j) {
+                if (flags & 2 != 0) assembly { mstore(0, 2) revert(31, 1) }
+                a[i] += j;
+            }
+            if (flags & 4 != 0) assembly { mstore(0, 3) revert(31, 1) }
+            for (uint256 j; j < 2; ++j) {
+                if (flags & 8 != 0) assembly { mstore(0, 4) revert(31, 1) }
+                a[i] += j + 1;
+            }
+            if (flags & 16 != 0) assembly { mstore(0, 5) revert(31, 1) }
+        }
+    }
+}

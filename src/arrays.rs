@@ -827,6 +827,13 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         needs.push(b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
     }
+    // A carried array must keep its region and length. Diagnose a fresh
+    // root before the search for access bounds on the entire program.
+    for (b, body) in bodies.iter().enumerate() {
+        if let Some((j, a)) = body.anext.iter().enumerate().find(|(j, _)| uses[b].roots[*j].is_none()) {
+            return Err(format!("body {b} returns array {j} at node {a} without an input region"));
+        }
+    }
     let sizes = allocation_bounds(graph, bodies, requires);
     let found = crate::bounds::find_options(graph, bodies, requires, options);
     let mut sites: Vec<Vec<Site>> = bodies.iter().map(|_| Vec::new()).collect();
@@ -1190,7 +1197,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     let (mut out, mut body_to, mut why) = (Vec::new(), Vec::new(), vec![first]);
     for (body, (graph, to, next, asked, stop, made)) in bodies.iter().zip(flats) {
         let requires = asked.into_iter().zip(&body.requires).map(|(r, (_, data))| (r, data.clone())).collect();
-        let ran = body.ran.iter().map(|&r| to[r as usize]).collect();
+        let ran = body.ran.iter().map(|&(i, r)| (i, to[r as usize])).collect();
         out.push(Body { graph, next, anext: Vec::new(), requires, ran, stop });
         body_to.push(to);
         why.push(made);

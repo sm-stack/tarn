@@ -20,6 +20,7 @@ def main (args : List String) : IO UInt32 := do
   | ["score"] => Adder.exportArrays Arr.score.kernel
   | ["distribute"] => Adder.exportArrays Arr.distribute.kernel
   | ["scan-rows"] => Adder.exportArrays Arr.scanRows.kernel
+  | ["two-pass"] => Adder.exportArrays Arr.twoPass.kernel
   | ["digest"] => Adder.exportArrays Arr.digest.kernel
   | ["tagged"] => Adder.exportArrays Arr.tagged.kernel
   | ["odd-totals"] => Adder.exportArrays Arr.oddTotals.kernel

@@ -446,8 +446,8 @@ theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by
   have a19 := aexit_at inside1_ok inside0_ok ((turnedBelow_at μ cd bodyAt0 1 (by decide) _ _).trans d19) exit19 h16 x19;
   have b19 := bounds_append i12 (exit_bounds inside1_ok inside0_ok ((turnedBelow_at μ cd bodyAt0 1 (by decide) _ _).trans d19) exitB19 xI19);
   aseg_to inside1_ok (back_reaches cd ctx.code (goal cd)) seg50 a19 fun _ h50 =>
-  go12 _ (aran_done inside1_ok asked19 ((turnedBelow_at μ cd bodyAt0 1 (by decide) _ _).trans d19)) rfl h50 (round_sound inside1_ok round53 known_nil b19))
-  (fun _ f19 => fail12 _ (afailed_with inside1_ok asked19 ((turnedBelow_at μ cd bodyAt0 1 (by decide) _ _).trans f19))))
+  go12 _ (Asked.ran (aran_done inside1_ok asked19 ((turnedBelow_at μ cd bodyAt0 1 (by decide) _ _).trans d19)) Asked.nil) rfl h50 (round_sound inside1_ok round53 known_nil b19))
+  (fun _ f19 => fail12 _ (Refused.failed (afailed_with inside1_ok asked19 ((turnedBelow_at μ cd bodyAt0 1 (by decide) _ _).trans f19)))))
   step12 _ _ _ (aentry_transfer ctx_ok inside1_ok entry12 h9)
   (entry_bounds ctx_ok inside1_ok entryB12 (known_cons c6 known_nil) (fun _ h => by cases h) (bounds_nil (ρ := fun _ => 0)) _)
   (fun _ _ _ d12 x12 xI12 =>

@@ -1,0 +1,11 @@
+gas 527
+memory 6
+grows
+turn 128 94
+turn 245 101
+turn 314 420
+revert 27 -336 19
+revert 61 -357 19
+revert 137 -173 19
+revert 175 -193 19
+revert 254 5 19

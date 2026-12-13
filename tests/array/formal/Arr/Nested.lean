@@ -34,6 +34,23 @@ def scanRows (bits invalid : Nat) : May (List Nat) := do
       filled := filled.set! i j
   return [filled[0]!, filled[1]!, filled[2]!, filled[3]!]
 
+/-- Two sequential passes with different failures. The intervening
+    limit check is independent of both passes and may already be known. -/
+def twoPass (flags : Nat) : May (List Nat) := do
+  let mut a := Array.replicate 2 0
+  for i in [0:2] do
+    if wand flags 1 ≠ 0 then throw [1]
+    for j in [0:2] do
+      if wand flags 2 ≠ 0 then throw [2]
+      a := a.set! i (wadd j a[i]!)
+    if wand flags 4 ≠ 0 then throw [3]
+    for j in [0:2] do
+      if wand flags 8 ≠ 0 then throw [4]
+      a := a.set! i (wadd (wadd j 1) a[i]!)
+    if wand flags 16 ≠ 0 then throw [5]
+  return [a[0]!, a[1]!]
+
+plain_kernel twoPass
 plain_kernel distribute
 plain_kernel scanRows
 

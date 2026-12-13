@@ -6,8 +6,9 @@
 # store under a choice), `packRuns` (equal neighbours packed in place,
 # a singleton zero rejected), `window` (a fixed frame), `tariff` and `score`
 # (constant tables with and without an index test), `digest` and `tagged`
-# (calldata slices with and without a word prefix), and two nested loops,
-# `distribute` and `scanRows` (inner break and revert). `scaled` joins
+# (calldata slices with and without a word prefix), and three nested loops,
+# `distribute`, `scanRows` (inner break and revert) and `twoPass` (mixed failures).
+# `scaled` joins
 # distinct arrays across a failing loop and `buckets` uses a temporary
 # row in every turn. The two precompile tests use the same region
 # checker with word and calldata inputs. The array kernels use Lean's
@@ -42,7 +43,7 @@ MAX     := 001b1f1c
 PACK    := f9032d85
 WINDOW  := d37837b6
 SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets power sha
-NESTED  := distribute scan-rows
+NESTED  := distribute scan-rows two-pass
 KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals
 BASE    := baseline/out-r500/Array.sol
 # The rules every variable-length kernel takes, each with a mutant refused.
@@ -86,6 +87,7 @@ tariff       := Tariff
 score        := Score
 distribute   := Distribute
 scan-rows    := ScanRows
+two-pass := TwoPass
 digest       := Digest
 tagged       := Tagged
 filter-pair  := FilterPair
@@ -136,6 +138,8 @@ tamper-run: lean
 	cd formal && $(GEN) score tamper Arr.ScoreTamper Arr.ScoreArtifact $(call FILES,score) ScoreTamper.lean imageOk lookupOk unchecked guarded literal mask
 	cd formal && $(GEN) distribute tamper Arr.DistributeTamper Arr.DistributeArtifact $(call FILES,distribute) DistributeTamper.lean aentryOk astepOk aexitOk entryOwes withinOk
 	cd formal && $(GEN) scan-rows tamper Arr.ScanRowsTamper Arr.ScanRowsArtifact $(call FILES,scan-rows) ScanRowsTamper.lean $(GUARD) nested reqsRanOkA "arevertOk in a turn" aturn_fails aleaveOk
+	cd formal && $(GEN) two-pass tamper Arr.TwoPassTamper Arr.TwoPassArtifact $(call FILES,two-pass) TwoPassTamper.lean nestedOrder aturn_fails
+	grep -q "a nested failure moved across another check" formal/TwoPassTamper.lean
 	cd formal && $(GEN) digest tamper Arr.DigestTamper Arr.DigestArtifact $(call FILES,digest) DigestTamper.lean sliceOffset sliceLength sliceScratch
 	cd formal && $(GEN) tagged tamper Arr.TaggedTamper Arr.TaggedArtifact $(call FILES,tagged) TaggedTamper.lean sliceOffset sliceLength sliceScratch sliceRegion slicePrefix
 	cd formal && $(GEN) filter-pair tamper Arr.FilterPairTamper Arr.FilterPairArtifact $(call FILES,filter-pair) FilterPairTamper.lean aleaveOk aentryOk astepOk aexitOk
@@ -222,6 +226,9 @@ nested: tools
 	$(EVMRUN) cost artifacts/distribute.hex artifacts/distribute.gas 2 0 7625391a in:out/payments.txt
 	$(EVMRUN) diff baseline/out-r500/Nested.sol/ScanRows.json artifacts/scan-rows.hex 2 3000 006f1b78 in:out/rows.txt
 	$(EVMRUN) cost artifacts/scan-rows.hex artifacts/scan-rows.gas 2 3000 006f1b78 in:out/rows.txt
+	perl -e 'printf "%064x\n", $$_ for 0..31' >out/flags.txt
+	$(EVMRUN) diff baseline/out-r500/Nested.sol/TwoPass.json artifacts/two-pass.hex 1 0 7268c261 in:out/flags.txt
+	$(EVMRUN) cost artifacts/two-pass.hex artifacts/two-pass.gas 1 0 7268c261 in:out/flags.txt
 
 # Byte windows including high offsets, short inputs and zero lengths.
 .PHONY: slices
