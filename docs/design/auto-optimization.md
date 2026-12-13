@@ -461,3 +461,149 @@ extra=(--word-bounds 1 --static-entries 1 --read-schedule 1 --entry-cost 1 --kee
   --bounded-joins 1 --places 32 --shapes 0 --beam 3 --moves 3 --swap 6 --again 0 "${extra[@]}"
 evmrun call "$out/code.hex" "$calldata"
 ```
+
+## Stage c-3 (P2)
+
+Moving layer arithmetic outside the 128-turn NTT and INTT loops saved
+**94,590 gas (2.71%) for 24 extra bytes** on clean v15. Four-way unrolling
+saved **896 gas (9.20%)** on `mix`. Tuned v32 kept its exact c-2 runtime.
+All eight projects used unchanged Lean sources. Both ML-DSA source
+digests match c-1. The extra search roughly doubled v15 build time and
+increased v32 build time by a factor of 2.74.
+
+### Cumulative results
+
+Each stage shows total revm gas for two prepared-key calls / runtime
+bytes including data. Savings are relative to `861b178`.
+
+| Source | `861b178` | c-1 · `af3eeb1` | c-2 · `d82cba5` | c-3 | Saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v15 | 4,305,407 / 10,705 | 3,919,597 / 10,001 | 3,487,761 / 9,507 | 3,393,171 / 9,531 | 21.19% |
+| v32 | 2,311,807 / 18,775 | 2,285,313 / 17,878 | 2,276,747 / 17,680 | 2,276,747 / 17,680 | 1.52% |
+
+### Measured builds
+
+Arrows run from `d82cba5` to c-3. A single number means the measurements
+matched. The Copies category includes PUSH instructions. Times cover
+export, search and pricing for one release build per revision with warm
+exports in separate project copies. Concurrent jobs affect wall times.
+
+| Project | Gas | Copies | Memory | Control | Bytes | Build seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| v15 | 3,487,761 → 3,393,171 | 1,843,266 → 1,795,722 | 244,123 | 92,524 | 9,507 → 9,531 | 299.84 → 612.49 |
+| v32 | 2,276,747 | 1,227,492 | 65,565 | 50,964 | 17,680 | 52.95 → 144.83 |
+| mix | 9,736 → 8,840 | 4,902 → 4,678 | 1,692 | 1,076 → 500 | 172 → 334 | 30.36 → 53.65 |
+| Arr.window | 195 | 103 | 18 | 0 | 54 | 0.77679 → 0.91205 |
+| Merkle.verify | 4,085 | 1,462 | 306 | 415 | 96 | 11.78 → 11.75 |
+| Calldata.sum | 694 | 345 | 6 | 175 | 73 | 1.12 |
+| Math.mulDivPlain | 156 | 74 | 6 | 31 | 147 | 0.72288 → 0.81957 |
+| Exp64.pow | 6,487 | 2,720 | 6 | 1,891 | 4,701 | 7.54 → 6.97 |
+
+The clean seed and bad challenge cost 1,696,424 and 1,696,747 gas.
+The NTT inner loop fell from 653,312 to 616,448 gas and the INTT inner
+loop from 645,120 to 585,728, each across 2,048 iterations. The outer
+loops now compute terms such as `7 - layer`, `128 - width` and
+`1 <<< layer` once per layer. Twiddle indices that still depend on the
+butterfly number remain dynamic.
+
+### Candidate selection
+
+Full expansion fit v15 but cost 1,691,517 more gas than c-2. The winner
+left 15,045 bytes free. Each trial starts from the cheapest measured
+combined layout for that graph, or a hot layout for straight-line word
+code. The planner keeps the old candidates and rejects P2 trials above
+24,064 linked bytes, reserving 512 bytes below EIP-170. The table shows
+gas / bytes for each trial on the winning graph.
+
+| Trial | v15 Planned | v32 Export | mix Planned |
+| --- | ---: | ---: | ---: |
+| Full expansion | 5,179,278 / 16,137 | 2,293,235 / 17,819 | 22,842 / 658 |
+| Groups of two | 3,587,779 / 9,963 | 2,291,745 / 19,884 | 9,160 / 227 |
+| Groups of four | 3,510,467 / 10,803 | 2,284,417 / 19,088 | 8,840 / 334 |
+| Invariant motion | 3,393,171 / 9,531 | No eligible site | No eligible site |
+| Forwarding | 3,607,363 / 9,856 | 2,276,813 / 17,687 | 9,800 / 170 |
+| Word and ROM reductions | 3,487,427 / 9,503 | 2,296,705 / 17,824 | 9,736 / 172 |
+
+* Full unrolling substitutes the whole word and array state at each
+  eligible site, including calls to nested bodies. Other loops, tables
+  and enclosing requirements can remain. The pass limits trips to 2–8,
+  transitive body weight to 128 and expansion to 768 estimated nodes
+  or the available bytes divided by six, whichever is smaller.
+* Partial unrolling groups two or four turns in a hot leaf with a
+  unique caller, at most 384 extra estimated nodes per site and no
+  remainder. The old countdown is `remaining * k - offset`. Hoisting
+  carries up to four pure expressions or literal-table reads into an
+  array-result loop with unchanged word arguments. These body changes
+  target the three hottest leaves. An early exit or requirement in the
+  transformed body rules out these edits.
+* After expansion the word pass folds literal operations and ROM reads.
+  It changes multiplication and division by powers of two into shifts
+  with a checked exponent below 256, preserving index products used by
+  bounds proofs. Dynamic reads from small constant tables use one to four packed words,
+  selection, shifts and masks in ordinary IR. The checker replays every
+  in-range entry and requires an upper bound or an explicit zero
+  fallback, including when the scaled shift would wrap.
+* Forwarding follows at most 32 stores after sharing. It requires a
+  proved in-range read and stops at an unknown alias. A one-gas
+  JUMPDEST lets the region proof relabel the stored word without a
+  memory load. Keeping that word live can increase stack traffic.
+  The forwarding trial lost on both verifiers.
+
+### Proof and replay
+
+The expansion witness records the changed units and one state per
+unrolled turn. `Simplify.unrollLoop` composes one-turn equations.
+Grouping and invariant motion use induction on the remaining turns.
+The generator compares open terms with abstract word operations and
+array reads and writes, then specializes the equations to the real
+evaluator. This keeps symbolic arithmetic out of kernel conversion.
+The proof checks every caller of a changed body and composes with the
+usual graph map. Forwarding separately requires `Within` at the read.
+
+Both winners passed `adder verify` and `adder audit` with byte equality,
+two tamper checks, kernel replay and only `propext` and `Quot.sound`.
+The four core files `Lang`, `Plain`, `Evm` and `Check` have zero diff.
+
+| Source | Modules | Verify s | Audit s | Runtime SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| v15 | 69 | 212.39 | 194.25 | `f41712f28cf209ea95598324009ba3b46c8d3be57411cfeda7c3515840bb097e` |
+| v32 | 45 | 216.86 | 142.45 | `614bfa1ba40a4fb63866f7b4a675c6ca2394451bcb6aa3358d5492e5ff02d8bb` |
+
+The timed compiler lacked one final fix that preserves the region plan
+when packing removes the last memory operation. With the fix, both
+winning settings reproduced the audited runtime, facts, plan, IR, lowered
+graph, gas file and rewrite byte for byte. The other six runtimes also
+matched.
+
+All decisions matched on the same private f-3 replay with its address
+bridge. The theorem covers the prepared-key entry. All 1,123 accepted
+v15 calls saved gas. No call cost more on either source.
+
+| Source | Corpus gas c-2 → c-3 | Cheaper | Tied | Costlier |
+| --- | ---: | ---: | ---: | ---: |
+| v15 | 4,772,815,177 → 4,666,772,023 | 2,963 | 200 | 0 |
+| v32 | 3,118,081,560 → 3,118,081,560 | 0 | 3,163 | 0 |
+
+All 207 Rust tests, 13 Lake integration projects and `make check` passed.
+`make -C tests/array variants` forces each edit, kernel-checks the result
+and executes it. The selected `mix` and `Arr.window` proofs passed too.
+
+Packing `tariff` with `--reduce-words 1` and default layout cut mean gas
+from 93 to 81 and size from 52 to 43 bytes. Both versions matched Solidity
+on 5,000 inputs. A separate four-word table passed a bytecode proof and
+11 boundary calls, including a wrapping shift offset.
+
+An early proof prototype expanded symbolic arithmetic during conversion.
+The 8 GiB monitor stopped two runs. Abstracting the operations let Lean
+check the seven-site v15 expansion theorem in 134 s with a peak process
+RSS of 2,404 MiB. This trial lost on gas and its bytecode was discarded.
+
+### Reproduction
+
+Repeat the c-2 recipe on both revisions with `LEAN_NUM_THREADS=3`,
+`CHECK_JOBS=2` and `CARGO_BUILD_JOBS=2`. Use `ADDER_BUILD_TRACE=1`
+for candidate prices. To reproduce a single trial, append
+`--expand N --budget B` to the c-2 ablation command with all five P1
+flags. Use 1 for full expansion, 2 or 4 for grouping and 3 for motion.
+The v15 and v32 byte budgets were 14,557 and 6,384. For independent
+forwarding and word trials append `--forward 1` or `--reduce-words 1`.

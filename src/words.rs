@@ -97,7 +97,7 @@ impl Shared {
 
     /// Try the stop-only layout when enabled.
     pub fn with_stops(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, stops: bool) -> Result<Shared, String> {
-        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
+        Self::with_options(source, outputs, bodies, requires, share, fold, arrays::Options { stops, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
     }
 
     pub fn with_options(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32, Vec<u8>)], share: bool, fold: AtOnce, options: arrays::Options) -> Result<Shared, String> {
@@ -213,6 +213,9 @@ impl Shared {
 /// loops and calls name, and the same for those bodies.
 #[derive(Clone)]
 pub struct Places {
+    /// The checker needs a region plan even if packing the last ROM
+    /// read left no memory operation in the live graph.
+    pub regions: bool,
     /// Lowered shifts carrying an Off (true) or Size (false) certificate.
     pub offsets: HashMap<u32, bool>,
     /// Displacement from the array base for direct literal accesses.
@@ -324,6 +327,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::PackLow(a, b, c, _) => ("packlow", vec![a, b, c]),
         LOp::Reserve(a, b) => ("reserve", vec![a, b]),
         LOp::Fill(a, b, v) => ("fill", vec![a, b, v]),
+        LOp::Forward(a, _) => ("forward", vec![a]),
         LOp::After(a, b) => ("after", vec![a, b]),
         LOp::MemCopy(off, len, base) => ("memcopy", vec![off, len, base]),
         LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
@@ -484,6 +488,7 @@ fn array_lines(shared: &Shared, unit: usize, to: &[u32], low: &Lowered, node: &[
             Some(arrays::Why::Size(a)) => format!("size {a}"),
             Some(arrays::Why::Plain | arrays::Why::Direct(_)) => "plain".to_string(),
             Some(arrays::Why::Mask(v)) => format!("mask {v}"),
+            Some(arrays::Why::Read(r)) if matches!(low.ops[op], LOp::Forward(..)) => format!("forward {r}"),
             Some(arrays::Why::Read(r)) => format!("read {r}"),
             Some(arrays::Why::Store(r)) => format!("store {r}"),
             Some(arrays::Why::Hash(r)) => format!("hash {r}"),
@@ -828,7 +833,7 @@ pub fn words(source: &FGraph, outputs: &[u32], bodies: &[Body], requires: &[(u32
         facts += &map_lines(kept);
     }
     shared.bounds.iter().for_each(|line| facts += &format!("{line}\n"));
-    Ok(Words { graph, facts, node: node.clone(), places: Places { entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
+    Ok(Words { graph, facts, node: node.clone(), places: Places { regions: !kept.is_empty(), entries: entries(shared, 0, low), offsets: offsets(shared, 0, low), guard: None, node, number: numbers.of.clone(), inner: inside }, notes, low: kept })
 }
 
 /// A requirement in the graph text: its node, and the bytes it reverts with.
@@ -920,7 +925,7 @@ fn inner(low: &Lowered, numbers: &Numbers, bodies: &[Body], shared: &Shared, wri
             }
         }
         let guard = shared.guards.get(&number).and_then(|&lt| lp.body.at(lt));
-        out.push(Places { entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
+        out.push(Places { regions: shared.low.is_some(), entries: entries(shared, number + 1, &lp.body), offsets: offsets(shared, number + 1, &lp.body), guard, node, number: numbers.inner[l].of.clone(), inner: deeper });
     }
     Ok(out)
 }

@@ -3639,7 +3639,7 @@ fn strip_frames(low: &mut Lowered) -> bool {
 /// hashes, whole or by parts, are stored from offset 32 on (`LOp::Hash`,
 /// `hash_of`); the hashes at a computed place are not laid out for one.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    if opt.array_base == 0 && !any_op(low, &on_array) {
+    if opt.array_base == 0 && !places.regions && !any_op(low, &on_array) {
         return emit_whole(low, places, opt, base);
     }
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {

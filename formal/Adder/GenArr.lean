@@ -66,6 +66,7 @@ inductive Wit where
   | plain
   | mask (y : Nat)
   | read (r : Nat)
+  | forwarded (r : Nat)
   | store (r : Nat)
   | hash (r : Nat)
   | put (r y : Nat)
@@ -79,7 +80,7 @@ def Wit.words : Wit → List Nat
   | .size a => [a]
   | .plain => []
   | .mask y => [y]
-  | .read r => [r]
+  | .read r | .forwarded r => [r]
   | .store r => [r]
   | .hash r => [r]
   | .put r y => [r, y]
@@ -89,7 +90,7 @@ def Wit.words : Wit → List Nat
 /-- The kernel's word node the position is, if it is one. -/
 def Wit.node : Wit → Option Nat
   | .is s => some s
-  | .read r => some r
+  | .read r | .forwarded r => some r
   | .hash r => some r
   | _ => none
 
@@ -107,6 +108,7 @@ def parseWits (text : String) : List (Nat × Nat × Wit) :=
         | "size", [a] => some (.size a)
         | "plain", [] => some .plain
         | "mask", [y] => some (.mask y)
+        | "forward", [r] => some (.forwarded r)
         | "read", [r] => some (.read r)
         | "store", [r] => some (.store r)
         | "hash", [r] => some (.hash r)
@@ -669,6 +671,7 @@ def Wit.labels : Wit → List String
   | .off _ => ["the index an offset is 32 times"]
   | .size _ => ["the array a size in bytes is of"]
   | .mask _ => ["the word a store under a test writes"]
+  | .forwarded _ => ["the forwarded read"]
   | .read _ => ["the node a read of an entry is"]
   | .store _ => ["the array a store leaves"]
   | .hash _ => ["the node a hash of a region is"]
@@ -1949,6 +1952,30 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
+      let forwarded := if l.contains "the forwarded read" then
+        pluginCut (fun c pc ws => do
+          guard (l[w.length - ws.length]? == some "the forwarded read")
+          let some (.jumpdest,len) := c.instr pc | none
+          let r :: _ := ws | none
+          let some (.aget a x) := c.node r | none
+          return (r,a,x,len)) j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w
+        else none
+      if let some (0,r,a,x,len) := forwarded then
+        let t : CState := ⟨s.pc+len,.is r :: s.tags.tail,s.mem⟩
+        unless Simplify.forwardOk j.μ v.c r x a s t do throw s!"invalid forwarded read {r} at {s.pc}"
+        let some (_,cert) := (j.givens v facts.pairs).find? (·.1 == (x,a))
+          | throw s!"missing bound for forwarded read {r}"
+        let (whys,uses) ← lift (mergeCerts (v.nodes.length + 1) v.bounds [cert])
+        let i ← fresh
+        let nn ← addState t
+        addCheck s!"given{i}" s!"withinOk {v.name} {facts.text} {optText v.ctr} {v.bname} {whysText whys} [({x},{a})] {usesList uses}"
+        let claim := fun y => s!"Simplify.forwardOk μ {v.name} {r} {y} {a} {name} {nn}"
+        addCheck s!"forward{i}" (claim x)
+        addMutant "forwardOk" "a different index" (fun _ => claim (x+1))
+          (fun _ => Simplify.forwardOk j.μ v.c r (x+1) a s t)
+        let hf := s!"(within_sound {v.ok} given{i} {facts.proof} {v.ctrH} {v.hb})"
+        return ← walk j v facts fuel (n-1) w.tail l.tail t nn s!"h{i}"
+          (pre ++ s!"Simplify.forward_to {v.ok} {qT} forward{i} {hf} {h} fun _ h{i} =>\n  ")
       let prefixSite := if v.nodes.any (· matches .hashOf [.arr _ _ _ 32]) then
         pluginCut (fun c pc w => do
           let r :: _ := w | none
@@ -2142,6 +2169,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
       let limit := min limit ((call.map (·.1)).getD limit)
       let limit := min limit ((clone.map (·.1)).getD limit)
       let limit := min limit ((prefixSite.map (·.1)).getD limit)
+      let limit := min limit ((forwarded.map (·.1)).getD limit)
       let limit := min limit ((sel.map (·.1)).getD limit)
       let limit := min limit ((opening.map (·.1)).getD limit)
       let lens := if v.allocation.isSome || !v.prior.isEmpty || v.nodes.any (· matches .alen _ | .anew ..) then
@@ -3042,6 +3070,11 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     let cands := v.nodes.filterMap fun
       | .loop b' c' init ainit _ => if b' == b then some (c', init, ainit) else none
       | _ => none
+    -- After peeling an outer loop, several sites can share a body and
+    -- count. Rebind lengths to the versions actually in memory first.
+    let (live,other) := cands.partition fun (_,_,xs) =>
+      xs.all fun a => arrive.mem.any (·.tag == .arr a)
+    let cands := live ++ other
     let (arrive,nameA,hA) ← match cands.head? with
       | none => pure (arrive,nameA,hA)
       | some (cnt,init,ainit) =>
@@ -4444,7 +4477,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
-  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" then ["Adder.Read"] else []) } else t
+  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" || witness.startsWith "EDIT " then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let j := { j with blocks, share := splitProof }
   let sides ← j.sides
@@ -4453,7 +4486,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let proofImports := if term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.GenArr"] else []
+  let proofImports := if term.contains "Simplify.forward_to" || term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.GenArr"] else []
   let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof (term.contains "litEntry_ok"))
   unless graphOnly do
     out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks

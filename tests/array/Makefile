@@ -111,10 +111,43 @@ check: lean tamper diff cost rom nested slices workspace scoped precompiles vers
 # Build a project from source, including placement, revm selection and
 # generation of the region proof for the winning nested-loop schedule.
 .PHONY: optimization
-optimization: tools
+optimization: tools variants
 	cd optimization && ../$(ADDER) build
 	grep -q 'pairStep' optimization/.adder/out/mix.frames
 	cd optimization && ../$(ADDER) verify
+
+# Force each rewrite even when another candidate would win on gas.
+# Rebuild the proof against the original kernel and execute the result.
+.PHONY: variants
+variants: tools lean
+	mkdir -p out
+	# Packing the only live ROM must still produce a region certificate.
+	cd formal && $(EXPORT) tariff > ../out/tariff.graph
+	$(ADDER) __candidate out/tariff.graph out/packed --reduce-words 1
+	grep -q '^REGIONS ' out/packed/code.plan
+	test "$$(grep -c '^rom ' out/packed/code.ir)" = 0
+	cd formal && $(GEN) tariff structured Packed ../out/packed/code.hex ../out/packed/code.facts \
+	  ../out/packed/code.plan ../out/packed/code.low ../out/packed/Proof.lean
+	cd formal && lake env lean ../out/packed/Proof.lean
+	$(EVMRUN) diff baseline/out-r500/Rom.sol/Tariff.json out/packed/code.hex 1 5000 16b51928
+	cd formal && lake build Arr.Optimizations Adder.GenArr
+	cd formal && lake env lean --run Optimizations.lean > ../out/updates.graph
+	set -e; for mode in 1 2 3 4 forward reduce-words; do \
+	  dir=out/updates-$$mode; \
+	  case $$mode in [1-4]) flags="--expand $$mode";; *) flags="--$$mode 1";; esac; \
+	  $(ADDER) __candidate out/updates.graph $$dir --runs 200 --turns 8 --hot 1 \
+	    --stride-bounds 1 --hot-body 0 --word-bounds 1 --static-entries 1 $$flags; \
+	  case $$mode in \
+	    forward) grep -q ' forward ' $$dir/code.facts;; \
+	    reduce-words) grep -q '^U 3722150d$$' $$dir/code.low; if grep -q '^wdiv ' $$dir/code.low; then exit 1; fi;; \
+	    *) grep -Eq "^SITE [0-9]+ $$mode 4$$" $$dir/code.rewrite;; \
+	  esac; \
+	  (cd formal && lake env lean --run Optimizations.lean structured Updates \
+	    ../$$dir/code.hex ../$$dir/code.facts ../$$dir/code.plan ../$$dir/code.low ../$$dir/Proof.lean \
+	    && lake env lean ../$$dir/Proof.lean); \
+	  $(EVMRUN) call $$dir/code.hex 00000000$$(printf "%064x" 34) \
+	    | grep -E "^ret=$$(printf "%064x%064x" 142 8) gas=[0-9]+ err=none$$"; \
+	done
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk

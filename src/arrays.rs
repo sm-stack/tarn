@@ -601,6 +601,8 @@ fn copier(body: &Body) -> Option<U256> {
 pub struct Options {
     /// Propagate upper bounds through unsigned division and variable masks.
     pub word_bounds: bool,
+    /// Reuse the stored word for a read with a proven index bound.
+    pub forward: bool,
     /// Try scaled counted-index certificates on dynamic lengths.
     pub stride_bounds: bool,
     pub hot: bool,
@@ -918,7 +920,7 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
+    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
 pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
@@ -1181,7 +1183,11 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 FNode::AGet(a, i) => {
                     u.live(a, "a read").map_err(|e| location("aget", &e))?;
                     let held = found.held[unit].get(&(id as u32));
-                    if found.free[unit].contains(&(id as u32)) || held.is_some() {
+                    let free = found.free[unit].contains(&(id as u32));
+                    let writer = (options.forward && free).then(|| crate::simplify::writer(g, a, i)).flatten();
+                    if let Some(v) = writer {
+                        u.made(FNode::Forward(u.to[v as usize], id as u32), Why::Read(id as u32))
+                    } else if free || held.is_some() {
                         let address = u.address(a, i);
                         let fresh = u.flat.nodes.len();
                         let read = u.made(FNode::MLoad(address), Why::Read(id as u32));
@@ -1490,7 +1496,7 @@ mod tests {
         let lower = |tail: &str| {
             let p = parse(&format!("{text}{tail}"));
             flatten_with(&p.graph, &p.bodies, &[], Options {
-                stops: true, simplify: true, split_reads: true, word_bounds: true, stride_bounds: true, hot: true,
+                stops: true, simplify: true, split_reads: true, word_bounds: true, stride_bounds: true, hot: true, forward: false,
             }).unwrap()
         };
         let single = lower("O 4\n");
@@ -1633,7 +1639,7 @@ mod tests {
 
         // Act
         let (g, _) = copies_with(&p.graph, &p.bodies, true).expect("fixed copy");
-        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, hot: false }).unwrap();
+        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false }).unwrap();
 
         // Assert
         assert!(copies(&p.graph, &p.bodies).is_none());

@@ -1252,6 +1252,12 @@ impl<'a> Builder<'a> {
                     0x90, 0x5f, 0x19, 0x82, 0x39,
                 ];
             }
+            // A one-gas identity gives the checker an instruction boundary
+            // at which to relabel the stored word using the index proof.
+            LOp::Forward(value, _) => {
+                self.emit(ops, &[value], false, false, r, 0x5b, 1, None);
+                ops.last_mut().unwrap().wit = r;
+            }
             LOp::After(value, effect) => {
                 self.emit(ops, &[value, effect], false, false, r, 0x50, 2, None);
             }

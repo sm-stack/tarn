@@ -1618,7 +1618,7 @@ pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Fou
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
-    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
+    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
 pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
@@ -1682,7 +1682,7 @@ mod tests {
                 let text = format!("alit 0 0 0 0 0 0 0\nW 4\nW 24\nU {limit}\nS 1 3\n{op}\nwadd 1 5\naget 0 6\nO 7\nQ 4\n");
                 let p = parse(&text);
                 find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options {
-                    stops: true, simplify: true, split_reads: true, hot: true, stride_bounds: true, word_bounds: true,
+                    stops: true, simplify: true, split_reads: true, hot: true, forward: false, stride_bounds: true, word_bounds: true,
                 })
             };
             let got = check(4);
@@ -1717,7 +1717,7 @@ mod tests {
         let text = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU d\nwmul 4 3\nU 5\nwadd 6 5\naget 2 7\nAN 2\nN 0\nU 4\nU 2d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n";
         let bounds = |s: &str| {
             let p = parse(s);
-            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, hot: false })
+            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
         };
 
         // Act
@@ -1744,7 +1744,7 @@ mod tests {
         let p = parse(&text);
 
         // Act
-        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, hot: false });
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false });
 
         // Assert
         for unit in [1, 2] {
@@ -1948,7 +1948,7 @@ mod tests {
             let text = format!("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nwmul 4 3\nU {off}\nwadd 5 6\naget 2 7\naset 2 3 8\nAN 9\nN 0\nW 0\nU 0\nanew 0 1\nU {shrink}\nshrby 3 0\nXL 0 4 a 0 4 | 2\naget 5 1\nO 6\n");
             let p = parse(&text);
             find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
-                stops: true, simplify: true, split_reads: true, hot: true, word_bounds: true, stride_bounds: true,
+                stops: true, simplify: true, split_reads: true, hot: true, forward: false, word_bounds: true, stride_bounds: true,
             })
         };
         let ok = find(1, 1);
@@ -1964,7 +1964,7 @@ mod tests {
             let text = format!("U {n}\nU 0\nanew 0 1\nalen 2\nU 1\nwsub 3 4\naget 2 5\nO 6\n");
             let p = parse(&text);
             find_options(&p.graph, &[], &[], crate::arrays::Options {
-                stops: true, simplify: false, split_reads: false, word_bounds: false, stride_bounds: false, hot: true,
+                stops: true, simplify: false, split_reads: false, word_bounds: false, stride_bounds: false, hot: true, forward: false,
             })
         };
         let ok = find("8");

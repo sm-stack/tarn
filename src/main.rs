@@ -283,11 +283,11 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, word_bounds, stride_bounds, .. }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, word_bounds, stride_bounds, forward, .. }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot, word_bounds, stride_bounds });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot, word_bounds, stride_bounds, forward });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -866,15 +866,20 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     if share.simplify && adder::simplify::eligible(&source) {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
         let mut candidate = read_graph(path);
-        let witness = adder::simplify::rewrite_inner(&mut candidate, false, false, share.algebra);
-        if arrays && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
+        let mut witness = adder::simplify::expand(&mut candidate, share.expand, &opt.hot_bodies, share.budget).unwrap_or_default();
+        if !witness.is_empty() { unrolled = None; }
+        let expanded = !witness.is_empty();
+        witness += &adder::simplify::rewrite_inner(&mut candidate, false, false, adder::simplify::Algebra {
+            reduce: expanded || share.algebra.reduce, ..share.algebra
+        });
+        if arrays && !expanded && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
             .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..)))) {
             let mut other = read_graph(path);
             let proof = adder::simplify::rewrite_inner(&mut other, true, false, share.algebra);
             if proof != witness { scalar = Some((other, proof)); }
         }
         if !witness.is_empty() {
-            if arrays {
+            if arrays || expanded {
                 source = candidate;
                 std::fs::write(&sidecar, witness).expect("write");
             } else {
@@ -1136,6 +1141,9 @@ fn compile_yul(input: &str, out: &str) {
 #[derive(Clone, Copy)]
 struct Copies {
     save_cost: bool,
+    expand: u32,
+    budget: usize,
+    forward: bool,
     algebra: adder::simplify::Algebra,
     word_bounds: bool,
     stride_bounds: bool,
@@ -1191,7 +1199,10 @@ fn sharing(args: &[String]) -> Copies {
     let on = |name: &str| flag(args, name).is_some_and(|x| x != "0");
     Copies {
         save_cost: false,
-        algebra: adder::simplify::Algebra { lanes: on("--lanes"), lazy_mod: on("--lazy-mod") },
+        expand: flag(args, "--expand").and_then(|x| x.parse().ok()).unwrap_or(0),
+        budget: flag(args, "--budget").and_then(|x| x.parse().ok()).unwrap_or(pack::CODE_LIMIT),
+        forward: on("--forward"),
+        algebra: adder::simplify::Algebra { lanes: on("--lanes"), lazy_mod: on("--lazy-mod"), reduce: on("--reduce-words") },
         word_bounds: on("--word-bounds"),
         stride_bounds: on("--stride-bounds"),
         hot: on("--hot"),
@@ -1228,7 +1239,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" => {}
+            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" | "--word-bounds" | "--lanes" | "--lazy-mod" | "--reduce-words" | "--forward" | "--expand" | "--budget" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.

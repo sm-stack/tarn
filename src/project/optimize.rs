@@ -219,13 +219,57 @@ impl Project {
             let mut dev_built = false;
             let mut baseline = None;
             let mut sample = None;
-            for (i, flags) in searches(self.bounded_layout).enumerate() {
+            // Reuse the cheapest measured P1 settings for this form. Test
+            // edits independently so that a costly layout cannot displace it.
+            let scalar = loops.is_empty() && !graph.graph.has_arrays() && names.is_empty();
+            let mut seed = (u128::MAX, usize::MAX, COMBINED[2]);
+            let trials = searches(self.bounded_layout)
+                .map(|f| (f, 0))
+                .chain((1..=6).filter(|_| measured).map(|m| ("", m)));
+            for (i, (base, mode)) in trials.enumerate() {
+                let mut flags = base.to_owned();
+                if mode != 0 {
+                    if seed.0 == u128::MAX || !adder::simplify::eligible(&graph) {
+                        continue;
+                    }
+                    let budget = INLINE_LIMIT.saturating_sub(seed.1);
+                    let nodes = || {
+                        std::iter::once(&graph.graph)
+                            .chain(graph.bodies.iter().map(|b| &b.graph))
+                            .flat_map(|g| &g.nodes)
+                    };
+                    use adder::graph::FNode::*;
+                    match mode {
+                        5 if nodes().any(|n| matches!(n, ASet(..)))
+                            && nodes().any(|n| matches!(n, AGet(..))) =>
+                        {
+                            flags = format!("{} --forward 1", seed.2)
+                        }
+                        6 if nodes().any(|n| {
+                            matches!(n, ALit(_) | WDiv(..) | WMul(..) | ShlBy(..) | ShrBy(..))
+                        }) =>
+                        {
+                            flags = format!("{} --reduce-words 1", seed.2)
+                        }
+                        1..=4 if !loops.is_empty() => {
+                            let hot = hot_bodies(&graph, sample.as_ref());
+                            if adder::simplify::expand(&mut graph.clone(), mode, &hot, budget)
+                                .is_none()
+                            {
+                                continue;
+                            }
+                            flags = format!("{} --expand {mode} --budget {budget}", seed.2);
+                        }
+                        _ => continue,
+                    }
+                }
+                let flags = flags.as_str();
                 let dev = i < DEV.len();
                 if (dev && dev_built) || (!dev && fast) {
                     continue;
                 }
-                let combined = COMBINED.contains(&flags);
-                if combined && loops.is_empty() && !graph.graph.has_arrays() && names.is_empty() {
+                let combined = mode != 0 || COMBINED.contains(&flags);
+                if mode == 0 && combined && scalar {
                     continue;
                 }
                 let clock = std::time::Instant::now();
@@ -284,7 +328,8 @@ impl Project {
                     if path.with_extension("hex").exists() {
                         emitted = true;
                         let mut candidate = Candidate::read(path, runs, &plan)?;
-                        if !(1..=CODE_LIMIT).contains(&candidate.code.len()) {
+                        let limit = if mode == 0 { CODE_LIMIT } else { INLINE_LIMIT };
+                        if !(1..=limit).contains(&candidate.code.len()) {
                             failed_module = module;
                             failure =
                                 format!("invalid runtime size ({} bytes)", candidate.code.len());
@@ -294,6 +339,9 @@ impl Project {
                             if let Err(e) = candidate.measure(&self.test) {
                                 rejected = Some(e);
                                 continue;
+                            }
+                            if mode == 0 && (combined || (scalar && flags.starts_with("--hot 1"))) {
+                                seed = seed.min((candidate.price, candidate.code.len(), base));
                             }
                             measured_count += 1;
                         }

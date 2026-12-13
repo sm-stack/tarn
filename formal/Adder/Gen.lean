@@ -739,7 +739,176 @@ def rewriteMutants (u : Nat) (a : Body) (t : Simplify.Cert) (ls : List Nat)
         out := out ++ emit why bad
   return out
 
-def readRewrite (k : Kernel.Compiled) (term : String) (parse : String → Option Node)
+private structure LoopEdit where
+  index : Nat
+  mode : Nat
+  count : Nat
+  states : List (List Nat × List Nat)
+
+private def splitState (xs : List String) : Except String (List Nat × List Nat) := do
+  let (w,a) := xs.span (· != "|")
+  let some ws := w.mapM String.toNat? | throw "bad word state"
+  let some ar := (a.drop 1).mapM String.toNat? | throw "bad array state"
+  return (ws,ar)
+
+private def loopNums (xs : List Nat) := list (xs.map toString)
+
+private def openEquation (name args : String) (expr : Bool → String) : String :=
+  let pars := s!"(m : Nat) (cd : Call) {args}"
+  let rules := ["step","next","st","block","output"].filterMap fun op =>
+    if (expr true).contains s!"Simplify.Fast.{op} f " then some s!"Simplify.Fast.{op}Real" else none
+  s!"kernel_rfl {name}Open : ∀ (f : Simplify.Fast.Ops) {pars}, {expr true}\n" ++
+  s!"theorem {name} : ∀ {pars}, {expr false} := by\n" ++
+  s!"  have eq := {name}Open Simplify.Fast.real\n" ++
+  s!"  simp only [{String.intercalate ", " rules}] at eq\n  exact eq\n\n"
+
+/-- Only the one-turn identities use kernel conversion. The induction over
+    turns and the transport through surrounding loops use shared lemmas. -/
+private def siteText (u : Nat) (t : Simplify.Cert) (e : LoopEdit) : Except String (String × String) := do
+  let i := e.index
+  let some (.loop j c ws ar o) := Simplify.renamed t i | throw "expected loop site"
+  let key := s!"ex{u}_{i}"
+  let ir := s!"exNew{u}.nodes"
+  let args := s!"(t := exCert{u}) (i := {i}) (j := {j}) (c := {c}) (ws := {loopNums ws}) (ar := {loopNums ar}) (a := exOld{j+1})"
+  let byK := "(by decide +kernel)"
+  let binders := "(L : Loops) (env : Env)"
+  let state (v : List Nat × List Nat) (sym : Bool) :=
+    let fn := if sym then "Simplify.Fast.st f" else "Simplify.stateAt"
+    s!"({fn} m cd L env {ir} {loopNums v.1} {loopNums v.2})"
+  let step (sym : Bool) := if sym then "Simplify.Fast.step f" else "turn"
+  let mut defs := ""
+  let out := match o with
+    | .word p => s!"(.word {p})"
+    | .arr p => s!"(.arr {p})"
+    | .res p => s!"(.res {p})"
+  if e.mode == 1 then
+    let mut last := state (ws,ar)
+    let mut proof := ""
+    for (v,d) in indexed e.states do
+      let next := state v
+      defs := defs ++ openEquation s!"{key}s{d}" binders fun sym =>
+        s!"{step sym} m cd L exOld{j+1} {e.count-d} {last sym} = .go {next sym}"
+      proof := proof ++ s!"Simplify.unrollLoop ({key}s{d} _ _ _ env) <| "
+      last := next
+    defs := defs ++ openEquation s!"{key}out" binders fun sym =>
+      let fn := if sym then "Simplify.Fast.output f" else "Simplify.atNode"
+      s!"{fn} m cd L env {ir} {t.atN i} = (outOf m (.done {last sym}) {out}, none)"
+    defs := defs ++ s!"theorem {key}steps (m : Nat) (cd : Call) (L : Loops) (env : Env) : turns m cd L exOld{j+1} {e.count} {state (ws,ar) false} = .done {last false} :=\n  {proof}rfl\n\n"
+    return (defs, s!"(h.full {args} (o := {out}) (r := {e.count}) hd {byK} {byK} a{i} {byK} {byK} {byK} (fun env => {(last false).replace " cd L " " cd _L "}) ({key}steps m cd _L) ({key}out m cd _L))")
+  let some (.loop _ d vs ..) := Simplify.get t.dst (t.atN i) | throw "missing target loop"
+  let args := args ++ s!" (b := exNew{j+1})"
+  if e.mode == 3 then
+    let .arr p := o | throw "expected array result"
+    for (tag,l,b,words) in [("a","A","Old",ws),("b","B","New",vs)] do
+      let pars := if tag == "a" then "(L A : Loops)" else "(L A B : Loops)"
+      defs := defs ++ openEquation (key ++ tag) (pars ++ " (env : Env) (x : Nat) (xs : List (List Nat))") fun sym =>
+        let f := if sym then "Simplify.Fast.next f" else "Simplify.advance"
+        let v := state (words,[]) sym
+        let ys := s!"({f} m cd A exOld{j+1} x ⟨{state (ws,[]) sym}.words,xs⟩).arrs"
+        s!"{step sym} m cd {l} ex{b}{j+1} x ⟨{v}.words,xs⟩ = .go ⟨{v}.words,{ys}⟩"
+    return (defs,s!"(Simplify.hoist {args} (vs := {loopNums vs}) (p := {p}) hd {byK} {byK} a{i} {byK} {byK} (fun l a b e x xs => ⟨{key}a m cd l a e x xs, {key}b m cd l a b e x xs⟩))")
+  let k := e.mode
+  unless k == 2 || k == 4 do throw "bad grouping"
+  defs := defs ++ openEquation (key ++ "step") "(A B : Loops) (x : Nat) (s : St)" fun sym =>
+    let rhs := if sym then s!"Simplify.Fast.block f m cd A exOld{j+1} x {k} s {k}"
+      else s!"Simplify.group m cd A exOld{j+1} (x*{k}) s {k}"
+    s!"{step sym} m cd B exNew{j+1} x s = .go ({rhs})"
+  return (defs,s!"(Simplify.chunk {args} (o := {out}) (k := {k}) (r := {e.count/k}) (d := {d}) hd {byK} {byK} {byK} {byK} a{i} {byK} {byK} {byK} {byK} {byK} ({key}step m cd _ _))")
+
+private def expandText (k : Kernel.Compiled) (term : String) (parse : String → Option Node)
+    (print : Node → String) (text : String) : Except String (Kernel.Compiled × String × String) := do
+  let src := (Simplify.top k :: k.bodies).toArray
+  let mut dst := src
+  let mut edits : List (Nat × Simplify.Cert × List LoopEdit) := []
+  let mut skip := []
+  let mut lines := (text.splitOn "\n").filter (· != "")
+  for _ in [:src.size] do
+    let tag :: id :: args := words (lines.headD "") | throw "bad expansion"
+    if tag == "MAP" then break
+    let some u := id.toNat? | throw "bad expansion id"
+    let some a := src[u]? | throw "unknown body"
+    lines := lines.drop 1
+    let (body,rest) := lines.span (fun l => words l != ["O"])
+    lines := rest.drop 1
+    let nodes ← (body.filter fun l => !l.startsWith "P ").mapM fun line =>
+      match parse line with
+      | some x => pure x
+      | none => throw s!"bad expansion node: {line}"
+    if tag == "BODY" then
+      let (w,ar) ← splitState args
+      dst := dst.set! u ⟨nodes,w,ar,[],none⟩
+      skip := (u-1) :: skip
+      continue
+    unless tag == "EDIT" do throw "unknown expansion"
+    let some ids := args.mapM String.toNat? | throw "bad expansion map"
+    let t : Simplify.Cert := ⟨bare a.nodes,bare nodes,ofList ids⟩
+    let f := t.atN
+    let asks := a.requires.map fun
+      | .nonzero x d xs => Req.nonzero (f x) d (xs.map f)
+      | .ran x => .ran (f x)
+      | .ranIf c x => .ranIf (f c) (f x)
+    dst := dst.set! u ⟨nodes,a.next.map f,a.anext.map f,asks,a.stop.map f⟩
+    let mut sites := #[]
+    for _ in [:a.nodes.length] do
+      let ["SITE",i,m,n] := words (lines.headD "") | break
+      let (some i,some m,some n) := (i.toNat?,m.toNat?,n.toNat?) | throw "bad loop edit"
+      lines := lines.drop 1
+      let (ss,rest) := lines.span (·.startsWith "STATE ")
+      lines := rest
+      let states ← ss.mapM fun l => splitState ((words l).drop 1)
+      sites := sites.push (LoopEdit.mk i m n states)
+    edits := (u,t,sites.toList) :: edits
+  let some root := dst[0]? | throw "missing expanded top"
+  let bodies := dst.toList.drop 1
+  let expanded : Kernel.Compiled := ⟨root.nodes,root.next,bodies,root.requires,k.modulus⟩
+  let mut defs := "set_option Elab.async false\nset_option maxRecDepth 8192\nset_option maxHeartbeats 2000000\n\n"
+  let mut names := []
+  for (a,u) in indexed src.toList do
+    let some b := dst[u]? | throw "missing unit"
+    for (x,tag) in [(a,"Old"),(b,"New")] do
+      if tag == "New" && a == b then
+        defs := defs ++ s!"def exNew{u} := exOld{u}\n\n"
+      else
+        let stop := match x.stop with | none => "none" | some s => s!"some {s}"
+        defs := defs ++ s!"def ex{tag}{u} : Body := ⟨{list (x.nodes.map print)}, {loopNums x.next}, {loopNums x.anext}, {asksText x.requires}, {stop}⟩\n\n"
+    if u > 0 then names := names ++ [s!"exNew{u}"]
+  defs := defs ++ s!"def expanded : Adder.Kernel.Compiled := ⟨exNew0.nodes, exNew0.next, {list names}, exNew0.requires, {k.modulus}⟩\ndef skipped : List Nat := {loopNums skip}\n"
+  let mut steps := s!"  have h0 := Simplify.syncZero skipped {term}.modulus cd {term}.bodies expanded.bodies\n"
+  for u in (List.range bodies.length |>.map (·+1)) ++ [0] do
+    let level := if u == 0 then bodies.length else u-1
+    let mut pr := s!"h{level}.same (a := exOld{u}) (by decide +kernel)"
+    if u != 0 && skip.contains (u-1) then
+      pr := "by contradiction"
+    else if let some (_,t,sites) := edits.find? (·.1 == u) then
+      let ctx (c : Ctx) := s!"⟨{trie print c.graph}, {c.nodes}, .nil, 0, [], []⟩"
+      defs := defs ++ s!"def exCert{u} : Simplify.Cert := ⟨{ctx t.src},{ctx t.dst},{trie toString t.map}⟩\n"
+      let mut proof := ""
+      let mut lo : Nat := 0
+      let add (s x : String) := if s == "" then x else s!"(Simplify.Span.join {s} {x})"
+      for site in sites.map some ++ [none] do
+        let hi : Nat := (site.map (·.index)).getD t.src.nodes
+        if lo < hi then proof := add proof s!"(h.copies hd {lo} {hi} (by decide +kernel))"
+        if let some e := site then
+          let (more,p) ← siteText u t e
+          defs := defs ++ more
+          proof := add proof p
+        lo := hi+1
+      defs := defs ++ s!"theorem edit{u} (m : Nat) (cd : Call) (bs : List Body) "
+      let mut args := ""
+      for e in sites do
+        let some (.loop j ..) := Simplify.renamed t e.index | throw "bad site"
+        defs := defs ++ s!"(a{e.index} : bodyAt bs {j} = some exOld{j+1}) "
+        args := args ++ " (by decide +kernel)"
+      defs := defs ++ s!"(h : Simplify.Sync skipped (loopsBelow m cd bs {level}) (loopsBelow m cd expanded.bodies {level})) : ∀ env, Simplify.runBody m cd (loopsBelow m cd expanded.bodies {level}) env exNew{u} = Simplify.runBody m cd (loopsBelow m cd bs {level}) env exOld{u} := by\n  let _L := loopsBelow m cd expanded.bodies {level}\n  have hd : CtxOk exNew{u}.nodes exCert{u}.dst := ⟨by decide +kernel, by decide⟩\n  exact Simplify.Span.run {proof} ⟨by decide +kernel, by decide⟩ (by decide +kernel)\n\n"
+      pr := s!"edit{u} _ cd {term}.bodies{args} h{level}"
+    if u > 0 then
+      steps := steps ++ s!"  have h{u} := h{level}.add (a := exOld{u}) (b := exNew{u}) (by decide +kernel) (by decide +kernel) (fun _ => {pr})\n"
+    else
+      steps := steps ++ s!"  have eo : Simplify.top {term} = exOld0 := by decide +kernel\n  apply Simplify.soundOf cd (by decide +kernel)\n  rw [eo]\n  exact {pr} noEnv\n"
+  defs := defs ++ s!"theorem expansion (cd : Call) : expanded.outcome cd = {term}.outcome cd ∧ expanded.denote cd = {term}.denote cd := by\n{steps}\n"
+  return (expanded,defs,String.intercalate "\n" lines)
+
+private def readMap (k : Kernel.Compiled) (term : String) (parse : String → Option Node)
     (print : Node → String) (text : String) : Except String (Option Rewritten) := do
   if text.isEmpty then return none
   let mut units := #[]
@@ -806,6 +975,14 @@ def readRewrite (k : Kernel.Compiled) (term : String) (parse : String → Option
   defs := defs ++ s!"theorem rewritten (cd : Call) : intermediate.outcome cd = {term}.outcome cd ∧ intermediate.denote cd = {term}.denote cd := by\n"
   defs := defs ++ steps ++ s!"  have e : Simplify.top {term} = rwOld0 := by decide +kernel\n  apply Simplify.sound (ls := rwBound) cd (by decide +kernel) h{bodies.length}\n  rw [e]\n  exact converted0\n\n"
   return some ⟨mid,defs,mutants⟩
+
+def readRewrite (k : Kernel.Compiled) (term : String) (parse : String → Option Node)
+    (print : Node → String) (text : String) : Except String (Option Rewritten) := do
+  if !text.startsWith "EDIT " then return ← readMap k term parse print text
+  let (expanded,defs,rest) ← expandText k term parse print text
+  let some rw ← readMap expanded "expanded" parse print rest | throw "missing post-expansion map"
+  let link := s!"theorem rewritten (cd : Call) : intermediate.outcome cd = {term}.outcome cd ∧ intermediate.denote cd = {term}.denote cd :=\n  ⟨(mapped cd).1.trans (expansion cd).1, (mapped cd).2.trans (expansion cd).2⟩\n\n"
+  return some { rw with defs := defs ++ (rw.defs.replace "theorem rewritten " "theorem mapped ") ++ link }
 
 /-- `Covered` for facts `0` to `n`, proved in pieces of 400 under `name`. -/
 def coveredText (name frame src low T : String) (n : Nat) : String := Id.run do
@@ -3185,7 +3362,7 @@ def structured (μ : Nat) (k : Src) (t : Target) (codeHex irText factsText plan 
   let original := if k.read then t.kernel else s!"(up (compile {t.kernel}))"
   let rw? ← readRewrite k.full original parseNode node witness
   let k := (rw?.map fun w => Src.ofRead w.kernel).getD k
-  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] } else t
+  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "EDIT " then ["Adder.Read"] else []) } else t
   let l ← lowered μ k (fromHex codeHex) irText factsText
   let (parsed, after) ← parsePlan μ (plan.splitOn "\n")
   let fns ← parseFns μ after
