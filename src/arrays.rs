@@ -517,6 +517,12 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
             }
         }
     }
+    // Projecting a choice into scalar reads can leave its original array
+    // node unreachable. Avoid changing certificates just because a *live*
+    // choice happens to share a graph with unrelated dead scalars.
+    if !changed && !out.nodes.iter().enumerate().any(|(i, n)| !live[i] && matches!(n, FNode::AIte(..))) {
+        return None;
+    }
     let mut kept = FGraph::over(g.modulus);
     kept.tables = g.tables.clone();
     let mut moved = vec![u32::MAX; out.nodes.len()];
@@ -1562,6 +1568,14 @@ mod tests {
         // Assert
         assert!(refused.contains("below 2^32"), "{refused}");
     }
+    #[test]
+    fn tidy_only_prunes_a_choice_that_became_dead() {
+        let p = parse("W 0\nU 0\nU 1\nanew 2 1\nU 2\nanew 4 1\naite 0 3 5\nalen 6\nU 3\nO 7\n");
+        assert!(tidy(&p.graph, &[7], &[]).is_none());
+        let (_, moved, _) = tidy(&p.graph, &[3, 5], &[]).unwrap();
+        assert_eq!(moved[6], u32::MAX);
+    }
+
     #[test]
     fn a_choice_of_arrays_over_a_choice_becomes_one_under_both_tests() {
         // Arrange: a[0] set to 7 where the call's second word is below 5,

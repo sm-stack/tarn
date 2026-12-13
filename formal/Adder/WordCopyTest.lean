@@ -3,6 +3,7 @@ Two calldata words moved down by one word, with a real back edge,
 overlapping ranges and a return through the caller's continuation.
 -/
 import Adder.HeapCall
+import Adder.Reopen
 import Adder.Gen
 
 namespace Adder.Kernel.WordCopy.Test
@@ -177,4 +178,20 @@ namespace Adder.Kernel.WordCopy
 /-- info: 'Adder.Kernel.WordCopy.restore_call' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms restore_call
+end Adder.Kernel.WordCopy
+
+namespace Adder.Kernel.WordCopy
+
+/-- A zero-length payload consumes a header. The following payload moves
+    on a change of order, and its previous base is no longer valid. -/
+example (e : Env) (lo a b : Nat) :
+    (layout lo [[],[a,b]] e).base 3 = lo + 64 ∧
+    (layout lo [[a,b],[]] e).base 3 = lo + 128 ∧
+    ¬ Shape (layout lo [[a,b],[]] e) 0 [[],[a,b]] := by
+  simp [Shape,layout,withRegs,laid,layBase,caps,nth,Nat.add_assoc]
+
+/-- info: 'Adder.Kernel.WordCopy.reclaim_state' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms reclaim_state
+
 end Adder.Kernel.WordCopy
