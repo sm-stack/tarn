@@ -1,27 +1,16 @@
-B
-WV 0
-WV 1
-WV 2
-WV 3
-WV 4
-AV 0
-wsub 3 4
-wadd 1 6
-U 7f
-D 2 8
-hdata 7 9 0
-aset 5 6 10
-U 0
-AN 11
-N 0 1 2 3
-U 0
-U 2
-anew 1 0
 W 4
 W 36
+U 0
+wadd 1 2
 W 68
-XL 0 1 a 0 3 4 5 1 | 2
-aget 6 0
+U 7f
+D 4 5
+hdata 3 6 0
 U 1
-aget 6 8
-O 7 9
+wadd 1 8
+hdata 9 6 0
+U 2
+anew 11 2
+aset 12 2 7
+aset 13 8 10
+O 7 10

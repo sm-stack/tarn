@@ -1,13 +1,13 @@
-gas 683
+gas 678
 memory 6
 grows
-hash 290
+hash 288
 copy 8
-turn 144 209
-turn 282 203
+turn 143 209
+turn 280 197
 side 17 0 5
-side 44 0 13
-side 91 0 2
-side 158 0 5
+side 43 0 13
+side 90 0 2
+side 157 0 5
 side 185 0 13
-side 229 0 2
+side 227 0 2
