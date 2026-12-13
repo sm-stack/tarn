@@ -232,7 +232,10 @@ fn snapshot(g: &mut FGraph, mut a: u32) -> Option<u32> {
                 for (i, v) in writes.into_iter().rev() { copy = g.node(ASet(copy, i, v)); }
                 return Some(copy);
             }
-            ALoop(..) => {
+            // Once the sparse replay certificate would exceed its fuel,
+            // copy the entire current value, including the stores already
+            // visited. The same rule applies after a bulk calldata copy.
+            ALoop(..) | ASet(..) | ACopy(..) => {
                 let count = g.node(ALen(original));
                 let zero = g.node(Num(U256::ZERO));
                 let one = g.node(Num(U256::from(1)));
@@ -529,6 +532,26 @@ mod tests {
             let mut p = parse(&format!("{prefix}aget {a} 1\naget 3 1\nO 4 5\n"));
             detach(&mut p);
             assert_eq!(p.graph.nodes.iter().filter(|n| matches!(n, ANew(..))).count(), expected);
+        }
+    }
+
+    #[test]
+    fn long_live_versions_copy_once_without_dropping_a_store() {
+        let mut text = String::from("U 40\nU 0\nanew 0 1\nW 4\nW 36\n");
+        let mut a = 2;
+        for id in 5..38 {
+            text += &format!("aset {a} 3 4\n");
+            a = id;
+        }
+        for (old, copies) in [(37, 1), (38, 0)] {
+            let mut p = parse(&format!("{text}aset {a} 1 3\naget {old} 3\naget 38 1\nO 39 40\n"));
+            rewrite(&mut p);
+            let flat = crate::arrays::flatten(&p.graph, &p.bodies, &p.requires).unwrap();
+            assert_eq!(flat.graph.nodes.iter().filter(|n| matches!(n, MemCopy(..))).count(), copies);
+            if copies != 0 {
+                let AGet(source, _) = p.graph.nodes[p.outputs[0] as usize] else { panic!() };
+                assert!(p.graph.nodes.iter().any(|n| matches!(*n, AIte(_, src, _) if src == source)));
+            }
         }
     }
 
