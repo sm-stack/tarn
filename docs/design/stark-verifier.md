@@ -5524,6 +5524,421 @@ than once. The losing B/A ranges agree with the e-5c-2 table.
 `git diff b23f107 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
 is empty.
 
+## Loop frames, addresses and branches (e-7a, 457c543)
+
+### The bar
+
+Each entry gives mean execution gas / runtime bytes. The two Adder builds
+use the same graphs, search flags and input files. The base is `5ceff29`.
+The ratio divides the final mean by solc's mean. The three tree means fell by
+3.0–3.7%. All three still exceed their strict targets.
+
+| Kernel | solc | Before | After | Gas saved | Ratio | Target |
+|---|---:|---:|---:|---:|---:|---:|
+| Fr255 merkleK | 40,550 / 814 | 36,967 / 472 | 35,599 / 440 | 1,368 | 0.878 | <31,000 missed |
+| Goldilocks3 baseTreeK | 66,449 / 1,118 | 63,023 / 724 | 60,705 / 668 | 2,318 | 0.914 | <54,000 missed |
+| Goldilocks3 extTreeK | 78,476 / 1,163 | 77,530 / 782 | 75,197 / 726 | 2,333 | 0.958 | <66,000 missed |
+| Fr255 sortK | 36,827 / 460 | 22,444 / 501 | 22,071 / 491 | 373 | 0.599 | — |
+| Fr255 oodsK | 96,426 / 12,137 | 93,980 / 10,257 | 91,985 / 9,851 | 1,995 | 0.954 | — |
+| Fr255 selectorsK | 51,355 / 2,013 | 67,568 / 2,616 | 67,285 / 2,539 | 283 | 1.310 | — |
+
+**Two runs stopped at the group limit.** The first check and the
+waiting hash2 proof job were killed at a sampled group peak of
+5,506.61 MiB (limit 5,500). The largest individual sample was
+3,036.39 MiB (limit 5,000). Both passed in separate runs. The first
+heldout attempt exited on missing Solidity imports.
+
+The table above counts returns. The table below separates the calls
+that reverted. Each `evmrun diff` matched solc, including the revert
+bytes. The cost model matched the path of every call. Some possible
+paths were never taken. The last column counts rejected mutations,
+before and after, separately from the number of EVM calls.
+
+| Kernel | Returns | Reverts | Revert gas solc | Before | After | Mutants refused |
+|---|---:|---:|---:|---:|---:|---:|
+| merkleK | 24 | 96 | 40,045 | 36,549 | 35,197 | 150 / 150 |
+| baseTreeK | 24 | 144 | 38,061 | 34,200 | 33,034 | 158 / 159 |
+| extTreeK | 24 | 144 | 48,023 | 43,869 | 42,695 | 158 / 159 |
+| sortK | 3,100 | 0 | — | — | — | 150 / 150 |
+| oodsK | 64 | 64 | 96,334 | 93,994 | 91,999 | 169 / 168 |
+| selectorsK | 64 | 64 | 34,308 | 26,804 | 26,777 | 150 / 151 |
+
+### What changed in the compiler
+
+* **Dead loop parameters.** Starting at uses in ordinary operations,
+  stops, requirements and results, walk back through the initial and
+  next values of each slot, including edges between nested loops.
+  Project dead forwarded slots out of the physical frame. Preserve the
+  logical graph, computed results and memory effects. For merkleK the
+  inner head drops slots 7 and 8 and the outer head drops 5 and 6.
+  The inner head now needs three instructions instead of six.
+* **Byte offsets.** Share the scaled index across bases. Fold a known
+  nonzero length or index into a byte literal. Where a preceding offset
+  is available, try `off(i) + 32*k` for `off(i+k)`, removing the
+  scalar addition when the address was its only use. `nextOff_to`
+  proves the word identity including wraparound. The layer kernel
+  saves 30 gas and four bytes overall. A separate two-read probe
+  uses one shift and one displacement and rejects 22 mutants.
+  The loop entry rule does not transport an offset tag as a scalar
+  invariant. General loop-carried byte offsets and arbitrary strides
+  such as 48 and 192 remain open. A schedule may keep a second shift
+  when the unscaled increment is live.
+* **Guards.** A second candidate allows splitting a bitwise AND of
+  two bits or an OR used as a test when the right side alone needs
+  an independently bounded array read. The eager version competes
+  with it. A shared read or store does not justify a split. The
+  existing bounds pass already put the tree's sibling load after the
+  first branch, with `FORK`, `INTO` and a shared `BLOCK`. The first
+  two cheap conditions still run together. No extra saving on those
+  trees is attributable to this new candidate.
+* **Instructions.** Match commuted operands before inserting a swap,
+  preserving the modulus position. At single-use branches, consume
+  inequality by XOR, drop paired zero tests or exchange the arms
+  for a zero test. Numeric predicates elsewhere retain their exact
+  values. Two hashes of the same two words in opposite orders can
+  share a suffix with a conditional SWAP1, one pair of stores and
+  one KECCAK. The proof visits the suffix with each arm's own witness.
+  The ordered comparison is LT. No GT opcode was added.
+* **Memory.** Sibling loops start their constant tables at the same
+  address above live storage. CODECOPY fills each table on entry.
+  Tables live together within a single loop keep distinct ranges.
+  A checked two-loop probe with four and two entries takes four table
+  words, down from six. At one turn each the model falls from 299 to
+  293 gas (memory 21 to 15), both 388 bytes, with 15 mutants refused.
+  Mutable arrays retain their regions. `RegionsOk` and `newOk` rely
+  on the predecessor regions and fresh zero memory above them.
+  Reclaiming a dirty interval requires a lifetime and initialization
+  proof, including any aliases, before the checker can accept reuse.
+  There is no measured saving from mutable array coloring here.
+
+On merkleK, successive development builds with `--again 0` gave
+36,669 / 464 after frame projection, 36,449 / 446 after the first
+branch, literal and hash changes, and 35,599 / 440 after the remaining
+predicate and layout changes. These are cumulative measurements.
+The modeled inner turn went from 374 to 358 on all three trees.
+The outer turn went from 529 to 483 on Fr255 and 559 to 495 on
+Goldilocks3. These nested costs overlap.
+
+A candidate layout must fit the stack, memory and size of the old
+layout and pass the path, turn and gas comparisons when both build.
+The old schedule remains available. During development an unconditional
+split changed sort-unique unfavorably. Keeping the eager candidate
+restored the original bytes. A run of `evmrun diff … each` comparing
+old and new directly found 26,318 cheaper and zero dearer calls out
+of 67,315 (3,812 above and 63,503 in the array suite excluding the two
+ROM rows). The remaining calls tied. This tests the samples only.
+
+### Array programs
+
+Each row includes reverts in the mean. The inputs column gives total
+calls / reverts. The last column subtracts the old mean from the new one.
+Identical displayed means can hide small per-call differences.
+
+| Artifact and corpus | Inputs | solc gas / B | Before gas / B | After gas / B | Change |
+|---|---:|---:|---:|---:|---:|
+| window | 5000 / 0 | 1167 / 287 | 242 / 73 | 224 / 64 | -18 |
+| sort-unique sort | 5001 / 1 | 34744 / 839 | 11280 / 433 | 11280 / 433 | 0 |
+| sort-unique words | 5001 / 1 | 28396 / 839 | 9053 / 433 | 9053 / 433 | 0 |
+| layer | 5001 / 1 | 5918 / 604 | 1082 / 162 | 1052 / 158 | -30 |
+| batch-inv | 5001 / 1 | 45591 / 812 | 28894 / 492 | 28894 / 492 | 0 |
+| run-max words | 5001 / 1 | 5134 / 549 | 1170 / 172 | 1170 / 172 | 0 |
+| run-max sort | 5001 / 1 | 6745 / 549 | 1687 / 172 | 1687 / 172 | 0 |
+| pack-runs sort | 5001 / 2143 | 9245 / 758 | 2270 / 192 | 2269 / 192 | -1 |
+| pack-runs words | 5001 / 3020 | 6397 / 758 | 1568 / 192 | 1568 / 192 | 0 |
+| distribute | 3004 / 177 | 11397 / 390 | 3569 / 192 | 3569 / 192 | 0 |
+| scan-rows | 3123 / 2520 | 1074 / 438 | 528 / 248 | 463 / 223 | -65 |
+| digest | 4152 / 0 | 508 / 190 | 105 / 22 | 105 / 22 | 0 |
+| tagged | 4152 / 0 | 1401 / 319 | 509 / 134 | 503 / 129 | -6 |
+| odd-totals | 1000 / 0 | 5821 / 545 | 3028 / 334 | 3028 / 334 | 0 |
+| filter-pair | 1064 / 0 | 26031 / 684 | 25951 / 879 | 25951 / 879 | 0 |
+| scaled | 1000 / 136 | 1818 / 450 | 584 / 147 | 580 / 145 | -4 |
+| buckets | 1000 / 100 | 5226 / 398 | 1705 / 147 | 1644 / 142 | -61 |
+| tariff | 5000 / 0 | 438 / 223 | 93 / 52 | 93 / 52 | 0 |
+| score | 5144 / 0 | 704 / 301 | 507 / 140 | 507 / 140 | 0 |
+
+The original array proofs were replayed against the final library,
+including all 16 guarded axiom reports. They rejected 1,452 mutants.
+The new suite rejected 1,444. Seven layouts changed, including
+pack-runs where one corpus has an unchanged rounded mean. The other
+nine artifacts are byte-identical.
+
+### Examples
+
+The Merkle baselines are Solady and OpenZeppelin (OZ) for full paths,
+Pair for two inputs, and Indexed for the last three rows. All five
+Merkle bytecode theorems use only `[propext, Quot.sound]`, with 101
+refused mutants across their generated tests.
+
+| Program and inputs | Calls / reverts | solc gas / B | Before gas / B | After gas / B |
+|---|---:|---:|---:|---:|
+| verify, Solady | 5000 / 0 | 2817 / 186 | 2194 / 247 | 2194 / 247 |
+| verify, OZ | 5000 / 0 | 3693 / 195 | 2194 / 247 | 2194 / 247 |
+| verify-checked, Solady | 5000 / 0 | 2817 / 186 | 2355 / 333 | 2355 / 333 |
+| verify-checked, malformed, Solady | 10000 / 6665 | 1057 / 186 | 858 / 333 | 858 / 333 |
+| verify-checked, malformed, OZ | 10000 / 6665 | 1351 / 195 | 858 / 333 | 858 / 333 |
+| verify-checked, value, Solady | 5000 / 5000 | 95 / 186 | 33 / 333 | 33 / 333 |
+| pair | 5000 / 0 | 246 / 102 | 110 / 30 | 110 / 30 |
+| verify-at | 5000 / 0 | 5166 / 357 | 2348 / 274 | 2348 / 274 |
+| step-at | 5000 / 0 | 268 / 357 | 113 / 33 | 113 / 33 |
+| step-at, cap 4 | 5000 / 0 | 268 / 357 | 113 / 33 | 113 / 33 |
+| hash2, raw flat | 5000 / 0 | 28235 / 4334 | 12881 / 6350 | 12881 / 6350 |
+| hash2, raw loop | 5000 / 0 | 28235 / 4334 | 17246 / 3863 | 17246 / 3863 |
+| hash2, Lean flat | 5000 / 0 | 28235 / 4334 | 12926 / 6351 | 12926 / 6351 |
+| hash2, Lean loop | 5000 / 0 | 28235 / 4334 | 17642 / 3872 | 17642 / 3872 |
+| sponge, cap 8 | 5000 / 2486 | 20487 / 4514 | 9996 / 6533 | 9996 / 6533 |
+| sponge, unrestricted | 500 / 500 | 2034 / 4514 | 77 / 6533 | 77 / 6533 |
+
+The raw hash2 benchmark in examples/poseidon2 uses
+`adder evm out/hash2.graph "$D/$R" hash2 --slack 2 --beam 32`.
+It has a Rust lift check and an EVM comparison. For a Lean theorem
+I exported a local `plain_kernel` over the example's permutation
+and constants. It returns the first lane after starting with
+`(felt (cd 0), felt (cd 32), 0, 0x20000000000000000)`.
+The command `adder lean HashPair.graph "$R" HashPair --slack 2 --beam 32 --again 0`
+gives different bytes from the raw benchmark. Both Lean layouts
+passed the source theorem with `[propext, Quot.sound]`, the code and
+fact tamper tests, and `evmrun diff baseline/out-r500/Harness.sol/Hash2Harness.json "$hex" 2 5000`.
+Before and after bytes matched within each of the four rows.
+
+The remaining losses in `make check` are listed below. The comparison
+column follows each Makefile's A argument, including the direct Merkle
+implementation for tests/do and the caller contracts for some SPHINCS
+cases. The B artifacts and wrappers in these rows are identical on
+both revisions. Sizes refer to the entry code of the comparison.
+
+| B and corpus | Calls / reverts | Comparison gas / B | B gas / B, both builds | B/A |
+|---|---:|---:|---:|---:|
+| babyjubjub key | 6000 / 0 | 670 / 901 | 739 / 305 | 1.102 |
+| exp64 Asks wrapper | 5512 / 340 | 6947 / 5485 | 8430 / 309 | 1.213 |
+| SPHINCS known | 6 / 0 | 74387 / 12395 | 76913 / 3850 | 1.034 |
+| SPHINCS forged | 8 / 0 | 53199 / 12395 | 80276 / 3850 | 1.509 |
+| SPHINCS refused | 24 / 20 | 12653 / 12395 | 13007 / 3850 | 1.028 |
+| SPHINCS signed | 200 / 0 | 74366 / 12395 | 76920 / 3850 | 1.034 |
+| SPHINCS changed | 4800 / 0 | 54688 / 12395 | 80310 / 3850 | 1.469 |
+| SPHINCS three bytes | 1 / 1 | 47 / 12395 | 53 / 3850 | 1.128 |
+| SPHINCS caller known | 6 / 0 | 79269 / 345 | 81795 / 345 | 1.032 |
+| SPHINCS caller forged | 8 / 0 | 58081 / 345 | 85158 / 345 | 1.466 |
+| SPHINCS caller refused | 24 / 20 | 15288 / 345 | 15677 / 345 | 1.025 |
+| SPHINCS caller signed | 200 / 0 | 79248 / 345 | 81802 / 345 | 1.032 |
+| SPHINCS caller changed | 4800 / 0 | 59570 / 345 | 85192 / 345 | 1.430 |
+| Starknet column with value | 2000 / 2000 | 45 / 19293 | 61 / 19122 | 1.356 |
+| tests/do verify | 5000 / 0 | 2194 / 247 | 2496 / 96 | 1.138 |
+| tests/do verify-at | 5000 / 0 | 2348 / 274 | 2669 / 103 | 1.137 |
+
+### Proof scope and reproduction
+
+The six source theorems state `Runs` for the exact emitted code and the
+outcome of each original Lean function on an arbitrary call. Both builds
+report only `[propext, Quot.sound]`. The final build refuses 937 mutants
+across the six kernels. The checker still sees the original logical loop
+state. `ArrLoop.lean` proves the new local offset and control-flow steps
+from the EVM semantics. `GenArr.lean` emits the proofs and checks the
+mutants. The generator distinguishes literal byte sizes from coincident
+spill addresses and uses the equality of lengths when one allocation
+uses another's length. Two development proofs exposed those cases in
+baseTreeK and oodsK. Both kernels passed after the fixes.
+
+These proofs cover source-to-bytecode behavior under the project's EVM
+model. They leave the gas accounting, equivalence to Solidity, real
+Keccak implementation, protocol security and end-to-end verifier outside
+the theorem. A rejected mutant tests a particular check. The mutation
+set varies with the instructions and proof steps that survive.
+
+The following Bash commands use the local probe directory. Its `watch.pl`
+samples process groups and descendants with `ps` every 80 ms, including
+overlapping watched commands in this worktree. The limits are 5,000 MiB
+per process and 5,500 MiB combined. All probe outputs are local. The
+sibling files are inputs only.
+
+```bash
+export LEAN_NUM_THREADS=2 CHECK_JOBS=1 RERUN_JOBS=2
+export D=/tmp/adder-dx/e7a
+export H=/Users/smstack/conductor/workspaces/adder/port-au-prince/.context/heldout
+export S="$H/stark128"
+watch_run() { perl "$D/watch.pl" "$@"; }
+
+# On the baseline, with the release compiler saved as $D/base
+watch_run build bash -ec 'make build; cp target/release/adder "$D/base"; make lean'
+watch_run base-build bash "$D/run" build before
+watch_run base-gas bash "$D/run" gas before
+watch_run base-src bash "$D/run" src before
+watch_run base-proof bash "$D/run" proof before
+
+# On 457c543
+watch_run build5 make build
+watch_run lib8 bash -ec 'cd formal && lake build Adder.GenArr'
+watch_run after-build bash "$D/run" build after
+watch_run after-gas bash "$D/run" gas after
+watch_run verified bash "$D/runfix" proof after
+watch_run proofs3 make -C tests/array proofs
+watch_run arr-gas bash "$D/array-gas"
+watch_run each bash "$D/each"
+watch_run hashbench bash "$D/hashbench"
+watch_run paircheck bash "$D/paircheck"
+# Resume from the saved hash2 layouts after the group stop
+watch_run pairresume bash "$D/pairresume"
+watch_run stride2 bash "$D/stride-test"
+watch_run pairproof2 bash "$D/pairproof"
+```
+
+The final six proofs used `runfix`, the same driver with the independently
+built copies of ArrLoop and GenArr first on LEAN_PATH. Both files match
+the committed sources. For reproduction with the modules built in the worktree,
+use `watch_run verified bash "$D/run" proof after`. The driver uses the following commands
+from `$D`. Set `A` to the saved or current compiler, `E` to the release
+evmrun, `L` to Lean 4.33.0 and `R` to `before` or `after`. Run this
+body under the same watcher as the driver.
+
+```bash
+ROOT=$PWD
+export LEAN_PATH="$ROOT/formal/.lake/build/lib/lean:$D:$S/v2/out:$S/goldilocks3/out:$ROOT/examples/sphincs/spec/.lake/build/lib/lean"
+cd "$D"
+mkdir -p "$R"
+for id in v2-merkleK goldilocks3-baseTreeK goldilocks3-extTreeK v2-sortK v2-selectorsK v2-oodsK; do
+  k=${id#*-}
+  src=$S/e5c
+  flags='--places 22 --beam 8 --shapes 0 --again 1 --swap 8'
+  case $k in
+    sortK) flags='--shapes 0 --beam 3 --again 0 --swap 6' ;;
+    selectorsK|oodsK) src=$S/e5e; flags='--shapes 0 --beam 3 --again 0 --swap 6 --places 16' ;;
+  esac
+  b=$src/out/$id
+  f=$R/$id
+  "$A" lean "$b.graph" "$R" "$id" $flags
+  if [[ $k == sortK ]]; then
+    args="17 3000 $(cast sig 'sort(uint256[17])' | cut -c3-) in:$src/out/seq.txt"
+    "$E" diff "$src/baseline/out-r500/Fixed.sol/Sort.json" "$f.hex" $args
+    "$E" cost "$f.hex" "$f.gas" $args path:any
+  else
+    for s in ok bad; do
+      data=$b.$s.txt
+      if [[ $src == "$S/e5e" ]]; then data=$src/out/$k$s.txt; fi
+      "$E" diff "$b.sol.hex" "$f.hex" 0 0 00000000 in:"$data"
+    done
+    if [[ $src == "$S/e5e" ]]; then cp "$src/out/${k}all.txt" "$f.txt"
+    else cat "$b".{ok,bad}.txt >"$f.txt"; fi
+    "$E" cost "$f.hex" "$f.gas" 0 0 00000000 in:"$f.txt" path:any
+  fi
+  cp "$src/"{$k,Gen$k,${k}Check}.lean .
+  "$L" -o "$k.olean" "$k.lean"
+  "$L" --run Gen$k.lean structured ${k}Artifact "$f".{hex,facts,plan,low} ${k}Artifact.lean
+  "$L" -o ${k}Artifact.olean ${k}Artifact.lean
+  "$L" ${k}Check.lean
+  "$L" --run Gen$k.lean tamper ${k}Tamper ${k}Artifact "$f".{hex,facts,plan,low} ${k}Tamper.lean
+  "$L" ${k}Tamper.lean
+  grep -c '^/-! Refused:' ${k}Tamper.lean
+done
+```
+
+For the array rows run `make -C tests/array diff nested slices workspace scoped rom`.
+For the example rows use `make -C examples/merkle diff` and
+`make -C examples/poseidon2 diff`. Replay the printed `evmrun diff`
+commands using the corresponding files from `git archive 5ceff29 tests examples`
+for the old bytes. For comparisons between compiler versions substitute
+the original hex file for the Solidity argument and append `each`.
+
+### Resource limits and final regression
+
+All RSS numbers are sampled MiB. The process column gives the largest
+individual RSS observed during that command, including overlapping
+watched jobs. The group column includes the other watched jobs in
+Belgrade, excluding Track 1. The first check reached 17 of 18 directories.
+Two Starknet modules built together under Lake while the loaded hash2
+generator was waiting. Both watched groups exited 137. Building the
+modules individually and running the rest in sequence avoided another
+collision. The first heldout run exited 2 because the local copy lacked
+Solidity imports. Copying `sort`, `stwo/src-repo/src` and
+`stwo/verify/unit/src` from the sibling fixed the missing paths.
+
+| Command or probe | Outcome | Seconds | Process MiB | Group MiB |
+|---|---|---:|---:|---:|
+| Six baseline layouts | passed | 94.68 | 1878.16 | 1884.89 |
+| Six baseline EVM comparisons and costs | passed | 2.94 | 9.53 | 16.88 |
+| Six baseline proofs and tamper tests | passed | 108.96 | 2858.17 | 2864.88 |
+| Six final layouts | passed | 188.93 | 2248.88 | 3563.84 |
+| Six final EVM comparisons and costs | passed | 2.76 | 34.25 | 57.11 |
+| Six final proofs and tamper tests | passed | 111.01 | 2867.70 | 5122.84 |
+| Original array proofs and mutants | passed | 58.88 | 1789.97 | 3783.48 |
+| Per-call gas comparison | passed | 6.14 | 1359.38 | 1499.11 |
+| Raw hash2 builds and comparisons | passed | 243.89 | 2769.12 | 5120.20 |
+| `make test` | 147 passed | 20.14 | 586.36 | 696.27 |
+| First check | killed | 822.54 | 2867.70 | 5506.61 |
+| Lean hash2 builds and waiting generator | killed | 627.29 | 2860.56 | 5506.52 |
+| Lean hash2 proofs resumed | passed | 77.44 | 2360.33 | 2367.00 |
+| Serial Starknet builds | passed | 135.58 | 2546.22 | 2614.44 |
+| First heldout | missing imports | 2.58 | 1288.12 | 1356.30 |
+| `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2` | byte-identical | 905.16 | 2207.31 | 2607.02 |
+| `make check CHECK_JOBS=1 LEAN_NUM_THREADS=2` | 18 passed | 301.05 | 2749.75 | 2803.38 |
+| `make heldout LEAN_NUM_THREADS=2` | 6 passed | 161.73 | 3036.39 | 3115.94 |
+
+The check completed 818,592 comparisons including 138,387 reverts.
+The held-out packages completed 60,826 including 10,809 reverts.
+A single input can contribute to more than one comparison. The
+artifact rebuild followed commit `457c543`. The only files changed
+under formal are ArrLoop and GenArr. The trusted-file diff and
+the search for added proof escapes both returned no lines.
+
+The local held-out directory contains copies of the six Makefile
+packages and their Solidity dependencies. The two SPHINCS packages
+exercise different build targets. The row1 root imports only the
+source module. Its EVM comparisons do not imply a new bytecode
+proof. The stark128 probes ran separately as above.
+
+```bash
+mkdir -p .context/heldout
+for name in arrays draw imt-do rpow sphincs-plain-row1 sphincs-plain; do
+  rsync -a --exclude=.lake --exclude=.git "$H/$name" .context/heldout/
+done
+mkdir -p .context/heldout/stwo/{src-repo,verify/unit}
+rsync -aL "$H/sort" .context/heldout/
+for k in stwo/src-repo stwo/verify/unit; do
+  rsync -aL "$H/$k/src" ".context/heldout/$k/"
+done
+watch_run final-test make test
+watch_run netwarm bash "$D/warm" examples/starknet
+watch_run rerun make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2
+watch_run final-check make check CHECK_JOBS=1 LEAN_NUM_THREADS=2
+watch_run heldout2 make heldout LEAN_NUM_THREADS=2
+awk '/inputs agree,/{n+=$1;r+=$4} END{print n,r}' target/check/*.log
+awk '/inputs agree,/{n+=$1;r+=$4} END{print n,r}' "$D/heldout2.log"
+git diff 5ceff29 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean
+git diff -U0 5ceff29 HEAD -- '*.lean' | grep -E '^\+.*\b(sorry|axiom|native_decide)\b'
+```
+
+### Held-out regression inputs
+
+These rows use the supplied artifacts unchanged. Gas and size
+describe the existing programs on both revisions. The table records
+the actual comparison made by `make heldout`.
+
+| Artifact and corpus | Calls / reverts | Baseline gas / B | Adder gas / B | Ratio |
+|---|---:|---:|---:|---:|
+| sort, sort | 5001 / 1 | 32541 / 770 | 11280 / 433 | 0.347 |
+| sort, words | 5001 / 1 | 26095 / 770 | 9053 / 433 | 0.347 |
+| m31, nonzero | 5000 / 0 | 3704 / 1167 | 2706 / 580 | 0.731 |
+| m31, zero | 120 / 120 | 1245 / 1167 | 546 / 580 | 0.438 |
+| m31, words | 5001 / 3210 | 2885 / 1167 | 1703 / 580 | 0.590 |
+| cm31, nonzero | 5000 / 0 | 5952 / 1167 | 5905 / 899 | 0.992 |
+| cm31, zero | 120 / 120 | 1700 / 1167 | 1034 / 899 | 0.608 |
+| cm31, words | 5001 / 3210 | 4339 / 1167 | 3468 / 899 | 0.799 |
+| q19 | 1500 / 0 | 59436 / 914 | 22257 / 717 | 0.374 |
+| q22 | 1500 / 0 | 75142 / 914 | 27180 / 717 | 0.362 |
+| q31 | 1500 / 0 | 131166 / 914 | 44351 / 717 | 0.338 |
+| qany | 1000 / 0 | 76662 / 914 | 26768 / 717 | 0.349 |
+| draw | 5006 / 0 | 785 / 389 | 662 / 385 | 0.843 |
+| imt-do | 5000 / 3041 | 195246 / 986 | 93113 / 13583 | 0.477 |
+| rpow | 5000 / 1066 | 3274 / 208 | 3554 / 224 | 1.086 |
+| sphincs-plain-row1, known | 6 / 0 | 74387 / 12395 | 89480 / 5559 | 1.203 |
+| sphincs-plain-row1, forged | 8 / 0 | 53199 / 12395 | 92756 / 5559 | 1.744 |
+| sphincs-plain-row1, refused | 24 / 20 | 12653 / 12395 | 15094 / 5559 | 1.193 |
+| sphincs-plain-row1, signed | 200 / 0 | 74366 / 12395 | 89471 / 5559 | 1.203 |
+| sphincs-plain-row1, changed | 4800 / 0 | 54688 / 12395 | 92730 / 5559 | 1.696 |
+| sphincs-plain, known | 6 / 0 | 74387 / 12395 | 88520 / 5459 | 1.190 |
+| sphincs-plain, forged | 8 / 0 | 53199 / 12395 | 91796 / 5459 | 1.726 |
+| sphincs-plain, refused | 24 / 20 | 12653 / 12395 | 14934 / 5459 | 1.180 |
+| sphincs-plain, signed | 200 / 0 | 74366 / 12395 | 88511 / 5459 | 1.190 |
+| sphincs-plain, changed | 4800 / 0 | 54688 / 12395 | 91770 / 5459 | 1.678 |
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
