@@ -3825,8 +3825,8 @@ def countOf (c : Name) : MetaM (Option Nat) := do
 /-- For each function marked `plain_fn` that `name` reaches and that loops
     a count given it: which argument that is, and the most it is at every
     place the function is called, where each has a bound and none is past
-    `uptoMost`. -/
-def countBounds (name : Name) : MetaM (NameMap (Nat × Nat)) := do
+    `limit`. -/
+def countBounds (name : Name) (limit : Nat := uptoMost) : MetaM (NameMap (Nat × Nat)) := do
   let all ← reached name
   let mut counts : NameMap Nat := {}
   for c in all do
@@ -3850,7 +3850,7 @@ def countBounds (name : Name) : MetaM (NameMap (Nat × Nat)) := do
   let mut out : NameMap (Nat × Nat) := {}
   for (g, most) in (← found.get).toList do
     if let (some n, some i) := (most, counts.find? g) then
-      if 1 ≤ n && n ≤ uptoMost then out := out.insert g (i, n)
+      if 1 ≤ n && n ≤ limit then out := out.insert g (i, n)
   return out
 
 /-- `g`, whose argument `i` is the count of a loop, by cases of it from 0
@@ -3919,10 +3919,11 @@ partial def upto (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Optio
     stating `name`: whether there is one. Nothing where no function is
     such. `less` takes each bound that much smaller than it is found, to
     show that a bound too small is refused: the theorem that the function
-    by cases is the function then has no proof. -/
-def uptoForm (name : Name) (less : Nat := 0) : CommandElabM Bool := do
+    by cases is the function then has no proof. Raise `limit` explicitly for
+    larger tables when the extra proof and layout work is worthwhile. -/
+def uptoForm (name : Name) (less : Nat := 0) (limit : Nat := uptoMost) : CommandElabM Bool := do
   let base := (← (counted name).run' {}).getD name
-  let bounds ← liftTermElabM <| countBounds base
+  let bounds ← liftTermElabM <| countBounds base limit
   if bounds.isEmpty then return false
   let saved ← get
   for (g, i, n) in bounds.toList do uptoCases g i (n - less)

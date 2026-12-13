@@ -690,6 +690,108 @@ struct At {
     cost: u32,
 }
 
+/// Stage the leading arguments of a wide call before computing the rest.
+/// Rename the staged slots so the scheduler knows each is consumed once,
+/// even when the caller also needs the original after the call. Never
+/// move a memory read or cross an earlier call.
+fn stage_calls(ops: &[Op], counts: &mut Vec<u32>) -> Option<Vec<Op>> {
+    let mut trial = Vec::new();
+    let mut start = 0;
+    let original = counts.len();
+    // Only the interior of a series. The first and last calls often
+    // share setup and cleanup with the enclosing segment.
+    let last = ops.iter().rposition(|op| op.call.is_some())?;
+    for (i, call) in ops.iter().enumerate().filter(|(_, op)| op.call.is_some()) {
+        let mut next = call.clone();
+        let chunk = &ops[start..i];
+        let mut rotate = 0;
+        if start > 0 && i < last && call.req.len() > 4 && call.req[0] & IMM != 0
+            && call.places.iter().all(Option::is_none)
+        {
+            let earliest = |v: u32| chunk.iter().position(|op| op.result == Some(v));
+            let prefix = call.req.iter().take_while(|&&v| earliest(v).is_none()).count();
+            if prefix < call.req.len() {
+                // Two independent expressions emitted in reverse argument
+                // order can trade places, avoiding the final SWAP1.
+                if let [a, b] = call.req[prefix..] {
+                    if let Some(k) = earliest(b) {
+                        let pure = |op: &Op| op.result.is_some() && op.more.is_empty()
+                            && op.places.iter().all(Option::is_none)
+                            && matches!(op.tail.as_slice(), [0x01..=0x0b | 0x10..=0x1d | 0x35 | 0x36]);
+                        if earliest(a) == chunk.len().checked_sub(1) && chunk.iter().all(pure)
+                            && chunk[k + 1..].iter().flat_map(Op::values).all(|v| earliest(v).is_none_or(|j| j > k))
+                        {
+                            rotate = k + 1;
+                        }
+                    }
+                }
+                for r in &mut next.req[..prefix] {
+                    let id = counts.len() as u32;
+                    counts.push(1);
+                    let (req, imms) = if *r & IMM != 0 {
+                        (vec![IMM], vec![call.imms[(*r & !IMM) as usize]])
+                    } else {
+                        (vec![*r], Vec::new())
+                    };
+                    trial.push(Op { req, imms, commutes: false, result: Some(id), tail: vec![], gas: 0,
+                        wit: None, places: vec![], more: vec![], call: None });
+                    *r = id;
+                }
+            }
+        }
+        trial.extend_from_slice(&chunk[rotate..]);
+        trial.extend_from_slice(&chunk[..rotate]);
+        trial.push(next);
+        start = i + 1;
+    }
+    trial.extend_from_slice(&ops[start..]);
+    (counts.len() > original).then_some(trial)
+}
+
+/// Merge straight switch arms when each smaller arm is an instruction-aligned
+/// suffix of the next. Keep a separate path witness for each table entry.
+/// No branches, position reads, or relocations may move with a suffix.
+fn cascade_arms(code: &[u8], targets: &[usize], fixups: &[(usize, usize)], join: usize, plan: &mut [String]) -> Option<Vec<Vec<u8>>> {
+    let depth = targets.len().checked_sub(1)?;
+    if fixups.len() != depth || plan.len() != targets.len() * 2 {
+        return None;
+    }
+    let mut arms = Vec::new();
+    let mut previous: &[u8] = &[];
+    let mut updated = Vec::new();
+    for (j, &start) in targets.iter().enumerate() {
+        let mut end = code.len();
+        if j < depth {
+            end = targets[j + 1].checked_sub(4)?;
+            if fixups[j] != (end + 1, join) || code.get(end..end + 4)? != [0x61, 0, 0, 0x56] {
+                return None;
+            }
+        }
+        let body = code.get(start..end)?.strip_prefix(&[0x5b])?;
+        let prefix = body.strip_suffix(previous)?;
+        let mut pc = 0;
+        while pc < prefix.len() {
+            pc += match prefix[pc] {
+                0x01..=0x0b | 0x10..=0x1d | 0x20 | 0x35 | 0x36 | 0x50..=0x53 | 0x5f | 0x80..=0x9f => 1,
+                op @ 0x60..=0x7f => (op - 0x5f) as usize + 1,
+                _ => return None,
+            };
+        }
+        if pc != prefix.len() || plan[2 * j] != format!("CASE {j}") {
+            return None;
+        }
+        let (count, wit) = plan[2 * j + 1].strip_prefix("SEG ")?.split_once(" : ")?;
+        let steps = count.parse::<usize>().ok()?.checked_sub(if j < depth { 2 } else { 0 })? + j;
+        updated.push(format!("SEG {steps} : {wit}"));
+        arms.push(prefix.to_vec());
+        previous = body;
+    }
+    for (i, line) in updated.into_iter().enumerate() {
+        plan[2 * i + 1] = line;
+    }
+    Some(arms)
+}
+
 struct Emitter<'a> {
     low: &'a Lowered,
     opt: &'a Options,
@@ -1382,6 +1484,15 @@ impl<'a> Emitter<'a> {
                     let trial = Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
                     if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
+                    }
+                }
+            }
+            if opt.cascade && start.mem.is_empty() && ops.iter().any(|o| o.call.is_some()) {
+                let mut counts = need.clone();
+                if let Some(trial) = stage_calls(ops, &mut counts) {
+                    let search = Options { places: 0, pressure: false, ..*opt };
+                    if let Ok(states) = run_with(&trial, vec![start.clone()], &mut counts, self.p, &search, tidy) {
+                        candidates.extend(states.into_iter().filter(|s| s.stack.iter().all(|&v| (v as usize) < need.len()) && s.mem.is_empty()));
                     }
                 }
             }
@@ -2412,6 +2523,22 @@ impl<'a> Emitter<'a> {
         Ok(At { stack, cost })
     }
 
+    /// With two opposite choices on their last reads, either the current
+    /// layout or one SWAP must realize the joint result. Return the two
+    /// stack indices in taken order. Each input must have a unique slot.
+    fn exchange(&self, chosen: &[(usize, u32, u32)], stack: &[u32], need: &[u32]) -> Option<(usize, usize)> {
+        let &[(_, a, b), (_, x, y)] = chosen else { return None };
+        if a == b || (a, b) != (y, x) || self.number(a) || self.number(b)
+            || need[a as usize] != 2 || need[b as usize] != 2 || !self.mem.is_empty()
+            || stack.iter().enumerate().any(|(i, &v)| stack[..i].contains(&v))
+        {
+            return None;
+        }
+        let i = stack.iter().position(|&v| v == a)?;
+        let j = stack.iter().position(|&v| v == b)?;
+        (i.max(j) + 1 == stack.len() && i.abs_diff(j) <= 16).then_some((i, j))
+    }
+
     /// The branch `id`, after the operations `pending`: the side not taken
     /// falls through, and each side ends where `join` says, with `tail`
     /// run after its own value has the branch's name. One side of the two
@@ -2426,6 +2553,16 @@ impl<'a> Emitter<'a> {
         let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
         pending.extend(self.ops[id].iter().cloned());
         let (taken, other) = self.arms[&id];
+        // Sink an independent bit test to its consumer. The condition
+        // is then already on top when the conditional jump needs it.
+        if self.opt.cascade && self.members[&id].len() == 2 {
+            if let Some(i) = pending.iter().rposition(|op| op.result == Some(c) && op.tail == [0x16]) {
+                if pending[i + 1..].iter().all(|op| op.call.is_none() && !op.values().any(|v| v == c)) {
+                    let test = pending.remove(i);
+                    pending.push(test);
+                }
+            }
+        }
         let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
         let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip);
         if !xor { pending.extend(self.branch_ops(test, need)); }
@@ -2479,6 +2616,34 @@ impl<'a> Emitter<'a> {
         let ends = |e: &Self, went: bool| chosen.iter().flat_map(|&(choice, x, y)| e.arm_end(choice, if went { x } else { y })).chain(tail.iter().cloned()).collect::<Vec<Op>>();
         let (heavy, light) = (self.weight(other), self.weight(taken));
         let apart = entered.is_none() && if self.opt.fall_cheap { heavy < light } else { heavy > light };
+        // Two opposite choices on values already on the stack are just
+        // a conditional exchange. Let the true path keep the incoming
+        // layout. The false path executes one SWAP before the join.
+        if self.opt.cascade && falls && !flip && second.is_none() && join.into.is_none() && join.meet.is_none()
+            && inside.is_empty() && tail.is_empty() && chosen.len() == 2 && self.members[&id].len() == 2
+            && [taken, other].iter().all(|side| !self.asks.contains_key(side) && !self.order.iter().any(|&i| self.region[i] == *side))
+        {
+            if let Some((i, j)) = self.exchange(&chosen, &at.stack, need) {
+                let (p, a, b) = chosen[0];
+                let q = chosen[1].0;
+                let mut stack = at.stack;
+                stack[i] = p as u32;
+                stack[j] = q as u32;
+                join.meet = Some(stack);
+                join.after = need.clone();
+                join.after[a as usize] = 0;
+                join.after[b as usize] = 0;
+                join.costs.extend([at.cost + 16, at.cost + 13]);
+                self.marks[mark].1 = Mark::Side(3, 0);
+                self.trace.last_mut().unwrap().push(Step::Fork { test: c, less: (3, 0), taken: vec![], other: vec![] });
+                self.code.push(0x8f + i.abs_diff(j) as u8);
+                // Both labels name the JUMPDEST placed by steps_of.
+                self.fixups.last_mut().unwrap().1 = join.label;
+                self.plan.extend(["ELSE".into(), "SEG 1 : ".into(), "THEN".into(), "SEG 0 : ".into(),
+                    format!("JOIN {} {}", self.position[p], self.position[q])]);
+                return Ok(());
+            }
+        }
         let entry = at.cost + 14 - flip as u32;
         let waits = second.map(|inner| join.into.replace(Into { inner, reads: in_taken.clone(), came: None }));
 
@@ -2976,6 +3141,9 @@ impl<'a> Emitter<'a> {
         let mut targets = vec![0usize; sides.len()];
         // What each side costs at most, to where the sides meet.
         let mut most = vec![0u32; sides.len()];
+        let (fix, plan, placed, costs) = (self.fixups.len(), self.plan.len(), self.placed.len(), join.costs.len());
+        let metadata = |e: &Self| (e.marks.len(), e.calls.len(), e.ways.len(), e.loops_at.len(), e.apart.len());
+        let before = metadata(self);
         for (nth, &j) in order.iter().enumerate() {
             let from = join.costs.len();
             self.plan.push(format!("CASE {j}"));
@@ -3021,6 +3189,31 @@ impl<'a> Emitter<'a> {
             }
             most[j] = join.costs[from..].iter().copied().max().expect("a side has a way through");
         }
+        // An unrestricted BYTE table has a zero displacement for its
+        // default. Put that (longest) case first and fall through shorter
+        // suffixes. Every path still starts at its own JUMPDEST.
+        let mut folded = false;
+        if self.opt.cascade && falls && first.is_none() && !direct.contains(&true)
+            && self.placed.len() == placed + sides.len() && join.costs.len() == costs + sides.len()
+            && metadata(self) == before
+        {
+            if let Some(arms) = cascade_arms(&self.code, &targets, &self.fixups[fix..], join.label, &mut self.plan[plan..]) {
+                self.fixups.truncate(fix);
+                self.code.truncate(targets[0]);
+                self.placed.truncate(placed);
+                for j in (0..=depth).rev() {
+                    targets[j] = self.code.len();
+                    self.labels[labels[j]] = self.base + targets[j];
+                    self.placed.push((labels[j], targets[j]));
+                    self.code.push(0x5b);
+                    self.code.extend(&arms[j]);
+                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 };
+                    join.costs[costs + j] = most[j];
+                }
+                self.code[base_at + 2] = 0x01;
+                folded = true;
+            }
+        }
         let top = most.iter().copied().max().expect("a chain has sides");
         let ways = (0..sides.len()).map(|j| (if direct[j] { join.label } else { labels[j] }, top - most[j])).collect();
         self.marks.push((jump_at, Mark::Ways(ways)));
@@ -3049,7 +3242,7 @@ impl<'a> Emitter<'a> {
         self.fixups.push((base_at, labels[depth]));
         for &(_, value, _) in &switch.links {
             let side = switch.links.iter().position(|link| link.1 == value).expect("a test of the chain");
-            let apart = if first.is_some() { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
+            let apart = if folded || first.is_some() { targets[side].checked_sub(targets[depth]) } else { targets[depth].checked_sub(targets[side]) };
             let Some(Ok(offset)) = apart.map(u8::try_from) else {
                 return Err("the sides of a chain of tests lie too far apart for a table of bytes".into());
             };
@@ -3896,7 +4089,7 @@ fn needed_order(low: &Lowered) -> Option<Vec<usize>> {
 /// branch: the same word at the same place in hashes on more than one side
 /// of its branches, a word that is there from the start, and bytes no
 /// other part's store runs over. Each with the offset its word is stored at.
-fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize]) -> Vec<(u32, usize)> {
+fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize], cascade: bool) -> Vec<(u32, usize)> {
     let mut found: BTreeMap<(usize, u32, (u8, u8)), HashSet<usize>> = BTreeMap::new();
     for (id, op) in low.ops.iter().enumerate() {
         let LOp::HashOf(parts) = *op else { continue };
@@ -3922,8 +4115,13 @@ fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize]) -> Vec<(u32, usi
             continue;
         }
         let holds = (span(key).2, span(key).3);
-        let run_over = found.keys().filter(|other| *other != key).any(|other| meet((span(other).0, span(other).1), holds));
-        let with_kept = kept.iter().any(|other| meet((span(other).0, span(other).1), holds) || meet((span(key).0, span(key).1), (span(other).2, span(other).3)));
+        // An earlier prologue store may overrun its own slice. The
+        // present store restores the following bytes before any read.
+        let run_over = found.keys().any(|other| other != key
+            && (!cascade || !kept.contains(other))
+            && meet((span(other).0, span(other).1), holds));
+        let with_kept = kept.iter().any(|other|
+            meet((span(key).0, span(key).1), (span(other).2, span(other).3)));
         if !run_over && !with_kept {
             kept.push(*key);
         }
@@ -4006,6 +4204,27 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
         }
         b.node(id, &mut made);
         ops[id] = made;
+    }
+}
+
+/// A register-only exchange does not touch memory. When a hash immediately
+/// follows it, the stores independent of both results can run before the
+/// branch. Move the initial stores only, retaining their overlap order.
+fn before_exchange(low: &Lowered, order: &[usize], groups: &[Vec<usize>], arms: &HashMap<usize, (usize, usize)>, region: &[usize], ops: &mut [Vec<Op>]) {
+    for group in groups {
+        let &[left, right] = group.as_slice() else { continue };
+        let (LOp::Ite(c, a, b), LOp::Ite(d, x, y)) = (low.ops[left], low.ops[right]) else { continue };
+        if (c, a, b) != (d, y, x) || a == b { continue; }
+        let (t, f) = arms[&left];
+        if region.contains(&t) || region.contains(&f) { continue; }
+        let Some(window) = order.windows(3).find(|w| w[..2] == [left, right]) else { continue };
+        let hash = window[2];
+        if region[hash] != region[left] || !matches!(low.ops[hash], LOp::HashOf(_)) { continue; }
+        let early = ops[hash].iter().take_while(|op| {
+            op.tail == [0x52] && op.values().all(|v| v as usize != left && v as usize != right)
+        }).count();
+        let stores: Vec<_> = ops[hash].drain(..early).collect();
+        ops[left].extend(stores);
     }
 }
 
@@ -4877,7 +5096,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         }
     }
     if variant.ahead {
-        let ahead = parts_ahead(low, &region, &fed);
+        let ahead = parts_ahead(low, &region, &fed, opt.cascade);
         if ahead.is_empty() {
             return Err("no part is stored ahead of the branches".into());
         }
@@ -4919,6 +5138,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
         let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
         stores_early(&b, &mine, &stays, &mut ops);
+    }
+    if opt.cascade && variant.together && !variant.shared && !variant.ways && low.requires.is_empty() && low.stop_at.is_none() && low.loops.is_empty() {
+        before_exchange(low, &order, &groups, &arms, &region, &mut ops);
     }
     // Each call by its place among the calls, with the function's number.
     let mut sites: Vec<(usize, Vec<u32>)> = Vec::new();
@@ -5580,6 +5802,60 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cascading_preserves_each_witness_and_counts_fallthrough_destinations() {
+        // Three paths that compute x, x + 2, and (x * 3) + 2.
+        let code = [0x5b,0x61,0,0,0x56, 0x5b,0x60,2,1,0x61,0,0,0x56, 0x5b,0x60,3,2,0x60,2,1];
+        let mut plan = ["CASE 0","SEG 3 : ","CASE 1","SEG 5 : 1","CASE 2","SEG 5 : 2 3"].map(str::to_owned);
+        let arms = cascade_arms(&code, &[0,5,13], &[(2,7),(10,7)], 7, &mut plan).unwrap();
+        assert_eq!(arms, [vec![], vec![0x60,2,1], vec![0x60,3,2]]);
+        assert_eq!(plan[1], "SEG 1 : ");
+        assert_eq!(plan[3], "SEG 4 : 1");
+        assert_eq!(plan[5], "SEG 7 : 2 3");
+    }
+
+    #[test]
+    fn cascade_rejects_push_data_control_flow_and_other_exits_atomically() {
+        let original = ["CASE 0","SEG 4 : 1","CASE 1","SEG 3 : 2"].map(str::to_owned);
+        let mut plan = original.clone();
+        for prefix in [0x60, 0x56, 0x58, 0x5b] {
+            let code = [0x5b,1,0x61,0,0,0x56,0x5b,prefix,1];
+            assert!(cascade_arms(&code, &[0,6], &[(3,7)], 7, &mut plan).is_none());
+            assert_eq!(plan, original);
+        }
+        let code = [0x5b,1,0x61,0,0,0x56,0x5b,2,1];
+        assert!(cascade_arms(&code, &[0,6], &[(3,6)], 7, &mut plan).is_none());
+        assert_eq!(plan, original);
+    }
+
+    #[test]
+    fn cascade_swaps_two_live_words_without_a_second_jump() {
+        let (low, words, _) = laid("W 0\nW 32\nW 64\nT 0 1 2\nT 0 2 1\nO 3 4\n");
+        let opt = Options { cascade: true, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        assert_eq!(count_of(&built.code, 0x57), 1);
+        assert_eq!(count_of(&built.code, 0x56), 0);
+        assert!(built.plan.iter().any(|line| line == "SEG 0 : "));
+    }
+
+    #[test]
+    fn cascade_stages_only_registers_and_respects_dependencies() {
+        let call = Op { req: vec![IMM, 0, 1, 3, 2], imms: vec![U256::from(32u32)],
+            commutes: false, result: None, tail: vec![0x56], gas: 8, wit: None,
+            places: vec![], more: vec![], call: Some(0) };
+        let read = |v, result| Op { req: vec![v], imms: vec![], tail: vec![0x35],
+            result: Some(result), call: None, ..call.clone() };
+        let mut ops = [call.clone(), read(0, 2), read(1, 3), call.clone(), call.clone()];
+        let stage = |ops: &[Op]| stage_calls(ops, &mut vec![2; 4]);
+        let trial = stage(&ops).unwrap();
+        assert_eq!(trial[6].req, [4, 5, 6, 3, 2]);
+        assert_eq!((trial[4].result, trial[5].result), (Some(3), Some(2)));
+        ops[2].req = vec![2];
+        assert_eq!(stage(&ops).unwrap()[4].result, Some(2));
+        ops[3].places = vec![Some(64)];
+        assert!(stage(&ops).is_none());
+    }
 
     #[test]
     fn pin_reuses_only_immediate_operands_and_preserves_witnesses() {

@@ -23,6 +23,8 @@ pub use structured::{emit_structured, link, Structured};
 pub struct Options {
     /// Compare loop-weighted execution and deployment cost in structured code.
     pub hot: bool,
+    /// Hoist overlapping hash prefixes and share straight switch tails.
+    pub cascade: bool,
     /// Materialize pooled constants with PUSH in loop bodies.
     pub literal_turns: bool,
     /// Try keeping a repeated wide literal on the stack within a segment.
@@ -119,7 +121,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { fuse_count: false, align_turns: false, deep_operands: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { cascade: false, fuse_count: false, align_turns: false, deep_operands: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -1452,6 +1454,13 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
     // and more away; what this leaves of a value read for the last time
     // is dropped later.
     if (op.call.is_some() || !op.more.is_empty()) && op.req.len() > 4 {
+        if opt.cascade && op.call.is_some() && !op.imms.is_empty() && op.req.iter().all(|v| v & IMM == 0) {
+            if let Some(plan) = swapped_up(start, op, need, opt, mem) {
+                if plan.1 <= 3 * op.req.len() as u32 && legal(&plan.0, op, need, mem) {
+                    return vec![plan];
+                }
+            }
+        }
         let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0u32, Vec::new());
         let direct = op.req.iter().all(|&r| {
             if r & IMM != 0 {
