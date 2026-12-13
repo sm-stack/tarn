@@ -5939,6 +5939,393 @@ the actual comparison made by `make heldout`.
 | sphincs-plain, signed | 200 / 0 | 74366 / 12395 | 88511 / 5459 | 1.190 |
 | sphincs-plain, changed | 4800 / 0 | 54688 / 12395 | 91770 / 5459 | 1.678 |
 
+## Scheduling, small arrays and hash scratch (e-7b)
+
+### The bar
+
+Each cell gives mean execution gas / runtime bytes on returning calls.
+The Adder base is `74cfd70`. The last column divides the final gas by
+solc's. The three tree targets from e-7a remain out of reach.
+
+| Kernel | solc | Before | After | Gas saved | Ratio |
+|---|---:|---:|---:|---:|---:|
+| Fr255 merkleK | 40,550 / 814 | 35,599 / 440 | 35,011 / 437 | 588 | 0.863 |
+| Goldilocks3 baseTreeK | 66,449 / 1,118 | 60,705 / 668 | 60,705 / 668 | 0 | 0.914 |
+| Goldilocks3 extTreeK | 78,476 / 1,163 | 75,197 / 726 | 75,197 / 726 | 0 | 0.958 |
+| Fr255 sortK | 36,827 / 460 | 22,071 / 491 | 21,381 / 485 | 690 | 0.581 |
+| Fr255 oodsK | 96,426 / 12,137 | 91,985 / 9,851 | 91,985 / 9,851 | 0 | 0.954 |
+| Fr255 selectorsK | 51,355 / 2,013 | 67,285 / 2,539 | 66,325 / 2,537 | 960 | 1.292 |
+
+The same bytecode also handled the reverting inputs. The cost model
+matched the path taken on every execution. Of 3,812 direct old/new
+comparisons, 3,348 got cheaper and none got dearer. The two Goldilocks3 trees and
+Fr255 OODS have identical code, facts, plan, lower graph and rewrite files
+where present, so one proof of each covers both builds.
+
+| Kernel | Returns / reverts | Revert gas, solc | Before | After | Mutants refused per build |
+|---|---:|---:|---:|---:|---:|
+| merkleK | 24 / 96 | 40,045 | 35,197 | 34,615 | 150 |
+| baseTreeK | 24 / 144 | 38,061 | 33,034 | 33,034 | 159 |
+| extTreeK | 24 / 144 | 48,023 | 42,695 | 42,695 | 159 |
+| sortK | 3,100 / 0 | — | — | — | 150 |
+| oodsK | 64 / 64 | 96,334 | 91,999 | 91,999 | 168 |
+| selectorsK | 64 / 64 | 34,308 | 26,777 | 25,817 | 151 |
+
+**Goldilocks3 oodsK and constraintsK have no runtime on either build.**
+The Lean source theorems `G.oodsK.outcome` and `G.constraintsK.outcome`
+use `[propext, Quot.sound]`. Exporting them reproduces the 7,178 and
+5,082 line graphs after the axiom report is removed. Array lowering
+rejects a choice between arrays outside the supported conditional
+update form in OODS. In constraints a loop or call reads an older
+version after an in-place write. Both failures precede scheduling.
+They need a representation for those arrays or a proof that copies
+can be avoided. Neither kernel has a `Runs` proof, mutants, gas, size
+or solc comparison here. No result here measures a full verifier.
+
+### What won
+
+* **Scheduling.** In each pure run the optimizer computes Sethi–Ullman
+  demand bottom up and visits the more demanding inputs first. Shared
+  nodes are emitted once. At equal demand a last use goes nearer the
+  top. The stack search sees the updated use counts and can consume
+  that operand directly. A store, memory read, call, control transfer
+  or implicit load of a spilled immediate ends a run. The ranking is a
+  heuristic on DAGs. It does not certify a globally minimum stack.
+  The pressure candidate accounts for all three wins in the six rows
+  above. Structured trials also use the reduced array frames and group
+  repeated tests, so the measured delta includes their interaction.
+* **Rematerialization.** A second trial can push literals again and
+  split a cheap instruction's live range across a gap of at least 12
+  instructions. It needs at most one variable input, still live at
+  the later use. No memory read is repeated. On the same 3,002 STWO
+  states `externalLinearK` went from 19,506 / 2,265 to 18,770 / 2,215
+  with scheduling, then 18,646 / 2,207 with rematerialization. Each
+  call saved 736 then 124 gas. The current baseline ratio is 2.806,
+  against the earlier 2.889 measurement. The result still costs
+  2.682 times solc. Both endpoint proofs rejected 98 mutants each.
+* **Unrolling and scalar replacement.** A field period with 2–4
+  repetitions and at most 96 repeated operations can compete as
+  straight code. A single unconditional array loop of 2–4 literal
+  turns can expand to at most 64 nodes, with simultaneous state
+  updates and the remaining count at each turn. No early exits,
+  requirements, calls, nested loops or tables are expanded. The
+  generated `flatOutcome` equality reduces both outcomes in the Lean
+  kernel for an arbitrary call. Separately, `Rewrite.slot_ok` checks
+  constant-index forwarding through at most eight functional updates
+  of a fresh small array. An unknown index or an out-of-range read
+  blocks forwarding. On `tagged` unrolling alone gave 364 / 95,
+  and forwarding within that unrolling gave 294 / 69. The original
+  cost was 503 / 129. All 4,152 calls improved.
+* **Scratch.** A straight array turn with a known count above one
+  can keep whole literal hash words at constant offsets from 32
+  when every writer agrees. Other scratch users exclude the trial.
+  `SEED` tells the generator which words to recover from actual entry
+  memory. `aentryOk` and `astepOk` check the contents at entry and
+  across the back edge. `Region.segView` accepts literal tags for
+  fixed words. A dynamic capture needs a stronger invariant. No
+  measured STARK saving is attributed to this pass.
+
+The optimizer compares final layouts against the existing search.
+It checks linked size, stack and memory limits and the model's path
+and turn costs on structured candidates. A single unconditional loop
+can use its actual literal trip count. For example the pressure
+layouts for baseTreeK, extTreeK and Fr255 oodsK had smaller sizes
+(667, 724, 9,844 bytes) and smaller one-turn estimates (1,308, 1,377,
+9,820 gas), but failed the full comparison. Rematerializing OODS
+brought the estimate to 8,581 and grew it to 15,130 bytes. It lost too.
+STWO hash2 kept 7,191 bytes and 19,217 gas over 7,622 and 20,226.
+
+Three small Lean programs isolate the transformations. The comparisons
+here are between Adder versions on 1,000 inputs each. There is no solc
+implementation of these probes. Each final program has a source `Runs`
+theorem with `[propext, Quot.sound]`.
+
+| Program | Before gas / B | After gas / B | Mutants refused |
+|---|---:|---:|---:|
+| Four slots, update 1 and 2, read 1, 2 and 0 | 135 / 50 | 48 / 20 | 12 |
+| Fill four slots with index plus input, read 1 and 3 | 352 / 87 | 49 / 21 | 11 |
+| Five hashes of [123, input word], read 0 and 3 | 753 / 103 | 717 / 103 | 69 |
+
+### Other measured programs
+
+On plain SPHINCS the first known answer remains 88,565 gas against
+74,458. The two trial sizes were 5,536 and 5,588 bytes, both larger
+than the retained 5,459. This verifier's `upto` form already implements
+the short chain by cases. On hash2 the bar uses STWO, a separate
+program from the examples/poseidon2 harness below.
+
+| Program and inputs | Calls / reverts | solc gas / B | Before gas / B | After gas / B |
+|---|---:|---:|---:|---:|
+| STWO externalLinearK | 3002 / 0 | 6952 / 767 | 19506 / 2265 | 18646 / 2207 |
+| STWO hash2, canonical | 5000 / 0 | 40420 / 2549 | 19217 / 7191 | 19217 / 7191 |
+| STWO hash2, edges | 1132 / 0 | 40420 / 2549 | 19217 / 7191 | 19217 / 7191 |
+| Plain SPHINCS, known | 6 / 0 | 74387 / 12395 | 88520 / 5459 | 88520 / 5459 |
+| Plain SPHINCS, forged | 8 / 0 | 53199 / 12395 | 91796 / 5459 | 91796 / 5459 |
+| Plain SPHINCS, refused | 24 / 20 | 12653 / 12395 | 14934 / 5459 | 14934 / 5459 |
+| Plain SPHINCS, signed | 200 / 0 | 74366 / 12395 | 88511 / 5459 | 88511 / 5459 |
+| Plain SPHINCS, changed | 4800 / 0 | 54688 / 12395 | 91770 / 5459 | 91770 / 5459 |
+| Algebra ext4, Koala | 5000 / 0 | 1310 / 955 | 472 / 150 | 463 / 147 |
+| Algebra ext4, KoalaLazy | 5000 / 0 | 1060 / 661 | 472 / 150 | 463 / 147 |
+| BabyJubJub key | 6000 / 0 | 670 / 901 | 739 / 305 | 719 / 299 |
+| key-early | 6000 / 0 | 670 / 901 | 245 / 327 | 243 / 322 |
+| key-require | 6000 / 5800 | 681 / 901 | 209 / 320 | 208 / 315 |
+| contract, points | 6000 / 0 | 670 / 901 | 281 / 681 | 279 / 671 |
+| contract, require | 6000 / 5800 | 681 / 901 | 267 / 681 | 266 / 671 |
+| contract, unknown selector | 1000 / 1000 | 100 / 901 | 59 / 681 | 59 / 671 |
+
+### Array programs
+
+These means include reverts. Direct old/new replay of the 17 non-ROM
+rows found 5,152 cheaper calls and no increases in 63,503 comparisons.
+
+| Program and inputs | Calls / reverts | solc gas / B | Before gas / B | After gas / B | Change |
+|---|---:|---:|---:|---:|---:|
+| window | 5000 / 0 | 1167 / 287 | 224 / 64 | 224 / 64 | 0 |
+| sort-unique, sort | 5001 / 1 | 34744 / 839 | 11280 / 433 | 11280 / 433 | 0 |
+| sort-unique, words | 5001 / 1 | 28396 / 839 | 9053 / 433 | 9053 / 433 | 0 |
+| layer | 5001 / 1 | 5918 / 604 | 1052 / 158 | 1052 / 158 | 0 |
+| batch-inv | 5001 / 1 | 45591 / 812 | 28894 / 492 | 28894 / 492 | 0 |
+| run-max, words | 5001 / 1 | 5134 / 549 | 1170 / 172 | 1170 / 172 | 0 |
+| run-max, sort | 5001 / 1 | 6745 / 549 | 1687 / 172 | 1687 / 172 | 0 |
+| pack-runs, sort | 5001 / 2143 | 9245 / 758 | 2269 / 192 | 2269 / 192 | 0 |
+| pack-runs, words | 5001 / 3020 | 6397 / 758 | 1568 / 192 | 1568 / 192 | 0 |
+| distribute | 3004 / 177 | 11397 / 390 | 3569 / 192 | 3569 / 192 | 0 |
+| scan-rows | 3123 / 2520 | 1074 / 438 | 463 / 223 | 463 / 223 | 0 |
+| digest | 4152 / 0 | 508 / 190 | 105 / 22 | 105 / 22 | 0 |
+| tagged | 4152 / 0 | 1401 / 319 | 503 / 129 | 294 / 69 | -209 |
+| odd-totals | 1000 / 0 | 5821 / 545 | 3028 / 334 | 2987 / 331 | -41 |
+| filter-pair | 1064 / 0 | 26031 / 684 | 25951 / 879 | 25951 / 879 | 0 |
+| scaled | 1000 / 136 | 1818 / 450 | 580 / 145 | 580 / 145 | 0 |
+| buckets | 1000 / 100 | 5226 / 398 | 1644 / 142 | 1644 / 142 | 0 |
+| tariff | 5000 / 0 | 438 / 223 | 93 / 52 | 93 / 52 | 0 |
+| score | 5144 / 0 | 704 / 301 | 507 / 140 | 507 / 140 | 0 |
+
+The array suite rejected 1,392 mutants. Unrolling removed the loop
+checks on the new `tagged` path. The original loop remains in
+the equality to the source.
+
+### MulDiv
+
+Both `muldiv` and `muldiv-plain` compile to the same code. The first
+three comparisons ran for each source, the last two for `muldiv`.
+
+| Comparison | Calls / reverts | solc gas / B | Before gas / B | After gas / B |
+|---|---:|---:|---:|---:|
+| MulDiv, arbitrary | 5000 / 719 | 513 / 206 | 371 / 152 | 359 / 147 |
+| MulDiv, capped factors | 5000 / 3 | 306 / 206 | 150 / 152 | 147 / 147 |
+| MulDiv, capped divisor | 5000 / 4998 | 280 / 206 | 98 / 152 | 95 / 147 |
+| MulDivYul, arbitrary | 5000 / 719 | 373 / 147 | 371 / 152 | 359 / 147 |
+| MulDivYul, capped factors | 5000 / 3 | 164 / 147 | 150 / 152 | 147 / 147 |
+
+Across the six kernels, externalLinearK, the 17 array rows, the two
+ext4 rows, all six BabyJubJub rows and all eight MulDiv comparisons,
+`evmrun diff ... each` found 69,102 cheaper calls and zero dearer
+ones in 151,317 comparisons. These counts include repeated inputs
+when the Makefile tests multiple implementations. All nine changed
+repository runtimes got smaller. The e-7a Merkle example rows,
+held-out regression table and remaining losses in `make check` still
+apply, except for BabyJubJub key, now 1.072 times solc. In particular
+the held-out rpow and both plain SPHINCS versions still lose.
+
+### Proof coverage
+
+The six STARK kernels, externalLinearK, STWO hash2 and plain SPHINCS
+have source `Runs` theorems on arbitrary calls with only
+`[propext, Quot.sound]`. The two unchanged bar programs have identical
+IR, facts, plan and runtime on both builds. STWO hash2 refused 13 fact
+mutations. Plain SPHINCS refused 13 call mutations and 42 fact
+mutations. Its layout lacks the default `back` mutation, so the
+required call cases were `return argument result`. The six STARK
+kernels refused 937 mutations per build. In additional tests, changing
+the retained word from 123 to 124 failed both entry and step, and
+exchanging the two outputs of `tagged` failed kernel reduction.
+
+The theorems relate particular bytes to the Lean source in Adder's
+EVM and hash model. They leave equivalence to solc, gas, the actual
+Keccak implementation and protocol security outside the proof.
+Neither the model nor the per-call samples establish a universal gas
+bound for every program and input. Refusal counts
+depend on the surviving checks. The only library edits are in
+`GenArr.lean` and `Rewrite.lean`. The trusted files, `Check.lean` and
+`src/words.rs` have no diff against `74cfd70`.
+
+### Poseidon2 example
+
+Each row matched the solc harness (28,235 gas / 4,334 bytes) on
+5,000 calls. The two versions within a row have identical bytes.
+Raw output has the Rust lift check and revm comparison. The Lean
+counterparts have separate bytes, a `Returns` theorem with
+`[propext, Quot.sound]` and both code and fact tamper checks.
+They are the same programs and commands as in the e-7a examples.
+
+| Program | Before gas / B | After gas / B |
+|---|---:|---:|
+| hash2, raw flat | 12881 / 6350 | 12881 / 6350 |
+| hash2, raw loop | 17246 / 3863 | 17246 / 3863 |
+| hash2, Lean flat | 12926 / 6351 | 12926 / 6351 |
+| hash2, Lean loop | 17642 / 3872 | 17642 / 3872 |
+
+### Resource limits and recovery
+
+**The sampled group peak exceeded the 5,000 MiB limit by 16.89 MiB.**
+The individual peak was 4,129.67 MiB against 4,500. The watcher
+sampled process groups and descendants with `ps`, combining concurrent
+Belgrade jobs. It stopped three groups with exit 137 when a second
+Lean probe overlapped a growing SPHINCS proof and artifact discovery.
+The original 4,400 / 4,900 MiB stop thresholds and 50 ms sleep left
+too little margin. I reduced them to 4,250 / 4,550 MiB with 20 ms
+between samples and serialized the remaining heavy jobs. Sampling
+can detect an overshoot only after it happens. RSS in each row includes
+overlapping watched jobs.
+
+The interrupted discovery resumed at examples/imt. Its comparison
+reported changes in both MulDiv forms. They were regenerated, checked
+and committed in `e6d2eb9` after the first seven layouts in `67db3f2`.
+The interrupted scratch mutations passed on retry. The SPHINCS call
+mutants had already passed before the interruption. The subsequent
+proof build exposed an old two-field Env constructor in the copied
+artifact. Regenerating the local proof with the current generator
+fixed it. STWO generation initially exited 139 with the sibling's
+compiled modules. Rebuilding the three source modules in scratch and
+using `lean -s 65536` succeeded. One baseline proof invocation failed
+during a concurrent library rebuild. Replaying the remaining kernels
+after that build completed succeeded.
+
+| Job | Status | Seconds | Process MiB | Group MiB |
+|---|---|---:|---:|---:|
+| Six baseline layouts | passed | 189.01 | 2450.50 | 4668.23 |
+| Baseline comparisons and costs | passed | 2.90 | 591.06 | 616.33 |
+| First baseline proof run | three complete, then missing olean | 39.41 | 1671.34 | 2483.48 |
+| Remaining three baseline proofs | passed | 77.24 | 2871.69 | 4384.92 |
+| Six final layouts | passed | 206.84 | 2162.80 | 3730.28 |
+| Final comparisons and costs | passed | 2.91 | 950.30 | 1609.81 |
+| merkleK and sortK proofs | passed | 18.61 | 1536.53 | 1923.20 |
+| selectorsK proof | passed | 17.86 | 1799.94 | 4259.12 |
+| Six old/new comparisons | passed | 1.50 | 400.89 | 748.92 |
+| Goldilocks3 constraintsK before | refused | 163.19 | 472.08 | 499.39 |
+| Goldilocks3 constraintsK after | refused | 158.65 | 2871.69 | 4385.09 |
+| Goldilocks3 oodsK before | refused | 258.83 | 2380.38 | 3314.58 |
+| Goldilocks3 oodsK after | refused | 259.02 | 2531.48 | 4102.94 |
+| Goldilocks3 source proofs | passed | 58.43 | 2450.58 | 3785.05 |
+| STWO and plain SPHINCS before | passed | 271.16 | 2380.70 | 3314.58 |
+| STWO and plain SPHINCS after | passed | 386.58 | 3379.78 | 4493.33 |
+| externalLinearK baseline proof | passed | 22.79 | 1928.00 | 4668.72 |
+| externalLinearK final proof | passed | 23.37 | 1918.30 | 4482.08 |
+| Scheduling in isolation | passed | 24.96 | 1088.91 | 2695.69 |
+| First STWO generation | exit 139 | 0.94 | 1336.86 | 2239.61 |
+| STWO hash2 proof and mutants | passed | 66.51 | 3379.78 | 4498.30 |
+| Array comparisons | passed | 36.20 | 2209.30 | 3260.36 |
+| Artifact discovery | RSS kill | 985.42 | 4129.67 | 5012.08 |
+| Plain SPHINCS first proof build | RSS kill | 146.92 | 4129.67 | 5012.08 |
+| New mutation checks | RSS kill | 1.00 | 3325.92 | 5016.89 |
+| New mutation checks on retry | passed | 1.96 | 1447.27 | 1508.12 |
+| Remaining artifact discovery | two changes found | 742.99 | 1581.19 | 1978.39 |
+| MulDiv regeneration and checks | passed | 29.98 | 1511.39 | 2044.02 |
+| Plain SPHINCS regeneration and facts | passed | 73.49 | 3915.12 | 3987.69 |
+| Raw Poseidon2 hash2 | passed | 413.55 | 958.66 | 965.25 |
+| Lean Poseidon2 hash2 | passed | 817.82 | 2354.67 | 2361.30 |
+| `make test` | 151 passed | 3.98 | 120.31 | 205.47 |
+| `make check CHECK_JOBS=1 LEAN_NUM_THREADS=2` | 18 passed | 117.49 | 1302.66 | 1368.16 |
+| `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2` | byte-identical | 1203.45 | 2215.05 | 2587.81 |
+| `make heldout LEAN_NUM_THREADS=2` | 6 passed | 41.96 | 1719.06 | 3302.58 |
+
+The final check completed 818,592 comparisons with 138,387 reverts.
+The held-out run completed 60,826 with 10,809 reverts. The full
+optimizer rerun followed the last artifact commit `e6d2eb9`.
+
+### Reproduction
+
+The following commands use Bash in Belgrade. The scripts and probes
+under `$D` are local to this run. The e-7a section gives the setup for
+the six local held-out packages and the sources of the two Poseidon2
+programs. The sibling supplies read-only input files. The baseline
+compiler was copied before editing. The watchdog sets two Cargo build
+jobs in addition to the exports below. Run the jobs sequentially.
+
+```bash
+export LEAN_NUM_THREADS=2 CHECK_JOBS=1 RERUN_JOBS=2
+export D=/tmp/adder-dx/e7b
+export H=/Users/smstack/conductor/workspaces/adder/port-au-prince/.context/heldout
+export S="$H/stark128"
+watch_run() { perl "$D/watch.pl" "$@"; }
+# At 74cfd70
+watch_run base make build
+cp target/release/adder "$D/base"
+mkdir -p "$D/old"
+git archive 74cfd70 examples tests | tar -xf - -C "$D/old"
+# With the new sources
+watch_run rebuild cargo build --release --workspace
+(cd formal && watch_run library lake build Adder.GenArr)
+watch_run gsrc bash "$D/gsrc"
+watch_run sources bash "$D/run" src before
+for side in before after; do
+  watch_run "layout-$side" bash "$D/run" build "$side"
+  watch_run "gas-$side" bash "$D/run" gas "$side"
+  watch_run "proof-$side" bash "$D/run" proof "$side"
+  watch_run "more-$side" bash "$D/more" "$side"
+  watch_run "extra-$side" bash "$D/extra" "$side"
+  watch_run "xproof-$side" bash "$D/xproof" "$side"
+  compiler=target/release/adder
+  if [[ $side == before ]]; then compiler="$D/base"; fi
+  for k in constraintsK oodsK; do
+    watch_run "$side-$k" "$compiler" lean "$S/e5e/out/goldilocks3-$k.graph" \
+      "$D/$side" "goldilocks3-$k" --shapes 0 --beam 3 --again 0 --swap 6 --places 16
+  done
+done
+watch_run core-each bash "$D/core-each"
+watch_run ablate bash "$D/ablate"
+watch_run external-each target/release/evmrun diff "$D"/{before,after}/externalLinearK.hex 0 0 00000000 "in:$H/stwo/e4/states.txt" each
+watch_run stwo2 bash "$D/checkstwo"
+watch_run plain4 bash "$D/plainregen"
+watch_run plain bash "$D/plain"
+watch_run probes bash "$D/probe" slots four five
+watch_run mutations2 bash "$D/mutations"
+watch_run arrays-final bash "$D/arr"
+watch_run ext4 bash "$D/changed" examples/algebra/artifacts/ext4.hex
+watch_run baby bash "$D/changed" examples/babyjubjub/artifacts/*.hex
+watch_run mulgas bash "$D/compare" examples/math/artifacts/muldiv{,-plain}.hex
+watch_run math bash "$D/math"
+watch_run hashbench bash "$D/hashbench"
+watch_run paircheck bash "$D/paircheck"
+watch_run finaltest make test
+watch_run finalcheck make check CHECK_JOBS=1 LEAN_NUM_THREADS=2
+watch_run rerun make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2
+watch_run heldout make heldout LEAN_NUM_THREADS=2
+git diff 74cfd70 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean
+git diff -U0 74cfd70 HEAD -- src formal tests examples | grep -E '^\+.*\b(sorry|axiom|native_decide)\b'
+```
+
+The layout and proof scripts use the following invocations. Here `A` is
+the selected compiler, `E` is `target/release/evmrun`, `L` is Lean 4.33,
+`k` is the source name, `b` is the input stem and `f` is the output
+stem under `$D/before` or `$D/after`. Run the generators in `$D` with
+the paths from `$D/env`. The two known Goldilocks3 refusals above
+exit 1. The six completed probes use `v2-` for Fr255 and `goldilocks3-`
+for Goldilocks3. Use `e5c/out` for trees and sort, `e5e/out` for
+selectors and OODS.
+
+```bash
+"$A" lean "$b.graph" "$side" "$id" --places 22 --beam 8 --shapes 0 --again 1 --swap 8
+# sortK
+"$A" lean "$b.graph" "$side" "$id" --shapes 0 --beam 3 --again 0 --swap 6
+# selectorsK and oodsK
+"$A" lean "$b.graph" "$side" "$id" --shapes 0 --beam 3 --again 0 --swap 6 --places 16
+# Trees use $b.ok.txt and $b.bad.txt, selectors and OODS use $k{ok,bad}.txt
+"$E" diff "$b.sol.hex" "$f.hex" 0 0 00000000 "in:$input"
+"$E" cost "$f.hex" "$f.gas" 0 0 00000000 "in:$f.txt" path:any
+"$E" diff "$S/e5c/baseline/out-r500/Fixed.sol/Sort.json" "$side/v2-sortK.hex" \
+  17 3000 "$(cast sig 'sort(uint256[17])' | cut -c3-)" "in:$S/e5c/out/seq.txt"
+"$L" --run "Gen$k.lean" structured "${k}Artifact" "$f".{hex,facts,plan,low} "${k}Artifact.lean"
+"$L" -o "${k}Artifact.olean" "${k}Artifact.lean"
+"$L" "${k}Check.lean"
+"$L" --run "Gen$k.lean" tamper "${k}Tamper" "${k}Artifact" "$f".{hex,facts,plan,low} "${k}Tamper.lean"
+"$L" "${k}Tamper.lean"
+"$A" lean "$H/stwo/e4/externalLinearK.graph" "$side" externalLinearK --shapes 0 --beam 3 --again 0
+"$E" diff "$H/stwo/e4/externalLinearK.base.hex" "$side/externalLinearK.hex" 0 0 00000000 "in:$H/stwo/e4/states.txt"
+"$A" lean "$H/stwo/out/hash2.graph" "$side" stwo
+"$A" lean "$ROOT/.context/heldout/sphincs-plain/out/verify-upto.graph" "$side" sphincs
+```
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
