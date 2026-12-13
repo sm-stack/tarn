@@ -1,6 +1,5 @@
 # Two pieces of the leanSPHINCS verifier with the scheme's own hashes, kept
-# for the rules on bytes of memory they take in a kernel's own code: tests,
-# not examples. The verifier itself, whole, is `examples/sphincs`.
+# for the rules on bytes of memory they exercise independently.
 #
 #   climb    a tree's climb whose height is an input: a loop whose turn
 #            stores a word at the place a bit gives it, copies calldata to

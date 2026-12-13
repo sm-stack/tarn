@@ -1,8 +1,0 @@
-[package]
-name = "imt-rs"
-version = "0.0.0"
-edition = "2021"
-
-[dependencies]
-evmrun = { path = "../../../evmrun" }
-ruint = "1.12"

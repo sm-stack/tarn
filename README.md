@@ -19,6 +19,11 @@ and proved. A
 loop's body may read a constant for its turn from a table. Several functions
 go into one contract behind a dispatcher on the selector.
 
+The current [regression gate](#run) covers all six suites in `tests/` and
+four examples in `examples/` — `calldata`, `exp64`, `math` and `merkle`.
+The benchmark notes below also cover retired examples. Their source,
+artifacts and Makefile targets are available at commit `69bbc44`.
+
 Worked example, `examples/poseidon2` (revm, Osaka): a library's shared entry
 point, `hashUpTo5(len, a0, a1, a2, a3, a4)`, the Poseidon2 sponge over the
 BN254 scalar field with a state of four. It runs one permutation for a
@@ -1071,14 +1076,13 @@ the same shape.
 
 ## Run
 
-    make check                             # everything below plus the library
-    make rules                             # the library and the kernels under tests/ alone
-    make -C examples/poseidon2 check       # Lean proofs, tamper rejection, 5,000-input EVM comparison, the cost model beside revm
-    make -C examples/poseidon2 regen       # rebuild the proved artifact from Lean (about half a minute)
-    make -C examples/poseidon2 huff        # a direct call beside the Huff contract as deployed
-    make -C examples/poseidon2 evm         # Rust-source path, flat and loop (about 5 minutes)
-    make -C examples/poseidon2 verbatim    # Yul `verbatim` forms
-    make -C examples/mimc pack             # what a Solidity project takes of the code, run in forge on no chain
+    make test                             # Rust workspace tests
+    make rules                            # Rust tests, Lean library and kernels under tests/
+    make check                            # rules plus all four examples
+    make rerun                            # compare rebuilt artifacts using graphs left by regen
+    make -C examples/exp64 check          # Lean proofs, tamper rejection, EVM comparison and packaging
+    make -C examples/exp64 regen          # rebuild the proved artifact from Lean
+    make -C examples/exp64 pack           # run the Solidity integration test in Forge
 
 To start an example of one's own, the files it is made of, the order of
 its Makefile's targets and how its theorem is stated:

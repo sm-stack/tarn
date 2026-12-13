@@ -1,10 +1,8 @@
 /-
 Two pieces of the leanSPHINCS verifier (EthLib's scheme at its layered
 parameters, as `LeanSphincsLayeredAsm.sol` computes it), as ordinary
-functions of words, kept as tests: each takes rules on bytes of memory
-that the whole verifier of `examples/sphincs` takes inside functions, in
-a kernel's own code. The definitions are those of that example's
-`Sphincs/Pieces.lean`, written again here: a test reads no example.
+functions of words. These self-contained tests exercise the byte-level
+memory rules used by the verifier.
 
 The scheme's hash is `Th(P, A, M) = keccak256(P ‖ A ‖ M)[0:16]`: a seed and
 an address of 16 bytes each, a payload, and the high 16 bytes kept. Here a

@@ -683,14 +683,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "babyjubjub-rs"
-version = "0.0.0"
-dependencies = [
- "adder",
- "ruint",
-]
-
-[[package]]
 name = "base16ct"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1586,14 +1578,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "imt-rs"
-version = "0.0.0"
-dependencies = [
- "evmrun",
- "ruint",
-]
-
-[[package]]
 name = "indexmap"
 version = "1.9.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1862,10 +1846,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimc-rs"
-version = "0.0.0"
-
-[[package]]
 name = "nonmax"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2123,22 +2103,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
-]
-
-[[package]]
-name = "poseidon-rs"
-version = "0.0.0"
-dependencies = [
- "adder",
- "ruint",
-]
-
-[[package]]
-name = "poseidon2-rs"
-version = "0.0.0"
-dependencies = [
- "adder",
- "ruint",
 ]
 
 [[package]]
@@ -2933,13 +2897,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
-name = "sphincs-rs"
-version = "0.0.0"
-dependencies = [
- "evmrun",
-]
-
-[[package]]
 name = "spki"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2961,10 +2918,6 @@ dependencies = [
  "psm",
  "windows-sys",
 ]
-
-[[package]]
-name = "starknet-rs"
-version = "0.0.0"
 
 [[package]]
 name = "static_assertions"

@@ -4,7 +4,7 @@ How to carry one function from a Lean source to a proved code, a
 comparison in revm and the files a Solidity project takes. This is a
 guide and no record: the reasons for what is here are in `docs/design/`.
 Copy `examples/math` for the frame (one directory, several kernels, no
-constants and no crate), and `examples/mimc` for `make pack`.
+constants and no crate), and `examples/exp64` for `make pack`.
 
 ## The files
 

@@ -1,5 +1,0 @@
-name = "ethlibSphincs"
-defaultTargets = ["EthLib"]
-
-[[lean_lib]]
-name = "EthLib"

@@ -1,4 +1,0 @@
-// SPDX-License-Identifier: Apache-2.0
-pragma solidity 0.8.34;
-
-uint256 constant SNARK_SCALAR_FIELD = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001;

@@ -1,9 +1,0 @@
-name = "poseidon"
-defaultTargets = ["Poseidon"]
-
-[[require]]
-name = "adder"
-path = "../../../formal"
-
-[[lean_lib]]
-name = "Poseidon"

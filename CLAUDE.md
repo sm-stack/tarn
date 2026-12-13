@@ -18,9 +18,8 @@ Decisions already made; do not reopen them without being asked:
   is not involved.
 - Inlining into a Solidity contract through Yul `verbatim` is the opt-in
   form, for functions too small to pay for a call.
-- The verifier the language grows toward is a Circle STARK verifier, to
-  be moved whole (`docs/design/stark-verifier.md`; its source stays under
-  `.context/heldout/stwo/`). `examples/sphincs` is a finished benchmark.
+- The STARK verifier results are in `docs/design/stark-verifier.md`.
+  Keep the private verifier sources under `.context/heldout/stark128/`.
 - The EVM model is our own, in Lean core.
 - Control flow in the checker is segments between checker states, joined by
   proved rules: `seg_sound`, `forkVal_sound`, `choose_sound`, `ways_sound`,
@@ -49,11 +48,10 @@ make test                              # Rust unit tests
 make lean                              # Checker and its soundness proof
 make rules                             # Tests, the library, then the check of each kernel under tests/
 make check                             # All of the above, then every example's check
-make -C examples/poseidon2 check       # Lean proofs, tamper rejection, EVM comparison
-make -C examples/poseidon2 regen       # Rebuild the proved artifact (about a minute)
-make -C examples/poseidon2 proofs      # Only its Lean file, after a checker change (seconds)
-make -C examples/poseidon regen        # T3, from its second graph too (about three minutes)
-make -C examples/mimc pack             # What a Solidity project takes of the code, run in forge (a second)
+make -C examples/exp64 check           # Lean proofs, tamper rejection, EVM comparison and packaging
+make -C examples/exp64 regen           # Rebuild the proved artifact
+make -C examples/exp64 proofs          # Rewrite only its Lean proof
+make -C examples/exp64 pack            # Run the Solidity integration test in Forge
 ./target/release/evmrun prof <code> <nwords>   # Gas by opcode
 ./target/release/evmrun split <code> <nwords> <count> [...]   # Where the gas goes: computing, copies needed, SWAP and POP, jumps, calls
 ./target/release/evmrun stretches <code> <calldata> <opcode> <n> ...   # One call's gas cut after the n-th run of an opcode, for each n
@@ -69,7 +67,7 @@ The exception is anything that must run the checker itself, which is Lean
 nothing.
 
 Each Makefile's head lists its other targets. Ask before running anything
-much longer than five minutes (`make -C examples/poseidon2 evm`).
+much longer than five minutes.
 
 ## Architecture
 
@@ -84,9 +82,7 @@ the Rust check (`lift.rs`) runs first.
 - `src/`: the optimizer, a library plus the `adder` binary.
 - `evmrun/`: a workspace crate over revm (Osaka), library and binary.
 - `examples/<name>/`: one worked example each, with its own Makefile:
-  `poseidon2`, `babyjubjub`, `math`, `algebra`, `calldata`, `merkle`,
-  `poseidon`, `starknet`, `mimc`, `exp64`, `imt` (which requires
-  `poseidon`'s package) and `sphincs`, the leanSPHINCS verifier.
+  `calldata`, `exp64`, `math` and `merkle`.
 - `tests/<name>/`: kernels written to take a rule of the checker or a path
   of the optimizer, in the shape of an example: `straight`, `control`,
   `hash`, `do`, `array`; and `meaning`, hand kernels of `Kernel.lean` held to functions.
@@ -135,9 +131,8 @@ read, `W`, `P`, `Outcome`, the bytes of an error and `maskFor` from
   parts takes is `cutBytes` there, and `keccakOf` in `Plain.lean`. A theorem about a kernel
   that hashes says nothing of Keccak-256 itself, and that KECCAK256 on a
   real chain is the model's (the bytes of memory, in order, and the
-  digest as a word, big end first) is checked only by runs in revm: of
-  each artifact against its baseline, and of the model itself with
-  EthLib's Keccak-256 as its hash (`examples/sphincs/model`).
+  digest as a word, big end first) is checked empirically by running
+  each artifact against its baseline in revm.
 
 - What a call of a function means is part of what is read of a kernel
   written with `Build`: `applied`, `callEnv` and `loopsBelow` in
@@ -254,8 +249,7 @@ is committed: it pins revm, and the gas figures depend on it.
 - Commit at the end of each stage of work without asking, once `make check`
   passes. Push, and open or edit a PR, only when asked.
 - The repository is private, and holds code of others: the baselines under
-  `examples/*/baseline/` and `tests/hash/baseline/`, and EthLib's modules
-  under `examples/sphincs/spec/EthLib/` (each with its licence in
+  `examples/*/baseline/` and `tests/hash/baseline/` (each with its licence in
   `docs/design/architecture.md`). Ask before anything that would make them
   public.
 
