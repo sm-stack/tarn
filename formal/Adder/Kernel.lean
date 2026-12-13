@@ -141,6 +141,8 @@ structure Env where
   /-- The words of its caller's stack where a function was entered: what
       the lower check says of the words under the function's own. -/
   kept : Nat → Nat := fun _ => 0
+  /-- Ghost arrays held outside the current loop. No node reads them. -/
+  saved : Nat → List Nat := fun _ => []
 
 def noEnv : Env := { word := fun _ => 0, arr := fun _ => [] }
 

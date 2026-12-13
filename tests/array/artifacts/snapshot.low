@@ -1,0 +1,25 @@
+W 4
+W 36
+W 68
+U 0
+U 1
+U 3
+anew 5 3
+aset 6 4 0
+anew 5 3
+aset 8 4 0
+aset 9 2 1
+U 2
+anew 11 3
+aset 12 3 1
+W 100
+Z 14
+aget 10 2
+aget 13 2
+T 15 16 17
+alen 10
+alen 13
+T 15 19 20
+aget 7 2
+aget 10 4
+O 18 21 22 23

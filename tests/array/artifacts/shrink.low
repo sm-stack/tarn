@@ -1,0 +1,22 @@
+W 4
+W 36
+U 0
+U 4
+anew 3 2
+aset 4 2 0
+U 3
+D 0 6
+anew 7 2
+aget 5 2
+wadd 9 1
+aset 8 2 10
+U 2
+D 0 12
+anew 13 2
+aget 11 2
+wadd 15 1
+aset 14 2 16
+alen 17
+harr 17 2 18 32
+U 1
+O 19

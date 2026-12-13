@@ -33,6 +33,7 @@ structure Fit (env : Env) (j lo : Nat) : Prop where
   base0 : env.base 0 = lo
   adj : ∀ k, env.base (k + 1) = env.base k + 32 * env.cap k
   few : j < 2 ^ 64
+  small : env.cap j < 2 ^ 32
   fits : env.base j + 32 * env.cap j < 2 ^ 64 * (j + 1)
 
 theorem base_le {env : Env} (hadj : ∀ k, env.base (k + 1) = env.base k + 32 * env.cap k) :
@@ -68,11 +69,68 @@ theorem Fit.fitsW {env : Env} {j lo : Nat} (h : Fit env j lo) : env.base j + 32 
 
 /-! ### What a region holds -/
 
+/-- A region can belong to the current graph or to a suspended caller.
+Only a local array is addressable by array instructions. -/
+inductive Cell where
+  | localArr (a : Nat)
+  | saved (slot : Nat)
+
+def cell : Tag → Option Cell
+  | .arr a => some (.localArr a)
+  | .kept i => some (.saved i)
+  | _ => none
+
+def Cell.read (values saved : Nat → List Nat) : Cell → List Nat
+  | .localArr a => values a
+  | .saved i => saved i
+
+def Cell.slot : Cell → Nat
+  | .localArr a => 2*a
+  | .saved i => 2*i+1
+
+def capture (values saved : Nat → List Nat) (n : Nat) :=
+  if n % 2 = 0 then values (n/2) else saved (n/2)
+
+theorem capture_slot (v s : Nat → List Nat) (x : Cell) :
+    capture v s x.slot = x.read v s := by
+  cases x with
+  | localArr i => simp only [capture, Cell.slot, Cell.read, if_pos (show 2*i % 2 = 0 by omega), show 2*i/2 = i by omega]
+  | saved i => simp only [capture, Cell.slot, Cell.read, if_neg (show (2*i+1) % 2 ≠ 0 by omega), show (2*i+1)/2 = i by omega]
+
+inductive RegionFrame where
+  | same | enter | leave
+
+def RegionFrame.rel (f : RegionFrame) (a b : Cell) : Bool :=
+  match f,a,b with
+  | .same,.saved i,.saved j => decide (i = j)
+  | .enter,.saved i,x => decide (i = x.slot)
+  | .leave,x,.saved i => decide (i = x.slot)
+  | _,_,_ => false
+
+def RegionFrame.valid (f : RegionFrame) (v s v' s' : Nat → List Nat) : Prop :=
+  match f with
+  | .same => s' = s
+  | .enter => s' = capture v s
+  | .leave => s = capture v' s'
+
+def relateCell (f : RegionFrame) (arrs : Nat → Nat → Bool) : Cell → Cell → Bool
+  | .localArr a, .localArr b => arrs a b
+  | x,y => f.rel x y
+
+theorem relateCell_sound {f : RegionFrame} {arrs : Nat → Nat → Bool} {v s v' s' : Nat → List Nat}
+    (hf : f.valid v s v' s') (h : ∀ a b, arrs a b = true → v' a = v b)
+    (x y : Cell) (ok : relateCell f arrs x y = true) : x.read v' s' = y.read v s := by
+  have cap (a b : Nat → List Nat) (i : Nat) := capture_slot a b (.localArr i)
+  have saved (a b : Nat → List Nat) (i : Nat) := capture_slot a b (.saved i)
+  cases f <;> cases x <;> cases y <;>
+    simp only [RegionFrame.valid,relateCell,RegionFrame.rel,decide_eq_true_eq,Cell.read] at * <;>
+    first | contradiction | exact h _ _ ok | (rw [hf,ok] <;> first | rfl | exact cap _ _ _ | exact saved _ _ _ | exact (cap _ _ _).symm | exact (saved _ _ _).symm)
+
 /-- The words of region `j` are the entries of the array its tag names. -/
 def RegionHolds (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (j : Nat) (t : Tag)
     (mem : Nat → Nat) : Prop :=
-  ∀ a, t = .arr a → (aden μ cd L env g a).length = env.cap j ∧
-    ∀ i, i < env.cap j → loadWord mem (env.base j + 32 * i) = nth (aden μ cd L env g a) i
+  ∀ a, cell t = some a → (a.read (aden μ cd L env g) env.saved).length = env.cap j ∧
+    ∀ i, i < env.cap j → loadWord mem (env.base j + 32 * i) = nth (a.read (aden μ cd L env g) env.saved) i
 
 /-- What the writes remembered promise of regions: each region's latest
     write, where `regionAt` finds it, says what its words are; a region
@@ -80,9 +138,16 @@ def RegionHolds (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (
     no write remembered reaches. -/
 structure RegsOk (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (ws : List Seg)
     (mem : Nat → Nat) : Prop where
-  holds : ∀ j lo t, regionAt j ws 0 = some (lo, t) → RegionHolds μ cd L env g j t mem
+  content : ∀ j lo t, regionAt j ws 0 = some (lo, t) → RegionHolds μ cd L env g j t mem
   fit : ∀ w j lo, w ∈ ws → w.place = .region j lo → Fit env j lo
   fresh : ∀ F, (∀ w, w ∈ ws → ∀ k, w.covers env k → k < F) → ∀ k, F ≤ k → mem k = 0
+
+theorem RegsOk.holds {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : List Seg}
+    {mem : Nat → Nat} (hr : RegsOk μ cd L env g ws mem) (j lo : Nat) (t : Tag)
+    (h : regionAt j ws 0 = some (lo,t)) (a : Nat) (ht : t = .arr a) :
+    (aden μ cd L env g a).length = env.cap j ∧
+    ∀ i, i < env.cap j → loadWord mem (env.base j + 32*i) = nth (aden μ cd L env g a) i :=
+  hr.content j lo t h (.localArr a) (by rw [ht]; rfl)
 
 /-- A state with regions. -/
 def AState (μ : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (s : CState) (m : Machine) : Prop :=
@@ -207,7 +272,7 @@ theorem regsOk_grew {cd : Call} {L : Loops} {env : Env} {g : List Node} {old new
   obtain ⟨add, rfl, hpl, hk⟩ := hg
   refine ⟨fun j lo t hr a ha => ?_, fun w j lo hw hp => ?_, fun F hF k hle => ?_⟩
   · obtain ⟨hr', hlits⟩ := regionAt_plain j add old 0 lo t hpl hr
-    obtain ⟨hlen, hent⟩ := h.holds j lo t hr' a ha
+    obtain ⟨hlen, hent⟩ := h.content j lo t hr' a ha
     obtain ⟨w, hw, hwp, _⟩ := regionAt_mem j old 0 lo t hr'
     have hlo := (h.fit w j lo hw hwp).lo_le
     refine ⟨hlen, fun i hi => ?_⟩
@@ -255,7 +320,10 @@ theorem aroot_len {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} 
         · rename_i hlt
           rw [aden_aite μ cd L env g (ctx_node hc hn) hlt.1 hlt.2.1 hlt.2.2.1]
           split
-          · rw [hlt.2.2.2, aroot_len hc fuel y]
+          · rename_i zero
+            rcases hlt.2.2.2 with h | h
+            · rw [isNum_sound hc h] at zero; contradiction
+            · rw [h, aroot_len hc fuel y]
           · rw [aroot_len hc fuel x]
         · rfl
       · rename_i b off hn
@@ -269,11 +337,16 @@ theorem aroot_len {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} 
 theorem sameLen_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c) {a b : Nat}
     (h : sameLen c a b = true) : (aden μ cd L env g a).length = (aden μ cd L env g b).length := by
   unfold sameLen at h
-  have e := Nat.eq_of_beq_eq_true h
-  have h1 := aroot_len (μ := μ) (cd := cd) (L := L) (env := env) hc (a + 1) a
-  have h2 := aroot_len (μ := μ) (cd := cd) (L := L) (env := env) hc (b + 1) b
-  rw [e] at h1
-  exact h1.symm.trans h2
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · rw [← aroot_len hc (a+1) a, ← aroot_len hc (b+1) b, Nat.eq_of_beq_eq_true h]
+  simp only [commonSize] at h
+  split at h
+  · rename_i n z m w ha hb
+    obtain ⟨rfl,h1,h2,h3,h4⟩ := of_decide_eq_true h
+    rw [← aroot_len hc (a+1) a, ← aroot_len hc (b+1) b,
+      aden_anew μ cd L env g (ctx_node hc ha) h1 h2,
+      aden_anew μ cd L env g (ctx_node hc hb) h3 h4, List.length_replicate, List.length_replicate]
+  · cases h
 
 theorem lenIs_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
     {t : Tag} {v a : Nat} (ht : TagOk μ cd L env g t v) (h : lenIs μ c t a = true) :
@@ -603,7 +676,7 @@ theorem region_stored {cd : Call} {L : Loops} {env : Env} {g : List Node} {ws : 
       have hlok := hfk.lo_le
       have hk32 := hfk.lo32
       intro b hb
-      obtain ⟨hl, he⟩ := hr.holds k lo' t hrk b hb
+      obtain ⟨hl, he⟩ := hr.content k lo' t hrk b hb
       refine ⟨hl, fun i hi => ?_⟩
       rw [← he i hi]
       apply loadWord_congr
@@ -1051,7 +1124,7 @@ Nothing `back` reaches is left out of what `head` reaches, so memory past
 both is still zero. -/
 
 /-- A write of `head` against the writes `back`. -/
-def segView (arrs : Nat → Nat → Bool) (back : List Seg) (w : Seg) : Bool :=
+def segView (frame : RegionFrame) (arrs : Nat → Nat → Bool) (back : List Seg) (w : Seg) : Bool :=
   match w.place with
   | .lit off =>
     (match w.tag with
@@ -1062,12 +1135,11 @@ def segView (arrs : Nat → Nat → Bool) (back : List Seg) (w : Seg) : Bool :=
     (match regionAt j back 0 with
       | some (lo', tb) =>
         decide (lo' = lo) &&
-          (match w.tag with
-            | .arr a =>
-              (match tb with
-                | .arr b => arrs a b
-                | _ => false)
-            | _ => true)
+          (match cell w.tag with
+            | some a => match cell tb with
+              | some b => relateCell frame arrs a b
+              | none => false
+            | none => true)
       | none => false)
   | _ => false
 
@@ -1090,8 +1162,8 @@ def coverOk (head : List Seg) (w : Seg) : Bool :=
       | _ => false
   | _ => false
 
-def viewOk (arrs : Nat → Nat → Bool) (head back : List Seg) : Bool :=
-  head.all (segView arrs back) && back.all (coverOk head)
+def viewOk (arrs : Nat → Nat → Bool) (head back : List Seg) (frame : RegionFrame := .same) : Bool :=
+  head.all (segView frame arrs back) && back.all (coverOk head)
 
 /-- A write at a literal offset, one no longer known, or a region's:
     where it lies is the same whatever is given. -/
@@ -1152,13 +1224,13 @@ theorem byteTag_at : ∀ (ws : List Seg) (k : Nat) (t : Tag) (i : Nat), byteTag 
         simp only [byteTag, hp, Place.reach] at h
         split at h <;> first | exact next h | cases h
 
-theorem segView_flat {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView arrs back w = true) :
+theorem segView_flat {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView frame arrs back w = true) :
     w.Flat := by
   unfold segView at h
   unfold Seg.Flat
   cases hp : w.place <;> simp only [hp] at h ⊢ <;> cases h
 
-theorem segView_lit {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView arrs back w = true)
+theorem segView_lit {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView frame arrs back w = true)
     {off : Nat} (hp : w.place = .lit off) :
     ∃ c, w.tag = .lit c ∧ w.len = 32 ∧ w.start = 0 ∧ lookupWord back off = some (.lit c) := by
   unfold segView at h
@@ -1169,9 +1241,9 @@ theorem segView_lit {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h
     exact ⟨c, htag, h.1.1, h.1.2, h.2⟩
   · cases h
 
-theorem segView_region {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView arrs back w = true)
+theorem segView_region {frame : RegionFrame} {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg} (h : segView frame arrs back w = true)
     {j lo : Nat} (hp : w.place = .region j lo) :
-    ∃ tb, regionAt j back 0 = some (lo, tb) ∧ ∀ a, w.tag = .arr a → ∃ b, tb = .arr b ∧ arrs a b = true := by
+    ∃ tb, regionAt j back 0 = some (lo, tb) ∧ ∀ a, cell w.tag = some a → ∃ b, cell tb = some b ∧ relateCell frame arrs a b = true := by
   unfold segView at h
   simp only [hp] at h
   split at h
@@ -1181,8 +1253,8 @@ theorem segView_region {arrs : Nat → Nat → Bool} {back : List Seg} {w : Seg}
     refine ⟨tb, hra, fun a ha => ?_⟩
     simp only [ha] at htag
     split at htag
-    · rename_i b
-      exact ⟨b, rfl, htag⟩
+    · rename_i b hb
+      exact ⟨b, hb, htag⟩
     · cases htag
   · cases h
 
@@ -1234,15 +1306,16 @@ theorem cover_sub {env env' : Env} (hb : env'.base = env.base) (hcp : env'.cap =
 
 theorem Fit.view {env env' : Env} (hb : env'.base = env.base) (hcp : env'.cap = env.cap) {j lo : Nat}
     (h : Fit env j lo) : Fit env' j lo :=
-  ⟨h.lo32, by rw [hb]; exact h.base0, by rw [hb, hcp]; exact h.adj, h.few, by rw [hb, hcp]; exact h.fits⟩
+  ⟨h.lo32, by rw [hb]; exact h.base0, by rw [hb, hcp]; exact h.adj, h.few, by rw [hcp]; exact h.small, by rw [hb, hcp]; exact h.fits⟩
 
 /-- VIEW. What `back` promises of memory in one view, `head` promises in
     another with the same regions. -/
-theorem view_ok {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
+theorem view_ok {frame : RegionFrame} {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
     {arrs : Nat → Nat → Bool} {head back : List Seg} {mem : Nat → Nat}
     (hb : env'.base = env.base) (hcp : env'.cap = env.cap)
     (harr : ∀ a b, arrs a b = true → aden μ' cd L' env' g' a = aden μ cd L env g b)
-    (h : viewOk arrs head back = true) (hm : MemOk μ cd L env g back mem)
+    (hf : frame.valid (aden μ cd L env g) env.saved (aden μ' cd L' env' g') env'.saved)
+    (h : viewOk arrs head back frame = true) (hm : MemOk μ cd L env g back mem)
     (hr : RegsOk μ cd L env g back mem) :
     MemOk μ' cd L' env' g' head mem ∧ RegsOk μ' cd L' env' g' head mem := by
   simp only [viewOk, Bool.and_eq_true, List.all_eq_true] at h
@@ -1267,9 +1340,9 @@ theorem view_ok {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : 
       rw [hi, hstart, Nat.zero_add, this]
   · obtain ⟨w, hw, hp, htag⟩ := regionAt_mem j head 0 lo t hra
     obtain ⟨tb, hrb, hrel⟩ := segView_region (hh w hw) hp
-    obtain ⟨b, rfl, hab⟩ := hrel a (by rw [htag, ha])
-    obtain ⟨hlen, hent⟩ := hr.holds j lo _ hrb b rfl
-    rw [harr a b hab, hb, hcp]
+    obtain ⟨b, hbcell, hab⟩ := hrel a (by rw [htag, ha])
+    obtain ⟨hlen, hent⟩ := hr.content j lo _ hrb b hbcell
+    rw [relateCell_sound hf harr a b hab, hb, hcp]
     exact ⟨hlen, hent⟩
   · obtain ⟨tb, hrb, _⟩ := segView_region (hh w hw) hp
     obtain ⟨wb, hwb, hwbp, _⟩ := regionAt_mem j back 0 lo tb hrb
@@ -1558,7 +1631,7 @@ theorem new_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc
   obtain ⟨⟨⟨⟨hnode, hbelow⟩, hlo32, hlo, hj⟩, hprev⟩, rfl⟩ := h
   obtain ⟨⟨hpc, hst, hmem⟩, hr⟩ := hm
   have hfit : Fit env j lo := by
-    refine ⟨hlo32, hbase, hadj, by omega, ?_⟩
+    refine ⟨hlo32, hbase, hadj, by omega, by rwa [hcap], ?_⟩
     rcases hprev with h0 | hp
     · have e : j = 0 := Nat.eq_of_beq_eq_true h0
       subst e
@@ -1586,6 +1659,7 @@ theorem new_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc
       cases hrk
       intro x hx
       cases hx
+      simp only [Cell.read]
       split at hnode
       · rename_i n' z hnd
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hnode
@@ -1600,7 +1674,7 @@ theorem new_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc
         · rfl
         · exact absurd (Nat.eq_of_beq_eq_true hbb) hjk
       simp only [hb, cond] at hrk
-      exact hr.holds k lo' t hrk
+      exact hr.content k lo' t hrk
   · rcases List.mem_cons.mp hw with rfl | hw'
     · cases hp
       exact hfit

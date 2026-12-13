@@ -41,7 +41,7 @@ variable {μ : Nat} {Lb : Loops}
 /-! ### A view with regions -/
 
 /-- Parameters `e`, with the regions of `E`. -/
-def withRegs (E e : Env) : Env := { word := e.word, arr := e.arr, base := E.base, cap := E.cap, kept := E.kept }
+def withRegs (E e : Env) : Env := { word := e.word, arr := e.arr, base := E.base, cap := E.cap, kept := E.kept, saved := E.saved }
 
 theorem evalNode_regs (μ : Nat) (cd : Call) (L : Loops) (E e : Env) (vals : List Nat) (avals : List (List Nat))
     (n : Node) : evalNode μ cd L (withRegs E e) vals avals n = evalNode μ cd L e vals avals n := by
@@ -89,6 +89,7 @@ def stateView (rel : Tag → Tag → Bool) (arrs : Nat → Nat → Bool) (head b
 theorem state_view {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g' : List Node}
     {rel : Tag → Tag → Bool} {arrs : Nat → Nat → Bool} {head back : CState} {m : Machine}
     (hb : env'.base = env.base) (hcp : env'.cap = env.cap)
+    (hs : env'.saved = env.saved)
     (hrel : ∀ f a v, rel f a = true → TagOk μ cd L env g a v → TagOk μ' cd L' env' g' f v)
     (harr : ∀ a b, arrs a b = true → aden μ' cd L' env' g' a = aden μ cd L env g b)
     (h : stateView rel arrs head back = true) (hm : AState μ cd L env g back m) :
@@ -96,7 +97,7 @@ theorem state_view {μ' : Nat} {cd : Call} {L L' : Loops} {env env' : Env} {g g'
   simp only [stateView, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, hslots⟩, hview⟩ := h
   obtain ⟨⟨mpc, mst, mmem⟩, hr⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok hb hcp harr hview mmem hr
+  obtain ⟨h1, h2⟩ := view_ok (frame := .same) hb hcp harr hs hview mmem hr
   exact ⟨⟨by rw [mpc, hpc], all2_rel hrel _ _ _ hslots mst, h1⟩, h2⟩
 
 /-- Scaling a length by 32 discards a possible word reduction. -/
@@ -133,6 +134,13 @@ def lengthSlot (μ : Nat) (c : Ctx) (f a : Tag) : Bool :=
       | some (.alen b) => decide (b < n) && lenIs μ c a b
       | _ => false
     | .len b => lenIs μ c a b
+    | .off x => match a with
+      | .size y =>
+        let r := aroot c (y+1) y
+        match c.node r with
+        | some (.anew n z) => decide (n = x ∧ n < r ∧ z < r)
+        | _ => false
+      | _ => false
     | .size b => match a with
       | .size x => scaledAlias c x b || scaledAlias c b x
       | _ => false
@@ -160,6 +168,19 @@ theorem lengthView_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
       exact ⟨by rw [den_alen μ cd L env g (ctx_node hc hn) hf.1, ← he, Nat.mod_eq_of_lt hw],hw⟩
     · cases hf
   · exact lenIs_sound hc hv hf
+  · split at hf
+    · rename_i y _
+      dsimp only at hf
+      split at hf
+      · rename_i n z hn
+        obtain ⟨rfl,hx,hz⟩ := of_decide_eq_true hf
+        change v = 32 * den μ cd L env g n % W
+        change v = 32 * (aden μ cd L env g y).length % W at hv
+        rw [← aroot_len hc (y+1) y, aden_anew _ _ _ _ _ (ctx_node hc hn) hx hz,
+            List.length_replicate] at hv
+        exact hv
+      · cases hf
+    · cases hf
   · split at hf
     · rcases Bool.or_eq_true_iff.mp hf with h | h
       · exact Eq.trans hv (scaledAlias_sound hc h)
@@ -473,7 +494,7 @@ theorem astep_transfer [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxOk
     (h : astepOk μ c B.next B.anext size head back = true)
     (hb : AState μ cd Lb (aenv E size σ (r + 1)) B.nodes back m) :
     AState μ cd Lb (aenv E size (aturn μ cd Lb B size (r + 1) σ) r) B.nodes head m :=
-  state_view (env := aenv E size σ (r + 1)) (env' := aenv E size (aturn μ cd Lb B size (r + 1) σ) r) rfl rfl
+  state_view (env := aenv E size σ (r + 1)) (env' := aenv E size (aturn μ cd Lb B size (r + 1) σ) r) rfl rfl rfl
     (keptOr_sound rfl (aslotTurn_sound hc (K := []) trivial)) (arrTurn_sound hc) h hb
 
 /-- LEAVE, with regions: from state `left`, on a path of a turn that
@@ -496,7 +517,7 @@ theorem aleave_transfer [Modulus μ] {cd : Call} {B : Body} {c : Ctx} (hc : CtxO
   simp only [aleaveOk, Bool.and_eq_true] at h
   obtain ⟨hview, hdone⟩ := h
   refine ⟨?_, state_view (env := aenv E size σ (r + 1)) (env' := aenv E size (aturn μ cd Lb B size (r + 1) σ) r)
-    rfl rfl (keptOr_sound rfl (aslotTurn_sound hc hK)) (arrTurn_sound hc) hview hm⟩
+    rfl rfl rfl (keptOr_sound rfl (aslotTurn_sound hc hK)) (arrTurn_sound hc) hview hm⟩
   split at hdone
   · rename_i s hst
     rw [hst]
@@ -765,36 +786,36 @@ theorem aslotEntry_sound [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g bod
 def aentryOk (μ : Nat) (cg c : Ctx) (init ainit : List Nat) (size count : Nat) (before head : CState) : Bool :=
   decide (head.pc = before.pc) &&
     enterTags (baseOr before.mem (aslotEntry μ cg c init ainit size (some count))) 0 head.tags before.tags &&
-    viewOk (arrEntry c ainit) head.mem before.mem
+    viewOk (arrEntry c ainit) head.mem before.mem .enter
 
 theorem aentry_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c : Ctx}
     (hg : CtxOk g cg) (hc : CtxOk body c) {init ainit : List Nat} {size count : Nat} {before head : CState}
     {m : Machine} (h : aentryOk μ cg c init ainit size count before head = true)
     (hm : AState μ cd L env g before m) :
     AState μ cd Lb
-      (aenv { env with kept := fun i => nth m.stack i } size
+      (aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
         ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) body
       head m := by
   simp only [aentryOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (env := env)
-    (env' := aenv { env with kept := fun i => nth m.stack i } size
+  obtain ⟨h1, h2⟩ := view_ok (frame := .enter) (env := env)
+    (env' := aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
       ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) rfl rfl
     (fun a b hab => arrEntry_sound
       (e := loopEnv size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
-      hc rfl a b hab) hview mmem hr
+      hc rfl a b hab) rfl hview mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
   exact enterTags_sound (ks := fun i => nth m.stack i)
-    (env' := aenv { env with kept := fun i => nth m.stack i } size
+    (env' := aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
       ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count)) rfl
     (baseOr_sound
-      (env' := aenv { env with kept := fun i => nth m.stack i } size
+      (env' := aenv { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved } size
         ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
       hr rfl (aslotEntry_sound
       (e := loopEnv size ⟨init.map (den μ cd L env g), ainit.map (aden μ cd L env g)⟩ (den μ cd L env g count))
-      (E' := { env with kept := fun i => nth m.stack i }) (count := some count) hg hc
+      (E' := { env with kept := fun i => nth m.stack i, saved := capture (aden μ cd L env g) env.saved }) (count := some count) hg hc
       (fun j hj => by
         show (if j = size then _ else _) = _
         rw [if_neg (by omega)])
@@ -824,6 +845,15 @@ All arithmetic below is on denotations, independently of the layout. -/
 
 def regionSizeOk (c : Ctx) (s : CState) (n a r p k : Nat) : Bool :=
   decide (c.node n = some (.alen a) ∧ a < n) && holdsLen c s.mem r a && isNum c p k
+
+theorem liveSize_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    {s : CState} {m : Machine} {n a r : Nat} (hc : CtxOk g c)
+    (h : (decide (c.node n = some (.alen a) ∧ a < n) && holdsLen c s.mem r a) = true)
+    (hm : AState μ cd L env g s m) : den μ cd L env g n < 2^32 := by
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨size,_,fit⟩ := holdsLen_sound hc hm.2 h.2
+  rw [den_alen μ cd L env g (ctx_node hc h.1.1) h.1.2, size]
+  exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) fit.small
 
 theorem inheritedSize_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
     {s : CState} {m : Machine} {n a r p : Nat} (hc : CtxOk g c)
@@ -855,6 +885,20 @@ theorem staticSize_ok [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List
     rw [den_alen μ cd L env g (ctx_node hc hn) h.1, ← e.1]
     exact Nat.mod_le _ _
   · cases h
+
+/-- A run-time allocation may use either operand of AND as its bound. -/
+def maskedSizeOk (c : Ctx) (n x y k : Nat) : Bool :=
+  decide (c.node n = some (.op .and [x,y]) ∧ x < n ∧ y < n) && (isNum c x k || isNum c y k)
+
+theorem maskedSize_ok {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    {n x y k : Nat} (hc : CtxOk g c) (h : maskedSizeOk c n x y k = true) :
+    den μ cd L env g n ≤ k := by
+  simp only [maskedSizeOk, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+  rw [den_op μ cd L env g (ctx_node hc h.1.1) ⟨h.1.2.1,h.1.2.2,trivial⟩]
+  simp only [List.map, Op.eval]
+  rcases h.2 with e | e
+  · rw [isNum_sound hc e]; exact Nat.and_le_left
+  · rw [isNum_sound hc e]; exact Nat.and_le_right
 
 def scaledOk (c : Ctx) (n x y d : Nat) : Bool :=
   decide (c.node n = some (.op .mul [x,y]) ∧ x < n ∧ y < n) && isNum c y d
@@ -1040,7 +1084,7 @@ theorem aslotExit_sound {cd : Call} {L : Loops} {env : Env} {g body : List Node}
 def aexitOk (cg c : Ctx) (b count : Nat) (init ainit : List Nat) (size : Nat) (before done after : CState) : Bool :=
   decide (after.pc = done.pc) &&
     backTags (aslotExit cg c b count init ainit size) before.tags after.tags done.tags &&
-    viewOk (arrExit cg c b count init ainit) after.mem done.mem
+    viewOk (arrExit cg c b count init ainit) after.mem done.mem .leave
 
 /-- EXIT, with regions, of a loop that ended in the state `σ'`: what lay
     on the stack in state `before`, where the loop was entered, is as it
@@ -1051,16 +1095,16 @@ theorem aexit_at {cd : Call} {L : Loops} {env : Env} {g body : List Node} {cg c 
     {before done after : CState} {m0 m : Machine}
     (h : aexitOk cg c b count init ainit size before done after = true)
     (hb : AState μ cd L env g before m0)
-    (hm : AState μ cd Lb (aenv { env with kept := fun i => nth m0.stack i } size σ' r') body done m) :
+    (hm : AState μ cd Lb (aenv { env with kept := fun i => nth m0.stack i, saved := capture (aden μ cd L env g) env.saved } size σ' r') body done m) :
     AState μ cd L env g after m := by
   simp only [aexitOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (env := aenv { env with kept := fun i => nth m0.stack i } size σ' r') (env' := env)
-    rfl rfl (arrExit_sound hg hc hL) hview mmem hr
+  obtain ⟨h1, h2⟩ := view_ok (frame := .leave) (env := aenv { env with kept := fun i => nth m0.stack i, saved := capture (aden μ cd L env g) env.saved } size σ' r') (env' := env)
+    rfl rfl (arrExit_sound hg hc hL) rfl hview mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
-  refine backTags_sound (env' := aenv { env with kept := fun i => nth m0.stack i } size σ' r')
+  refine backTags_sound (env' := aenv { env with kept := fun i => nth m0.stack i, saved := capture (aden μ cd L env g) env.saved } size σ' r')
     (fun i t ht => ?_) (aslotExit_sound hg hc hL rfl) _ _ _ htags mst
   obtain ⟨v, hv, hR⟩ := rel_nth? _ _ i t hb.1.2.1 ht
   show TagOk μ cd L env g t (nth m0.stack i)
@@ -1117,9 +1161,9 @@ theorem aenter_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g body
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (env := env) (env' := fenv env _ m.stack) rfl rfl
+  obtain ⟨h1, h2⟩ := view_ok (frame := .same) (env := env) (env' := fenv env _ m.stack) rfl rfl
     (fun a b hab => arrEntry_sound (e := callEnv ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩)
-      hc rfl a b hab) hview mmem hr
+      hc rfl a b hab) rfl hview mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
   exact enterTags_sound (ks := fun i => nth m.stack i)
     (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m.stack) rfl
@@ -1317,8 +1361,8 @@ theorem aback_transfer [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : Lis
   obtain ⟨⟨hpc, htags⟩, hview⟩ := h
   have hr := hm.2
   obtain ⟨⟨mpc, mst, mmem⟩, _⟩ := hm
-  obtain ⟨h1, h2⟩ := view_ok (env := fenv env _ m0.stack) (env' := env) rfl rfl
-    (arrBack_sound hg rfl (hL _)) hview mmem hr
+  obtain ⟨h1, h2⟩ := view_ok (frame := .same) (env := fenv env _ m0.stack) (env' := env) rfl rfl
+    (arrBack_sound hg rfl (hL _)) rfl hview mmem hr
   refine ⟨⟨by rw [mpc, hpc], ?_, h1⟩, h2⟩
   refine backTags_sound (env' := fenv env ⟨args.map (den μ cd L env g), aargs.map (aden μ cd L env g)⟩ m0.stack)
     (fun i t ht => ?_)
@@ -1490,7 +1534,7 @@ theorem aread_regions [Modulus μ] {cd : Call} {body : List Node} {c : Ctx} (hc 
     {K : List (Nat × Bool)} {fuel : Nat} {s t : CState} {m : Machine}
     (h : areadOk μ c K fuel s t = true) (hK : Known μ cd Lb env body K)
     (hm : AState μ cd Lb env body s m) : AState μ cd Lb env body t m :=
-  state_view (env := env) (env' := env) rfl rfl (fun f a v hr ha => slotUnder_sound hc hK f a v hr ha)
+  state_view (env := env) (env' := env) rfl rfl rfl (fun f a v hr ha => slotUnder_sound hc hK f a v hr ha)
     (fun a b hab => by
       have e := Nat.eq_of_beq_eq_true hab
       rw [← aunder_sound hc hK fuel a, e, aunder_sound hc hK fuel b]) h hm

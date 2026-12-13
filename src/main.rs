@@ -399,7 +399,7 @@ impl Kernel {
         // mask: one more way to lay the copy out, taken where no way
         // through is dearer. The dearest way through a turn is its price.
         let chooses = |shared: &Shared| shared.bodies.iter().any(|body| body.graph.nodes.iter().any(|node| matches!(node, adder::graph::FNode::Ite(..))));
-        let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| !jumps || chooses(&copy.shared))).collect();
+        let forms: Vec<(usize, bool)> = self.copies.iter().enumerate().flat_map(|(at, copy)| [(at, false), (at, true)].into_iter().filter(move |&(_, jumps)| if jumps { chooses(&copy.shared) } else { !opt.turn_jumps || !chooses(&copy.shared) })).collect();
         for &(at, jumps) in &forms {
             let Copy { how, share, at_once, hinted, shared } = &self.copies[at];
             // Sums at once are tried of the copy that was kept alone.
@@ -808,7 +808,36 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
             }
         }
     }
-    let mut kernel = Kernel::of(source, share);
+    // A functional array loop can be a valid straight-line kernel even
+    // when its back edge has no fixed region assignment. The kernel still
+    // checks the complete outcome of the original loop in this case.
+    let mut kernel = match Kernel::try_of(source, share) {
+        Ok(k) => k,
+        Err(why) => {
+            let retry = || {
+                if !share.simplify { return None; }
+                let mut copy = read_graph(path);
+                if !copy.graph.has_arrays() || copy.graph.loops.is_empty() || !adder::simplify::eligible(&copy) {
+                    return None;
+                }
+                let proof = adder::simplify::detach(&mut copy);
+                Kernel::try_of(copy, share).ok().map(|k| (k, proof))
+            };
+            if let Some((k, proof)) = retry() {
+                std::fs::write(&sidecar, proof).expect("write");
+                scalar = None;
+                k
+            } else if let Some((flat, _, proof)) = unrolled.take() {
+                let other = Kernel::of(flat, share);
+                std::fs::write(&sidecar, proof).expect("write");
+                scalar = None;
+                other
+            } else {
+                eprintln!("not laid out: {why}");
+                std::process::exit(1)
+            }
+        }
+    };
     println!("{name}: {} nodes, {} in the copy that is lowered", kernel.source.graph.nodes.len(), kernel.copies[0].shared.graph.nodes.len());
     // With `--places`, a kernel in a straight line is laid out as one that
     // is more, its values sent to memory past that many on the stack: to
@@ -1096,6 +1125,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--runs" => opt.runs = value as u64,
             "--spill" => opt.spill = value,
             "--places" => opt.places = value,
+            "--turn-jumps" => opt.turn_jumps = value != 0,
             "--reach" => opt.reach = value,
             "--shapes" => opt.shapes = value != 0,
             "--land" => opt.land = value != 0,

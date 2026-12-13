@@ -127,6 +127,8 @@ pub enum LOp {
     /// copied to an address (third), an array's base; its value is that
     /// base, under a new name.
     CdCopy(u32, u32, u32),
+    /// Bytes from one array region to a disjoint destination, leaving its base.
+    MemCopy(u32, u32, u32),
 }
 
 /// Where in memory the bytes a hash of parts takes begin, so that every
@@ -172,6 +174,7 @@ impl LOp {
             LOp::Pre(_, _, _, xs, (b, _)) => xs.words().into_iter().chain([b]).map(|x| (x, true)).collect(),
             LOp::Slice(b, o, n, p) => [b, o, n].into_iter().chain(p).map(|x| (x, true)).collect(),
             LOp::HashMem(a, len) => vec![(a, true), (len, true)],
+            LOp::MemCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
             LOp::CdCopy(off, len, base) => vec![(off, true), (len, true), (base, true)],
             LOp::Input(_) | LOp::Const(_) | LOp::Var(_) | LOp::LoopOut(..) | LOp::Word(_) | LOp::Num(_) | LOp::Pick(..) => vec![],
             LOp::Size | LOp::Value | LOp::Turns => vec![],
@@ -236,6 +239,7 @@ impl LOp {
             LOp::Pre(a, ok, data, xs, (_, clear)) => LOp::Pre(a, ok, data, xs.of(&to[..to.len()-1]), (to[to.len()-1], clear)),
             LOp::Slice(_, _, _, p) => LOp::Slice(to[0], to[1], to[2], p.map(|_| to[3])),
             LOp::HashMem(..) => LOp::HashMem(to[0], to[1]),
+            LOp::MemCopy(..) => LOp::MemCopy(to[0], to[1], to[2]),
             LOp::CdCopy(..) => LOp::CdCopy(to[0], to[1], to[2]),
             LOp::HashAt(_) => {
                 let mut all = [0u32; 6];
@@ -364,6 +368,7 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::Rom(_, _, test, _) => 39 + if *test { 25 } else { 0 },
         LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
         // And 3 a word, which the call gives.
+        LOp::MemCopy(..) => 3,
         LOp::CdCopy(..) => 3,
         LOp::Base(Some(_)) => 0,
         LOp::Pre(_, _, data, xs, (_, clear)) => u64::from(pre_cost(*data, xs.words().len() as u32, *clear)),
@@ -640,6 +645,7 @@ fn lower_graph(
             FNode::Pre(a, ok, data, xs, b) => (LOp::Pre(a, ok, data, xs, b.expect("precompile scratch")), U256::MAX, true),
             FNode::Slice(b, o, n, p) => (LOp::Slice(b, o, n, p), U256::MAX, true),
             FNode::HashMem(a, len) => (LOp::HashMem(a, len), U256::MAX, true),
+            FNode::MemCopy(off, len, base) => (LOp::MemCopy(off, len, base), U256::MAX, true),
             FNode::CdCopy(off, len, base) => (LOp::CdCopy(off, len, base), U256::MAX, true),
             FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..) => {
                 panic!("an array is memory before it is lowered (`arrays::flatten`)")

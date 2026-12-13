@@ -213,7 +213,50 @@ fn slot(g: &FGraph, node: FNode) -> Option<u32> {
     None
 }
 
-fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool) -> Vec<u32> {
+/// Replay a sparse initializer into an independent allocation. This
+/// copies only the written cells, even for a run-time sized buffer.
+/// For a computed buffer, request a full copy into a region of the
+/// same length. The true choice preserves the source denotation and
+/// supplies a distinct allocation to the layout pass.
+fn snapshot(g: &mut FGraph, mut a: u32) -> Option<u32> {
+    let original = a;
+    let mut writes = Vec::new();
+    loop {
+        match g.nodes[a as usize] {
+            ASet(b, i, v) if writes.len() < 32 => {
+                writes.push((i, v));
+                a = b;
+            }
+            ANew(n, z) => {
+                let mut copy = g.node(ANew(n, z));
+                for (i, v) in writes.into_iter().rev() { copy = g.node(ASet(copy, i, v)); }
+                return Some(copy);
+            }
+            ALoop(..) => {
+                let count = g.node(ALen(original));
+                let zero = g.node(Num(U256::ZERO));
+                let one = g.node(Num(U256::from(1)));
+                let dest = g.node(ANew(count, zero));
+                return Some(g.node(AIte(one, original, dest)));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Fold an empty-array test even if the length is observed after
+/// stores. Keep an array-choice node so no failure projection from
+/// a supplying loop can be mistaken for the choice's own failure.
+fn fixed_choice(g: &mut FGraph, c: u32, yes: u32, no: u32) -> Option<u32> {
+    let IsZero(n) = g.nodes[c as usize] else { return None };
+    let ALen(mut a) = g.nodes[n as usize] else { return None };
+    while let ASet(b, ..) = g.nodes[a as usize] { a = b; }
+    let ANew(k, _) = g.nodes[a as usize] else { return None };
+    let side = if literal(g, k)?.is_zero() { yes } else { no };
+    Some(g.node(AIte(c, side, side)))
+}
+
+fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool, writes: &[Vec<bool>]) -> Vec<u32> {
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
         match node {
@@ -230,7 +273,41 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool) -> Vec<
     let mut to = Vec::new();
     let mut seen = Vec::new();
     let mut changed = false;
-    for (&node, index) in source.nodes.iter().zip(index) {
+    let mut last = vec![0; source.nodes.len()];
+    let mut sites = vec![false; source.loops.len()];
+    let mut detached = Vec::new();
+    for (id, node) in source.nodes.iter().enumerate() {
+        if matches!(node, ALen(_)) { continue; }
+        // All projections of a single application observe its inputs once.
+        if let Loop(l, _) | WLoop(l, _) | ALoop(l, _) = *node {
+            if std::mem::replace(&mut sites[l as usize], true) { continue; }
+        }
+        for x in source.reads(id as u32) {
+            if let AIte(_, a, b) = *node {
+                let other = if x == a { b } else { a };
+                if matches!(source.nodes[other as usize], ASet(base, ..) if base == x) { continue; }
+            }
+            last[x as usize] = id;
+        }
+    }
+    for &x in roots { last[x as usize] = source.nodes.len(); }
+    for (id, (&node, index)) in source.nodes.iter().zip(index).enumerate() {
+        if let Loop(l, _) | WLoop(l, _) | ALoop(l, _) = node {
+            let spec = &source.loops[l as usize];
+            if std::mem::take(&mut sites[l as usize]) {
+                if let Some(mutates) = writes.get(spec.body as usize) {
+                    for (k, &a) in spec.ainit.iter().enumerate() {
+                        let shared = last[a as usize] > id || spec.ainit.iter().filter(|&&x| x == a).count() > 1;
+                        if shared && mutates.get(k) == Some(&true) {
+                            if let Some(copy) = snapshot(&mut g, to[a as usize]) {
+                                detached.push((l as usize, k, copy));
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let mapped = node.reading(|x| to[x as usize]);
         // The per-node certificate equates failures and arrays too.
         // Its scalar destinations are exactly those of Simplify.scalar.
@@ -239,7 +316,24 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool) -> Vec<
             matches!(g.nodes[x as usize], Num(_) | Word(_) | WVar(_) | Read(_) | AGet(..)
                 | WAdd(..) | WSub(..) | WMul(..) | And(..) | Or(..) | Xor(..)
                 | WAddMod(..) | WMulMod(..) | WMod(..) | ShlBy(..) | ShrBy(..)));
-        let next = forwarded.or_else(|| step(&mut g, &seen, mapped, index, unpack));
+        let version = match (node, mapped) {
+            (_, AIte(c, x, y)) if x != y => fixed_choice(&mut g, c, x, y),
+            (ASet(old, ..), ASet(a, i, v)) if last[old as usize] > id => {
+                snapshot(&mut g, a).map(|b| g.node(ASet(b, i, v)))
+            }
+            (_, AGet(a, _) | ALen(a)) => match g.nodes[a as usize] {
+                AIte(c, x, y) if x != y && !matches!(g.nodes[x as usize], ASet(b, ..) if b == y)
+                    && !matches!(g.nodes[y as usize], ASet(b, ..) if b == x) => {
+                    let project = |b| match mapped { AGet(_, i) => AGet(b, i), _ => ALen(b) };
+                    let yes = g.node(project(x));
+                    let no = g.node(project(y));
+                    Some(g.ite(c, yes, no))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let next = version.or(forwarded).or_else(|| step(&mut g, &seen, mapped, index, unpack));
         changed |= next.is_some();
         to.push(next.unwrap_or_else(|| g.node(mapped)));
         while seen.len() < g.nodes.len() {
@@ -253,8 +347,9 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool) -> Vec<
             *x = to[*x as usize];
         }
     }
+    for (l, k, copy) in detached { g.loops[l].ainit[k] = copy; }
     if unpack && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
-        return unit(source, roots, false, forward);
+        return unit(source, roots, false, forward, writes);
     }
     *source = g;
     to
@@ -271,7 +366,9 @@ pub fn unroll(p: &mut Parsed) -> Option<(u32, String)> {
         || spec.ainit.is_empty() || body.next.len() != spec.init.len() || body.anext.len() != spec.ainit.len()
         || !p.graph.tables.is_empty() || !body.graph.tables.is_empty() || !eligible(p) { return None; }
     let n = u32::try_from(literal(&p.graph, spec.count?)?).ok()?;
-    if !(2..=4).contains(&n) || p.graph.nodes.len() + body.graph.nodes.len() * n as usize > 64 {
+    let fresh = body.graph.nodes.iter().any(|n| matches!(n, ANew(..)));
+    let limit = if fresh { 192 } else { 64 };
+    if !(2..=4).contains(&n) || p.graph.nodes.len() + body.graph.nodes.len() * n as usize > limit {
         return None;
     }
     let mut g = FGraph::over(p.graph.modulus);
@@ -281,7 +378,7 @@ pub fn unroll(p: &mut Parsed) -> Option<(u32, String)> {
                 return g.node(Num(x.wrapping_sub(y)));
             }
         }
-        slot(g, node).unwrap_or_else(|| g.node(node))
+        if fresh { g.node(node) } else { slot(g, node).unwrap_or_else(|| g.node(node)) }
     };
     let mut to = Vec::new();
     let mut state = None;
@@ -342,11 +439,21 @@ pub fn rewrite(source: &mut Parsed) -> String {
 }
 
 pub fn rewrite_with(source: &mut Parsed, forward: bool) -> String {
+    rewrite_inner(source, forward, false)
+}
+
+/// Retry a rejected layout with independent arguments for destructive calls.
+pub fn detach(source: &mut Parsed) -> String {
+    rewrite_inner(source, false, true)
+}
+
+fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool) -> String {
     let mut changed = false;
     let mut witness = String::new();
+    let writes = if detach { crate::arrays::writes(&source.bodies) } else { Vec::new() };
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let to = unit(g, &roots, true, forward);
+        let to = unit(g, &roots, true, forward, if id == 0 { &writes } else { &[] });
         changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
@@ -406,6 +513,37 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_only_for_a_live_old_version() {
+        let start = "U 3\nU 0\nanew 0 1\nW 4\nW 36\naset 2 3 4\naset 5 1 3\n";
+        for (read, expected) in [("alen 5", 1), ("aget 5 3", 2), ("aget 6 3", 1)] {
+            let mut p = parse(&format!("{start}{read}\naget 6 1\nO 7 8\n"));
+            rewrite(&mut p);
+            assert_eq!(p.graph.nodes.iter().filter(|op| matches!(op, ANew(..))).count(), expected);
+        }
+    }
+
+    #[test]
+    fn destructive_loop_detaches_only_with_a_later_reader() {
+        let prefix = "B\nWV 0\nAV 0\nWV 1\nwsub 0 2\naset 1 3 2\nAN 4\nN 0\nU 3\nU 0\nanew 0 1\nXL 0 0 a 0 0 | 2\n";
+        for (a, expected) in [(2, 2), (3, 1)] {
+            let mut p = parse(&format!("{prefix}aget {a} 1\naget 3 1\nO 4 5\n"));
+            detach(&mut p);
+            assert_eq!(p.graph.nodes.iter().filter(|n| matches!(n, ANew(..))).count(), expected);
+        }
+    }
+
+    #[test]
+    fn snapshot_of_a_loop_result_keeps_the_source_and_copies_its_actual_size() {
+        let mut p = parse("B\nWV 0\nAV 0\nWV 1\nwsub 0 2\naset 1 3 2\nAN 4\nN 0\nU 3\nU 0\nanew 0 1\nXL 0 0 a 0 0 | 2\naset 3 1 0\naget 3 1\naget 4 1\nO 5 6\n");
+        rewrite(&mut p);
+        let nodes = &p.graph.nodes;
+        let Some(&AIte(t, a, b)) = nodes.iter().find(|op| matches!(op, AIte(..))) else { panic!("missing snapshot") };
+        assert_eq!(nodes[t as usize], Num(U256::ONE));
+        assert!(matches!(nodes[a as usize], ALoop(..)));
+        assert!(matches!(nodes[b as usize], ANew(n, _) if nodes[n as usize] == ALen(a)));
+    }
+
+    #[test]
     fn unroll_respects_the_countdown_and_does_not_speculate_stops() {
         let graph = "B\nWV 0\nAV 0\nWV 1\nwsub 0 2\naset 1 3 2\nAN 4\nN 0\nU 3\nU 0\nanew 0 1\nXL 0 0 a 0 0 | 2\naget 3 1\nO 4\n";
         let mut p = parse(graph);
@@ -423,7 +561,7 @@ mod tests {
     fn checked(text: &str) -> (FGraph, Vec<u32>) {
         let mut p = parse(text);
         let before = p.graph.clone();
-        let to = unit(&mut p.graph, &p.outputs, true, false);
+        let to = unit(&mut p.graph, &p.outputs, true, false, &[]);
         for x in [U256::ZERO, U256::ONE, U256::MAX, U256::from(0x1234)] {
             for y in [U256::MAX, U256::from(0xabcd), U256::ZERO] {
                 for m in [U256::ZERO, U256::ONE, U256::from(13), U256::MAX] {

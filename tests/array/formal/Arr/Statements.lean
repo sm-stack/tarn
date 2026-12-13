@@ -54,6 +54,9 @@ import Arr.ScaledArtifact
 import Arr.BucketsArtifact
 import Arr.PowerArtifact
 import Arr.ShaArtifact
+import Arr.ShrinkArtifact
+import Arr.SnapshotArtifact
+import Arr.ForkBufferArtifact
 
 open Adder
 
@@ -233,5 +236,29 @@ theorem sha_bytecode (cd : Call) :
 /-- info: 'Arr.sha_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms sha_bytecode
+
+theorem shrink_bytecode (cd : Call) :
+    Runs cd ShrinkArtifact.code (.of (shrink cd (cd 4))) :=
+  shrink.outcome cd ▸ ShrinkArtifact.runs cd
+
+/-- info: 'Arr.shrink_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms shrink_bytecode
+
+theorem snapshot_bytecode (cd : Call) :
+    Runs cd SnapshotArtifact.code (.of (snapshot cd (cd 4) (cd 36) (cd 68) (cd 100))) :=
+  snapshot.outcome cd ▸ SnapshotArtifact.runs cd
+
+/-- info: 'Arr.snapshot_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms snapshot_bytecode
+
+theorem forkBuffer_bytecode (cd : Call) :
+    Runs cd ForkBufferArtifact.code (.of (forkBuffer cd (cd 4) (cd 36) (cd 68))) :=
+  forkBuffer.outcome cd ▸ ForkBufferArtifact.runs cd
+
+/-- info: 'Arr.forkBuffer_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms forkBuffer_bytecode
 
 end Arr

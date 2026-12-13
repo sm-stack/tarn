@@ -318,6 +318,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::Pre(_, _, _, xs, (b, _)) => ("static", xs.words().into_iter().chain([b]).collect()),
         LOp::Slice(b, o, n, p) => ("slice", [b, o, n].into_iter().chain(p).collect()),
         LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
+        LOp::MemCopy(off, len, base) => ("memcopy", vec![off, len, base]),
         LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
         _ => return None,
     })

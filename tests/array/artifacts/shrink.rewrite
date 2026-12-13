@@ -1,0 +1,23 @@
+UNROLL
+W 4
+U 4
+U 0
+anew 1 2
+aset 3 2 0
+U 2
+U 3
+D 0 6
+anew 7 2
+aget 4 2
+W 36
+wadd 9 10
+aset 8 2 11
+U 1
+D 0 5
+anew 14 2
+aget 12 2
+wadd 16 10
+aset 15 2 17
+alen 18
+harr 18 2 19 32
+O 20

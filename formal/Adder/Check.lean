@@ -1009,12 +1009,21 @@ def aroot (c : Ctx) : Nat → Nat → Nat
     match c.node a with
     | some (.aset b i v) => if b < a ∧ i < a ∧ v < a then aroot c fuel b else a
     | some (.aite t x y) =>
-      if t < a ∧ x < a ∧ y < a ∧ aroot c fuel x = aroot c fuel y then aroot c fuel x else a
+      if t < a ∧ x < a ∧ y < a ∧ (isNum c t 1 = true ∨ aroot c fuel x = aroot c fuel y) then aroot c fuel x else a
     | some (.acopy b off) => if b < a ∧ off < a then aroot c fuel b else a
     | _ => a
 
+/-- Two independent allocations may share a size computation. Their
+    contents and ownership remain independent. -/
+def commonSize (c : Ctx) (a b : Nat) : Bool :=
+  let l := aroot c (a+1) a
+  let r := aroot c (b+1) b
+  match c.node l, c.node r with
+  | some (.anew n z), some (.anew m w) => decide (n = m ∧ n < l ∧ z < l ∧ m < r ∧ w < r)
+  | _, _ => false
+
 /-- Array nodes `a` and `b` have the same number of entries. -/
-def sameLen (c : Ctx) (a b : Nat) : Bool := Nat.beq (aroot c (a + 1) a) (aroot c (b + 1) b)
+def sameLen (c : Ctx) (a b : Nat) : Bool := Nat.beq (aroot c (a + 1) a) (aroot c (b + 1) b) || commonSize c a b
 
 /-- The word tagged `t` is the number of entries of array node `a`: it
     is tagged so, also where `a` was made as long as the array the tag

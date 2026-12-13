@@ -690,7 +690,17 @@ def rewriteMutants (u : Nat) (a : Body) (t : Simplify.Cert) (ls : List Nat)
       out := emit "to a missing node" s!"⟨{cert}.src, {cert}.dst, Adder.Kernel.Gen.set 64 {cert}.map {i} {j}⟩"
     let mut edits : List (String × Nat × Node) := []
     match n with
+    | .loop .. | .call .. =>
+      match t.dst.node w with
+      | some (.loop _ _ _ args _) | some (.call _ _ args _) =>
+        edits := args.map fun a => ("with an unrelated array argument", a, .num 0)
+      | _ => pure ()
+    | .aset .. =>
+      if let some (.aset a _ _) := t.dst.node w then
+        edits := [("with a different snapshot initializer", a, .num 0)]
     | .aget .. | .alen .. =>
+      if let some (.ite test yes no) := t.dst.node w then
+        edits := [("with reversed array alternatives",w,.ite test no yes)]
       if let some (.num k) := t.dst.node w then
         let why := if n matches .aget .. then "with a wrong folded entry" else "with a wrong folded length"
         edits := [(why,w,.num (k+1))]

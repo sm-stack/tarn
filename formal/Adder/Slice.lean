@@ -18,8 +18,8 @@ theorem seal_ok {s u m} (h : sealOk s u = true) (hm : AState μ cd L env g s m) 
     AState μ cd L env g u m := by
   simp only [sealOk, Bool.and_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨hp,hs,hw⟩,hr⟩ := hm
-  obtain ⟨hw',hr'⟩ := view_ok (μ' := μ) (L' := L) (env' := env) (g' := g) rfl rfl
-    (fun a b hab => congrArg _ (Nat.eq_of_beq_eq_true hab)) h.2 hw hr
+  obtain ⟨hw',hr'⟩ := view_ok (frame := .same) (μ' := μ) (L' := L) (env' := env) (g' := g) rfl rfl
+    (fun a b hab => congrArg _ (Nat.eq_of_beq_eq_true hab)) rfl h.2 hw hr
   rw [h.1.1] at hp
   rw [h.1.2] at hs
   exact ⟨⟨hp,hs,hw'⟩,hr'⟩
@@ -105,7 +105,7 @@ theorem memory {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
   · refine ⟨fun i l a hi b he => ?_,hr.fit,fun F hF k hk => ?_⟩
     · obtain ⟨w,hw,hp,_⟩ := regionAt_mem i ws 0 l a hi
       have := ha i l ⟨w,hw,hp⟩
-      obtain ⟨hl',hv⟩ := hr.holds i l a hi b he
+      obtain ⟨hl',hv⟩ := hr.content i l a hi b he
       refine ⟨hl',fun x hx => ?_⟩
       rw [loadWord_congr (g := mem) (fun q hq => same _ (.inl (by omega)))]
       exact hv x hx

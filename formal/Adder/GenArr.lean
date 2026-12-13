@@ -37,6 +37,7 @@ writes, the kernel checks.
 -/
 import Adder.Gen
 import Adder.Precompile
+import Adder.Snapshot
 import Adder.Export
 import Adder.ArrLoop
 import Adder.RefineArr
@@ -603,6 +604,10 @@ def wrongStates (s : CState) : List (String × CState) :=
       match g.place, g.tag with
       | .lit off, .entry _ _ => some { g with place := .lit (off + 32) }
       | _, _ => none) ++
+    held "a suspended array attributed to another caller slot" (fun g =>
+      match g.place, g.tag with
+      | .region _ _, .kept q => some { g with tag := .kept (q + 2) }
+      | _, _ => none) ++
     held "a region said to hold another array" (fun g =>
       match g.tag with
       | .arr x => some { g with tag := .arr (x + 1) }
@@ -1031,6 +1036,12 @@ def pluginCut {α : Type} (detect : Ctx → Nat → List Nat → Option α) (μ 
 
 def View.hasTables (v : View) : Bool := v.nodes.any fun n => n matches .alit _
 
+def copySite? (c : Ctx) (pc : Nat) (w : List Nat) : Option Nat := do
+  let r ← w.head?
+  let some (.aite ..) := c.node r | none
+  guard (Snapshot.check c pc)
+  return r
+
 /-- One image per offset, one link per graph node, one small check per read. -/
 def romStep (j : Job) (v : View) (facts : Facts) (s : CState) (name h : String) (z : Site) :
     GenM (CState × String × String × String) := do
@@ -1128,6 +1139,10 @@ def lengthCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) :
           let some (Tag.size a) := s.tags[q]? | continue
           let some j := baseOf s.mem (s.tags.getD (1-q) .any) | continue
           let some (_, .arr b) := regionAt j s.mem 0 | continue
+          if !holdsLen c s.mem j a then
+            if let some (.anew x _) := c.node (aroot c (a+1) a) then
+              if lengthSlot μ c (.off x) (.size a) then
+                return (i,{ s with tags := s.tags.set q (.off x) })
           if !sameLen c a b && lengthSlot μ c (.size b) (.size a) then
             return (i,{ s with tags := s.tags.set q (.size b) })
       if let some r := w.head? then
@@ -1150,6 +1165,43 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
+      let clone := if v.nodes.any (· matches .aite ..) then
+        pluginCut copySite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,r) := clone then
+        let some t := Snapshot.run v.c r s | throw s!"invalid snapshot {r} at {s.pc}: {stateText s}"
+        if n < 34 then throw "a snapshot straddles a plan boundary"
+        let i ← fresh
+        let nn ← addState t
+        let claim := fun x y z => s!"decide (Snapshot.run {v.name} {x} {y} = some {z})"
+        addCheck s!"clone{i}" (claim r name nn)
+        mutate "snapshotSource" s (fun u => Snapshot.run v.c r u == some t)
+          (fun u => claim r u nn)
+        mutate "snapshotResult" t (fun u => Snapshot.run v.c r s == some u)
+          (fun u => claim r name u)
+        addMutant "snapshotArray" "an unrelated array version" (fun _ => claim (r+1) name nn)
+          (fun _ => Snapshot.run v.c (r+1) s == some t)
+        let some (.aite p a _) := v.c.node r | throw "missing snapshot choice"
+        let changed := { v.c with graph := Gen.set 64 v.c.graph p (.num 0) }
+        let changedText := "({ " ++ s!"{v.name} with graph := Gen.set 64 {v.name}.graph {p} (.num 0)" ++ " })"
+        addMutant "copyChoice" "a false condition selecting the blank destination"
+          (fun _ => s!"(Snapshot.run {changedText} {r} {name}).isSome")
+          (fun _ => (Snapshot.run changed r s).isSome)
+        addMutant "copyRoot" "a different root hidden by a false choice"
+          (fun _ => s!"sameLen {changedText} {r} {a}") (fun _ => sameLen changed r a)
+        for (rule,off,bad) in ([("copyEmpty",4,.pop), ("copyDelta",16,.add),
+            ("copyRead",21,.pop), ("copyWrite",25,.pop), ("copyStep",26,.push 31),
+            ("copyBack",33,.push (s.pc+11))] : List (String × Nat × Instr)) do
+          let pc := s.pc + off
+          let some (_,d) := v.c.instr pc | throw rule
+          let ctx := "({ " ++ s!"{v.name} with table := Gen.set 64 {v.name}.table {pc} ({instr bad}, {d})" ++ " })"
+          addMutant rule s!"wrong instruction at {pc}" (fun _ => s!"Snapshot.check {ctx} {s.pc}")
+            (fun _ => Snapshot.check { v.c with table := Gen.set 64 v.c.table pc (bad,d) } s.pc)
+        let overlap := { s with tags := s.tags.set 2 (s.tags.getD 1 .any) }
+        addMutant "copyOverlap" "the source region as its own destination"
+          (fun _ => claim r (stateText overlap) nn)
+          (fun _ => Snapshot.run v.c r overlap == some t)
+        return ← walk j v facts fuel (n-34) w.tail l.tail t nn s!"h{i}"
+          (pre ++ s!"Snapshot.copy_to {v.ok} {qT} (of_decide_eq_true clone{i}) {h} fun _ h{i} =>\n  ")
       let call := if v.nodes.any (· matches .pre ..) then
         pluginCut preSite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := call then
@@ -1169,7 +1221,8 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         return ← walk j v facts fuel (n - (Rom.program z.t z.d z.guarded).length) w.tail l.tail u nn hn (pre ++ term)
       let limit := min ((site.map (·.1)).getD (min n 400)) ((win.map (·.1)).getD 400)
       let limit := min limit ((call.map (·.1)).getD limit)
-      let lens := if v.nodes.any (· matches .alen _) then
+      let limit := min limit ((clone.map (·.1)).getD limit)
+      let lens := if v.nodes.any (· matches .alen _ | .anew ..) then
         lengthCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) limit 0 s w else none
       if let some (0,t) := lens then
         let (nn,hn) ← lengthView j v s t name h
@@ -1340,12 +1393,18 @@ def regions (mem : List Seg) : List (Nat × Nat × Tag) :=
 /-- Memory in another view: each region, holding the array `arr` names
     for the one it held, or nothing that is said; the bytes below the
     regions, of which nothing is said; and word 0, the literal 0. -/
-def viewMemAt (lo : Nat) (mem : List Seg) (arr : Nat → Nat → Option Nat) : List Seg :=
+def viewMemAt (lo : Nat) (mem : List Seg) (arr : Nat → Nat → Option Nat) (frame : RegionFrame := .same) : List Seg :=
   (regions mem).map (fun (r, l, t) =>
     let held : Tag := match t with
       | .arr b => (match arr r b with
         | some a => .arr a
-        | none => .lit 0)
+        | none => match frame with
+          | .enter => .kept (2*b)
+          | _ => .lit 0)
+      | .kept i => match frame with
+        | .same => .kept i
+        | .enter => .kept (2*i+1)
+        | .leave => if i % 2 = 0 then .arr (i/2) else .kept (i/2)
       | _ => .lit 0
     (⟨.region r l, 0, held, 0⟩ : Seg)) ++
   (if lo > 32 then [(⟨.gone 32, lo - 32, .lit 0, 0⟩ : Seg)] else []) ++
@@ -1463,6 +1522,18 @@ def derivedSize (j : Job) (s : CState) (name h : String) (caps : List Nat) :
               (fun _ => claim (k+1)) (fun _ => lengthSlot j.μ c (.is n) (.lit (k+1)))
             return s!"(staticSize_ok (cd := cd) (L := sem cd) (env := env cd) ctx_ok fixed{i})")
       none
+    | some (.op .and [x,y]) =>
+      for a in [x,y] do
+        let some (.num k) := c.node a | continue
+        if k < 2^32 && maskedSizeOk c n x y k then
+          return (k,do
+            let i ← fresh
+            let claim := fun z => s!"maskedSizeOk ctx {n} {x} {y} {z}"
+            addCheck s!"maskSize{i}" (claim k)
+            addMutant "maskedSizeOk" "a false bound on a masked array length"
+              (fun _ => claim (k+1)) (fun _ => maskedSizeOk c n x y (k+1))
+            return s!"(maskedSize_ok (μ := μ) (cd := cd) (L := sem cd) (env := env cd) ctx_ok maskSize{i})")
+      none
     | some (.op .mul [x,y]) =>
       let some (.num d) := c.node y | none
       guard (scaledOk c n x y d)
@@ -1531,7 +1602,9 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
       let i ← fresh
       addCheck s!"reserve{i}" s!"Slice.sealOk {name} {nu}"
       return (u,nu,s!"sealed{i}",pre ++ s!"have sealed{i} := Slice.seal_ok reserve{i} {h};\n  ")
-    if (regions s.mem).any fun (_, _, t) => match t with
+    if !j.k.bodies.isEmpty && !(j.top.c.node n matches some (.alen _)) && !(j.k.nodes.take r).any (fun x => match x with
+        | .aite p _ _ => isNum j.top.c p 1
+        | _ => false) && (regions s.mem).any fun (_, _, t) => match t with
         | .arr t => laterOf j.k.nodes t r
         | _ => false then
       return (s, name, h, pre)
@@ -1574,6 +1647,12 @@ def news (j : Job) (facts : Facts) (before : Option (CState × String × String)
                 (fun _ => claim n) (fun _ =>
                   decide (j.top.c.node n = some (.alen n) ∧ n < n) && holdsLen j.top.c s.mem k n)
               return s!"(inheritedSize_ok ctx_ok inherit{i} (cap{k} cd) (lt_bound new{i}x (by decide) new{i}c (by decide) {fact}) {h})"
+        return do
+            let claim := fun z => s!"(decide (ctx.node {n} = some (.alen {z}) ∧ {z} < {n}) && holdsLen ctx {name}.mem {k} {z})"
+            addCheck s!"inherit{i}" (claim a)
+            addMutant "inheritedSize" "length inherited from a different array"
+              (fun _ => claim n) (fun _ => decide (j.top.c.node n = some (.alen n) ∧ n < n) && holdsLen j.top.c s.mem k n)
+            return s!"(liveSize_ok ctx_ok inherit{i} {h})"
       none
     let bound := bound.orElse fun _ => do
       let (atSize,sn,sh) ← match j.top.c.node n with
@@ -1822,6 +1901,22 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
     -- A choice the optimizer made of a test taken a side at a time is no
     -- node of the kernel: the sides then meet as the kernel's own choice.
     let ites := ites.filterMap fun p => (j.node v p).toOption
+    -- A branch on arrays of different static lengths can leave literal
+    -- lengths. Recover each projected graph word before the ordinary join.
+    let project := fun (a b : Tag) (left : Bool) => Id.run do
+      if a == b then return a
+      for o in ites do
+        let some (.ite p x y) := v.c.node o | continue
+        if p != cond then continue
+        let (l,r) := if left then (x,y) else (y,x)
+        if lengthSlot j.μ v.c (.is l) a && lengthSlot j.μ v.c (.is r) b then
+          return .is l
+      return a
+    let t := { endT with tags := (endT.tags.zip endE.tags).map fun (a,b) => project a b true }
+    let u := { endE with tags := (endE.tags.zip endT.tags).map fun (a,b) => project a b false }
+    let (nT,hT) ← lengthView j v endT t nT hT
+    let (nE,hE) ← lengthView j v endE u nE hE
+    let (endT,endE) := (t,u)
     -- Sides that do not meet by their one test meet by what each way
     -- knows (`areadOk`): a choice on a node the tests settle, a region
     -- holding what a choice of arrays is there, and of the bytes below
@@ -1979,7 +2074,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
           match lookupWord arrive.mem off with
           | some (.lit x) => some (Seg.word off (.lit x))
           | _ => none
-      pure ⟨arrive.pc, top ++ under, kept ++ viewMem j.lo arrive.mem (arrIn B ainit)⟩
+      pure ⟨arrive.pc, top ++ under, kept ++ viewMemAt j.lo arrive.mem (fun _ => arrIn B ainit) .enter⟩
     -- CSE can use an allocation's literal count for its length. Check
     -- every candidate against the actual entry, including its counter.
     let some (count, init, ainit, hd, entry) := cands.findSome? fun (cn, init, ainit) =>
@@ -2310,10 +2405,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             | none => .any)
           | _ => .any)
       | _ => .any
-    let after : CState := ⟨exit.pc, afterTags, viewMem j.lo exit.mem fun x =>
+    let after : CState := ⟨exit.pc, afterTags, viewMemAt j.lo exit.mem (fun _ x =>
       match inner.c.node x with
       | some (.avar a) => outNode (.arr a)
-      | _ => none⟩
+      | _ => none) .leave⟩
     unless aexitOk v.c inner.c b count init ainit words arrive exit after do
       throw s!"the loop on body {b} does not leave the state read as the kernel's nodes: {state exit} as {state after}"
     let nameF ← addState after
@@ -2383,10 +2478,28 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure ({ v' with ran := (x, ran) :: v'.ran }, "fun data => goal cd = .reverts data", s!"fail{i}",
           s!"fun _ f{i} => {propagate}")
     let (after',nf,hf,made) ← if v.body.isNone && j.k.nodes.any (fun
-        | .anew n _ => after.tags.contains (.is n) && (v.c.node n matches some (.loop ..))
+        | .anew n _ => (after.tags.contains (.is n) && (v.c.node n matches some (.loop ..))) || (v.c.node n matches some (.alen _))
         | _ => false) then
         news j facts (some (arrive,nameA,hA)) 64 after nameF s!"a{i}" ""
       else pure (after,nameF,s!"a{i}","")
+    -- When simplification established the same result on both sides,
+    -- read the returned region as that choice before its next use.
+    let alt := { after' with mem := after'.mem.map fun seg =>
+      match seg.place, seg.tag with
+      | .region .., .arr a =>
+        match v.nodes.findIdx? (fun n => match n with
+          | .aite _ x y => x == a && y == a
+          | _ => false) with
+        | some r => {seg with tag := .arr r}
+        | none => seg
+      | _, _ => seg }
+    let (after', nf, hf) ← if alt != after' && areadOk j.μ v.c [] 1 after' alt then do
+        let na ← addState alt
+        addCheck s!"alias{i}" s!"areadOk μ {v.name} [] 1 {nf} {na}"
+        mutate "areadOk" alt (fun t => areadOk j.μ v.c [] 1 after' t) fun t =>
+          s!"areadOk μ {v.name} [] 1 {nf} {t}"
+        pure (alt, na, s!"(aread_regions {v.ok} alias{i} known_nil {hf})")
+      else pure (after', nf, hf)
     let restTerm := made ++ (← follow j v' facts e rest after' nf hf)
     if bnds.isNone then
       return pre ++
@@ -2867,6 +2980,18 @@ def upper (j : Job) (sides : List Side) : Except String String := do
 /-- The mutants of the upper check: a map, the arrays kept, an output,
     what is asked or what a body leaves with one thing wrong. -/
 def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
+  -- A shared byte stride cannot license a test against an unrelated
+  -- allocation. Try exchanging each member of a genuine equal-size pair.
+  let allocs := (indexed j.k.nodes).filterMap fun
+    | (.anew .., a) => some a
+    | _ => none
+  for a in allocs do
+    for b in allocs do
+      if a < b && commonSize j.top.c a b then
+        for x in [a,b] do
+          if let some y := allocs.find? fun y => !sameLen j.top.c x y then
+            addMutant "commonSize" s!"a different length substituted for region node {x}"
+              (fun _ => s!"sameLen ctx {x} {y}") (fun _ => sameLen j.top.c x y)
   let F := j.fuel
   for sd in sides do
     let K := sd.keeps j.keeps
@@ -3028,7 +3153,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
@@ -3087,6 +3212,36 @@ def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex facts
     out := out ++ s!"/-! Refused: {key}. -/\n\nexample : {claim} = false := by\n  decide +kernel\n\n"
   return out ++ s!"end\n\nend {t.namespace_}\n"
 
+/-- Split at complete generated declaration boundaries. Every module imports
+    its predecessor, so the final module exposes the usual theorem and the
+    same definitions to the tamper driver. Write names in compilation order. -/
+def writeModules (ns text : String) (limit : Nat) : IO Unit := do
+  let marker := "noncomputable section\n\n"
+  let [intro, body] := text.splitOn marker | throw (IO.userError "unexpected generated header")
+  -- Do not normalize the whole graph during elaboration of the continuation
+  -- proof. The kernel still checks the same term and every concrete decision.
+  let options := "set_option Elab.async false\nset_option maxRecDepth 32768\nset_option maxHeartbeats 4000000\n\n" ++
+    "attribute [local irreducible] Adder.Kernel.evalFrom Adder.Kernel.eval Adder.Kernel.den Adder.Kernel.aden\n\n"
+  let mut current := intro ++ marker ++ options
+  let mut modules := #[]
+  let mut count := 0
+  let mut pieces := 0
+  for decl in body.splitOn "\n\n" do
+    -- A piece of the instruction table is small in source bytes but can
+    -- require a large reduction of bytesOf on a very wide numeral.
+    if (current.utf8ByteSize ≥ limit || pieces ≥ 5) && (decl.startsWith "def " || decl.startsWith "theorem " ||
+        decl.startsWith "abbrev " || decl.startsWith "@[irreducible] def ") then
+      let name := s!"{ns}Part{count}"
+      IO.FS.writeFile (name ++ ".lean") (current ++ s!"end\nend {ns}\n")
+      modules := modules.push name
+      count := count + 1
+      pieces := 0
+      current := header ⟨"", [name],ns⟩ [] ++ options
+    if decl.startsWith "theorem table" && decl.contains "pieceOk" then pieces := pieces + 1
+    current := current ++ decl ++ "\n\n"
+  IO.FS.writeFile (ns ++ ".lean") current
+  IO.FS.writeFile (ns ++ ".modules") (String.join ((modules.push ns).toList.map (· ++ "\n")))
+
 /-- From a file that names the kernel, `lake env lean --run <file>` and
     `structured <namespace> <code.hex> <code.facts> <code.plan> <code.low>
     <out.lean>`, or `tamper <namespace> <artifact module> <code.hex>
@@ -3104,6 +3259,15 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
       IO.eprintln why
       return 1
   match args with
+  | ["modules", ns, hexFile, factsFile, planFile, lowFile, size] => do
+    let some limit := size.toNat? | IO.eprintln "expected a module size in bytes"; return 1
+    unless !ns.isEmpty && ns.toList.all Char.isAlphanum && limit > 0 do
+      IO.eprintln "expected a single module name and a positive size"
+      return 1
+    match structured k ⟨kernel, imports, ns⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
+        (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile) with
+    | .ok text => writeModules ns text limit; return 0
+    | .error why => IO.eprintln why; return 1
   | ["structured", namespace_, hexFile, factsFile, planFile, lowFile, outFile] =>
     finish outFile (structured k ⟨kernel, imports, namespace_⟩ (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
       (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) (← rewriteFile hexFile))
@@ -3111,7 +3275,7 @@ def main (k : Kernel.Compiled) (kernel : String) (imports : List String) (args :
     finish outFile (tamper k ⟨kernel, imports, namespace_⟩ module (← IO.FS.readFile hexFile) (← IO.FS.readFile factsFile)
       (← IO.FS.readFile planFile) (← IO.FS.readFile lowFile) rules (← rewriteFile hexFile))
   | _ =>
-    IO.eprintln "usage: structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
+    IO.eprintln "usage: modules <name> <code.hex> <code.facts> <code.plan> <code.low> <bytes> | structured <namespace> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> | tamper <namespace> <artifact module> <code.hex> <code.facts> <code.plan> <code.low> <out.lean> [<rule> ...]"
     return 1
 
 end Adder.Kernel.GenArr

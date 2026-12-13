@@ -224,6 +224,12 @@ struct Ctx<'a> {
     g: &'a FGraph,
     ctr: Option<u32>,
     known: Vec<Bound>,
+    // Cached once per premise. Only a negative coefficient can cancel
+    // the next outstanding term. Keep insertion order for replay.
+    deltas: Vec<Lin>,
+    reducers: HashMap<Key, Vec<usize>>,
+    late: bool,
+    budget: u32,
     from: Vec<Option<(Why, Vec<usize>)>>,
     index: HashMap<Bound, usize>,
     tried: HashSet<(u8, u32)>,
@@ -233,15 +239,30 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn new(g: &'a FGraph, ctr: Option<u32>, hyps: &[Bound]) -> Ctx<'a> {
-        let mut ctx = Ctx { g, ctr, known: Vec::new(), from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
+        let mut ctx = Ctx { g, ctr, known: Vec::new(), deltas: Vec::new(), reducers: HashMap::new(), late: false, budget: 20_000, from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
         hyps.iter().for_each(|b| ctx.hyp(b.clone()));
         ctx
     }
 
+    fn record(&mut self, b: Bound) {
+        let at = self.known.len();
+        let mut delta = Lin::new();
+        if let Bound::Le(l, r) = &b {
+            if lin_add(&mut delta, r, 1).and_then(|_| lin_add(&mut delta, l, -1)).is_some() {
+                delta.retain(|_, v| *v != 0);
+                for (&key, &v) in &delta {
+                    if v < 0 { self.reducers.entry(key).or_default().push(at); }
+                }
+            }
+        }
+        self.deltas.push(delta);
+        self.index.insert(b.clone(), at);
+        self.known.push(b);
+    }
+
     fn hyp(&mut self, b: Bound) {
         if !self.index.contains_key(&b) {
-            self.index.insert(b.clone(), self.known.len());
-            self.known.push(b);
+            self.record(b);
             self.from.push(None);
         }
     }
@@ -250,8 +271,8 @@ impl<'a> Ctx<'a> {
         if let Some(&at) = self.index.get(&b) {
             return at;
         }
-        self.index.insert(b.clone(), self.known.len());
-        self.known.push(b);
+        self.record(b);
+        self.late |= matches!(why, Why::AddDown(..));
         self.from.push(Some((why, needs)));
         self.known.len() - 1
     }
@@ -429,31 +450,16 @@ impl<'a> Ctx<'a> {
         let mut net = Lin::new();
         lin_add(&mut net, l, 1)?;
         lin_add(&mut net, r, -1)?;
-        let les: Vec<(usize, Lin)> = self
-            .known
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| include_hyps || self.from[*at].is_some())
-            .filter_map(|(at, b)| match b {
-                Bound::Le(hl, hr) => {
-                    let mut d = Lin::new();
-                    lin_add(&mut d, hr, 1)?;
-                    lin_add(&mut d, hl, -1)?;
-                    d.retain(|_, v| *v != 0);
-                    (!d.is_empty()).then_some((at, d))
-                }
-                _ => None,
-            })
-            .collect();
         // First with the reasons the checker has, then with all.
-        let late = |at: &usize| matches!(self.from[*at], Some((Why::AddDown(..), _)));
-        let early: Vec<(usize, Lin)> = les.iter().filter(|(at, _)| !late(at)).cloned().collect();
-        let (mut seen, mut left) = (HashSet::new(), 20_000u32);
-        let mut used = Vec::new();
-        let found = search(&early, net.clone(), 9, &mut seen, &mut left, &mut used) || {
-            (seen, left, used) = (HashSet::new(), 20_000u32, Vec::new());
-            early.len() < les.len() && search(&les, net, 9, &mut seen, &mut left, &mut used)
+        let budget = self.budget;
+        let (mut seen, mut left, mut used) = (HashSet::new(), budget, Vec::new());
+        let mut attempt = |late| {
+            seen.clear();
+            used.clear();
+            left = budget;
+            search(self, (include_hyps, late), net.clone(), 9, &mut seen, &mut left, &mut used)
         };
+        let found = attempt(false) || self.late && attempt(true);
         found.then(|| {
             let mut uses: Uses = Vec::new();
             for at in used {
@@ -606,14 +612,16 @@ impl<'a> Ctx<'a> {
 }
 
 /// Bounds added until nothing of `net` is above 0, to a depth.
-fn search(les: &[(usize, Lin)], net: Lin, depth: u32, seen: &mut HashSet<Vec<(Key, i128)>>, left: &mut u32, used: &mut Vec<usize>) -> bool {
+fn search(ctx: &Ctx<'_>, mode: (bool, bool), net: Lin, depth: u32, seen: &mut HashSet<Vec<(Key, i128)>>, left: &mut u32, used: &mut Vec<usize>) -> bool {
     let Some((&key, _)) = net.iter().find(|(_, v)| **v > 0) else { return true };
     if depth == 0 || *left == 0 || !seen.insert(net.iter().filter(|(_, v)| **v != 0).map(|(k, v)| (*k, *v)).collect()) {
         return false;
     }
     *left -= 1;
-    for (at, d) in les {
-        if d.get(&key).is_some_and(|v| *v < 0) {
+    for at in ctx.reducers.get(&key).into_iter().flatten() {
+        if *left == 0 && ctx.budget < 20_000 { break; }
+        if (mode.0 || ctx.from[*at].is_some()) && (mode.1 || !matches!(ctx.from[*at], Some((Why::AddDown(..), _)))) {
+            let d = &ctx.deltas[*at];
             let mut next = net.clone();
             let fits = d.iter().all(|(k, v)| {
                 let e = next.entry(*k).or_insert(0);
@@ -623,7 +631,7 @@ fn search(les: &[(usize, Lin)], net: Lin, depth: u32, seen: &mut HashSet<Vec<(Ke
                 continue;
             }
             used.push(*at);
-            if search(les, next, depth - 1, seen, left, used) {
+            if search(ctx, mode, next, depth - 1, seen, left, used) {
                 return true;
             }
             used.pop();
@@ -885,6 +893,12 @@ impl<'a> Finder<'a> {
         let g = self.unit_graph(unit);
         let mut ctx = Ctx::new(g, ctr, hyps);
         ctx.more = self.more;
+        // A wide caller can ask for thousands of speculative invariants
+        // at every loop. Bound the search for each independently. Failure
+        // to prove an index always falls back to a guarded access.
+        if self.graph.nodes.len() > 768 {
+            ctx.budget = if g.nodes.len() > 256 { 8 } else { 256 };
+        }
         self.free[unit].clear();
         self.held[unit].clear();
         self.stores[unit].clear();

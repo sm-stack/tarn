@@ -42,7 +42,7 @@ BATCH   := b9e82f1c
 MAX     := 001b1f1c
 PACK    := f9032d85
 WINDOW  := d37837b6
-SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets power sha
+SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets power sha shrink snapshot forkBuffer
 NESTED  := distribute scan-rows two-pass
 KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals
 BASE    := baseline/out-r500/Array.sol
@@ -96,6 +96,9 @@ scaled       := Scaled
 buckets      := Buckets
 power        := Power
 sha          := Sha
+shrink       := Shrink
+snapshot     := Snapshot
+forkBuffer   := ForkBuffer
 PRECOMPILE   := callZero callOutLen callOutOff callInLen callInOff callAddr callGas callMissing callStatus callDrop aforkValOk
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
@@ -103,7 +106,7 @@ TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested slices workspace scoped precompiles
+check: lean tamper diff cost rom nested slices workspace scoped precompiles versions
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -148,6 +151,13 @@ tamper-run: lean
 	cd formal && $(GEN) buckets tamper Arr.BucketsTamper Arr.BucketsArtifact $(call FILES,buckets) BucketsTamper.lean newOk aentryOk astepOk clearStore
 	cd formal && $(GEN) power tamper Arr.PowerTamper Arr.PowerArtifact $(call FILES,power) PowerTamper.lean $(PRECOMPILE)
 	cd formal && $(GEN) sha tamper Arr.ShaTamper Arr.ShaArtifact $(call FILES,sha) ShaTamper.lean $(PRECOMPILE)
+	cd formal && $(GEN) shrink tamper Arr.ShrinkTamper Arr.ShrinkArtifact $(call FILES,shrink) ShrinkTamper.lean newOk maskedSizeOk
+	cd formal && $(GEN) snapshot tamper Arr.SnapshotTamper Arr.SnapshotArtifact $(call FILES,snapshot) SnapshotTamper.lean newOk commonSize
+	cd formal && $(GEN) forkBuffer tamper Arr.ForkBufferTamper Arr.ForkBufferArtifact $(call FILES,forkBuffer) ForkBufferTamper.lean newOk snapshotSource snapshotResult snapshotArray copyRoot copyChoice inheritedSize copyEmpty copyDelta copyRead copyWrite copyStep copyBack copyOverlap
+	grep -q "different snapshot" formal/SnapshotTamper.lean
+	grep -q "suspended array" formal/ForkBufferTamper.lean
+	grep -q "unrelated array argument" formal/ForkBufferTamper.lean
+	grep -q "reversed array alternatives" formal/SnapshotTamper.lean
 	grep -q "a saved entry at the next scratch word" formal/FilterPairTamper.lean
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
@@ -182,7 +192,7 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
@@ -192,7 +202,7 @@ regen: tools
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles Arr.Versions
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.
@@ -268,3 +278,14 @@ precompiles: tools
 	$(EVMRUN) diff baseline/out-r500/Precompiles.sol/Sha.json artifacts/sha.hex 2 1000 2d17d96c each
 	$(EVMRUN) diff baseline/out-r500/Precompiles.sol/Sha.json artifacts/sha.hex 2 1000 2d17d96c cap:0:68 each
 	$(EVMRUN) cost artifacts/sha.hex artifacts/sha.gas 2 1000 2d17d96c
+
+.PHONY: versions
+versions: tools
+	mkdir -p out
+	perl -e 'for my $$x (0..31) { for my $$i (0..5) { for (0,1) { printf "%064x%064x%064x%064x\n", $$x, 42, $$i, $$_ } } }' > out/versions.txt
+	$(EVMRUN) diff baseline/out-r500/Versions.sol/Shrink.json artifacts/shrink.hex 2 1000 efab6938
+	$(EVMRUN) cost artifacts/shrink.hex artifacts/shrink.gas 2 1000 efab6938
+	$(EVMRUN) diff baseline/out-r500/Versions.sol/Snapshot.json artifacts/snapshot.hex 4 1000 e9edd5ed in:out/versions.txt
+	$(EVMRUN) cost artifacts/snapshot.hex artifacts/snapshot.gas 4 1000 e9edd5ed in:out/versions.txt path:any
+	$(EVMRUN) diff baseline/out-r500/Versions.sol/ForkBuffer.json artifacts/forkBuffer.hex 3 1000 e2756227
+	$(EVMRUN) cost artifacts/forkBuffer.hex artifacts/forkBuffer.gas 3 1000 e2756227 path:any

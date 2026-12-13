@@ -5,6 +5,7 @@ failure. A body relying on its counter bound may only be entered as a
 loop with a checked word count. No invariant on array entries is assumed.
 -/
 import Adder.Simplify
+import Adder.Region
 
 namespace Adder.Kernel.Simplify
 
@@ -83,8 +84,114 @@ theorem slot_ok {μ : Nat} {cd : Call} {L : Loops} {env : Env} {ir : List Node} 
       · cases e
     · cases e
 
+/-- Copies constructed by replaying a sparse initializer. The allocation
+    length and every index and value must agree, even for no-op writes. -/
+def replay (c : Ctx) : Nat → Nat → Nat → Bool
+  | 0, _, _ => false
+  | f+1, a, b =>
+    match get c a, get c b with
+    | some (.anew n z), some (.anew m w) => decide (n = m ∧ z = w)
+    | some (.aset x i v), some (.aset y j w) => decide (i = j ∧ v = w) && replay c f x y
+    | _, some (.aite p x _) => decide (a = x) && isNum c p 1
+    | _, _ => false
+
+theorem replay_ok {μ : Nat} {cd : Call} {L : Loops} {env : Env} {ir : List Node} {c : Ctx}
+    (hc : CtxOk ir c) : ∀ f a b, replay c f a b = true →
+      aden μ cd L env ir a = aden μ cd L env ir b
+  | 0, _, _, h => by cases h
+  | f+1, a, b, h => by
+    simp only [replay] at h
+    split at h
+    · rename_i n z m w ha hb
+      obtain ⟨rfl,rfl⟩ := of_decide_eq_true h
+      rw [aden_eq _ _ _ _ _ _ _ (ctx_node hc (lookup ha).1) (readsB_sound _ (lookup ha).2),
+          aden_eq _ _ _ _ _ _ _ (ctx_node hc (lookup hb).1) (readsB_sound _ (lookup hb).2)]
+    · rename_i x i v y j w ha hb
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨rfl,rfl⟩,h⟩ := h
+      have l := readsB_sound _ (lookup ha).2
+      have r := readsB_sound _ (lookup hb).2
+      rw [aden_aset _ _ _ _ _ (ctx_node hc (lookup ha).1) l.1 l.2.1 l.2.2,
+          aden_aset _ _ _ _ _ (ctx_node hc (lookup hb).1) r.1 r.2.1 r.2.2,
+          replay_ok hc f x y h]
+    · rename_i p x y _ hb
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      have e := readsB_sound _ (lookup hb).2
+      rw [aden_aite _ _ _ _ _ (ctx_node hc (lookup hb).1) e.1 e.2.1 e.2.2,
+          isNum_sound hc h.2, h.1, if_neg (by decide)]
+    · cases h
+
+/-- A destructive call may receive copies of just the shared arguments. -/
+def replayArgs (c : Ctx) : List Nat → List Nat → Bool
+  | [], [] => true
+  | a :: as, b :: bs => (a == b || replay c 33 a b) && replayArgs c as bs
+  | _, _ => false
+
+theorem replayArgs_ok {μ : Nat} {cd : Call} {L : Loops} {env : Env} {ir : List Node} {c : Ctx}
+    (hc : CtxOk ir c) : ∀ as bs, replayArgs c as bs = true →
+      as.map (aden μ cd L env ir) = bs.map (aden μ cd L env ir)
+  | [], [], _ => rfl
+  | a::as, b::bs, h => by
+    simp only [replayArgs,Bool.and_eq_true,Bool.or_eq_true,beq_iff_eq] at h
+    rw [List.map_cons,List.map_cons,replayArgs_ok hc as bs h.2]
+    rcases h.1 with rfl | e
+    · rfl
+    · rw [replay_ok hc 33 a b e]
+  | [], _::_, h | _::_, [], h => by cases h
+
+/-- Detect an empty-array test after arbitrary length-preserving stores. -/
+def emptyTest (c : Ctx) (t : Nat) : Option Bool :=
+  match get c t with
+  | some (.op .iszero [j]) => match get c j with
+    | some (.alen a) => match get c (aroot c (a+1) a) with
+      | some (.anew n _) => match get c n with
+        | some (.num k) => some (decide (k % W = 0))
+        | _ => none
+      | _ => none
+    | _ => none
+  | _ => none
+
+theorem emptyTest_ok {μ : Nat} {cd : Call} {L : Loops} {env : Env} {ir : List Node} {c : Ctx}
+    {t : Nat} {b : Bool} (hc : CtxOk ir c) (h : emptyTest c t = some b) :
+    den μ cd L env ir t = if b then 1 else 0 := by
+  unfold emptyTest at h
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  split at h <;> try contradiction
+  rename_i _ j ht _ a hj _ n v ha _ k hn
+  have hl := readsB_sound _ (lookup ha).2
+  rw [den_op μ cd L env ir (ctx_node hc (lookup ht).1) (readsB_sound _ (lookup ht).2)]
+  simp only [List.map, Op.eval, den_alen μ cd L env ir (ctx_node hc (lookup hj).1)
+    (readsB_sound _ (lookup hj).2)]
+  rw [← aroot_len hc (a+1) a, aden_anew μ cd L env ir (ctx_node hc (lookup ha).1) hl.1 hl.2,
+    List.length_replicate, den_num μ cd L env ir (ctx_node hc (lookup hn).1)]
+  cases h
+  simp
+
+/-- A read or length can select the result of the same observation
+    on the two arrays. Neither a common base nor equal lengths is needed. -/
+def version (c : Ctx) : Node → Node → Bool
+  | .loop i n ws as o, .loop j m vs bs q =>
+    decide (i = j ∧ n = m ∧ ws = vs ∧ o = q) && replayArgs c as bs
+  | .call i ws as o, .call j vs bs q =>
+    decide (i = j ∧ ws = vs ∧ o = q) && replayArgs c as bs
+  | .aite p x y, .aite q l r => match emptyTest c p with
+    | some b => decide (p = q ∧ l = (if b then x else y) ∧ r = l)
+    | none => false
+  | .aset a i v, .aset b j w => decide (i = j ∧ v = w) && replay c 33 a b
+  | .aget a i, .ite t l r =>
+    match get c a with
+    | some (.aite p x y) => decide (p = t ∧ get c l = some (.aget x i) ∧ get c r = some (.aget y i))
+    | _ => false
+  | .alen a, .ite t l r =>
+    match get c a with
+    | some (.aite p x y) => decide (p = t ∧ get c l = some (.alen x) ∧ get c r = some (.alen y))
+    | _ => false
+  | _, _ => false
+
 def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
-  decide (n = n') || match n with
+  decide (n = n') || version c n n' || match n with
   | .op o xs => scalar n' && step c r w o xs
   | .aget a i =>
     match c.node a, c.node i with
@@ -169,12 +276,76 @@ theorem expose {c : Ctx} {i n} (hc : CtxOk g c) (h : get c i = some n) :
   rw [atNode, den_eq _ _ _ _ _ _ _ hn hr, aden_eq _ _ _ _ _ _ _ hn hr, hn]
   rfl
 
+theorem version_ok (hi : CtxOk ir t.dst) {n n' : Node} (h : version t.dst n n' = true) :
+    result μ cd L' env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 n' =
+      result μ cd L' env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 n := by
+  unfold version at h
+  split at h
+  · rename_i i n ws as o j m vs bs q
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,rfl,rfl,rfl⟩,e⟩ := h
+    have eq := replayArgs_ok (μ := μ) (cd := cd) (L := L') (env := env) hi as bs e
+    unfold aden at eq
+    simp only [result,evalNode,stOf,failureAt,eq]
+  · rename_i i ws as o j vs bs q
+    simp only [Bool.and_eq_true,decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,rfl,rfl⟩,e⟩ := h
+    have eq := replayArgs_ok (μ := μ) (cd := cd) (L := L') (env := env) hi as bs e
+    unfold aden at eq
+    simp only [result,evalNode,stOf,failureAt,eq]
+  · rename_i p x y q l r
+    split at h
+    · rename_i b hb
+      obtain ⟨rfl,rfl,rfl⟩ := of_decide_eq_true h
+      have e := emptyTest_ok (μ := μ) (cd := cd) (L := L') (env := env) hi hb
+      unfold den at e
+      cases b <;> simp [result, evalNode, failureAt, e]
+    · cases h
+  · rename_i a i v b j w
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨rfl,rfl⟩,h⟩ := h
+    have e := replay_ok (μ := μ) (cd := cd) (L := L') (env := env) hi 33 a b h
+    unfold aden at e
+    simp only [result, evalNode, failureAt, e]
+  · rename_i a i t' l r
+    split at h
+    · rename_i p x y ha
+      obtain ⟨rfl,hl,hr⟩ := of_decide_eq_true h
+      have u := readsB_sound _ (lookup ha).2
+      have v := readsB_sound _ (lookup hl).2
+      have z := readsB_sound _ (lookup hr).2
+      let d := den μ cd L' env ir
+      change ((if d p = 0 then d r else d l, []), none) =
+        ((nth (aden μ cd L' env ir a) (d i), []), none)
+      unfold d
+      rw [aden_aite _ _ _ _ _ (ctx_node hi (lookup ha).1) u.1 u.2.1 u.2.2,
+          den_aget _ _ _ _ _ (ctx_node hi (lookup hl).1) v.1 v.2,
+          den_aget _ _ _ _ _ (ctx_node hi (lookup hr).1) z.1 z.2]
+      split <;> rfl
+    · cases h
+  · rename_i a t' l r
+    split at h
+    · rename_i p x y ha
+      obtain ⟨rfl,hl,hr⟩ := of_decide_eq_true h
+      have u := readsB_sound _ (lookup ha).2
+      let d := den μ cd L' env ir
+      change ((if d p = 0 then d r else d l, []), none) =
+        (((aden μ cd L' env ir a).length % W, []), none)
+      unfold d
+      rw [aden_aite _ _ _ _ _ (ctx_node hi (lookup ha).1) u.1 u.2.1 u.2.2,
+          den_alen _ _ _ _ _ (ctx_node hi (lookup hl).1) (readsB_sound _ (lookup hl).2),
+          den_alen _ _ _ _ _ (ctx_node hi (lookup hr).1) (readsB_sound _ (lookup hr).2)]
+      split <;> rfl
+    · cases h
+  · cases h
+
 theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
     (hd : get t.dst w = some n') (e : matchesNode t.dst r w n n' = true) :
     atNode μ cd L' env ir w = result μ cd L' env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 n := by
   simp only [matchesNode, Bool.or_eq_true, decide_eq_true_eq] at e
-  rcases e with rfl | e
+  rcases e with (rfl | hv) | e
   · exact expose hi hd
+  · exact (expose hi hd).trans (version_ok hi hv)
   split at e
   · rename_i o xs
     simp only [Bool.and_eq_true] at e

@@ -1,0 +1,45 @@
+MAP 0 0 1 2 3 4 5 6 7 8 9 13 14 9 5 15 16 5 17
+W 4
+W 36
+W 68
+U 1f
+D 0 3
+U 0
+anew 4 5
+alen 6
+XL 0 7 a 0 0 7 | 6
+alen 8
+U 1
+anew 9 5
+aite 10 8 11
+XL 1 9 a 0 9 | 12
+aset 13 2 1
+harr 8 5 9 32
+alen 14
+harr 14 5 16 32
+O
+MAP 1 0 1 2 3 4 5 6 7 8 9
+WV 0
+WV 1
+AV 0
+WV 2
+wsub 1 3
+WV 2
+wsub 1 5
+wadd 0 6
+aset 2 4 7
+U 0
+O
+MAP 2 0 1 2 3 4 5 6 7 8 9 10
+WV 0
+AV 0
+WV 1
+wsub 0 2
+WV 1
+wsub 0 4
+aget 1 5
+U 1
+wadd 6 7
+aset 1 3 8
+U 0
+O

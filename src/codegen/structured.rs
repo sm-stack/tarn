@@ -152,7 +152,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashMem(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashMem(..) | LOp::MemCopy(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not
@@ -1214,7 +1214,27 @@ impl<'a> Emitter<'a> {
             stack.drain(..self.under).collect::<Vec<_>>()
         } else { Vec::new() };
         let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top };
-        let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
+        let mut beam = if tidy && self.local && self.opt.places > 0 && !self.in_body {
+            let mut remaining = need.clone();
+            match run_with(ops, vec![start.clone()], &mut remaining, self.p, opt, tidy) {
+                Ok(beam) => { *need = remaining; beam }
+                Err(e) if ops.len() == 1 && start.mem.is_empty() && ops[0].tail.is_empty()
+                    && ops[0].result.is_none() && ops[0].call.is_none() && ops[0].more.is_empty() => {
+                    // A loop-entry shuffle can require duplicating a value
+                    // below DUP16. Park the live prefix, materialize the
+                    // state in its exact order, and forget every spill.
+                    let op = &ops[0];
+                    for v in op.values() { need[v as usize] -= 1; }
+                    let stack: Vec<_> = start.stack.iter().copied().filter(|&v| need[v as usize] > 0).collect();
+                    let (cost, bytes) = self.restack(&start.stack, stack.iter().chain(&op.req).copied(), &op.imms).ok_or(e)?;
+                    vec![State { stack, cost, code: Some(Rc::new(Chunk { prev: None, bytes, wit: None, call: None })),
+                        mem: Vec::new(), top: start.top.max(start.stack.len() as u16) }]
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            run_with(ops, vec![start], need, self.p, opt, tidy)?
+        };
         if opt.places > 0 && (self.local || !self.low.loops.is_empty()) {
             // A branch's last pseudo-op consumes its test in the model.
             // JUMPI has yet to consume it on the machine. Keep that word
@@ -1287,17 +1307,63 @@ impl<'a> Emitter<'a> {
                 best = Some((state.cost + cost, state, stack, bytes));
             }
         }
-        let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
-        (self.mem, self.mem_top) = (state.mem.clone(), state.top);
+        if best.is_none() && (self.local || self.in_body && self.body_opt.places > 0) {
+            if let Some(target) = toward.filter(|t| done(t)) {
+                for state in &beam {
+                    if !state.mem.is_empty() { continue; }
+                    if let Some((cost, bytes)) = self.restack(&state.stack, target.iter().copied(), &[]) {
+                        if best.as_ref().is_none_or(|b| state.cost + cost < b.0) {
+                            best = Some((state.cost + cost, state, target.to_vec(), bytes));
+                        }
+                    }
+                }
+                if let Some((_, state, ..)) = best {
+                    self.mem_top = self.mem_top.max(state.stack.len() as u16);
+                }
+            }
+        }
+        let (cost, state, stack, moves) = best.ok_or("no swaps and pops reach the required stack after a segment")?;
+        (self.mem, self.mem_top) = (state.mem.clone(), self.mem_top.max(state.top));
         self.append(state);
         self.steps += instructions(&moves);
         self.code.extend(moves);
         Ok(At { stack, cost: at.cost + cost })
     }
 
+    fn restack(&self, start: &[u32], wanted: impl Iterator<Item=u32>, imms: &[U256]) -> Option<(u32, Vec<u8>)> {
+        if start.len() > u16::MAX as usize || start.iter().any(|v| v & IMM != 0) { return None; }
+        let slot = |i: usize| push_bytes(U256::from(self.opt.kept_from + 32*i));
+        let mut bytes = Vec::new();
+        for i in (0..start.len()).rev() {
+            bytes.extend(slot(i));
+            bytes.push(0x52);
+        }
+        let mut cost = 6*start.len() as u32;
+        for v in wanted {
+            if v & IMM != 0 {
+                let n = *imms.get((v & !IMM) as usize)?;
+                cost += if n.is_zero() { 2 } else { 3 };
+                bytes.extend(push_bytes(n));
+            } else {
+                bytes.extend(slot(start.iter().position(|&x| x == v)?));
+                bytes.push(0x51);
+                cost += 6;
+            }
+        }
+        Some((cost, bytes))
+    }
+
     /// Swaps and pops from `at` to a layout `done` accepts.
     fn settle(&mut self, at: At, need: &[u32], done: impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Result<At, String> {
-        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).ok_or("no swaps and pops reach the stack layout a branch or loop needs")?;
+        let (stack, cost, bytes) = self.dropping_first(&at.stack, need, &done, toward).or_else(|| {
+            if !self.local || self.in_body || !self.mem.is_empty() || at.stack.len() <= 16 { return None; }
+            let target = toward.map(Vec::from).unwrap_or_else(|| at.stack.iter().enumerate()
+                .filter_map(|(i,&v)| (v & IMM == 0 && need[v as usize] > 0 && !at.stack[..i].contains(&v)).then_some(v)).collect());
+            if !done(&target) { return None; }
+            let (cost, bytes) = self.restack(&at.stack, target.iter().copied(), &[])?;
+            self.mem_top = self.mem_top.max(at.stack.len() as u16);
+            Some((target, cost, bytes))
+        }).ok_or_else(|| format!("no swaps and pops reach the required layout from {} slots (local {}, body {}, target {:?})", at.stack.len(), self.local, self.in_body, toward.map(|v| v.len())))?;
         self.steps += instructions(&bytes);
         self.code.extend(bytes);
         Ok(At { stack, cost: at.cost + cost })
@@ -2858,7 +2924,7 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
             (_, old) => old,
         }
     };
-    if any_op(low, &|op| matches!(op, LOp::Rom(..))) {
+    if any_op(low, &|op| matches!(op, LOp::Rom(..) | LOp::MemCopy(..))) {
         let mut placed = low.clone();
         let mut data = Vec::new();
         place_rom(&mut placed, &mut HashMap::new(), &mut data)?;
@@ -2906,13 +2972,24 @@ fn place_rom(low: &mut Lowered, offsets: &mut HashMap<Vec<U256>, usize>, data: &
 /// Recover relocation sites after scheduling, at instruction boundaries
 /// only. The other CODECOPY (Pick) takes three consecutive PUSH2s.
 fn link_rom(built: &mut Structured, data: Vec<Vec<u8>>, base: usize) -> Result<(), String> {
-    let code = &built.code;
+    let code = &mut built.code;
     if base + code.len() + built.data.len() + data.iter().map(Vec::len).sum::<usize>() > 65536 {
         return Err("literal array layout is beyond PUSH2".into());
     }
     built.rom = data.into_iter().map(|bytes| (bytes, Vec::new())).collect();
     let mut at = 0;
     while at < code.len() {
+        if code[at..].starts_with(&super::COPY_WORDS) {
+            // A turn marker charges taken backedges and credits the
+            // final fallthrough. This bottom-tested loop therefore has
+            // a model price of two iterations (145), or 32 if empty.
+            built.loops_at.push((at+36, 50));
+            built.marks.push((at+4, Mark::Side(0, 113)));
+            for (site, target) in [(2, 11), (8, 40), (34, 19)] {
+                let pc = u16::try_from(base + at + target).map_err(|_| "copy exceeds PUSH2")?;
+                code[at+site..at+site+2].copy_from_slice(&pc.to_be_bytes());
+            }
+        }
         if let [0x61, hi, lo, 0x01, 0x60, _, 0x90, 0x61, _, _, 0x39, ..] = code[at..] {
             let off = u16::from_be_bytes([hi, lo]) as usize;
             let (_, sites) = built.rom.get_mut(off).ok_or("invalid literal array relocation")?;

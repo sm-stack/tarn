@@ -191,6 +191,15 @@ fn used(body: &Body, below: &[Use]) -> Use {
     Use { writes, reads, roots: body.anext.iter().map(|&a| root[a as usize]).collect() }
 }
 
+/// Identify arguments that require exclusive ownership at loop or call entry.
+pub(crate) fn writes(bodies: &[Body]) -> Vec<Vec<bool>> {
+    let mut uses = Vec::new();
+    for body in bodies {
+        uses.push(used(body, &uses));
+    }
+    uses.into_iter().map(|u| u.writes).collect()
+}
+
 /// Inclusive upper bounds, for a word or the length of an array. Keep
 /// arithmetic in u32 so a bound that could cross the limit is discarded.
 fn allocation_bounds(g: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Vec<Option<u32>> {
@@ -476,7 +485,7 @@ pub fn tidy(g: &FGraph, roots: &[u32], below: &[Vec<bool>]) -> Option<(FGraph, V
     }
     // What a body leaves is read the same way.
     let roots: Vec<u32> = roots.iter().map(|&r| now(&mut out, &mut later, &passed, &mut changed, to[r as usize])).collect();
-    if !changed {
+    if !changed && !g.nodes.iter().any(|op| matches!(op, FNode::AIte(..))) {
         return None;
     }
     let reads = |id: u32| match out.nodes[id as usize] {
@@ -692,7 +701,7 @@ impl Unit<'_> {
     /// An array the source may still read.
     fn live(&self, a: u32, by: &str) -> Result<(), String> {
         match self.gone[a as usize] {
-            true => Err(format!("{by} reads an array after an entry of it was set or a loop or a function wrote it: an array is written in place")),
+            true => Err(format!("{by} reads array node {a} after an entry of it was set or a loop or a function wrote it: an array is written in place")),
             false => Ok(()),
         }
     }
@@ -968,6 +977,14 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     if x == y {
                         u.gone[id] = u.gone[x as usize];
                         u.to[x as usize]
+                    } else if g.nodes[c as usize] == FNode::Num(U256::from(1))
+                        && matches!(g.nodes[y as usize], FNode::ANew(n, _) if g.nodes[n as usize] == FNode::ALen(x)) {
+                        u.live(x, "a snapshot source")?;
+                        u.live(y, "a snapshot destination")?;
+                        u.gone[y as usize] = true;
+                        u.root[id] = u.root[y as usize];
+                        let bytes = u.sized(x);
+                        u.made(FNode::MemCopy(u.to[x as usize], bytes, u.to[y as usize]), Why::Copy(id as u32))
                     } else if let Some((set, tests)) = found.stores[unit].get(&(id as u32)) {
                         // The store its side alone makes, with no test:
                         // of a turn that goes on, made past its stop, or
@@ -1108,7 +1125,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                         let writes = |k: usize| inner.writes.get(k) == Some(&true);
                         for (k, &a) in spec.ainit.iter().enumerate() {
                             if spec.count.is_none() || writes(k) || inner.reads.get(k) == Some(&true) {
-                                u.live(a, "a loop or a call")?;
+                                u.live(a, "a loop or a call").map_err(|e| format!("unit {unit} node {id} body {} input {k}: {e}", spec.body))?;
                                 if spec.ainit.iter().enumerate().any(|(i, &b)| i != k && b == a && writes(i)) {
                                     return Err("a loop observes another parameter written in place".into());
                                 }
