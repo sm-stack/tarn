@@ -79,6 +79,7 @@ def Node.sent (fw fa : Nat → Nat) : Node → Node
   | .acopy a off => .acopy (fa a) (fw off)
   | .aget a i => .aget (fa a) (fw i)
   | .alen a => .alen (fa a)
+  | .pre p status parts => .pre p status (parts.map (Part.sent fw fa))
   | .hashOf parts => .hashOf (parts.map (Part.sent fw fa))
 
 def Part.wrefs : Part → List Nat
@@ -123,7 +124,7 @@ def Node.wrefs : Node → List Nat
   | .acopy _ off => [off]
   | .aget _ i => [i]
   | .alen _ => []
-  | .hashOf parts => parts.flatMap Part.wrefs
+  | .pre _ _ parts | .hashOf parts => parts.flatMap Part.wrefs
 
 /-- The nodes a node reads as arrays. -/
 def Node.arefs : Node → List Nat
@@ -157,7 +158,7 @@ def Node.arefs : Node → List Nat
   | .acopy a _ => [a]
   | .aget a _ => [a]
   | .alen a => [a]
-  | .hashOf parts => parts.flatMap Part.arefs
+  | .pre _ _ parts | .hashOf parts => parts.flatMap Part.arefs
 
 theorem map_sent {v v' : List Nat} {f : Nat → Nat} :
     ∀ (l : List Nat), (∀ x, x ∈ l → nth v (f x) = nth v' x) → (l.map f).map (nth v) = l.map (nth v')
@@ -274,7 +275,7 @@ theorem evalNode_sent (μ : Nat) (cd : Call) (L : Loops) (env : Env) {v v' : Lis
   | alen a0 =>
     simp only [Node.sent, evalNode]
     rw [ha a0 (by simp [Node.arefs])]
-  | hashOf parts =>
+  | pre _ _ parts | hashOf parts =>
     simp only [Node.sent, evalNode]
     rw [parts_sent cd parts hw ha]
 
@@ -361,7 +362,7 @@ theorem readsB_sound {k : Nat} (n : Node) (h : n.readsB k = true) : ReadsBelow k
     have h2 : i < k := by simpa [Node.wrefs, allBelowB] using hw
     exact ⟨h1, h2⟩
   | alen a => simpa [Node.arefs, allBelowB, ReadsBelow] using ha
-  | hashOf parts => exact partsBelow_of parts hw ha
+  | pre _ _ parts | hashOf parts => exact partsBelow_of parts hw ha
 
 /-! ### An array a loop leaves as it was -/
 

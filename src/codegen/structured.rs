@@ -152,7 +152,7 @@ fn any_op(low: &Lowered, which: &dyn Fn(&LOp) -> bool) -> bool {
 
 /// An operation on an array's memory (`arrays::flatten`).
 fn on_array(op: &LOp) -> bool {
-    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Slice(..) | LOp::HashMem(..) | LOp::CdCopy(..))
+    matches!(op, LOp::Rom(..) | LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(_) | LOp::Pre(..) | LOp::Slice(..) | LOp::HashMem(..) | LOp::CdCopy(..))
 }
 
 /// The places in `code` of each KECCAK256 whose length and offset are not

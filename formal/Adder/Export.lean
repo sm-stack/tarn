@@ -150,6 +150,26 @@ def outText : Kernel.Out → String
   | .word j => s!"w {j}"
   | .arr j => s!"a {j}"
 
+def Precompile.addr : Precompile → Nat
+  | .ecRecover => 1
+  | .sha256 => 2
+  | .ripemd160 => 3
+  | .identity => 4
+  | .modexp => 5
+  | .bn254Add => 6
+  | .bn254Mul => 7
+  | .bn254Pairing => 8
+  | .blake2f => 9
+  | .kzgPointEval => 10
+  | .bls12G1Add => 11
+  | .bls12G1Msm => 12
+  | .bls12G2Add => 13
+  | .bls12G2Msm => 14
+  | .bls12Pairing => 15
+  | .bls12MapFpToG1 => 16
+  | .bls12MapFp2ToG2 => 17
+  | .p256Verify => 0x100
+
 /-- A node's line where a kernel keeps arrays: the lines above, and one
     for a loop or a call with arrays in its state, for an array made, set,
     chosen, a parameter, read or counted, and for the hash of the entries
@@ -170,6 +190,13 @@ def exportArrayNode : Kernel.Node → Except String String
   | .avar j => pure s!"AV {j}"
   | .aget a i => pure s!"aget {a} {i}"
   | .alen a => pure s!"alen {a}"
+  | .pre p status parts => do
+    let label := s!"pre {p.addr} {status.toNat}"
+    if let [.data o n] := parts then return s!"{label} 1 {o} {n}"
+    let xs ← parts.mapM fun
+      | .word x 0 32 => pure (toString x)
+      | _ => throw "precompile input must be whole words or one calldata slice"
+    return " ".intercalate (label :: "0" :: xs)
   | .hashOf [.data o n] => pure s!"hdata {o} {n}"
   | .hashOf [.word x 0 32, .data o n] => pure s!"hdata {o} {n} {x}"
   | .hashOf [.arr a start count width] => pure s!"harr {a} {start} {count} {width}"

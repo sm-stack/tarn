@@ -34,6 +34,7 @@ inductive WOp where
   | aget (a : Nat) (i : E)
   | alen (a : Nat)
   | least (a b : E)
+  | pre (p : Precompile) (status data : Bool) (args : E)
   | dhash (off len : E) (pref : Option E)
   | ahash (a : Nat) (s c : E) (w : Nat)
   | idx (x : Nat)
@@ -91,6 +92,10 @@ def WOp.den (μ : Nat) (cd : Call) : WOp → Trie Nat → Trie (Array Nat) → N
   | .aget a i, c, ac, r => (aval ac a)[i.den μ cd c r]!
   | .alen a, _, ac, _ => (aval ac a).size
   | .least a b, c, _, r => min (a.den μ cd c r) (b.den μ cd c r)
+  | .pre p status data args, c, _, r =>
+    let xs := args.dens μ cd c r
+    Kernel.projectCall status (precompileWord cd p
+      (Kernel.callInput cd data xs))
   | .dhash o n none, c, _, r => keccakBytes cd (dataBytes cd (o.den μ cd c r) (n.den μ cd c r))
   | .dhash o n (some x), c, _, r =>
     keccakBytes cd (wordBytes (x.den μ cd c r) ++ dataBytes cd (o.den μ cd c r) (n.den μ cd c r))
@@ -195,7 +200,7 @@ def kinds : List Val → List Bool
     kinds asked, from its words and its arrays. -/
 abbrev AFns := Nat → (ks : List Bool) → List Nat → List (Array Nat) → Except (List Nat) (StK ks)
 
-def noAFns : AFns := fun _ ks _ _ => .ok (packV 0 ⟨fun _ => 0, 0, 0, ⟨fun _ => 0⟩⟩ ks [] .nil .nil 0)
+def noAFns : AFns := fun _ ks _ _ => .ok (packV 0 ⟨fun _ => 0, 0, 0, {hash := fun _ => 0}⟩ ks [] .nil .nil 0)
 
 /-- How a turn ends: the first it gives says whether it breaks, and the
     rest is the next state. -/
@@ -359,6 +364,9 @@ def wcomp (B : Trie Nat) (cnt : Option Nat) (ci ai : Trie Nat) (sz n : Nat) : WO
     | some x => ⟨true, n, [.alen x]⟩
     | none => ⟨false, n, []⟩
   | .least a b => ecomp (.ite (.op2 .lt a b) a b) ci sz n
+  | .pre p status data args =>
+    let rp := ecomps args ci sz n
+    ⟨rp.1, n + rp.2.2.length, rp.2.2 ++ [.pre p status (Kernel.callParts data rp.2.1)]⟩
   | .dhash a b none =>
     let ra := ecomp a ci sz n
     let rb := ecomp b ci sz (n + ra.nodes.length)

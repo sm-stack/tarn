@@ -515,6 +515,10 @@ impl Model {
         for (i, &(pc, op, gas)) in profile.steps.iter().enumerate() {
             let memory = memory_gas(profile.memory[i]);
             spent += match op {
+                // STATICCALL's trace records gas forwarded before the refund.
+                // Count the warm access only. Differential gas still uses the
+                // full transaction result, including actual precompile work.
+                0xfa => 100,
                 0x0a => 60,
                 0x20 if self.hashes.contains(&pc) => 30,
                 0x37 if self.copies.contains(&pc) => 3,

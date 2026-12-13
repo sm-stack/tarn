@@ -17,7 +17,7 @@ What it does not do: the checker for its arrays is `Region.lean` and
 have none, and no code is compiled from them. No reader makes an `acopy`:
 it is the optimizer's, in the copy it lowers (`RefineArr.lean`).
 -/
-import Adder.Lang
+import Adder.Plain
 
 namespace Adder.Kernel
 
@@ -97,6 +97,7 @@ inductive Node where
   | alen (a : Nat)
   /-- The hash of these parts, one's bytes after another's. -/
   | hashOf (parts : List Part)
+  | pre (p : Precompile) (status : Bool) (parts : List Part)
   deriving DecidableEq, Repr
 
 /-- Words and arrays: a loop's state, a function's arguments, its results. -/
@@ -167,6 +168,20 @@ def partBytes (cd : Call) (vals : List Nat) (avals : List (List Nat)) : Part →
   | .arr a start count width =>
     (((anth avals a).drop (nth vals start)).take (nth vals count)).flatMap fun e => (wordBytes e).drop (32 - width)
 
+/-- The two word projections of the same deterministic call. -/
+def projectCall (status : Bool) (out : Option Nat) : Nat :=
+  if status then out.isSome.toNat else out.getD 0
+
+def callParts (data : Bool) (xs : List Nat) : List Part :=
+  match data, xs with
+  | true, [o,n] => [.data o n]
+  | _, _ => xs.map fun x => .word x 0 32
+
+def callInput (cd : Call) (data : Bool) (xs : List Nat) : List Nat :=
+  match data, xs with
+  | true, [o,n] => dataBytes cd o n
+  | _, _ => xs.flatMap wordBytes
+
 /-- The state or the arguments some nodes name. -/
 def stOf (vals : List Nat) (avals : List (List Nat)) (ws as : List Nat) : St := ⟨ws.map (nth vals), as.map (anth avals)⟩
 
@@ -210,6 +225,7 @@ def evalNode (μ : Nat) (cd : Call) (L : Loops) (env : Env) (vals : List Nat) (a
   | .acopy a off => (0, (List.range (anth avals a).length).map fun i => cd ((nth vals off + 32 * i % W) % W))
   | .aget a i => (nth (anth avals a) (nth vals i), [])
   | .alen a => ((anth avals a).length % W, [])
+  | .pre p status parts => (projectCall status (precompileWord cd p (parts.flatMap (partBytes cd vals avals))), [])
   | .hashOf parts => (cd.chain.hash (parts.flatMap (partBytes cd vals avals)) % W, [])
 
 def evalFrom (μ : Nat) (cd : Call) (L : Loops) (env : Env) : List Node → List Nat → List (List Nat) → List Nat × List (List Nat)

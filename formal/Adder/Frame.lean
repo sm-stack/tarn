@@ -27,7 +27,7 @@ variable {μ : Nat}
 
 /-- Whether an instruction writes memory. -/
 def _root_.Adder.Instr.writes : Instr → Bool
-  | .mstore | .mstore8 | .cdcopy | .codecopy => true
+  | .mstore | .mstore8 | .cdcopy | .codecopy | .staticcall => true
   | _ => false
 
 /-- Where an instruction writes memory, from the stack it finds: an offset
@@ -38,6 +38,7 @@ def wrote (i : Instr) (st : List Nat) : Option (Nat × Nat) :=
   | .mstore8, o :: _ => some (o, 1)
   | .cdcopy, d :: _ :: n :: _ => some (d, n)
   | .codecopy, d :: _ :: n :: _ => some (d, n)
+  | .staticcall, _ :: _ :: _ :: _ :: d :: n :: _ => some (d, n)
   | _, _ => none
 
 theorem wrote_none {i : Instr} (h : i.writes = false) (st : List Nat) : wrote i st = none := by
@@ -62,6 +63,21 @@ theorem execI_frame {cd : Call} {code : List Nat} {i : Instr} {nxt : Nat} {m m' 
       have := hk _ 1 rfl
       simp only [storeByte]
       rw [if_neg (by omega)]
+    · cases h
+  case staticcall =>
+    simp only [execI] at h
+    split at h
+    · have away := hk _ _ rfl
+      split at h
+      · cases h
+      split at h
+      · split at h
+        · cases h
+          simp only [copyBytes]
+          rw [if_neg (by omega)]
+        · cases h
+          rfl
+      · cases h
     · cases h
   case cdcopy =>
     simp only [execI] at h

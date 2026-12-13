@@ -202,6 +202,17 @@ def lowBytes (n w : Nat) : List Nat := (wordBytes w).drop (32 - n)
     whatever number it is. -/
 def keccakBytes (cd : Call) (bytes : List Nat) : Nat := cd.chain.hash (bytes.map (· % 256)) % 2 ^ 256
 
+def precompileBytes (cd : Call) (p : Precompile) (input : List Nat) : Option (List Nat) :=
+  cd.chain.precompile p (input.map (· % 256))
+
+/-- Read a single pre-zeroed output word, including short successful returns. -/
+def precompileWord (cd : Call) (p : Precompile) (input : List Nat) : Option Nat :=
+  (precompileBytes cd p input).map fun out =>
+    beNat ((out.take 32).map (· % 256) ++ List.replicate (32 - out.length) 0) 0
+
+def modexpWord (cd : Call) (base exp mod : Nat) : Option Nat :=
+  precompileWord cd .modexp ([32, 32, 32, base, exp, mod].flatMap wordBytes)
+
 /-- Entries `start` to `start + count` of an array as bytes, each its
     last `width`, one entry's after another's: those there are, where
     the array is shorter. What `keccakBytes` takes of an array. -/

@@ -1,0 +1,5 @@
+gas 221
+memory 3
+grows
+copy 19
+revert 44 207 4

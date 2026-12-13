@@ -721,6 +721,7 @@ def cexec (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List N
   -- On bytes of memory: `cbytes` knows these.
   | .mstore8 => .fail
   | .cdcopy => .fail
+  | .staticcall => .fail
   | .codecopy =>
     match s.tags with
     | .lit dest :: .lit off :: .lit len :: t =>

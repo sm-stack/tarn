@@ -822,7 +822,7 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
     // callee) need another invariant argument after the array lengths.
     let mut needs: Vec<bool> = Vec::new();
     for b in bodies {
-        needs.push(b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..)))
+        needs.push(b.graph.nodes.iter().any(|x| matches!(x, FNode::HashData(..) | FNode::Pre(..)))
             || b.graph.loops.iter().any(|lp| needs[lp.body as usize]));
     }
     let sizes = allocation_bounds(graph, bodies, requires);
@@ -1029,6 +1029,25 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                     };
                     u.made(FNode::CdCopy(u.to[off as usize], bytes, u.to[a as usize]), Why::Copy(id as u32))
                 }
+                FNode::Pre(a, ok, data, xs, _) => {
+                    // Use the current array name, including its loop result. Rebuilding
+                    // all earlier capacities loses the link to their live regions.
+                    let clear = g.nodes[id+1..].iter().any(|n| matches!(n, FNode::ANew(..)));
+                    if clear && data {
+                        return Err("dynamic precompile scratch before a future allocation".into());
+                    }
+                    let base = if let Some(before) = last {
+                        let held = now[&before];
+                        u.live(held, "precompile scratch")?;
+                        let size = u.sized(held);
+                        u.made(FNode::WAdd(u.to[held as usize], size), Why::Plain)
+                    } else {
+                        scratch.unwrap_or_else(|| u.word(FNode::Base(None)))
+                    };
+                    let args = xs.words().into_iter().map(|x| u.to[x as usize]).collect::<Vec<_>>();
+                    if args.len() > 14 { return Err("precompile input exceeds the stack window".into()); }
+                    u.made(FNode::Pre(a, ok, data, xs.of(&args), Some((base, clear))), Why::Hash(id as u32))
+                }
                 FNode::HashData(off, len, pref) => {
                     // The extra word must not wrap the length passed to SHA3.
                     let fits = |x: u32| matches!(g.nodes[x as usize], FNode::Num(n) if n <= U256::MAX - U256::from(32));
@@ -1187,6 +1206,19 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn precompile_projections_share_scratch_past_arrays() {
+        let f = flat("U 0\nU 2\nanew 1 0\npre 4 1 0 0\npre 4 0 0 0\naget 2 0\nO 3 4 5\n").unwrap();
+        let g = &f.graph.nodes;
+        let bases: Vec<_> = g.iter().filter_map(|n| match n {
+            FNode::Pre(_, _, _, _, b) => b.map(|(base, _)| base),
+            _ => None,
+        }).collect();
+        assert_eq!(bases.len(), 2);
+        assert_eq!(bases[0], bases[1]);
+        assert!(matches!(g[bases[0] as usize], FNode::WAdd(..)));
     }
 
     #[test]

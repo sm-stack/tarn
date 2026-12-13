@@ -108,6 +108,8 @@ pub enum FNode {
     HashArr(u32, u32, u32, u32),
     /// Calldata offset, length in bytes and an optional leading word.
     HashData(u32, u32, Option<u32>),
+    /// Address, status projection, calldata mode, arguments, (scratch, clear after use) after layout.
+    Pre(u32, bool, bool, Parts, Option<(u32, bool)>),
     /// Array (second) of the state the graph's loop (first) ends in, or
     /// of what its function returns.
     ALoop(u32, u32),
@@ -210,6 +212,7 @@ impl FNode {
             ALen(a) => ALen(to(a)),
             ACopy(a, off) => ACopy(to(a), to(off)),
             CdCopy(off, len, base) => CdCopy(to(off), to(len), to(base)),
+            Pre(a, ok, data, xs, b) => Pre(a, ok, data, xs.of(&xs.words().into_iter().map(&mut to).collect::<Vec<_>>()), b.map(|(x, clear)| (to(x), clear))),
             HashData(o, n, p) => HashData(to(o), to(n), p.map(to)),
             Slice(b, o, n, p) => Slice(to(b), to(o), to(n), p.map(to)),
             HashArr(a, start, count, width) => HashArr(to(a), to(start), to(count), width),
@@ -476,7 +479,7 @@ impl FGraph {
     /// Whether some node is an array, or reads one.
     pub fn has_arrays(&self) -> bool {
         use FNode::*;
-        self.nodes.iter().any(|node| matches!(node, ALit(_) | ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | HashData(..) | HashArr(..) | ALoop(..) | ACopy(..)))
+        self.nodes.iter().any(|node| matches!(node, ALit(_) | ANew(..) | ASet(..) | AIte(..) | AVar(_) | AGet(..) | ALen(_) | Pre(..) | HashData(..) | HashArr(..) | ALoop(..) | ACopy(..)))
     }
 
     /// The same graph with equal nodes shared and constants folded, and
@@ -552,7 +555,7 @@ impl FGraph {
                     }
                 }
                 FNode::AVar(_) | FNode::Base(None) => out.node(*node),
-                array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
+                array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
                 memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashMem(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
@@ -758,7 +761,7 @@ impl FGraph {
                 FNode::Read(a) => u32::try_from(v[a as usize]).map_or(U256::ZERO, &word),
                 FNode::Size => U256::from(calldata.len()),
                 FNode::Value => U256::ZERO,
-                FNode::Hash(..) | FNode::HashOf(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
+                FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
                 FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
                 FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
@@ -1000,6 +1003,12 @@ pub fn parse(text: &str) -> Parsed {
             "aget" => graph.node(FNode::AGet(at(0), at(1))),
             "alen" => graph.node(FNode::ALen(at(0))),
             "acopy" => graph.node(FNode::ACopy(at(0), at(1))),
+            "pre" => {
+                let (addr, status, data) = (number(0), number(1), number(2));
+                assert!(matches!(addr, 1..=17 | 256) && status <= 1 && data <= 1 && (data == 0 || args.len() == 5), "invalid precompile");
+                let xs: Vec<_> = (3..args.len()).map(at).collect();
+                graph.node(FNode::Pre(addr, status == 1, data == 1, Parts::new(&xs, &vec![(0, 32); xs.len()]), None))
+            }
             "hdata" if matches!(args.len(), 2 | 3) => graph.node(FNode::HashData(at(0), at(1), (args.len() == 3).then(|| at(2)))),
             "harr" => graph.node(FNode::HashArr(at(0), at(1), at(2), number(3))),
             "AN" => {
@@ -1145,6 +1154,11 @@ impl FGraph {
                 FNode::ALen(a) => format!("alen {a}\n"),
                 FNode::ACopy(a, off) => format!("acopy {a} {off}\n"),
                 FNode::CdCopy(off, len, base) => format!("cdcopy {off} {len} {base}\n"),
+                FNode::Pre(a, ok, data, xs, b) => {
+                    let op = b.map_or("pre".to_string(), |(base, clear)| format!("static {base} {}", clear as u8));
+                    let args = xs.words().iter().map(|x| format!(" {x}")).collect::<String>();
+                    format!("{op} {a} {} {}{args}\n", ok as u8, data as u8)
+                }
                 FNode::HashData(o, n, p) => format!("hdata {o} {n}{}\n", p.map_or(String::new(), |x| format!(" {x}"))),
                 FNode::Slice(b, o, n, p) => format!("slice {b} {o} {n}{}\n", p.map_or(String::new(), |x| format!(" {x}"))),
                 FNode::HashArr(a, start, count, width) => format!("harr {a} {start} {count} {width}\n"),
@@ -1232,6 +1246,19 @@ mod tests {
         let roots: Vec<u32> = parsed.outputs.iter().map(|&o| to[o as usize]).collect();
         let (ordered, moved) = shared.ordered(&roots, &[]);
         (ordered.nodes, roots.iter().map(|&r| moved[r as usize]).collect())
+    }
+
+    #[test]
+    fn precompile_addresses_and_input_shapes() {
+        for addr in (1..=17).chain([256]) {
+            let text = format!("W 4\nW 36\npre {addr} 1 1 0 1\npre {addr} 0 0 0 1\nO 2 3\n");
+            let parsed = parse(&text);
+            assert_eq!(parsed.graph.to_text(&parsed.outputs), text);
+        }
+        for bad in ["0 1 0", "18 1 0", "257 0 0", "5 2 0", "2 0 1 0", "1 1 2"] {
+            let text = format!("W 4\npre {bad}\nO 1\n");
+            assert!(std::panic::catch_unwind(|| parse(&text)).is_err());
+        }
     }
 
     #[test]

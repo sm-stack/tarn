@@ -1,0 +1,4 @@
+gas 314
+memory 3
+grows
+revert 84 300 4

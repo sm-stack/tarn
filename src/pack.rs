@@ -329,6 +329,7 @@ fn instruction(op: u8) -> Option<(String, usize, usize)> {
         0x80..=0x8f => plain(&format!("DUP{}", op - 0x7f), 0),
         0x90..=0x9f => plain(&format!("SWAP{}", op - 0x8f), 0),
         0xf3 => plain("RETURN", 0),
+        0xfa => plain("STATICCALL", 1),
         0xfd => plain("REVERT", 1),
         _ => None,
     }

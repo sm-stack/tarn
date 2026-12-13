@@ -1117,6 +1117,7 @@ theorem cexec_next {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
   | byte => simp [cexec] at h
   | mstore8 => simp [cexec] at h
   | cdcopy => simp [cexec] at h
+  | staticcall => simp [cexec] at h
   | shl =>
     simp only [cexec] at h
     split at h
@@ -1327,6 +1328,7 @@ theorem cexec_done [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List No
   | byte => simp [cexec] at h
   | mstore8 => simp [cexec] at h
   | cdcopy => simp [cexec] at h
+  | staticcall => simp [cexec] at h
   | shl => simp only [cexec] at h; split at h <;> cases h
   | dup j => simp only [cexec] at h; split at h <;> cases h
   | swap j => simp only [cexec] at h; split at h <;> cases h

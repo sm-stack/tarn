@@ -424,6 +424,11 @@ theorem wcomp_ok {sz r : Nat} (hsz : env.word sz = r) (o : WOp) (cnt : Option Na
       · simp [choose, wlt, h, Nat.min_eq_right (Nat.le_of_not_lt h)]
     rw [WOp.den, he]
     exact ecomp_ok hsz (.ite (.op2 .lt a b) a b) V A ctx ci hl ht hok
+  | pre p status data args =>
+    simp only [wcomp] at hok ⊢
+    have hp := ecomps_ok (μ := μ) (cd := cd) (L := L) hsz args V A ctx ci hl ht hok
+    refine last_ok _ _ V A rfl ?_
+    simp only [Kernel.evalNode, Kernel.input_parts, hp, WOp.den]
   | dhash b c pref =>
     cases pref with
     | none =>
@@ -1367,7 +1372,7 @@ theorem sound_word (d : Nat) (o : WOp) (rest : Ap) (ih : Sound μ cd Bs F fm res
       · subst h; exact Nat.le_trans (Nat.min_le_left _ _) (hi_sound μ cd r hb a _ ha)
       · subst h; exact Nat.le_min.mpr ⟨Nat.le_trans (Nat.min_le_left _ _) (hi_sound μ cd r hb a _ ha),
           Nat.le_trans (Nat.min_le_right _ _) (hi_sound μ cd r hb b _ hb')⟩
-    | dhash _ _ _ => simp [WOp.hi] at hh
+    | pre _ _ _ _ | dhash _ _ _ => simp [WOp.hi] at hh
     | ahash _ _ _ _ => simp [WOp.hi] at hh
     | nat o a b =>
       simp only [WOp.hi, Option.some.injEq] at hh

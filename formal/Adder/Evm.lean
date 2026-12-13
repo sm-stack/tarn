@@ -114,7 +114,12 @@ def storeByte (mem : Nat → Nat) (o v : Nat) : Nat → Nat :=
 def copyData (data : Nat → Nat) (off dest len : Nat) (mem : Nat → Nat) : Nat → Nat :=
   fun k => if dest ≤ k ∧ k < dest + len then data (off + (k - dest)) % 256 else mem k
 
+/-- Copy only returned bytes, leaving the rest of the destination untouched. -/
+def copyBytes (src : List Nat) (dest len : Nat) (mem : Nat → Nat) : Nat → Nat :=
+  fun k => if dest ≤ k ∧ k < dest + min len src.length then src.getD (k - dest) 0 % 256 else mem k
+
 inductive Instr where
+  | staticcall
   | add | mul | sub | div | mod | addmod | mulmod | lt | eq | iszero | and | or | xor | not | shl | shr
   | sdiv | smod | slt | sar | exp | byte
   | cdload | cdsize | callvalue | keccak | pop | mload | mstore | mstore8 | codecopy | cdcopy
@@ -162,6 +167,7 @@ def opInstr (op : Nat) : Option Instr :=
   else if op = 0x57 then some .jumpi
   else if op = 0x5b then some .jumpdest
   else if op = 0xf3 then some .ret
+  else if op = 0xfa then some .staticcall
   else if op = 0xfd then some .revert
   else if 0x80 ≤ op ∧ op ≤ 0x8f then some (.dup (op - 0x7f))
   else if 0x90 ≤ op ∧ op ≤ 0x9f then some (.swap (op - 0x8f))
@@ -211,6 +217,18 @@ inductive Step where
 /-- Run instruction `i`, where `next` is the offset of the instruction after it. -/
 def execI (cd : Call) (code : List Nat) (i : Instr) (next : Nat) (m : Machine) : Step :=
   match i with
+  | .staticcall =>
+    match m.stack with
+    | g :: addr :: inOff :: inLen :: outOff :: outLen :: s =>
+      if g ≠ W - 1 then .fail
+      else
+        match Precompile.ofAddr addr with
+        | some p =>
+          match cd.chain.precompile p (bytesAt m.mem inOff inLen) with
+          | some out => .next ⟨next, 1 :: s, copyBytes out outOff (min outLen out.length) m.mem⟩
+          | none => .next ⟨next, 0 :: s, m.mem⟩
+        | none => .fail
+    | _ => .fail
   | .push v => .next ⟨next, v :: m.stack, m.mem⟩
   | .dup j =>
     match dupN j m.stack with

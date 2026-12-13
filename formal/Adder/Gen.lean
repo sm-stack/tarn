@@ -184,6 +184,7 @@ def instr : Instr → String
   | .callvalue => ".callvalue"
   | .keccak => ".keccak" | .pop => ".pop" | .mload => ".mload" | .mstore => ".mstore"
   | .byte => ".byte" | .mstore8 => ".mstore8" | .cdcopy => ".cdcopy"
+  | .staticcall => ".staticcall"
   | .codecopy => ".codecopy" | .jump => ".jump" | .jumpi => ".jumpi" | .jumpdest => ".jumpdest"
   | .ret => ".ret" | .revert => ".revert"
   | .push v => s!".push {hex v}"

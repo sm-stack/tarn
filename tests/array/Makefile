@@ -9,7 +9,8 @@
 # (calldata slices with and without a word prefix), and two nested loops,
 # `distribute` and `scanRows` (inner break and revert). `scaled` joins
 # distinct arrays across a failing loop and `buckets` uses a temporary
-# row in every turn. Each uses Lean's
+# row in every turn. The two precompile tests use the same region
+# checker with word and calldata inputs. The array kernels use Lean's
 # `Array Nat`, read by `plain_kernel` and held to Solidity written here
 # (`baseline/`). The reader writes a node for each time an entry is named,
 # a choice of arrays over a choice, and an array read by its old name
@@ -40,7 +41,7 @@ BATCH   := b9e82f1c
 MAX     := 001b1f1c
 PACK    := f9032d85
 WINDOW  := d37837b6
-SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets
+SINGLE  := sort-unique layer batch-inv run-max pack-runs window tariff score digest tagged scaled buckets power sha
 NESTED  := distribute scan-rows
 KERNELS := $(SINGLE) $(NESTED) filter-pair odd-totals
 BASE    := baseline/out-r500/Array.sol
@@ -91,13 +92,16 @@ filter-pair  := FilterPair
 odd-totals   := OddTotals
 scaled       := Scaled
 buckets      := Buckets
+power        := Power
+sha          := Sha
+PRECOMPILE   := callZero callOutLen callOutOff callInLen callInOff callAddr callGas callMissing callStatus callDrop aforkValOk
 # The files of a kernel's code, as the generator takes them.
 FILES    = ../artifacts/$(1).hex ../artifacts/$(1).facts ../artifacts/$(1).plan ../artifacts/$(1).low
 TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact $(call FILES,$(1)) $($(1))Tamper.lean $(EACH) $(UPPER)
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested slices workspace scoped
+check: lean tamper diff cost rom nested slices workspace scoped precompiles
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk
@@ -138,6 +142,8 @@ tamper-run: lean
 	cd formal && $(GEN) odd-totals tamper Arr.OddTotalsTamper Arr.OddTotalsArtifact $(call FILES,odd-totals) OddTotalsTamper.lean lengthViewOk regionSizeOk rangeSizeOk countedSizeOk tallyOk areadOk
 	cd formal && $(GEN) scaled tamper Arr.ScaledTamper Arr.ScaledArtifact $(call FILES,scaled) ScaledTamper.lean newOk achooseOk reqsRanOkA aturn_fails
 	cd formal && $(GEN) buckets tamper Arr.BucketsTamper Arr.BucketsArtifact $(call FILES,buckets) BucketsTamper.lean newOk aentryOk astepOk clearStore
+	cd formal && $(GEN) power tamper Arr.PowerTamper Arr.PowerArtifact $(call FILES,power) PowerTamper.lean $(PRECOMPILE)
+	cd formal && $(GEN) sha tamper Arr.ShaTamper Arr.ShaArtifact $(call FILES,sha) ShaTamper.lean $(PRECOMPILE)
 	grep -q "a saved entry at the next scratch word" formal/FilterPairTamper.lean
 	cd formal && $(foreach k,$(KERNELS),lake env lean $($(k))Tamper.lean && ) true
 
@@ -172,7 +178,7 @@ cost: diff
 regen: tools
 	$(MAKE) -C $(ROOT) lean
 	mkdir -p out
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles
 	cd formal && for k in $(KERNELS); do $(EXPORT) $$k > ../out/$$k.graph || exit 1; done
 	for k in $(SINGLE); do $(ADDER) lean out/$$k.graph artifacts $$k || exit 1; done
 	for k in $(NESTED); do $(ADDER) lean out/$$k.graph artifacts $$k --shapes 0 --beam 3 --again 0 || exit 1; done
@@ -182,7 +188,7 @@ regen: tools
 
 proofs:
 	$(MAKE) -C $(ROOT) lean
-	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped
+	cd formal && lake build Arr.Functions Arr.Rom Arr.Nested Arr.Slices Arr.Workspace Arr.Scoped Arr.Precompiles
 	cd formal && $(foreach k,$(KERNELS),$(GEN) $(k) structured Arr.$($(k))Artifact $(call FILES,$(k)) Arr/$($(k))Artifact.lean && ) true
 
 # Both ROM paths and the table used only by the constant folder.
@@ -247,3 +253,11 @@ scoped: tools
 	$(EVMRUN) cost artifacts/scaled.hex artifacts/scaled.gas 0 0 f8db3cf2 in:out/scoped.txt path:any
 	$(EVMRUN) diff baseline/out-r500/Scoped.sol/Buckets.json artifacts/buckets.hex 0 0 ae307777 in:out/scoped.txt
 	$(EVMRUN) cost artifacts/buckets.hex artifacts/buckets.gas 0 0 ae307777 in:out/scoped.txt path:any
+
+.PHONY: precompiles
+precompiles: tools
+	$(EVMRUN) diff baseline/out-r500/Precompiles.sol/Power.json artifacts/power.hex 3 1000 38caf90b each
+	$(EVMRUN) cost artifacts/power.hex artifacts/power.gas 3 1000 38caf90b
+	$(EVMRUN) diff baseline/out-r500/Precompiles.sol/Sha.json artifacts/sha.hex 2 1000 2d17d96c each
+	$(EVMRUN) diff baseline/out-r500/Precompiles.sol/Sha.json artifacts/sha.hex 2 1000 2d17d96c cap:0:68 each
+	$(EVMRUN) cost artifacts/sha.hex artifacts/sha.gas 2 1000 2d17d96c

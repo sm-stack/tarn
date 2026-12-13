@@ -36,7 +36,8 @@ in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
 -/
 import Adder.Gen
-import Adder.Slice
+import Adder.Precompile
+import Adder.Export
 import Adder.ArrLoop
 import Adder.RefineArr
 
@@ -138,6 +139,7 @@ def anode : Node → String
   | .acopy a off => s!".acopy {a} {off}"
   | .aget a i => s!".aget {a} {i}"
   | .alen a => s!".alen {a}"
+  | .pre p status ps => s!".pre ({repr p}) {status} {list (ps.map partText)}"
   | .hashOf parts => s!".hashOf {list (parts.map partText)}"
   | n => node n
 
@@ -175,6 +177,10 @@ def parseArrNode (line : String) : Option Node :=
   | ["acopy", a, off] => do return .acopy (← a.toNat?) (← off.toNat?)
   | ["aget", a, i] => do return .aget (← a.toNat?) (← i.toNat?)
   | ["alen", a] => a.toNat?.map .alen
+  | "pre" :: addr :: status :: data :: args => do
+    let p ← Precompile.ofAddr (← addr.toNat?)
+    guard (["0","1"].contains status && ["0","1"].contains data)
+    return .pre p (status == "1") (callParts (data == "1") (← args.mapM String.toNat?))
   | ["hdata", o, n] => do return .hashOf [.data (← o.toNat?) (← n.toNat?)]
   | ["hdata", o, n, p] => do return .hashOf [.word (← p.toNat?) 0 32, .data (← o.toNat?) (← n.toNat?)]
   | ["harr", a, start, count, width] => do
@@ -848,11 +854,72 @@ def site? (c : Ctx) (pc : Nat) (w : List Nat) : Option Site := do
     return ⟨t,xs,a,r,x,d,guarded,finish⟩
 
 def isSlice : Node → Bool
+  | .pre .. => true
   | .hashOf [.data ..] | .hashOf [.word _ 0 32,.data ..] => true
   | _ => false
 
 def Job.hasSlices (j : Job) : Bool :=
   j.k.nodes.any isSlice || j.k.bodies.any (fun b => b.nodes.any isSlice)
+
+def Job.hasCalls (j : Job) : Bool :=
+  let call := fun n : Node => n matches .pre ..
+  j.k.nodes.any call || j.k.bodies.any (fun b => b.nodes.any call)
+
+structure CallSite where
+  flag : Nat
+  val : Nat
+  addr : Nat
+  data : Bool
+  clear : Bool
+  xs : List Nat
+  finish : Nat
+
+def preSite? (c : Ctx) (pc : Nat) (w : List Nat) : Option CallSite := do
+  let flag::val::_ := w | none
+  let .pre p true parts ← c.node flag | none
+  let (data,xs) ← match parts with
+    | [.data o n] => pure (true,[o,n])
+    | ps => do
+      let xs ← ps.mapM fun
+        | .word x 0 32 => some x
+        | _ => none
+      pure (false,xs)
+  for clear in [false,true] do
+    if let some stop := Rom.trace c (PureCall.program p.addr data clear xs.length) pc then
+      return ⟨flag,val,p.addr,data,clear,xs,stop⟩
+  none
+
+def callStep (j : Job) (v : View) (s : CState) (name h : String) (z : CallSite) :
+    GenM (CState × String × String × String) := do
+  let i ← fresh
+  let ts := s.tags.drop (1 + z.xs.length)
+  let u := { s with pc := z.finish, tags := .is z.flag :: .is z.val :: ts }
+  let nn ← addState u
+  let count := s.mem.foldl (fun n w => match w.place with
+    | .region i _ => max n (i+1)
+    | _ => n) 0
+  let claim (ctx post : String) :=
+    s!"PureCall.ok μ {ctx} {count} {j.lo} {z.flag} {z.val} {z.addr} {z.data} {z.clear} {nums z.xs} {name} {post}"
+  let test (c : Ctx) := PureCall.ok j.μ c count j.lo z.flag z.val z.addr z.data z.clear z.xs s
+  unless test v.c u do throw s!"invalid precompile at {s.pc}: {state s}"
+  addCheck s!"pre{i}" (claim v.name nn)
+  -- Mutate the decoded instruction at the actual PC, preserving its width.
+  let prep := PureCall.prepare z.data z.xs.length ++ PureCall.save z.clear
+  let changes : List (String × Nat × Instr) :=
+    [("callZero",2,.pop),("callOutLen",4,.push 31),("callOutOff",5,.dup 2),
+     ("callInLen",7,.swap 1),("callInOff",9,.push 31),
+     ("callAddr",11,.push (if z.addr == 2 then 5 else 2)),("callGas",13,.iszero),
+     ("callMissing",14,.pop)] ++ (if z.clear then [("callClear",18,.push 0)] else [])
+  for (rule,k,bad) in changes do
+    let some pc := Rom.trace v.c (prep ++ (PureCall.finish z.addr).take k) s.pc | throw rule
+    let some (_,d) := v.c.instr pc | throw rule
+    let ctx := "({ " ++ s!"{v.name} with table := Gen.set 64 {v.name}.table {pc} ({instr bad}, {d})" ++ " })"
+    addMutant rule s!"wrong instruction at {pc}" (fun _ => claim ctx nn)
+      (fun _ => test { v.c with table := Gen.set 64 v.c.table pc (bad,d) } u)
+  for (rule,tags) in [("callStatus", Tag.is z.val :: .is z.flag :: ts), ("callDrop", Tag.is z.val :: ts)] do
+    let t := { u with tags }
+    addMutant rule "wrong status projection" (fun _ => claim v.name (stateText t)) (fun _ => test v.c t)
+  return (u,nn,s!"h{i}",s!"PureCall.call_to {v.ok} {qT} pre{i} {h} fun _ h{i} =>\n  ")
 
 structure Window where
   r : Nat
@@ -1056,6 +1123,13 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
   | fuel + 1, n, w, l, s, name, h, pre =>
     if n = 0 then pure (s, name, h, w, pre)
     else do
+      let call := if v.nodes.any (· matches .pre ..) then
+        pluginCut preSite? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
+      if let some (0,z) := call then
+        let (u,nn,hn,term) ← callStep j v s name h z
+        let steps := (PureCall.program z.addr z.data z.clear z.xs.length).length
+        if steps > n then throw "a precompile straddles a plan boundary"
+        return ← walk j v facts fuel (n - steps) (w.drop 2) (l.drop 2) u nn hn (pre ++ term)
       let win := if v.nodes.any isSlice then pluginCut window? j.μ v.c ((j.givens v facts.pairs).map (·.1)) (min n 400) 0 s w else none
       if let some (0,z) := win then
         let (u,nn,hn,term) ← sliceStep j v facts s name h z
@@ -1067,6 +1141,7 @@ def walk (j : Job) (v : View) (facts : Facts) : Nat → Nat → List Nat → Lis
         let (u,nn,hn,term) ← romStep j v facts s name h z
         return ← walk j v facts fuel (n - (Rom.program z.t z.d z.guarded).length) w.tail l.tail u nn hn (pre ++ term)
       let limit := min ((site.map (·.1)).getD (min n 400)) ((win.map (·.1)).getD 400)
+      let limit := min limit ((call.map (·.1)).getD limit)
       let lens := if v.nodes.any (· matches .alen _) then
         lengthCut j.μ v.c ((j.givens v facts.pairs).map (·.1)) limit 0 s w else none
       if let some (0,t) := lens then
@@ -2842,7 +2917,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex)
   out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
   out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"
   out := out ++ "theorem run (cd : Call) : Runs cd ctx.code (goal cd) := by\n"
@@ -2892,7 +2967,7 @@ def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex facts
   for rule in rules do
     unless written.mutants.any (·.1.startsWith s!"{rule}: ") || written.took.any (·.startsWith rule) do
       throw s!"`{rule}`: the code takes no such rule, or no mutant of it is refused for this kernel"
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr", artifact] ++ (if rw?.isSome then ["Adder.Gen"] else [])) ++ s!"open {artifact}\n\n" ++
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr", artifact] ++ (if rw?.isSome || j.hasCalls then ["Adder.Gen"] else [])) ++ s!"open {artifact}\n\n" ++
     "/-! The rules for regions the code's instructions take:\n" ++
     "".intercalate (written.took.map (s!"- {·}\n")) ++ "-/\n\n"
   out := out ++ (rw?.map (·.mutants)).getD ""

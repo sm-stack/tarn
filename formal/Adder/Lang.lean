@@ -191,12 +191,56 @@ where
     | 0, m => m
     | fuel + 1, m => if n ≤ m then m else go fuel (2 * m + 1)
 
+/-- Pure stateless precompiles on Osaka. -/
+inductive Precompile where
+  | ecRecover
+  | sha256
+  | ripemd160
+  | identity
+  | modexp
+  | bn254Add
+  | bn254Mul
+  | bn254Pairing
+  | blake2f
+  | kzgPointEval
+  | bls12G1Add
+  | bls12G1Msm
+  | bls12G2Add
+  | bls12G2Msm
+  | bls12Pairing
+  | bls12MapFpToG1
+  | bls12MapFp2ToG2
+  | p256Verify
+  deriving DecidableEq, Repr
+
+def Precompile.ofAddr : Nat → Option Precompile
+  | 1 => some .ecRecover
+  | 2 => some .sha256
+  | 3 => some .ripemd160
+  | 4 => some .identity
+  | 5 => some .modexp
+  | 6 => some .bn254Add
+  | 7 => some .bn254Mul
+  | 8 => some .bn254Pairing
+  | 9 => some .blake2f
+  | 10 => some .kzgPointEval
+  | 11 => some .bls12G1Add
+  | 12 => some .bls12G1Msm
+  | 13 => some .bls12G2Add
+  | 14 => some .bls12G2Msm
+  | 15 => some .bls12Pairing
+  | 16 => some .bls12MapFpToG1
+  | 17 => some .bls12MapFp2ToG2
+  | 0x100 => some .p256Verify
+  | _ => none
+
 /-- What the chain computes for a call, whoever makes it: the hash of some
     bytes. Nothing is asked of the function, so what is proved holds for
     any; the EVM's is Keccak-256. What a precompile computes belongs here
     too. -/
 structure Chain where
   hash : List Nat → Nat
+  precompile : Precompile → List Nat → Option (List Nat) := fun _ _ => none
 
 /-- Big-endian bytes as a number. -/
 def beNat : List Nat → Nat → Nat

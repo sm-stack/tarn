@@ -1102,6 +1102,51 @@ impl<'a> Builder<'a> {
                 self.emit(ops, &[end], false, false, r, 0, 0, None);
                 ops.last_mut().expect("just pushed").tail.clear();
             }
+            LOp::Pre(addr, status, data, xs, (base, clear)) => {
+                // Compute both projections in a single indivisible operation.
+                // The second witness names the payload, even if scheduled first.
+                let other = self.low.ops.iter().position(|&op| op == LOp::Pre(addr, !status, data, xs, (base, clear)));
+                let (ok, val) = if status { (Some(id), other) } else { (other, Some(id)) };
+                if !ok.is_some_and(|x| self.pairs.contains_key(&(x as u32))) {
+                    let words = xs.words();
+                    let args = words.iter().copied().rev().chain([base]).collect::<Vec<_>>();
+                    let mut tail = Vec::new();
+                    // d holds the output. Input starts at d+32.
+                    if data {
+                        tail.extend([0x90, 0x82, 0x90, 0x82, 0x60, 32, 0x01, 0x37]);
+                    } else {
+                        for i in 1..=words.len() {
+                            tail.extend([0x90, 0x81]);
+                            tail.extend(push_bytes(U256::from(32 * i)));
+                            tail.extend([0x01, 0x52]);
+                        }
+                        tail.extend(push_bytes(U256::from(32 * words.len())));
+                        tail.push(0x90);
+                    }
+                    // A later allocation expects zeros at d. Save d for CODECOPY.
+                    if clear { tail.extend([0x90, 0x81]); }
+                    // d n -> d+32 n d 32 d. Clear the whole output first.
+                    tail.extend([0x5f, 0x81, 0x52, 0x90, 0x60, 32, 0x82, 0x90, 0x91, 0x81, 0x60, 32, 0x01]);
+                    tail.extend(push_bytes(U256::from(addr)));
+                    tail.extend([0x5f, 0x19, 0xfa, 0x90, 0x51, 0x90]);
+                    let mut gas = crate::lower::pre_cost(data, words.len() as u32, clear);
+                    if clear {
+                        let count = words.len() as u32 + 1;
+                        tail.extend(push_bytes(U256::from(32 * count)));
+                        tail.extend([0x5f, 0x19, 0x84, 0x39, 0x91, 0x50, 0x90]);
+                    }
+                    if ok.is_none() { tail.push(0x50); gas += 2; }
+                    if val.is_none() { tail.extend([0x90, 0x50]); gas += 5; }
+                    self.emit(ops, &args, false, false, val.map(|v| v as u32), 0, gas, None);
+                    let call = ops.last_mut().expect("just pushed");
+                    call.tail = tail;
+                    call.more = ok.into_iter().map(|x| x as u32).collect();
+                    call.wit = ok.or(val).map(|x| x as u32);
+                    if let (Some(o), Some(v)) = (ok, val) {
+                        self.pairs.insert(o as u32, v as u32);
+                    }
+                }
+            }
             // The offset on top of the length. Its gas grows with the
             // length, 6 a word, which the model leaves to the run.
             LOp::Slice(base, off, len, prefix) => {
@@ -1334,7 +1379,7 @@ fn arrangements_new(start: &[u32], op: &Op, need: &[u32], dup_ok: &[bool], opt: 
     // value copied. The search below would look at every layout six moves
     // and more away; what this leaves of a value read for the last time
     // is dropped later.
-    if op.call.is_some() && op.req.len() > 4 {
+    if (op.call.is_some() || !op.more.is_empty()) && op.req.len() > 4 {
         let (mut stack, mut cost, mut bytes) = (start.to_vec(), 0u32, Vec::new());
         let direct = op.req.iter().all(|&r| {
             if r & IMM != 0 {

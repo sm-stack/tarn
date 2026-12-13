@@ -93,6 +93,15 @@ theorem execI_under (cd : Call) (code : List Nat) (i : Instr) (nxt : Nat) (m m' 
     (h : execI cd code i nxt m = .next m') : execI cd code i nxt (m.under below) = .next (m'.under below) := by
   obtain ⟨pc, st, mem⟩ := m
   cases i
+  case staticcall =>
+    simp only [execI, Machine.under] at h ⊢
+    split at h
+    · split at h
+      · cases h
+      split at h
+      · split at h <;> cases h <;> simp_all
+      · cases h
+    · cases h
   case dup j =>
     simp only [execI, Machine.under] at h ⊢
     split at h

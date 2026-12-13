@@ -37,14 +37,14 @@ def scratch (ws : List Seg) (t : Tag) (j lo : Nat) : Bool :=
 
 theorem location {ws mem t d j lo} (hr : RegsOk μ cd L env g ws mem)
     (ht : TagOk μ cd L env g t d) (h : scratch ws t j lo = true) :
-    lo ≤ d ∧ d + 32 < W ∧
+    lo ≤ d ∧ d + 512 < W ∧
     ∀ i l, (∃ w ∈ ws, w.place = .region i l) → env.base i + 32 * env.cap i ≤ d := by
   simp only [scratch, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
   have hh : ∀ w ∈ ws, ∀ i l, w.place = .region i l → i < j ∧ l = lo := by
     intro w hw i l hp
     simpa [before,hp] using h.1.2 w hw
   obtain ⟨⟨h32,hlo,_⟩,_⟩ := h.1
-  have big : 2^64 * (2:Nat)^64 + 32 < W := by decide
+  have big : 2^64 * (2:Nat)^64 + 512 < W := by decide
   split at h
   · rename_i hj
     have e : t = .lit lo := of_decide_eq_true h.2
@@ -269,7 +269,7 @@ theorem tagged_to [Modulus μ] (hc : CtxOk g c) {Q : Machine → Prop} (hq : Bac
     obtain ⟨eo,_⟩ := exactIs_sound hc ha oa
     obtain ⟨en,hw'⟩ := exactIs_sound hc hl ln
     obtain ⟨_,hd',_⟩ := location hr hb hd
-    apply (taggedBlock cd c.code pref off d len st mem hd' (en ▸ hf)).back hc hq tr
+    apply (taggedBlock cd c.code pref off d len st mem (by omega) (en ▸ hf)).back hc hq tr
     apply k
     have he := den_eq μ cd L env g r _ (ctx_node hc hn) ⟨hp,⟨ho,hn'⟩,trivial⟩
     have full (x : Nat) : (wordBytes x).take 32 = wordBytes x := by

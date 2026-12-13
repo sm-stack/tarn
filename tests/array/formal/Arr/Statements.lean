@@ -6,7 +6,8 @@ What to read. Each theorem states an ordinary Lean function that returns
 `shift`, `layer`, `batchInv` with `powP`, `runMax`, `packRuns`, `window`, and `Arr/Rom.lean` for `tariff` and
 `score`, `Arr/Nested.lean` for `distribute` and `scanRows`, and `Arr/Slices.lean`
 for `digest` and `tagged`, `Arr/Workspace.lean` for `filterPair` and `oddTotals`,
-and `Arr/Scoped.lean` for `scaled` and `buckets`), what they are
+`Arr/Scoped.lean` for `scaled` and `buckets`, and `Arr/Precompiles.lean`
+for `power` and `sha`), what they are
 written with (`formal/Adder/Plain.lean`: `May`, which is
 `Except (List Nat)`, and `Outcome.of`, which reads a value returned as
 the words returned and the bytes raised as the bytes of the revert; the
@@ -18,7 +19,7 @@ with `Call`, `W`, `P` and `Outcome` from `Lang.lean`. Nothing of the
 kernel language, of `DoArr.lean` or of the reader: an array of a function
 is Lean's, wherever the code keeps it.
 
-The checkers (`Check.lean`, `Region.lean`, `Rom.lean`, `ArrLoop.lean`,
+The checkers (`Check.lean`, `Region.lean`, `Rom.lean`, `Precompile.lean`, `ArrLoop.lean`,
 `RefineArr.lean`), their soundness proofs, `DoArr.lean` and
 `ArrPlain.lean`, the reader and the generated artifact files need no
 review: Lean's kernel checks them. Nor does the copy of each kernel the
@@ -26,8 +27,8 @@ optimizer lowered (`artifacts/<name>.low`).
 
 What these do not say. That a function is the Solidity under `baseline/`:
 `make diff` runs both on 5,000 calls laid out as the ABI lays them out,
-and a call that is not so laid out is not compared. The hash is a
-parameter (`Chain`): nothing here is about Keccak-256. The model has no
+and a call that is not so laid out is not compared. `Chain` supplies both the hash and the
+precompiles. The proofs assume no properties of their implementations. The model has no
 gas, and its memory is as large as an address: that the code's regions
 fit a real call's memory is not said.
 -/
@@ -50,6 +51,8 @@ import Arr.FilterPairArtifact
 import Arr.OddTotalsArtifact
 import Arr.ScaledArtifact
 import Arr.BucketsArtifact
+import Arr.PowerArtifact
+import Arr.ShaArtifact
 
 open Adder
 
@@ -206,5 +209,21 @@ theorem buckets_bytecode (cd : Call) :
 /-- info: 'Arr.buckets_bytecode' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms buckets_bytecode
+
+theorem power_bytecode (cd : Call) :
+    Runs cd PowerArtifact.code (.of (power cd (cd 4) (cd 36) (cd 68))) :=
+  power.outcome cd ▸ PowerArtifact.runs cd
+
+/-- info: 'Arr.power_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms power_bytecode
+
+theorem sha_bytecode (cd : Call) :
+    Runs cd ShaArtifact.code (.of (sha cd (cd 4) (cd 36))) :=
+  sha.outcome cd ▸ ShaArtifact.runs cd
+
+/-- info: 'Arr.sha_bytecode' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms sha_bytecode
 
 end Arr

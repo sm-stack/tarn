@@ -44,6 +44,25 @@ theorem wloopEnv_apply (size : Nat) (σ : List Nat) (r j : Nat) :
 
 theorem wcallEnv_apply (args : List Nat) (j : Nat) : wcallEnv args j = nth args j := rfl
 
+theorem input_parts (cd : Call) (V : List Nat) (A : List (List Nat)) (data : Bool) (xs : List Nat) :
+    (callParts data xs).flatMap (partBytes cd V A) =
+      callInput cd data (xs.map (nth V)) := by
+  have full (x : Nat) : (wordBytes x).take 32 = wordBytes x :=
+    List.take_of_length_le (by simp [wordBytes])
+  have words (ys : List Nat) :
+      (ys.map fun x => Part.word x 0 32).flatMap (partBytes cd V A) =
+        (ys.map (nth V)).flatMap wordBytes := by
+    induction ys with
+    | nil => rfl
+    | cons x ys ih =>
+      simp only [List.map,List.flatMap_cons,ih]
+      simp [partBytes,full]
+  cases data
+  · exact words _
+  · match xs with
+    | [] | [_] | _::_::_::_ => exact words _
+    | [x,y] => simp [callParts,partBytes,callInput,dataBytes]
+
 def PartBelow (k : Nat) : Part → Prop
   | .word x _ _ => x < k
   | .data off len => off < k ∧ len < k
@@ -85,7 +104,7 @@ def ReadsBelow (k : Nat) : Node → Prop
   | .acopy a off => a < k ∧ off < k
   | .aget a i => a < k ∧ i < k
   | .alen a => a < k
-  | .hashOf parts => partsBelow k parts
+  | .pre _ _ parts | .hashOf parts => partsBelow k parts
 
 theorem anth_append_left : ∀ (l r : List (List Nat)) (i : Nat), i < l.length → anth (l ++ r) i = anth l i
   | [], _, _, h => by simp at h
@@ -175,6 +194,7 @@ theorem evalNode_congr (μ : Nat) (cd : Call) (L : Loops) (env : Env) {l l' : Li
   | .acopy x off, ⟨hx, ho⟩ => by simp [evalNode, ha x hx, h off ho]
   | .aget x i, ⟨hx, hi⟩ => by simp [evalNode, ha x hx, h i hi]
   | .alen x, hx => by simp [evalNode, ha x hx]
+  | .pre _ _ parts, hr => by simp [evalNode, parts_congr cd h ha parts hr]
   | .hashOf parts, hr => by simp [evalNode, parts_congr cd h ha parts hr]
 
 theorem evalFrom_at (μ : Nat) (cd : Call) (L : Loops) (env : Env) :

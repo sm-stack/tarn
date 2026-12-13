@@ -314,6 +314,7 @@ fn exact_op(op: &LOp) -> Option<(&'static str, Vec<u32>)> {
         LOp::MLoad(a) => ("mload", vec![a]),
         LOp::MStore(a, v, base) => ("mstore", vec![a, v, base]),
         LOp::Base(end) => ("base", end.into_iter().collect()),
+        LOp::Pre(_, _, _, xs, (b, _)) => ("static", xs.words().into_iter().chain([b]).collect()),
         LOp::Slice(b, o, n, p) => ("slice", [b, o, n].into_iter().chain(p).collect()),
         LOp::HashMem(a, len) => ("hashmem", vec![a, len]),
         LOp::CdCopy(off, len, base) => ("cdcopy", vec![off, len, base]),
@@ -398,6 +399,10 @@ fn nodes(low: &Lowered, size: u32, numbers: &Numbers) -> (String, Vec<u32>) {
                 }
                 node.push(results[&l] + j);
                 continue;
+            }
+            LOp::Pre(addr, status, data, xs, (base, clear)) => {
+                let args = xs.words().into_iter().map(|x| format!(" {}", n(x))).collect::<String>();
+                format!("static {} {} {addr} {} {}{args}", n(base), clear as u8, status as u8, data as u8)
             }
             LOp::Rom(t, i, test, _) => format!("rom {t} {} {}", n(i), test as u8),
             // The table is read by the turns left, the parameter after the state.
@@ -611,7 +616,7 @@ impl Side<'_> {
             let Some(ops) = ops_of.get(&self.to[s as usize]) else { continue };
             for &i in ops {
                 let (w, bound) = (self.node[i as usize], low.bound[i as usize]);
-                let array = matches!(source, FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
+                let array = matches!(source, FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ALoop(..) | FNode::ACopy(..));
                 let entry = if array {
                     cert.emit(format!("{w} arr {s} |"))
                 } else if let Some((kept, gone)) = self.folded_into(s) {

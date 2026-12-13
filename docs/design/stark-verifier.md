@@ -5524,6 +5524,139 @@ than once. The losing B/A ranges agree with the e-5c-2 table.
 `git diff b23f107 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
 is empty.
 
+## e-6a — Stateless precompiles on Osaka
+
+The call model takes an arbitrary function from a fixed precompile and
+bytes to an optional list of bytes. `Chain.precompile` defaults to
+failure. Existing named records can omit the field. One positional
+constructor in `DoArr.noAFns` now uses a named record.
+
+`git diff --numstat 5ceff29 HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+gives Lang +44, Plain +11, Evm +18 and Check +1, all with zero deletions.
+The new constructor made the old exhaustive match in `cexec` fail to
+compile. Its approved new case is exactly `| .staticcall => .fail`.
+`PrecompileTest.lean` checks that refusal and the EVM decoder. GAS
+remains unsupported. STATICCALL fails in the model unless the gas word
+equals `W - 1` and the address is in 1–17 or 256. The compiler emits
+PUSH0 followed by NOT. On a real EVM the forwarded gas is still subject
+to EIP-150.
+
+### What is proved
+
+The reader uses two projections of the same call, the status and a word.
+`matchCall` relates a source match on `Option Nat` to those projections.
+Both references in the plan identify the address and input via the
+lowered graph. The emitted block performs one call. `PureCall.call_to`
+checks both nodes and the decoded instruction sequence, then composes
+`Rom.Block` with `Back`. The input starts 32 bytes above the output.
+The block clears the output word before calling, reads the word on
+either outcome and leaves the status for the caller's branch.
+`PureCall.padded` proves truncation and right padding for every return
+length, including zero. Failure leaves the zero word in place and
+returns a distinct status. Successful empty output and failure therefore
+remain distinguishable.
+
+Scratch starts after all live regions, above word zero. A reserved
+tail cannot be reused as fresh memory. Where a later allocation needs
+the tail, `untouched` proves it was zero and `wipe_block` restores it
+by copying from past the end of code. The selectors artifact exercises
+this path. The backend accepts up to 14 whole input words or one
+calldata slice. It rejects dynamic scratch before a later allocation.
+Mixed parts, partial-word inputs and additional output words are outside
+this lowering. The byte interface itself can represent longer results.
+
+All four source-to-bytecode theorems and the plugin use only
+`[propext, Quot.sound]`. They relate source outcomes to the modeled EVM
+for every chain. They do not prove precompile mathematics, the Ethereum
+implementations, availability at a given fork, Solidity equivalence,
+gas sufficiency, stack limits or a complete verifier. In particular,
+a real precompile can run out of forwarded gas even if the caller can
+finish. The abstract function does not model this dependence on gas.
+
+### Differential results
+
+Run `make -C tests/array precompiles` for the first three rows.
+The second SHA run restricts the starting offset to the calldata
+with `cap:0:68`. In `.context/heldout/stark128/e6a`, use
+`bash measure.sh batchInvK selectorsK`. `cmp` confirms the Solidity
+binaries and inputs are identical to e-5d for batch inversion and
+e-5e for selectors. The local Lean copy threads the call through the
+inverse, batch inversion and selectors. It preserves the explicit zero
+test and replaces the exponentiation loop with
+`modexpWord cd x P_MINUS_2 P`. The held-out originals are unchanged.
+
+| Kernel and path | Inputs | Adder / solc bytes | Mean execution gas, Adder / solc | Ratio |
+|---|---:|---:|---:|---:|
+| power | 1,000 | 95 / 280 | 4,370 / 4,801 | 0.910 |
+| sha | 1,000 | 55 / 232 | 328 / 753 | 0.436 |
+| sha, offset below 68 | 1,000 | 55 / 232 | 328 / 753 | 0.436 |
+| batchInvK, return | 264 | 632 / 611 | 9,879 / 9,994 | 0.988 |
+| ↳ length 0 | 8 | 632 / 611 | 4,824 / 747 | 6.458 |
+| ↳ lengths 1–25 | 200 | 632 / 611 | 8,889 / 9,226 | 0.963 |
+| ↳ length 26 | 8 | 632 / 611 | 13,150 / 13,150 | 1.000 |
+| ↳ lengths 27–32 | 48 | 632 / 611 | 14,298 / 14,207 | 1.006 |
+| batchInvK, revert | 137 | 632 / 611 | 822 / 1,992 | 0.413 |
+| selectorsK, return | 64 | 2,660 / 2,013 | 42,826 / 51,355 | 0.834 |
+| selectorsK, revert | 64 | 2,660 / 2,013 | 26,795 / 34,308 | 0.781 |
+
+All 3,529 comparisons agreed, counting the two SHA runs separately.
+The four indented rows partition the 264 returns. For the partitions
+run the following in e6a after sourcing `env.sh`.
+
+```sh
+f=out/v2-batchInvK
+for r in 1,8 9,208 209,216 217,264; do
+  sed -n "${r}p" out/batchInvKok.txt >out/subset.txt
+  "$ROOT/target/release/evmrun" diff "$f.sol.hex" "$f.hex" 0 0 00000000 in:out/subset.txt each
+done
+```
+
+The empty case still pays for a speculative call. For larger arrays the
+extra per-element work outweighs the savings. The earlier loop-based
+success means were 33,866 and 67,568 gas respectively. The new batch
+revert costs 6 gas more than e-5d. The failure samples test application
+reverts including zero input, without forcing an actual precompile
+failure. The proof covers the latter as well.
+
+`evmrun cost` in the same commands checks the layout model. Its figures
+are 314, 221, 1,069 and 3,651 for power, sha, batchInvK and selectorsK.
+The model counts a warm access at 100 gas and excludes variable
+precompile work. The differential measurements include the actual
+charge. Four of eight modeled selector paths were unvisited.
+
+### Proof reproduction
+
+Use `D=/tmp/adder-dx/e6a`, `LEAN_NUM_THREADS=2`, `CHECK_JOBS=1`
+and `RERUN_JOBS=2`. The local `perl "$D/watch.pl" LABEL command …`
+serializes watched commands, samples RSS every 100 ms and stops a group
+above 5,000 MiB per process or 5,500 MiB combined. Times and peaks below
+come from `$D/runs.txt`. Run `bash "$D/users" power sha` at the root
+for the two new iterations of the array Makefile's export, build,
+structured proof and tamper recipes. `lake build Arr.Statements` in
+`tests/array/formal` checks the final declarations. In the local e6a
+directory run `bash prove batchInvK ba` and `bash prove selectorsK se`.
+Both use `adder lean out/v2-$k.graph out v2-$k --shapes 0 --swap 6`,
+adding `--beam 12 --again 1` and `--beam 6 --again 0` respectively.
+
+Proof time is the separate `lean -o …Artifact.olean …Artifact.lean`
+command. The final held-out `lean …Check.lean` runs each took 0.8 s
+at 1,304 / 1,304 and 1,261 / 1,261 MiB. Each cell with RSS reports
+seconds followed by process / group MiB. Count checks and refusals with
+`grep -c 'decide +kernel' …Artifact.lean` and
+`grep -c '^/-! Refused:' …Tamper.lean` on the four generated pairs.
+
+| Kernel | Artifact proof | Kernel decisions | Refused | Tamper proof |
+|---|---:|---:|---:|---:|
+| power | 1.0 (1,373 / 1,373) | 19 | 25 / 25 | 1.0 (1,344 / 1,344) |
+| sha | 0.9 (1,371 / 1,371) | 19 | 26 / 26 | 0.9 (1,340 / 1,340) |
+| batchInvK | 4.5 (1,540 / 1,540) | 136 | 146 / 146 | 2.2 (1,390 / 1,390) |
+| selectorsK | 13.2 (1,826 / 1,826) | 245 | 160 / 160 | 4.3 (1,450 / 1,450) |
+
+The mutants change the decoded target, gas argument, input and output
+locations and lengths, zeroing store, call instruction, status tags
+and branch sides. One additional selector mutant changes the scratch
+clear. Each is a rejected checker claim proved by the Lean kernel.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this

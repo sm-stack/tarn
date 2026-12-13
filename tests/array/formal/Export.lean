@@ -5,6 +5,7 @@ import Arr.Nested
 import Arr.Slices
 import Arr.Workspace
 import Arr.Scoped
+import Arr.Precompiles
 
 /-- `lake env lean --run Export.lean <kernel>` prints the kernel's graph. -/
 def main (args : List String) : IO UInt32 := do
@@ -25,7 +26,9 @@ def main (args : List String) : IO UInt32 := do
   | ["filter-pair"] => Adder.exportArrays Arr.filterPair.kernel
   | ["scaled"] => Adder.exportArrays Arr.scaled.kernel
   | ["buckets"] => Adder.exportArrays Arr.buckets.kernel
+  | ["power"] => Adder.exportArrays Arr.power.kernel
+  | ["sha"] => Adder.exportArrays Arr.sha.kernel
   | _ =>
-    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals"
+    IO.eprintln "usage: sort-unique | layer | batch-inv | run-max | pack-runs | window | tariff | score | distribute | scan-rows | digest | tagged | filter-pair | odd-totals | scaled | buckets | power | sha"
     return 1
   return 0

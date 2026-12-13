@@ -714,6 +714,18 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
     | .lam .. => enter env fn env args 0
     | .const name us =>
       if name == ``tagged || name == ``stepOf || isOperation name then return e.instantiateRev env
+      if (← get).arr && (name == ``precompileWord || name == ``modexpWord) then
+        let a := args.map (·.instantiateRev env)
+        unless a.size == (if name == ``modexpWord then 4 else 3) && some a[0]! == (← get).call do
+          refuse e "expected the call passed to this function"
+        let p ← if name == ``modexpWord then pure (Lean.mkConst ``Precompile.modexp) else whnf a[1]!
+        unless p.isConst && known p do refuse p "expected a fixed precompile"
+        let (data, xs) ← preInput a[0]! (if name == ``modexpWord then none else some a[2]!) a
+        let terms := xs.foldr (fun x rest => mkApp2 (mkConst ``E.more) x rest) (mkConst ``E.last)
+        let projection (status : Bool) : ReadM Expr := do
+          newAtom (← wbind (mkApp4 (mkConst ``WOp.pre) p (toExpr status) (toExpr data) terms)) false
+        let flag ← projection true
+        return mkApp3 (mkConst ``tagged) (mkConst ``Nat) flag (← projection false)
       -- What a function that keeps arrays does with one: `nat` and `arrv` read it.
       if (← get).arr && isArrayOp name then return e.instantiateRev env
       -- Nat's own arithmetic on what is not known: `nat` makes it a binding.
@@ -1927,6 +1939,19 @@ partial def hashParts (v : Expr) : ReadM (List (Expr × Nat × Nat)) := do
   if start + len > 32 then refuse part "a word has 32 bytes"
   return (word, start, len) :: (← hashParts (← head #[] v.appArg!))
 
+partial def preInput (cd : Expr) (raw : Option Expr) (a : Array Expr) : ReadM (Bool × List Expr) := do
+  let some bs := raw | do
+    let size := mkApp (mkConst ``E.num) (mkRawNatLit 32)
+    return (false, [size,size,size,(← nat #[] a[1]!).1,(← nat #[] a[2]!).1,(← nat #[] a[3]!).1])
+  if bs.isAppOfArity ``dataBytes 3 || bs.isAppOfArity ``bytesAt 3 then
+    let src := if bs.isAppOf ``dataBytes then cd else mkApp (mkConst ``Call.data) cd
+    unless bs.getArg! 0 == src do refuse bs "expected this call's data"
+    return (true, [(← nat #[] (bs.getArg! 1)).1,(← nat #[] bs.appArg!).1])
+  if bs.isAppOfArity ``wordBytes 1 then return (false, [(← nat #[] bs.appArg!).1])
+  if bs.isAppOfArity ``List.flatMap 4 && (bs.getArg! 2).isConstOf ``wordBytes then
+    return (false, ← items bs.appArg!)
+  refuse bs "expected calldata, wordBytes, or a list of words flatMapped with wordBytes"
+
 /-- The numbers of a list, each as an `E`. -/
 partial def items (v : Expr) : ReadM (List Expr) := do
   let (info, v) ← constructed v
@@ -2385,6 +2410,10 @@ theorem raiseBind {α β : Type} (e : List Nat) (k : α → May β) :
 theorem runId {α : Type} (x : Id α) : Id.run x = x := rfl
 theorem pureId {α : Type} (x : α) : (pure x : Id α) = x := rfl
 
+theorem matchCall {α : Type} (x : Option Nat) (f : Option Nat → α) :
+    f x = if Kernel.projectCall true x = 0 then f none else f (some (Kernel.projectCall false x)) := by
+  cases x <;> rfl
+
 theorem inlineStep {α : Sort _} (a b : α) (h : a = b) : a = b := h
 
 /-- A helper's bind is outside its choice or its loop. The body runs the
@@ -2452,6 +2481,16 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
     if e.isLet then return ← byDef (e.letBody!.instantiate1 e.letValue!)
     if e.isHeadBetaTarget then return ← byDef e.headBeta
     if let some n := e.getAppFn.constName? then
+      if let some info ← getMatcherInfo? n then
+        let i := info.numParams + 1
+        if info.numDiscrs == 1 && e.getAppNumArgs ≥ i + 1 + info.altInfos.size then
+          let arg := e.getArg! i
+          if arg.isAppOf ``modexpWord || arg.isAppOf ``precompileWord then
+            let f ← withLocalDeclD `result (← inferType arg) fun x =>
+              mkLambdaFVars #[x] (mkAppN e.getAppFn (e.getAppArgs.set! i x))
+            let pr ← mkAppM ``matchCall #[arg,f]
+            let some (_,_,b) := (← inferType pr).eq? | return .continue
+            return .visit {expr := b, proof? := some pr}
       if inline.contains n then
         if let some b ← withTransparency .all (unfoldDefinition? e) then
           return ← byDef b
@@ -3414,7 +3453,7 @@ partial def keepsArrays (name : Name) : CoreM Bool := do
         m.isConstOf ``Id || state.getUsedConstants.contains ``Option || !(lo.nat? == some 0 || lo.rawNatLit? == some 0) || (step.find? fun y => (rangeFor? y).isSome).isSome).isSome then return (true, met)
     for used in info.value.getUsedConstants do
       if used == ``Array.replicate || used == ``Array.set! || used == ``Array.size || used == ``arrBytes ||
-          used == ``keccakBytes ||
+          used == ``keccakBytes || used == ``precompileWord || used == ``modexpWord ||
           used == ``List.toArray || used == ``Array.mk || used == ``Array.mkEmpty then
         return (true, met)
       if met.contains used || !ours used then continue
