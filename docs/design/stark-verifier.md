@@ -5657,6 +5657,37 @@ locations and lengths, zeroing store, call instruction, status tags
 and branch sides. One additional selector mutant changes the scratch
 clear. Each is a rejected checker claim proved by the Lean kernel.
 
+### Regression and resource use
+
+No process was killed or manually stopped. The largest sampled RSS was
+3,044 MiB for one process and 4,883 MiB for the group. Read columns
+7 and 9 of `$D/runs.txt`. The top-level check exited 2 when
+`Meaning.callOf` supplied only one positional field to `Chain.mk`.
+The first four directories had passed. After the fixture correction
+in `99e5f54`, the remaining Makefile targets all passed. The top-level
+command was run once. The optimizer rerun followed both commits.
+
+| Watched command | Result | Seconds | Process / group MiB |
+|---|---|---:|---:|
+| `make test` | 144 passed | 12.9 | 853 / 995 |
+| `make check CHECK_JOBS=1 LEAN_NUM_THREADS=2` | stopped at tests/meaning | 276.6 | 2,369 / 3,429 |
+| `make -j1 CHECK_JOBS=1 LEAN_NUM_THREADS=2 check@tests/meaning check@tests/straight` | both passed | 49.8 | 1,684 / 3,276 |
+| `make -j1 CHECK_JOBS=1 LEAN_NUM_THREADS=2 $(printf 'check@%s ' examples/*)` | 12 passed | 789.2 | 3,044 / 4,883 |
+| `make rerun RERUN_JOBS=2 LEAN_NUM_THREADS=2` | exit 0, byte-identical | 921.4 | 2,211 / 2,465 |
+| `make heldout LEAN_NUM_THREADS=2` with the six directories below | exit 0 | 177.1 | 2,950 / 3,581 |
+
+Pass `HELDOUT=".context/heldout/arrays .context/heldout/draw .context/heldout/imt-do .context/heldout/rpow .context/heldout/sphincs-plain-row1 .context/heldout/sphincs-plain"`.
+The stark128 directory lacks a check target. Its two probes ran separately.
+
+`awk '/test result:/{s+=$4} END{print s}' "$D/gatetest.log"` counts
+the Rust tests. `grep 'check passed' "$D"/{gatecheck,resumeTests,resumeExamples}.log`
+lists all 18 directories. `grep -c '^/-! Refused:' tests/array/formal/*Tamper.lean`
+counts 1,503 refusals including power and sha. Sum fields 1 and 4
+of `grep -h 'inputs agree,' target/check/*.log` for 821,592 comparisons
+and 138,387 reverts. In `$D/gateheldout.log` the totals are 60,826
+and 10,809. These include repeated inputs. The losing mean B/A ratios
+in those same lines match the e-5c-2 regression table above.
+
 ## The first design, as it was written
 
 What follows is the plan of the first pass, unchanged but for this
