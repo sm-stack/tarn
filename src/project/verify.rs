@@ -3,6 +3,10 @@ use sha2::{Digest, Sha256};
 
 impl Project {
     pub(super) fn verify(&self, runs: u64) -> Result<Vec<u8>> {
+        self.check_proof(runs, false)
+    }
+
+    pub(super) fn check_proof(&self, runs: u64, audit: bool) -> Result<Vec<u8>> {
         let base = format!("out/{}", self.name);
         let has = |ext: &str| Path::new(&format!("{base}.{ext}")).is_file();
         if !has("hex") {
@@ -17,19 +21,23 @@ impl Project {
         }
         let module = self.export(&fs::read_to_string(format!("{base}.frames"))?)?;
         let threshold = self.proof_split_segments.unwrap_or(24);
+        let segments = if has("plan") {
+            fs::read_to_string(format!("{base}.plan"))?
+                .lines()
+                .filter(|s| s.contains(" :"))
+                .count()
+        } else {
+            0
+        };
+        let split = segments >= threshold || len >= 4096;
         let (generator, mode, files) = match (has("wit"), has("plan"), has("low")) {
             (true, false, false) => ("Adder.Gen", "artifact", "hex ir facts wit"),
             (false, true, false) => ("Adder.Gen", "structured", "hex ir facts plan"),
-            (false, true, true) => {
-                let plan = fs::read_to_string(format!("{base}.plan"))?;
-                let segments = plan.lines().filter(|s| s.contains(" :")).count();
-                let split = segments >= threshold || len >= 4096;
-                (
-                    "Adder.Kernel.GenArr",
-                    if split { "modules" } else { "structured" },
-                    "hex facts plan low",
-                )
-            }
+            (false, true, true) => (
+                "Adder.Kernel.GenArr",
+                if split { "modules" } else { "structured" },
+                "hex facts plan low",
+            ),
             _ => return Err("missing or inconsistent proof files. Run adder build".into()),
         };
         let entry = &self.entry;
@@ -38,20 +46,28 @@ impl Project {
             .map(|ext| format!("\"{base}.{ext}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let lib = if has("low") {
+        let lib = if has("low") || split {
             "Adder.GenArr"
         } else {
             "Adder.Gen"
         };
         // GenArr takes a soft source-byte limit instead of an output path
         // in modules mode. It splits only at declaration boundaries.
+        let limit = threshold
+            .saturating_mul(2048)
+            .clamp(8192, 65536)
+            .to_string();
         let output = if mode == "modules" {
-            threshold
-                .saturating_mul(2048)
-                .clamp(8192, 65536)
-                .to_string()
+            &limit
         } else {
-            "Artifact.lean".into()
+            "Artifact.lean"
+        };
+        // Scalar generators emit the same header and declaration boundaries.
+        // Share GenArr's splitter while retaining Gen's witness/rewrite handling.
+        let post = if split && !has("low") {
+            format!("  Adder.Kernel.GenArr.writeModules \"Artifact\" (← IO.FS.readFile \"Artifact.lean\") {limit}")
+        } else {
+            String::new()
         };
         let gen = include_str!("Gen.lean")
             .replace("@MODULE@", module)
@@ -59,12 +75,13 @@ impl Project {
             .replace("@LIB@", lib)
             .replace("@GEN@", generator)
             .replace("@MODE@", mode)
-            .replace("@OUTPUT@", &output)
+            .replace("@OUTPUT@", output)
+            .replace("@SPLIT@", &post)
             .replace("@INPUTS@", &inputs);
         write_changed("Gen.lean", &gen)?;
         lake(&["build", &format!("+{lib}")])?;
         lake(&["env", "lean", "Gen.lean"])?;
-        if mode == "modules" {
+        if split {
             let parts = fs::read_to_string("Artifact.modules")?;
             println!("Checking {} proof modules", parts.lines().count());
         } else if Path::new("Artifact.modules").exists() {
@@ -87,6 +104,9 @@ impl Project {
 -- Read the entry in src/Main.lean, Prelude, Plain and the Call and EVM semantics.
 -- This model does not bound gas or physical memory. Chain supplies hashes and precompiles.
 namespace Verified
+
+set_option maxRecDepth 65536
+set_option maxHeartbeats 4000000
 
 @[irreducible] def code : List Nat := Adder.bytesOf {len} 0x{hex}
 
@@ -112,10 +132,40 @@ example : Adder.Kernel.tableOk Artifact.ctx.table Artifact.ctx.stop (0xfe :: cod
 end Verified
 "#
         );
+        if audit
+            && Path::new("Statements.lean").exists()
+            && fs::read_to_string("Statements.lean")? != statements
+        {
+            return Err("Statements.lean differs from the generated proof. Inspect the changes and run adder verify to regenerate it".into());
+        }
         write_changed("Statements.lean", &statements)?;
         lake(&["build", "+Statements"])?;
         if bytes(fs::read_to_string(format!("{base}.hex"))?.trim())? != code {
             return Err("runtime changed during verification".into());
+        }
+        if audit {
+            // Re-elaborate all checks even when Statements.olean is cached.
+            lake(&["env", "lean", "Statements.lean"])?;
+            // leanchecker schedules one task per argument. Replay sequentially
+            // so a large split proof never accumulates every module in memory.
+            let artifacts = if split {
+                fs::read_to_string("Artifact.modules")?
+            } else {
+                "Artifact".to_owned()
+            };
+            for target in std::iter::once(module)
+                .chain(artifacts.lines())
+                .chain(["Statements"])
+            {
+                lake(&["env", "leanchecker", target])?;
+            }
+            if bytes(fs::read_to_string(format!("{base}.hex"))?.trim())? != code {
+                return Err("runtime changed during audit".into());
+            }
+            if fs::read_to_string("Statements.lean")? != statements {
+                return Err("Statements.lean changed during audit".into());
+            }
+            return Ok(code);
         }
         println!("Verified {} · {generator} ({mode})", self.name);
         println!("  ∀ cd, Adder.{claim} cd Verified.code {value}");

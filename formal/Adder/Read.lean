@@ -43,7 +43,7 @@ of a pair) becomes one binding of the body, in the order it is met. A
 `match` or a recursion on a number that is not known then is refused, as is
 a number of 2^256 or more: a word cannot hold it. A kernel has one modulus:
 `fadd` and the like are modulo p, `Mod.add m` and the like modulo the `m`
-they name, and a function that names two is refused.
+they name. Other moduli use word operations, as does array arithmetic.
 
 `iterate n init step` on a number `n` not known as the function is read is
 a loop of the kernel. Its step is read once, as a body of its own, and what
@@ -474,15 +474,14 @@ def number (e : Expr) : ReadM Nat := do
     throwError "the reader cannot read the number {n}: a word is below 2^256"
   return n
 
-/-- Field arithmetic modulo `m` was read: a function has one modulus. -/
-def modulo (m : Nat) : ReadM Unit := do
+/-- Keep the first scalar field for residue optimizations. Other fields
+    produce words, so no residue bound leaks from one field to another. -/
+def wordModulus (m : Nat) : ReadM (Option Nat) := do
   if m == 0 then throwError "the reader cannot read arithmetic modulo 0"
+  if (← get).arr then return some m
   match (← get).modulus with
-  | none => modify fun s => { s with modulus := some m }
-  | some other =>
-    unless other == m do
-      throwError "the reader cannot read a function with two moduli, {other} and {m}: a kernel has one, {""
-        }and `waddmod` and `wmulmod` take any"
+  | none => modify fun s => { s with modulus := some m }; return none
+  | some other => return if m == other then none else some m
 
 /-- A number under a name: the expression itself if it is a variable, an
     argument or a number, and else a new binding of it. -/
@@ -1498,15 +1497,26 @@ partial def nat (env : Array Expr) (e : Expr) : ReadM (Expr × Bool) := do
     return (mkApp (mkConst ``E.var) (mkRawNatLit (carriedFrom + at_)), true)
   let .const name _ := v.getAppFn | refuse v "it is not a number written with the operations of Plain.lean"
   -- Field arithmetic names its modulus first, or is modulo p.
-  let (name, operands) ← match modular.lookup name with
+  let (name, operands, secondary) ← match modular.lookup name with
     | some same =>
       let some m := v.getAppArgs[0]? | refuse v
       unless known m do refuse m "a modulus is a number known as the function is read"
-      modulo (← number m)
-      pure (same, v.getAppArgs.extract 1 v.getAppNumArgs)
+      pure (same, v.getAppArgs.extract 1 v.getAppNumArgs, ← wordModulus (← number m))
     | none =>
-      if name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt then modulo P
-      pure (name, v.getAppArgs)
+      let field := name == ``fadd || name == ``fmul || name == ``fneg || name == ``felt || name == ``entryAt
+      pure (name, v.getAppArgs, ← if field then wordModulus P else pure none)
+  if let some m := secondary then
+    if name == ``entryAt then refuse v "a turn table needs the kernel's primary scalar modulus"
+    let n := mkApp (mkConst ``E.num) (mkRawNatLit m)
+    let reduce (x : Expr) := mkApp3 (mkConst ``E.op2) (mkConst ``Op.mod) x n
+    match name, ← operands.mapM (nat #[]) with
+    | ``felt, #[(a, _)] => return (reduce a, false)
+    | ``fneg, #[(a, _)] =>
+      return (reduce (mkApp3 (mkConst ``E.op2) (mkConst ``Op.sub) n (reduce a)), false)
+    | _, #[(a, _), (b, _)] =>
+      let op := if name == ``fadd then ``Op.addmod else ``Op.mulmod
+      return (mkApp4 (mkConst ``E.op3) (mkConst op) a b n, false)
+    | _, _ => refuse v
   if name == ``entryAt then
     let #[table, turn] := operands | refuse v
     unless known table do refuse table "a table is constants"
@@ -2537,10 +2547,16 @@ theorem matchCall {α : Type} (x : Option Nat) (f : Option Nat → α) :
 
 theorem inlineStep {α : Sort _} (a b : α) (h : a = b) : a = b := h
 
+theorem negWord (m a : Nat) (h : 0 < m ∧ m < 2 ^ 256) :
+    Mod.neg m a = wmod (wsub m (wmod a m)) m := by
+  simp only [Mod.neg, wmod, if_neg (Nat.ne_of_gt h.1), wsub]
+  rw [Nat.add_sub_assoc (Nat.le_of_lt (Nat.mod_lt a h.1)), Nat.add_mod_left,
+    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le m _) h.2)]
+
 /-- A helper's bind is outside its choice or its loop. The body runs the
     continuation inside. Prove that reassociation on the source side only,
     leaving the body's (potentially large) unfolding to the kernel. -/
-def inlineLink (rhs : Expr) : MetaM Expr := do
+def inlineLink (rhs primary : Expr) : MetaM Expr := do
   let env ← getEnv
   let mut rules : SimpTheorems := {}
   for lemma in [``hashSuffix, ``bind_assoc, ``pure_bind, ``idBind, ``bindIf, ``Nat.beq_eq, ``Nat.beq_eq_true_eq, ``chooseEq,
@@ -2568,6 +2584,12 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
     let apply (pr : Expr) : Simp.SimpM Simp.Step := do
       let some (_, _, b) := (← inferType pr).eq? | return .continue
       return .visit { expr := b, proof? := some pr }
+    if e.isAppOfArity ``Mod.neg 2 || e.isAppOfArity ``fneg 1 then
+      let m := if e.isAppOf ``fneg then Lean.mkConst ``P else e.getArg! 0
+      if !m.hasFVar && known m && !(← isDefEq m primary) then
+        let neg := mkApp2 (mkConst ``negWord) m e.appArg!
+        let ty ← inferType neg
+        return ← apply (mkApp neg (← mkDecideProof ty.bindingDomain!))
     if e.isAppOfArity ``Id.run 2 then return ← apply (mkApp2 (mkConst ``runId) (e.getArg! 0) e.appArg!)
     if e.isAppOfArity ``Pure.pure 4 && (e.getArg! 0).isConstOf ``Id then
       return ← apply (mkApp2 (mkConst ``pureId) (e.getArg! 2) e.appArg!)
@@ -3333,7 +3355,7 @@ private def abstractFrames (x src : Expr) : MetaM Expr := do
     return th.replaceFVars xs (cs.map (mkConst ·))
 
 def linkId (lhs rhs : Expr) : MetaM Expr := do
-  let proof ← inlineLink rhs
+  let proof ← inlineLink rhs (mkRawNatLit 0)
   let proof ← cutLink (← inferType proof) proof
   let some (_, src, _) := (← inferType proof).eq? | return proof
   unless src.getUsedConstants.contains ``loopId || src.getUsedConstants.contains ``Option ||
@@ -3371,7 +3393,7 @@ elab "kernel_rfl " n:ident " : " t:term : command => do
     set saved
   let proof ← liftTermElabM <| forallTelescope type fun xs body => do
     let some (_, lhs, rhs) := body.eq? | throwError "expected a source equation"
-    mkLambdaFVars xs (← if array then linkId lhs rhs else inlineLink rhs)
+    mkLambdaFVars xs (← if array then linkId lhs rhs else inlineLink rhs (lhs.getArg! 0))
   if let some e ← liftCoreM <| addWithin (.thmDecl { name, levelParams := [], type, value := proof }) then throw e
 
 /-- Whether a constant is of Lean's own modules: nothing there loops with
@@ -3533,6 +3555,19 @@ partial def counted (c : Name) : StateT (NameMap (Option Name)) CommandElabM (Op
         simp only [Adder.forIn_turns, Adder.forIn_id_turns, Adder.forIn_from, Adder.forIn_id_from, Nat.sub_zero, Adder.sub_turn, $lemmas,*]))
   modify (·.insert c (some name))
   return some name
+
+register_option adder.deferKernel : Bool := {
+  defValue := false
+  descr := "In the Lean editor, defer plain_kernel declarations until a command-line build"
+}
+
+/-- Defer the whole command in the language server. Never produce a stub
+    for a kernel or a source equation that has not been checked. -/
+private def deferKernel : CommandElabM Bool := do
+  let opts ← getOptions
+  unless Elab.inServer.get opts && adder.deferKernel.get opts do return false
+  logInfo "Deferred plain_kernel in the editor. Run adder build to check the source equation."
+  return true
 
 /-- Declares what the module's header lists for the function `name`, under
     `name` itself or, with `placed`, under `name.placed`: there every
@@ -4084,6 +4119,7 @@ elab "word_entry% " f:ident : term => do
     under `f.placed` for the kernel with every function written out where
     it is called: both state `f`, and the optimizer keeps the cheaper. -/
 elab "plain_kernel " f:ident : command => do
+  if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let source ← liftTermElabM <| sourceEntry name
   if source != name then
@@ -4110,6 +4146,7 @@ elab "plain_kernel " f:ident : command => do
     kernel with each written out where it is called is many times its
     size and would not be laid out: that kernel is then not read. -/
 elab "plain_kernel " f:ident &" called" : command => do
+  if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   discard <| declareFor name false
 
@@ -4123,6 +4160,7 @@ elab "plain_kernel " f:ident &" called" : command => do
     said. With none named, also `f.upto` where a function `f` reaches
     loops a count that has a bound wherever it is called (`uptoForm`). -/
 elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
+  if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   let given ← liftCoreM <| gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g
   let each ← if given.isEmpty then liftCoreM (keptBelow name) else pure given
@@ -4150,6 +4188,7 @@ elab "plain_kernel " f:ident &" placing" gs:ident* : command => do
     optimizer's to choose. A loop whose step reads the turns left, a
     table's entry among them, stays as it is. -/
 elab "plain_kernel " f:ident " unrolled " ks:num+ : command => do
+  if ← deferKernel then return
   let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo f
   -- The kernel as written, unless `plain_kernel f` declared it already.
   if !(← getEnv).contains (name ++ `read) then

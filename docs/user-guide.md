@@ -1,4 +1,6 @@
-# Your first Adder contract
+# From a Lean contract to audited EVM bytecode
+
+## Five-minute quickstart
 
 With Rust, Cargo and [elan](https://github.com/leanprover/elan) installed,
 run these commands from the Adder checkout. Lake uses the Lean version pinned
@@ -8,6 +10,7 @@ can take a few minutes.
 ```sh
 cargo build --release -p adder
 export PATH="$PWD/target/release:$PATH"
+adder doctor
 make lean
 adder init sum
 cd sum
@@ -16,12 +19,26 @@ adder build
 adder profile
 adder verify
 adder export --sol
+adder audit .adder/out/sum.hex
 ```
 
 Look for two passing calls with execution gas, a runtime at
 `.adder/out/sum.hex`, and a certificate with the runtime's SHA-256.
 Use `.adder/out/sum.creation.hex` for a creation transaction. The Solidity
 interface and constructor are in `.adder/out/sum.sol`.
+
+The last command checks a local runtime. After deployment, supply bytes
+from your chain as described in [Audit a deployment](#audit-a-deployment).
+
+## Check your tools
+
+Run `adder doctor` from the checkout or a project directory. It reports
+elan, Lean, Lake, Cargo, optional Forge and the resolved Adder library.
+A missing required tool, mismatched Lean version or unresolved library
+causes a nonzero exit. If Lean differs from the project's pin, run
+`elan toolchain install leanprover/lean4:v4.33.0` for this release, put
+`~/.elan/bin` first on PATH and check for an `ELAN_TOOLCHAIN` override.
+Forge is only needed to run Foundry tests.
 
 ## Edit two files
 
@@ -69,6 +86,40 @@ revert = ""
 Run commands in the directory containing `Adder.toml`. Adder generates the
 Lake package, `plain_kernel`, graph, proof inputs and statements inside
 `.adder/`. Edit the manifest and Lean files under `src/`.
+
+### Use Adder from another repository
+
+You can run `adder init` anywhere. To make a project portable, replace
+`adder_path` above the first `[[test]]` with these two fields. Substitute
+a published commit that matches your CLI and toolchain.
+
+```toml
+adder_git = "https://github.com/sm-stack/Adder.git"
+adder_rev = "<full commit SHA>"
+```
+
+Run `adder build` once to fetch the dependency, then `adder doctor`.
+Lake uses the repository's `formal` subdirectory and records its revision
+in `.adder/lake-manifest.json`. The CLI bootstraps the download with its
+own Lean pin. With a local checkout, `adder_path` points to the repository
+root and the checkout supplies the pin. Commit `Adder.toml` and `src/`.
+Build output stays under `.adder/`.
+
+### Keep the editor responsive
+
+Ordinary projects can leave `plain_kernel` to the CLI. If you write it
+explicitly, defer it in the Lean language server while editing a large
+function.
+
+```lean
+set_option adder.deferKernel true in
+plain_kernel add
+```
+
+This skips the whole declaration in the editor. References to generated
+names such as `add.kernel` need the option turned off. Command-line builds
+still check the equation. A declaration that fails in Lean cannot acquire
+a proof through this option.
 
 ## Test a boundary
 
@@ -190,6 +241,23 @@ def add (cd : Call) : May (List Word) := do
   if n == 0 then return [7]
   return [a[1]!]
 ```
+
+### Mix modular arithmetic
+
+Use `Adder.Mod.add`, `mul`, `of` and `neg` with positive, compile-time
+moduli below 2²⁵⁶. For example, the following function reduces both inputs
+in the field of order 19 before adding in the field of order 17.
+
+```lean
+def mix (x y : Word) : Word :=
+  Adder.Mod.add 17 (Adder.Mod.of 19 x) (Adder.Mod.of 19 y)
+```
+
+The first scalar modulus gets field optimizations. Adder lowers other
+moduli to word operations such as ADDMOD, MULMOD and MOD. Array functions
+use word operations throughout. Loop turn tables (`Mod.entry`) still
+require the primary scalar field. For a runtime modulus, use
+`Adder.waddmod`, `Adder.wmulmod` or `Adder.wmod` directly.
 
 ## Split a project and carry loop state
 
@@ -343,8 +411,10 @@ Lake on `.adder/Statements.lean`. The theorem `Verified.bytecode` states
 `[propext, Quot.sound]` and rejects two altered runtimes against the
 instruction table. The printed SHA-256 hashes the decoded runtime bytes.
 
-For array proofs, Adder switches to multiple Lake modules at 24 plan
-segments or 4,096 runtime bytes. To split sooner, set
+If the build reports `Selected cascade`, keep the generated rewrite witness
+with the other proof inputs. The same `adder verify` command handles it.
+Adder splits scalar and array proofs at 24 plan segments or 4,096 runtime
+bytes. To split sooner, set
 `proof_split_segments = 8` above the first `[[test]]` in `Adder.toml`.
 The generator splits at declaration boundaries. The final theorem, axiom
 check and tamper checks stay the same.
@@ -383,6 +453,49 @@ The constructor returns the exact verified bytes. For direct deployment,
 send the decoded `sum.creation.hex` as transaction data without a recipient.
 The ten-byte creation prefix uses PUSH0. Select a chain supporting Shanghai
 and every opcode used by the runtime.
+
+## Audit a deployment
+
+Start from reviewed sources, pinned dependencies and a clean build directory.
+Review the project before running it. Lean elaboration and Lake can execute
+project code. The audit trusts your toolchain and the library you select.
+
+```sh
+adder doctor
+adder build
+adder verify
+adder audit
+cast code "$ADDRESS" --rpc-url "$RPC_URL" > deployed.hex
+adder audit deployed.hex
+adder audit "$(cat deployed.hex)"
+```
+
+Without an argument, Adder reads `.adder/out/<name>.hex`. Supply a file of
+hex digits with an optional `0x` prefix or pass the `0x` string directly.
+Use the runtime at the address of interest. Creation code includes a
+constructor, and a proxy's runtime typically differs from its implementation.
+
+A successful audit compares decoded bytes and SHA-256 with the length and
+literal in `Verified.code`. It regenerates the proof, checks
+`.adder/Statements.lean` again even on a warm build, and replays the
+entry and generated proof modules with Lean's `leanchecker`. The certificate
+shows the `Verified.bytecode` statement, the exact axiom list
+`[propext, Quot.sound]`, both tamper checks, and SHA-256 for each of
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean`. Compare those four
+file hashes against your reviewed checkout. The statement hash covers the
+UTF-8 theorem header from `theorem bytecode` up to, excluding, ` := by`.
+Record the runtime hash too, since the theorem names the code by reference.
+
+The extra source scan checks Lean files under `src/` and the four core
+files for prohibited tokens such as `sorry`, `axiom` and `native_decide`.
+It is a lexical check. The theorem's transitive axiom check runs separately
+inside Lean.
+
+A single differing byte causes a nonzero exit with its zero-based offset,
+both byte values and both digests. Check the address, chain, block, build
+settings and source revision. If you've intentionally rebuilt the project,
+inspect any changed statement and run `adder verify` to refresh it before
+auditing again. The supplied bytes never replace the local runtime.
 
 To exercise the complete project workflow from the Adder checkout, run
 `cargo test --release --test project -- --ignored --nocapture`.

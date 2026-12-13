@@ -1,6 +1,8 @@
 //! The two-file project interface. All relative build paths below are inside .adder.
+mod audit;
 mod cases;
 mod deploy;
+mod doctor;
 mod fuzz;
 mod optimize;
 mod profile;
@@ -18,7 +20,9 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test [--fuzz N] | profile | verify | export --sol
+const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test [--fuzz N] | profile | verify | export --sol | audit [file|0xHEX] | doctor
+  doctor   Check tools, pinned Lean version and Adder library
+  audit    Recheck the proof and compare deployed runtime bytes with Verified.code
   init     Create Adder.toml and src/Main.lean
   build    Select the cheapest deployable runtime, or compile quickly with --fast
   test     Build with --fast and run [[test]] cases in revm
@@ -32,7 +36,9 @@ Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack 
 struct Project {
     name: String,
     entry: String,
-    adder_path: PathBuf,
+    adder_path: Option<PathBuf>,
+    adder_git: Option<String>,
+    adder_rev: Option<String>,
     optimizer_runs: Option<u64>,
     proof_split_segments: Option<usize>,
     #[serde(default)]
@@ -157,31 +163,19 @@ impl Project {
         if !Path::new("src/Main.lean").is_file() {
             return Err("missing src/Main.lean".into());
         }
-        let formal = p
-            .adder_path
-            .join("formal")
-            .canonicalize()
-            .map_err(|e| format!("check adder_path in Adder.toml ({e})"))?;
-        let toolchain = fs::read_to_string(formal.join("lean-toolchain"))?;
+        p.formal(Path::new("."))?;
         fs::create_dir_all(".adder")?;
         env::set_current_dir(".adder")?;
         write_changed(".gitignore", "*\n")?;
-        write_changed("lean-toolchain", &toolchain)?;
         if p.proof_split_segments == Some(0) {
             return Err("proof_split_segments must be positive".into());
         }
-        if p.configure()? && Path::new("lake-manifest.json").exists() {
-            lake(&["update"])?;
-        }
+        p.configure_library()?;
         Ok(p)
     }
 
-    fn configure(&self) -> Result<bool> {
-        let formal = Path::new("..")
-            .join(&self.adder_path)
-            .join("formal")
-            .canonicalize()?;
-        let path = toml::Value::String(formal.to_str().ok_or("adder_path must be UTF-8")?.into());
+    fn configure(&self) -> Result<()> {
+        let dependency = self.dependency(Path::new(".."))?;
         let parts = fs::read_to_string("Artifact.modules").unwrap_or_default();
         let roots = ["Export", "Artifact", "Statements"]
             .into_iter()
@@ -209,9 +203,7 @@ impl Project {
             r#"name = "contract"
 defaultTargets = ["Statements"]
 
-[[require]]
-name = "adder"
-path = {path}
+{dependency}
 
 [[lean_lib]]
 name = "Sources"
@@ -226,7 +218,7 @@ name = "Statements"
 roots = {roots}
 "#
         );
-        write_changed("lakefile.toml", &config)
+        write_changed("lakefile.toml", &config).map(drop)
     }
 
     fn export(&self, plan: &str) -> Result<&'static str> {
@@ -281,6 +273,13 @@ fn execute(args: &[String]) -> Result<()> {
     }
     if cmd == "init" && rest.len() == 1 {
         return init(Path::new(&rest[0]));
+    }
+    if cmd == "doctor" && rest.is_empty() {
+        return doctor::run();
+    }
+    if cmd == "audit" && rest.len() <= 1 {
+        let supplied = rest.first().map(|arg| audit::input(arg)).transpose()?;
+        return Project::open()?.audit(supplied);
     }
     let (mut fast, mut runs) = (false, None);
     while cmd == "build" && !rest.is_empty() {

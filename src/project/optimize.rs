@@ -183,10 +183,14 @@ impl Project {
                 }
             }
         }
+        let cascade_path = cascade.as_ref().map(|c| c.path.clone());
         let best = winner(best, cascade).ok_or_else(|| {
             let reason = spans::diagnostic(failed_module, &self.entry, &failure);
             format!("no deployable layout (EIP-170 limit {CODE_LIMIT} B)\n{reason}")
         })?;
+        if cascade_path.as_ref() == Some(&best.path) {
+            println!("  Selected cascade (--cascade 1)");
+        }
         let module = if best.plan.is_empty() {
             "Export"
         } else {

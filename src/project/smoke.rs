@@ -46,6 +46,29 @@ def add (cd : Call) : May (List Word) := do
   return [a[1]!]
 "#;
 
+const MIXED: &str = r#"import Adder.Prelude
+open Adder.Prelude
+
+def add (x y : Word) : Word :=
+  Adder.Mod.add 17 (Adder.Mod.of 19 x)
+    (Adder.Mod.neg 19 (Adder.Mod.mul 19 18 y))
+
+set_option adder.deferKernel true in
+plain_kernel add
+"#;
+
+// Six fixed turns exceed the base unroll limit of four. Only cascade
+// can produce this straight-line rewrite and the associated proof.
+const CASCADE: &str = r#"import Adder.Prelude
+open Adder.Prelude
+
+def add (cd : Call) : May (List Word) := do
+  let mut a := Array.replicate 6 0
+  for i in [0:6] do
+    a := a.set! i (arg0 cd + i)
+  return [a[3]!]
+"#;
+
 const FIELD: &str = r#"import Adder.Prelude
 open Adder.Prelude
 def Field.sum (a b : U256) : Word := Adder.fadd a b
@@ -141,6 +164,8 @@ def add (cd : Call) : May (List Word) := do
 fn projects() {
     let temp = tempfile::tempdir().unwrap();
     for (name, source, proof) in [
+        ("cascade", CASCADE, "low"),
+        ("mixed", MIXED, "plan"),
         ("pair", PAIR, "plan"),
         ("starter", "", "plan"),
         ("branch", PURE, "plan"),
@@ -161,7 +186,10 @@ fn projects() {
         if !source.is_empty() {
             fs::write(dir.join("src/Main.lean"), source).unwrap();
         }
-        if name == "field" {
+        if name == "mixed" || name == "cascade" {
+            let short = if name == "mixed" { 0 } else { 3 };
+            cases = cases.replace("revert = \"\"", &format!("returns = [{short}]"));
+        } else if name == "field" {
             cases = cases
                 .replace("entry = \"add\"", "entry = \"Field.sum\"")
                 .replace("optimizer_runs = 200", "optimizer_runs = 500")
@@ -185,6 +213,18 @@ revert = ""
             );
         }
         if name == "starter" {
+            let status = run(&["doctor"]);
+            for check in [
+                "elan",
+                "Lean (version",
+                "lean-toolchain",
+                "Lake",
+                "cargo",
+                "forge",
+                "Adder library",
+            ] {
+                assert!(status.contains(check), "{status}");
+            }
             cases.push_str(
                 r#"
 [[test]]
@@ -206,7 +246,19 @@ returns = [6]
 "#,
             );
         }
+        if matches!(name, "router" | "cascade") {
+            cases.insert_str(0, "proof_split_segments = 1\n");
+        }
         match name {
+            "mixed" => cases.push_str(
+                r#"
+[[test]]
+name = "reduce in both fields"
+selector = "771602f7"
+args = [18, 18]
+returns = [2]
+"#,
+            ),
             "records" => {
                 fs::write(dir.join("src/Field.lean"), HELPERS).unwrap();
                 cases.push_str(
@@ -260,9 +312,16 @@ returns = [7]
         } else {
             "200 runs"
         };
-        assert!(run(&["build"]).contains(expected));
+        let built = run(&["build"]);
+        assert!(built.contains(expected));
         let base = dir.join(".adder/out").join(name);
         assert!(base.with_extension(proof).exists());
+        if name == "cascade" {
+            assert!(built.contains("Selected cascade (--cascade 1)"));
+            assert!(fs::read_to_string(base.with_extension("rewrite"))
+                .unwrap()
+                .starts_with("UNROLL\n"));
+        }
         if name == "array" {
             let frames = fs::read_to_string(base.with_extension("frames")).unwrap();
             assert_eq!(frames, "squarePlus@1");
@@ -271,7 +330,7 @@ returns = [7]
         }
         let hex = base.with_extension("hex");
         let runtime = fs::read_to_string(&hex).unwrap();
-        let tests = if name == "pair" {
+        let tests = if name == "pair" || name == "mixed" {
             run(&["test", "--fuzz", "16"])
         } else {
             run(&["test"])
@@ -348,6 +407,32 @@ returns = [7]
         assert!(certificate.contains(&format!("{digest:x}")));
         assert!(certificate.contains("[propext, Quot.sound]"));
         assert!(certificate.contains("2 tamper checks passed"));
+        if matches!(name, "router" | "cascade") {
+            let parts = fs::read_to_string(dir.join(".adder/Artifact.modules")).unwrap();
+            assert!(parts.lines().count() > 1);
+        }
+        if matches!(name, "starter" | "cascade" | "mixed") {
+            let supplied = format!("0x{runtime}");
+            let audit = match name {
+                "starter" => run(&["audit", ".adder/out/starter.hex"]),
+                "mixed" => run(&["audit", &supplied]),
+                _ => run(&["audit"]),
+            };
+            for expected in [
+                "Audit passed",
+                "[propext, Quot.sound]",
+                "Verified.bytecode",
+                "2 tamper checks passed",
+                "Statement SHA-256",
+                &format!("{digest:x}"),
+            ] {
+                assert!(audit.contains(expected), "{audit}");
+            }
+            for file in ["Lang", "Plain", "Evm", "Check"] {
+                let hash = Sha256::digest(fs::read(format!("formal/Adder/{file}.lean")).unwrap());
+                assert!(audit.contains(&format!("{file}.lean SHA-256 {hash:x}")));
+            }
+        }
         if name == "records" || name == "router" {
             let abi: serde_json::Value =
                 serde_json::from_slice(&fs::read(base.with_extension("abi.json")).unwrap())
@@ -427,9 +512,31 @@ returns = [7]
             assert!(!report.contains("guarded array"), "{report}");
         }
         if name == "starter" {
-            let mut corrupt = runtime.clone();
-            corrupt.replace_range(..2, "fe");
+            let mut flipped = evmrun::from_hex(&runtime);
+            flipped[1] ^= 1;
+            let corrupt = evmrun::to_hex(&flipped);
+            fs::write(dir.join("deployed.hex"), &corrupt).unwrap();
+            for input in ["deployed.hex", &format!("0x{corrupt}")] {
+                let error = adder(&dir, &["audit", input], false);
+                assert!(
+                    error.contains("runtime mismatch at byte 1") && !error.contains("Audit passed"),
+                    "{error}"
+                );
+            }
+            assert_eq!(fs::read_to_string(&hex).unwrap(), runtime);
+            let theorem = dir.join(".adder/Statements.lean");
+            let original = fs::read_to_string(&theorem).unwrap();
+            fs::write(&theorem, original.replace(&runtime, &corrupt)).unwrap();
+            assert!(adder(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
+            fs::write(&theorem, original.replace("#print axioms bytecode", "")).unwrap();
+            assert!(adder(&dir, &["audit"], false).contains("differs from the generated proof"));
+            fs::write(&theorem, original).unwrap();
+            let extra = dir.join("src/Unused.lean");
+            fs::write(&extra, "-- note\naxiom unchecked : True\n").unwrap();
+            assert!(adder(&dir, &["audit"], false).contains("src/Unused.lean:2"));
+            fs::remove_file(extra).unwrap();
             fs::write(&hex, corrupt).unwrap();
+            assert!(adder(&dir, &["audit"], false).contains("runtime mismatch at byte 1"));
             assert!(!adder(&dir, &["verify"], false).contains("Verified starter"));
             assert!(run(&["build", "--runs", "0"]).contains("0 runs"));
             fs::write(&manifest, cases.replace("returns = [5]", "returns = [6]")).unwrap();

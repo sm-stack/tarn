@@ -20,3 +20,4 @@ run_cmd do
   let status ← @GEN@.main @ENTRY@.kernel "@ENTRY@.kernel" ["@MODULE@"]
     ["@MODE@", "Artifact", @INPUTS@, "@OUTPUT@"]
   unless status == 0 do throw (IO.userError "proof generation failed")
+@SPLIT@

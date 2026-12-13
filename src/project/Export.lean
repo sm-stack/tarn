@@ -3,6 +3,7 @@ import Adder.Export
 import Adder.Prelude
 @MAIN@
 
+set_option Elab.inServer false
 set_option adder.scalarFrames true
 set_option adder.inlineFrames @PLAN@
 
