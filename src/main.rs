@@ -71,7 +71,10 @@
 
 //!
 //! With --hot 1, --literal-turns 1 rematerializes pooled constants in
-//! inner turns. --stride-bounds 1 tries scaled induction certificates.
+//! inner turns. --immediate-offsets 1 emits a literal offset at each
+//! array address ADD. --hot-body N selects a source loop body for a
+//! bounded strict beam (up to three). Project builds choose these
+//! automatically. --stride-bounds 1 tries scaled induction certificates.
 //! --lanes 1 allows unpacking even under high register pressure and
 //! removes masks implied by numeric bounds. --lazy-mod 1 delays in-range
 //! modular operations. --pin 1 tries stack reuse of wide literals.
@@ -1236,6 +1239,12 @@ fn options(args: &[String]) -> codegen::Options {
             "--align-turns" => opt.align_turns = value != 0,
             "--deep-operands" => opt.deep_operands = value != 0,
             "--bounded-joins" => opt.bounded_joins = value != 0,
+            "--immediate-offsets" => opt.immediate_offsets = value != 0,
+            "--hot-body" => {
+                if let Some(slot) = opt.hot_bodies.iter_mut().find(|id| **id == usize::MAX) {
+                    *slot = value;
+                }
+            }
             "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
             "--counted-return" => opt.counted_return = value != 0,

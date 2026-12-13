@@ -982,7 +982,11 @@ def offsetCut (μ : Nat) (c : Ctx) (F : List (Nat × Nat)) (labels : List String
               | some (.push 5, n) => (c.instr (t.pc+m+n)).any (·.1 == .shl)
               | _ => false)
           | _ => false
-        if !spill t.pc && !later && d > 0 && d % 32 == 0 &&
+        -- A rematerialized zero offset is PUSH0 immediately before
+        -- the ADD to a region base. Other zeroes can be scratch addresses.
+        let zeroOff := label == some "the index an offset is 32 times" &&
+          (c.instr t.pc).any (·.1 == .add) && s.tags.head?.any (fun b => (baseOf s.mem b).isSome)
+        if !spill t.pc && !later && (d > 0 || zeroOff) && d % 32 == 0 &&
            ((label == some "the index an offset is 32 times" && isNum c x (d/32)) ||
             (label == some "the array a size in bytes is of" && (literalLength μ c (d/32) x).isSome)) then some (i+1)
         else offsetCut μ c F labels total n (i+1) t u

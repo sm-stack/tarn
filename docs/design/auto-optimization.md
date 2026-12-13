@@ -1,0 +1,293 @@
+# Automatic layout and frame placement in adder build
+
+Stage c-1 compares release builds against `861b178c0708a189dc1878e1a2497b5e79e2a29d`.
+The same Lean files and test inputs went to both compilers. **The early
+ML-DSA-44 source saved 385,810 gas (8.96%) over two calls. The tuned
+source saved 26,494 (1.15%).** The early source still costs 1,634,284
+gas more than the tuned source on these calls. The largest cost of the
+extra search was 99.34 seconds on the early project.
+
+## Results on configured calls
+
+These are revm execution gas totals from `adder build` and `adder profile`,
+runtime bytes including data, and elapsed seconds reported by the build.
+Each arrow runs from 861b178 to c-1. Project builds include Lean export,
+candidate compilation, execution and selection. Proof times are separate.
+The timings are single observations on a shared Mac with other Lean work
+running. Lake caches and concurrent CPU load affect them.
+
+| Project | Gas before → after | Bytes before → after | Build seconds before → after |
+| --- | ---: | ---: | ---: |
+| ML-DSA-44 v15 | 4,305,407 → 3,919,597 | 10,705 → 10,001 | 113.73 → 213.07 |
+| ML-DSA-44 v32 | 2,311,807 → 2,285,313 | 18,775 → 17,878 | 27.79 → 34.96 |
+| tests/array/optimization, mix | 15,566 → 12,750 | 202 → 197 | 12.45 → 33.48 |
+| tests/array, Arr.window | 224 → 218 | 64 → 61 | 0.65338 → 0.71606 |
+| examples/merkle, Merkle.verify | 4,085 → 4,085 | 96 → 96 | 9.98 → 11.11 |
+| examples/calldata, Calldata.sum | 694 → 694 | 73 → 73 | 0.90757 → 1.06 |
+| examples/math, Math.mulDivPlain | 156 → 156 | 147 → 147 | 0.76436 → 0.74283 |
+| examples/exp64, Exp64.pow | 6,487 → 6,487 | 4,701 → 4,701 | 7.35 → 7.61 |
+
+The two verifier tests call the prepared-key entry directly. The fixture
+runs two 4 × 8 nested loops (one per test), reads and updates two arrays
+at indices 3 and 8 and calls a tuple-returning helper 64 times in total.
+Repeat builds of v15 and v32 took 187.33 and 44.29 seconds and reproduced
+the runtimes, plans, frame choices, gas models, facts, IR and lowered
+graphs byte for byte.
+
+| Call | Gas before | Gas after |
+| --- | ---: | ---: |
+| v15 seed | 2,152,500 | 1,959,636 |
+| v15 bad challenge | 2,152,907 | 1,959,961 |
+| v32 seed | 1,155,741 | 1,142,494 |
+| v32 bad challenge | 1,156,066 | 1,142,819 |
+| mix(7, 11) | 7,783 | 6,375 |
+| mix(0, 0) | 7,783 | 6,375 |
+
+On v15, gas attributed to Copies fell from 2,296,788 to 2,094,436,
+Memory from 388,187 to 248,337 and Control from 134,824 to 92,524.
+On v32 the corresponding changes were 1,254,838 → 1,235,566,
+72,625 → 65,631 and 50,964 → 50,964. Copies includes pushes.
+The winning runtimes leave 14,575 and 6,698 bytes under EIP-170.
+Growth estimates govern which expansions to try. Additional bytes
+have no intrinsic value in the measured ranking.
+
+## Independent workload
+
+I replayed the [f-3 corpus](ml-dsa.md) through its direct revm driver
+with the same 579-byte address bridge, prepared keys and calls. This
+includes bridge execution. The optimizer saw only the two manifest cases.
+All four runs agreed with the expected decision on every call. The
+archived v32 baseline runtime matched the rebuilt baseline byte for byte.
+
+| Version and decision | Gas before | Gas after | Cheaper | Tied | Dearer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v15 accepted | 2,923,724,844 | 2,611,917,344 | 1,123 | 0 | 0 |
+| v15 rejected | 3,227,950,376 | 2,858,093,638 | 1,650 | 200 | 190 |
+| v15 total | 6,151,675,220 | 5,470,010,982 | 2,773 | 200 | 190 |
+| v32 accepted | 1,512,249,350 | 1,497,372,969 | 1,123 | 0 | 0 |
+| v32 rejected | 1,645,527,399 | 1,630,416,487 | 1,643 | 397 | 0 |
+| v32 total | 3,157,776,749 | 3,127,789,456 | 2,766 | 397 | 0 |
+
+Every accepted v32 call saved 13,247 gas. The bridge seed moved from
+1,167,338 to 1,154,091 on v32 and 2,164,097 to 1,971,233 on v15.
+The v15 losses were 102 calls at +24, 77 at +18, six at +15, three at
++12, one at +6 and one at +3 gas. For example, case 155 (`onesSig`)
+went from 12,440 to 12,464. Optimizing total gas on a workload does
+not guarantee an improvement on every path.
+
+## How selection works
+
+1. **Measure the first passing structured layout.** Count executed
+   `JUMPDEST` instructions at linked `FN` entries for each configured
+   call, retaining zero counts. Match postorder `BODY` records to the
+   `turn` PCs in the gas model. Each completed iteration costs the gas
+   from just after its taken test through the next test, including nested
+   work. A partial turn ending in a revert is excluded. Scalar plans map
+   linked body IDs back through the `B` facts. Array plans already name
+   source bodies. Recompute this mapping after re-export.
+2. **Spend search work locally.** Rank innermost loops by measured gas,
+   breaking ties by source number. Select up to three with positive gas.
+   With no profile, prefer deeper bodies. Wide kernels use a beam of
+   three and three moves for the wrapper. The two additional combinations
+   try a strict last-read beam of 12 and four moves on selected segments
+   of 1–512 operations outside tidy joins. The existing scheduler checks
+   the work limit between operations. The extra search has a budget of
+   3 million layouts per trial and 24 million per layout invocation.
+   The ordinary search still competes when a strict trial fails or runs
+   out of work. These are deterministic work bounds, with the last
+   operation able to cross the threshold. Wall time varies by kernel.
+3. **Rematerialize array displacements.** A certified offset of the form
+   `ShlBy(5, Num(k))` with a 32-bit index becomes an adjacent push and
+   ADD at each eligible address use. The scheduler sees only the base as
+   an operand. It cannot spill the immediate. A non-address use keeps
+   the original definition. Sizes and dynamic offsets retain their own
+   rules. The witness still names both the offset and the addition.
+   `GenArr.offsetCut` recognizes PUSH0 before ADD on a known base.
+   The existing `Region.literalOffOk` checks the literal.
+4. **Price one source expansion plan.** Reserve 512 bytes and use
+   `max(0, 24,576 − 512 − baseline_bytes)` for estimated growth.
+   Arithmetic, bitwise, shift, byte extraction and calldata leaves can
+   return multiple words. The linked cascade planner identifies repeated
+   calls that land in hash inputs and accounts for expanded children.
+   The source planner rejects arrays, stops, required checks and loop
+   bodies, and caps additional nodes at 2,048 including nested copies.
+   It ranks by estimated gas saved per byte across all sites of a frame.
+   Each measured entry gets a 24-gas call estimate plus three per
+   result and per extra direct parameter use. Literals cost their push
+   length, parameters cost zero bytes and other nodes cost four bytes
+   in the estimate. Cold frames get no budget. Without measurements,
+   the static estimate uses eight turns per depth and can select only
+   deeper sites with a depth suffix.
+5. **Compete on actual output.** Re-export with `adder.inlineFrames`.
+   Keep the original source form in contention. Reject empty runtimes,
+   runtimes over 24,576 bytes and results that fail any manifest case.
+   Rank by summed revm gas then runtime length. With no test cases use
+   the static price. Development builds with `--fast` skip profiling,
+   expansion and the deployment portfolio.
+
+On the v15 initial build, 11,739 bytes left an expansion budget of
+12,325. The six entry counts were `little` 66, `padded` 34, `moveBit`
+202, `reduce5` 2,048, `dot` 2,048 and `barrett` 2,560. All six fit.
+The old plan selected `dot@1,barrett@2`. The v32 export had no shared
+frames. For mix, the fast layout used 235 bytes, leaving a budget of
+23,829. Its inner loop accounted for 17,438 of the outer loop's 18,494
+gas, so only the inner body received the extra search.
+
+## Winning and losing trials
+
+These are all passing candidates on the three bounded projects. The
+second development layout (1) runs only if the first one fails. Export
+uses the original frames. Planned uses the expansion above. Seconds
+cover one candidate process through execution of its tests, rounded to
+milliseconds. The total build also includes export and profiling.
+
+| Trial | Changes on top of the bounded wrapper |
+| --- | --- |
+| 0 | Fast development layout, beam 1, one move, no hot search |
+| 2 | Hot search, align turns and fuse count |
+| 3 | Hot search, pin, stride bounds, lanes, lazy mod and cascade |
+| 4 | Trial 2 plus stride bounds, deep operands, literal turns, immediate offsets and selected strict search |
+| 5 | Trial 4 plus pin, lanes, lazy mod and cascade |
+
+Bounded projects already enable deep operands. The unbounded portfolio
+keeps individual trials and adds the same two combinations where loops,
+frames or arrays warrant them.
+
+| Project | Form and trial | Gas | Bytes | Seconds |
+| --- | --- | ---: | ---: | ---: |
+| v15 | Export-0 | 5,260,204 | 11,739 | 4.394 |
+| v15 | Export-2 | 4,502,527 | 10,577 | 31.229 |
+| v15 | Export-3 | 4,502,733 | 10,578 | 21.521 |
+| v15 | Export-4 | 4,192,099 | 9,583 | 23.784 |
+| v15 | Export-5 | 4,192,105 | 9,584 | 26.383 |
+| v15 | Planned-0 | 5,044,765 | 12,290 | 4.630 |
+| v15 | Planned-2 | 4,235,999 | 10,850 | 30.333 |
+| v15 | Planned-3 | 4,236,233 | 10,853 | 16.797 |
+| v15 | **Planned-4** | 3,919,597 | 10,001 | 21.162 |
+| v15 | Planned-5 | 3,919,603 | 10,002 | 20.092 |
+| v32 | Export-0 | 2,849,183 | 20,283 | 7.829 |
+| v32 | Export-2 | 2,311,807 | 18,775 | 6.684 |
+| v32 | Export-3 | 2,312,507 | 18,689 | 5.225 |
+| v32 | Export-4 | 2,285,419 | 17,967 | 7.440 |
+| v32 | **Export-5** | 2,285,313 | 17,878 | 7.573 |
+| mix | Export-0 | 19,038 | 235 | 9.736 |
+| mix | Export-2 | 15,566 | 202 | 1.634 |
+| mix | Export-3 | 15,566 | 202 | 1.408 |
+| mix | Export-4 | 14,862 | 210 | 1.162 |
+| mix | Export-5 | 14,862 | 210 | 1.117 |
+| mix | Planned-0 | 15,710 | 215 | 11.561 |
+| mix | Planned-2 | 13,454 | 189 | 1.783 |
+| mix | Planned-3 | 13,454 | 189 | 1.299 |
+| mix | **Planned-4** | 12,750 | 197 | 1.178 |
+| mix | Planned-5 | 12,750 | 197 | 1.231 |
+
+The 9,583-byte v15 trial lost on execution gas. Adding cascade and
+pinning to the expanded winner cost six gas and one byte. On v32 the
+same combination saved 106 gas and 89 bytes. On mix the two expanded
+combinations tied. The original order wins an exact tie.
+
+The built-in projects also had losing trials. Window's fast build cost
+245 gas at 71 bytes and the seven older deployment trials cost 224 at
+64 bytes. Both new trials cost 218 at 61 bytes. On pow seven layouts
+cost 6,547 at 4,727 bytes before cascade won. On mulDivPlain the
+development retry cost 156 at 149 bytes and the ordinary wide search
+cost 159 at 147 bytes. Merkle and sum tied across all ten passing
+layouts.
+
+## Removing one optimization at a time
+
+I replayed the winning candidate on its exported graph with one option
+removed per run. Each full replay matched the selected bytes. Each
+variant returned the expected results on both manifest tests. Times
+here cover the compiler subprocess alone. The proof results below
+apply to the selected runtimes.
+
+| Source | Option removed | Gas | Bytes | Seconds |
+| --- | --- | ---: | ---: | ---: |
+| v15 Planned-4 | None | 3,919,597 | 10,001 | 21.07 |
+| v15 Planned-4 | Immediate offsets | 4,219,103 | 10,986 | 28.91 |
+| v15 Planned-4 | Selected strict search | 3,919,597 | 10,001 | 19.09 |
+| v15 Planned-4 | Literal turns | 3,918,545 | 9,996 | 20.26 |
+| v32 Export-5 | None | 2,285,313 | 17,878 | 7.42 |
+| v32 Export-5 | Immediate offsets | 2,288,469 | 18,652 | 7.70 |
+| v32 Export-5 | Selected strict search | 2,308,545 | 17,912 | 6.69 |
+| v32 Export-5 | Literal turns | 2,285,313 | 17,878 | 7.35 |
+
+On v15, immediate offsets saved 299,506 gas. Across the two calls,
+MLOAD executions fell from 76,683 to 48,075 and MSTORE executions
+from 45,398 to 33,110. Strict search on bodies 23, 14 and 17 tied.
+On v32, strict search on bodies 16, 24 and 22 saved 23,232 gas.
+These are local comparisons and the effects can interact.
+
+Disabling literal turns while keeping immediate offsets found a v15
+layout 1,052 gas cheaper and five bytes smaller. The bounded portfolio
+tries two new combinations per graph and misses that variant. Searching
+that additional combination would cost about 20 seconds on the expanded
+graph alone. On v32 the two variants produced identical bytes.
+
+## Reproduction and checks
+
+Use release binaries from the two revisions. Set `LEAN_NUM_THREADS=2`
+and `CHECK_JOBS=2`. Run `adder build`, `adder profile` and `adder verify`
+from the project directory. Set `ADDER_BUILD_TRACE=1` for per-trial
+times, gas, frame counts, loop totals and selection. The trace only
+reports candidates that passed the size and test filters. Use
+`adder audit .adder/out/mldsa.hex` to compare the supplied runtime
+with the proof and replay its dependencies.
+
+* The private f-3 snapshots are the six Lean files in each local
+  `/tmp/adder-dx/f3/{v15,v32}` directory. I checked the source copies
+  byte for byte. SHA-256 of the concatenated files in filename order
+  is `3b4840abe44e560c99e80fcc003a5e8afb5751cbf7de8fc144d7214947ef6f41`
+  for v15 and `4f67d83df9d320a572e8e391f8a16fd5152df26169135267321c35d2ae0ff9f2`
+  for v32. Both use the held-out project manifest with only the local
+  dependency path adjusted, 200 runs, bounded layout and proof split
+  of 16. Use the f-3 `direct` driver in Adder mode with the runtime
+  decoded into `vectors/deployed.bin` for the bridged comparison.
+* For mix, run in `tests/array/optimization`. Both sides use the same
+  bounded manifest. A preliminary default baseline attempt was
+  stopped during layout and has no completed timing. With the
+  `bounded_layout` line omitted, c-1 also built and verified the same
+  source in the default configuration. The build took 88.65 seconds
+  across 20 passing candidates and selected 12,534 gas at 256 bytes.
+* For each built-in project, copy the defining file unchanged to
+  `src/Main.lean`, set the qualified entry as in the table, use one
+  manifest test and warm the Lean export once. Window uses
+  `Arr/Functions.lean` with selector `d37837b6` and words 7, 11, 13, 3.
+  Pow and mulDivPlain use 7, 11, 13 with selectors `fc58222a` and
+  `aa9a0912`. For verify and sum use the ninth row of the example's
+  `out/paths.txt` and `out/sum.txt` respectively, with selectors
+  `5a9a49c7` and `0194db8e`. The first column supplies the ABI words.
+  The four example projects chose byte-identical runtimes across
+  revisions. The new window runtime passed its own region proof.
+* As a separate control, export each original graph once with
+  `lake env lean --run Export.lean <name>` in its formal directory,
+  run `adder lean <graph> <dir> <name>` with default options and
+  price the same inputs with `evmrun gas`. The math control uses
+  `words` with selector `72b1d380` and 7, 11, 13. All emitted files
+  matched byte for byte. These timings exclude graph export.
+
+| Low-level control | Gas on both | Bytes on both | Seconds before → after |
+| --- | ---: | ---: | ---: |
+| verify | 4,085 | 96 | 6.35 → 7.01 |
+| sum | 694 | 73 | 0.26 → 0.28 |
+| words | 233 | 96 | 0.25 → 0.26 |
+| pow | 5,877 | 6,505 | 1.47 → 1.58 |
+| window | 224 | 64 | 0.27 → 0.28 |
+
+The early verifier passed 63 proof modules in 211.04 s. The tuned
+verifier passed 45 modules in 212.28 s and audit in 150.31 s, including
+kernel replay, two tamper checks and comparison with the supplied
+runtime. The theorem relates the code to the Lean entry for every
+modeled call. It excludes the separate bridge. Both proofs report
+only `propext` and `Quot.sound`. Runtime SHA-256 values are
+`cf20f10bb2957078a26cc9e967c646bdfe6da171f90d1910b3ea118e0bc26106`
+(v15) and
+`0fd4fbcb8cffd57a18f778732cd883121180ec534112508192af4c63abd8e11a`
+(v32). The only Lean compiler edit is in the witness generator.
+`Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` are unchanged.
+
+`make test` passed 192 tests. I ran the Lake integration test separately
+with `cargo test --release --test project -- --ignored --nocapture`.
+All 13 project fixtures passed. `make check` passed the six test
+directories and four examples, including the new mix verification.

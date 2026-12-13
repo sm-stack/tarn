@@ -23,13 +23,56 @@ const BOUNDED_SEARCH: &[&str] = &[
     "--hot 1 --pin 1 --stride-bounds 1 --lanes 1 --lazy-mod 1 --cascade 1",
 ];
 
+// Preserve the cheaper single-pass options when a combination loses.
+// Only these two extra searches get the local strict beam.
+const COMBINED: &[&str] = &[
+    "--hot 1 --stride-bounds 1 --align-turns 1 --fuse-count 1 --deep-operands 1 --literal-turns 1 --immediate-offsets 1",
+    "--hot 1 --pin 1 --stride-bounds 1 --lanes 1 --lazy-mod 1 --align-turns 1 --fuse-count 1 --deep-operands 1 --literal-turns 1 --immediate-offsets 1 --cascade 1",
+];
+
+const INLINE_LIMIT: usize = CODE_LIMIT - 512;
+// For the static cost model and projects with no test workload. The
+// measured planner uses entry counts directly, irrespective of this prior.
+const MODEL_TURNS: u64 = 8;
+
+// Outer loop totals include their children. Rank leaf loops only, by
+// measured gas or, without tests, by nesting depth. Source IDs change
+// on re-export, so do this independently for each form.
+fn hot_bodies(graph: &adder::graph::Parsed, sample: Option<&profile::Sample>) -> Vec<usize> {
+    let mut depth = vec![0u64; graph.bodies.len()];
+    let mut ranked = vec![];
+    for i in (0..=graph.bodies.len()).rev() {
+        let g = graph.bodies.get(i).map_or(&graph.graph, |b| &b.graph);
+        let d = depth.get(i).copied().unwrap_or(0);
+        for lp in g.loops.iter().filter(|lp| lp.count.is_some()) {
+            let id = lp.body as usize;
+            depth[id] = depth[id].max(d + 1);
+        }
+    }
+    for (id, body) in graph.bodies.iter().enumerate() {
+        if depth[id] == 0 || body.graph.loops.iter().any(|lp| lp.count.is_some()) {
+            continue;
+        }
+        let score = sample.map_or(depth[id], |s| s.gas.get(&id).copied().unwrap_or(0));
+        if score > 0 {
+            ranked.push((std::cmp::Reverse(score), id));
+        }
+    }
+    ranked.sort_unstable();
+    ranked.into_iter().take(3).map(|(_, id)| id).collect()
+}
+
 fn searches(bounded: bool) -> impl Iterator<Item = &'static str> {
     let (variants, last) = if bounded {
         (BOUNDED_SEARCH, None)
     } else {
         (SEARCH, Some(CASCADE))
     };
-    DEV.iter().chain(variants).copied().chain(last)
+    DEV.iter()
+        .chain(variants)
+        .copied()
+        .chain(last)
+        .chain(COMBINED.iter().copied())
 }
 
 struct Candidate {
@@ -133,20 +176,7 @@ impl Project {
         self.export("")?;
         let mut forms = vec![("Export", String::new())];
         let names = fs::read_to_string("Export.frames")?;
-        if !fast && !names.is_empty() {
-            let plan = crate::frame_plan::plan(
-                &crate::read_graph("Export.graph"),
-                &names.split_whitespace().collect::<Vec<_>>(),
-                4000,
-                8,
-            );
-            if !plan.is_empty() {
-                match self.export(&plan) {
-                    Ok(module) => forms.push((module, plan)),
-                    Err(e) => eprintln!("Skipping frame expansion: {e}"),
-                }
-            }
-        }
+        let trace = env::var_os("ADDER_BUILD_TRACE").is_some();
 
         // Low-level compilation may exit on a layout failure. Run each
         // search independently and retain the complete winning proof input.
@@ -158,7 +188,7 @@ impl Project {
         let mut rejected = None;
         let mut failure = String::new();
         let mut failed_module = "Export";
-        for (module, plan) in forms {
+        while let Some((module, plan)) = forms.pop() {
             // Permuting multiple wide loop states can dominate every
             // search. Use the backend's fixed source ordering in that case.
             let graph = crate::read_graph(&format!("{module}.graph"));
@@ -167,8 +197,11 @@ impl Project {
                 .flat_map(|g| &g.loops)
                 .filter(|lp| lp.count.is_some())
                 .collect();
-            let wide =
-                loops.len() > 1 && loops.iter().any(|lp| lp.init.len() + lp.ainit.len() >= 5);
+            // Each array contributes its base and length after lowering.
+            let wide = loops.len() > 1
+                && loops
+                    .iter()
+                    .any(|lp| lp.init.len() + 2 * lp.ainit.len() >= 5);
             // Each precompile emits a status and an output projection. Multiple
             // calls keep wide argument lists live through the layout search.
             let many_calls = std::iter::once(&graph.graph)
@@ -181,18 +214,35 @@ impl Project {
                         > 2
                 });
             let mut dev_built = false;
+            let mut baseline = None;
+            let mut sample = None;
             for (i, flags) in searches(self.bounded_layout).enumerate() {
                 let dev = i < DEV.len();
                 if (dev && dev_built) || (!dev && fast) {
                     continue;
                 }
+                let combined = COMBINED.contains(&flags);
+                if combined && loops.is_empty() && !graph.graph.has_arrays() && names.is_empty() {
+                    continue;
+                }
+                let clock = std::time::Instant::now();
                 let out = tmp.path().join(format!("{module}-{i}"));
                 let mut cmd = Command::new(env::current_exe()?);
                 cmd.arg("__candidate")
                     .arg(format!("{module}.graph"))
                     .arg(&out)
-                    .args(["--runs", &runs.to_string(), "--turns", "8"])
+                    .args([
+                        "--runs",
+                        &runs.to_string(),
+                        "--turns",
+                        &MODEL_TURNS.to_string(),
+                    ])
                     .args(flags.split_whitespace());
+                if combined {
+                    for body in hot_bodies(&graph, sample.as_ref().filter(|_| measured)) {
+                        cmd.arg("--hot-body").arg(body.to_string());
+                    }
+                }
                 if self.bounded_layout {
                     // Keep wide joins deterministic and reserve room for deep
                     // operands in array loops, including during development.
@@ -208,6 +258,8 @@ impl Project {
                 if wide || self.bounded_layout {
                     cmd.args(["--shapes", "0"]);
                 }
+                // On wide graphs this is the wrapper beam. Selected loop
+                // bodies compete with a wider strict search in segment().
                 if (wide || many_calls || self.bounded_layout) && !dev {
                     cmd.args(["--beam", "3", "--moves", "3", "--swap", "6", "--again", "0"]);
                 } else if !dev && flags != "--hot 0" {
@@ -242,6 +294,37 @@ impl Project {
                             }
                             measured_count += 1;
                         }
+                        if trace {
+                            eprintln!(
+                                "{module}-{i} {:?} · {} B · price {} · {flags}",
+                                clock.elapsed(),
+                                candidate.code.len(),
+                                candidate.price
+                            );
+                        }
+                        if !fast
+                            && baseline.is_none()
+                            && candidate.path.with_extension("plan").exists()
+                        {
+                            baseline = Some(candidate.code.len());
+                            match profile::sample(
+                                &candidate.path,
+                                &candidate.code,
+                                &self.test,
+                                INLINE_LIMIT,
+                            ) {
+                                Ok(s) => {
+                                    if trace {
+                                        eprintln!(
+                                            "Frame calls {:?} · loop gas {:?} · cascade {:?}",
+                                            s.calls, s.gas, s.cascade
+                                        );
+                                    }
+                                    sample = Some(s);
+                                }
+                                Err(e) => eprintln!("Skipping layout profile: {e}"),
+                            }
+                        }
                         dev_built |= dev;
                         if flags.ends_with("--cascade 1") {
                             consider(&mut cascade, candidate);
@@ -253,6 +336,26 @@ impl Project {
                 if !emitted {
                     failed_module = module;
                     failure = String::from_utf8_lossy(&log).into_owned();
+                }
+            }
+            if module == "Export" && !fast && !names.is_empty() {
+                let budget = INLINE_LIMIT.saturating_sub(baseline.unwrap_or(INLINE_LIMIT));
+                let plan = crate::frame_plan::guided(
+                    &graph,
+                    &names.split_whitespace().collect::<Vec<_>>(),
+                    budget,
+                    MODEL_TURNS,
+                    sample.as_ref().filter(|_| measured).map(|s| &s.calls),
+                    sample.as_ref().map_or(&[], |s| s.cascade.as_slice()),
+                );
+                if !plan.is_empty() {
+                    if trace {
+                        eprintln!("Frame budget {budget} B · {plan}");
+                    }
+                    match self.export(&plan) {
+                        Ok(module) => forms.push((module, plan)),
+                        Err(e) => eprintln!("Skipping frame expansion: {e}"),
+                    }
                 }
             }
         }
@@ -332,10 +435,27 @@ mod tests {
             .iter()
             .chain(SEARCH)
             .chain([&CASCADE])
+            .chain(COMBINED)
             .copied()));
         let bounded: Project = toml::from_str(&format!("{manifest}bounded_layout = true")).unwrap();
         assert!(bounded.bounded_layout);
-        assert!(searches(bounded.bounded_layout).eq(DEV.iter().chain(BOUNDED_SEARCH).copied()));
+        assert!(searches(bounded.bounded_layout).eq(DEV
+            .iter()
+            .chain(BOUNDED_SEARCH)
+            .chain(COMBINED)
+            .copied()));
+    }
+
+    #[test]
+    fn inner_turns_do_not_compete_with_inclusive_parent_totals() {
+        let graph = adder::graph::parse("B\nWV 0\nN 0\nB\nWV 0\nWL 0 0 0 0\nN 1\nB\nWV 0\nN 0\nW 4\nWL 1 0 0 0\nWL 2 0 0 1\nO 2\n");
+        assert_eq!(hot_bodies(&graph, None), [0, 2]);
+        let sample = profile::Sample {
+            gas: [(0, 20), (1, 500), (2, 80)].into(),
+            calls: Default::default(),
+            cascade: vec![],
+        };
+        assert_eq!(hot_bodies(&graph, Some(&sample)), [2, 0]);
     }
 
     #[test]

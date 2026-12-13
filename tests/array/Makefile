@@ -106,7 +106,15 @@ TAMPERED = cd formal && $(GEN) $(1) tamper Arr.$($(1))Tamper Arr.$($(1))Artifact
 
 .PHONY: check lean tamper diff cost regen proofs tools
 
-check: lean tamper diff cost rom nested slices workspace scoped precompiles versions compact
+check: lean tamper diff cost rom nested slices workspace scoped precompiles versions compact optimization
+
+# Build a project from source, including placement, revm selection and
+# generation of the region proof for the winning nested-loop schedule.
+.PHONY: optimization
+optimization: tools
+	cd optimization && ../$(ADDER) build
+	grep -q 'pairStep' optimization/.adder/out/mix.frames
+	cd optimization && ../$(ADDER) verify
 
 # `tamper` runs `tamper-run` where what it reads has changed.
 include $(ROOT)/tamper.mk

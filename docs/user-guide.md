@@ -475,10 +475,16 @@ instruction has no direct Lean expression.
 During development, `adder build --fast` uses a small search and retries
 with more stack moves if needed. Run `adder build` again before release.
 It compares the fast and baseline layouts with several optimization passes.
-For eligible calls it plans which functions to inline, re-exports the graph
-and compares the two forms automatically. When multiple loops include a
-state of at least five slots, Adder bounds the search by keeping source slot
-order and narrowing the beam.
+With tests, Adder profiles the first passing structured layout. It counts
+calls to shared functions and measures gas in completed loop iterations.
+It uses the remaining runtime space to try inlining frequently called
+helpers, including helpers that return several words. Both the original
+and expanded forms compete. When multiple loops include a state of at
+least five slots, Adder keeps the initial source order and narrows the
+search. Up to three hot inner loops get extra work to avoid copying
+values at their last use. With no tests, nesting depth guides that choice.
+Set `ADDER_BUILD_TRACE=1` to see profile counts, the proposed inline plan
+and the size, price and elapsed time of each passing candidate.
 
 Adder discards empty runtimes and anything over the EIP-170 limit of 24,576
 bytes. When `Adder.toml` contains tests, Adder runs each eligible candidate
@@ -504,10 +510,11 @@ permutation searches at wide joins and enables spills for deep operands,
 including in fast builds. The scheduler restores loop order by following
 permutation cycles through the top stack slot. On long hot paths it also
 compares two instruction orders and tries spilling at the DUP16 limit.
-Release builds group optimizations into two trials per graph alongside
-the development layout. This can reduce build time or find a layout
-where the default fails. It may miss a cheaper layout. The same revm
-ranking and proof checks apply.
+Release builds group optimizations into up to four trials per graph
+alongside the development layout. The additional combinations try
+literal pushes in loops and immediate array offsets. Bounded search
+can reduce build time or find a layout where the default fails. It may
+miss a cheaper layout. The same revm ranking and proof checks apply.
 
 After changing the source, run `adder test`, `adder build`, then
 `adder verify`. Verification checks the **existing** output against the

@@ -866,6 +866,7 @@ struct Emitter<'a> {
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
     in_body: bool,
+    focused: bool,
     /// Whether the kernel keeps arrays (`dropping_first`).
     arrays: bool,
     /// Position, in the kernel's node list or its body's, of the node each value is.
@@ -886,6 +887,8 @@ struct Emitter<'a> {
     arms: HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
+    /// A PUSH embedded in an address ADD needs its own offset witness first.
+    offsets: HashMap<u32, u32>,
     /// The second node of a witness of two, by the first.
     pairs: HashMap<u32, u32>,
     /// See `Structured::paths`.
@@ -1037,6 +1040,7 @@ impl Head {
 /// (`emit_laid`): a body with a branch, which the scheduler of a straight
 /// turn does not lay out.
 struct TurnFrame {
+    focused: bool,
     inherited: HashMap<u32, usize>,
     pool: BTreeMap<U256, usize>,
     /// The head's cost through JUMPI and the LT it has already tested, if any.
@@ -1438,7 +1442,7 @@ impl<'a> Emitter<'a> {
         let named: Vec<u32> = self.wit.drain(..).collect();
         let wit: Vec<String> = named
             .iter()
-            .flat_map(|id| [Some(id), self.pairs.get(id)])
+            .flat_map(|id| [self.offsets.get(id), Some(id), self.pairs.get(id)])
             .flatten()
             .map(|&id| self.position[id as usize].to_string())
             .collect();
@@ -1549,6 +1553,20 @@ impl<'a> Emitter<'a> {
         } else {
             let extra = opt.hot && self.in_body && ops.len() <= 48;
             let mut candidates = Vec::new();
+            // Compete locally with the ordinary beam. A failed or exhausted
+            // trial must leave the input stack and remaining reads intact.
+            if self.focused && !tidy && !ops.is_empty() && ops.len() <= 512 {
+                let allowance = super::HOT_LEFT.with(|left| left.get().min(3_000_000));
+                if allowance > 0 {
+                    let before = work_done();
+                    let trial = Options { beam: 12, max_moves: 4, strict: true, pressure: false,
+                        limit: opt.limit.min(before + allowance), ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                    super::HOT_LEFT.with(|left| left.set(left.get().saturating_sub(work_done() - before)));
+                }
+            }
             if extra {
                 for pressure in [false, true] {
                     let trial = Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
@@ -2348,12 +2366,15 @@ impl<'a> Emitter<'a> {
                 reads[v as usize] += 1;
             }
             self.in_body = true;
+            let focused = self.focused;
+            self.focused = self.opt.hot_bodies.contains(&(lp.number as usize));
             let back = layout(&ids.out, ids.ctr2);
             let before_names = (self.body_opt.places > 0 || self.opt.bounded_joins).then(|| back.iter().map(|v|
                 named.iter().find_map(|(x, y)| (y == v).then_some(*x)).unwrap_or(*v)).collect::<Vec<_>>());
             let toward = before_names.as_deref();
             let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
+            self.focused = focused;
             let turned = turned.map_err(|e| format!("straight turn {}: {e}", self.numbers[l]))?;
             self.cut("BODY");
             turned
@@ -2394,7 +2415,7 @@ impl<'a> Emitter<'a> {
             if order.contains(&j) || lp.omitted.contains(&j) { return None; }
             Some((body.outputs[j], *self.parked.get(v)?))
         }).collect();
-        let frame = TurnFrame { inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        let frame = TurnFrame { focused: self.opt.hot_bodies.contains(&(lp.number as usize)), inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
         // A nested loop uses the same state convention as one in the
         // main graph. Its enclosing turn already supplies the stack prefix.
         let shapes = initial_shapes(body, &self.inner[l]);
@@ -4272,6 +4293,56 @@ fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize], cascade: bool) -
     kept.iter().map(|key| (key.1, span(key).0)).collect()
 }
 
+/// Replace the SSA edge with an indivisible PUSH/ADD. Even a pressure
+/// schedule cannot separate the PUSH from its consumer, pool it or spill it.
+/// Keep the original definition for mixed uses (e.g. a calldata copy).
+fn immediate_offsets(low: &Lowered, places: &Places, ops: &mut [Vec<Op>]) -> HashMap<u32, u32> {
+    let mut literals = HashMap::new();
+    for (&id, &offset) in &places.offsets {
+        if !offset { continue; }
+        let LOp::ShlBy(shift, index) = low.ops[id as usize] else { continue };
+        let (LOp::Num(five), LOp::Num(k)) = (low.ops[shift as usize], low.ops[index as usize]) else { continue };
+        if five != U256::from(5) || k > U256::from(u32::MAX) { continue; }
+        let [op] = ops[id as usize].as_slice() else { continue };
+        if op.result == Some(id) && op.wit == Some(id) && op.values().next().is_none() {
+            literals.insert(id, k << 5);
+        }
+    }
+    if literals.is_empty() { return HashMap::new(); }
+    let mut keep = HashSet::new();
+    keep.extend(low.outputs.iter().copied());
+    keep.extend(low.stop_at);
+    keep.extend(low.requires.iter().map(|r| r.0));
+    for lp in &low.loops {
+        keep.extend(lp.init.iter().copied());
+        keep.extend(lp.count);
+    }
+    let mut witnesses = HashMap::new();
+    for (i, group) in ops.iter_mut().enumerate() {
+        // Branches read the test and arms directly, outside the scheduler.
+        if let LOp::Ite(c, x, y) = low.ops[i] { keep.extend([c, x, y]); }
+        for op in group {
+            if let LOp::WAdd(base, off) = low.ops[i] {
+                if let Some(&bytes) = literals.get(&off) {
+                    if op.tail == [0x01] && op.req == [base, off] && op.wit == Some(i as u32) {
+                        op.req.pop();
+                        op.commutes = false;
+                        op.tail = push_bytes(bytes);
+                        op.tail.push(0x01);
+                        op.gas += if bytes.is_zero() { 2 } else { 3 };
+                        witnesses.insert(i as u32, off);
+                    }
+                }
+            }
+            keep.extend(op.values());
+        }
+    }
+    for &off in witnesses.values() {
+        if !keep.contains(&off) { ops[off as usize].clear(); }
+    }
+    witnesses
+}
+
 /// Reuse a scaled induction variable for constant displacements. Stay
 /// within one region or use a definition before the first branch, so
 /// the shift dominates the add. Keep the index witness for nextOff.
@@ -5300,6 +5371,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let empty = HashMap::new();
     build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops);
     if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
+    let mut offsets = if opt.immediate_offsets { immediate_offsets(low, places, &mut ops) } else { HashMap::new() };
     tests.iter().for_each(|&test| ops[test].clear());
     // A stop that is the ISZERO of a test and that nothing reads is, as a
     // choice of numbers nothing reads, a word the branches that leave
@@ -5592,6 +5664,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // of the turn runs over is stored in the turn after all, and is then
         // not stored before the loop.
         let mut ops: Vec<Op>;
+        let mut inner_offsets = HashMap::new();
         loop {
             let mut tried = Builder::new(&lp.body, &body_opt);
             tried.pin = false;
@@ -5614,6 +5687,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
             let turn: Vec<usize> = (0..nb as usize).collect();
             if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
+            if opt.immediate_offsets { inner_offsets = immediate_offsets(&lp.body, &places.inner[l], &mut made); }
             stores_early(false, &tried, &turn, &|_| false, &mut made);
             ops = made.into_iter().flatten().collect();
             let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
@@ -5637,6 +5711,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 base + v
             }
         };
+        offsets.extend(inner_offsets.into_iter().map(|(add, off)| (global(add), global(off))));
         pairs.extend(inner.pairs.iter().map(|(&first, &second)| (global(first), global(second))));
         for op in &mut ops {
             op.req = op.req.iter().map(|&v| global(v)).collect();
@@ -5720,6 +5795,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         calls: Vec::new(),
         body_opt,
         in_body: false,
+        focused: turn.is_some_and(|t| t.focused),
         arrays: opt.array_base > 0,
         position,
         p: b.p,
@@ -5739,6 +5815,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         together: variant.together,
         trace: vec![Vec::new()],
         turns: vec![0; loops.len()],
+        offsets,
         pairs,
         paths: Vec::new(),
         shapes: shapes.to_vec(),
@@ -5873,7 +5950,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             };
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
-        let wit = e.wit.iter().flat_map(|id| [Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
+        let wit = e.wit.iter().flat_map(|id| [e.offsets.get(id), Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
         let scratch_end = e.inner_end.max(if e.mem_top > 0 { opt.kept_from + 32 * e.mem_top as usize } else { 0 });
         return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
@@ -6185,6 +6262,22 @@ mod tests {
     }
 
     #[test]
+    fn strict_search_spends_work_only_in_selected_bodies() {
+        use crate::codegen::{worked, HOT_LEFT, HOT_WORK};
+        let (low, words, _) = laid(summing(false));
+        let remaining = |id| {
+            let opt = Options { shapes: false, beam: 3, max_moves: 3, again: 0,
+                hot_bodies: [id, usize::MAX, usize::MAX], ..Options::default() };
+            worked(|| {
+                emit_structured(&low, &words.places, &opt, 0).unwrap();
+                HOT_LEFT.with(|left| left.get())
+            }).0
+        };
+        assert_eq!(remaining(1), HOT_WORK);
+        assert!(remaining(0) < HOT_WORK);
+    }
+
+    #[test]
     fn a_reverse_scan_reuses_only_the_unit_decrement() {
         let text = "B\nWV 0\nWV 1\nU 1\nwsub 1 2\nwadd 0 3\nN 4\nW 4\nW 36\nWL 0 1 0 0\nO 2\n";
         for (source, expected) in [(text.to_string(), 0), (text.replace("U 1", "U 2"), 1)] {
@@ -6420,6 +6513,20 @@ mod tests {
 
     /// n words of the call into an array, and its entry 1 returned.
     const FILL: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nread 5\naset 2 3 6\nAN 7\nN 0\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\nU 1\naget 5 6\n";
+
+    #[test]
+    fn each_array_base_gets_an_adjacent_literal_without_spill_traffic() {
+        for (index, push_add) in [("0", &[0x5f, 1][..]), ("3", &[0x60, 0x60, 1]), ("8", &[0x61, 1, 0, 1])] {
+            let text = format!("U 9\nU 0\nanew 0 1\nU a\nanew 3 1\nU {index}\naget 2 5\naget 4 5\nwadd 6 7\nO 8\n");
+            let (low, words, _) = laid(&text);
+            let opt = Options { immediate_offsets: true, places: 16, ..Options::default() };
+            let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+            let code = built.linked();
+            assert_eq!(code.windows(push_add.len()).filter(|w| *w == push_add).count(), 2, "{code:02x?}");
+            // Only the array loads and the return store remain.
+            assert_eq!((count_of(&code, 0x51), count_of(&code, 0x52)), (2, 1));
+        }
+    }
 
     #[test]
     fn an_array_lies_past_the_code_s_own_memory_and_word_0_is_kept() {

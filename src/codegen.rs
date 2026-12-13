@@ -27,6 +27,10 @@ pub struct Options {
     pub cascade: bool,
     /// Materialize pooled constants with PUSH in loop bodies.
     pub literal_turns: bool,
+    /// Fold certified literal offsets into the address instruction.
+    pub immediate_offsets: bool,
+    /// Source body numbers selected for a bounded last-read search.
+    pub hot_bodies: [usize; 3],
     /// Try keeping a repeated wide literal on the stack within a segment.
     pub pin: bool,
     /// Reuse the next count as a descending index in straight turns.
@@ -123,7 +127,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { immediate_offsets: false, hot_bodies: [usize::MAX; 3], cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -132,6 +136,8 @@ thread_local! {
     /// layouts it has looked at while arranging operands. A limit on this
     /// stands for a limit on time, and gives the same build on any machine.
     static WORK: Cell<u64> = const { Cell::new(0) };
+    // Additional search work shared by all selected turns of a layout.
+    static HOT_LEFT: Cell<u64> = const { Cell::new(0) };
 }
 
 thread_local! {
@@ -165,9 +171,12 @@ const WIDE_UP_TO: u64 = 16_000_000;
 /// tried where that work was more than `Options::again`.
 const STRICT_TIMES: u64 = 4;
 
+const HOT_WORK: u64 = 24_000_000;
+
 /// What `build` gives, and the work the search did for it.
 pub fn worked<T>(build: impl FnOnce() -> T) -> (T, u64) {
     WORK.with(|work| work.set(0));
+    HOT_LEFT.with(|left| left.set(HOT_WORK));
     let built = build();
     (built, WORK.with(|work| work.get()))
 }
