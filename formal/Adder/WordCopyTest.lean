@@ -166,7 +166,20 @@ theorem pack (cd : Call) : Runs cd packCode (.returns [2,cd 0,cd 32]) := by
 #guard_msgs in
 #print axioms pack
 
+-- The first buffer needs no transfer. The second may already be in
+-- place, or come from higher memory. Reject damage to a later source.
+example : downward 544 [544,608] [[1],[]] = true := by decide +kernel
+example : downward 544 [544,928] [[1],[3,4]] = true := by decide +kernel
+example : downward 544 [544,576] [[1],[]] = false := by decide +kernel
+example : downward 544 [544,W-32] [[1],[]] = false := by decide +kernel
+example : downward 544 [544] [[1],[]] = false := by decide +kernel
+
+/-- info: 'Adder.Kernel.WordCopy.slide_turn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms slide_turn
+
 end Adder.Kernel.WordCopy.Test
+
 
 namespace Adder.Kernel.WordCopy
 /-- info: 'Adder.Kernel.WordCopy.compact' depends on axioms: [propext, Quot.sound] -/

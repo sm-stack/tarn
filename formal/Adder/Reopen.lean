@@ -236,6 +236,30 @@ theorem handoff_ok {B : Body} {c : Ctx} {ids : List Nat} {n r : Nat} {σ : St}
 /-- After the transfers checked by the copy routine, restore a head in
     the layout indexed by the next logical state. Only the scalar tail
     is supplied by the caller. -/
+private theorem packed_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
+    {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
+    (low : 32 ≤ lo)
+    (small : lo < 2^64) (few : 2 * ids.length < 2^64)
+    (tail : ∀ k, 2*W ≤ k → u k = 0) :
+    let next := aturn μ cd L B n (r+1) σ
+    let E := aenv (laid lo (nth (caps next.arrs))) n next r
+    Holds u (pointers lo next.arrs) next.arrs →
+    lo + size next.arrs < W →
+    (∀ a ∈ next.arrs, a.length < 2^32) →
+    Rel (TagOk μ cd L E B.nodes) tags stack →
+    AState μ cd L E B.nodes ⟨pc,fields tags 0 ids,segments lo 0 ids⟩
+      ⟨pc,descriptors stack lo next.arrs,u⟩ := by
+  intro next E saved fits bounded live
+  have values := handoff_ok (μ := μ) (cd := cd) (L := L) (n := n) (r := r) (σ := σ) hc bind
+  have vals : ids.map (aden μ cd L E B.nodes) = next.arrs := by
+    refine Eq.trans (List.map_congr_left ?_) values
+    exact fun i _ => aden_regs μ cd L _ _ _ i
+  obtain ⟨mem,regs⟩ := reopen (env := E) (lo := lo) (j := 0)
+    rfl low (fun _ => rfl) (by omega) small bounded (shape _ _) vals saved tail
+  exact ⟨⟨rfl,descriptors_ok (j := 0) (env := E) (fun _ => rfl)
+    fits (shape _ _) vals live,mem⟩,regs⟩
+
+/-- Two passes permit arbitrary permutations and repeated sources. -/
 theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
     {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
     (reserved : 544 ≤ floor) (base : floor ≤ lo) (down : lo ≤ src)
@@ -252,12 +276,33 @@ theorem reclaim_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Ta
     AState μ cd L E B.nodes ⟨pc,fields tags 0 ids,segments lo 0 ids⟩
       ⟨pc,descriptors stack lo next.arrs,u⟩ := by
   intro next E data safe fits stage pack bounded live
-  have values := handoff_ok (μ := μ) (cd := cd) (L := L) (n := n) (r := r) (σ := σ) hc bind
-  refine reclaim_state data safe reserved base down fits small stage pack few bounded values tail ?_
-  have vals : ids.map (aden μ cd L E B.nodes) = next.arrs := by
-    refine Eq.trans (List.map_congr_left ?_) values
-    exact fun i _ => aden_regs μ cd L _ _ _ i
-  exact descriptors_ok (j := 0) (env := E) (fun _ => rfl)
-    (by change lo + size next.arrs < W; omega) (shape _ _) vals live
+  have fresh : ∀ k, 2*W ≤ k → u k = 0 := by
+    intro k hk
+    rw [pack.suffix k (by omega) (by omega),stage.suffix k (by omega) (by omega),tail k hk]
+  exact packed_turn hc bind (Nat.le_trans (by decide) (Nat.le_trans reserved base))
+    small few fresh (reclaim data safe base down stage pack).1 (Nat.lt_of_le_of_lt (Nat.add_le_add_right down _) fits) bounded live
+
+/-- One pass suffices when none of the payloads moves upwards. -/
+theorem slide_turn {B : Body} {c : Ctx} {ids stack : List Nat} {tags : List Tag}
+    {pc n r : Nat} {σ : St} (hc : CtxOk B.nodes c) (bind : handoff c B.anext ids = true)
+    (reserved : 544 ≤ floor) (base : floor ≤ lo)
+    (small : lo < 2^64) (few : 2 * ids.length < 2^64)
+    (tail : ∀ k, 2*W ≤ k → m k = 0) :
+    let next := aturn μ cd L B n (r+1) σ
+    let E := aenv (laid lo (nth (caps next.arrs))) n next r
+    Holds m ps next.arrs → downward lo ps next.arrs = true →
+    Moves floor m u lo ps next.arrs →
+    (∀ a ∈ next.arrs, a.length < 2^32) →
+    Rel (TagOk μ cd L E B.nodes) tags stack →
+    AState μ cd L E B.nodes ⟨pc,fields tags 0 ids,segments lo 0 ids⟩
+      ⟨pc,descriptors stack lo next.arrs,u⟩ := by
+  intro next E data ok move bounded live
+  have fits := (downward_safe ok (Nat.le_trans reserved base) (Nat.lt_trans small (by decide))).2
+  have saved := move.downward_ok ok base data
+  have fresh : ∀ k, 2*W ≤ k → u k = 0 := by
+    intro k hk
+    rw [move.suffix k (by omega) (by omega),tail k hk]
+  exact packed_turn hc bind (Nat.le_trans (by decide) (Nat.le_trans reserved base))
+    small few fresh saved fits bounded live
 
 end Adder.Kernel.WordCopy

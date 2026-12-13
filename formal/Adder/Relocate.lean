@@ -193,4 +193,61 @@ theorem compact (data : Holds m ps xs) (safe : Below floor src ps xs) (reserved 
   exact ⟨t,u,stage,pack,reclaim data safe base down stage pack⟩
 
 
+/-- Each header is already at, or above, its packed destination. The
+    sources need not be consecutive. The test advances by the actual
+    payload length, including a word for a zero-length array. -/
+def downward (dst : Nat) : List Nat → List (List Nat) → Bool
+  | [], [] => true
+  | p :: ps, a :: xs => decide (dst ≤ p ∧ p + width a < W) && downward (dst + width a) ps xs
+  | _, _ => false
+
+/-- A buffer already in place contributes no instructions or scratch
+    writes. Its header and payload are still checked by the caller. -/
+theorem Moves.stay {a : List Nat} (rest : Moves floor m m' (dst + width a) ps xs) :
+    Moves floor m m' dst (dst :: ps) (a :: xs) :=
+  .cons ⟨rfl, fun _ _ _ => rfl⟩ rest
+
+theorem downward_safe (ok : downward dst ps xs = true) (base : 544 ≤ dst) (fit : dst < W) :
+    Safe dst ps xs ∧ dst + size xs < W := by
+  induction xs generalizing dst ps with
+  | nil => cases ps <;> simp_all [downward,Safe,size]
+  | cons a xs ih =>
+    cases ps with
+    | nil => contradiction
+    | cons p ps =>
+      simp only [downward,Bool.and_eq_true,decide_eq_true_eq] at ok
+      have h := ok.1
+      have tail := ih ok.2 (by omega) (by omega)
+      rw [size]
+      exact ⟨⟨⟨by omega, h.2, by omega, .inl h.1⟩, tail.1⟩,by omega⟩
+
+/-- Earlier transfers cannot clobber a later source. In particular, a
+    stable prefix followed by newly allocated buffers needs just one
+    pass over the new buffers, with no staging area. -/
+theorem Moves.downward_ok (h : Moves floor m m' dst ps xs)
+    (ok : downward dst ps xs = true) (base : floor ≤ dst) (data : Holds m ps xs) :
+    Holds m' (pointers dst xs) xs := by
+  induction h with
+  | nil => trivial
+  | @cons m t u p d qs a ys one rest ih =>
+    simp only [downward, Bool.and_eq_true, decide_eq_true_eq] at ok
+    refine ⟨(unchanged _ _ (fun i hi hj => rest.prefix i (by omega) hj)).trans
+      (one.words.trans data.1), ih ok.2 (by omega) ?_⟩
+    suffices ∀ (zs : List (List Nat)) (rs : List Nat) (b : Nat), d + width a ≤ b →
+        downward b rs zs = true → Holds m rs zs → Holds t rs zs from
+      this ys qs _ (Nat.le_refl _) ok.2 data.2
+    intro zs
+    induction zs with
+    | nil => intro rs; cases rs <;> simp [Holds]
+    | cons z zs sub =>
+      intro rs
+      cases rs with
+      | nil => simp [downward]
+      | cons r rs =>
+        intro b hb good old
+        simp only [downward, Bool.and_eq_true, decide_eq_true_eq] at good
+        refine ⟨?_, sub rs _ (by omega) good.2 old.2⟩
+        exact (unchanged _ _ (fun i hi _ => one.frame i (by omega)
+          (.inr (by unfold width at hb; omega)))).trans old.1
+
 end Adder.Kernel.WordCopy
