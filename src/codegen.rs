@@ -35,6 +35,8 @@ pub struct Options {
     pub align_turns: bool,
     /// Make room for a complete operand list when DUP16 is insufficient.
     pub deep_operands: bool,
+    /// Use deterministic cleanup and permutation at wide structured joins.
+    pub bounded_joins: bool,
     /// Output word zero counts the payload words to return, excluding itself.
     /// An out-of-capacity count returns no data. Structured kernels only.
     pub counted_return: bool,
@@ -121,7 +123,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { cascade: false, fuse_count: false, align_turns: false, deep_operands: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
+        Options { cascade: false, fuse_count: false, align_turns: false, deep_operands: false, bounded_joins: false, pin: false, literal_turns: false, hot: false, counted_return: false, beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, turn_jumps: false, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 

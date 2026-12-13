@@ -1800,7 +1800,8 @@ impl<'a> Emitter<'a> {
     /// dropped toward it (`cleared_toward`), and the cheaper of the two
     /// is kept.
     fn dropping_first(&self, start: &[u32], need: &[u32], done: &impl Fn(&[u32]) -> bool, toward: Option<&[u32]>) -> Option<(Vec<u32>, u32, Vec<u8>)> {
-        if self.local {
+        let bounded = self.opt.bounded_joins && start.len() > 7;
+        if self.local || bounded {
             let (clean, spent, mut code) = cleared(start, need);
             if done(&clean) { return Some((clean, spent, code)); }
             if let Some((stack, cost, bytes)) = toward.and_then(|t| restore_order(&clean, t)).filter(|(s, ..)| done(s)) {
@@ -1809,7 +1810,7 @@ impl<'a> Emitter<'a> {
             }
             // A long frame can have factorially many permutations.
             // Use the caller's deterministic restack in bounded mode.
-            if self.opt.max_moves < 4 && start.len() > 7 { return None; }
+            if bounded || self.opt.max_moves < 4 && start.len() > 7 { return None; }
         }
         let dead = (0..start.len()).filter(|&at| start[at] & IMM == 0 && (need[start[at] as usize] == 0 || start[..at].contains(&start[at]))).count();
         if self.arrays && (dead >= 5 || dead >= 3 && start.len() >= 12) {
@@ -2311,7 +2312,7 @@ impl<'a> Emitter<'a> {
             }
             self.in_body = true;
             let back = layout(&ids.out, ids.ctr2);
-            let before_names = (self.body_opt.places > 0).then(|| back.iter().map(|v|
+            let before_names = (self.body_opt.places > 0 || self.opt.bounded_joins).then(|| back.iter().map(|v|
                 named.iter().find_map(|(x, y)| (y == v).then_some(*x)).unwrap_or(*v)).collect::<Vec<_>>());
             let toward = before_names.as_deref();
             let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);

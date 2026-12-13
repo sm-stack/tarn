@@ -35,6 +35,7 @@ function that writes at an address it is given, an access with no test
 in the last stretch of a kernel. Nothing here is trusted: whatever it
 writes, the kernel checks.
 -/
+import Lean.Elab.SyntheticMVars
 import Adder.Columns
 import Adder.GenHandoff
 import Adder.PackLow
@@ -581,6 +582,16 @@ structure Job where
   heap : Bool
   blocks : List ForkBlock := []
   share : Bool := false
+
+-- Solve a step's postponed goals before abstracting it over the enclosing
+-- continuations. Otherwise every binder can revisit all the later goals.
+syntax (name := adderStep) "adder_step% " term:max : term
+open Lean.Elab.Term in
+@[term_elab adderStep] def elabAdderStep : Lean.Elab.Term.TermElab :=
+  fun stx expected => Lean.Elab.Term.elabTermAndSynthesize stx[1] expected
+
+def Job.stepProof (j : Job) (term : String) : String :=
+  if j.share then s!"adder_step% ({term})" else term
 
 /-- A constant pool is a hint. Every retained word must still have
     the same value in the symbolic memory of each predecessor. -/
@@ -3472,6 +3483,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         pure s!"  first{i} (fun r{i} σ{i} g{i} => {← held inner fs i})\n"
     let start := guardTest.toList.map fun (lt, _, _) => (lt, go, s!"g{i}")
     let turnTerm ← follow j innerT start { turn := some lv, back := some back, out := some out, round := some sideRound } turn taken nameT s!"t{i}"
+    let turnTerm := j.stepProof turnTerm
     -- After the loop: what its state ended as is the kernel's `loop`
     -- nodes, and what lay under it is as it was.
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .loop b count init ainit o)
@@ -3613,7 +3625,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         s!"{ruleA} (Lb := loopsBelow μ cd lowBodies {b}) (B := lowB{b}) (X := {X}) {inner.ok} {qT}\n" ++
         s!"  (reqs := {requirements reqs}) rfl rfl fork{i}\n  {extraArg}(fun r{i} σ{i} _ {extraHyp}t{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
         s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n  (fun _ _ _ d{i} x{i} =>\n" ++
-        s!"  have a{i} := {exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i};\n  {restTerm})\n" ++
+        s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {restTerm})\n" ++
         s!"  ({onFail})"
     let (rule, guardProof, args, bz) := match guardTest with
       | none => (if carried.isSome then "floop_preserving" else "floop_leaves", "", "", "")
@@ -3624,7 +3636,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       s!"  (reqs := {requirements reqs}) rfl rfl {guardProof}fork{i}\n{first}  {extraArg}(fun r{i} σ{i} _ {extraHyp}{args}t{i} i{i} go{i} stop{i} {failName} =>\n  {turnTerm})\n" ++
       s!"  step{i} _ _ _ (aentry_transfer {v.ok} {inner.ok} entry{i} {hA}){startArg}\n" ++
       s!"  (entry_bounds {v.ok} {inner.ok} entryB{i} {facts.proof} {v.ctrH} {v.hb} _)\n{bz}  (fun _ _ _ d{i} x{i} xI{i} =>\n" ++
-      s!"  have a{i} := {exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i};\n  {exitT}{restTerm})\n" ++
+      s!"  have a{i} := {j.stepProof s!"{exitLemma} {v.ok} {inner.ok} ({turned}.trans d{i}){exitDone} exit{i} {hA} x{i}"};\n  {exitT}{restTerm})\n" ++
       s!"  ({onFail})"
   | .call f steps wit lands rest, s, name, h => do
     if v.body.isNone then
@@ -3705,7 +3717,7 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
       | some (inv, _) => { inner with bounds := inv, bname := s!"inv{f}", hb := s!"eI{i}" }
       | none => inner
     let enterT := if bnds.isSome then
-        s!"have eI{i} := enter_bounds_at {v.ok} {inner.ok} enterB{i} {facts.proof} {v.ctrH} {v.hb} e{i};\n  "
+        s!"have eI{i} := {j.stepProof s!"enter_bounds_at {v.ok} {inner.ok} enterB{i} {facts.proof} {v.ctrH} {v.hb} e{i}"};\n  "
       else ""
     let outNode (o : Out) : Option Nat := v.nodes.findIdx? (· == .call f args aargs o)
     let ret : View → Facts → CState → String → String → GenM String := fun vR fs sL nameL hL => do
@@ -3777,10 +3789,10 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
             pure ({ v with bounds := v.bounds ++ outs, bname := s!"bnd{i}", hb := s!"b{i}" },
               s!"have b{i} := bounds_append {v.hb} (back_bounds (B := lowB{f}) {v.ok} {inner.ok} {called} backB{i} {fs.proof} {vR.hb});\n  ")
       let restTerm ← follow j v' facts e rest after nameR s!"a{i}"
-      pure s!"have a{i} := aback_transfer (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL};\n  {backT}{restTerm}"
+      pure s!"have a{i} := {j.stepProof s!"aback_transfer (B := lowB{f}) {v.ok} {inner.ok} {called} back{i} {hB} {hL}"};\n  {backT}{restTerm}"
     let fnTerm ← follow j innerF [] { ret := some ret } fn.plan first nameF s!"e{i}"
     return pre ++
-      s!"have e{i} := aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB};\n  {enterT}{fnTerm}"
+      s!"have e{i} := {j.stepProof s!"aenter_transfer (Lb := loopsBelow μ cd lowBodies {f}) {v.ok} {inner.ok} enter{i} {hB}"};\n  {enterT}{fnTerm}"
   | .ways .., _, _, _ => throw "a jump by a table in a kernel that keeps arrays"
   | .into, _, _, _ | .block _, _, _, _ => throw "INTO or BLOCK outside two tests that lead to one block"
 
@@ -4384,14 +4396,15 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   let k := (rw?.map (·.kernel)).getD k
   let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
-  let j := { j with blocks, share := splitProof && j.heap }
+  let j := { j with blocks, share := splitProof }
   let sides ← j.sides
   let job : GenM String := do
     if graphOnly then return ""
     let (s, name, h, made) ← start j
     return made ++ (← follow j j.top [] {} plan s name h)
   let (term, written) ← job.run {}
-  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof)
+  let proofImports := if term.contains "adder_step%" || term.contains "sharedJoin " then ["Adder.GenArr"] else []
+  let mut out := header t (["Adder.ArrLoop", "Adder.RefineArr"] ++ proofImports ++ (if written.checks.contains "WordCopy.startsSmall" then ["Adder.Carried"] else []) ++ (if written.checks.contains "PrefixHash.check" then ["Adder.PrefixHash"] else []) ++ (if written.checks.contains "Select.run" then ["Adder.Select"] else []) ++ (if j.heap || written.checks.contains "WordCopy.entryOk" then ["Adder.HeapRegion"] else []) ++ (if written.checks.contains "Snapshot.run" then ["Adder.Snapshot"] else []) ++ (if j.hasCalls then ["Adder.Precompile"] else if j.hasSlices then ["Adder.Slice"] else if written.images.isEmpty then [] else ["Adder.Rom"])) ++ (rw?.map (·.defs)).getD "" ++ modulusDefs j.μ t.kernel ++ (← defs j codeHex splitProof)
   unless graphOnly do
     out := out ++ "def s : CState := ⟨0, [], []⟩\n\n" ++ written.defs ++ written.checks
     out := out ++ "/-- The code does what the kernel says, its regions laid. -/\n"

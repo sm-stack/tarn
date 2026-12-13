@@ -40,6 +40,16 @@ Both have full source-to-runtime `Runs` proofs, fit EIP-170 and
 meet the gas limits. See [e-7f](#e-7f--loop-layouts-shared-countdowns-and-deep-operands)
 for the exact configurations, fixture scope and proof commands.
 
+## Ziren compression (f-2)
+
+| Target | Runtime | Direct revm gas | Warm Foundry gas | Rust agreement |
+|---|---:|---:|---:|---:|
+| [Ziren at 7d69506](ziren-stark.md), fixed-shape `verify` | 11,460 B | 559,314,695 | 559,432,303 | 22/22 |
+
+The single contract fits EIP-170. Its 1,230,628-byte call includes a
+hash-checked arithmetic program. Execution requires raised gas limits
+and exceeds Ethereum's transaction cap.
+
 <!-- Archived M31 rows at b297a16 under experimental/stwo-m31/
 Poseidon2TornadoVerifier.verify 2,330,568
 TinyVmPoseidon2TornadoVerifier.verify 3,224,526

@@ -83,6 +83,8 @@
 //! --fuse-count 1 shares a descending index with the backedge counter.
 //! --deep-operands 1 retries failed operand placement with spill headroom
 //! when --places is nonzero. All three are opt-in.
+//! --bounded-joins 1 skips the permutation search for structured joins
+//! above seven slots, using direct swaps or the existing spill fallback.
 //! For shared scalar frames, run `adder frame-plan graph names budget
 //! --hot 1` on the initial export with names from Lean's frame_names%.
 //! Re-export with adder.inlineFrames set to the resulting placement list.
@@ -1233,6 +1235,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--pin" => opt.pin = value != 0,
             "--align-turns" => opt.align_turns = value != 0,
             "--deep-operands" => opt.deep_operands = value != 0,
+            "--bounded-joins" => opt.bounded_joins = value != 0,
             "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
             "--counted-return" => opt.counted_return = value != 0,
