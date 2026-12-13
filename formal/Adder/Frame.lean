@@ -347,6 +347,8 @@ theorem cway_adds {c : Ctx} {i : Instr} {nxt : Nat} {s s' : CState} {w w' : List
     (h : cway μ c i nxt s w = some (s', w')) : s'.mem = s.mem ∧ i.writes = false := by
   unfold cway at h
   split at h
+  · split at h <;> cases h
+    exact ⟨rfl, rfl⟩
   · split at h
     · cases h
       exact ⟨rfl, rfl⟩

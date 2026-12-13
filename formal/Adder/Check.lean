@@ -592,6 +592,28 @@ def waysOf (c : Ctx) (sel : Nat) : Nat :=
     else 33
   | _ => 33
 
+/-- Recognize the right shift of a particular word by a literal. -/
+def rightShift (c : Ctx) (i : Nat) : Option (Nat × Nat) :=
+  match c.node i with
+  | some (.op .shr [k, x]) =>
+    match c.node k with
+    | some (.num n) => if k < i ∧ x < i ∧ n < 256 then some (x,n) else none
+    | _ => none
+  | _ => none
+
+/-- (x >>> a) AND (m <<< d) is the selector ((x >>> (a+d)) AND m)
+    scaled by the distance between successive jump destinations. -/
+def wayStride (c : Ctx) (sel r mask : Nat) : Option Nat :=
+  match c.node sel with
+  | some (.op .and [s, k]) =>
+    match c.node k, rightShift c s, rightShift c r with
+    | some (.num m), some (x,b), some (y,a) =>
+      if s < sel ∧ k < sel ∧ m < 32 ∧ x = y ∧ a ≤ b ∧ mask = m <<< (b-a) ∧ mask < W then
+        some (b-a)
+      else none
+    | _, _, _ => none
+  | _ => none
+
 /-- A word that is one of a few, by a node (`Tag.way`).
     BYTE of a literal at an index that is exactly node `sel`, which the
     witness names: the literal's byte for each index from 0 to 31, and
@@ -605,6 +627,10 @@ def waysOf (c : Ctx) (sel : Nat) : Nat :=
     the node's values (`cways`). -/
 def cway (μ : Nat) (c : Ctx) (i : Instr) (next : Nat) (s : CState) (w : List Nat) : Option (CState × List Nat) :=
   match i, s.tags, w with
+  | .and, .lit mask :: .is r :: ts, sel :: w' =>
+    match wayStride c sel r mask with
+    | some d => some (⟨next, .way sel (wayVals (fun v => v <<< d) 0 (waysOf c sel)) :: ts, s.mem⟩, w')
+    | none => none
   | .byte, t :: .lit x :: ts, sel :: w' =>
     if exactIs μ c t sel = true then
       some (⟨next, .way sel (wayVals (fun v => Op.byte.eval [v, x]) 0 (waysOf c sel)) :: ts, s.mem⟩, w')

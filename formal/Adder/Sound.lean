@@ -2431,6 +2431,54 @@ theorem waysOf_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
     · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
   · exact ⟨by decide, by decide, fun h => absurd h (by decide)⟩
 
+theorem rightShift_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {i x a : Nat} (h : rightShift c i = some (x,a)) :
+    den μ cd L env g i = den μ cd L env g x >>> a := by
+  unfold rightShift at h
+  split at h
+  · rename_i k y hn
+    split at h
+    · rename_i n hk
+      split at h
+      · rename_i hl
+        cases h
+        rw [den_op μ cd L env g (ctx_node hc hn) ⟨hl.1,hl.2.1,trivial⟩]
+        change Op.shr.eval [den μ cd L env g k, _] = _
+        rw [den_num μ cd L env g (ctx_node hc hk)]
+        simp [Op.eval, hl.2.2, Nat.shiftRight_eq_div_pow]
+      · cases h
+    · cases h
+  · cases h
+
+theorem wayStride_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx}
+    (hc : CtxOk g c) {sel r mask d : Nat} (h : wayStride c sel r mask = some d) :
+    waysOf c sel < 33 ∧ mask < W ∧
+    mask &&& den μ cd L env g r = den μ cd L env g sel <<< d := by
+  unfold wayStride at h
+  split at h
+  · rename_i s k hn
+    split at h
+    · rename_i m x b y a hk hs hr
+      split at h
+      · rename_i hl
+        cases h
+        obtain ⟨h1,h2,h3,rfl,h4,rfl,h5⟩ := hl
+        refine ⟨?_,h5,?_⟩
+        · simp [waysOf, hn, h1, h2, hk, h3]
+          omega
+        rw [den_op μ cd L env g (ctx_node hc hn) ⟨h1,h2,trivial⟩]
+        change _ = (den μ cd L env g s &&& den μ cd L env g k) <<< _
+        rw [den_num μ cd L env g (ctx_node hc hk), rightShift_sound hc hs, rightShift_sound hc hr]
+        apply Nat.eq_of_testBit_eq
+        intro i
+        simp only [Nat.testBit_and, Nat.testBit_shiftLeft, Nat.testBit_shiftRight]
+        by_cases hi : b-a ≤ i
+        · simp [hi, show b + (i - (b-a)) = a+i by omega, Bool.and_comm]
+        · simp [hi]
+      · cases h
+    · cases h
+  · cases h
+
 /-- The steps `cway` accepts: the machine takes the same step and the tags
     still describe it. -/
 theorem cway_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ctx} (hc : CtxOk g c)
@@ -2443,6 +2491,23 @@ theorem cway_next [Modulus μ] {cd : Call} {L : Loops} {env : Env} {g : List Nod
   simp only at hs hm
   unfold cway at h
   split at h
+  · rename_i mask r ts sel w0 htags
+    simp only at htags
+    subst htags
+    split at h
+    · rename_i d hd
+      cases h
+      obtain ⟨b, v, sl, rfl, hb, hv, hrest⟩ := rel_cons2 hs
+      have eb : b = mask := hb
+      subst b
+      obtain ⟨hlt, hm', he⟩ := wayStride_sound (μ := μ) (cd := cd) (L := L) (env := env) hc hd
+      obtain ⟨hp, _, hbound⟩ := waysOf_sound (μ := μ) (cd := cd) (L := L) (env := env) hc sel
+      have hsel := hbound hlt
+      refine ⟨⟨nxt, Op.and.eval [mask, v] :: sl, mem⟩, execI_op cd c.code .and nxt mpc [mask, v] sl mem rfl, rfl,
+        ⟨⟨by rw [wayVals_length]; exact hp, ?_, Nat.lt_of_le_of_lt Nat.and_le_left hm'⟩, hrest⟩, hm⟩
+      rw [wayVals_length, Nat.min_eq_left (by omega), nth_wayVals _ _ _ _ hsel, Nat.zero_add, hv.1]
+      exact he
+    · cases h
   · rename_i t x ts sel w0 htags
     simp only at htags
     subst htags

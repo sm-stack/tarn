@@ -2285,7 +2285,7 @@ def readMay (name : Name) (call : Expr) (lower : Bool) : ReadM Expr := do
 /-- The function `name` as its modulus and a `Prog`, its parameters the
     calldata words. A function with no field arithmetic has p for a modulus. -/
 private def readWithFrames (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
-    MetaM (Expr × Array (Name × Array Bool × Array Bool × Expr)) := do
+    MetaM (Expr × Array (Name × Array Bool × Array Bool × Expr) × Array (Name × Nat)) := do
   let (call, arity, kind) ← signature name
   let read : ReadM Expr := do
     modify fun s => { s with placed := placed, place := place, may := kind == .may, arr := arr }
@@ -2322,7 +2322,7 @@ private def readWithFrames (name : Name) (placed : Bool := false) (place : Array
         throwError "the reader cannot read a loop: its state holds the number {c}, which is not below the modulus {m}"
     return mkApp4 (mkConst ``Prod.mk [.zero, .zero]) (mkConst ``Nat) (mkConst ``Prog) (mkRawNatLit m) prog
   let (prog, st) ← read.run {}
-  return (prog, st.afns)
+  return (prog, st.afns, st.fns.map fun (n,i,_,_,_) => (n,i))
 
 def readFunction (name : Name) (placed : Bool := false) (place : Array Name := #[]) (arr : Bool := false) (lower : Bool := false) :
     MetaM Expr := do
@@ -2347,7 +2347,7 @@ elab "reify_arr% " f:ident : term => do
 /-- Frame names in the same order as the initial array export. Use this
     on the counted function before applying a placement plan. -/
 elab "frame_names% " f:ident : term => do
-  let (_,frames) ← readWithFrames (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
+  let (_,frames,_) ← readWithFrames (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
   return mkStrLit (String.intercalate "\n" (frames.toList.map fun e => e.1.toString))
 
 elab "scheduled% " f:ident : term => do
@@ -2363,6 +2363,18 @@ elab "reify_placed% " f:ident : term => do
 elab "reify_placing% " f:ident gs:ident* : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f) false
     (← gs.mapM fun g => realizeGlobalConstNoOverloadWithInfo g)
+
+/-- Apply the frame numbers printed by `adder cascade-plan` to the
+    original scalar export. Resolve all numbers before expanding any
+    call, since expansion can change subsequent body numbers. -/
+elab "reify_plan% " f:ident ids:num* : term => do
+  let name ← realizeGlobalConstNoOverloadWithInfo f
+  let (_,_,frames) ← readWithFrames name
+  let names ← ids.mapM fun id => do
+    let some (n,_) := frames.find? (fun entry => some entry.2 == id.isNatLit?)
+      | throwErrorAt id "no scalar frame with this number in the original export"
+    pure n
+  readFunction name false names
 
 register_option adder.kernelSeconds : Nat := {
   defValue := 120
@@ -3645,7 +3657,7 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
   let mut impl := actual
   let mut eqImpl ← `(rfl)
   if adder.scalarFrames.get (← getOptions) then
-    let (_,frames) ← liftTermElabM <| readWithFrames name (arr := true)
+    let (_,frames,_) ← liftTermElabM <| readWithFrames name (arr := true)
     for i in [:frames.size] do
       let (c,pk,rk,_) := frames[i]!
       if pk.contains true || rk != #[false] then continue

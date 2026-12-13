@@ -748,6 +748,55 @@ fn stage_calls(ops: &[Op], counts: &mut Vec<u32>) -> Option<Vec<Op>> {
     (counts.len() > original).then_some(trial)
 }
 
+/// Widen a PUSH immediate (never PUSH0, which has different gas)
+/// without adding executed instructions. The caller supplies a whole
+/// straight-line block with the leading JUMPDEST excluded.
+fn pad_step(bytes: &[u8], width: usize) -> Option<Vec<u8>> {
+    let extra = width.checked_sub(bytes.len())?;
+    if extra == 0 { return Some(bytes.to_vec()); }
+    let mut pc = 0;
+    while pc < bytes.len() {
+        let n = bytes[pc].saturating_sub(0x5f) as usize;
+        if (1..=32).contains(&n) {
+            if n + extra <= 32 && pc + n < bytes.len() {
+                let mut out = bytes[..pc].to_vec();
+                out.push(bytes[pc] + extra as u8);
+                out.resize(out.len() + extra, 0);
+                out.extend_from_slice(&bytes[pc+1..]);
+                return Some(out);
+            }
+            pc += n;
+        }
+        pc += 1;
+    }
+    None
+}
+
+/// Replace a table look-up by an already witnessed right shift followed
+/// by a scaled mask. The only code between the extraction and BYTE may
+/// be a literal store, which leaves both the stack and witness alone.
+fn stride_layout(low: &Lowered, sw: &Switch, arms: &[Vec<u8>], extract: &[u8]) -> Option<(Vec<Vec<u8>>, u32, u8, u8)> {
+    let depth = sw.links.len();
+    if mask_of(low, sw.sel)? != depth || !sw.links.iter().enumerate().all(|(i,l)| l.1 == i) { return None; }
+    let stride = (arms.iter().map(Vec::len).max()? + 1).next_power_of_two();
+    let d = stride.trailing_zeros() as usize;
+    let [0x81..=0x8f, 0x60, shift, 0x1c, 0x60, mask, 0x16, after @ ..] = extract else { return None };
+    if !after.is_empty() {
+        let push = |op: u8| (0x5f..=0x7f).contains(&op).then(|| (op-0x5e) as usize);
+        let n = push(after[0])?;
+        if n + push(*after.get(n)?)? + 1 != after.len() || !matches!(after.last(), Some(0x52 | 0x53)) { return None; }
+    }
+    if depth != *mask as usize || depth * stride > 255 || d >= *shift as usize { return None; }
+    let LOp::And(s,k) = low.ops[sw.sel as usize] else { return None };
+    let LOp::ShrBy(b,x) = low.ops[s as usize] else { return None };
+    if low.ops[b as usize] != LOp::Num(U256::from(*shift)) || low.ops[k as usize] != LOp::Num(U256::from(depth)) { return None; }
+    let a = *shift - d as u8;
+    let r = low.ops.iter().position(|op| matches!(*op, LOp::ShrBy(j,y) if y == x && low.ops[j as usize] == LOp::Num(U256::from(a))))?;
+    let mut blocks = vec![arms[0].clone()];
+    for step in &arms[1..] { blocks.push(pad_step(step, stride - 1)?); }
+    Some((blocks, r as u32, a, (depth * stride) as u8))
+}
+
 /// Merge straight switch arms when each smaller arm is an instruction-aligned
 /// suffix of the next. Keep a separate path witness for each table entry.
 /// No branches, position reads, or relocations may move with a suffix.
@@ -2548,6 +2597,7 @@ impl<'a> Emitter<'a> {
     #[allow(clippy::too_many_arguments)]
     fn fork(&mut self, id: usize, mut pending: Vec<Op>, at: At, need: &mut Vec<u32>, tail: &[Op], join: &mut Join, falls: bool) -> Result<(), String> {
         if let Some(switch) = self.switches.get(&id).cloned() {
+            if self.opt.cascade { pending.extend(self.ops[id].iter().cloned()); }
             return self.switch(switch, pending, at, need, tail, join, falls);
         }
         let LOp::Ite(c, ..) = self.low.ops[id] else { panic!("operation {id} is no branch") };
@@ -3117,12 +3167,26 @@ impl<'a> Emitter<'a> {
         let Some((best, left)) = found else { return Err(failed.expect("an order was tried")) };
         *need = left;
         self.append(&best);
-        let at = At { stack: best.stack.clone(), cost: at.cost + best.cost };
+        let mut at = At { stack: best.stack.clone(), cost: at.cost + best.cost };
         let found = (start..self.code.len().saturating_sub(32)).rev().find(|&i| self.code[i] == 0x7f && self.code[i + 1..i + 33] == mark).expect("the table's PUSH32");
         self.code[found + 1..found + 33].fill(0);
-        let (table_at, base_at) = (found + 1, self.code.len() - 3);
+        let (table_at, mut base_at) = (found + 1, self.code.len() - 3);
+        if opt.cascade {
+            let LOp::Ite(_, value, _) = self.low.ops[switch.links[0].0] else { unreachable!() };
+            let len = at.stack.len();
+            if let Some(k) = at.stack.iter().position(|&v| v == value) {
+                if k + 1 < len && len - k <= 16 {
+                    self.code.extend([0x90, 0x8f + (len - k) as u8, 0x90]);
+                    self.steps += 3;
+                    at.cost += 9;
+                    at.stack.swap(k, len - 1);
+                }
+            }
+        }
+        let shift_wit = if opt.cascade { self.wit.clone() } else { Vec::new() };
+        let switch_steps = self.steps;
         self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
-        let jump_at = self.code.len();
+        let mut jump_at = self.code.len();
         self.code.push(0x56);
         let bound = mask_of(self.low, switch.sel);
         let (mut labels, mut direct) = (vec![0usize; sides.len()], vec![false; sides.len()]);
@@ -3179,7 +3243,7 @@ impl<'a> Emitter<'a> {
             let block = &self.code[targets[j]..];
             let nothing = block.len() == 5 && block[0] == 0x5b && block[1] == 0x61 && block[4] == 0x56;
             let only = self.plan.len() == plan_from + 1 && self.fixups.len() == fixups_from + 1;
-            if nothing && only && (bound.is_some() || (leads && j != depth)) {
+            if nothing && only && !self.opt.cascade && (bound.is_some() || (leads && j != depth)) {
                 self.code.truncate(targets[j]);
                 self.plan.truncate(plan_from);
                 self.fixups.truncate(fixups_from);
@@ -3193,6 +3257,7 @@ impl<'a> Emitter<'a> {
         // default. Put that (longest) case first and fall through shorter
         // suffixes. Every path still starts at its own JUMPDEST.
         let mut folded = false;
+        let mut strided = false;
         if self.opt.cascade && falls && first.is_none() && !direct.contains(&true)
             && self.placed.len() == placed + sides.len() && join.costs.len() == costs + sides.len()
             && metadata(self) == before
@@ -3201,16 +3266,46 @@ impl<'a> Emitter<'a> {
                 self.fixups.truncate(fix);
                 self.code.truncate(targets[0]);
                 self.placed.truncate(placed);
+                let mut arms = arms;
+                if found + 33 <= base_at - 2 && self.code[base_at - 2] == 0x1a && shift_wit.len() >= 3 {
+                    let extract = &self.code[found + 33..base_at - 2];
+                    if let Some((padded, r, a, m)) = stride_layout(self.low, &switch, &arms, extract) {
+                        let n = shift_wit.len();
+                        if shift_wit[n-2..] == [switch.sel, switch.sel] && matches!(self.low.ops[switch.sel as usize], LOp::And(s,_) if s == shift_wit[n-3]) {
+                            let mut dispatch = vec![extract[0] - 1, 0x60, a, 0x1c, 0x60, m, 0x16];
+                            dispatch.extend_from_slice(&extract[7..]);
+                            dispatch.extend_from_slice(&self.code[base_at - 1..]);
+                            self.code.truncate(found);
+                            self.code.extend(dispatch);
+                            jump_at -= 34;
+                            base_at -= 34;
+                            self.steps = switch_steps - 2;
+                            self.wit.extend_from_slice(&shift_wit[..n-3]);
+                            self.wit.extend([r, switch.sel]);
+                            self.cut(&format!("WAYS {} {}", self.position[switch.sel as usize], self.position[switch.links[0].0]));
+                            self.plan.swap_remove(plan - 1);
+                            arms = padded;
+                            strided = true;
+                        }
+                    }
+                }
+                // The empty suffix can enter the join itself.
+                let shared = arms[0].is_empty();
                 for j in (0..=depth).rev() {
                     targets[j] = self.code.len();
                     self.labels[labels[j]] = self.base + targets[j];
                     self.placed.push((labels[j], targets[j]));
-                    self.code.push(0x5b);
+                    if shared {
+                        let seg = &mut self.plan[plan + 2*j + 1];
+                        let (n, wit) = seg[4..].split_once(" : ").unwrap();
+                        *seg = format!("SEG {} : {wit}", n.parse::<usize>().unwrap() - 1);
+                    }
+                    if !shared || j > 0 { self.code.push(0x5b); }
                     self.code.extend(&arms[j]);
-                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 };
+                    most[j] = most[j] + j as u32 - if j < depth { 11 } else { 0 } - shared as u32 - 6 * strided as u32;
                     join.costs[costs + j] = most[j];
                 }
-                self.code[base_at + 2] = 0x01;
+                self.code[base_at + 2] = if strided { 0x03 } else { 0x01 };
                 folded = true;
             }
         }
@@ -3236,6 +3331,11 @@ impl<'a> Emitter<'a> {
                 }
             };
             self.fixups.push((base_at, base));
+            self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
+            return Ok(());
+        }
+        if strided {
+            self.fixups.push((base_at, labels[0]));
             self.plan.push(format!("JOIN {}", self.position[switch.links[0].0]));
             return Ok(());
         }
@@ -3648,7 +3748,12 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         let helper = if opt.hot && body.ops.len() <= 96 {
             Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(5), max_swap: opt.max_swap.max(6), ..*opt }
         } else { *opt };
-        let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, memory);
+        // Sibling leaf frames never coexist. Reuse the low scratch window
+        // for their streamed outputs and advertise the entire clobber range.
+        let local_feed = opt.cascade && opt.array_base == 0 && opt.rom_scratch == 0
+            && body.loops.is_empty() && lens.is_empty() && !apart_hashes(body, &[], true).is_empty();
+        let start = if local_feed { 0 } else { memory };
+        let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, start);
         let mut built = layout(&helper).map_err(|why| format!("function {number}: {why}"))?;
         if opt.hot && body.loops.is_empty() && body.ops.len() <= 96 {
             for pressure in [true, false] {
@@ -3663,10 +3768,10 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
             }
         }
         // What it may write: where it and what it calls hash, and its tables.
-        let mut writes = vec![(0, 32 * body.scratch()), (memory, built.memory_end)];
+        let mut writes = vec![(0, 32 * body.scratch()), (start, built.memory_end)];
         if opt.rom_scratch != 0 { writes.push((opt.rom_scratch, opt.rom_scratch + 32)); }
         writes.extend(body.loops.iter().zip(&inside.number).filter(|(lp, _)| lp.count.is_none()).flat_map(|(_, n)| functions.get(n).map(|f| f.writes.clone()).unwrap_or_default()));
-        memory = built.memory_end;
+        memory = memory.max(built.memory_end);
         notes.extend(built.notes.iter().map(|note| format!("function {number} {note}")));
         functions.insert(number, Function { args, results: if lens.is_empty() { body.outputs.len() } else { 0 }, built, into: lens, writes });
     }
@@ -4175,12 +4280,45 @@ fn reduce_offsets(low: &Lowered, places: &Places, order: &[usize], region: &[usi
     }
 }
 
+/// Stage the common leading slices of the first hashes of sibling
+/// cases. Only literal and frame inputs dominate every branch. Other
+/// writes (including overlapping tails) are tracked by Builder::held.
+fn switch_prefix(b: &mut Builder, switch: &Switch, order: &[usize], region: &[usize], ops: &mut Vec<Op>) {
+    let mut rows = Vec::new();
+    for side in switch.links.iter().map(|l| l.2).chain([switch.default]) {
+        if let Some(&id) = order.iter().find(|&&id| region[id] == side && b.writes(id)) {
+            let LOp::HashOf(parts) = b.low.ops[id] else { return };
+            rows.push(parts);
+        }
+    }
+    if rows.len() < 2 { return; }
+    let (words, cuts) = (rows[0].words(), rows[0].cuts());
+    let (start, at) = window(&cuts);
+    if start != 0 || rows.iter().any(|row| row.cuts() != cuts) { return; }
+    let here = region[switch.links[0].0];
+    let mut held = b.held.remove(&here).unwrap_or_default();
+    for (i, &(from, len)) in cuts.iter().enumerate() {
+        let word = words[i];
+        if from != 0 || len == 0 || !matches!(b.low.ops[word as usize], LOp::Num(_) | LOp::Var(_))
+            || rows.iter().any(|row| row.words()[i] != word) { break; }
+        let to = at[i];
+        held.resize(held.len().max(to + 32), None);
+        if (0..len).all(|j| held[to + j as usize] == Some((word, j))) { continue; }
+        b.emit(ops, &[word], false, false, None, 0x52, 3, Some(U256::from(to)));
+        for j in 0..32 { held[to + j] = Some((word, j as u8)); }
+    }
+    b.held.insert(here, held);
+}
+
 /// The stack operations of each operation of `region`, in the order they
 /// run, its branches' sides first. A side starts with what the bytes hashes
 /// take held before the branch, and after it they hold what neither side
 /// changed.
-fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, which: usize, ops: &mut Vec<Vec<Op>>) {
+#[allow(clippy::too_many_arguments)]
+fn build_ops(switches: &HashMap<usize, Switch>, b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], arms: &HashMap<usize, (usize, usize)>, which: usize, ops: &mut Vec<Vec<Op>>) {
     for &id in order.iter().filter(|&&id| region[id] == which) {
+        let mut made = Vec::new();
+        if let Some(sw) = switches.get(&id) { switch_prefix(b, sw, order, region, &mut made); }
         if let Some(&(taken, other)) = arms.get(&id) {
             let before = b.held.get(&which).cloned();
             for side in [other, taken] {
@@ -4188,7 +4326,7 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
                     Some(held) => b.held.insert(side, held.clone()),
                     None => b.held.remove(&side),
                 };
-                build_ops(b, low, order, region, arms, side, ops);
+                build_ops(switches, b, low, order, region, arms, side, ops);
             }
             if let Some(before) = before {
                 let same = |side: usize, k: usize| b.held.get(&side).and_then(|held| held.get(k)) == Some(&before[k]);
@@ -4196,7 +4334,6 @@ fn build_ops(b: &mut Builder, low: &Lowered, order: &[usize], region: &[usize], 
                 b.held.insert(which, kept);
             }
         }
-        let mut made = Vec::new();
         // A branch's test that is a word of the call as it is, read by
         // nothing before, is loaded for the branch (`fork`).
         if let LOp::Ite(c, ..) = low.ops[id] {
@@ -4240,7 +4377,7 @@ fn before_exchange(low: &Lowered, order: &[usize], groups: &[Vec<usize>], arms: 
 /// another is to hold coming first as `hash_of` put it. The checker has
 /// no rule for this: its memory is the writes made, in the order they
 /// are made.
-fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops: &mut [Vec<Op>]) {
+fn stores_early(cascade: bool, b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops: &mut [Vec<Op>]) {
     for (at, &hash) in mine.iter().enumerate() {
         let Some(&(first, count)) = b.stores.get(&hash) else { continue };
         // A hash with memory of its own: only what may write there holds
@@ -4250,11 +4387,16 @@ fn stores_early(b: &Builder, mine: &[usize], stays: &dyn Fn(usize) -> bool, ops:
             Some(span) => b.writes_in(mine[k], span),
             None => b.writes(mine[k]),
         };
-        let floor = (0..at).rev().find(|&k| stays(mine[k]) || holds(k)).map_or(0, |k| k + 1);
+        // Only a dedicated stream in a call-free frame may span a branch.
+        let stream = cascade && own.is_some() && b.low.loops.is_empty();
+        let floor = (0..at).rev().find(|&k| (stays(mine[k]) && !stream) || holds(k)).map_or(0, |k| k + 1);
         let made = |v: u32| mine[..at].iter().position(|&id| id == v as usize).map_or(0, |k| k + 1);
         let (mut place, mut go, mut stay) = (floor, Vec::new(), Vec::new());
         for op in ops[hash].drain(first..first + count).collect::<Vec<Op>>() {
             place = op.values().map(made).fold(place, usize::max);
+            if stream {
+                while place < at && matches!(b.low.ops[mine[place]], LOp::Ite(..)) { place += 1; }
+            }
             if place < at && stay.is_empty() {
                 go.push((place, op));
             } else {
@@ -4930,7 +5072,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let mut feeds = feeds;
     if turn.is_none() {
         let taken: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
-        feeds.extend(apart_hashes(low, &taken));
+        feeds.extend(apart_hashes(low, &taken, opt.cascade));
         feeds.sort_by_key(|fed| fed.hash);
     }
     let fed: Vec<usize> = feeds.iter().map(|fed| fed.hash).collect();
@@ -5109,8 +5251,6 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         b.held.insert(0, held);
     }
     let mut ops: Vec<Vec<Op>> = vec![Vec::new(); n];
-    build_ops(&mut b, low, &order, &region, &arms, 0, &mut ops);
-    if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
     // The tests of a chain laid out as a jump by a table are not computed.
     let (switches, chained, tests) = match variant.ways {
         true => find_switches(low, &region, &arms, &b.uses),
@@ -5119,6 +5259,9 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     if variant.ways && switches.is_empty() {
         return Err("no chain of tests of one node of few values".into());
     }
+    let empty = HashMap::new();
+    build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops);
+    if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
     tests.iter().for_each(|&test| ops[test].clear());
     // A stop that is the ISZERO of a test and that nothing reads is, as a
     // choice of numbers nothing reads, a word the branches that leave
@@ -5137,7 +5280,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     for which in regions {
         let mine: Vec<usize> = order.iter().copied().filter(|&id| region[id] == which).collect();
         let stays = |id: usize| matches!(low.ops[id], LOp::Ite(..)) || low.requires.iter().any(|&(node, _)| node as usize == id) || asks.values().flatten().any(|ask| ask.1 as usize == id);
-        stores_early(&b, &mine, &stays, &mut ops);
+        stores_early(opt.cascade, &b, &mine, &stays, &mut ops);
     }
     if opt.cascade && variant.together && !variant.shared && !variant.ways && low.requires.is_empty() && low.stop_at.is_none() && low.loops.is_empty() {
         before_exchange(low, &order, &groups, &arms, &region, &mut ops);
@@ -5433,7 +5576,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
             let turn: Vec<usize> = (0..nb as usize).collect();
             if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
-            stores_early(&tried, &turn, &|_| false, &mut made);
+            stores_early(false, &tried, &turn, &|_| false, &mut made);
             ops = made.into_iter().flatten().collect();
             let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
             if found == seeds.len() {
@@ -5802,6 +5945,35 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stride_needs_a_matching_shift_and_ordered_cases() {
+        let graph = crate::graph::FGraph::over(U256::from(17));
+        let mut low = crate::lower::lower(&graph, &[], None, false);
+        low.ops = vec![LOp::Var(0), LOp::Num(U256::from(8)), LOp::ShrBy(1, 0),
+            LOp::Num(U256::from(3)), LOp::And(2, 3), LOp::Num(U256::from(6)), LOp::ShrBy(5, 0)];
+        let mut sw = Switch { sel: 4, links: vec![(0,0,0), (0,1,0), (0,2,0)],
+            default: 0, table: 0, before: vec![] };
+        let arms = [vec![], vec![0x60, 2], vec![0x60, 1, 1], vec![0x60, 3]];
+        let extract = [0x81, 0x60, 8, 0x1c, 0x60, 3, 0x16];
+        let (steps, witness, shift, mask) = stride_layout(&low, &sw, &arms, &extract).unwrap();
+        assert_eq!((witness, shift, mask), (6, 6, 12));
+        assert!(steps[1..].iter().all(|s| s.len() == 3));
+        sw.links.swap(0, 1);
+        assert!(stride_layout(&low, &sw, &arms, &extract).is_none());
+        sw.links.swap(0, 1);
+        low.ops.pop();
+        assert!(stride_layout(&low, &sw, &arms, &extract).is_none());
+    }
+
+    #[test]
+    fn stride_padding_changes_only_the_width_of_a_push() {
+        assert_eq!(pad_step(&[0x5f,0x60,7,0x52], 6), Some(vec![0x5f,0x62,0,0,7,0x52]));
+        assert_eq!(pad_step(&[0x5f], 2), None);
+        assert_eq!(pad_step(&[0x60,7], 1), None);
+        assert_eq!(pad_step(&[0x60,7], 34), None);
+        assert_eq!(pad_step(&[0x61,0x60], 4), None);
+    }
 
     #[test]
     fn cascading_preserves_each_witness_and_counts_fallthrough_destinations() {

@@ -76,6 +76,9 @@
 //! removes masks implied by numeric bounds. --lazy-mod 1 delays in-range
 //! modular operations. --pin 1 tries stack reuse of wide literals.
 //! --cascade 1 shares compatible hash prefixes and switch tails.
+//! With --hot 1 it also explores larger fixed array loops. To expand
+//! shared frames, feed the IDs from cascade-plan <plan> <hex> <limit>
+//! to the Lean reader (reify_plan%) before the final layout.
 //! --align-turns 1 tries local leaf-loop permutations even with --shapes 0.
 //! --fuse-count 1 shares a descending index with the backedge counter.
 //! --deep-operands 1 retries failed operand placement with spill headroom
@@ -845,7 +848,7 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut unrolled = None;
     if share.simplify && source.graph.loops.len() == 1 && source.graph.has_arrays() {
         let mut flat = read_graph(path);
-        if let Some((n, proof)) = adder::simplify::unroll(&mut flat) {
+        if let Some((n, proof)) = adder::simplify::unroll_fixed(&mut flat, opt.cascade && opt.hot) {
             unrolled = Some((flat, n, proof));
         }
     }
@@ -939,7 +942,16 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
                         b.graph.nodes.iter().any(|op| matches!(op, adder::graph::FNode::Reserve(..))))
                         && new.loops_at.is_empty() && new.linked().len() <= built.linked().len()
                         && new.gas < built.gas;
-                    if removes_copy || new.improves_fixed(&built, n) {
+                    // With an exact trip count there is no reason to use
+                    // the hot mode's estimated number of turns. Charge
+                    // deployment for every byte of the linked candidate.
+                    let spend = opt.cascade && opt.hot && built.loops_at.len() == 1
+                        && new.loops_at.is_empty() && new.trace.is_empty() && built.trace.is_empty()
+                        && new.linked().len() <= pack::CODE_LIMIT
+                        && cost(new.gas, new.linked().len(), opt.runs)
+                            < cost(built.gas + u64::from(n - 1) * u64::from(built.loops_at[0].1),
+                                built.linked().len(), opt.runs);
+                    if spend || removes_copy || new.improves_fixed(&built, n) {
                         (built, lowered) = (new, words);
                         std::fs::write(&sidecar, proof).expect("write");
                     }
@@ -1237,6 +1249,12 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
+        Some("cascade-plan") => {
+            let plan = std::fs::read_to_string(&args[2]).expect("read plan");
+            let size = from_hex(&std::fs::read_to_string(&args[3]).expect("read hex")).len();
+            let chosen = frame_plan::cascade(&plan, size, count(4).min(pack::CODE_LIMIT)).expect("frame plan");
+            println!("{}", chosen.iter().map(usize::to_string).collect::<Vec<_>>().join(" "));
+        }
         Some("frame-plan") => {
             let opt = options(&args[5..]);
             assert!(opt.hot, "frame planning requires --hot 1");

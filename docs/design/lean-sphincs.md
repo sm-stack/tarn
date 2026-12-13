@@ -1,16 +1,19 @@
-# Finalized leanSPHINCS on Adder (f-1)
+# Finalized leanSPHINCS on Adder
 
 | Runtime | Bytes | key0_0 direct | key0_0 warm | KAT direct | KAT warm | Mean direct on 711 calls |
 |---|---:|---:|---:|---:|---:|---:|
 | Upstream `164608f` | 11,582 | 81,822 | 82,507 | 81,770 | 82,455 | 60,039 |
 | PR #69 handrolled v4 | 23,198 | 70,681 | **71,366** | 70,668 | 71,353 | 34,420 |
-| Adder, same final graph with `--cascade 0` | 7,436 | 96,016 | 96,701 | 96,068 | 96,753 | — |
-| Adder, `--cascade 1`, full `Runs` | **5,607** | **78,067** | **78,752** | **78,058** | **78,743** | 79,316 |
+| Adder f-1 with `--cascade 0` | 7,436 | 96,016 | 96,701 | 96,068 | 96,753 | — |
+| Adder f-1, full `Runs` | 5,607 | 78,067 | 78,752 | 78,058 | 78,743 | 79,316 |
+| Adder f-1b, full `Runs` | **22,658** | **70,637** | **71,322** | **70,624** | **71,309** | 72,543 |
 
-**The 71,366 warm target remains open.** On the upstream key, Adder saves
-3,755 gas against upstream and costs 7,386 more than handrolled. The final
-compiler switch saves 17,949 gas and 1,829 bytes on the same graph. The
-proved runtime leaves 18,969 bytes under the 24,576 byte EIP-170 limit.
+**Adder beats the 71,366 warm bar by 44 gas** on `key0_0`. The same
+margin holds for KAT and for both direct calls. The new runtime saves
+7,430 gas on the upstream key against f-1 and 11,185 against upstream.
+It is 540 bytes smaller than handrolled and leaves 1,918 bytes under
+EIP-170. The 70,000 warm stretch goal remains 1,322 gas away.
+
 All entries are measurements. The mean includes malformed inputs and
 cryptographic failures. Adder evaluates all three layers even on a bad
 digit sum, making many rejected signatures considerably more expensive.
@@ -34,8 +37,10 @@ Direct measurements are revm Osaka execution in the target frame.
 The common interface is `ILeanSphincs.verify` (`0xf2fd7e98`). On KAT the
 PR also returns the ERC-7913 magic value for `0x024ad318` at 70,759 direct
 and 71,447 warm. Adder implements only the common interface. The ERC-7913
-probe reverts with empty bytes at 55 direct gas. This difference is outside
+probe reverts with empty bytes at 73 direct gas in f-1b and 55 in f-1. This difference is outside
 the common-interface corpus.
+
+## f-1 baseline (e26870d)
 
 ### Source and differential tests
 
@@ -80,7 +85,7 @@ upstream loops that flip every bit of the four static words, a bit of
 every signature byte and every counter bit. The separate pure Solidity
 digit-sum self-test is excluded.
 
-## How execution changed
+### How execution changed
 
 `Adder.Read.uptoForm` now accepts an explicit specialization limit.
 The default remains eight. The port requests 16 and proves the walk's
@@ -180,7 +185,7 @@ would leave 2,213 gas elsewhere.
 The three chain intervals include checksum and setup after the digest
 and end at the last chain hash. They explain 80.4% of the measured gap.
 
-## Proof and audit
+### Proof and audit
 
 The specialized source theorem is `Finalized.verify.upto.outcome`.
 `GenU.lean` gives that theorem and the exported kernel to `Adder.Gen`.
@@ -228,7 +233,7 @@ security, Keccak implementation correctness, gas bounds, gas sufficiency,
 deployment or behavior of a surrounding account. The corpus does not
 establish equality on all malformed ABI combinations or value transfers.
 
-## Reproduction in the held-out workspace
+### Reproduction in the f-1 workspace
 
 Run from the repository root in Bash with the private snapshots and
 drivers present. The watch log is `/tmp/adder-dx/f1/runs.txt`. The
@@ -330,3 +335,321 @@ error during editing. Differential testing also rejected the intermediate
 the clean compiler rebuild are the inputs to the reported results.
 `Lang.lean`, `Plain.lean`, `Evm.lean` and `Check.lean` have no changes
 from `d66c44c`.
+
+## f-1b — Inline the hash producers under a byte budget
+
+Two early monolithic Lean attempts hit the process watchdog. `link` stopped
+at 6,773 MiB after 62.0 s and `proof` at 6,676 MiB after 20.4 s. I stopped
+the slow combined lower check at 468.0 s and 4,984 MiB to split it further.
+I also stopped the unsplit dispatch proof at 348.7 s and 5,153 MiB once
+the same proof with 36 separate dispatch lemmas had checked in 6.2 s.
+All four exited 143. The process threshold stayed at 6,656 MiB with an
+8,000 MiB group limit. The watcher also counted simultaneous jobs.
+
+### Source and compiler
+
+`cmp ../Final.lean Final.lean` succeeds in the f-1b directory. The SHA-256
+of both source files is
+`8761c1591408b11ca18f02ea464629f6d14476f1869c970f4cdff3737bb7e584`.
+The f-1 input already names 16 FORS calls and 36 walk calls and spells
+out the fixed path levels. The shared `walk` still uses `iterate`. No
+calls, levels, sharing annotations or selectors changed in the port.
+All savings below come from compiler passes. No pass tests a signature
+parameter, source name or verifier address.
+
+* `adder cascade-plan` reads the previous linked plan and runtime. It
+  considers repeated frames that transfer their outputs directly into
+  hash memory, including frames with branches and nested calls. It charges
+  extra copies by frame span, including growth of expanded children.
+  `reify_plan%` resolves the selected IDs against the original export
+  before rereading the source. Here IDs 0 and 2 expand the FORS and walk
+  helpers. The layer code stays shared. The estimate guides selection.
+  The linked byte count under `--hot 1` enforces EIP-170.
+* In a call-free frame, stream completed branch and hash results into
+  dedicated wide hash inputs in slice order. Stage common initial stores
+  of the switch arms before dispatch. At joins retain a held byte only
+  if both sides preserve it. Reuse low scratch in sibling leaf frames
+  and include the full write interval in the call check.
+* For consecutive bounded cases with matching suffixes, pad unequal
+  steps to a power-of-two stride by widening existing nonzero-width
+  PUSH instructions. Enter the empty suffix at the join. Where a matching
+  shift is available, compute the displacement as
+  `(x >> (b - d)) & (m << d)` and subtract it from the base. This equals
+  `((x >> b) & m) << d`. The checker verifies the common operand, literal
+  shifts, mask, all targets and every suffix. Unsupported layouts keep
+  BYTE dispatch. Here 35 of 36 sites use the stride and one retains BYTE.
+* `Adder.PrefixMul` combines a constant high tag and a shifted masked
+  index in one multiplication for short high-byte hash slices. An extra
+  bit at position 128 supplies the tag. The proof bounds the low cross
+  term below the slice, discards overflow, and checks exactly where
+  masks and shifts can ignore the marker. The reference expansion is
+  separately linked to the port. Applying the pass to every scalar
+  frame exports the same graph as the decomposed proof.
+* With simplification, `--hot 1 --cascade 1` also explores single fixed
+  array loops up to 64 turns and 512 estimated nodes, with bounded
+  constant-store forwarding. It compares linked size and exact trip
+  cost with deployment charged at 200 gas/byte. The default limit stays
+  four. The f-1 input uses bounded scalar specialization, so the wider
+  array search gets **zero** credit for this result.
+
+### Measured progression
+
+These are cumulative development builds. Inlining, prefix reuse and
+streaming first measured together. The rows do not isolate them from
+one another. Each passed the 696-input comparison. Only the final row
+is the new release candidate.
+
+| Frozen output | Change | Bytes | key direct | key warm | Δ warm | KAT direct | KAT warm |
+|---|---|---:|---:|---:|---:|---:|---:|
+| packed | f-1 | 5,607 | 78,067 | 78,752 | — | 78,058 | 78,743 |
+| x4 | Expand, stream and reuse prefixes, folding off | 23,261 | 72,243 | 72,928 | −5,824 | 72,230 | 72,915 |
+| x5 | Fold constants | 23,328 | 72,016 | 72,701 | −227 | 72,003 | 72,688 |
+| s7 | Stride dispatch and shared empty suffix | 23,712 | 71,278 | 71,963 | −738 | 71,265 | 71,950 |
+| mul | Fuse high tags | 22,752 | 70,878 | 71,563 | −400 | 70,865 | 71,550 |
+| fused | Share marker with index tests | 22,674 | 70,735 | 71,420 | −143 | 70,722 | 71,407 |
+| low / final / release | Reuse low scratch | 22,658 | 70,637 | 71,322 | −98 | 70,624 | 71,309 |
+
+| key0_0, direct | PR #69 | f-1 | f-1b | f-1b minus PR |
+|---|---:|---:|---:|---:|
+| Compute | 46,855 | 47,812 | 46,852 | −3 |
+| Needed copies | 18,817 | 19,889 | 18,480 | −337 |
+| Other copies | 577 | 2,654 | 783 | +206 |
+| Branches and loops | 4,360 | 4,544 | 4,330 | −30 |
+| Calls | 72 | 3,168 | 192 | +120 |
+| **Total** | **70,681** | **78,067** | **70,637** | **−44** |
+
+| key0_0 hash intervals | PR #69 | f-1 | f-1b | f-1b minus PR |
+|---|---:|---:|---:|---:|
+| Through first digest | 473 | 488 | 467 | −6 |
+| Through FORS key | 21,364 | 22,553 | 21,053 | −311 |
+| Three layer digests | 484 | 477 | 475 | −9 |
+| Three sets of chains | 44,257 | 50,198 | 44,372 | +115 |
+| Three leaf hashes and setup | 531 | 564 | 525 | −6 |
+| Three authentication paths | 3,520 | 3,705 | 3,663 | +143 |
+| After last hash | 52 | 82 | 82 | +30 |
+
+The split and hash intervals partition the same execution. In `prof`,
+JUMP fell from 382 to 125 and BYTE from 108 to 3. JUMPI stayed at 196.
+Push gas fell from 18,407 to 16,569, stack shuffling from 5,546 to
+3,333, control from 6,302 to 3,883 and memory from 4,926 to 4,459.
+The 812 Keccaks still cost 35,664 gas.
+
+### Differential results and limits
+
+All 75 Foundry signature tests passed. Both references agree with
+Adder on the 711 distinct common cases including ten reverts.
+The extra `short.cd` reverts empty upstream (274 gas) and on Adder
+(230 gas), while PR #69 returns a zero word (278 gas). Thus agreement
+is **712/712 upstream and 711/712 handrolled**. ERC-7913 remains outside
+the port. The 44-gas win on the two positive vectors does not extend
+to the rejection-heavy corpus. Adder still evaluates all three layers.
+
+| Reference on 711 calls | Its mean | Adder mean | Adder dearer | Largest loss | Adder cheaper | Largest saving |
+|---|---:|---:|---:|---:|---:|---:|
+| Upstream | 60,039 | 72,543 | 442 | 44,130 | 269 | 81,513 |
+| Handrolled | 34,420 | 72,543 | 528 | 69,923 | 183 | 66 |
+
+### Reproduce f-1b
+
+Run from the repository root with the private f-1 and f-1b workspaces
+and the watcher. `front.sh` uses the frame plan in `Expand.lean` and
+checks the source through `Link`. `Auto.lean` exports the all-frame pass.
+`m.sh` runs `compile.sh` with the options expanded below and measures
+both positives. The earlier outputs are frozen snapshots of development
+compilers, so use their hex files for the progression table.
+
+```bash
+export R="$PWD" H="$PWD/.context/heldout/lean-sphincs/f1b" D=/tmp/adder-dx/f1b
+export W="$D/watch.pl" A="$R/target/release/adder" V="$R/target/release/evmrun"
+export LEAN_NUM_THREADS=2 CHECK_JOBS=2 RERUN_JOBS=4
+perl "$W" endTest make test
+perl "$W" endBuild make build
+perl "$W" warmLean make lean
+cd "$H"
+source ./env
+cmp ../Final.lean Final.lean
+shasum -a 256 ../Final.lean Final.lean
+watch planRelease "$A" cascade-plan out/packed.plan out/packed.hex 24576
+bash front.sh
+bash runfiles.sh Lit Checked Proof
+watch auto "$L" -s 65536 --run Auto.lean
+cmp "$D/auto.log" out/m.graph
+cmp "$D/checkexport.log" out/m.graph
+bash m.sh release
+# Expanded compiler invocation inside m.sh and compile.sh
+# "$A" lean out/m.graph out release --beam 2 --moves 3 --swap 3 --again 0 --shapes 0 \
+#   --beam 1 --swap 6 --moves 5 --cascade 1 --runs 10000 --hot 1 --turn-jumps 1
+for ext in hex ir facts plan; do
+  cmp out/low.$ext out/final.$ext
+  cmp out/final.$ext out/release.$ext
+done
+watch directCompare bash compare.sh up hr packed final
+watch warmCompare bash warm.sh up hr packed final
+watch historyDirect bash compare.sh x4 x5 s7 mul fused low
+watch historyWarm bash warm.sh x4 x5 s7 mul fused low
+watch releaseUp "$V" diff meter/inputs/up.hex out/release.hex 0 0 in:extended.txt each
+watch releaseHr "$V" diff meter/inputs/hr.hex out/release.hex 0 0 in:extended.txt each
+for n in up hr release; do
+  watch "short$n" "$V" call "meter/inputs/$n.hex" "$(cat short.cd)"
+done
+watch erc "$V" call out/final.hex "$(cat meter/inputs/erc.cd)"
+watch stretchesRelease "$V" stretches out/release.hex "$(cat meter/inputs/key.cd)" KECCAK256 1 178 179 379 380 385 386 586 587 592 593 793 794 812
+ruby suite.rb
+cmp out/release.hex suite/inputs/low.hex
+watch vectors forge test --root suite --offline --match-test '^test_python_' -j 2
+```
+
+`compare.sh` runs `evmrun call` twice, `diff` on `cases.txt` and
+`prof` and `split` on the key. `warm.sh` runs `forge test --offline -vv`
+in the meter directory. To check the independent fixed-loop example,
+`Wide.lean` fills 16 slots with the input plus the index, then returns
+the first and last. Adder shrank it from 93 to 20 bytes and from 1,113 to
+48 direct gas on 100/100 matching calls. `WideCert.runs` uses only
+`[propext, Quot.sound]`. Changing the index literal 15 to 14 made the
+kernel reject `flatOutcome`.
+
+```bash
+watch wide "$L" -o Wide.olean Wide.lean
+watch widegraph "$L" --run WideGen.lean
+watch widebase "$A" lean "$D/widegraph.log" out widebase --hot 1 --cascade 0 --runs 10000 --again 0 --shapes 0
+watch widebuild "$A" lean "$D/widegraph.log" out wide --hot 1 --cascade 1 --runs 10000 --again 0 --shapes 0
+watch widecmp "$V" diff out/widebase.hex out/wide.hex 1 100
+watch widegen "$L" --run WideGen.lean structured WideCert out/wide.{hex,facts,plan,low} WideCert.lean
+echo '#print axioms WideCert.runs' >> WideCert.lean
+watch wideprove "$L" -s 65536 WideCert.lean
+! watch wideBad "$L" WideBad.lean
+```
+
+### Certificate and tamper reproduction
+
+The private harness splits source equality at frame boundaries and checks
+the expanded node order separately. The certificate generator produced
+4,030 occurrences of `decide +kernel` on 4,025 lines. To fit the memory budget,
+`resplit.rb` replays the module split, interns common tails of literal
+memory lists, factors each switch into a separate lemma and uses the
+already checked `seq1` for one source body equality. The 13 certificate
+modules contain 4,029 occurrences on 4,024 lines. The
+generator and file split are outside the trust boundary. Lean checks
+the declarations and their composition.
+
+```bash
+watch regen "$L" -s 65536 --run GenU.lean structured Cert out/final.{hex,ir,facts,plan} Reproduced.lean
+cmp Cert.lean Reproduced.lean
+ruby resplit.rb
+bash runfiles.sh Base TablesA ApplyA BStates States BChecks TablesB ApplyB Rest
+bash runfiles.sh UpperA UpperB UpperC EndProof Card
+ruby audit.rb release
+grep -c 'decide +kernel' Cert.lean
+grep -oF 'decide +kernel' Cert.lean | wc -l
+cat {Base,TablesA,ApplyA,BStates,States,BChecks,TablesB,ApplyB,Rest,UpperA,UpperB,UpperC,EndProof}.lean | grep -oF 'decide +kernel' | wc -l
+watch replayFacts "$L" -s 65536 --run GenU.lean tamper-facts FactNeg Cert out/release.{hex,ir,facts} replay/FactNeg.lean
+sed -i '' 's/^import Cert$/import EndProof/' replay/FactNeg.lean
+watch replayByte "$L" -s 65536 --run GenU.lean tamper ByteNeg Cert out/release.{hex,ir,plan} replay/ByteNeg.lean
+watch replayCalls "$L" -s 65536 --run GenU.lean tamper-calls CallNeg out/release.{hex,ir,plan} replay/CallNeg.lean return argument slots
+for n in FactNeg ByteNeg CallNeg; do cmp "$n.lean" "replay/$n.lean"; done
+ruby negsplit.rb
+ruby cases.rb
+bash runfiles.sh FactNeg NegByte Neg{0..8} LimitNeg BadDispatch BadSteps BadForest BadPaths
+grep -c '= false' FactNeg.lean NegByte.lean Neg[0-8].lean Bad*.lean
+grep -c '^example : refused' Neg2.lean
+cd "$R"
+perl "$W" endCheck make check CHECK_JOBS=2 LEAN_NUM_THREADS=2
+```
+
+`audit.rb` recovers the exact 22,658 bytes from the compiled declaration's
+source literal, compares them with compiler and meter inputs, and reports
+SHA-256 `2c0222da1d8d1ec88edb7fac0dbbc9e3fbc222fe750c6bf153438ed4d51ac5c7`.
+The release rebuild also matched the plan, IR and facts byte for byte.
+
+The audit reads both `Base.lean` (used by the proof) and `Cert.lean`
+(before splitting) and also compares the Foundry suite input. The port,
+reference snapshots, split certificates, mutants and meter are held out
+locally. The repository contains the general compiler, proofs of the
+new rules and their regression tests.
+
+### What the checks establish
+
+The source link checks that expanding the chosen frames preserves the
+Lean port. The optimization proof compares the tagged product with its
+reference expansion on the bytes that enter a hash. On the bytecode
+side, the new `cway` case in `Check.lean` recognizes a scaled selector.
+Without this rule, the checker cannot relate the earlier right shift and
+larger mask in the emitted AND to the original selector. `Sound.lean`
+proves the equality bit by bit. `Frame.lean` proves this step preserves
+memory. The existing destination and path checks still apply to each case.
+`make lean` prints only `[propext, Quot.sound]` for both `cway_next` and
+`PrefixMul.run_den`. Eight stride and six tag negatives in `FactsTest.lean`
+cover changed operands, masks, shifts, node order, stack order, witnesses,
+tag alignment and slice length, alongside positive controls.
+
+The execution statement is relative to Adder's EVM semantics and the
+same abstract hash on both sides. It does not establish the cryptographic
+security of the scheme, correctness of Keccak, equivalence to either
+Solidity implementation on untested inputs, gas bounds, or deployment
+behavior. The byte budget applies to the linked runtime. The early
+`x1`, `x2` and `x3` attempts were refused at 215,533, 91,878 and
+91,878 bytes. There is no execution gas result for those attempts.
+
+### Watched release checks
+
+The successful `make test` passed 175 Rust tests in 17.7 s (930 MiB
+process, 1,633 MiB group). `make check CHECK_JOBS=2 LEAN_NUM_THREADS=2`
+passed all six suites and four examples in 185.1 s (2,368 MiB process,
+5,092 MiB group). The check used a warm build of `formal` and several
+packages. The separate `make lean` took 29.0 s. The separate `lake build`
+runs in `tests/{array,control,do,straight}/formal` and
+`examples/math/formal` took 37.0, 19.4, 48.0, 17.3 and 24.0 s respectively.
+The new code generation requires explicit cascade or source pass selection.
+Default output policy stays unchanged, so the conditional `make rerun`
+was skipped.
+
+Development failures included intermediate build errors, bad proof
+imports, a wrong sidecar for the unroll proof and failing tests for
+the larger unroll limit. The test graph uses hexadecimal counts, and
+the wider pass needed a correspondingly larger forwarding limit.
+The final release build took 1.6 s, compiling the verifier took 24.2 s,
+regenerating its certificate took 19.2 s and the Foundry signature suite
+took 20.5 s. Times come from `/tmp/adder-dx/f1b/runs.txt`, excluding
+queue time.
+
+`Card.lean` checked the following statement with **only
+`[propext, Quot.sound]`**.
+
+```lean
+theorem verified : ∀ (cd : Call), Runs cd runtime (Outcome.of (leanSphincs cd))
+```
+
+| Successful checks | Sum of watched seconds | Peak single process and job group, MiB |
+|---|---:|---:|
+| Source link, Final through Proof | 117.0 | 5,749 |
+| 13 certificate modules, Base through EndProof | 1,084.8 | 5,742 |
+| Universal theorem, Card | 0.7 | 1,359 |
+| Artifact negatives | 494.0 | 2,687 |
+| Two reader limits, LimitNeg | 1.0 | 1,305 |
+
+These are sums of the successful module runs in the reproduction commands.
+Some ran concurrently. Across all attempts the peak was 6,773 MiB for
+one process and its job group, and 7,005 MiB across simultaneous watched
+jobs. The maximum single process on successful attempts was 6,636 MiB.
+No group limit fired.
+
+All **2,850/2,850 artifact rejection assertions** passed. There are 2,849
+scenarios because the crossed-slot join checks both alternatives.
+The first three rows use the generator's tamper suites. The last four
+change decoded instructions at the indicated positions and recheck
+the local block against its witness. They do not require 2,787 complete
+rebuilds. The reader limits, 14 rule negatives and independent unroll
+proof rejection are additional checks.
+
+| Negative check | Assertions passed |
+|---|---:|
+| Requirement jump and revert | 2 |
+| Calls, table operand, return, memory and joins | 10 |
+| Source refinement facts | 51 |
+| Dispatch stores, shifts, masks, table and destinations | 231 |
+| Suffix entry, constant and store width | 1,620 |
+| FORS swaps, stores and fused multiplies | 848 |
+| Authentication path swaps and stores | 88 |
+
+Relative to `e26870d`, `git diff --numstat e26870d HEAD -- formal/Adder/{Lang,Plain,Evm,Check}.lean`
+reports only 26 additions in `Check.lean`. The three core files are unchanged.

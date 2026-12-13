@@ -20,6 +20,7 @@ Not tested here: bounds into a function and back (`enter_bounds`,
 `back_bounds`) and a region read again on a path (`aread_regions`).
 -/
 import Adder.Gen
+import Adder.PrefixMul
 import Adder.ArrLoop
 import Adder.Rom
 
@@ -458,5 +459,41 @@ example : exactIs μ reverseScan (.pred 7) 5 = false := by decide +kernel
 example : exactIs μ reverseScan (.pred 7) 6 = false := by decide +kernel
 example : exactIs μ reverseScan (.pred 7) 7 = false := by decide +kernel
 #print axioms exactIs_sound
+
+-- The equivalent scaled selector uses the same operand and an earlier bit.
+abbrev scaled : Ctx :=
+  ⟨Gen.ofList [.word 0, .num 12, .op .shr [1,0], .num 15, .op .and [2,3],
+    .num 8, .op .shr [5,0], .word 32, .op .shr [5,7], .num 13, .op .shr [9,0],
+    .num 256, .op .shr [11,0], .op .and [2,11], .op .shr [5,15], .word 64],
+    16, .nil, 0, [], []⟩
+example : wayStride scaled 4 6 240 = some 4 := by decide +kernel
+example : wayStride scaled 4 6 224 = none := by decide +kernel
+example : wayStride scaled 4 8 240 = none := by decide +kernel
+example : wayStride scaled 4 10 15 = none := by decide +kernel
+example : wayStride scaled 4 12 15 = none := by decide +kernel
+example : wayStride scaled 13 6 4096 = none := by decide +kernel
+example : wayStride scaled 4 14 240 = none := by decide +kernel
+example : (cway μ scaled .and 1 ⟨0,[.lit 240,.is 6],[]⟩ [4]).isSome := by decide +kernel
+example : (cway μ scaled .and 1 ⟨0,[.is 6,.lit 240],[]⟩ [4]).isNone := by decide +kernel
+example : (cway μ scaled .and 1 ⟨0,[.lit 240,.is 6],[]⟩ [2]).isNone := by decide +kernel
+#print axioms cway_next
+
+-- Admit the fused product only for a slice entirely above its cross term.
+open PrefixMul in
+def taggedSlice (s t m n : Nat) : Bool :=
+  let env := ((Trie.nil : Trie E).put 1 0 (.op2 .or (.num 0) (.op2 .and (.arg 0) (.num m)))).put 2 1
+    (.op2 .or (.num t) (.op2 .shl (.num s) (.var 0)))
+  match part env true (.var 1) (1,n) with
+  | .op2 .mul .. => true
+  | _ => false
+
+example : taggedSlice 160 (2^224) 255 11 := by decide +kernel
+example : taggedSlice 159 (2^224) 255 11 = false := by decide +kernel
+example : taggedSlice 193 (2^224) 255 11 = false := by decide +kernel
+example : taggedSlice 160 (2^224+1) 255 11 = false := by decide +kernel
+example : taggedSlice 160 (2^256) 255 11 = false := by decide +kernel
+example : taggedSlice 160 (2^224) (2^32) 11 = false := by decide +kernel
+example : taggedSlice 160 (2^224) 255 12 = false := by decide +kernel
+#print axioms PrefixMul.run_den
 
 end Adder.Kernel.FactsTest
