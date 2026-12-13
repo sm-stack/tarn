@@ -1,45 +1,18 @@
-B
-WV 0
-WV 1
-WV 2
-WV 3
-WV 4
-WV 5
-WV 6
 U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-WV 7
-wsub 3 8
-wadd 1 9
-U 7f
-D 2 11
-slice 6 10 12 0
-U 5
-shlby 14 9
-wadd 4 15
-mstore 16 13 4
-N 0 1 2 3 17 5 6
-U 30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
-U 0
-U 2
-base 
 W 4
 W 36
+U 0
+wadd 2 3
 W 68
+U 7f
+D 5 6
+base 
+U 2
 U 5
-shlby 7 2
-wadd 3 8
-WL 0 2 0 4 5 6 2 3 2 9
-WL 0 2 1 4 5 6 2 3 2 9
-WL 0 2 2 4 5 6 2 3 2 9
-WL 0 2 3 4 5 6 2 3 2 9
-WL 0 2 4 4 5 6 2 3 2 9
-WL 0 2 5 4 5 6 2 3 2 9
-WL 0 2 6 4 5 6 2 3 2 9
-shlby 7 1
-wadd 14 17
-mload 18
+shlby 10 9
+wadd 8 11
+slice 12 4 7 1
 U 1
-shlby 7 20
-wadd 14 21
-mload 22
-O 19 23
+wadd 2 14
+slice 12 15 7 1
+O 13 16

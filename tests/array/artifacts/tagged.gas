@@ -1,6 +1,7 @@
-gas 284
+gas 222
 memory 6
 grows
-hash 57
-copy 51
-turn 104 147
+hash 38
+hash 58
+copy 32
+copy 52

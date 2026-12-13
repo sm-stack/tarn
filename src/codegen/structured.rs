@@ -404,6 +404,19 @@ impl Structured {
             && no_way_dearer(self, old)
     }
 
+    /// With one unconditional, fixed-count loop compare the actual
+    /// number of turns. In particular a pre-store need not pay off at
+    /// zero turns, and an unrolled program has no back edge at all.
+    pub fn improves_fixed(&self, old: &Self, count: u32) -> bool {
+        let exact = |s: &Self| s.gas + u64::from(count - 1) *
+            u64::from(s.loops_at.first().map_or(0, |&(_, gas)| gas));
+        count >= 2 && old.loops_at.len() == 1 && self.loops_at.len() <= 1
+            && self.trace.is_empty() && old.trace.is_empty()
+            && self.top <= old.top && self.memory_end <= old.memory_end
+            && self.linked().len() <= old.linked().len() && exact(self) <= exact(old)
+            && (exact(self) < exact(old) || self.linked().len() < old.linked().len())
+    }
+
     /// What the model says the code costs, for a check against a run:
     /// the costlier path with one turn of each loop and what of it is
     /// memory's, a turn of each loop with the place of the JUMPI that
@@ -528,6 +541,8 @@ struct LoopIds {
     /// a hash in the body that no turn changes and no store of a turn runs
     /// over. A turn then finds them in memory.
     pre: Vec<(u32, usize)>,
+    /// Literal scratch words checked at both edges by GenArr.
+    literals: Vec<(usize, U256)>,
 }
 
 impl LoopIds {
@@ -1586,6 +1601,13 @@ impl<'a> Emitter<'a> {
             entering.push(Op { req: vec![IMM], imms: vec![U256::from(offset)], commutes: false, result: Some(loaded), tail: vec![0x35], gas: 3, wit: None, places: vec![], more: vec![], call: None });
         }
         entering.extend(self.stored_before(l));
+        for &(offset, value) in &ids.literals {
+            let mut tail = push_bytes(U256::from(offset));
+            tail.push(0x52);
+            entering.push(Op { req: vec![IMM], imms: vec![value], commutes: false, result: None,
+                tail, gas: 6, wit: None, places: vec![], more: vec![], call: None });
+            self.plan.push(format!("SEED {} {offset}", self.numbers[l]));
+        }
         entering.push(self.enter(l));
         let mut at = at;
         if !self.in_body && self.opt.places > 0 && self.mem.is_empty() && at.stack.len() > 17 {
@@ -2790,7 +2812,7 @@ fn strip_frames(low: &mut Lowered) -> bool {
 /// hashes, whole or by parts, are stored from offset 32 on (`LOp::Hash`,
 /// `hash_of`); the hashes at a computed place are not laid out for one.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    if !any_op(low, &on_array) {
+    if opt.array_base == 0 && !any_op(low, &on_array) {
         return emit_whole(low, places, opt, base);
     }
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
@@ -2812,6 +2834,11 @@ pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usiz
         })
     };
     let build = |low: &Lowered, opt: &Options| {
+        if opt.pressure {
+            let mut projected = low.clone();
+            strip_frames(&mut projected);
+            return build_one(&projected, &Options { reduce: true, ..*opt });
+        }
         let start = work_done();
         let untried = super::UNTRIED.with(|f| f.get());
         let old = build_one(low, opt);
@@ -2927,7 +2954,7 @@ fn emit_arrays(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Re
     walk(low, places, &mut source);
     for line in built.plan.iter_mut() {
         let mut parts = line.splitn(3, ' ');
-        if let (Some(head @ ("LOOP" | "CALL" | "FN")), Some(number), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
+        if let (Some(head @ ("LOOP" | "CALL" | "FN" | "SEED")), Some(number), Some(rest)) = (parts.next(), parts.next(), parts.next()) {
             if let Some(to) = number.parse::<usize>().ok().and_then(|number| source.get(&number)) {
                 *line = format!("{head} {to} {rest}");
             }
@@ -3056,6 +3083,11 @@ fn part_lengths(low: &Lowered, l: u32) -> Option<Vec<u8>> {
 /// or, where the lengths of the parts they are in a hash are given, in
 /// memory at an address it finds under its arguments.
 fn emit_unit(low: &Lowered, places: &Places, opt: &Options, base: usize, function: Option<(usize, &[u8])>, functions: &BTreeMap<usize, Function>, memory: usize) -> Result<Structured, String> {
+    if opt.pressure {
+        let mut tests = HashSet::new();
+        let together = low.ops.iter().any(|op| matches!(op, LOp::Ite(c, ..) if !tests.insert(*c)));
+        return emit_shaped(low, places, opt, base, function, functions, memory, Variant { together, ..Variant::default() });
+    }
     let as_written = emit_shaped(low, places, opt, base, function, functions, memory, Variant::default());
     if !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) {
         // With no branch the order as written is the only one tried, until
@@ -4526,14 +4558,14 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let mut first: HashMap<usize, usize> = HashMap::new();
     for (l, lp) in low.loops.iter().enumerate() {
         let Some(at) = (0..n).find(|&id| matches!(low.ops[id], LOp::LoopOut(of, _) if of as usize == l)) else {
-            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![] });
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![], literals: vec![] });
             tables.push(Vec::new());
             nested.push(None);
             continue;
         };
         if lp.count.is_none() {
             // A function: its code is its own, and a call is one operation.
-            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![] });
+            loops.push(LoopIds { ops: vec![], state: vec![], out: vec![], after: vec![], ctr: 0, ctr2: 0, spent: 0, loaded: 0, moved: vec![], pre: vec![], literals: vec![] });
             tables.push(Vec::new());
             nested.push(None);
             continue;
@@ -4613,10 +4645,32 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         tables.push(placed);
         if branched {
             nested.push(Some((lp.body.clone(), inner.table_base.clone())));
-            loops.push(LoopIds { ops: vec![], state, out, after, ctr, ctr2, spent, loaded, moved: vec![], pre: vec![] });
+            loops.push(LoopIds { ops: vec![], state, out, after, ctr, ctr2, spent, loaded, moved: vec![], pre: vec![], literals: vec![] });
             continue;
         }
         nested.push(None);
+        // Every writer of a slot must agree. Other scratch users, nested
+        // loops and calls invalidate the argument. A zero-trip path must
+        // not pay for a pre-store, so require a known positive count.
+        let mut literals = Vec::new();
+        let mut slots = Vec::new();
+        if opt.pressure && opt.array_base > 0 && lp.body.loops.is_empty()
+            && matches!(low.ops[lp.count.unwrap() as usize], LOp::Num(n) if n > U256::ONE)
+            && !lp.body.ops.iter().any(|op| matches!(op, LOp::HashOf(_) | LOp::HashPair(..) | LOp::HashAt(_) | LOp::Slice(..) | LOp::Rom(..))) {
+            for i in 0..4 {
+                let mut writers = lp.body.ops.iter().filter_map(|op| match op {
+                    LOp::Hash(n, xs) if i < *n as usize => Some(xs[i]),
+                    _ => None,
+                });
+                let Some(x) = writers.next() else { continue };
+                if let LOp::Num(value) = lp.body.ops[x as usize] {
+                    if writers.all(|y| y == x) {
+                        slots.push((x, 32 + 32 * i));
+                        literals.push((32 + 32 * i, value));
+                    }
+                }
+            }
+        }
         // The body is built as if memory held those parts; one that a store
         // of the turn runs over is stored in the turn after all, and is then
         // not stored before the loop.
@@ -4636,6 +4690,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 tried.held.insert(0, held);
                 tried.seeded = seeds.iter().map(|&(word, at, ..)| (word, at)).collect();
             }
+            tried.seeded.extend_from_slice(&slots);
             let mut made: Vec<Vec<Op>> = vec![Vec::new(); nb as usize];
             for id in 0..nb as usize {
                 tried.node(id, &mut made[id]);
@@ -4705,7 +4760,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
             moved.push((at, makers.iter().map(|&j| j + 1).max().unwrap_or(0)));
         }
-        loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre });
+        loops.push(LoopIds { ops, state, out, after, ctr, ctr2, spent, loaded, moved, pre, literals });
     }
     position.resize(values as usize, 0);
 

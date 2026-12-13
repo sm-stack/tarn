@@ -501,6 +501,8 @@ structure Job where
   lo : Nat
   /-- The bounds the optimizer found. -/
   bnd : BoundLines
+  /-- Literal scratch words to retain at loop heads (body, offset). -/
+  seeds : List (Nat × Nat)
 
 def Job.top (j : Job) : View :=
   { c := ⟨ofList j.k.nodes, j.k.nodes.length, j.table, j.stop, j.code, j.k.outs⟩, name := "ctx", id := 0,
@@ -1970,7 +1972,14 @@ partial def follow (j : Job) (v : View) (facts : Facts) (e : Ends) : Plan → CS
         if f == fsize then pure (Tag.exact words)
         else paramTag B words arrays arrive.mem q f (arrive.tags.getD q .any)
       let under := (indexed (arrive.tags.drop order.length)).map fun (t, q) => underTag (q + order.length) t
-      pure ⟨arrive.pc, top ++ under, viewMem j.lo arrive.mem (arrIn B ainit)⟩
+      -- Recover only actual literal words. aentryOk and astepOk check
+      -- the same memory assertion at entry and on every back edge.
+      let kept := j.seeds.filterMap fun (body, off) =>
+        if b != body || off < 32 || off + 32 > j.lo then none else
+          match lookupWord arrive.mem off with
+          | some (.lit x) => some (Seg.word off (.lit x))
+          | _ => none
+      pure ⟨arrive.pc, top ++ under, kept ++ viewMem j.lo arrive.mem (arrIn B ainit)⟩
     -- CSE can use an allocation's literal count for its length. Check
     -- every candidate against the actual entry, including its counter.
     let some (count, init, ainit, hd, entry) := cands.findSome? fun (cn, init, ainit) =>
@@ -2622,7 +2631,11 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
       if l.startsWith "REGIONS" then pure ((nats l).getD 0 32, rest)
       else throw "the plan of a kernel that keeps arrays starts with REGIONS"
     | [] => throw "an empty plan"
-  let (plan, after) ← parsePlan k.modulus lines
+  let seeds := lines.filterMap fun l =>
+    match words l with
+    | ["SEED", b, off] => do return (← b.toNat?, ← off.toNat?)
+    | _ => none
+  let (plan, after) ← parsePlan k.modulus (lines.filter fun l => !l.startsWith "SEED ")
   let fns ← parseFns k.modulus after
   let loops (ns : List Node) : Nat := (ns.filter fun | .loop _ _ _ _ (.arr _) => true | _ => false).length
   let fuel := (k.nodes :: k.bodies.map (·.nodes)).foldl (fun m ns => max m (loops ns)) 0 + 1
@@ -2636,7 +2649,7 @@ def jobOf (src : Kernel.Compiled) (codeHex factsText planText lowText : String) 
       | _ => none).map fun o => (b, o)
   let keeps : Keeps := ⟨kept, copies, k.bodies.length⟩
   return (⟨k.modulus, k, src, maps, keeps, fuel, code, table, stop, parseWits factsText, fns, lo,
-    ← parseBounds factsText⟩, plan)
+    ← parseBounds factsText, seeds⟩, plan)
 
 /-- The start: word 0 of memory is 0, and the regions whose lengths are
     literals are new. -/
@@ -2991,13 +3004,24 @@ def upperMutants (j : Job) (sides : List Side) : GenM Unit := do
       wrong "a requirement moved off its loop" (j.k.requires.set i (.ran 0))
     | .ranIf .. => pure ()
 
+/-- A tiny unrolled loop has no control left. The kernel reduces the
+    original loop on its literal count, for an arbitrary call. -/
+def arrayRewrite (k : Kernel.Compiled) (term text : String) : Except String (Option Rewritten) := do
+  if !text.startsWith "UNROLL\n" then return ← readRewrite k term parseArrNode anode text
+  let flat ← parseLow k.modulus (String.intercalate "\n" ((text.splitOn "\n").drop 1))
+  unless flat.bodies.isEmpty && flat.requires.isEmpty do throw "expected a straight unrolling"
+  let defs := "set_option maxRecDepth 8192\nset_option maxHeartbeats 2000000\n\n" ++
+    s!"def intermediate : Adder.Kernel.Compiled :=\n  ⟨{list (flat.nodes.map anode)}, {nums flat.outs}, [], [], {k.modulus}⟩\n\n" ++
+    s!"kernel_rfl flatOutcome : ∀ cd : Call, intermediate.outcome cd = {term}.outcome cd\n\n"
+  return some ⟨flat, defs, ""⟩
+
 /-- The artifact file of a kernel that keeps arrays. -/
 def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lowText : String)
     (witness : String := "") : Except String String := do
-  let rw? ← readRewrite k t.kernel parseArrNode anode witness
+  let rw? ← arrayRewrite k t.kernel witness
   let original := t.kernel
   let k := (rw?.map (·.kernel)).getD k
-  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] } else t
+  let t := if rw?.isSome then { t with kernel := "intermediate", imports := t.imports ++ ["Adder.Rewrite"] ++ (if witness.startsWith "UNROLL\n" then ["Adder.Read"] else []) } else t
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let sides ← j.sides
   let job : GenM String := do
@@ -3021,7 +3045,8 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
   out := out ++ "    requirement fails, and returns the outputs where none does. -/\n"
   out := out ++ "theorem runs (cd : Call) :\n"
   out := out ++ s!"    Runs cd code (Adder.Kernel.Compiled.outcome {original} cd) := by\n"
-  if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
+  if witness.startsWith "UNROLL\n" then out := out ++ "  rw [← flatOutcome cd]\n"
+  else if rw?.isSome then out := out ++ "  rw [← (rewritten cd).1]\n"
   out := out ++ "  unfold Adder.Kernel.Compiled.outcome\n"
   out := out ++ "  rw [modulus_ok, nodes_same, bodies_same, outs_same, reqs_same]\n"
   out := out ++ "  have h := run cd\n"
@@ -3041,7 +3066,7 @@ def structured (k : Kernel.Compiled) (t : Target) (codeHex factsText planText lo
     mutant must have been kept of. -/
 def tamper (k : Kernel.Compiled) (t : Target) (artifact : String) (codeHex factsText planText lowText : String)
     (rules : List String) (witness : String := "") : Except String String := do
-  let rw? ← readRewrite k t.kernel parseArrNode anode witness
+  let rw? ← arrayRewrite k t.kernel witness
   let k := (rw?.map (·.kernel)).getD k
   let (j, plan) ← jobOf k codeHex factsText planText lowText
   let sides ← j.sides

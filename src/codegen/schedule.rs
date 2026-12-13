@@ -1,0 +1,224 @@
+//! Schedule straight runs of pure instructions. Memory, pseudo-ops,
+//! calls and control delimit runs, including implicit loads from spills.
+//! Value names belong to the stack search. Witnesses stay with their ops.
+use super::{run_with, Op, Options, State, IMM};
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+fn pure(op: &Op) -> bool {
+    op.result.is_some()
+        && op.call.is_none()
+        && op.more.is_empty()
+        && op.places.iter().all(Option::is_none)
+        && matches!(&op.tail[..], [0x01..=0x0b | 0x10..=0x1d | 0x34..=0x36])
+}
+
+// Sethi-Ullman counts on the DAG. Only charge a shared predecessor
+// once per instruction. Emit it once, on the first visit. The order of
+// independent roots follows the original order of their consumers.
+fn order(run: &[Op]) -> Vec<usize> {
+    let mut made = HashMap::new();
+    let mut children = Vec::new();
+    let mut demand = Vec::new();
+    let mut last = vec![0; run.len()];
+    for (i, op) in run.iter().enumerate() {
+        let mut inputs = Vec::new();
+        for v in op.values() {
+            if let Some(&j) = made.get(&v) {
+                last[j] = i;
+                if !inputs.contains(&j) {
+                    inputs.push(j);
+                }
+            }
+        }
+        inputs.sort_by_key(|&j| Reverse(demand[j]));
+        let peak = inputs
+            .iter()
+            .enumerate()
+            .map(|(k, &j)| k + demand[j])
+            .max()
+            .unwrap_or(0);
+        demand.push(peak.max(op.req.len()).max(1));
+        children.push(inputs);
+        made.insert(op.result.unwrap(), i);
+    }
+    let mut result = Vec::with_capacity(run.len());
+    let mut seen = vec![false; run.len()];
+    let mut todo = Vec::new();
+    for root in 0..run.len() {
+        if last[root] != 0 {
+            continue;
+        }
+        todo.push((root, false));
+        while let Some((i, done)) = todo.pop() {
+            if done {
+                result.push(i);
+            } else if !seen[i] {
+                seen[i] = true;
+                todo.push((i, true));
+                // At equal demand leave a dying operand on top.
+                children[i].sort_by_key(|&j| (Reverse(demand[j]), last[j] == i));
+                todo.extend(children[i].iter().rev().map(|&j| (j, false)));
+            }
+        }
+    }
+    result
+}
+
+// Split a long live range by redoing one cheap instruction. Its input
+// must already be live at the later use. Give the *early* copy a local
+// number so the last copy still supplies all uses beyond this segment.
+fn split(run: &mut [Op], names: &mut Vec<u32>, first: usize, out: &mut Vec<Op>) {
+    let mut uses: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, op) in run.iter().enumerate() {
+        for v in op.values() {
+            uses.entry(v).or_default().push(i);
+        }
+    }
+    let mut before = vec![vec![]; run.len()];
+    for i in 0..run.len() {
+        let op = &run[i];
+        let v = op.result.unwrap();
+        let Some(reads) = uses.get(&v) else { continue };
+        if op.values().any(|a| a as usize >= first)
+            || op.gas > 3
+            || op.values().count() > 1
+            || op.imms.iter().any(|c| c.byte_len() > 2)
+        {
+            continue;
+        }
+        let Some(pair) = reads.windows(2).max_by_key(|p| p[1] - p[0]) else {
+            continue;
+        };
+        let at = pair[1];
+        if at - pair[0] < 12
+            || !op
+                .values()
+                .all(|a| uses.get(&a).is_some_and(|r| r.last() >= Some(&at)))
+        {
+            continue;
+        }
+        let early = (first + names.len()) as u32;
+        names.push(v);
+        before[at].push(op.clone());
+        run[i].result = Some(early);
+        for &j in reads.iter().take_while(|&&j| j < at) {
+            for x in &mut run[j].req {
+                if *x == v {
+                    *x = early;
+                }
+            }
+        }
+    }
+    for (mut extra, op) in before.into_iter().zip(run) {
+        out.append(&mut extra);
+        out.push(op.clone());
+    }
+}
+
+pub(super) fn schedule(
+    ops: &[Op],
+    beam: Vec<State>,
+    need: &mut Vec<u32>,
+    p: u32,
+    opt: &Options,
+    tidy: bool,
+) -> Result<Vec<State>, String> {
+    let mut plan = Vec::with_capacity(ops.len());
+    let first = need.len();
+    let mut names = Vec::new();
+    for run in ops.chunk_by(|a, b| pure(a) == pure(b)) {
+        if run.len() < 3 || !pure(&run[0]) {
+            plan.extend_from_slice(run);
+            continue;
+        }
+        let mut sorted: Vec<_> = order(run).into_iter().map(|i| run[i].clone()).collect();
+        if opt.remat && run.len() >= 14 {
+            split(&mut sorted, &mut names, first, &mut plan);
+        } else {
+            plan.append(&mut sorted);
+        }
+    }
+    let mut counts = need.clone();
+    counts.resize(first + names.len(), 0);
+    for v in ops.iter().flat_map(Op::values) {
+        counts[v as usize] -= 1;
+    }
+    for v in plan.iter().flat_map(Op::values) {
+        counts[v as usize] += 1;
+    }
+    let mut states = run_with(
+        &plan,
+        beam,
+        &mut counts,
+        p,
+        &Options {
+            pressure: false,
+            ..*opt
+        },
+        tidy,
+    )?;
+    // Dead copies may remain below the live stack. They denote the
+    // original value and no spill slot survives its last read.
+    for v in states.iter_mut().flat_map(|s| &mut s.stack) {
+        if *v & IMM == 0 && *v as usize >= first {
+            *v = names[*v as usize - first];
+        }
+    }
+    counts.truncate(first);
+    *need = counts;
+    Ok(states)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn op(id: u32, req: &[u32]) -> Op {
+        Op {
+            req: req.to_vec(),
+            imms: vec![],
+            commutes: true,
+            result: Some(id),
+            tail: vec![1],
+            gas: 3,
+            wit: Some(id),
+            places: vec![],
+            more: vec![],
+            call: None,
+        }
+    }
+
+    #[test]
+    fn visits_the_larger_subtree_first_and_shares_a_predecessor() {
+        let ops = [
+            op(3, &[0, 1]),
+            op(4, &[0, 2]),
+            op(5, &[1, 2]),
+            op(6, &[4, 5]),
+            op(7, &[3, 6]),
+            op(8, &[7, 4]),
+        ];
+        assert_eq!(order(&ops), [1, 2, 3, 0, 4, 5]);
+        let mut load = op(9, &[0]);
+        load.tail = vec![0x51];
+        assert!(!pure(&load));
+        load.tail = vec![0x35];
+        assert!(pure(&load));
+        load.places.push(Some(0));
+        assert!(!pure(&load));
+    }
+
+    #[test]
+    fn rematerialize_only_across_a_gap_with_live_inputs() {
+        let mut ops = vec![op(2, &[0]), op(3, &[1]), op(4, &[2, 3])];
+        ops.extend((5..18).map(|i| op(i, &[i - 1, 0])));
+        ops.extend([op(18, &[2, 3]), op(19, &[0, 18])]);
+        let (mut names, mut plan) = (vec![], vec![]);
+        split(&mut ops, &mut names, 20, &mut plan);
+        assert_eq!(names, [2]);
+        assert_eq!(plan[0].result, Some(20));
+        assert_eq!(plan[2].req, [20, 3]);
+        assert_eq!(plan[16].wit, Some(2));
+        assert_eq!(plan[17].req, [2, 3]);
+    }
+}
