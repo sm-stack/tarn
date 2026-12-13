@@ -1,0 +1,298 @@
+//! The two-file project interface. All relative build paths below are inside .adder.
+mod cases;
+mod optimize;
+mod profile;
+mod spans;
+mod verify;
+
+use adder::pack::CODE_LIMIT;
+use cases::Case;
+use serde::Deserialize;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+const HELP: &str = "Usage: adder init <dir> | build [--fast] [--runs N] | test | profile | verify
+  init     Create Adder.toml and src/Main.lean
+  build    Select the cheapest deployable runtime, or compile quickly with --fast
+  test     Build with --fast and run [[test]] cases in revm
+  profile  Measure the selected runtime across [[test]] cases and show array guards
+  verify   Check the current runtime against the Lean entry (build if missing)
+Low-level commands: lean evm fragment frame-plan mutants inject inline yul pack opcodes";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Project {
+    name: String,
+    entry: String,
+    adder_path: PathBuf,
+    optimizer_runs: Option<u64>,
+    proof_split_segments: Option<usize>,
+    #[serde(default)]
+    test: Vec<Case>,
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
+fn init(dir: &Path) -> Result<()> {
+    if dir.join("Adder.toml").exists() || dir.join("src/Main.lean").exists() {
+        return Err("Adder.toml or src/Main.lean already exists".into());
+    }
+    fs::create_dir_all(dir.join("src"))?;
+    let path = dir.canonicalize()?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| valid_name(s))
+        .unwrap_or("contract");
+    let root = env!("CARGO_MANIFEST_DIR");
+    let config = format!(
+        r#"name = "{name}"
+entry = "add"
+optimizer_runs = 200
+adder_path = {}
+
+[[test]]
+name = "two plus three"
+selector = "771602f7"
+args = [2, 3]
+returns = [5]
+
+[[test]]
+name = "short call"
+selector = "771602f7"
+revert = ""
+"#,
+        toml::Value::String(root.into())
+    );
+    fs::write(dir.join("Adder.toml"), config)?;
+    fs::write(dir.join("src/Main.lean"), include_str!("project/Main.lean"))?;
+    println!(
+        "Created {name} in {}\n  cd {} && adder test",
+        dir.display(),
+        dir.display()
+    );
+    Ok(())
+}
+
+fn write_changed(path: &str, data: &str) -> Result<bool> {
+    if fs::read_to_string(path).as_deref().ok() == Some(data) {
+        return Ok(false);
+    }
+    fs::write(path, data)?;
+    Ok(true)
+}
+
+fn run_command(cmd: &mut Command) -> Result<Vec<u8>> {
+    let out = cmd
+        .output()
+        .map_err(|e| format!("cannot run {cmd:?}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{cmd:?} failed\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .into());
+    }
+    Ok(out.stdout)
+}
+
+fn lake(args: &[&str]) -> Result<()> {
+    run_command(Command::new("lake").args(args)).map(drop)
+}
+
+impl Project {
+    fn open() -> Result<Self> {
+        let config = fs::read_to_string("Adder.toml").map_err(|e| {
+            format!("cannot read Adder.toml ({e}). Run adder init <dir> to start a project")
+        })?;
+        let p: Self = toml::from_str(&config)?;
+        if !valid_name(&p.name) {
+            return Err("name must contain only letters, digits, - and _".into());
+        }
+        if !p.entry.split('.').all(|s| {
+            s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
+        }) {
+            return Err("entry must be a Lean name, e.g. Contract.add".into());
+        }
+        if !Path::new("src/Main.lean").is_file() {
+            return Err("missing src/Main.lean".into());
+        }
+        let formal = p
+            .adder_path
+            .join("formal")
+            .canonicalize()
+            .map_err(|e| format!("check adder_path in Adder.toml ({e})"))?;
+        let toolchain = fs::read_to_string(formal.join("lean-toolchain"))?;
+        fs::create_dir_all(".adder")?;
+        env::set_current_dir(".adder")?;
+        write_changed(".gitignore", "*\n")?;
+        write_changed("lean-toolchain", &toolchain)?;
+        if p.proof_split_segments == Some(0) {
+            return Err("proof_split_segments must be positive".into());
+        }
+        if p.configure()? && Path::new("lake-manifest.json").exists() {
+            lake(&["update"])?;
+        }
+        Ok(p)
+    }
+
+    fn configure(&self) -> Result<bool> {
+        let formal = Path::new("..")
+            .join(&self.adder_path)
+            .join("formal")
+            .canonicalize()?;
+        let path = toml::Value::String(formal.to_str().ok_or("adder_path must be UTF-8")?.into());
+        let parts = fs::read_to_string("Artifact.modules").unwrap_or_default();
+        let roots = ["Export", "Artifact", "Statements"]
+            .into_iter()
+            .chain(
+                parts
+                    .lines()
+                    .filter(|s| s.starts_with("Artifact") && *s != "Artifact"),
+            )
+            .map(|s| toml::Value::String(s.into()))
+            .collect();
+        let roots = toml::Value::Array(roots);
+        let config = format!(
+            r#"name = "contract"
+defaultTargets = ["Statements"]
+
+[[require]]
+name = "adder"
+path = {path}
+
+[[lean_lib]]
+name = "Planned"
+
+[[lean_lib]]
+name = "Statements"
+roots = {roots}
+"#
+        );
+        write_changed("lakefile.toml", &config)
+    }
+
+    fn export(&self, plan: &str) -> Result<&'static str> {
+        let module = if plan.is_empty() { "Export" } else { "Planned" };
+        // Keep the cold build to one Lean invocation. Remap diagnostics
+        // for the embedded source back to the file the user edits.
+        let template = include_str!("project/Export.lean");
+        let offset = template.lines().position(|l| l == "@MAIN@").unwrap();
+        let main = fs::read_to_string("../src/Main.lean")?;
+        let src = template
+            .replace("@OFFSET@", &offset.to_string())
+            .replace("@ENTRY@", &self.entry)
+            .replace("@MODULE@", module)
+            .replace("@PLAN@", &serde_json::to_string(plan)?)
+            .replace("@MAIN@", &main);
+        let file = format!("{module}.lean");
+        write_changed(&file, &src)?;
+        if let Err(e) = lake(&["build", &format!("+{module}")]) {
+            let mut log = e.to_string();
+            for line in 1..=main.lines().count() {
+                log = log.replace(
+                    &format!("{file}:{}:", offset + line),
+                    &format!("src/Main.lean:{line}:"),
+                );
+            }
+            return Err(log.into());
+        }
+        // Lake may have the olean cached even if a generated file was removed.
+        if ["graph", "frames", "source"]
+            .iter()
+            .any(|ext| !Path::new(&format!("{module}.{ext}")).is_file())
+        {
+            lake(&["env", "lean", &file])?;
+        }
+        Ok(module)
+    }
+}
+
+fn bytes(s: &str) -> Result<Vec<u8>> {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    if s.len() % 2 != 0 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("expected an even number of hexadecimal digits".into());
+    }
+    Ok(evmrun::from_hex(s))
+}
+
+fn execute(args: &[String]) -> Result<()> {
+    let (cmd, mut rest) = (&args[0], &args[1..]);
+    if matches!(cmd.as_str(), "-h" | "--help") || rest == ["--help"] {
+        println!("{HELP}");
+        return Ok(());
+    }
+    if cmd == "init" && rest.len() == 1 {
+        return init(Path::new(&rest[0]));
+    }
+    let (mut fast, mut runs) = (false, None);
+    while cmd == "build" && !rest.is_empty() {
+        match rest {
+            [a, more @ ..] if a == "--fast" && !fast => {
+                fast = true;
+                rest = more;
+            }
+            [a, value, more @ ..] if a == "--runs" && runs.is_none() => {
+                runs = Some(
+                    value
+                        .parse::<u64>()
+                        .map_err(|_| "--runs expects a nonnegative integer")?,
+                );
+                rest = more;
+            }
+            _ => return Err(HELP.into()),
+        }
+    }
+    if cmd == "init" || !rest.is_empty() {
+        return Err(HELP.into());
+    }
+    let p = Project::open()?;
+    let runs = runs.or(p.optimizer_runs).unwrap_or(200);
+    match cmd.as_str() {
+        "build" => {
+            p.build(fast, runs, "out")?;
+        }
+        "test" => {
+            let code = p.build(true, runs, "test")?;
+            if p.test.is_empty() {
+                return Err("add a [[test]] case to Adder.toml".into());
+            }
+            println!("Running {} tests in revm (execution gas)", p.test.len());
+            let mut failed = 0;
+            for case in &p.test {
+                if let Err(e) = case.check(&code) {
+                    failed += 1;
+                    eprintln!("  FAIL  {} — {e}", case.name);
+                }
+            }
+            if failed > 0 {
+                return Err(format!("{failed} failed").into());
+            }
+            println!("{} passed", p.test.len());
+        }
+        "profile" => p.profile(runs)?,
+        "verify" => p.verify(runs)?,
+        _ => return Err(HELP.into()),
+    }
+    Ok(())
+}
+
+pub fn run(args: &[String]) {
+    if let Err(e) = execute(args) {
+        eprintln!("adder: {e}");
+        std::process::exit(1);
+    }
+}

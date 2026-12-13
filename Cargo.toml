@@ -7,11 +7,20 @@ edition = "2021"
 autotests = false
 
 [dependencies]
+evmrun = { path = "evmrun" }
 ruint = "1.12"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+toml = "0.8"
 
 [profile.release]
 debug = false
 
 [workspace]
 members = ["evmrun", "examples/*/rust", "tests/*/rust"]
+
+[[test]]
+name = "project"
+path = "src/project/smoke.rs"

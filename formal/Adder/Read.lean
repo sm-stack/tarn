@@ -550,7 +550,7 @@ def assembleDp (items : Array Item) (outs : List Expr) : MetaM Expr := do
       | .call idx args results =>
         pure (mkApp4 (mkConst ``Dp.call) (mkRawNatLit idx) (← mkListLit (mkConst ``E) args.toList)
           (mkRawNatLit results) body)
-      | .req .. => throwError "the reader cannot read `.require` in a function that returns `May`: it raises with `throw`"
+      | .req .. => throwError "A May function cannot use Outcome.require. How to fix: open Adder.Prelude and use `require! flag`, or `if flag = 0 then throw []`."
       | _ => throwError "the reader met an item of a function that keeps arrays in one that keeps none"
   return body
 
@@ -632,8 +632,7 @@ def assembleAp (items : Array Item) (start : Nat) (last : Expr) : MetaM Expr := 
       | .acall f args ks a_ =>
         pure (mkAppN (mkConst ``Ap.call) #[mkRawNatLit f, ← mkListLit (mkConst ``Val) args.toList, ← kindsLit ks,
           varNo a_, body])
-      | .nat .. => throwError "the reader cannot read Nat's own arithmetic in a function that keeps arrays: {""
-          }write `wadd`, `wmul` or `wsub`"
+      | .nat .. => throwError "This array operation needs word arithmetic. How to fix: import Adder.Prelude and open Adder.Prelude for wrapping +, * and -, or write wadd, wmul and wsub."
       | _ => throwError "the reader met an item it does not read in a function that keeps arrays"
   return body
 
@@ -3687,8 +3686,8 @@ def declareArr (name : Name) (say : Option (Name × Name) := none) (as : Option 
       (mkApp2 (mkConst ``Adder.Ap.checked) (mkConst (shown ++ `fns)) (mkConst (shown ++ `body)))
   unless passes do
     throwError "the reader read {shown} as a body that does not pass `Ap.checked` (DoArr.lean). {""
-      }Check for unsupported field arithmetic or unbounded Nat arithmetic. Bound allocation lengths and {""
-      }indexed loop counts below 2^256. A failing loop needs an unconditional or scheduled entry."
+      }How to fix: open Adder.Prelude for wrapping word arithmetic. Avoid field operations in arrays. {""
+      }Bound lengths before allocating (for example `require! n < 4294967296`) and keep indexed loop counts below 2^256. A failing loop needs an unconditional or scheduled entry."
   elabCommand (← `(def $kernel : Adder.Kernel.Compiled := Adder.Ap.kernel $m $fns $body))
   elabCommand (← `(set_option maxRecDepth 1000000 in
     theorem $checked : Adder.Ap.checked $fns $body = true := by decide +kernel))

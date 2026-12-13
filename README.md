@@ -3,6 +3,9 @@
 Write a pure function in Lean, get optimized EVM bytecode, and a Lean theorem
 that the bytecode computes the Lean source.
 
+Start with the [five-minute guide](docs/user-guide.md) to create a two-file
+project, test calls in revm and verify your runtime with Lean.
+
 The target is whatever a Solidity `pure` function may do, plus precompile
 calls. Today the language covers part of that: arithmetic modulo one number
 a kernel names, the BN254 scalar field's order unless it names another
