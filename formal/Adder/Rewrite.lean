@@ -24,6 +24,65 @@ def scalar : Node → Bool
   | .op .. | .num .. | .wvar .. | .word .. | .read .. | .aget .. => true
   | _ => false
 
+/-- Follow a bounded chain of functional updates to a fresh array.
+    Even a matching store only forwards if the index was in range. -/
+def slot (c : Ctx) (k : Nat) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | f+1, a =>
+    match get c a with
+    | some (.anew n v) =>
+      match lit c n with
+      | some len => if k < len then some v else none
+      | none => none
+    | some (.aset b i v) =>
+      match slot c k f b, lit c i with
+      | some x, some j => some (if k = j then v else x)
+      | _, _ => none
+    | _ => none
+
+theorem slot_ok {μ : Nat} {cd : Call} {L : Loops} {env : Env} {ir : List Node} {c : Ctx}
+    (hc : CtxOk ir c) (k : Nat) :
+    ∀ f a w, slot c k f a = some w →
+      k < (aden μ cd L env ir a).length ∧
+      nth (aden μ cd L env ir a) k = den μ cd L env ir w
+  | 0, _, _, e => by cases e
+  | f+1, a, w, e => by
+    simp only [slot] at e
+    split at e
+    · rename_i n v h
+      have lt := readsB_sound _ (lookup h).2
+      rw [aden_anew _ _ _ _ _ (ctx_node hc (lookup h).1) lt.1 lt.2, List.length_replicate]
+      split at e
+      · rename_i len hl
+        unfold lit at hl
+        split at hl
+        · cases hl
+          rw [den_num _ _ _ _ _ (ctx_node hc (by assumption))]
+          split at e
+          · cases e
+            exact ⟨by assumption, nth_replicate _ _ _ (by assumption)⟩
+          · cases e
+        · cases hl
+      · cases e
+    · rename_i b i v h
+      have lt := readsB_sound _ (lookup h).2
+      rw [aden_aset _ _ _ _ _ (ctx_node hc (lookup h).1) lt.1 lt.2.1 lt.2.2, setAt_length]
+      split at e
+      · rename_i x j hx hj
+        have ih := slot_ok (μ := μ) (cd := cd) (L := L) (env := env) hc k f b x hx
+        cases e
+        unfold lit at hj
+        split at hj
+        · cases hj
+          rw [den_num _ _ _ _ _ (ctx_node hc (by assumption))]
+          refine ⟨ih.1, ?_⟩
+          split
+          · subst k; exact nth_setAt_same _ _ _ ih.1
+          · rw [nth_setAt_other _ _ _ _ (by assumption), ih.2]
+        · cases hj
+      · cases e
+    · cases e
+
 def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
   decide (n = n') || match n with
   | .op o xs => scalar n' && step c r w o xs
@@ -31,6 +90,7 @@ def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
     match c.node a, c.node i with
     | some (.alit []), _ => decide (n' = .num 0)
     | some (.alit xs), some (.num k) => decide (n' = .num (nth xs k))
+    | _, some (.num k) => scalar n' && decide (slot c k 9 a = some w)
     | _, _ => false
   | .alen a =>
     match c.node a with
@@ -139,6 +199,16 @@ theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
       rw [expose hi hd]
       change ((nth xs k, []), none) = ((nth (aden μ cd L' env ir a) (den μ cd L' env ir i), []), none)
       rw [aden_alit _ _ _ _ _ (ctx_node hi ha), den_num _ _ _ _ _ (ctx_node hi hk)]
+    · rename_i k hk _ _
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+      have hv := (slot_ok (μ := μ) (cd := cd) (L := L') (env := env) hi k 9 a w e.2).2
+      have tail : (atNode μ cd L' env ir w).1.2 = [] ∧ (atNode μ cd L' env ir w).2 = none := by
+        rw [expose hi hd]
+        have h := e.1
+        cases n' <;> first | exact ⟨rfl,rfl⟩ | cases h
+      refine Prod.ext (Prod.ext ?_ tail.1) tail.2
+      change den μ cd L' env ir w = nth (aden μ cd L' env ir a) (den μ cd L' env ir i)
+      rw [den_num _ _ _ _ _ (ctx_node hi hk), hv]
     · cases e
   · rename_i a
     split at e

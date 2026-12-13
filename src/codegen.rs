@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod schedule;
 mod structured;
 
 pub use structured::{emit_structured, link, Structured};
@@ -93,11 +94,15 @@ pub struct Options {
     pub rom_scratch: usize,
     /// Try the reduced array layout against the unmodified schedule.
     pub reduce: bool,
+    /// Competing layout using demand-driven DAG scheduling.
+    pub pressure: bool,
+    /// Split cheap live ranges in the pressure layout.
+    pub remat: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false }
+        Options { beam: 24, max_moves: 5, max_swap: 6, lookahead: 3, slack: 1, runs: 500, spill: 0, wide: true, again: 20_000_000, strict: false, limit: u64::MAX, land: true, fall_cheap: false, turns: 1, period: 1, deep_entry: false, by_need: false, places: 0, kept_from: 0, reach: 16, shapes: true, array_base: 0, rom_scratch: 0, reduce: false, pressure: false, remat: false }
     }
 }
 
@@ -580,7 +585,7 @@ impl<'a> Builder<'a> {
             ptr: n as u32 + 1,
             ptr_next: n as u32 + 2,
             loaded: vec![false; n],
-            pin: true,
+            pin: !opt.remat,
             columns: HashMap::new(),
             fetched: HashSet::new(),
             table_base: Vec::new(),
@@ -969,7 +974,13 @@ impl<'a> Builder<'a> {
                 let first = ops.len();
                 let from = if self.array_base > 0 { 32 } else { 0 };
                 for i in 0..count as usize {
-                    self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(from + 32 * i)));
+                    let at = from + 32 * i;
+                    // Only whole literal seeds are valid for ordinary hashes.
+                    // A seed of HashOf may cover just part of a word.
+                    if from == 0 || !matches!(self.low.ops[words[i] as usize], LOp::Num(_))
+                        || !self.seeded.contains(&(words[i], at)) {
+                        self.emit(ops, &[words[i]], false, false, None, 0x52, 3, Some(U256::from(at)));
+                    }
                 }
                 self.stores.insert(id, (first, ops.len() - first));
                 let mut tail = push_bytes(U256::from(32 * count as usize));
@@ -1744,6 +1755,9 @@ fn run(ops: &[Op], beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options)
 /// copied, so that no dead copy of it stays on the stack: for where what is
 /// left under the operands cannot be popped later.
 fn run_with(ops: &[Op], mut beam: Vec<State>, need: &mut Vec<u32>, p: u32, opt: &Options, tidy: bool) -> Result<Vec<State>, String> {
+    if opt.pressure && ops.len() >= 3 {
+        return schedule::schedule(ops, beam, need, p, opt, tidy);
+    }
     // Where each value is read, for what is sent to memory.
     let mut reads: HashMap<u32, Vec<usize>> = HashMap::new();
     if opt.places > 0 {
@@ -1939,6 +1953,30 @@ pub fn emit_fragment(low: &Lowered, inputs: &[u32], opt: &Options) -> Result<Emi
     let mut code = state.bytes();
     code.extend(bytes);
     Ok(Emitted { code, gas: (state.cost + cost) as u64 })
+}
+
+/// Try a second scheduling order on the expanded operations. A period
+/// is already represented in full in `low`, including each turn's
+/// constants. A short one can dispense with the table and the back edge.
+pub fn compete(mut best: Emitted, low: &Lowered, looped: Option<&Period>, opt: &Options) -> Emitted {
+    if let Some(lp) = looped {
+        if !(2..=4).contains(&lp.reps) || lp.len * lp.reps > 96 { return best; }
+    } else if low.ops.len() < 12 {
+        return best;
+    }
+    let work = work_done();
+    let untried = UNTRIED.with(|f| f.get());
+    for remat in [false, true] {
+        let trial = Options { pressure: true, remat, ..*opt };
+        let Ok(other) = worked(|| emit(low, None, &trial)).0 else { continue };
+        if other.code.len() <= best.code.len() && other.gas <= best.gas
+            && (other.gas < best.gas || other.code.len() < best.code.len()) {
+            best = other;
+        }
+    }
+    WORK.with(|f| f.set(work));
+    UNTRIED.with(|f| f.set(untried));
+    best
 }
 
 pub fn emit(low: &Lowered, looped: Option<&Period>, opt: &Options) -> Result<Emitted, String> {

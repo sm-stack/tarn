@@ -148,7 +148,7 @@ fn evm(path: &str, outdir: &str, name: &str, opt: &codegen::Options) {
         }
         let started = Instant::now();
         let emitted = match codegen::emit(&low, period.as_ref(), opt) {
-            Ok(emitted) => emitted,
+            Ok(emitted) => codegen::compete(emitted, &low, period.as_ref(), opt),
             Err(why) => {
                 println!("  [{tag}] not emitted: {why}");
                 continue;
@@ -242,26 +242,30 @@ impl Kernel {
     /// A kernel that keeps arrays has the one copy, shared: the check
     /// of its memory reads no node twice, and the check of the copy
     /// against the source knows no sum at once.
-    fn of(source: Parsed, Copies { share, fold, stops, simplify }: Copies) -> Kernel {
+    fn of(source: Parsed, copies: Copies) -> Kernel {
+        Self::try_of(source, copies).unwrap_or_else(|why| {
+            eprintln!("not laid out: {why}");
+            std::process::exit(1)
+        })
+    }
+
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy = |share: bool, fold: AtOnce| {
-            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads: false }).unwrap_or_else(|why| {
-                eprintln!("not laid out: {why}");
-                std::process::exit(1)
-            })
+            Shared::with_options(&source.graph, &source.outputs, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads: false })
         };
-        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere) }];
+        let mut copies = vec![Copy { how: if share { "shared" } else { "as written" }, share, at_once: false, hinted: false, shared: copy(share, AtOnce::Nowhere)? }];
         let differs = |copy: &Shared, nodes: &[adder::graph::FNode], bodies: &[adder::graph::Body]| {
             copy.graph.nodes != nodes || copy.bodies.iter().zip(bodies).any(|(copied, other)| copied.graph.nodes != other.graph.nodes)
         };
         let changed = differs(&copies[0].shared, &source.graph.nodes, &source.bodies);
         if share && changed && !arrays {
-            copies.push(Copy { how: "as written", share: false, at_once: false, hinted: false, shared: copy(false, AtOnce::Nowhere) });
+            copies.push(Copy { how: "as written", share: false, at_once: false, hinted: false, shared: copy(false, AtOnce::Nowhere)? });
         }
         for at in 0..if fold { copies.len() } else { 0 } {
             let share = copies[at].share;
-            let (inside, all) = (copy(share, AtOnce::Bodies), copy(share, AtOnce::Everywhere));
+            let (inside, all) = (copy(share, AtOnce::Bodies)?, copy(share, AtOnce::Everywhere)?);
             let within = differs(&inside, &copies[at].shared.graph.nodes, &copies[at].shared.bodies);
             let beyond = differs(&all, &inside.graph.nodes, &inside.bodies);
             if within {
@@ -282,7 +286,7 @@ impl Kernel {
                 AtOnce::Nowhere, adder::arrays::Options { stops, simplify, split_reads: true })
                 .ok().filter(|s| differs(s, &plain.graph.nodes, &plain.bodies))
         } else { None };
-        Kernel { source, copies, split }
+        Ok(Kernel { source, copies, split })
     }
 
     fn words(&self, shared: &Shared, low: &lower::Lowered) -> Result<adder::words::Words, String> {
@@ -509,8 +513,30 @@ impl Kernel {
                 }
             }
         }
-        let (built, at) = best?;
-        Some((built, lowered.swap_remove(at)?.1))
+        let (mut built, at) = best?;
+        let (low, words, _) = lowered.swap_remove(at)?;
+        // Compare complete layouts after choosing the original copy.
+        // Local savings can make a join or a later loop more expensive.
+        if low.ops.len() >= 24 || low.loops.iter().any(|l| l.body.ops.len() >= 12 || l.body.ops.iter().any(|op| matches!(op, LOp::Hash(..)))) {
+            for remat in [false, true] {
+                let places = if opt.places == 0 && opt.by_need && low.loops.is_empty() { 17 } else { opt.places };
+                let trial = codegen::Options { pressure: true, remat, shapes: false, places, ..*opt };
+                let Ok(new) = codegen::worked(|| codegen::emit_structured(&low, &words.places, &trial, base)).0 else { continue };
+                let how = if remat { "pressure and rematerialization" } else { "pressure" };
+                let fixed = match low.loops.as_slice() {
+                    [lp] if lp.body.loops.is_empty() => lp.count.and_then(|i| match low.ops[i as usize] {
+                        LOp::Num(n) => u32::try_from(n).ok(),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                let take = new.linked().len() <= built.linked().len() && (new.improves(&built)
+                    || fixed.is_some_and(|n| new.improves_fixed(&built, n)));
+                println!("  [{label}, {how}] {} B, modelled gas {}{}", new.linked().len(), new.gas, if take { ", kept" } else { "" });
+                if take { built = new; }
+            }
+        }
+        Some((built, words))
     }
 }
 
@@ -593,7 +619,7 @@ fn straight(kernel: &Kernel, how: &str, shared: &Shared, name: &str, opt: &codeg
         let price = |emitted: &codegen::Emitted| cost(emitted.gas, emitted.code.len(), opt.runs);
         let better = |new: &codegen::Emitted, old: &codegen::Emitted| price(new) < price(old) && new.gas <= old.gas;
         let emitted = match codegen::wider(opt, |opt| codegen::emit(&low, period.as_ref(), opt), better, tell) {
-            Ok(emitted) => emitted,
+            Ok(emitted) => codegen::compete(emitted, &low, period.as_ref(), opt),
             Err(why) => {
                 println!("  [{tag}, {how}] not emitted: {why}");
                 continue;
@@ -754,11 +780,25 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
         return;
     }
     let mut source = read_graph(path);
+    let mut scalar = None;
+    let mut unrolled = None;
+    if share.simplify && source.graph.loops.len() == 1 && source.graph.has_arrays() {
+        let mut flat = read_graph(path);
+        if let Some((n, proof)) = adder::simplify::unroll(&mut flat) {
+            unrolled = Some((flat, n, proof));
+        }
+    }
     let mut alternative = None;
     if share.simplify && adder::simplify::eligible(&source) {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|b| b.graph.has_arrays());
         let mut candidate = read_graph(path);
         let witness = adder::simplify::rewrite(&mut candidate);
+        if arrays && std::iter::once(&source.graph).chain(source.bodies.iter().map(|b| &b.graph))
+            .any(|g| g.nodes.iter().any(|n| matches!(n, adder::graph::FNode::ANew(..)))) {
+            let mut other = read_graph(path);
+            let proof = adder::simplify::rewrite_with(&mut other, true);
+            if proof != witness { scalar = Some((other, proof)); }
+        }
         if !witness.is_empty() {
             if arrays {
                 source = candidate;
@@ -785,6 +825,29 @@ fn lean(path: &str, outdir: &str, name: &str, opt: &codegen::Options, share: Cop
     let mut builds: Vec<Build> = Vec::new();
     if !straight_line {
         let (mut built, mut lowered) = kernel.structured(opt, 0, "structured");
+        if let Some((candidate, proof)) = scalar {
+            // Keep the array proof protocol even if all slots disappeared.
+            let trial = codegen::Options { array_base: 32, ..*opt };
+            if let Ok(other) = Kernel::try_of(candidate, share) {
+                if let Some((new, words)) = other.try_structured(&trial, 0, "forwarded") {
+                    if new.improves(&built) && new.linked().len() <= built.linked().len() {
+                        (built, lowered) = (new, words);
+                        std::fs::write(&sidecar, proof).expect("write");
+                    }
+                }
+            }
+        }
+        if let Some((flat, n, proof)) = unrolled {
+            let trial = codegen::Options { array_base: 32, ..*opt };
+            if let Ok(other) = Kernel::try_of(flat, share) {
+                if let Some((new, words)) = other.try_structured(&trial, 0, "unrolled") {
+                    if new.improves_fixed(&built, n) {
+                        (built, lowered) = (new, words);
+                        std::fs::write(&sidecar, proof).expect("write");
+                    }
+                }
+            }
+        }
         // Pre-sharing may increase stack pressure. Keep a word rewrite
         // only where the actual layout wins with no dearer path.
         if let Some((candidate, witness)) = alternative {

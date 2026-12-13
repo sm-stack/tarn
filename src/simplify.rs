@@ -189,7 +189,31 @@ fn crowded(g: &FGraph, roots: impl Iterator<Item = u32>) -> bool {
     false
 }
 
-fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
+/// A functional array version is its own alias class. Follow at most
+/// eight constant updates, keeping the latest writer for this index.
+/// A write past the end is a no-op, even when it matches the read.
+fn slot(g: &FGraph, node: FNode) -> Option<u32> {
+    let AGet(mut a, i) = node else { return None };
+    let k = literal(g, i)?;
+    let mut value = None;
+    for _ in 0..=8 {
+        match g.nodes[a as usize] {
+            ASet(b, j, v) => {
+                if literal(g, j)? == k && value.is_none() { value = Some(v); }
+                a = b;
+            }
+            ANew(n, v) => {
+                let len = literal(g, n)?;
+                if k >= len || len > U256::from(8) { return None; }
+                return Some(value.unwrap_or(v));
+            }
+            _ => break,
+        }
+    }
+    None
+}
+
+fn unit(source: &mut FGraph, roots: &[u32], unpack: bool, forward: bool) -> Vec<u32> {
     let mut index = vec![false; source.nodes.len()];
     for (id, &node) in source.nodes.iter().enumerate().rev() {
         match node {
@@ -208,7 +232,14 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
     let mut changed = false;
     for (&node, index) in source.nodes.iter().zip(index) {
         let mapped = node.reading(|x| to[x as usize]);
-        let next = step(&mut g, &seen, mapped, index, unpack);
+        // The per-node certificate equates failures and arrays too.
+        // Its scalar destinations are exactly those of Simplify.scalar.
+        // Full unrolling instead checks the complete result by reduction.
+        let forwarded = forward.then(|| slot(&g, mapped)).flatten().filter(|&x|
+            matches!(g.nodes[x as usize], Num(_) | Word(_) | WVar(_) | Read(_) | AGet(..)
+                | WAdd(..) | WSub(..) | WMul(..) | And(..) | Or(..) | Xor(..)
+                | WAddMod(..) | WMulMod(..) | WMod(..) | ShlBy(..) | ShrBy(..)));
+        let next = forwarded.or_else(|| step(&mut g, &seen, mapped, index, unpack));
         changed |= next.is_some();
         to.push(next.unwrap_or_else(|| g.node(mapped)));
         while seen.len() < g.nodes.len() {
@@ -223,10 +254,71 @@ fn unit(source: &mut FGraph, roots: &[u32], unpack: bool) -> Vec<u32> {
         }
     }
     if unpack && source.has_arrays() && crowded(&g, roots.iter().map(|&r| to[r as usize])) {
-        return unit(source, roots, false);
+        return unit(source, roots, false, forward);
     }
     *source = g;
     to
+}
+
+/// Expand a single small, unconditional array loop. Bind the whole
+/// previous state before naming any next component. The counter seen by
+/// the body is the number of remaining turns, including the current one.
+/// Only use reductions that compute by definition in Kernel.evalNode.
+pub fn unroll(p: &mut Parsed) -> Option<(u32, String)> {
+    let [spec] = p.graph.loops.as_slice() else { return None };
+    let body = p.bodies.get(spec.body as usize)?;
+    if body.ends() || !body.graph.loops.is_empty() || !p.requires.is_empty() || !p.ran.is_empty()
+        || spec.ainit.is_empty() || body.next.len() != spec.init.len() || body.anext.len() != spec.ainit.len()
+        || !p.graph.tables.is_empty() || !body.graph.tables.is_empty() || !eligible(p) { return None; }
+    let n = u32::try_from(literal(&p.graph, spec.count?)?).ok()?;
+    if !(2..=4).contains(&n) || p.graph.nodes.len() + body.graph.nodes.len() * n as usize > 64 {
+        return None;
+    }
+    let mut g = FGraph::over(p.graph.modulus);
+    let add = |g: &mut FGraph, node| {
+        if let WSub(a, b) = node {
+            if let (Some(x), Some(y)) = (literal(g, a), literal(g, b)) {
+                return g.node(Num(x.wrapping_sub(y)));
+            }
+        }
+        slot(g, node).unwrap_or_else(|| g.node(node))
+    };
+    let mut to = Vec::new();
+    let mut state = None;
+    for &node in &p.graph.nodes {
+        let v = match node {
+            ALoop(0, j) | WLoop(0, j) => {
+                if state.is_none() {
+                    let mut ws: Vec<_> = spec.init.iter().map(|&x| to[x as usize]).collect();
+                    let mut arrays: Vec<_> = spec.ainit.iter().map(|&x| to[x as usize]).collect();
+                    for r in (1..=n).rev() {
+                        ws.push(g.node(Num(U256::from(r))));
+                        let mut ids = Vec::new();
+                        for &op in &body.graph.nodes {
+                            ids.push(match op {
+                                WVar(k) => *ws.get(k as usize)?,
+                                AVar(k) => *arrays.get(k as usize)?,
+                                _ => add(&mut g, op.reading(|x| ids[x as usize])),
+                            });
+                        }
+                        ws = body.next.iter().map(|&x| ids[x as usize]).collect();
+                        arrays = body.anext.iter().map(|&x| ids[x as usize]).collect();
+                    }
+                    state = Some((ws, arrays));
+                }
+                let (ws, arrays) = state.as_ref()?;
+                *(if matches!(node, ALoop(..)) { arrays } else { ws }).get(j as usize)?
+            }
+            _ => add(&mut g, node.reading(|x| to[x as usize])),
+        };
+        to.push(v);
+    }
+    state?;
+    for x in &mut p.outputs { *x = to[*x as usize]; }
+    p.graph = g;
+    p.bodies.clear();
+    p.position = (0..p.graph.nodes.len() as u32).map(|i| (i, i)).collect();
+    Some((n, format!("UNROLL\n{}", p.graph.to_text(&p.outputs))))
 }
 
 /// The sidecar uses the word graph vocabulary. In particular it cannot
@@ -246,11 +338,15 @@ pub fn eligible(p: &Parsed) -> bool {
 /// One MAP line (source id to intermediate id) followed by the intermediate
 /// nodes of each unit. All ends and requirements follow the same map.
 pub fn rewrite(source: &mut Parsed) -> String {
+    rewrite_with(source, false)
+}
+
+pub fn rewrite_with(source: &mut Parsed, forward: bool) -> String {
     let mut changed = false;
     let mut witness = String::new();
     let mut run = |id, g: &mut FGraph, roots: Vec<u32>| {
         let old = g.nodes.clone();
-        let to = unit(g, &roots, true);
+        let to = unit(g, &roots, true, forward);
         changed |= g.nodes != old || to.iter().enumerate().any(|(i, &x)| x as usize != i);
         let ids = to.iter().map(u32::to_string).collect::<Vec<_>>().join(" ");
         witness += &format!("MAP {id} {ids}\n{}\n", g.to_text(&[]).trim_end());
@@ -297,11 +393,37 @@ mod tests {
         assert_eq!(p.graph.nodes[p.outputs[0] as usize], Num(U256::ZERO));
     }
 
+    #[test]
+    fn slots_follow_versions_and_respect_bounds_and_unknown_writes() {
+        let p = parse("U 2\nU 0\nanew 0 1\nU 1\nW 4\naset 2 3 4\nW 36\naset 5 3 6\naset 7 4 6\nO 4\n");
+        let g = &p.graph;
+        assert_eq!(slot(g, AGet(7, 3)), Some(6));
+        assert_eq!(slot(g, AGet(5, 3)), Some(4));
+        assert_eq!(slot(g, AGet(7, 1)), Some(1));
+        assert_eq!(slot(g, AGet(7, 0)), None);
+        assert_eq!(slot(g, AGet(7, 4)), None);
+        assert_eq!(slot(g, AGet(8, 3)), None);
+    }
+
+    #[test]
+    fn unroll_respects_the_countdown_and_does_not_speculate_stops() {
+        let graph = "B\nWV 0\nAV 0\nWV 1\nwsub 0 2\naset 1 3 2\nAN 4\nN 0\nU 3\nU 0\nanew 0 1\nXL 0 0 a 0 0 | 2\naget 3 1\nO 4\n";
+        let mut p = parse(graph);
+        assert_eq!(unroll(&mut p).unwrap().0, 3);
+        assert_eq!(literal(&p.graph, p.outputs[0]), Some(U256::from(3)));
+        for count in [0, 1, 5] {
+            assert!(unroll(&mut parse(&graph.replace("U 3", &format!("U {count}")))).is_none());
+        }
+        let mut p = parse(graph);
+        p.bodies[0].stop = Some(2);
+        assert!(unroll(&mut p).is_none());
+    }
+
     // Compare every intermediate, including nodes no end still reads.
     fn checked(text: &str) -> (FGraph, Vec<u32>) {
         let mut p = parse(text);
         let before = p.graph.clone();
-        let to = unit(&mut p.graph, &p.outputs, true);
+        let to = unit(&mut p.graph, &p.outputs, true, false);
         for x in [U256::ZERO, U256::ONE, U256::MAX, U256::from(0x1234)] {
             for y in [U256::MAX, U256::from(0xabcd), U256::ZERO] {
                 for m in [U256::ZERO, U256::ONE, U256::from(13), U256::MAX] {
