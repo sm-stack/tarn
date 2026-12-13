@@ -77,6 +77,8 @@ pub struct Flat {
 pub enum Why {
     Inside(u32, u32),
     Off(u32),
+    /// An unguarded entry at this byte displacement from region zero.
+    Direct(usize),
     Size(u32),
     Plain,
     Mask(u32),
@@ -92,6 +94,7 @@ impl Why {
     pub fn over(&self, name: &impl Fn(u32) -> u32) -> Why {
         match *self {
             Why::Inside(i, a) => Why::Inside(name(i), name(a)),
+            Why::Direct(d) => Why::Direct(d),
             Why::Off(i) => Why::Off(name(i)),
             Why::Size(a) => Why::Size(name(a)),
             Why::Plain => Why::Plain,
@@ -114,6 +117,7 @@ struct Site {
     at: usize,
     call: bool,
     words: usize,
+    fixed: Vec<Option<(usize, usize)>>,
     lens: Vec<u32>,
     scratch: Vec<u32>,
 }
@@ -595,6 +599,10 @@ fn copier(body: &Body) -> Option<U256> {
 
 #[derive(Clone, Copy)]
 pub struct Options {
+    /// Propagate upper bounds through unsigned division and variable masks.
+    pub word_bounds: bool,
+    /// Reuse the stored word for a read with a proven index bound.
+    pub forward: bool,
     /// Try scaled counted-index certificates on dynamic lengths.
     pub stride_bounds: bool,
     pub hot: bool,
@@ -676,6 +684,9 @@ struct Unit<'a> {
     /// longer read it.
     len: Vec<u32>,
     root: Vec<Option<u32>>,
+    /// Byte displacement and capacity by array root. A parameter has a
+    /// fixed location only when all callers agree.
+    fixed: HashMap<u32, (usize, usize)>,
     gone: Vec<bool>,
     /// The loops of the source, as they are in `flat`.
     loops: HashMap<u32, u32>,
@@ -794,12 +805,21 @@ impl Unit<'_> {
         (inside, self.made(FNode::WAdd(base, offset), Why::Plain))
     }
 
-    /// The address of entry `i` of array `a`, for an index that is shown
-    /// to be one of its entries.
+    fn location(&self, a: u32) -> Option<(usize, usize)> {
+        self.fixed.get(&self.root[a as usize]?).copied()
+    }
+
+    /// The address of a proven in-bounds entry. Record a displacement
+    /// only for a literal that fits the fixed payload.
     fn address(&mut self, a: u32, i: u32) -> u32 {
         let (base, at) = (self.to[a as usize], self.to[i as usize]);
         let offset = self.times32(at, Why::Off(i));
-        self.made(FNode::WAdd(base, offset), Why::Plain)
+        let direct = self.location(a).and_then(|(start, len)| {
+            let FNode::Num(k) = self.g.nodes[i as usize] else { return None };
+            let k = usize::try_from(k).ok()?;
+            (k < len).then(|| Why::Direct(start + 32 * k))
+        });
+        self.made(FNode::WAdd(base, offset), direct.unwrap_or(Why::Plain))
     }
 
     /// `v` stored at entry `i` of array `a` where `test` is not zero and
@@ -900,7 +920,7 @@ impl Unit<'_> {
 /// kernel requires: an array's length must be one a requirement holds
 /// below 2^32, so that no address of an entry wraps.
 pub fn flatten(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Result<Flat, String> {
-    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true, stride_bounds: false, hot: false })
+    flatten_with(graph, bodies, requires, Options { stops: true, simplify: false, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false })
 }
 
 pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: Options) -> Result<Flat, String> {
@@ -948,7 +968,27 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
         let n = g.nodes.len();
         let mut flat = FGraph::over(g.modulus);
         flat.tables = g.tables.clone();
-        let mut u = Unit { g, flat, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
+        let mut fixed = HashMap::new();
+        if !dynamic && unit == 0 {
+            let mut start = 0usize;
+            for (id, node) in g.nodes.iter().enumerate() {
+                let FNode::ANew(count, _) = *node else { continue };
+                let FNode::Num(len) = g.nodes[count as usize] else { break };
+                let Ok(len) = u32::try_from(len) else { break };
+                let Some(end) = (len as usize).checked_mul(32).and_then(|d| start.checked_add(d)) else { break };
+                fixed.insert(id as u32, (start, len as usize));
+                start = end;
+            }
+        } else if unit > 0 {
+            let callers = &sites[unit - 1];
+            for k in 0..arrays as usize {
+                let Some(loc) = callers.first().and_then(|s| s.fixed[k]) else { continue };
+                if callers.iter().all(|s| s.fixed[k] == Some(loc)) {
+                    fixed.insert(k as u32, loc);
+                }
+            }
+        }
+        let mut u = Unit { g, flat, fixed, to: vec![u32::MAX; n], len: vec![u32::MAX; n], root: vec![None; n], gone: vec![false; n], loops: HashMap::new(), why: HashMap::new(), holds: Vec::new() };
         let mut scratch = carries.then(|| u.word(FNode::WVar(words as u32 + 2 * arrays)));
         if heap && body.is_none() { scratch = Some(u.word(FNode::Base(None))); }
         let floor = (heap && body.is_some() && !call).then(|| u.word(FNode::WVar(words as u32 + 2 * arrays + 1)));
@@ -1143,7 +1183,11 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                 FNode::AGet(a, i) => {
                     u.live(a, "a read").map_err(|e| location("aget", &e))?;
                     let held = found.held[unit].get(&(id as u32));
-                    if found.free[unit].contains(&(id as u32)) || held.is_some() {
+                    let free = found.free[unit].contains(&(id as u32));
+                    let writer = (options.forward && free).then(|| crate::simplify::writer(g, a, i)).flatten();
+                    if let Some(v) = writer {
+                        u.made(FNode::Forward(u.to[v as usize], id as u32), Why::Read(id as u32))
+                    } else if free || held.is_some() {
                         let address = u.address(a, i);
                         let fresh = u.flat.nodes.len();
                         let read = u.made(FNode::MLoad(address), Why::Read(id as u32));
@@ -1301,7 +1345,8 @@ pub(crate) fn flatten_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Ve
                                 scratch = Some(u.word(FNode::WLoop(u.loops[&l], out as u32)));
                             }
                         }
-                        sites[spec.body as usize].push(Site { unit, scratch: tail, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
+                        let fixed = spec.ainit.iter().map(|&a| u.location(a)).collect();
+                        sites[spec.body as usize].push(Site { unit, fixed, scratch: tail, at: u.flat.loops.len() - 1, call: spec.count.is_none(), words: spec.init.len(), lens });
                     }
                     let at = u.loops[&l];
                     match *node {
@@ -1432,6 +1477,32 @@ mod tests {
     fn flat(text: &str) -> Result<Flat, String> {
         let parsed = parse(text);
         flatten(&parsed.graph, &parsed.bodies, &parsed.requires)
+    }
+
+    #[test]
+    fn static_entries_stop_at_dynamic_lengths_and_exclude_guarded_accesses() {
+        for text in [
+            "W 4\nU 100000000\nS 0 1\nU 0\nanew 0 3\nU 4\nanew 5 3\naget 6 3\nO 7\nQ 2\n",
+            "U 2\nU 0\nanew 0 1\naget 2 0\nO 3\n",
+        ] {
+            let f = flat(text).unwrap();
+            assert!(!f.why[0].values().any(|w| matches!(w, Why::Direct(_))));
+        }
+    }
+
+    #[test]
+    fn literal_entries_in_a_shared_body_require_agreement_on_the_base() {
+        let text = "B\nWV 0\nAV 0\nU 0\naget 1 2\nAN 1\nN 3\nU 4\nU 0\nanew 0 1\nanew 0 1\nXL 0 0 w 0 1 | 2\n";
+        let lower = |tail: &str| {
+            let p = parse(&format!("{text}{tail}"));
+            flatten_with(&p.graph, &p.bodies, &[], Options {
+                stops: true, simplify: true, split_reads: true, word_bounds: true, stride_bounds: true, hot: true, forward: false,
+            }).unwrap()
+        };
+        let single = lower("O 4\n");
+        assert!(single.why[1].values().any(|w| matches!(w, Why::Direct(0))), "{:?}", single.why[1]);
+        let shared = lower("XL 0 0 w 0 1 | 3\nO 4 5\n");
+        assert!(!shared.why[1].values().any(|w| matches!(w, Why::Direct(_))));
     }
 
     #[test]
@@ -1568,7 +1639,7 @@ mod tests {
 
         // Act
         let (g, _) = copies_with(&p.graph, &p.bodies, true).expect("fixed copy");
-        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true, stride_bounds: false, hot: false }).unwrap();
+        let flat = flatten_with(&g, &p.bodies, &[], Options { stops: true, simplify: true, split_reads: true, word_bounds: false, stride_bounds: false, forward: false, hot: false }).unwrap();
 
         // Assert
         assert!(copies(&p.graph, &p.bodies).is_none());

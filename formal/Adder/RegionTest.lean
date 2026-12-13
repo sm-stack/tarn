@@ -392,6 +392,15 @@ theorem missized_refused : crefusedAt (copyOf wide) 9 [1, 3] = true := by decide
 #guard_msgs in
 #print axioms fillRun
 
+def direct (base x : Nat) (tag : Tag) :=
+  litEntryOk (Gen.bare [.num 3, .word 4]) 1 base x ⟨4,[.lit 352],[]⟩ ⟨4,[tag],[]⟩
+
+example : direct 256 0 (.entry 1 0) = true := by decide +kernel
+example : direct 224 0 (.entry 1 0) = false := by decide +kernel
+example : direct 256 1 (.entry 1 1) = false := by decide +kernel
+example : direct 256 0 (.entry 0 0) = false := by decide +kernel
+example : direct 256 0 (.entry 1 1) = false := by decide +kernel
+
 /-- A two-word region can take exactly 64 bytes. Rounding the byte
     count down or checking only its alignment would accept a wrong copy. -/
 def fixed : Ctx := Gen.bare [.num 2, .num 0, .anew 0 1, .num 4, .acopy 2 3]

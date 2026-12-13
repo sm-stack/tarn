@@ -6,6 +6,7 @@ loop with a checked word count. No invariant on array entries is assumed.
 -/
 import Adder.Simplify
 import Adder.Region
+import Adder.Facts
 
 namespace Adder.Kernel.Simplify
 
@@ -205,8 +206,42 @@ def version (c : Ctx) : Node → Node → Bool
     | _ => false
   | _, _ => false
 
+/-- Replay a proposed packed lookup for one index. Only the tested index
+    may be free in the expression. The outer range check is independent
+    of this enumeration, so a wrapping shift offset cannot alias entry 0. -/
+def probe (c : Ctx) (x k : Nat) : Nat → Nat → Option Nat
+  | 0,_ => none
+  | f+1,i =>
+    if i = x then some k else
+    match get c i with
+    | some (.num n) => some n
+    | some (.op o [a,b]) => do
+      if o == .exp then none else return o.eval [← probe c x k f a, ← probe c x k f b]
+    | some (.ite t a b) => do
+      probe c x k f (if (← probe c x k f t) = 0 then b else a)
+    | _ => none
+
+def packed (c : Ctx) (w : Nat) (n : Node) : Bool :=
+  match n, get c w with
+  | .aget a x, some dest =>
+    match c.node a with
+    | some (.alit xs) =>
+      let entries := fun y => (List.range xs.length).all fun k => probe c x k 9 y == some (nth xs k)
+      match dest with
+      | .ite t y z =>
+        match get c t with
+        | some (.op .lt [i,l]) => i == x && lit c l == some xs.length && lit c z == some 0 && entries y
+        | _ => false
+      | .op .. =>
+        match upper c 12 x with
+        | some m => decide (m < xs.length) && entries w
+        | _ => false
+      | _ => false
+    | _ => false
+  | _,_ => false
+
 def matchesNode (c : Ctx) (r : Option Nat) (w : Nat) (n n' : Node) : Bool :=
-  decide (n = n') || version c n n' || match n with
+  decide (n = n') || version c n n' || packed c w n || match n with
   | .op o xs => scalar n' && step c r w o xs
   | .aget a i =>
     match c.node a, c.node i with
@@ -261,6 +296,73 @@ theorem values (hi : CtxOk ir t.dst) (hb : Bound r env) :
   op e := den_op _ _ _ _ _ (ctx_node hi (lookup e).1) (readsB_sound _ (lookup e).2)
   word e := isWordNode_sound hi e
   counter e h := by rw [den_wvar _ _ _ _ _ (ctx_node hi e)]; exact hb _ h
+
+/-- Unlike slot, the range proof is a separate obligation at the
+    instruction. This also handles array parameters and dynamic indices. -/
+def writer (c : Ctx) (x : Nat) : Nat → Nat → Option Nat
+  | 0,_ => none
+  | f+1,a => match get c a with
+    | some (.aset b i v) =>
+      if i = x then some v else
+      match lit c x, lit c i with
+      | some k,some j => if k = j then some v else writer c x f b
+      | _,_ => none
+    | _ => none
+
+theorem writer_ok {c : Ctx} (hc : CtxOk ir c) (x : Nat) :
+    ∀ f a v, writer c x f a = some v →
+      den μ cd L env ir x < (aden μ cd L env ir a).length →
+      nth (aden μ cd L env ir a) (den μ cd L env ir x) = den μ cd L env ir v
+  | 0,_,_,h => by cases h
+  | f+1,a,v,h => by
+    simp only [writer] at h
+    split at h <;> try contradiction
+    rename_i b i y ha
+    have l := readsB_sound _ (lookup ha).2
+    rw [aden_aset _ _ _ _ _ (ctx_node hc (lookup ha).1) l.1 l.2.1 l.2.2,setAt_length]
+    intro lt
+    split at h
+    · subst i; cases h; exact nth_setAt_same _ _ _ lt
+    split at h <;> try contradiction
+    rename_i k j hx hi
+    have val : Values c none (den μ cd L env ir) :=
+      values (t := ⟨c,c,.nil⟩) hc (by simp [Bound])
+    split at h
+    · cases h; subst j
+      rw [val.litEq hx,val.litEq hi,← val.litEq hx]
+      exact nth_setAt_same _ _ _ lt
+    · rw [nth_setAt_other _ _ _ _ (by rw [val.litEq hx,val.litEq hi]; assumption)]
+      exact writer_ok hc x f b v h lt
+
+def forwardOk (μ : Nat) (c : Ctx) (r x a : Nat) (s t : CState) : Bool :=
+  match c.instr s.pc, s.tags, writer c x 32 a with
+  | some (.jumpdest,len), tag::ts, some y =>
+    decide (get c r = some (.aget a x) ∧ exactIs μ c tag y = true ∧ t = ⟨s.pc+len,.is r::ts,s.mem⟩)
+  | _,_,_ => false
+
+theorem forward_to [Modulus μ] {c : Ctx} {Q : Machine → Prop} {r x a : Nat} {s t : CState}
+    (hc : CtxOk ir c) (hq : Back cd c.code Q) (h : forwardOk μ c r x a s t = true)
+    (hf : Within μ cd L env ir [(x,a)]) {m : Machine} (hm : AState μ cd L env ir s m)
+    (k : ∀ m', AState μ cd L env ir t m' → Q m') : Q m := by
+  unfold forwardOk at h
+  split at h <;> try contradiction
+  rename_i len tag ts y hi ht hw
+  obtain ⟨hr,hy,rfl⟩ := of_decide_eq_true h
+  obtain ⟨⟨pc,hs,mem⟩,regs⟩ := hm
+  rw [ht] at hs
+  obtain ⟨v,sl,he,hv,rest⟩ := rel_cons hs
+  obtain ⟨eq,lt⟩ := exactIs_sound hc hv hy
+  apply hq m ⟨s.pc+len,m.stack,m.mem⟩
+  · unfold Adder.step
+    rw [pc,instr_decode hc hi]
+    rfl
+  apply k
+  refine ⟨⟨rfl,?_,mem⟩,regs⟩
+  simp only [he]
+  refine ⟨⟨?_,lt⟩,rest⟩
+  have l := readsB_sound _ (lookup hr).2
+  rw [den_aget _ _ _ _ _ (ctx_node hc (lookup hr).1) l.1 l.2,
+    writer_ok hc x 32 a y hw (hf x a (by simp)),eq]
 
 theorem countWord_ok (hi : CtxOk ir t.dst) {x : Nat} (h : countWord t.dst x = true) :
     den μ cd L env ir x < W := by
@@ -398,13 +500,76 @@ theorem version_ok (hi : CtxOk ir t.dst) {n n' : Node} (h : version t.dst n n' =
     · cases h
   · cases h
 
+theorem probe_ok {c : Ctx} (hc : CtxOk ir c) (x : Nat) :
+    ∀ f i k, probe c x (den μ cd L env ir x) f i = some k → den μ cd L env ir i = k
+  | 0,_,_,e => by cases e
+  | f+1,i,k,e => by
+    simp only [probe] at e
+    split at e
+    · subst i; exact Option.some.inj e
+    split at e
+    · cases e; exact den_num _ _ _ _ _ (ctx_node hc (lookup (by assumption)).1)
+    · rename_i o a b hn
+      split at e
+      · cases e
+      obtain ⟨m,hm,e⟩ := Option.bind_eq_some_iff.mp e
+      obtain ⟨n,hn',e⟩ := Option.bind_eq_some_iff.mp e
+      cases e
+      rw [den_op μ cd L env ir (ctx_node hc (lookup hn).1) (readsB_sound _ (lookup hn).2)]
+      simp only [List.map, probe_ok hc x f a m hm, probe_ok hc x f b n hn']
+    · rename_i t a b hn
+      obtain ⟨m,hm,e⟩ := Option.bind_eq_some_iff.mp e
+      have lt := readsB_sound _ (lookup hn).2
+      rw [den_ite μ cd L env ir (ctx_node hc (lookup hn).1) lt.1 lt.2.1 lt.2.2,probe_ok hc x f t m hm]
+      split <;> simp only [*, if_pos] at e <;> exact probe_ok hc x f _ k e
+    · cases e
+
+theorem packed_ok (hi : CtxOk ir t.dst) {w n} (h : packed t.dst w n = true) :
+    atNode μ cd L env ir w = result μ cd L env (eval μ cd L env ir).1 (eval μ cd L env ir).2 n := by
+  unfold packed at h
+  split at h <;> try contradiction
+  rename_i a x dest hd
+  split at h <;> try contradiction
+  rename_i xs ha
+  let v := den μ cd L env ir
+  have hv : Values t.dst none v := values hi (by simp [Bound])
+  have entry : ∀ y, ((List.range xs.length).all fun k =>
+      probe t.dst x k 9 y == some (nth xs k)) = true → v x < xs.length → v y = nth xs (v x) :=
+    fun y e lt => probe_ok hi x 9 y _ (eq_of_beq (List.all_eq_true.mp e _ (List.mem_range.mpr lt)))
+  have goal : result μ cd L env (eval μ cd L env ir).1 (eval μ cd L env ir).2 (.aget a x) =
+      ((nth xs (v x),[]),none) := by
+    change ((nth (aden μ cd L env ir a) (v x), []),none) = _
+    rw [aden_alit _ _ _ _ _ (ctx_node hi ha)]
+  rw [goal]
+  dsimp only at h
+  split at h
+  · rename_i p y z
+    split at h <;> try contradiction
+    rename_i i l hp
+    simp only [Bool.and_eq_true,beq_iff_eq] at h
+    obtain ⟨⟨⟨rfl,hl⟩,hz⟩,he⟩ := h
+    rw [expose hi hd]
+    change ((if v p = 0 then v z else v y, []), none) = _
+    simp only [hv.op hp,List.map,Op.eval,hv.litEq hl,hv.litEq hz]
+    by_cases lt : v i < xs.length
+    · simp [lt,entry y he lt]
+    · simp [lt,nth_past xs _ (Nat.le_of_not_gt lt)]
+  · split at h <;> try contradiction
+    rename_i m hm
+    have hw := entry w (Bool.and_eq_true_iff.mp h).2
+      (Nat.lt_of_le_of_lt (upper_ok hv 12 x m hm) (of_decide_eq_true (Bool.and_eq_true_iff.mp h).1))
+    rw [← hw,expose hi hd]
+    exact Prod.ext (Prod.ext (hv.op hd).symm rfl) rfl
+  · cases h
+
 theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
     (hd : get t.dst w = some n') (e : matchesNode t.dst r w n n' = true) :
     atNode μ cd L' env ir w = result μ cd L' env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 n := by
   simp only [matchesNode, Bool.or_eq_true, decide_eq_true_eq] at e
-  rcases e with (rfl | hv) | e
+  rcases e with ((rfl | hv) | hp) | e
   · exact expose hi hd
   · exact (expose hi hd).trans (version_ok hi hv)
+  · exact packed_ok hi hp
   split at e
   · rename_i o xs
     simp only [Bool.and_eq_true] at e
@@ -454,30 +619,42 @@ theorem match_ok (hi : CtxOk ir t.dst) (hb : Bound r env) {w n n'}
 def Agree (μ : Nat) (cd : Call) (L L' : Loops) (env : Env) (g ir : List Node) (t : Cert) (n : Nat) :=
   ∀ i, i < n → atNode μ cd L' env ir (t.atN i) = atNode μ cd L env g i
 
-theorem agree (hl : Rel ls L L') (hg : CtxOk g t.src) (hi : CtxOk ir t.dst) (hb : Bound r env)
-    (ok : Passed t ls r 0 lo) : Agree μ cd L L' env g ir t lo := by
+def Position (μ : Nat) (cd : Call) (L L' : Loops) (env : Env) (ir : List Node) (t : Cert) (i : Nat) :=
+  ∃ n, get t.src i = some n ∧ atNode μ cd L' env ir (t.atN i) =
+    result μ cd L env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 (n.sent t.atN t.atN)
+
+theorem agreeOf (hg : CtxOk g t.src)
+    (ok : ∀ i, i < lo → Position μ cd L L' env ir t i) :
+    Agree μ cd L L' env g ir t lo := by
   intro i
   induction i using Nat.strongRecOn with
   | _ i ih =>
     intro lt
-    have e := ok i (Nat.zero_le _) lt
-    unfold check at e
-    split at e
-    · rename_i n n' hn hd
-      simp only [Bool.and_eq_true] at e
-      rw [match_ok hi hb hd e.2, related hl hi _ e.1, expose hg hn]
-      have hr := (lookup hn).2
-      simp only [Node.readsB, Bool.and_eq_true] at hr
-      have hw : ∀ j, j ∈ n.wrefs → den μ cd L' env ir (t.atN j) = den μ cd L env g j := by
-        intro j hj
-        have l := allBelowB_mem _ hr.1 j hj
-        exact congrArg (fun u => u.1.1) (ih j l (by omega))
-      have ha : ∀ j, j ∈ n.arefs → aden μ cd L' env ir (t.atN j) = aden μ cd L env g j := by
-        intro j hj
-        have l := allBelowB_mem _ hr.2 j hj
-        exact congrArg (fun u => u.1.2) (ih j l (by omega))
-      exact Prod.ext (evalNode_sent μ cd L env n hw ha) (failureAt_sent L n hw ha)
-    · cases e
+    obtain ⟨n,hn,eq⟩ := ok i lt
+    rw [eq, expose hg hn]
+    have hr := (lookup hn).2
+    simp only [Node.readsB, Bool.and_eq_true] at hr
+    have hw : ∀ j, j ∈ n.wrefs → den μ cd L' env ir (t.atN j) = den μ cd L env g j := by
+      intro j hj
+      have l := allBelowB_mem _ hr.1 j hj
+      exact congrArg (fun u => u.1.1) (ih j l (by omega))
+    have ha : ∀ j, j ∈ n.arefs → aden μ cd L' env ir (t.atN j) = aden μ cd L env g j := by
+      intro j hj
+      have l := allBelowB_mem _ hr.2 j hj
+      exact congrArg (fun u => u.1.2) (ih j l (by omega))
+    exact Prod.ext (evalNode_sent μ cd L env n hw ha) (failureAt_sent L n hw ha)
+
+theorem agree (hl : Rel ls L L') (hg : CtxOk g t.src) (hi : CtxOk ir t.dst) (hb : Bound r env)
+    (ok : Passed t ls r 0 lo) : Agree μ cd L L' env g ir t lo := by
+  apply agreeOf hg
+  intro i lt
+  have e := ok i (Nat.zero_le _) lt
+  unfold check at e
+  split at e
+  · rename_i n n' hn hd
+    simp only [Bool.and_eq_true] at e
+    exact ⟨n,hn,(match_ok hi hb hd e.2).trans (related hl hi _ e.1)⟩
+  · cases e
 
 def asks (f : Nat → Nat) (n : Nat) : List Req → List Req → Bool
   | [], [] => true
@@ -536,10 +713,8 @@ def runBody (μ : Nat) (cd : Call) (L : Loops) (env : Env) (a : Body) :=
   (firstFailure L a.nodes v.1 v.2 a.requires, a.next.map (nth v.1),
    a.anext.map (anth v.2), a.stop.map (nth v.1))
 
-theorem Converts.run (e : Converts ls r a b) (hl : Rel ls L L') (hb : Bound r env) :
+theorem Agree.run (h : Agree μ cd L L' env a.nodes b.nodes t n) (he : ends t n a b = true) :
     runBody μ cd L' env b = runBody μ cd L env a := by
-  obtain ⟨t,n,hg,hi,ok,he⟩ := e.valid
-  have h := agree (μ := μ) (cd := cd) hl hg hi hb ok
   simp only [ends, Bool.and_eq_true, decide_eq_true_eq] at he
   obtain ⟨⟨⟨hw,ha,hs⟩,lt⟩,hq⟩ := he
   have below := allBelowB_mem _ lt
@@ -554,19 +729,18 @@ theorem Converts.run (e : Converts ls r a b) (hl : Rel ls L L') (hb : Bound r en
       have hi := h.word (below i (by simp [hx]))
       simp [hi]
 
+theorem Converts.run (e : Converts ls r a b) (hl : Rel ls L L') (hb : Bound r env) :
+    runBody μ cd L' env b = runBody μ cd L env a := by
+  obtain ⟨t,n,hg,hi,ok,he⟩ := e.valid
+  have h := agree (μ := μ) (cd := cd) hl hg hi hb ok
+  exact h.run he
+
 def boundAt (ls : List Nat) (i : Nat) (a : Body) : Option Nat :=
   if ls.contains i then some a.next.length else none
 
-theorem Converts.turnEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L')
-    (k : Nat) (hk : ls.contains i = true → k < W) (σ : St) :
+theorem turnOf (eq : runBody μ cd L' (loopEnv a.next.length σ k) b =
+    runBody μ cd L (loopEnv a.next.length σ k) a) :
     turn μ cd L' b k σ = turn μ cd L a k σ := by
-  have hb : Bound (boundAt ls i a) (loopEnv a.next.length σ k) := by
-    intro j hj
-    unfold boundAt at hj
-    split at hj
-    · cases hj; simp [loopEnv, hk (by assumption)]
-    · cases hj
-  have eq := e.run (μ := μ) (cd := cd) hl hb
   have len : b.next.length = a.next.length := by
     simpa [runBody] using congrArg (fun t => t.2.1.length) eq
   simp only [runBody, Prod.mk.injEq] at eq
@@ -578,6 +752,18 @@ theorem Converts.turnEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : R
   · cases hs
   · simp only [Option.some.inj hs]
 
+theorem Converts.turnEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L')
+    (k : Nat) (hk : ls.contains i = true → k < W) (σ : St) :
+    turn μ cd L' b k σ = turn μ cd L a k σ := by
+  have hb : Bound (boundAt ls i a) (loopEnv a.next.length σ k) := by
+    intro j hj
+    unfold boundAt at hj
+    split at hj
+    · cases hj; simp [loopEnv, hk (by assumption)]
+    · cases hj
+  have eq := e.run (μ := μ) (cd := cd) hl hb
+  exact turnOf eq
+
 theorem Converts.turnsEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L') :
     ∀ k σ, (ls.contains i = true → k < W) → turns μ cd L' b k σ = turns μ cd L a k σ
   | 0, _, _ => rfl
@@ -587,14 +773,18 @@ theorem Converts.turnsEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : 
     | go s => exact e.turnsEq hl k s fun x => Nat.lt_trans (Nat.lt_succ_self k) (hk x)
     | _ => rfl
 
-theorem Converts.callEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L')
-    (σ : St) (hi : ls.contains i = false) : applied μ cd L' b σ = applied μ cd L a σ := by
-  have hb : Bound (boundAt ls i a) (callEnv σ) := by unfold boundAt; rw [hi]; simp [Bound]
-  have eq := e.run (μ := μ) (cd := cd) hl hb
+theorem callOf (eq : runBody μ cd L' (callEnv σ) b = runBody μ cd L (callEnv σ) a) :
+    applied μ cd L' b σ = applied μ cd L a σ := by
   exact congrArg (fun (p : Option (List Nat) × List Nat × List (List Nat) × Option Nat) =>
     match p.1 with
     | some d => Ended.failed d
     | none => Ended.done ⟨p.2.1,p.2.2.1⟩) eq
+
+theorem Converts.callEq {i : Nat} (e : Converts ls (boundAt ls i a) a b) (hl : Rel ls L L')
+    (σ : St) (hi : ls.contains i = false) : applied μ cd L' b σ = applied μ cd L a σ := by
+  have hb : Bound (boundAt ls i a) (callEnv σ) := by unfold boundAt; rw [hi]; simp [Bound]
+  have eq := e.run (μ := μ) (cd := cd) hl hb
+  exact callOf eq
 
 variable {bs ds : List Body}
 
@@ -619,16 +809,374 @@ theorem Rel.extend (h : Rel ls (loopsBelow μ cd bs n) (loopsBelow μ cd ds n))
 
 def top (k : Compiled) : Body := ⟨k.nodes,k.outs,[],k.requires,none⟩
 
-theorem sound {k d : Compiled} (cd : Call) (hm : d.modulus = k.modulus)
-    (h : Rel ls (loopsOf k.modulus cd k.bodies) (loopsOf k.modulus cd d.bodies))
-    (e : Converts ls none (top k) (top d)) :
+theorem soundOf {k d : Compiled} (cd : Call) (hm : d.modulus = k.modulus)
+    (eq : runBody k.modulus cd (loopsOf k.modulus cd d.bodies) noEnv (top d) =
+          runBody k.modulus cd (loopsOf k.modulus cd k.bodies) noEnv (top k)) :
     d.outcome cd = k.outcome cd ∧ d.denote cd = k.denote cd := by
-  have eq := e.run (cd := cd) (μ := k.modulus) (env := noEnv) h (by simp [Bound])
   simp only [runBody, top, Prod.mk.injEq] at eq
   unfold Compiled.outcome Compiled.denote outcomeOf
   rw [hm]
   simp only [eq.1, eq.2.1]
   exact ⟨trivial, eq.2.1⟩
+
+theorem sound {k d : Compiled} (cd : Call) (hm : d.modulus = k.modulus)
+    (h : Rel ls (loopsOf k.modulus cd k.bodies) (loopsOf k.modulus cd d.bodies))
+    (e : Converts ls none (top k) (top d)) :
+    d.outcome cd = k.outcome cd ∧ d.denote cd = k.denote cd := by
+  have eq := e.run (cd := cd) (μ := k.modulus) (env := noEnv) h (by simp [Bound])
+  exact soundOf cd hm eq
+
+/-! Local loop edits. Bodies in `skip` have changed their calling convention.
+Every reference to one must discharge a site proof, even in a dead unit. -/
+structure Sync (skip : List Nat) (L L' : Loops) : Prop where
+  loop : ∀ i, skip.contains i = false → ∀ r s, L'.turned i r s = L.turned i r s
+  call : ∀ i, skip.contains i = false → ∀ s, L'.called i s = L.called i s
+
+variable {skip : List Nat}
+
+def visible (skip : List Nat) : Node → Bool
+  | .loop i .. | .call i .. => !(skip.contains i)
+  | _ => true
+
+theorem Sync.one (h : Sync skip L L') (v a) (x : Node) (e : visible skip x = true) :
+    result μ cd L' env v a x = result μ cd L env v a x := by
+  cases x with
+  | loop i _ _ _ _ => simp only [result, evalNode, failureAt, h.loop i (by simpa [visible] using e)]
+  | call i _ _ _ => simp only [result, evalNode, failureAt, h.call i (by simpa [visible] using e)]
+  | _ => rfl
+
+theorem Sync.evalEq (h : Sync skip L L') (e : g.all (visible skip) = true) :
+    eval μ cd L' env g = eval μ cd L env g := by
+  suffices ∀ v a, evalFrom μ cd L' env g v a = evalFrom μ cd L env g v a from this [] []
+  induction g with
+  | nil => intros; rfl
+  | cons x xs ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at e
+    intro v a
+    have hx := congrArg Prod.fst (h.one (μ := μ) (cd := cd) (env := env) v a x e.1)
+    simp only [result] at hx
+    rw [evalFrom, evalFrom, hx, ih e.2]
+
+theorem Sync.same (h : Sync skip L L') (e : a.nodes.all (visible skip) = true) (env : Env) :
+    runBody μ cd L' env a = runBody μ cd L env a := by
+  have atEq (g : List Node) (eg : g.all (visible skip) = true) (v ar) (i : Nat) :
+      (nodeAt g i).bind (failureAt L' v ar) = (nodeAt g i).bind (failureAt L v ar) := by
+    induction g generalizing i with
+    | nil => cases i <;> rfl
+    | cons x xs ih =>
+      simp only [List.all_cons, Bool.and_eq_true] at eg
+      cases i with
+      | zero => exact congrArg Prod.snd (h.one (μ := μ) (cd := cd) (env := env) v ar x eg.1)
+      | succ j => exact ih eg.2 j
+  unfold runBody
+  rw [h.evalEq e]
+  refine Prod.ext ?_ rfl
+  dsimp only
+  generalize a.requires = rs
+  induction rs with
+  | nil => rfl
+  | cons x xs ih => cases x <;> simp only [firstFailure, atEq _ e, ih]
+
+theorem syncZero (skip : List Nat) (μ : Nat) (cd : Call) (bs ds : List Body) :
+    Sync skip (loopsBelow μ cd bs 0) (loopsBelow μ cd ds 0) :=
+  ⟨fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
+
+theorem turnsOf (eq : ∀ k s, turn μ cd L' b k s = turn μ cd L a k s) :
+    ∀ k s, turns μ cd L' b k s = turns μ cd L a k s
+  | 0, _ => rfl
+  | k+1, s => by
+    rw [turns, turns, eq]
+    cases turn μ cd L a (k+1) s with
+    | go s' => exact turnsOf eq k s'
+    | _ => rfl
+
+theorem Sync.add (h : Sync skip (loopsBelow μ cd bs n) (loopsBelow μ cd ds n))
+    (ha : bodyAt bs n = some a) (hb : bodyAt ds n = some b)
+    (eq : skip.contains n = false → ∀ env, runBody μ cd (loopsBelow μ cd ds n) env b =
+        runBody μ cd (loopsBelow μ cd bs n) env a) :
+    Sync skip (loopsBelow μ cd bs (n+1)) (loopsBelow μ cd ds (n+1)) := by
+  constructor
+  · intro i ei k s
+    simp only [loopsBelow, ha, hb]
+    split
+    · subst i; exact turnsOf (fun _ _ => turnOf (eq ei _)) k s
+    · exact h.loop _ ei _ _
+  · intro i ei s
+    simp only [loopsBelow, ha, hb]
+    split
+    · subst i; exact callOf (eq ei _)
+    · exact h.call _ ei _
+
+def Span (μ : Nat) (cd : Call) (L L' : Loops) (ir : List Node) (t : Cert) (lo hi : Nat) :=
+  ∀ env i, lo ≤ i → i < hi → Position μ cd L L' env ir t i
+
+theorem Span.join (x : Span μ cd L L' ir t lo mid) (y : Span μ cd L L' ir t mid hi) :
+    Span μ cd L L' ir t lo hi :=
+  fun env i a b => if e : i < mid then x env i a e else y env i (by omega) b
+
+def copied (skip : List Nat) (t : Cert) (i : Nat) : Bool :=
+  match get t.src i with
+  | none => false
+  | some x =>
+    let y := x.sent t.atN t.atN
+    visible skip y && decide (get t.dst (t.atN i) = some y)
+
+theorem Sync.copies (h : Sync skip L L') (hd : CtxOk ir t.dst) (lo hi : Nat)
+    (ok : (List.range hi |>.drop lo).all (copied skip t) = true) :
+    Span μ cd L L' ir t lo hi := by
+  intro env i a b
+  have e := List.all_eq_true.mp ok i (by
+    have hm : i-lo < ((List.range hi).drop lo).length := by simp; omega
+    simpa [Nat.add_sub_of_le a] using List.getElem_mem (l := (List.range hi).drop lo) hm)
+  unfold copied at e
+  split at e
+  · cases e
+  · rename_i x hx
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+    exact ⟨x,hx,(expose hd e.2).trans (h.one _ _ _ e.1)⟩
+
+theorem Span.run (h : Span μ cd L L' b.nodes t 0 n) (hg : CtxOk a.nodes t.src)
+    (he : ends t n a b = true) (env : Env) :
+    runBody μ cd L' env b = runBody μ cd L env a :=
+  (agreeOf hg (fun i l => h env i (Nat.zero_le _) l)).run he
+
+/-- The body of a peeled loop can refer only to earlier definitions. -/
+def earlier (i : Nat) : Node → Bool
+  | .loop j .. | .call j .. => decide (j < i)
+  | _ => true
+
+theorem liftEval {i : Nat} (h : Sync [] (loopsBelow μ cd bs n) L') (le : i ≤ n)
+    (e : g.all (earlier i) = true) :
+    eval μ cd L' env g = eval μ cd (loopsBelow μ cd bs i) env g := by
+  rw [h.evalEq (by apply List.all_eq_true.mpr; intro x _; cases x <;> rfl)]
+  clear h
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_add_of_le le
+  induction d with
+  | zero => rfl
+  | succ d ih =>
+    let n := i+d
+    have le : i ≤ n := Nat.le_add_right _ _
+    have hs : Sync [n] (loopsBelow μ cd bs n) (loopsBelow μ cd bs (n+1)) := by
+      constructor
+      · intro j hj k s
+        have hn : j ≠ n := by simpa using hj
+        simp only [loopsBelow, if_neg hn]
+      · intro j hj s
+        have hn : j ≠ n := by simpa using hj
+        simp only [loopsBelow, if_neg hn]
+    refine Eq.trans ?_ (ih le)
+    apply hs.evalEq
+    apply List.all_eq_true.mpr
+    intro x hx
+    have := List.all_eq_true.mp e x hx
+    cases x <;> simp [visible, earlier] at * <;> omega
+
+theorem Sync.unfoldLoop {i : Nat} (h : Sync [] (loopsBelow μ cd bs n) L')
+    (ha : bodyAt bs i = some a) (lt : i < n)
+    (e : a.nodes.all (earlier i) = true) (req : a.requires = []) (r s) :
+    (loopsBelow μ cd bs n).turned i r s = turns μ cd L' a r s := by
+  rw [turnedBelow_at μ cd ha n lt]
+  symm
+  apply turnsOf
+  intro k σ
+  simp only [turn, req, firstFailure, liftEval h (Nat.le_of_lt lt) e]
+
+def stateAt (μ : Nat) (cd : Call) (L : Loops) (env : Env) (ir : List Node) (w a : List Nat) :=
+  stOf (eval μ cd L env ir).1 (eval μ cd L env ir).2 w a
+
+theorem unrollLoop {k : Nat} {s s' z : St}
+    (e : turn μ cd L a (k+1) s = .go s') (rest : turns μ cd L a k s' = .done z) :
+    turns μ cd L a (k+1) s = .done z :=
+  (turns_go _ _ _ _ _ _ _ e).trans rest
+
+/-- State produced by one unconditional iteration. -/
+def advance (μ : Nat) (cd : Call) (L : Loops) (a : Body) (r : Nat) (s : St) :=
+  stateAt μ cd L (loopEnv a.next.length s r) a.nodes a.next a.anext
+
+def group (μ : Nat) (cd : Call) (L : Loops) (a : Body) (start : Nat) (s : St) : Nat → St
+  | 0 => s
+  | d+1 => advance μ cd L a ((start % W + W - d) % W) (group μ cd L a start s d)
+
+theorem grouped {k : Nat} (req : a.requires = []) (stop : a.stop = none)
+    (step : ∀ r s, turn μ cd L' b r s = .go (group μ cd L a (r*k) s k)) :
+    ∀ r s, r*k < W → turns μ cd L' b r s = turns μ cd L a (r*k) s
+  | 0, s, _ => by rw [Nat.zero_mul]; rfl
+  | r+1, s, lt => by
+    let start := (r+1)*k
+    have aux (d : Nat) (l : d ≤ start) :
+        turns μ cd L a start s = turns μ cd L a (start-d) (group μ cd L a start s d) := by
+      induction d with
+      | zero => rfl
+      | succ d ih =>
+        rw [ih (by omega), show start-d = (start-(d+1))+1 by omega, group]
+        have hb : start < W := lt
+        rw [Nat.mod_eq_of_lt hb, show start + W - d = start - d + W by omega,
+          Nat.add_mod_right, Nat.mod_eq_of_lt (show start-d < W by omega),
+          show start-d = (start-(d+1))+1 by omega]
+        apply turns_go
+        simp only [turn, req, stop, firstFailure, advance, stateAt, stOf]
+    rw [turns_go _ _ _ _ _ _ _ (step (r+1) s), grouped req stop step r _ (by rw [Nat.succ_mul] at lt; omega)]
+    have e := aux k (by unfold start; rw [Nat.succ_mul]; omega)
+    rw [show start-k = r*k by unfold start; rw [Nat.succ_mul]; omega] at e
+    exact e.symm
+
+theorem motion {w v : List Nat}
+    (old : ∀ r xs, turn μ cd L a r ⟨w,xs⟩ = .go ⟨w,(advance μ cd L a r ⟨w,xs⟩).arrs⟩)
+    (new : ∀ r xs, turn μ cd L' b r ⟨v,xs⟩ = .go ⟨v,(advance μ cd L a r ⟨w,xs⟩).arrs⟩) :
+    ∀ r xs, (turns μ cd L' b r ⟨v,xs⟩).arrs = (turns μ cd L a r ⟨w,xs⟩).arrs ∧
+            (turns μ cd L' b r ⟨v,xs⟩).failure = (turns μ cd L a r ⟨w,xs⟩).failure
+  | 0, _ => ⟨rfl,rfl⟩
+  | r+1, xs => by
+    rw [turns_go _ _ _ _ _ _ _ (new (r+1) xs), turns_go _ _ _ _ _ _ _ (old (r+1) xs)]
+    exact motion old new r _
+
+/-- A site is checked against both the renamed source and the actual
+    destination. A counter or argument mismatch cannot be hidden by a map. -/
+def renamed (t : Cert) (i : Nat) :=
+  (get t.src i).map fun x => x.sent t.atN t.atN
+
+theorem site {i : Nat} {x : Node} (hx : renamed t i = some x)
+    (eq : ∀ env, atNode μ cd L' env ir (t.atN i) =
+      result μ cd L env (eval μ cd L' env ir).1 (eval μ cd L' env ir).2 x) :
+    Span μ cd L L' ir t i (i+1) := by
+  intro env j lo hi
+  have : j = i := by omega
+  subst j
+  unfold renamed at hx
+  obtain ⟨y,hy,rfl⟩ := Option.map_eq_some_iff.mp hx
+  exact ⟨y,hy,eq env⟩
+
+variable {i j c d r k : Nat} {ws vs ar : List Nat} {o : Out}
+
+theorem Sync.full (h : Sync [] (loopsBelow μ cd bs n) L') (hd : CtxOk ir t.dst)
+    (hx : renamed t i = some (.loop j c ws ar o)) (hc : get t.dst c = some (.num r))
+    (ha : bodyAt bs j = some a) (lt : j < n) (e : a.nodes.all (earlier j) = true)
+    (req : a.requires = []) (z : Env → St)
+    (steps : ∀ env, turns μ cd L' a r (stateAt μ cd L' env ir ws ar) = .done (z env))
+    (out : ∀ env, atNode μ cd L' env ir (t.atN i) = (outOf μ (.done (z env)) o, none)) :
+    Span μ cd (loopsBelow μ cd bs n) L' ir t i (i+1) := by
+  apply site hx
+  intro env
+  have count := den_num μ cd L' env ir (ctx_node hd (lookup hc).1)
+  unfold den at count
+  simp only [result, evalNode, failureAt, count, h.unfoldLoop ha lt e req]
+  unfold stateAt at steps
+  rw [steps, out]
+  rfl
+
+theorem chunk (hd : CtxOk ir t.dst)
+    (hx : renamed t i = some (.loop j c ws ar o))
+    (hy : get t.dst (t.atN i) = some (.loop j d ws ar o))
+    (hc : get t.dst c = some (.num (r*k))) (hd' : get t.dst d = some (.num r))
+    (ha : bodyAt bs j = some a) (hb : bodyAt ds j = some b) (lt : j < n)
+    (req : a.requires = []) (stop : a.stop = none) (bound : r*k < W)
+    (step : ∀ x s, turn μ cd (loopsBelow μ cd ds j) b x s =
+          .go (group μ cd (loopsBelow μ cd bs j) a (x*k) s k)) :
+    Span μ cd (loopsBelow μ cd bs n) (loopsBelow μ cd ds n) ir t i (i+1) := by
+  apply site hx
+  intro env
+  have x := den_num μ cd (loopsBelow μ cd ds n) env ir (ctx_node hd (lookup hc).1)
+  have y := den_num μ cd (loopsBelow μ cd ds n) env ir (ctx_node hd (lookup hd').1)
+  unfold den at x y
+  rw [expose hd hy]
+  simp only [result, evalNode, failureAt, x, y, turnedBelow_at μ cd ha n lt,
+    turnedBelow_at μ cd hb n lt, grouped req stop step r _ bound]
+
+theorem hoist {p : Nat} (hd : CtxOk ir t.dst)
+    (hx : renamed t i = some (.loop j c ws ar (.arr p)))
+    (hy : get t.dst (t.atN i) = some (.loop j c vs ar (.arr p)))
+    (ha : bodyAt bs j = some a) (hb : bodyAt ds j = some b) (lt : j < n)
+    (step : ∀ (L A B : Loops) (env : Env) (x : Nat) (xs : List (List Nat)),
+      let w := (stateAt μ cd L env ir ws []).words
+      let v := (stateAt μ cd L env ir vs []).words
+      let ys := (advance μ cd A a x ⟨w,xs⟩).arrs
+      turn μ cd A a x ⟨w,xs⟩ = .go ⟨w,ys⟩ ∧ turn μ cd B b x ⟨v,xs⟩ = .go ⟨v,ys⟩) :
+    Span μ cd (loopsBelow μ cd bs n) (loopsBelow μ cd ds n) ir t i (i+1) := by
+  apply site hx
+  intro env
+  let D := loopsBelow μ cd ds n
+  let A := loopsBelow μ cd bs j
+  let B := loopsBelow μ cd ds j
+  have eq := motion (μ := μ) (cd := cd) (a := a) (b := b) (L := A) (L' := B)
+    (w := (stateAt μ cd D env ir ws []).words) (v := (stateAt μ cd D env ir vs []).words)
+    (fun x xs => (step D A B env x xs).1) (fun x xs => (step D A B env x xs).2)
+    (den μ cd D env ir c) ((stateAt μ cd D env ir [] ar).arrs)
+  rw [expose hd hy]
+  simp only [result, evalNode, failureAt, outOf, turnedBelow_at μ cd ha n lt, turnedBelow_at μ cd hb n lt]
+  exact Prod.ext (Prod.ext rfl (congrArg (fun xs => anth xs p) eq.1)) eq.2
+
+/- Abstract the expensive operations while comparing two open turns.
+    In particular, conversion need never evaluate a shift, a large modulus
+    or a store into a symbolic array. Specialize only after conversion. -/
+namespace Fast
+structure Ops where
+  op : Op → List Nat → Nat
+  read : List Nat → Nat → Nat
+  write : List Nat → Nat → Nat → List Nat
+def real : Ops := ⟨Op.eval,nth,setAt⟩
+def node (f : Ops) (m : Nat) (cd : Call) (L : Loops) (e : Env) (v : List Nat) (a : List (List Nat)) : Node → Nat × List Nat
+  | .op o xs => (f.op o (xs.map (nth v)),[])
+  | .aget x i => (f.read (anth a x) (nth v i),[])
+  | .aset x i y => (0, f.write (anth a x) (nth v i) (nth v y))
+  | n => evalNode m cd L e v a n
+def run (f : Ops) (m : Nat) (cd : Call) (L : Loops) (e : Env) : List Node → List Nat → List (List Nat) → List Nat × List (List Nat)
+  | [], v, a => (v,a)
+  | n::ns, v, a =>
+    let p := node f m cd L e v a n
+    run f m cd L e ns (v ++ [p.1]) (a ++ [p.2])
+def st (f : Ops) (m : Nat) (cd : Call) (L : Loops) (e : Env) (g : List Node) (w a : List Nat) :=
+  let p := run f m cd L e g [] []
+  stOf p.1 p.2 w a
+def next (f : Ops) (m : Nat) (cd : Call) (L : Loops) (b : Body) (x : Nat) (s : St) :=
+  st f m cd L (loopEnv b.next.length s x) b.nodes b.next b.anext
+
+def step (f : Ops) (m : Nat) (cd : Call) (L : Loops) (b : Body) (x : Nat) (s : St) :=
+  if b.requires.isEmpty && b.stop.isNone then Step.go (next f m cd L b x s)
+  else turn m cd L b x s
+
+def block (f : Ops) (m : Nat) (cd : Call) (L : Loops) (b : Body) (r k : Nat) (s : St) : Nat → St
+  | 0 => s
+  | d+1 => next f m cd L b (f.op .sub [f.op .mul [r,k],d]) (block f m cd L b r k s d)
+
+def output (f : Ops) (m : Nat) (cd : Call) (L : Loops) (env : Env) (g : List Node) (i : Nat) :=
+  let v := run f m cd L env g [] []
+  ((nth v.1 i, anth v.2 i), (nodeAt g i).bind (failureAt L v.1 v.2))
+
+theorem runReal (m cd L env g v ar) :
+    run real m cd L env g v ar = evalFrom m cd L env g v ar := by
+  induction g generalizing v ar with
+  | nil => rfl
+  | cons x xs ih =>
+    have eq : node real m cd L env v ar x = evalNode m cd L env v ar x := by cases x <;> rfl
+    simp only [run, evalFrom, eq, ih]
+
+theorem stReal (m cd L env g w ar) :
+    st real m cd L env g w ar = stateAt m cd L env g w ar := by
+  simp only [st, runReal, stateAt, eval]
+
+theorem nextReal (m cd L b x s) :
+    next real m cd L b x s = advance m cd L b x s := stReal ..
+
+theorem stepReal (m cd L b x s) :
+    step real m cd L b x s = turn m cd L b x s := by
+  unfold step
+  split
+  · rename_i h
+    simp at h
+    simp only [nextReal, advance, stateAt, turn, h.1, h.2, firstFailure, stOf]
+  · rfl
+
+theorem blockReal (m cd L b r k s d) :
+    block real m cd L b r k s d = group m cd L b (r*k) s d := by
+  induction d with
+  | zero => rfl
+  | succ d ih => rw [block, group, ih, nextReal]; rfl
+
+theorem outputReal (m cd L env g i) :
+    output real m cd L env g i = atNode m cd L env g i := by
+  simp only [output, runReal, atNode, den, aden, eval]
+
+end Fast
 
 end Adder.Kernel.Simplify
 /-- info: 'Adder.Kernel.Simplify.sound' depends on axioms: [propext, Quot.sound] -/

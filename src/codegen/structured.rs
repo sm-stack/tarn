@@ -866,6 +866,7 @@ struct Emitter<'a> {
     /// byte of code is never worth a unit of gas.
     body_opt: Options,
     in_body: bool,
+    focused: bool,
     /// Whether the kernel keeps arrays (`dropping_first`).
     arrays: bool,
     /// Position, in the kernel's node list or its body's, of the node each value is.
@@ -886,6 +887,8 @@ struct Emitter<'a> {
     arms: HashMap<usize, (usize, usize)>,
     /// Constants kept on the stack from the start.
     pins: HashSet<u32>,
+    /// A PUSH embedded in an address ADD needs its own offset witness first.
+    offsets: HashMap<u32, u32>,
     /// The second node of a witness of two, by the first.
     pairs: HashMap<u32, u32>,
     /// See `Structured::paths`.
@@ -1037,6 +1040,7 @@ impl Head {
 /// (`emit_laid`): a body with a branch, which the scheduler of a straight
 /// turn does not lay out.
 struct TurnFrame {
+    focused: bool,
     inherited: HashMap<u32, usize>,
     pool: BTreeMap<U256, usize>,
     /// The head's cost through JUMPI and the LT it has already tested, if any.
@@ -1135,6 +1139,26 @@ struct Came {
     apart: (usize, usize),
 }
 
+/// Leave surviving words in the reserved window. Restore transient
+/// words below the branch operands that are still on the machine.
+fn finish_spills(state: &mut State, stack: &mut Vec<u32>, bytes: &mut Vec<u8>, depth: usize,
+    base: usize, transient: usize, p: u32) {
+    state.mem.retain(|&(v, slot)| {
+        if stack.contains(&v) { return false; }
+        let addr = base + 32 * slot as usize;
+        if addr < transient && v != p { return true; }
+        bytes.extend(push_bytes(U256::from(addr)));
+        bytes.push(0x51);
+        state.cost += 6;
+        for d in (1..=depth).rev() {
+            bytes.push(0x8f + d as u8);
+            state.cost += 3;
+        }
+        stack.push(v);
+        false
+    });
+}
+
 /// After reloading live slots in a turn, its permutation can exceed
 /// the bounded search. Put each slot in place via the top of the stack.
 pub(super) fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
@@ -1154,6 +1178,27 @@ pub(super) fn restore_order(stack: &[u32], target: &[u32]) -> Option<(Vec<u32>, 
         }
     }
     Some((stack, 3 * bytes.len() as u32, bytes))
+}
+
+// Follow the permutation cycles through the top slot. Each SWAP
+// places the top word permanently unless it opens a new cycle.
+fn cycle_order(start: &[u32], target: &[u32]) -> Option<(Vec<u32>, u32, Vec<u8>)> {
+    if start.len() != target.len() { return None; }
+    let mut stack = start.to_vec();
+    let top = stack.len().checked_sub(1)?;
+    let mut bytes = Vec::new();
+    while let Some(first) = (0..top).find(|&i| stack[i] != target[i]) {
+        if top - first > 16 { return None; }
+        let at = (first..top).find(|&i| stack[i] != target[i] && target[i] == stack[top]);
+        if at.is_none() && stack[top] != target[top] { return None; }
+        let i = at.unwrap_or(first);
+        // A missing value with duplicates could otherwise open the
+        // same cycle indefinitely by swapping two identical words.
+        if stack[i] == stack[top] { return None; }
+        stack.swap(i, top);
+        bytes.push(0x8f + (top - i) as u8);
+    }
+    (stack == target).then_some((stack, 3 * bytes.len() as u32, bytes))
 }
 
 /// Name the largest repeated literal in one straight stretch. The extra
@@ -1417,7 +1462,7 @@ impl<'a> Emitter<'a> {
         let named: Vec<u32> = self.wit.drain(..).collect();
         let wit: Vec<String> = named
             .iter()
-            .flat_map(|id| [Some(id), self.pairs.get(id)])
+            .flat_map(|id| [self.offsets.get(id), Some(id), self.pairs.get(id)])
             .flatten()
             .map(|&id| self.position[id as usize].to_string())
             .collect();
@@ -1452,10 +1497,9 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// A spill in a straight stretch of a counted loop is local to
-    /// that stretch. Bring every surviving word back before the next
-    /// edge, including the back edge. No memory fact crosses a join.
-    fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool) -> Result<Vec<State>, String> {
+    /// Only dominating segments may use the reserved parking window.
+    /// Arm-local spills and back edges must restore the agreed layout.
+    fn segment(&mut self, ops: &[Op], mut stack: Vec<u32>, need: &mut Vec<u32>, tidy: bool, spill_base: usize) -> Result<Vec<State>, String> {
         let opt = if self.in_body { &self.body_opt } else { self.opt };
         let mut loaded;
         let ops = if self.pool.is_empty() && (self.parked.is_empty() || self.in_body) { ops } else {
@@ -1482,7 +1526,7 @@ impl<'a> Emitter<'a> {
         };
         // At loop entry the last op renames its operands in place.
         // They are physically still above the scheduler's visible stack.
-        let opt = &Options { places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
+        let opt = &Options { kept_from: spill_base, places: if tidy && !self.low.loops.is_empty() { 0 } else { opt.places }, ..*opt };
         // The outer frame below p has no operands in this turn. Leave
         // it in place, even across the entry of an inner loop.
         let under = if self.in_body && opt.places > 0 && stack.len() > 16 {
@@ -1497,7 +1541,8 @@ impl<'a> Emitter<'a> {
                 !ops.iter().any(|op| op.values().any(|x| x == v))).count();
             stack.drain(..n).collect::<Vec<_>>()
         } else { Vec::new() };
-        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top: self.mem_top };
+        let top = if spill_base < self.opt.kept_from { 0 } else { self.mem_top };
+        let start = State { stack, cost: 0, code: None, mem: std::mem::take(&mut self.mem), top };
         let mut beam = if tidy && self.local && self.opt.places > 0 && !self.in_body {
             let mut remaining = need.clone();
             let entry = ops.last().filter(|o| o.tail.is_empty() && o.result.is_none()
@@ -1528,9 +1573,44 @@ impl<'a> Emitter<'a> {
         } else {
             let extra = opt.hot && self.in_body && ops.len() <= 48;
             let mut candidates = Vec::new();
+            // Compete locally with the ordinary beam. A failed or exhausted
+            // trial must leave the input stack and remaining reads intact.
+            if self.focused && !tidy && !ops.is_empty() && ops.len() <= 512 {
+                let allowance = super::HOT_LEFT.with(|left| left.get().min(3_000_000));
+                if allowance > 0 {
+                    let before = work_done();
+                    let trial = Options { beam: 12, max_moves: 4, strict: true, pressure: false,
+                        limit: opt.limit.min(before + allowance), ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                    super::HOT_LEFT.with(|left| left.set(left.get().saturating_sub(work_done() - before)));
+                }
+            }
+            if opt.read_schedule && self.focused && !tidy && (49..=512).contains(&ops.len()) {
+                // One narrow, budgeted trial for long hot runs. Keep the
+                // original order available even when the trial times out.
+                let before = work_done();
+                let trial = Options { pressure: true, remat: true, places: opt.places.min(16),
+                    limit: opt.limit.min(before + 1_000_000), ..*opt };
+                if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                    candidates.extend(states);
+                }
+            }
             if extra {
                 for pressure in [false, true] {
                     let trial = Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                }
+            }
+            // On long straight-line turns compare the original order and
+            // the pressure schedule locally. Keep spills within DUP16 as
+            // an alternative to waiting for an operand to become unreachable.
+            if opt.bounded_joins && opt.hot && self.in_body && ops.len() > 48 && opt.places > 16 {
+                for (pressure, places) in [(!opt.pressure, opt.places), (false, 16), (true, 16)] {
+                    let trial = Options { pressure, places, ..*opt };
                     if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
                         candidates.extend(states);
                     }
@@ -1578,21 +1658,7 @@ impl<'a> Emitter<'a> {
                     (state.stack.clone(), 0, Vec::new())
                 } else { cleared(&state.stack, need) };
                 state.cost += cost;
-                for (v, slot) in state.mem.drain(..) {
-                    if !stack.contains(&v) {
-                        bytes.extend(push_bytes(U256::from(opt.kept_from + 32 * slot as usize)));
-                        bytes.push(0x51);
-                        state.cost += 6;
-                        // The pending instruction may be XOR or an
-                        // ordered hash choice. Rotate the reload below
-                        // the entire operand list in its original order.
-                        for d in (1..=depth).rev() {
-                            bytes.push(0x8f + d as u8);
-                            state.cost += 3;
-                        }
-                        stack.push(v);
-                    }
-                }
+                finish_spills(state, &mut stack, &mut bytes, depth, spill_base, self.opt.kept_from, self.p);
                 state.stack = stack;
                 state.code = Some(Rc::new(Chunk { prev: state.code.take(), bytes, wit: None, call: None }));
             }
@@ -1605,17 +1671,36 @@ impl<'a> Emitter<'a> {
 
     /// Schedule `ops` from `at` and append the cheapest result.
     fn run(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>) -> Result<At, String> {
-        self.run_with(ops, at, need, false)
+        self.run_with(ops, at, need, false, false)
     }
 
     /// The same; with `tidy` no dead copy of an operand is left behind.
-    fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool) -> Result<At, String> {
+    fn run_with(&mut self, ops: &[Op], at: At, need: &mut Vec<u32>, tidy: bool, spine: bool) -> Result<At, String> {
         if ops.is_empty() {
             return Ok(at);
         }
-        let beam = self.segment(ops, at.stack, need, tidy)?;
+        // Allocate directly in the free suffix. A nested frame and any
+        // transient restack start above the whole reserved window. The
+        // region generator identifies this window relative to the pool.
+        let mut base = self.opt.kept_from;
+        if spine && self.opt.keep_spills && !self.in_body && self.park_from != 0
+            && !self.pool.is_empty() && self.mem.is_empty() {
+            self.parked.retain(|&v,_| need[v as usize] != 0);
+            base = self.parked.values().fold(self.park_from, |p, &q| p.max(q + 32));
+        }
+        let beam = self.segment(ops, at.stack, need, tidy, base)?;
         let best = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
-        (self.mem, self.mem_top) = (best.mem.clone(), best.top);
+        if base < self.opt.kept_from {
+            for &(v, slot) in &best.mem {
+                let addr = base + 32 * slot as usize;
+                self.parked.insert(v, addr);
+            }
+            if best.top > 0 {
+                self.inner_end = self.inner_end.max(base + 32 * best.top as usize);
+            }
+        } else {
+            (self.mem, self.mem_top) = (best.mem.clone(), best.top);
+        }
         self.append(best);
         Ok(At { stack: best.stack.clone(), cost: at.cost + best.cost })
     }
@@ -1627,13 +1712,18 @@ impl<'a> Emitter<'a> {
         if ops.is_empty() {
             return self.settle(at, need, done, toward);
         }
-        let beam = self.segment(ops, at.stack, need, false)?;
+        let beam = self.segment(ops, at.stack, need, false, self.opt.kept_from)?;
         // The cheapest before goes first and stays unless another is cheaper there.
         let first = beam.iter().min_by_key(|s| s.cost).expect("beam is never empty here");
         let mut best: Option<(u32, &State, Vec<u32>, Vec<u8>)> = None;
         for state in std::iter::once(first).chain(&beam) {
             let route = if self.in_body && self.body_opt.places > 0 {
-                toward.and_then(|target| restore_order(&state.stack, target)).filter(|(stack, ..)| done(stack))
+                toward.and_then(|target| {
+                    if self.opt.bounded_joins {
+                        if let Some(route) = cycle_order(&state.stack, target) { return Some(route); }
+                    }
+                    restore_order(&state.stack, target)
+                }).filter(|(stack, ..)| done(stack))
             } else {
                 self.dropping_first(&state.stack, need, &done, toward)
             };
@@ -1852,7 +1942,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             if let Some(&l) = self.first.get(&id) {
-                self.enter(l).values().for_each(|v| into[v as usize] += 1);
+                self.enter(l, &self.shapes[l]).values().for_each(|v| into[v as usize] += 1);
                 self.stored_before(l).iter().flat_map(|op| op.values()).for_each(|v| into[v as usize] += 1);
             }
             // A branch, at the first of its choices.
@@ -1946,7 +2036,7 @@ impl<'a> Emitter<'a> {
                 break;
             }
             self.asked.insert(region, done + 1);
-            at = self.require(asked, value, pending, at, need)?;
+            at = self.require(asked, value, pending, at, need, region == 0)?;
         }
         Ok(at)
     }
@@ -1954,12 +2044,12 @@ impl<'a> Emitter<'a> {
     /// Test requirement `asked` on `value`, its node or what its node is
     /// on this side of a branch: jump over a REVERT with its data where it
     /// holds.
-    fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>) -> Result<At, String> {
+    fn require(&mut self, asked: usize, value: u32, pending: &mut Vec<Op>, at: At, need: &mut Vec<u32>, spine: bool) -> Result<At, String> {
         let (id, data) = self.required[asked].clone();
         let data = &data[..];
         let (test, _, xor) = self.predicate(pending, need, value, false);
         if !xor { pending.extend(self.branch_ops(test, need)); }
-        let mut at = self.run(&std::mem::take(pending), at, need)?;
+        let mut at = self.run_with(&std::mem::take(pending), at, need, false, spine)?;
         let holds = self.label();
         self.jump_target(holds, xor, &mut at);
         self.cut(&format!("REQUIRE {}", self.position[id]));
@@ -2007,11 +2097,11 @@ impl<'a> Emitter<'a> {
     /// The loop's initial values on top, component 0 topmost: they become
     /// its state. A count that is computed goes above them: it becomes the
     /// counter. One that is a calldata word is loaded there by `lay_loop`.
-    fn enter(&self, l: usize) -> Op {
+    fn enter(&self, l: usize, shape: &Shape) -> Op {
         let (mut req, mut imms) = (Vec::new(), Vec::new());
         let (count, size) = (self.low.loops[l].count.expect("a loop has a count"), self.low.loops[l].init.len());
-        let on_top = self.shapes[l].order.last() == Some(&size);
-        for &slot in &self.shapes[l].order {
+        let on_top = shape.order.last() == Some(&size);
+        for &slot in &shape.order {
             let v = if slot == size { count } else { self.low.loops[l].init[slot] };
             match self.low.ops[v as usize] {
                 // Loaded on top of the others by `lay_loop`, or before them.
@@ -2025,6 +2115,31 @@ impl<'a> Emitter<'a> {
             }
         }
         Op { req, imms, commutes: false, result: None, tail: vec![], gas: 0, wit: None, places: vec![], more: vec![], call: None }
+    }
+
+    // Estimate the one-time shuffle from the actual enclosing stack.
+    // Preserve values read after entry, including duplicate arguments.
+    fn entry_cost(&self, l: usize, shape: &Shape, at: &At, need: &[u32]) -> Option<u32> {
+        let mut op = self.enter(l, shape);
+        let mut left = need.to_vec();
+        let mut stack = at.stack.clone();
+        let mut gas = 0;
+        let loaded = self.loops[l].loaded;
+        if op.req.contains(&loaded) { stack.push(loaded); left[loaded as usize] += 1; }
+        if matches!(self.low.ops[self.low.loops[l].count? as usize], LOp::Word(_)) { gas += 6; }
+        op.places.resize(op.imms.len(), None);
+        for v in &mut op.req {
+            if *v & IMM != 0 { continue; }
+            left[*v as usize] = left[*v as usize].checked_sub(1)?;
+            if let Some(&slot) = self.parked.get(v) {
+                *v = IMM | op.imms.len() as u32;
+                op.imms.push(U256::ZERO);
+                op.places.push(Some(slot));
+            }
+        }
+        let live = stack.iter().copied().filter(|&v| left[v as usize] > 0);
+        let (shuffle, _) = self.restack(&stack, live.chain(op.req.iter().copied()), &op.imms, &op.places)?;
+        Some(gas + shuffle)
     }
 
     /// The stores made once before loop `l`: each word its turns find in
@@ -2118,17 +2233,33 @@ impl<'a> Emitter<'a> {
             let work = super::WORK.with(|w| w.get());
             let untried = super::UNTRIED.with(|f| f.get());
             let mut best = current.clone();
-            let mut cost = self.turn_of(l, current, &[], need).unwrap_or(u32::MAX);
+            let turns = match self.low.ops[count as usize] {
+                LOp::Num(k) => u64::try_from(k).unwrap_or(u64::MAX),
+                _ => self.opt.turns,
+            };
+            let price = |shape: &Shape| -> Option<u128> {
+                let body = self.turn_of(l, shape, &[], need).ok()?;
+                if !self.opt.entry_cost { return Some(body.into()); }
+                let entry = self.entry_cost(l, shape, &at, need)?;
+                Some(u128::from(entry) + u128::from(turns) * u128::from(body))
+            };
+            let mut cost = price(current).unwrap_or(u128::MAX);
             let n = current.order.len();
-            for i in n.saturating_sub(3)..n {
-                for j in i + 1..n {
-                    let mut trial = current.clone();
-                    trial.order.swap(i, j);
-                    super::WORK.with(|w| w.set(work));
-                    if let Ok(gas) = self.turn_of(l, &trial, &[], need) {
-                        if gas < cost { best = trial; cost = gas; }
-                    }
+            let top = n.saturating_sub(3);
+            let near = (top..n).flat_map(|i| (i + 1..n).map(move |j| (i, j)));
+            // Try bringing deeper slots to the top. Bound both
+            // the number of trials and the work spent on extra turns.
+            let deep = (0..top).map(|i| (i, n - 1)).take(if self.opt.entry_cost { 6 } else { 0 });
+            let mut budget = 500_000u64;
+            for (i, j) in near.chain(deep) {
+                if i < top && budget == 0 { break; }
+                let mut trial = current.clone();
+                trial.order.swap(i, j);
+                super::WORK.with(|w| w.set(work));
+                if let Some(gas) = price(&trial) {
+                    if gas < cost { best = trial; cost = gas; }
                 }
+                if i < top { budget = budget.saturating_sub(work_done() - work); }
             }
             super::WORK.with(|w| w.set(work));
             super::UNTRIED.with(|f| f.set(untried));
@@ -2151,7 +2282,7 @@ impl<'a> Emitter<'a> {
                 tail, gas: 6, wit: None, places: vec![], more: vec![], call: None });
             self.plan.push(format!("SEED {} {offset}", self.numbers[l]));
         }
-        entering.push(self.enter(l));
+        entering.push(self.enter(l, &shape));
         let mut at = at;
         if !self.in_body && self.opt.places > 0 && self.mem.is_empty() && at.stack.len() > 17
             && !(self.local && self.opt.max_moves < 4) {
@@ -2176,7 +2307,7 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let at = self.run_with(&entering, at, need, true)?;
+        let at = self.run_with(&entering, at, need, true, false)?;
         // Under the state the loop's code sees p, constants and calldata
         // words. What else is still read after the loop, and in a function
         // its return address, goes under those: the loop's code does not
@@ -2311,12 +2442,15 @@ impl<'a> Emitter<'a> {
                 reads[v as usize] += 1;
             }
             self.in_body = true;
+            let focused = self.focused;
+            self.focused = self.opt.hot_bodies.contains(&(lp.number as usize));
             let back = layout(&ids.out, ids.ctr2);
             let before_names = (self.body_opt.places > 0 || self.opt.bounded_joins).then(|| back.iter().map(|v|
                 named.iter().find_map(|(x, y)| (y == v).then_some(*x)).unwrap_or(*v)).collect::<Vec<_>>());
             let toward = before_names.as_deref();
             let turned = self.run_to(&ops, At { stack: layout(&ids.state, ids.ctr), cost: 0 }, &mut reads, |stack| stack.iter().map(|v| named.get(v).unwrap_or(v)).eq(back.iter()), toward);
             self.in_body = false;
+            self.focused = focused;
             let turned = turned.map_err(|e| format!("straight turn {}: {e}", self.numbers[l]))?;
             self.cut("BODY");
             turned
@@ -2357,7 +2491,7 @@ impl<'a> Emitter<'a> {
             if order.contains(&j) || lp.omitted.contains(&j) { return None; }
             Some((body.outputs[j], *self.parked.get(v)?))
         }).collect();
-        let frame = TurnFrame { inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        let frame = TurnFrame { focused: self.opt.hot_bodies.contains(&(lp.number as usize)), inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
         // A nested loop uses the same state convention as one in the
         // main graph. Its enclosing turn already supplies the stack prefix.
         let shapes = initial_shapes(body, &self.inner[l]);
@@ -2458,7 +2592,7 @@ impl<'a> Emitter<'a> {
                 break;
             }
             if let Some(&l) = self.first.get(&id) {
-                at = self.run(&std::mem::take(&mut pending), at, need)?;
+                at = self.run_with(&std::mem::take(&mut pending), at, need, false, region == 0)?;
                 if region == 0 { self.park(&mut at, need); }
                 at = self.lay_loop(l, region == 0, at, need)?;
                 if region == 0 { self.park(&mut at, need); }
@@ -2617,7 +2751,7 @@ impl<'a> Emitter<'a> {
         let can_flip = !self.shared.contains_key(&id) && join.into.is_none() && self.weight(other) <= self.weight(taken) && !self.opt.fall_cheap;
         let (test, flip, xor) = self.predicate(&mut pending, need, c, can_flip);
         if !xor { pending.extend(self.branch_ops(test, need)); }
-        let mut at = self.run(&pending, at, need)?;
+        let mut at = self.run_with(&pending, at, need, false, self.region[id] == 0)?;
         let chosen = self.chosen(id);
         // The requirements next in turn that its sides test.
         let home = self.region[id];
@@ -3505,7 +3639,7 @@ fn strip_frames(low: &mut Lowered) -> bool {
 /// hashes, whole or by parts, are stored from offset 32 on (`LOp::Hash`,
 /// `hash_of`); the hashes at a computed place are not laid out for one.
 pub fn emit_structured(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Result<Structured, String> {
-    if opt.array_base == 0 && !any_op(low, &on_array) {
+    if opt.array_base == 0 && !places.regions && !any_op(low, &on_array) {
         return emit_whole(low, places, opt, base);
     }
     if any_op(low, &|op| matches!(op, LOp::HashAt(_) | LOp::HashPair(..))) {
@@ -4233,6 +4367,86 @@ fn parts_ahead(low: &Lowered, region: &[usize], skip: &[usize], cascade: bool) -
         }
     }
     kept.iter().map(|key| (key.1, span(key).0)).collect()
+}
+
+/// Replace the SSA edge with an indivisible PUSH/ADD. Even a pressure
+/// schedule cannot separate the PUSH from its consumer, pool it or spill it.
+/// Keep the original definition for mixed uses (e.g. a calldata copy).
+fn immediate_offsets(low: &Lowered, places: &Places, opt: &Options, ops: &mut [Vec<Op>]) -> HashMap<u32, u32> {
+    let mut literals = HashMap::new();
+    for (&id, &offset) in &places.offsets {
+        if !offset { continue; }
+        let LOp::ShlBy(shift, index) = low.ops[id as usize] else { continue };
+        let (LOp::Num(five), LOp::Num(k)) = (low.ops[shift as usize], low.ops[index as usize]) else { continue };
+        if five != U256::from(5) || k > U256::from(u32::MAX) { continue; }
+        let [op] = ops[id as usize].as_slice() else { continue };
+        if op.result == Some(id) && op.wit == Some(id) && op.values().next().is_none() {
+            literals.insert(id, k << 5);
+        }
+    }
+    if literals.is_empty() { return HashMap::new(); }
+    let mut keep = HashSet::new();
+    keep.extend(low.outputs.iter().copied());
+    keep.extend(low.stop_at);
+    keep.extend(low.requires.iter().map(|r| r.0));
+    for lp in &low.loops {
+        keep.extend(lp.init.iter().copied());
+        keep.extend(lp.count);
+    }
+    let mut witnesses = HashMap::new();
+    // Fuse the literal with the memory instruction. Only the store's
+    // value remains an input. The array rename still orders later uses.
+    let mut direct = HashMap::new();
+    if opt.static_entries {
+        for (&addr, &d) in &places.entries {
+            let LOp::WAdd(_, off) = low.ops[addr as usize] else { continue };
+            let Some(address) = opt.array_base.checked_add(d) else { continue };
+            if literals.contains_key(&off) {
+                direct.insert(addr, (off, address));
+            }
+        }
+    }
+    for (i, group) in ops.iter_mut().enumerate() {
+        // Branches read the test and arms directly, outside the scheduler.
+        if let LOp::Ite(c, x, y) = low.ops[i] { keep.extend([c, x, y]); }
+        for op in group {
+            if let LOp::MLoad(addr) | LOp::MStore(addr, ..) = low.ops[i] {
+                if let Some(&(off, address)) = direct.get(&addr) {
+                    if matches!(op.tail.as_slice(), [0x51 | 0x52]) && op.req.last() == Some(&addr) && op.wit == Some(i as u32) {
+                        op.req.pop();
+                        let opcode = op.tail[0];
+                        op.tail = push_bytes(U256::from(address));
+                        op.tail.push(opcode);
+                        op.gas += 3;
+                        witnesses.insert(i as u32, off);
+                    }
+                }
+            }
+            if let LOp::WAdd(base, off) = low.ops[i] {
+                if let Some(&bytes) = literals.get(&off) {
+                    if op.tail == [0x01] && op.req == [base, off] && op.wit == Some(i as u32) {
+                        op.req.pop();
+                        op.commutes = false;
+                        op.tail = push_bytes(bytes);
+                        op.tail.push(0x01);
+                        op.gas += if bytes.is_zero() { 2 } else { 3 };
+                        witnesses.insert(i as u32, off);
+                    }
+                }
+            }
+            keep.extend(op.values());
+        }
+    }
+    for addr in direct.keys() {
+        if !keep.contains(addr) {
+            ops[*addr as usize].clear();
+            witnesses.remove(addr);
+        }
+    }
+    for &off in witnesses.values() {
+        if !keep.contains(&off) { ops[off as usize].clear(); }
+    }
+    witnesses
 }
 
 /// Reuse a scaled induction variable for constant displacements. Stay
@@ -5095,8 +5309,8 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         b.spilled.insert(id, 32 * (kept_from + i));
     }
     // And what the scheduler sends there as it goes, after those.
-    // Only a straight line keeps slots across segments. In a loop or
-    // branch each segment restores them before control can transfer.
+    // Straight lines keep transient slots. Structured control can
+    // carry only dominating spills in a separate parking window.
     let straight = low.loops.is_empty() && !low.ops.iter().any(|op| matches!(op, LOp::Ite(..))) && function.is_none() && turn.is_none();
     let counted = opt.array_base > 0 && functions.is_empty() && !low.loops.is_empty() && function.is_none() && turn.is_none() && low.requires.is_empty()
         && !any_op(low, &|op| matches!(op, LOp::Ite(..) | LOp::Pick(..)))
@@ -5263,6 +5477,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
     let empty = HashMap::new();
     build_ops(if opt.cascade && opt.array_base == 0 && low.loops.is_empty() { &switches } else { &empty }, &mut b, low, &order, &region, &arms, 0, &mut ops);
     if opt.reduce { reduce_offsets(low, places, &order, &region, &mut ops); }
+    let mut offsets = if opt.immediate_offsets || opt.static_entries { immediate_offsets(low, places, opt, &mut ops) } else { HashMap::new() };
     tests.iter().for_each(|&test| ops[test].clear());
     // A stop that is the ISZERO of a test and that nothing reads is, as a
     // choice of numbers nothing reads, a word the branches that leave
@@ -5555,6 +5770,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         // of the turn runs over is stored in the turn after all, and is then
         // not stored before the loop.
         let mut ops: Vec<Op>;
+        let mut inner_offsets = HashMap::new();
         loop {
             let mut tried = Builder::new(&lp.body, &body_opt);
             tried.pin = false;
@@ -5577,6 +5793,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             }
             let turn: Vec<usize> = (0..nb as usize).collect();
             if opt.reduce { reduce_offsets(&lp.body, &places.inner[l], &turn, &vec![0; turn.len()], &mut made); }
+            if opt.immediate_offsets || opt.static_entries { inner_offsets = immediate_offsets(&lp.body, &places.inner[l], opt, &mut made); }
             stores_early(false, &tried, &turn, &|_| false, &mut made);
             ops = made.into_iter().flatten().collect();
             let found = seeds.iter().filter(|&&(word, at, ..)| tried.seed_used.contains(&(word, at))).count();
@@ -5600,6 +5817,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
                 base + v
             }
         };
+        offsets.extend(inner_offsets.into_iter().map(|(add, off)| (global(add), global(off))));
         pairs.extend(inner.pairs.iter().map(|(&first, &second)| (global(first), global(second))));
         for op in &mut ops {
             op.req = op.req.iter().map(|&v| global(v)).collect();
@@ -5683,6 +5901,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         calls: Vec::new(),
         body_opt,
         in_body: false,
+        focused: turn.is_some_and(|t| t.focused),
         arrays: opt.array_base > 0,
         position,
         p: b.p,
@@ -5702,6 +5921,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
         together: variant.together,
         trace: vec![Vec::new()],
         turns: vec![0; loops.len()],
+        offsets,
         pairs,
         paths: Vec::new(),
         shapes: shapes.to_vec(),
@@ -5836,7 +6056,7 @@ fn emit_laid_as(low: &Lowered, places: &Places, opt: &Options, base: usize, spil
             };
             e.marks[mark].1 = if taken { Mark::Side(less, 0) } else { Mark::Side(0, less) };
         }
-        let wit = e.wit.iter().flat_map(|id| [Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
+        let wit = e.wit.iter().flat_map(|id| [e.offsets.get(id), Some(id), e.pairs.get(id)]).flatten().map(|&id| e.position[id as usize].to_string()).collect();
         let scratch_end = e.inner_end.max(if e.mem_top > 0 { opt.kept_from + 32 * e.mem_top as usize } else { 0 });
         return Ok(Laid::Turn(Piece { scratch_end, loops_at: e.loops_at, code: e.code, placed: e.placed, fixups: e.fixups, calls: e.calls, marks: e.marks, apart: e.apart, labels: e.labels.len(), plan: e.plan, steps: e.steps, wit, cost: at.cost, exit: e.exit.map(|exit| exit.label) }));
     }
@@ -6064,6 +6284,24 @@ mod tests {
     }
 
     #[test]
+    fn only_dominating_spills_stay_parked_below_the_transient_area() {
+        let mut state = State { stack: vec![], mem: vec![(2, 0), (3, 1), (4, 2)], top: 3, cost: 0, code: None };
+        let mut bytes = vec![];
+        let mut stack = vec![];
+        // Slot 1 holds p, and slot 2 overflows into the transient area.
+        finish_spills(&mut state, &mut stack, &mut bytes, 1, 32, 96, 3);
+        assert_eq!(state.mem, [(2, 0)]);
+        assert_eq!(stack, [3, 4]);
+        assert_eq!(bytes, [0x60, 64, 0x51, 0x90, 0x60, 96, 0x51, 0x90]);
+        assert_eq!(state.cost, 18);
+        // No reservation on an arm. Slot zero must return to the stack.
+        bytes.clear();
+        finish_spills(&mut state, &mut stack, &mut bytes, 0, 96, 96, 3);
+        assert_eq!(bytes, [0x60, 96, 0x51]);
+        assert!(state.mem.is_empty());
+    }
+
+    #[test]
     fn caller_parking_requires_stack_only_callees() {
         assert!(stack_only_code(&[0x5b, 0x61, 0x51, 0x52, 0x90, 0x01, 0x56]));
         for op in [0x20, 0x39, 0x51, 0x52, 0x5e, 0xfa, 0xff, 0x61] {
@@ -6145,6 +6383,22 @@ mod tests {
         } else {
             "B\nWV 0\nWV 1\nwadd 0 1\nU 1\nwsub 1 3\nN 2 4\nW 4\nW 36\nU 20\nWL 0 2 0 0 1\nO 3\n"
         }
+    }
+
+    #[test]
+    fn strict_search_spends_work_only_in_selected_bodies() {
+        use crate::codegen::{worked, HOT_LEFT, HOT_WORK};
+        let (low, words, _) = laid(summing(false));
+        let remaining = |id| {
+            let opt = Options { shapes: false, beam: 3, max_moves: 3, again: 0,
+                hot_bodies: [id, usize::MAX, usize::MAX], ..Options::default() };
+            worked(|| {
+                emit_structured(&low, &words.places, &opt, 0).unwrap();
+                HOT_LEFT.with(|left| left.get())
+            }).0
+        };
+        assert_eq!(remaining(1), HOT_WORK);
+        assert!(remaining(0) < HOT_WORK);
     }
 
     #[test]
@@ -6354,8 +6608,66 @@ mod tests {
         assert!(restore_order(&copy, &(0..18).collect::<Vec<_>>()).is_none());
     }
 
+    #[test]
+    fn cycles_place_reachable_words_and_refuse_invalid_targets() {
+        let mut start: Vec<_> = (0..6).collect();
+        let mut goals = vec![];
+        permutations(&mut start, 0, &mut goals);
+        for goal in goals {
+            let goal: Vec<u32> = goal.into_iter().map(|v| v as u32).collect();
+            let (stack, gas, moves) = cycle_order(&[0,1,2,3,4,5], &goal).unwrap();
+            assert_eq!(gas, moves.len() as u32 * 3);
+            let mut replay = [0,1,2,3,4,5];
+            for op in moves { replay.swap(5, 5 - (op - 0x8f) as usize); }
+            assert_eq!(stack, goal);
+            assert_eq!(replay.as_slice(), goal);
+        }
+        let mut wide: Vec<_> = (0..18).collect();
+        let goal = wide.clone();
+        wide[1..].rotate_right(1);
+        let (_, gas, _) = cycle_order(&wide, &goal).unwrap();
+        assert_eq!(gas, 16 * 3);
+        assert!(gas < restore_order(&wide, &goal).unwrap().1);
+        wide.swap(0, 1);
+        assert!(cycle_order(&wide, &goal).is_none());
+        assert!(cycle_order(&[1,1], &[2,1]).is_none());
+        assert!(cycle_order(&[1,2], &[1]).is_none());
+        assert!(cycle_order(&[0,1,0], &[1,0,0]).is_some());
+    }
+
     /// n words of the call into an array, and its entry 1 returned.
     const FILL: &str = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 20\nwmul 4 3\nread 5\naset 2 3 6\nAN 7\nN 0\nW 0\nU 100000000\nS 0 1\nU 0\nanew 0 3\nXL 0 0 a 0 0 | 4\nU 1\naget 5 6\n";
+
+    #[test]
+    fn literal_entries_fold_the_prefix_and_index_into_the_memory_instruction() {
+        let text = "U 9\nU 0\nanew 0 1\nU a\nanew 3 1\nU 3\nW 4\naset 4 5 6\naget 7 5\naget 2 5\nwadd 8 9\nO 10\n";
+        let (low, words, _) = laid(text);
+        let opt = Options { static_entries: true, places: 16, ..Options::default() };
+        let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+        let code = built.linked();
+        let base: usize = built.plan[0].strip_prefix("REGIONS ").unwrap().parse().unwrap();
+        // Only the second allocation and the sum of the two loads add.
+        assert_eq!(count_of(&code, 0x01), 2);
+        for (index, opcode) in [(3, 0x51), (12, 0x51), (12, 0x52)] {
+            let mut bytes = push_bytes(U256::from(base + 32 * index));
+            bytes.push(opcode);
+            assert!(code.windows(bytes.len()).any(|w| w == bytes), "{code:02x?}");
+        }
+    }
+
+    #[test]
+    fn each_array_base_gets_an_adjacent_literal_without_spill_traffic() {
+        for (index, push_add) in [("0", &[0x5f, 1][..]), ("3", &[0x60, 0x60, 1]), ("8", &[0x61, 1, 0, 1])] {
+            let text = format!("U 9\nU 0\nanew 0 1\nU a\nanew 3 1\nU {index}\naget 2 5\naget 4 5\nwadd 6 7\nO 8\n");
+            let (low, words, _) = laid(&text);
+            let opt = Options { immediate_offsets: true, places: 16, ..Options::default() };
+            let built = emit_structured(&low, &words.places, &opt, 0).unwrap();
+            let code = built.linked();
+            assert_eq!(code.windows(push_add.len()).filter(|w| *w == push_add).count(), 2, "{code:02x?}");
+            // Only the array loads and the return store remain.
+            assert_eq!((count_of(&code, 0x51), count_of(&code, 0x52)), (2, 1));
+        }
+    }
 
     #[test]
     fn an_array_lies_past_the_code_s_own_memory_and_word_0_is_kept() {

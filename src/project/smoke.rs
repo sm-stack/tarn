@@ -513,7 +513,8 @@ returns = [7]
         }
         if name == "array" {
             let frames = fs::read_to_string(base.with_extension("frames")).unwrap();
-            assert_eq!(frames, "squarePlus@1");
+            // The measured placement prices all calls of a frame together.
+            assert_eq!(frames, "squarePlus");
             let graph = fs::read_to_string(dir.join(".adder/Planned.graph")).unwrap();
             assert!(!graph.contains("wcall"));
         }
@@ -596,7 +597,7 @@ returns = [7]
                     );
                 }
                 assert!(
-                    report.contains("shared frame bump")
+                    report.contains("inlined bump")
                         && report.contains("inlined checkSize")
                         && report.contains("inlined step")
                 );

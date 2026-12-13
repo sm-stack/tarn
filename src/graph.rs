@@ -146,6 +146,8 @@ pub enum FNode {
     PackLow(u32, u32, u32, u8),
     /// Return the first word only after consuming the second.
     After(u32, u32),
+    /// Proven in-bounds read, with the stored word and the read's source id.
+    Forward(u32, u32),
 }
 
 /// The words a hash takes.
@@ -224,6 +226,7 @@ impl FNode {
             PackLow(a, b, c, w) => PackLow(to(a), to(b), to(c), w),
             Reserve(base, n) => Reserve(to(base), to(n)),
             Fill(base, n, v) => Fill(to(base), to(n), to(v)),
+            Forward(a, id) => Forward(to(a), id),
             After(a, b) => After(to(a), to(b)),
             MemCopy(off, len, base) => MemCopy(to(off), to(len), to(base)),
             CdCopy(off, len, base) => CdCopy(to(off), to(len), to(base)),
@@ -582,7 +585,7 @@ impl FGraph {
                     out.nodes.len() as u32 - 1
                 }
                 array @ (FNode::ALit(_) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AGet(..) | FNode::ALen(_) | FNode::Pre(..) | FNode::HashData(..) | FNode::HashArr(..) | FNode::ACopy(..)) => out.node(array.reading(t)),
-                memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashPrefix(..) | FNode::HashMem(..) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::After(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
+                memory @ (FNode::Slice(..) | FNode::Rom(..) | FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(Some(_)) | FNode::HashPrefix(..) | FNode::HashMem(..) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::MemCopy(..) | FNode::CdCopy(..)) => out.node(memory.reading(t)),
                 FNode::Read(a) => out.node(FNode::Read(t(a))),
                 hash @ (FNode::Hash(..) | FNode::HashOf(..)) => out.node(hash.reading(t)),
                 FNode::Byte(a, b) => out.node(FNode::Byte(t(a), t(b))),
@@ -789,7 +792,7 @@ impl FGraph {
                 FNode::Value => U256::ZERO,
                 FNode::Hash(..) | FNode::HashOf(..) | FNode::Pre(..) | FNode::HashData(..) | FNode::Slice(..) | FNode::HashArr(..) | FNode::HashPrefix(..) | FNode::HashMem(..) => panic!("a hash is not evaluated here"),
                 FNode::ALit(_) | FNode::Rom(..) | FNode::ANew(..) | FNode::ASet(..) | FNode::AIte(..) | FNode::AVar(_) | FNode::AGet(..) | FNode::ALen(_) | FNode::ALoop(..) | FNode::ACopy(..) => panic!("arrays are not evaluated here"),
-                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::After(..) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
+                FNode::MLoad(_) | FNode::MStore(..) | FNode::Base(_) | FNode::PackLow(..) | FNode::Reserve(..) | FNode::Fill(..) | FNode::Forward(..) | FNode::After(..) | FNode::MemCopy(..) | FNode::CdCopy(..) => panic!("memory is not evaluated here"),
                 FNode::Byte(i, a) => match u32::try_from(v[i as usize]) {
                     Ok(i) if i < 32 => (v[a as usize] >> (248 - 8 * i as usize)) & U256::from(0xffu64),
                     _ => U256::ZERO,
@@ -871,6 +874,7 @@ impl FGraph {
 /// for a word and `a` for an array, and `xcall body kind j args... |
 /// aargs...` the same of a function; and in a body an `AN anext...` line
 /// before its `N` line, the next arrays or the arrays returned.
+#[derive(Clone)]
 pub struct Parsed {
     pub graph: FGraph,
     pub outputs: Vec<u32>,
@@ -1182,6 +1186,7 @@ impl FGraph {
                 FNode::PackLow(a,b,c,w) => format!("packlow {a} {b} {c} {w}\n"),
                 FNode::Reserve(b, n) => format!("reserve {b} {n}\n"),
                 FNode::Fill(b, n, v) => format!("fill {b} {n} {v}\n"),
+                FNode::Forward(a, id) => format!("forward {a} {id}\n"),
                 FNode::After(a, b) => format!("after {a} {b}\n"),
                 FNode::MemCopy(off, len, base) => format!("memcopy {off} {len} {base}\n"),
                 FNode::CdCopy(off, len, base) => format!("cdcopy {off} {len} {base}\n"),

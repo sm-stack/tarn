@@ -49,8 +49,7 @@ fn guards(text: &str) {
 
 // The backend records turns when it closes BODY, including nested
 // loops before their parents. Copy routines have no corresponding BODY.
-fn loops<'a>(spans: &'a str, plan: &str, model: &str) -> Vec<(&'a str, usize, LoopGas)> {
-    let sites = metadata(spans, "turn");
+fn loops<'a>(plan: &'a str, model: &str) -> Vec<(&'a str, usize, LoopGas)> {
     let mut turns = model.lines().filter_map(|s| {
         s.strip_prefix("turn ")?
             .split_whitespace()
@@ -66,9 +65,7 @@ fn loops<'a>(spans: &'a str, plan: &str, model: &str) -> Vec<(&'a str, usize, Lo
             Some("LOOP") => stack.push(words.next().unwrap_or("")),
             Some("BODY") => {
                 if let (Some(body), Some(pc)) = (stack.pop(), turns.next()) {
-                    if let Some(&at) = sites.get(body) {
-                        result.push((at, pc, LoopGas::default()));
-                    }
+                    result.push((body, pc, LoopGas::default()));
                 }
             }
             _ => (),
@@ -149,6 +146,68 @@ impl LoopGas {
     }
 }
 
+/// Scalar plans number linked bodies in emission order. The B records
+/// map them back to the export. Array plans already use source numbers.
+pub(super) struct Sample {
+    pub calls: BTreeMap<usize, u64>,
+    pub gas: BTreeMap<usize, u64>,
+    pub cascade: Vec<usize>,
+}
+
+pub(super) fn sample(path: &Path, code: &[u8], cases: &[Case], limit: usize) -> Result<Sample> {
+    let plan = fs::read_to_string(path.with_extension("plan"))?;
+    let model = fs::read_to_string(path.with_extension("gas"))?;
+    let scalar = !path.with_extension("low").exists();
+    let bodies: Vec<usize> = fs::read_to_string(path.with_extension("facts"))?
+        .lines()
+        .filter_map(|s| s.strip_prefix("B ")?.parse().ok())
+        .collect();
+    let source = |id: usize| {
+        if scalar {
+            bodies.get(id).copied()
+        } else {
+            Some(id)
+        }
+    };
+    let mut calls = BTreeMap::new();
+    let mut entries = BTreeMap::new();
+    for (id, pc) in metadata(&plan, "FN") {
+        if let Some(body) = source(id.parse()?) {
+            entries.insert(pc.parse::<usize>()?, body);
+            calls.insert(body, 0);
+        }
+    }
+    let mut turns = loops(&plan, &model);
+    for case in cases {
+        let (_, trace) = case.profile(code, "")?;
+        for &(pc, op, _) in &trace.steps {
+            if op == 0x5b {
+                if let Some(&body) = entries.get(&pc) {
+                    *calls.entry(body).or_default() += 1;
+                }
+            }
+        }
+        for (_, pc, measured) in &mut turns {
+            measured.measure(*pc, &trace.steps);
+        }
+    }
+    let mut gas = BTreeMap::new();
+    for (id, _, measured) in turns {
+        if let Some(body) = source(id.parse()?) {
+            *gas.entry(body).or_default() += measured.gas;
+        }
+    }
+    let cascade = crate::frame_plan::cascade(&plan, code.len(), limit)?
+        .into_iter()
+        .filter_map(source)
+        .collect();
+    Ok(Sample {
+        calls,
+        gas,
+        cascade,
+    })
+}
+
 impl Project {
     pub(super) fn profile(&self, runs: u64) -> Result<()> {
         if self.test.is_empty() {
@@ -180,7 +239,8 @@ impl Project {
         let plan = fs::read_to_string(base.with_extension("plan")).unwrap_or_default();
         let placement = fs::read_to_string(base.with_extension("frames"))?;
         budget(code.len(), &spans, &plan, &placement);
-        let mut loops = loops(&spans, &plan, &model);
+        let sites = metadata(&spans, "turn");
+        let mut loops = loops(&plan, &model);
         let mut groups = [0u64; 6];
         let mut ops = BTreeMap::<&str, (u64, u64)>::new();
         for case in &self.test {
@@ -219,7 +279,8 @@ impl Project {
         for (op, (count, gas)) in ops.into_iter().take(5) {
             println!("  {op:<12} {gas:>6} gas · {count} executions");
         }
-        for (at, _, measured) in loops {
+        for (body, _, measured) in loops {
+            let Some(at) = sites.get(body) else { continue };
             println!(
                 "  {at}  loop · {} gas across {} completed iterations",
                 measured.gas, measured.turns
@@ -227,5 +288,78 @@ impl Project {
         }
         guards(&spans);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_counts_follow_executed_entries_and_source_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("code");
+        fs::write(path.with_extension("plan"), "FN 0 3 1 1\nFN 1 5 1 1\n").unwrap();
+        fs::write(path.with_extension("facts"), "B 4\nB 2\n").unwrap();
+        fs::write(path.with_extension("gas"), "gas 12\n").unwrap();
+        let cases = ["first", "second"]
+            .map(|name| toml::from_str(&format!("name = '{name}'\nreturns = []")).unwrap());
+        let code = [0x60, 5, 0x56, 0x5b, 0, 0x5b, 0];
+        let s = sample(&path, &code, &cases, CODE_LIMIT).unwrap();
+        assert_eq!(s.calls, [(4, 0), (2, 2)].into());
+        fs::write(path.with_extension("low"), "").unwrap();
+        let s = sample(&path, &code, &cases, CODE_LIMIT).unwrap();
+        assert_eq!(s.calls, [(0, 0), (1, 2)].into());
+    }
+
+    #[test]
+    fn hash_landing_frames_can_compete_for_source_expansion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("code");
+        fs::write(
+            path.with_extension("plan"),
+            "CALL 0\nCALL 0\nFN 0 3 1 0 64 256 32\n",
+        )
+        .unwrap();
+        fs::write(path.with_extension("facts"), "B 1\n").unwrap();
+        fs::write(path.with_extension("gas"), "gas 12\n").unwrap();
+        let case = toml::from_str("name = 'landing'\nreturns = []").unwrap();
+        let code = [0x60, 3, 0x56, 0x5b, 0];
+        let s = sample(&path, &code, &[case], CODE_LIMIT).unwrap();
+        assert_eq!(s.cascade, [1]);
+        let graph = adder::graph::parse("B\nWV 0\nZ 0\nN 1\nB\nWV 0\nwcall 0 0 0\nN 1\nW 4\nW 36\nwcall 1 0 0\nwcall 1 0 1\nO 2 3\n");
+        let plan = |budget| {
+            crate::frame_plan::guided(
+                &graph,
+                &["child", "parent"],
+                budget,
+                1,
+                Some(&s.calls),
+                &s.cascade,
+            )
+        };
+        // Both copies of the parent include the child in the growth estimate.
+        assert_eq!(plan(15), "");
+        assert_eq!(plan(16), "parent");
+    }
+
+    #[test]
+    fn turn_totals_include_nested_work_and_stop_at_the_next_test() {
+        let mut turns = loops("LOOP 2\nLOOP 1\nBODY\nBODY", "turn 7 20\nturn 9 52");
+        let steps = [
+            (9, 0x57, 10),
+            (3, 0x5b, 1),
+            (7, 0x57, 10),
+            (5, 0x5b, 1),
+            (7, 0x57, 10),
+            (8, 0x5b, 1),
+            (9, 0x57, 10),
+            (10, 0, 0),
+        ];
+        for (_, pc, m) in &mut turns {
+            m.measure(*pc, &steps);
+        }
+        assert_eq!((turns[0].0, turns[0].2.gas, turns[0].2.turns), ("1", 11, 1));
+        assert_eq!((turns[1].0, turns[1].2.gas, turns[1].2.turns), ("2", 33, 1));
     }
 }

@@ -578,7 +578,7 @@ theorem modular_ok (h : Values c r v) {w o x y m} (ho : o = .addmod ∨ o = .mul
 
 def wraps (c : Ctx) (x : Nat) : Bool :=
   match get c x with
-  | some (.op .add [_,_]) | some (.op .sub [_,_]) | some (.op .mul [_,_]) => true
+  | some (.op .add [_,_]) | some (.op .sub [_,_]) | some (.op .mul [_,_]) | some (.op .shl [_,_]) => true
   | _ => false
 
 def small (c : Ctx) (r : Option Nat) (x : Nat) : Bool :=
@@ -591,7 +591,8 @@ theorem small_ok (h : Values c r v) {x} (e : small c r x = true) : v x < W := by
   rcases e with (e | e) | e
   · exact h.word e
   · unfold wraps at e
-    split at e <;> first | contradiction | (rw [h.op (by assumption)]; exact Nat.mod_lt _ (by decide : 0 < W))
+    split at e <;> first | contradiction | (rw [h.op (by assumption)]; exact Nat.mod_lt _ (by decide : 0 < W)) |
+      (rw [h.op (by assumption)]; simp only [List.map, Op.eval]; split <;> first | exact Nat.mod_lt _ (by decide : 0 < W) | decide)
   split at e
   · exact h.counter (by assumption) (eq_of_beq e)
   · cases e
@@ -635,7 +636,7 @@ theorem twice_ok (h : Values c r v) {w x} (e : twice c w x = true) : v w = v x *
     simp [h.op hw, h.litEq e.1, e.2, Op.eval]
   · cases e
 
-def step (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
+def basic (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
   | .add, [a,b] => (a == b && twice c w a) ||
       (lit c a == some 0 && w == b && small c r b) || (lit c b == some 0 && w == a && small c r a)
   | .sub, [a,b] => cancel c r w a b || (lit c b == some 0 && w == a && small c r a)
@@ -662,9 +663,9 @@ def step (c : Ctx) (r : Option Nat) (w : Nat) : Op → List Nat → Bool
   | .addmod, [x,y,m] => modular c w .addmod x y m || delayed c w .addmod x y m
   | _, _ => false
 
-theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
+theorem basic_ok (h : Values c r v) {w o xs} (e : basic c r w o xs = true) :
     v w = o.eval (xs.map v) := by
-  unfold step at e
+  unfold basic at e
   split at e
   · simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
     rcases e with (⟨rfl,t⟩ | ⟨⟨a,rfl⟩,s⟩) | ⟨⟨a,rfl⟩,s⟩
@@ -708,6 +709,86 @@ theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
     rw [e.1]; exact ((Bool.or_eq_true_iff.mp e.2).elim (reduced_ok h) (belowMod_ok h)).symm
   · exact (Bool.or_eq_true_iff.mp e).elim (modular_ok h (.inr rfl)) (delayed_ok h (.inr rfl))
   · exact (Bool.or_eq_true_iff.mp e).elim (modular_ok h (.inl rfl)) (delayed_ok h (.inl rfl))
+  · cases e
+
+/-- Fold through the actual word semantics, including overshifts and
+    zero divisors. Do not reduce an exponent supplied by the witness. -/
+def constant (c : Ctx) (w : Nat) (o : Op) (xs : List Nat) : Bool :=
+  match lit c w, xs.mapM (lit c) with
+  | some n, some ys => o != .exp && n == o.eval ys
+  | _, _ => false
+
+private theorem literals (h : Values c r v) : ∀ (xs ys : List Nat),
+    xs.mapM (lit c) = some ys → xs.map v = ys
+  | [], _, e => by cases e; rfl
+  | x::xs, _, e => by
+    cases ha : lit c x <;> cases hb : xs.mapM (lit c) <;> simp [List.mapM_cons,ha,hb] at e
+    rw [← e,List.map_cons,h.litEq ha,literals h xs _ hb]
+
+def power (c : Ctx) (s p : Nat) : Bool :=
+  match lit c p with
+  | some n => match lit c s with
+    | some k => decide (k < 256) && n == 2^k
+    | _ => false
+  | none => match get c p, upper c 12 s with
+    | some (.op .shl [t,u]), some k => t == s && lit c u == some 1 && decide (k < 256)
+    | _,_ => false
+
+theorem power_ok (h : Values c r v) {s p} (e : power c s p = true) :
+    v s < 256 ∧ v p = 2 ^ v s := by
+  unfold power at e
+  split at e
+  · rename_i n hn
+    split at e
+    · rename_i k hk
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
+      rw [h.litEq hn, h.litEq hk]
+      exact e
+    · cases e
+  · split at e
+    · rename_i t u k hp hk
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at e
+      have lt := Nat.lt_of_le_of_lt (upper_ok h 12 s k hk) e.2
+      have fits : 2 ^ v s < W := Nat.lt_of_le_of_lt
+        (Nat.pow_le_pow_right (by decide) (show v s ≤ 255 from Nat.le_of_lt_succ lt)) (by decide)
+      exact ⟨lt, by simp [h.op hp,e.1.1,h.litEq e.1.2,Op.eval,lt,Nat.mod_eq_of_lt fits]⟩
+    · cases e
+
+def strength (c : Ctx) (w : Nat) (o : Op) (xs : List Nat) : Bool :=
+  match o, xs, get c w with
+  | .div, [x,p], some (.op .shr [s,y]) => x == y && power c s p
+  | .mul, [x,p], some (.op .shl [s,y]) =>
+    (x == y && power c s p) || (p == y && power c s x)
+  | _,_,_ => false
+
+theorem strength_ok (h : Values c r v) {w o xs} (e : strength c w o xs = true) :
+    v w = o.eval (xs.map v) := by
+  unfold strength at e
+  split at e
+  · rename_i x p s y hw
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    obtain ⟨lt,eq⟩ := power_ok h e.2
+    simp only [h.op hw,← e.1,eq,List.map,Op.eval,if_pos lt,if_neg (Nat.ne_of_gt (Nat.two_pow_pos (v s)))]
+  · rename_i x p s y hw
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at e
+    rcases e with ⟨rfl,hp⟩ | ⟨rfl,hp⟩ <;> obtain ⟨lt,eq⟩ := power_ok h hp <;>
+      simp [h.op hw,eq,Op.eval,lt,Nat.mul_comm]
+  · cases e
+
+def step (c : Ctx) (r : Option Nat) (w : Nat) (o : Op) (xs : List Nat) :=
+  basic c r w o xs || strength c w o xs || constant c w o xs
+
+theorem step_ok (h : Values c r v) {w o xs} (e : step c r w o xs = true) :
+    v w = o.eval (xs.map v) := by
+  simp only [step,Bool.or_eq_true] at e
+  rcases e with (e|e)|e
+  · exact basic_ok h e
+  · exact strength_ok h e
+  unfold constant at e
+  split at e
+  · rename_i n ys hn hy
+    rw [h.litEq hn,literals h xs ys hy]
+    exact eq_of_beq (Bool.and_eq_true_iff.mp e).2
   · cases e
 
 end Adder.Kernel.Simplify

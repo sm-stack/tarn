@@ -134,6 +134,7 @@ pub enum LOp {
     Fill(u32, u32, u32),
     PackLow(u32, u32, u32, u8),
     After(u32, u32),
+    Forward(u32, u32),
 }
 
 /// Where in memory the bytes a hash of parts takes begin, so that every
@@ -173,7 +174,7 @@ impl LOp {
             LOp::Hash(count, words) => hashed(count, &words).iter().map(|&word| (word, true)).collect(),
             LOp::Sel(c, x, y) => vec![(c, true), (x, true), (y, true)],
             LOp::HashAt(all) => all.iter().map(|&word| (word, true)).collect(),
-            LOp::Rom(_, a, ..) | LOp::MLoad(a) => vec![(a, true)],
+            LOp::Forward(a, _) | LOp::Rom(_, a, ..) | LOp::MLoad(a) => vec![(a, true)],
             LOp::MStore(a, v, base) => vec![(a, true), (v, true), (base, true)],
             LOp::Base(end) => end.map(|end| (end, true)).into_iter().collect(),
             LOp::Pre(_, _, _, xs, (b, _)) => xs.words().into_iter().chain([b]).map(|x| (x, true)).collect(),
@@ -250,6 +251,7 @@ impl LOp {
             LOp::PackLow(_, _, _, w) => LOp::PackLow(to[0], to[1], to[2], w),
             LOp::Reserve(..) => LOp::Reserve(to[0], to[1]),
             LOp::Fill(..) => LOp::Fill(to[0], to[1], to[2]),
+            LOp::Forward(_, id) => LOp::Forward(to[0], id),
             LOp::After(..) => LOp::After(to[0], to[1]),
             LOp::MemCopy(..) => LOp::MemCopy(to[0], to[1], to[2]),
             LOp::CdCopy(..) => LOp::CdCopy(to[0], to[1], to[2]),
@@ -377,6 +379,7 @@ fn model_cost(op: &LOp) -> u64 {
         LOp::WExp(..) => 60,
         // DUP, mask, AND, shift, SHL, base, ADD, MLOAD.
         LOp::Pick(..) => 24,
+        LOp::Forward(..) => 1,
         LOp::Rom(_, _, test, _) => 39 + if *test { 25 } else { 0 },
         LOp::MLoad(_) | LOp::MStore(..) | LOp::Base(None) => 3,
         // And 3 a word, which the call gives.
@@ -662,6 +665,7 @@ fn lower_graph(
             FNode::PackLow(a,b,c,w) => (LOp::PackLow(a,b,c,w), U256::MAX, true),
             FNode::Reserve(a, b) => (LOp::Reserve(a, b), U256::MAX, true),
             FNode::Fill(a, b, v) => (LOp::Fill(a, b, v), U256::MAX, true),
+            FNode::Forward(a, id) => (LOp::Forward(a, id), U256::MAX, true),
             FNode::After(a, b) => (LOp::After(a, b), U256::MAX, true),
             FNode::MemCopy(off, len, base) => (LOp::MemCopy(off, len, base), U256::MAX, true),
             FNode::CdCopy(off, len, base) => (LOp::CdCopy(off, len, base), U256::MAX, true),

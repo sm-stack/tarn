@@ -6,6 +6,9 @@
 use crate::graph::{FGraph, FNode, Parsed};
 use ruint::aliases::U256;
 use FNode::*;
+mod word;
+mod expand;
+pub use expand::expand;
 
 fn literal(g: &FGraph, i: u32) -> Option<U256> {
     if let Num(n) = g.nodes[i as usize] { Some(n) } else { None }
@@ -140,10 +143,18 @@ fn lazy_arg(g: &mut FGraph, x: u32, m: u32) -> u32 {
 pub struct Algebra {
     pub lanes: bool,
     pub lazy_mod: bool,
+    pub reduce: bool,
 }
 
 fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, algebra: Algebra) -> Option<u32> {
+    if algebra.reduce {
+        if let Some(x) = word::reduce(g, node, index) { return Some(x); }
+    }
     let is = |x, n: u32| literal(g, x) == Some(U256::from(n));
+    // Substitution exposes e.g. a[0] + 0. An arbitrary source array
+    // contains naturals, so removing the wrapping add needs Simplify.small.
+    let small = |x: u32| !algebra.reduce || matches!(g.nodes[x as usize],
+        Num(_) | Word(_) | Read(_) | ALen(_) | WAdd(..) | WSub(..) | WMul(..) | ShlBy(..));
     match node {
         // Expose a length test before the alternative which needs it.
         // The bounds pass can split only the outermost disjunction.
@@ -170,19 +181,19 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
         }
         // copyBodyOk expects an explicit base even at calldata offset zero.
         WAdd(a, b) if index && is(a, 0) && matches!(g.nodes[b as usize], WMul(c, _) if is(c, 32)) => None,
-        WAdd(a, b) if is(a, 0) => Some(b),
+        WAdd(a, b) if is(a, 0) && small(b) => Some(b),
         WAdd(a, b) if !index && a == b => {
             let one = g.node(Num(U256::ONE));
             Some(g.node(ShlBy(one, a)))
         }
-        WAdd(a, b) | WSub(a, b) if is(b, 0) => Some(a),
+        WAdd(a, b) | WSub(a, b) if is(b, 0) && small(a) => Some(a),
         WSub(a, b) => match (g.nodes[a as usize], g.nodes[b as usize]) {
             // (n - c) - (n - r) = r - c in the word ring.
             (WSub(n, c), WSub(m, r)) if n == m => Some(g.node(WSub(r, c))),
             _ => None,
         },
-        WMul(a, b) if is(a, 1) => Some(b),
-        WMul(a, b) if is(b, 1) => Some(a),
+        WMul(a, b) if is(a, 1) && small(b) => Some(b),
+        WMul(a, b) if is(b, 1) && small(a) => Some(a),
         // Keep literal products in indices for the mulUp certificate.
         WMul(a, b) if !index && (is(a, 2) || is(b, 2)) => {
             let x = if is(a, 2) { b } else { a };
@@ -192,7 +203,8 @@ fn step(g: &mut FGraph, seen: &[U256], node: FNode, index: bool, unpack: bool, a
         WMul(a, b) if index && literal(g, a).is_none() && literal(g, b).is_some() => Some(g.node(WMul(b, a))),
         WMul(a, b) if !index && a > b && literal(g, a).is_none() && literal(g, b).is_none() => Some(g.node(WMul(b, a))),
         Shr(0, x) | WShl(0, x) => Some(x),
-        ShlBy(s, x) | ShrBy(s, x) if is(s, 0) => Some(x),
+        ShlBy(s, x) if is(s, 0) && small(x) => Some(x),
+        ShrBy(s, x) if is(s, 0) => Some(x),
         ShrBy(s, x) if unpack => slice(g, seen, x, shift(g, s)?, U256::MAX),
         And(a, b) if unpack => {
             let (x, m) = if let Some(m) = literal(g, b) { (a, m) } else { (b, literal(g, a)?) };
@@ -260,6 +272,17 @@ fn slot_up_to(g: &FGraph, node: FNode, limit: usize) -> Option<u32> {
             }
             _ => break,
         }
+    }
+    None
+}
+
+/// Used only after bounds analysis proves the read in range. An
+/// intervening unknown index may alias, even with an earlier exact hit.
+pub(crate) fn writer(g: &FGraph, mut a: u32, i: u32) -> Option<u32> {
+    for _ in 0..32 {
+        let ASet(prev, j, v) = g.nodes[a as usize] else { break };
+        if i == j || literal(g, i)? == literal(g, j)? { return Some(v); }
+        a = prev;
     }
     None
 }
@@ -560,7 +583,7 @@ pub fn rewrite_inner(source: &mut Parsed, forward: bool, detach: bool, algebra: 
             *x = to[*x as usize];
         }
     }
-    if changed { witness } else { String::new() }
+    if changed || algebra.reduce { witness } else { String::new() }
 }
 
 #[cfg(test)]
@@ -729,7 +752,7 @@ mod tests {
     #[test]
     fn delay_uses_a_proved_endpoint_and_keeps_observed_residues() {
         let text = "W 0\nW 32\nU ff\nD 0 2\nD 1 2\nU 61\nwmulmod 3 4 5\nwmulmod 4 4 5\nwaddmod 6 7 5\nwaddmod 8 6 5\nwaddmod 6 7 2\nwmulmod 0 1 5\nwaddmod 11 6 5\nO 6 9 10 12\n";
-        let (g, t) = checked_with(text, Algebra { lazy_mod: true, lanes: false });
+        let (g, t) = checked_with(text, Algebra { lazy_mod: true, lanes: false, ..Default::default() });
         let at = |i: usize| g.nodes[t[i] as usize];
         assert_eq!(at(6), WMulMod(t[3], t[4], t[5]));
         let WAddMod(a, b, _) = at(8) else { panic!() };
@@ -744,7 +767,7 @@ mod tests {
     #[test]
     fn mask_and_modulus_require_different_strict_endpoints() {
         let text = "W 0\nW 32\nU 7f\nU ff\nU fe\nD 0 2\nD 1 2\nwadd 5 6\nD 7 3\nwmod 7 3\nwmod 7 4\nD 7 2\nO 8 9 10 11\n";
-        let (_, t) = checked_with(text, Algebra { lazy_mod: true, lanes: true });
+        let (_, t) = checked_with(text, Algebra { lazy_mod: true, lanes: true, ..Default::default() });
         assert_eq!(t[7], t[8]);
         assert_eq!(t[7], t[9]);
         assert_ne!(t[7], t[10]);

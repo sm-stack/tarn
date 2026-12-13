@@ -540,6 +540,10 @@ inductive Why where
   | literal (a : Nat)
   /-- Either constant operand bounds the result of AND. -/
   | mask (x m : Nat)
+  /-- Either operand bounds AND, even when both vary. -/
+  | maskVar (x m : Nat)
+  /-- Unsigned division never increases the dividend, even at zero. -/
+  | divUp (x : Nat)
   /-- An array made with node `n` entries: its length at most `n`, or at
       least. -/
   | made (a : Nat) (up : Bool)
@@ -669,6 +673,16 @@ def derive (c : Ctx) (K : List (Nat × Bool)) (ctr : Option Nat) (known : List B
   | .literal a =>
     match c.node a with
     | some (.alit xs) => some (.le (.num xs.length) (.one (.len a)))
+    | _ => none
+  | .maskVar x m =>
+    match c.node x with
+    | some (.op .and [a,b]) =>
+      if a < x ∧ b < x ∧ (m = a ∨ m = b) then some (.le (.one (.node x)) (.one (.node m))) else none
+    | _ => none
+  | .divUp x =>
+    match c.node x with
+    | some (.op .div [a,b]) =>
+      if a < x ∧ b < x then some (.le (.one (.node x)) (.one (.node a))) else none
     | _ => none
   | .mask x m =>
     match c.node x, c.node m with
@@ -1024,6 +1038,37 @@ theorem derive_sound {cd : Call} {L : Loops} {env : Env} {g : List Node} {c : Ct
       have he := aden_alit μ cd L env g (ctx_node hc hn)
       bsimp
       simp [he]
+    · cases h
+  | maskVar x m =>
+    simp only [derive] at h
+    split at h
+    · rename_i a b hn
+      split at h
+      · rename_i hh
+        cases h
+        have he := den_op μ cd L env g (ctx_node hc hn) (⟨hh.1, hh.2.1, trivial⟩ : allBelow x [a,b])
+        bsimp
+        rw [he]
+        rcases hh.2.2 with rfl | rfl
+        · exact Nat.and_le_left
+        · exact Nat.and_le_right
+      · cases h
+    · cases h
+  | divUp x =>
+    simp only [derive] at h
+    split at h
+    · rename_i a b hn
+      split at h
+      · rename_i hh
+        cases h
+        have he := den_op μ cd L env g (ctx_node hc hn) (⟨hh.1, hh.2, trivial⟩ : allBelow x [a,b])
+        bsimp
+        rw [he]
+        simp only [List.map, Op.eval]
+        split
+        · exact Nat.zero_le _
+        · exact Nat.div_le_self _ _
+      · cases h
     · cases h
   | mask x m =>
     simp only [derive] at h
