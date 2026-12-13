@@ -237,6 +237,7 @@ struct Ctx<'a> {
     reducers: HashMap<Key, Vec<usize>>,
     late: bool,
     hot: bool,
+    stride_bounds: bool,
     budget: u32,
     from: Vec<Option<(Why, Vec<usize>)>>,
     index: HashMap<Bound, usize>,
@@ -247,7 +248,7 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     fn new(g: &'a FGraph, ctr: Option<u32>, hyps: &[Bound]) -> Ctx<'a> {
-        let mut ctx = Ctx { g, ctr, known: Vec::new(), deltas: Vec::new(), reduce: HashMap::new(), expand: HashMap::new(), reducers: HashMap::new(), late: false, hot: false, budget: 20_000, from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
+        let mut ctx = Ctx { g, ctr, known: Vec::new(), deltas: Vec::new(), reduce: HashMap::new(), expand: HashMap::new(), reducers: HashMap::new(), late: false, hot: false, stride_bounds: false, budget: 20_000, from: Vec::new(), index: HashMap::new(), tried: HashSet::new(), more: false };
         hyps.iter().for_each(|b| ctx.hyp(b.clone()));
         ctx
     }
@@ -517,7 +518,24 @@ impl<'a> Ctx<'a> {
     // the search budget on combinations of unrelated literals first.
     fn prove_shape(&self, l: &Side, r: &Side, fixed: bool) -> Option<Uses> {
 
+        // A store can change the array node at the back edge without
+        // changing its length. Reuse a scaled bound on the old length
+        // even when general search exhausts its budget on unit bounds.
+        if self.stride_bounds && r.k == 0 && matches!(l.ts.as_slice(), [(_, 2..)]) {
+            if let &[(Qty::Len(a), 1)] = r.ts.as_slice() {
+                let old = Side::one(Qty::Len(root(self.g, a)));
+                if old != *r {
+                    if let (Some(&at), Some(&long)) = (
+                        self.index.get(&Bound::Le(l.clone(), old.clone())),
+                        self.index.get(&Bound::Le(old, r.clone())),
+                    ) {
+                        return Some(vec![(at, 1), (long, 1)]);
+                    }
+                }
+            }
+        }
         if fixed && l.ts.is_empty() && r.k == 0 {
+
             if let &[(Qty::Len(a), 1)] = r.ts.as_slice() {
                 let len = Side::one(Qty::Len(root(self.g, a)));
                 if let FNode::ANew(n, _) = self.g.nodes[root(self.g, a) as usize] {
@@ -606,6 +624,37 @@ impl<'a> Ctx<'a> {
             uses.push((at, times));
         }
         (total <= limit).then_some(uses)
+    }
+
+    // k*(n-r)+j is in bounds when j<k, the turn is live (r >= 1),
+    // n-r does not wrap, and k*n <= len. Use coefficients instead of
+    // searching for k independent copies of the same bound.
+    fn stride_index(&self, x: u32, a: u32) -> Option<Uses> {
+        if !self.stride_bounds { return None; }
+        let node = |i| Side::one(Qty::Node(i));
+        let scale = |i, k| Side::of(&[(Qty::Node(i), k)], 0);
+        let fact = |l, r| self.index.get(&Bound::Le(l, r)).copied();
+        let mut uses = Vec::new();
+        let (mul, offset) = match self.g.nodes[x as usize] {
+            FNode::WAdd(i, j) => {
+                let (m, c) = if matches!(self.g.nodes[i as usize], FNode::Num(_)) { (j, i) } else { (i, j) };
+                let (off, at) = self.ceiling(c)?;
+                uses.push((at, 1));
+                uses.push((fact(node(x), Side::of(&[(Qty::Node(i), 1), (Qty::Node(j), 1)], 0))?, 1));
+                (m, off)
+            }
+            _ => (x, 0),
+        };
+        let FNode::WMul(c, i) = self.g.nodes[mul as usize] else { return None };
+        let FNode::Num(k) = self.g.nodes[c as usize] else { return None };
+        let k = u64::try_from(k).ok()?;
+        if offset >= u128::from(k) { return None; }
+        let FNode::WSub(n, r) = self.g.nodes[i as usize] else { return None };
+        uses.push((fact(node(mul), scale(i, k))?, 1));
+        uses.push((fact(Side::of(&[(Qty::Node(i), 1), (Qty::Node(r), 1)], 0), node(n))?, k));
+        uses.push((fact(Side::num(1), node(r))?, k));
+        uses.push((fact(scale(n, k), Side::one(Qty::Len(a)))?, 1));
+        Some(uses)
     }
 
     fn ceiling(&self, id: u32) -> Option<(u128, usize)> {
@@ -997,6 +1046,7 @@ fn progress(spec: &LoopSpec, body: &Body, entry: &Ctx, end: &Ctx, split: Option<
 
 struct Finder<'a> {
     hot: bool,
+    stride_bounds: bool,
     guards: HashMap<usize, u32>,
     sites: Vec<usize>,
     fixed: bool,
@@ -1033,6 +1083,7 @@ impl<'a> Finder<'a> {
         let mut ctx = Ctx::new(g, ctr, hyps);
         ctx.more = self.more;
         ctx.hot = self.hot;
+        ctx.stride_bounds = self.stride_bounds;
         // A wide caller can ask for thousands of speculative invariants
         // at every loop. Bound the search for each independently. Failure
         // to prove an index always falls back to a guarded access.
@@ -1070,7 +1121,7 @@ impl<'a> Finder<'a> {
                     }
                     ctx.refresh();
                     let proof = || ctx.prove(&Side::of(&[(Qty::Node(x), 1)], 1), &Side::one(Qty::Len(a)));
-                    if let Some(uses) = (if self.fixed { ctx.fixed_index(x, a) } else { None }).or_else(proof) {
+                    if let Some(uses) = (if self.fixed { ctx.fixed_index(x, a) } else { None }).or_else(proof).or_else(|| ctx.stride_index(x, a)) {
                         let cert = ctx.cert(&[uses]);
                         self.free[unit].insert(id);
                         self.lines[unit].push(format!("BG {unit} {x} {a} ; {}", cert_text(&cert)));
@@ -1540,7 +1591,7 @@ pub fn find(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)]) -> Fou
 }
 
 pub(crate) fn find_with_stops(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], stops: bool) -> Found {
-    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true, hot: false })
+    find_options(graph, bodies, requires, crate::arrays::Options { stops, simplify: false, split_reads: true, stride_bounds: false, hot: false })
 }
 
 pub(crate) fn find_options(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], options: crate::arrays::Options) -> Found {
@@ -1563,6 +1614,7 @@ fn find_with(graph: &FGraph, bodies: &[Body], requires: &[(u32, Vec<u8>)], more:
     let units = bodies.len() + 1;
     let mut finder = Finder {
         hot: options.hot,
+        stride_bounds: options.hot && options.stride_bounds,
         guards: HashMap::new(),
         sites,
         fixed: options.simplify,
@@ -1619,7 +1671,7 @@ mod tests {
         let text = "B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU d\nwmul 4 3\nU 5\nwadd 6 5\naget 2 7\nAN 2\nN 0\nU 4\nU 2d\nU 0\nanew 1 2\nXL 0 0 w 0 0 | 3\nO 4\n";
         let bounds = |s: &str| {
             let p = parse(s);
-            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true, hot: false })
+            find_options(&p.graph, &p.bodies, &p.requires, crate::arrays::Options { stops: true, simplify: true, split_reads: true, stride_bounds: false, hot: false })
         };
 
         // Act
@@ -1646,7 +1698,7 @@ mod tests {
         let p = parse(&text);
 
         // Act
-        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true, hot: false });
+        let got = find_options(&p.graph, &p.bodies, &[], crate::arrays::Options { stops: false, simplify: true, split_reads: true, stride_bounds: false, hot: false });
 
         // Assert
         for unit in [1, 2] {
@@ -1845,12 +1897,28 @@ mod tests {
     }
 
     #[test]
+    fn stride_guard_checks_last_lane_and_zero_trip() {
+        let find = |off, shrink| {
+            let text = format!("B\nWV 0\nWV 1\nAV 0\nwsub 0 1\nU 2\nwmul 4 3\nU {off}\nwadd 5 6\naget 2 7\naset 2 3 8\nAN 9\nN 0\nW 0\nU 0\nanew 0 1\nU {shrink}\nshrby 3 0\nXL 0 4 a 0 4 | 2\naget 5 1\nO 6\n");
+            let p = parse(&text);
+            find_options(&p.graph, &p.bodies, &[], crate::arrays::Options {
+                stops: true, simplify: true, split_reads: true, hot: true, stride_bounds: true,
+            })
+        };
+        let ok = find(1, 1);
+        assert!(ok.free[1].contains(&8));
+        assert!(ok.lines.iter().any(|s| s.contains("shrUp:")));
+        assert!(!find(2, 1).free[1].contains(&8));
+        assert!(!find(1, 0).free[1].contains(&8));
+    }
+
+    #[test]
     fn hot_reverse_index_needs_a_positive_size() {
         let find = |n: &str| {
             let text = format!("U {n}\nU 0\nanew 0 1\nalen 2\nU 1\nwsub 3 4\naget 2 5\nO 6\n");
             let p = parse(&text);
             find_options(&p.graph, &[], &[], crate::arrays::Options {
-                stops: true, simplify: false, split_reads: false, hot: true,
+                stops: true, simplify: false, split_reads: false, stride_bounds: false, hot: true,
             })
         };
         let ok = find("8");

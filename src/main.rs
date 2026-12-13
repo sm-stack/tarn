@@ -69,6 +69,15 @@
 //! and --runs N, the calls the contract is expected to get (500 unless
 //! given): the more, the less a byte of code counts against a unit of gas.
 
+//!
+//! With --hot 1, --literal-turns 1 rematerializes pooled constants in
+//! inner turns. --stride-bounds 1 tries scaled induction certificates.
+//! For shared scalar frames, run `adder frame-plan graph names budget
+//! --hot 1` on the initial export with names from Lean's frame_names%.
+//! Re-export with adder.inlineFrames set to the resulting placement list.
+//! Budget is the estimated number of additional bytes for expansion.
+mod frame_plan;
+
 use adder::codegen;
 use adder::graph::{parse, parse_contract, Parsed};
 use adder::hint;
@@ -253,11 +262,11 @@ impl Kernel {
         })
     }
 
-    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot }: Copies) -> Result<Kernel, String> {
+    fn try_of(source: Parsed, Copies { share, fold, stops, simplify, hot, stride_bounds }: Copies) -> Result<Kernel, String> {
         let arrays = source.graph.has_arrays() || source.bodies.iter().any(|body| body.graph.has_arrays());
         let (share, fold) = (share || arrays, fold && !arrays);
         let copy_with = |share: bool, fold: AtOnce, split_reads: bool| {
-            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot });
+            let build = |roots: &[u32]| Shared::with_options(&source.graph, roots, &source.bodies, &source.requires, share, fold, adder::arrays::Options { stops, simplify, split_reads, hot, stride_bounds });
             let mut shared = build(&source.outputs)?;
             // Failure is observable even when no return value is used.
             if source.ran.iter().any(|&(_, id, _)| id as usize >= shared.to.len()) {
@@ -1093,6 +1102,7 @@ fn compile_yul(input: &str, out: &str) {
 /// Which copies of a kernel are lowered.
 #[derive(Clone, Copy)]
 struct Copies {
+    stride_bounds: bool,
     hot: bool,
     stops: bool,
     simplify: bool,
@@ -1142,7 +1152,7 @@ fn pack_code(hexfile: &str, signatures: &str, name: &str, outdir: &str, hash: &s
 /// the copy with numbers added to a word at once.
 fn sharing(args: &[String]) -> Copies {
     let off = |name: &str| args.chunks(2).any(|pair| pair[0] == name && pair[1] == "0");
-    Copies { hot: flag(args, "--hot").is_some_and(|x| x != "0"), simplify: !off("--simplify"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
+    Copies { stride_bounds: flag(args, "--stride-bounds").is_some_and(|x| x != "0"), hot: flag(args, "--hot").is_some_and(|x| x != "0"), simplify: !off("--simplify"), stops: !off("--stop-only"), share: !off("--share"), fold: !off("--fold") }
 }
 
 /// The graph of the same kernel with its functions written in place.
@@ -1171,7 +1181,7 @@ fn options(args: &[String]) -> codegen::Options {
     for pair in args.chunks(2).filter(|pair| !["--placed", "--form", "--as", "--hint"].contains(&pair[0].as_str())) {
         let value: usize = pair[1].parse().expect("option value");
         match pair[0].as_str() {
-            "--share" | "--fold" | "--stop-only" | "--simplify" => {}
+            "--share" | "--fold" | "--stop-only" | "--simplify" | "--stride-bounds" => {}
             "--beam" => opt.beam = value,
             "--moves" => opt.max_moves = value,
             // A depth that is asked for is the only one tried.
@@ -1182,6 +1192,7 @@ fn options(args: &[String]) -> codegen::Options {
             "--slack" => opt.slack = value,
             "--runs" => opt.runs = value as u64,
             "--hot" => opt.hot = value != 0,
+            "--literal-turns" => opt.literal_turns = value != 0,
             "--spill" => opt.spill = value,
             "--counted-return" => opt.counted_return = value != 0,
             "--places" => opt.places = value,
@@ -1203,6 +1214,12 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let count = |i: usize| args[i].parse::<usize>().expect("count");
     match args.get(1).map(String::as_str) {
+        Some("frame-plan") => {
+            let opt = options(&args[5..]);
+            assert!(opt.hot, "frame planning requires --hot 1");
+            let frames = std::fs::read_to_string(&args[3]).expect("read frame names");
+            println!("{}", frame_plan::plan(&read_graph(&args[2]), &frames.split_whitespace().collect::<Vec<_>>(), count(4).min(pack::CODE_LIMIT), opt.turns));
+        }
         Some("lean") => lean(&args[2], &args[3], &args[4], &options(&args[5..]), sharing(&args[5..]), placed(&args[5..]), first_form(&args[5..]), &forms(&args[5..]), hint_graph(&args[5..])),
         Some("evm") => evm(&args[2], &args[3], &args[4], &options(&args[5..])),
         Some("fragment") => fragment(&args[2], &args[3], &args[4], &options(&args[5..])),

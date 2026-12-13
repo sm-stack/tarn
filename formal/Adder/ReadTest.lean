@@ -1672,4 +1672,26 @@ plain_kernel sharedPacked
 #guard_msgs in
 #print axioms sharedPacked.outcome
 
+-- A mixed plan keeps the setup call shared and expands the loop site.
+def mixedFrame (x y : Nat) : May (List Nat) := do
+  let a := #[x,y]
+  let mut acc := mixScalar y x
+  for i in [0:4] do
+    acc := mixScalar acc a[wand 1 i]!
+  return [acc, a[0]!]
+
+section
+set_option adder.scalarFrames true
+set_option adder.inlineFrames "Adder.ReadTest.mixScalar@1"
+plain_kernel mixedFrame
+example : mixedFrame.fns.map Prod.fst = [[false, false]] := by decide +kernel
+private def hasFrameCall (ns : List Kernel.Node) : Bool :=
+  ns.any fun n => match n with | .call .. => true | _ => false
+example : hasFrameCall mixedFrame.kernel.nodes = true ∧
+    mixedFrame.kernel.bodies.any (fun b => hasFrameCall b.nodes) = false := by decide +kernel
+/-- info: 'Adder.ReadTest.mixedFrame.outcome' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms mixedFrame.outcome
+end
+
 end Adder.ReadTest

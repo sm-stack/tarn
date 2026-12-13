@@ -183,6 +183,21 @@ register_option adder.scalarFrames : Bool := {
   descr := "omit array pass-through parameters on scalar plain_fn calls"
 }
 
+/-- Optional placement plan for scalar frames. A name alone expands every
+    call. A suffix @d expands only calls at loop nesting depth d and
+    deeper. The resulting graph still has to link to the original source. -/
+register_option adder.inlineFrames : String := {
+  defValue := ""
+  descr := "comma-separated scalar frame names, optionally qualified by @minimumLoopDepth"
+}
+
+private def expandAt (opts : Options) (c : Name) (depth : Option Nat) : Bool :=
+  adder.scalarFrames.get opts && ((adder.inlineFrames.get opts).splitOn ",").any fun entry =>
+    match entry.splitOn "@" with
+    | [n] => n == c.toString
+    | [n,d] => n == c.toString && d.toNat?.any fun minDepth => depth.all (minDepth ≤ ·)
+    | _ => false
+
 /-- One step of a body. -/
 inductive Item where
   /-- A binding of this `E`. -/
@@ -805,10 +820,11 @@ partial def head (env : Array Expr) (e : Expr) : ReadM Expr := do
       let args := args.map (·.instantiateRev env)
       if args.all (!·.hasExprMVar) then return mkAppN fn args
       -- A function kept as one, of a function that keeps arrays: a call.
-      if (← get).arr && plainFn.hasTag (← getEnv) name then
+      let shared := plainFn.hasTag (← getEnv) name && !(expandAt (← getOptions) name (some (← get).level))
+      if (← get).arr && shared then
         if let some v ← acall name us args then return v
       -- A function kept as one: a call, unless every function is written out.
-      if !(← get).placed && !(← get).place.contains name && plainFn.hasTag (← getEnv) name then
+      if !(← get).placed && !(← get).place.contains name && shared then
         if let some v ← call name us args then return v
       match ← getConstInfo name with
       | .defnInfo info =>
@@ -2328,6 +2344,12 @@ elab "reify_may_placed% " f:ident : term => do
 elab "reify_arr% " f:ident : term => do
   readFunction (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
 
+/-- Frame names in the same order as the initial array export. Use this
+    on the counted function before applying a placement plan. -/
+elab "frame_names% " f:ident : term => do
+  let (_,frames) ← readWithFrames (← realizeGlobalConstNoOverloadWithInfo f) (arr := true)
+  return mkStrLit (String.intercalate "\n" (frames.toList.map fun e => e.1.toString))
+
 elab "scheduled% " f:ident : term => do
   let x ← readFunction (← realizeGlobalConstNoOverloadWithInfo f) (arr := true) (lower := true)
   return x.appArg!.appArg!
@@ -2453,7 +2475,7 @@ def inlineLink (rhs : Expr) : MetaM Expr := do
       if [`Init, `Std, `Lean, `Adder].contains env.header.moduleNames[i.toNat]!.getRoot then continue
     let some (.defnInfo info) := env.find? c | continue
     if hasSmartUnfoldingDecl env c then continue
-    if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c then continue
+    if adder.scalarFrames.get (← getOptions) && plainFn.hasTag env c && !expandAt (← getOptions) c (some 0) then continue
     inline := inline.insert c
     todo := todo ++ info.value.getUsedConstants
   let ctx ← Simp.mkContext (config := {implicitDefEqProofs := false, maxSteps := 500000}) (simpTheorems := #[rules])
@@ -3211,7 +3233,8 @@ private def abstractFrames (x src : Expr) : MetaM Expr := do
   if !(adder.scalarFrames.get (← getOptions)) then return ← linkPure x src
   let fs ← expandFrame (x.getArg! 2)
   let env ← getEnv
-  let cs := fs.getUsedConstants.filter (plainFn.hasTag env ·)
+  let opts ← getOptions
+  let cs := fs.getUsedConstants.filter fun c => plainFn.hasTag env c && !expandAt opts c none
   let params := cs.map fun c => (c,fun _ => return (← getConstInfo c).type)
   withLocalDeclsD params fun xs => do
     let sub := fun (e : Expr) => e.replace fun t => do

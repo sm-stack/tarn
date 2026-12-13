@@ -1275,7 +1275,7 @@ impl<'a> Emitter<'a> {
             loaded = ops.to_vec();
             for op in &mut loaded {
                 for (j, c) in op.imms.iter().enumerate() {
-                    if let Some(&addr) = self.pool.get(c) {
+                    if let Some(&addr) = self.pool.get(c).filter(|_| !(self.in_body && opt.literal_turns)) {
                         op.places.resize(op.imms.len(), None);
                         op.places[j].get_or_insert(addr);
                     }
@@ -1339,7 +1339,19 @@ impl<'a> Emitter<'a> {
                 }
             }
         } else {
-            run_with(ops, vec![start], need, self.p, opt, tidy)?
+            let extra = opt.hot && self.in_body && ops.len() <= 48;
+            let mut candidates = Vec::new();
+            if extra {
+                for pressure in [false, true] {
+                    let trial = Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(4), max_swap: opt.max_swap.max(5), pressure, ..*opt };
+                    if let Ok(states) = run_with(ops, vec![start.clone()], &mut need.clone(), self.p, &trial, tidy) {
+                        candidates.extend(states);
+                    }
+                }
+            }
+            let mut beam = run_with(ops, vec![start], need, self.p, opt, tidy)?;
+            beam.extend(candidates);
+            beam
         };
         if opt.places > 0 && (self.local || !self.low.loops.is_empty()) {
             // A branch's last pseudo-op consumes its test in the model.
@@ -2107,7 +2119,7 @@ impl<'a> Emitter<'a> {
             if order.contains(&j) || lp.omitted.contains(&j) { return None; }
             Some((body.outputs[j], *self.parked.get(v)?))
         }).collect();
-        let frame = TurnFrame { inherited, pool: self.pool.clone(), head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
+        let frame = TurnFrame { inherited, pool: if self.opt.literal_turns && body.loops.is_empty() { BTreeMap::new() } else { self.pool.clone() }, head_gas: head.gas(), guard: head.guard, rest: rest.len(), p, order: order.to_vec(), steps: 1, table_base: table_base.clone() };
         // A nested loop uses the same state convention as one in the
         // main graph. Its enclosing turn already supplies the stack prefix.
         let shapes = initial_shapes(body, &self.inner[l]);
@@ -3366,7 +3378,20 @@ fn emit_whole(low: &Lowered, places: &Places, opt: &Options, base: usize) -> Res
         let helper = if opt.hot && body.ops.len() <= 96 {
             Options { beam: opt.beam.max(16), max_moves: opt.max_moves.max(5), max_swap: opt.max_swap.max(6), ..*opt }
         } else { *opt };
-        let built = emit_unit(body, inside, &helper, 0, Some((args, &lens)), &functions, memory).map_err(|why| format!("function {number}: {why}"))?;
+        let layout = |search: &Options| emit_unit(body, inside, search, 0, Some((args, &lens)), &functions, memory);
+        let mut built = layout(&helper).map_err(|why| format!("function {number}: {why}"))?;
+        if opt.hot && body.loops.is_empty() && body.ops.len() <= 96 {
+            for pressure in [true, false] {
+                for strict in [false, true] {
+                    let trial = Options { beam: helper.beam.max(40), pressure, strict, ..helper };
+                    if let Ok(other) = layout(&trial) {
+                        if other.code.len() <= built.code.len() && other.gas < built.gas {
+                            built = other;
+                        }
+                    }
+                }
+            }
+        }
         // What it may write: where it and what it calls hash, and its tables.
         let mut writes = vec![(0, 32 * body.scratch()), (memory, built.memory_end)];
         if opt.rom_scratch != 0 { writes.push((opt.rom_scratch, opt.rom_scratch + 32)); }
